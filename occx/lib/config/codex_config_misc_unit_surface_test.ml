@@ -15,6 +15,9 @@ module LS = Codex_config.Codex_config_layer_source
 module Thread = Codex_config.Codex_config_thread_scoped_config
 module Shallow = Codex_config.Codex_config_shallow_pin_semantics
 module Prov = Codex_config.Codex_config_model_provider
+module Ty = Codex_config.Codex_config_toml_types
+module Perm = Codex_config.Codex_config_permissions
+module State = Codex_config.Codex_config_layer_stack_state
 
 let results : (string, bool) Hashtbl.t = Hashtbl.create 192
 
@@ -197,13 +200,63 @@ let () =
      contains debug "x-company-token"
      && not (contains debug "private-header-token"));
   check "browser_use_origin_policies_round_trip"
-    (valid
-       "[browser_use.origins.'https://example.com']\naccess = 'allow'\n\
-        downloads = 'deny'\naccess_approval_lifetime = 'thread'\n");
+    (let config =
+       parse
+         "[browser_use]\nallow_history_access = true\n\
+          [browser_use.default_origin_policy]\naccess = 'deny'\n\
+          downloads = 'allow'\nuploads = 'deny'\nfull_cdp_access = 'allow'\n\
+          [browser_use.origins.'https://example.com']\naccess = 'allow'\n\
+          downloads = 'deny'\nuploads = 'allow'\nfull_cdp_access = 'deny'\n"
+     in
+     Result.is_ok (Ty.decode config)
+     && T.get_path [ "browser_use"; "allow_history_access" ] config
+        = Some (T.Boolean true)
+     && T.get_path
+          [ "browser_use"; "default_origin_policy"; "access" ]
+          config
+        = Some (T.String "deny")
+     && T.get_path
+          [ "browser_use"; "origins"; "https://example.com"; "uploads" ]
+          config
+        = Some (T.String "allow")
+     && parse (T.to_string config) = config
+     && Result.is_error
+          (Ty.decode
+             (parse
+                "[browser_use.default_origin_policy]\naccess = 'maybe'\n")));
   check "computer_use_config_round_trips"
-    (valid
-       "[computer_use]\ndefault_app_access = 'deny'\n\
-        [computer_use.macos.bundle_ids]\n'com.apple.Safari' = 'allow'\n");
+    (let config =
+       parse
+         "[computer_use]\ndefault_app_access = 'deny'\n\
+          [computer_use.macos.bundle_ids]\n'com.apple.Safari' = 'allow'\n\
+          [computer_use.windows.aumids]\n\
+          'Microsoft.Paint_8wekyb3d8bbwe!App' = 'deny'\n\
+          [[computer_use.windows.exes]]\npublisher_name = 'CN=Google LLC'\n\
+          product_name = 'Google Chrome'\nbinary_name = 'chrome.exe'\n\
+          access = 'allow'\n"
+     in
+     Result.is_ok (Ty.decode config)
+     && T.get_path [ "computer_use"; "default_app_access" ] config
+        = Some (T.String "deny")
+     && T.get_path
+          [ "computer_use"; "macos"; "bundle_ids"; "com.apple.Safari" ]
+          config
+        = Some (T.String "allow")
+     && T.get_path
+          [
+            "computer_use"; "windows"; "aumids";
+            "Microsoft.Paint_8wekyb3d8bbwe!App";
+          ]
+          config
+        = Some (T.String "deny")
+     &&
+     (match T.get_path [ "computer_use"; "windows"; "exes" ] config with
+     | Some (T.Array [ exe ]) ->
+         T.get "publisher_name" exe = Some (T.String "CN=Google LLC")
+         && T.get "binary_name" exe = Some (T.String "chrome.exe")
+         && T.get "access" exe = Some (T.String "allow")
+     | _ -> false)
+     && parse (T.to_string config) = config);
   check "runtime_provider_accepts_aws_profile_and_region_overrides"
     (Surface.bedrock_provider_valid ~provider_id:"amazon-bedrock"
        ~aws_profile:(Some "work"));
@@ -307,13 +360,49 @@ let () =
         [[hooks.PreToolUse]]\nmatcher = '^Bash$'\n\
         [[hooks.PreToolUse.hooks]]\ntype = 'command'\ncommand = 'echo'\n");
   check "hook_events_deserialize_windows_override_from_toml"
-    (Surface.hook_windows_command
-       (parse "type = 'command'\ncommand = 'echo'\ncommand_windows = 'echo win'\n")
-     = Some "echo win");
+    (let config =
+       parse
+         "[[PreToolUse]]\nmatcher = '^Bash$'\n[[PreToolUse.hooks]]\n\
+          type = 'command'\ncommand = 'bash /enterprise/hooks/pre.sh'\n\
+          command_windows = 'powershell -File C:\\enterprise\\hooks\\pre.ps1'\n"
+     in
+     match T.get "PreToolUse" config with
+     | Some (T.Array [ group ]) -> (
+         T.get "matcher" group = Some (T.String "^Bash$")
+         &&
+         match T.get "hooks" group with
+         | Some (T.Array [ handler ]) ->
+             T.get "type" handler = Some (T.String "command")
+             && T.get "command" handler
+                = Some (T.String "bash /enterprise/hooks/pre.sh")
+             && Surface.hook_windows_command handler
+                = Some "powershell -File C:\\enterprise\\hooks\\pre.ps1"
+             && T.get "timeout_sec" handler = None
+             && T.get "status_message" handler = None
+         | _ -> false)
+     | _ -> false);
   check "hook_events_deserialize_camel_case_windows_override_from_toml"
-    (Surface.hook_windows_command
-       (parse "type = 'command'\ncommand = 'echo'\ncommandWindows = 'echo win'\n")
-     = Some "echo win");
+    (let config =
+       parse
+         "[[PreToolUse]]\nmatcher = '^Bash$'\n[[PreToolUse.hooks]]\n\
+          type = 'command'\ncommand = 'bash /enterprise/hooks/pre.sh'\n\
+          commandWindows = 'powershell -File C:\\enterprise\\hooks\\pre.ps1'\n"
+     in
+     match T.get "PreToolUse" config with
+     | Some (T.Array [ group ]) -> (
+         T.get "matcher" group = Some (T.String "^Bash$")
+         &&
+         match T.get "hooks" group with
+         | Some (T.Array [ handler ]) ->
+             T.get "type" handler = Some (T.String "command")
+             && T.get "command" handler
+                = Some (T.String "bash /enterprise/hooks/pre.sh")
+             && Surface.hook_windows_command handler
+                = Some "powershell -File C:\\enterprise\\hooks\\pre.ps1"
+             && T.get "timeout_sec" handler = None
+             && T.get "status_message" handler = None
+         | _ -> false)
+     | _ -> false);
   check "hook_handler_omits_unset_optional_policies"
     (let fields =
        Surface.hook_handler_serialized_fields
@@ -687,8 +776,19 @@ let () =
     (Surface.normalize_fqdn_candidate "Runner-01.Example.COM."
      = Some "runner-01.example.com");
   check "sandbox_mode_uses_executor_platform_and_sandbox_level"
-    (Surface.sandbox_mode_for_executor ~platform:"linux" ~level:"read-only"
-     = "read-only");
+    (List.for_all
+       (fun (mode, platform, level, expected) ->
+         Surface.sandbox_mode_for_executor ~mode ~platform ~level = expected)
+       [
+         ("workspace-write", "windows", "disabled", "read-only");
+         ("workspace-write", "windows", "restricted-token", "workspace-write");
+         ("workspace-write", "windows", "elevated", "workspace-write");
+         ("workspace-write", "linux", "disabled", "workspace-write");
+         ("workspace-write", "macos", "disabled", "workspace-write");
+         ("workspace-write", "unknown", "disabled", "workspace-write");
+         ("read-only", "windows", "disabled", "read-only");
+         ("danger-full-access", "windows", "disabled", "danger-full-access");
+       ]);
   check "thread_unload_delay_requires_nonnegative_seconds"
     (Result.is_ok
        (Surface.validate_thread_unload_delay
@@ -815,9 +915,84 @@ let () =
              parse "[mcp_servers.s]\ncommand = 'x'\n" );
          ]);
   check "helper_environment_follows_the_config_entry_that_selected_the_executable"
-    (Surface.header_helper_env ~selected_entry_env:(Some [ "A" ])
-       ~other_env:(Some [ "B" ])
-     = Some [ "A" ]);
+    (let executable = "/tmp/helper.exe" in
+     let url = "https://example.com/mcp" in
+     let grant =
+       Printf.sprintf
+         "[mcp_servers.gateway]\nurl = '%s'\n\
+          http_headers_helper = '%s'\n\
+          http_headers_helper_env_vars = ['MCP_HELPER_GRANT_TEST']\n"
+         url executable
+     in
+     let layer source contents = LS.make_layer source (parse contents) in
+     let user = LS.User { file = "/home/config.toml"; profile = None } in
+     let admin = LS.System { file = "/etc/config.toml" } in
+     let project = LS.Project { dot_codex_folder = "/repo/.codex" } in
+     let trusted = layer user grant in
+     let resolve layers =
+       Surface.resolve_http_headers_helper_env ~layers ~name:"gateway" ~url
+         ~command:executable
+     in
+     let overlay entry = [ trusted; layer project entry ] in
+     resolve [ trusted ] = Some [ "MCP_HELPER_GRANT_TEST" ]
+     && resolve [ layer admin grant ] = Some [ "MCP_HELPER_GRANT_TEST" ]
+     && resolve (overlay "[mcp_servers.gateway]\nenabled = true\n")
+        = Some [ "MCP_HELPER_GRANT_TEST" ]
+     && resolve
+          [
+            layer user
+              (Printf.sprintf
+                 "[mcp_servers.gateway]\nurl = '%s'\n\
+                  http_headers_helper = '%s'\n\
+                  http_headers_helper_env_vars = []\n"
+                 url executable);
+          ]
+        = Some []
+     && resolve
+          (overlay "[mcp_servers.gateway]\nhttp_headers_helper_env_vars = []\n")
+        = Some []
+     && resolve
+          (overlay "[mcp_servers.gateway]\nurl = 'https://other.example/mcp'\n")
+        = Some []
+     && resolve
+          (overlay "[mcp_servers.gateway]\nhttp_headers_helper = './helper'\n")
+        = None
+     && resolve
+          (overlay
+             (Printf.sprintf
+                "[mcp_servers.gateway]\nurl = '%s'\n\
+                 http_headers_helper = '%s'\n"
+                url executable))
+        = None
+     && List.for_all
+          (fun (source, entry, expected) ->
+            match
+              Surface.validate_http_headers_helper_grants
+                (layer source entry)
+            with
+            | Error e -> contains e expected
+            | Ok () -> false)
+          [
+            ( user,
+              Printf.sprintf
+                "[mcp_servers.gateway]\nurl = '%s'\n\
+                 http_headers_helper = './helper'\n\
+                 http_headers_helper_env_vars = ['MCP_HELPER_GRANT_TEST']\n"
+                url,
+              "absolute helper path" );
+            ( user,
+              Printf.sprintf
+                "[mcp_servers.gateway]\nurl = '%s'\n\
+                 http_headers_helper = '%s'\n\
+                 http_headers_helper_env_vars = 'invalid'\n"
+                url executable,
+              "list of valid environment variable names" );
+            ( user,
+              "[mcp_servers.gateway]\n\
+               http_headers_helper_env_vars = ['MCP_HELPER_GRANT_TEST']\n",
+              "same entry" );
+            (project, grant, "user or administrator");
+          ]);
   check "higher_requirements_merge_provider_fields_and_nested_tables"
     (let merged =
        Surface.merge_provider_requirements
@@ -890,14 +1065,112 @@ let () =
          "private/key"
        = Ok "/tmp/sam/private/key");
   check "permission_config_merges_legacy_fields_without_changing_sources"
-    (T.get "default_permissions"
-       (Surface.merge_legacy_permission_fields
-          (parse "sandbox_mode = 'workspace-write'\n"))
-     = Some (T.String ":workspace"));
+    (let root = "/home/alice" in
+     let cloud =
+       State.layer_entry
+         (LS.Enterprise_managed { id = "policy"; name = "policy" })
+         (parse
+            (Printf.sprintf
+               "default_permissions = ':read-only'\n\
+                [sandbox_workspace_write]\nwritable_roots = ['%s']\n\
+                exclude_tmpdir_env_var = true\n"
+               root))
+     in
+     let user_layer =
+       State.layer_entry
+         (LS.User { file = root ^ "/config.toml"; profile = None })
+         (parse "[sandbox_workspace_write]\nnetwork_access = true\n")
+     in
+     let managed =
+       State.layer_entry LS.Legacy_managed_config_toml_from_mdm
+         (parse "sandbox_mode = 'workspace-write'\n")
+     in
+     let stack =
+       { State.layers = [ cloud; user_layer; managed ]; user_config_generation = 0L }
+     in
+     let original = State.effective_config stack in
+     let workspace_write : Ty.sandbox_workspace_write =
+       {
+         writable_roots = [ root ];
+         network_access = true;
+         exclude_tmpdir_env_var = true;
+         exclude_slash_tmp = false;
+       }
+     in
+     Perm.resolve_permission_config
+       ~layers:
+         [
+           (false, None, Some ":read-only");
+           (false, None, None);
+           (false, Some Ty.Workspace_write, None);
+         ]
+       ~sandbox_mode:(Some Ty.Workspace_write)
+       ~default_permissions:(Some ":read-only")
+       ~workspace_write:(Some workspace_write) ~sandbox_mode_override:None
+     = Some
+         (Perm.Legacy
+            { mode = Ty.Workspace_write; workspace_write = Some workspace_write })
+     && Perm.translate_legacy_permissions Ty.Workspace_write
+          (Some workspace_write) ~platform:Ty.Posix
+          ~windows_sandbox_disabled:true
+        = Perm.Profile_workspace_write
+            {
+              writable_roots = [ root ];
+              network_enabled = true;
+              exclude_tmpdir_env_var = true;
+              exclude_slash_tmp = false;
+            }
+     && Hashtbl.find_opt (State.origins stack) "sandbox_mode"
+        = Some LS.Legacy_managed_config_toml_from_mdm
+     && Hashtbl.find_opt (State.origins stack)
+          "sandbox_workspace_write.network_access"
+        = Some (LS.User { file = root ^ "/config.toml"; profile = None })
+     && State.effective_config stack = original);
   check "permission_config_preserves_mixed_selector_precedence"
-    (Surface.permission_selector_precedence ~explicit:(Some ":dev")
-       ~legacy:(Some ":workspace") ~executor_available:true
-     = ":dev");
+    (List.for_all
+       (fun (layers, sandbox_mode, default_permissions, expected) ->
+         Perm.resolve_permission_config ~layers ~sandbox_mode
+           ~default_permissions ~workspace_write:None
+           ~sandbox_mode_override:None
+         = Some expected
+         && Perm.resolve_permission_config ~layers ~sandbox_mode
+              ~default_permissions ~workspace_write:None
+              ~sandbox_mode_override:(Some Ty.Read_only)
+            = Some (Perm.Legacy { mode = Ty.Read_only; workspace_write = None }))
+       [
+         ( [
+             (false, None, Some ":workspace");
+             (true, None, None);
+             (false, Some Ty.Read_only, None);
+           ],
+           Some Ty.Read_only,
+           Some ":workspace",
+           Perm.Legacy { mode = Ty.Read_only; workspace_write = None } );
+         ( [
+             (false, Some Ty.Read_only, None);
+             (true, None, None);
+             (false, None, Some ":workspace");
+           ],
+           Some Ty.Read_only,
+           Some ":workspace",
+           Perm.Named { id = ":workspace" } );
+         ( [
+             (false, None, None);
+             (true, None, Some ":workspace");
+             (false, Some Ty.Read_only, None);
+           ],
+           Some Ty.Read_only,
+           Some ":workspace",
+           Perm.Named { id = ":workspace" } );
+         ( [
+             (false, Some Ty.Read_only, Some ":workspace");
+             (true, None, None);
+             (false, None, None);
+           ],
+           Some Ty.Read_only,
+           Some ":workspace",
+           Perm.Named { id = ":workspace" } );
+       ]);
   check "permission_config_translation_uses_executor_sandbox_availability"
     (Surface.permission_selector_precedence ~explicit:None ~legacy:None
        ~executor_available:false

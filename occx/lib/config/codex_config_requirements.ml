@@ -408,7 +408,11 @@ let decode_requirements ~source raw =
             match get k with Some (T.String s) -> Some s | _ -> None
           in
           let feature_requirements =
-            match get "feature_requirements" with
+            match
+              match get "feature_requirements" with
+              | Some _ as v -> v
+              | None -> get "features"
+            with
             | Some (T.Table fields) ->
                 List.filter_map
                   (fun (k, v) ->
@@ -2709,7 +2713,7 @@ let resolve_requirements_path ~base_dir path =
    order, plus strip_cloud_auth_requirements, provider auth.cwd
    resolution, resolved-path materialization and the
    feature_requirements -> features alias rename. *)
-let prepare_requirements_layer layer value =
+let prepare_requirements_layer ?hostname layer value =
   let source = layer.source in
   let parse_error message = Error (Parse_error { layer_source = source; message }) in
   if T.get "gateway" value <> None && not (is_local_managed_source source)
@@ -2846,6 +2850,77 @@ let prepare_requirements_layer layer value =
               | _ -> acc)
             value
             [ "sqlite_home"; "log_dir"; "model_catalog_json" ]
+        in
+        (* materialize_remote_sandbox_config: per-layer hostname
+           selection replaces allowed_sandbox_modes and the
+           selector table never survives composition *)
+        let value =
+          match T.get "remote_sandbox_config" value with
+          | Some (T.Array entries) ->
+              let matched =
+                match hostname with
+                | Some hostname -> (
+                    match normalize_hostname hostname with
+                    | Some hostname ->
+                        List.find_map
+                          (fun entry ->
+                            let patterns =
+                              Option.value
+                                (string_list_of
+                                   (T.get "hostname_patterns" entry))
+                                ~default:[]
+                            in
+                            if
+                              List.exists
+                                (fun pattern ->
+                                  match normalize_hostname pattern with
+                                  | Some pattern ->
+                                      hostname_matches_pattern ~pattern
+                                        hostname
+                                  | None -> false)
+                                patterns
+                            then T.get "allowed_sandbox_modes" entry
+                            else None)
+                          entries
+                    | None -> None)
+                | None -> None
+              in
+              let value = table_remove_key "remote_sandbox_config" value in
+              (match matched with
+              | Some modes -> table_set_key "allowed_sandbox_modes" modes value
+              | None -> value)
+          | _ -> value
+        in
+        (* permissions.filesystem.deny_read patterns resolve
+           against the layer base / $HOME (layer.rs
+           materialization of FilesystemDenyReadPattern) *)
+        let value =
+          match T.get_path [ "permissions"; "filesystem"; "deny_read" ] value with
+          | Some (T.Array patterns) ->
+              let resolved =
+                T.Array
+                  (List.map
+                     (function
+                       | T.String pattern ->
+                           T.String
+                             (resolve_requirements_path
+                                ~base_dir:layer.base_dir pattern)
+                       | other -> other)
+                     patterns)
+              in
+              (match T.get "permissions" value with
+              | Some permissions ->
+                  let filesystem =
+                    Option.value (T.get "filesystem" permissions)
+                      ~default:(T.Table [])
+                  in
+                  table_set_key "permissions"
+                    (table_set_key "filesystem"
+                       (table_set_key "deny_read" resolved filesystem)
+                       permissions)
+                    value
+              | None -> value)
+          | _ -> value
         in
         (* feature alias rename overwrites a same-layer [features] *)
         let value =
@@ -3365,12 +3440,24 @@ let include_gateway_requirements ~bootstrap ~gateway_source ~layers merged =
    event groups append high-priority-first, an active managed-dir
    conflict fails closed, the inactive windows dir is first-filled
    (highest layer wins). *)
+(* protocol hooks HookEventsToml field names (PascalCase); the
+   snake_case spellings are accepted on read and canonicalized. *)
 let hook_event_names =
   [
-    "pre_model_request"; "post_model_request"; "pre_tool_use";
-    "permission_request"; "post_tool_use"; "pre_compact"; "post_compact";
-    "session_start"; "session_end"; "user_prompt_submit"; "subagent_start";
-    "subagent_stop"; "stop"; "interrupt";
+    ("PreModelRequest", "pre_model_request");
+    ("PostModelRequest", "post_model_request");
+    ("PreToolUse", "pre_tool_use");
+    ("PermissionRequest", "permission_request");
+    ("PostToolUse", "post_tool_use");
+    ("PreCompact", "pre_compact");
+    ("PostCompact", "post_compact");
+    ("SessionStart", "session_start");
+    ("SessionEnd", "session_end");
+    ("UserPromptSubmit", "user_prompt_submit");
+    ("SubagentStart", "subagent_start");
+    ("SubagentStop", "subagent_stop");
+    ("Stop", "stop");
+    ("Interrupt", "interrupt");
   ]
 
 let compose_hooks_requirements layers merged =
@@ -3395,8 +3482,12 @@ let compose_hooks_requirements layers merged =
                 in
                 let incoming_events =
                   List.filter_map
-                    (fun event ->
-                      match T.get event hooks with
+                    (fun (event, alias) ->
+                      match
+                        match T.get event hooks with
+                        | Some _ as v -> v
+                        | None -> T.get alias hooks
+                      with
                       | Some (T.Array xs) when xs <> [] -> Some (event, xs)
                       | _ -> None)
                     hook_event_names
@@ -3462,13 +3553,138 @@ let compose_hooks_requirements layers merged =
             | Some dir -> [ ("windows_managed_dir", T.String dir) ]
             | None -> [])
           @ List.filter_map
-              (fun event ->
+              (fun (event, _alias) ->
                 match List.assoc_opt event events with
                 | Some xs -> Some (event, T.Array xs)
                 | None -> None)
               hook_event_names
         in
         Ok (table_set_key "hooks" (T.Table entries) merged)
+
+(* merge_otel_requirements (config_requirements.rs): exact fields
+   replace atomically per layer (exporters whole, so a higher
+   exporter drops lower headers), span/resource attributes merge
+   key-wise, tracestate merges per member; empty metadata maps
+   contribute nothing and are dropped, an otel table with no
+   contributing field composes to absent.  Relative TLS paths in
+   an exporter resolve against the owning layer base_dir
+   (requirements_layers/layer.rs materialization). *)
+let otel_exact_fields =
+  [
+    "headers_helper";
+    "headers_helper_refresh_interval_ms";
+    "tool_result";
+    "log_sse_deltas";
+    "log_user_prompt";
+    "log_agent_responses";
+    "log_guardian_assessments";
+    "environment";
+    "exporter";
+    "trace_exporter";
+    "metrics_exporter";
+  ]
+
+let resolve_otel_tls_paths base_dir exporter =
+  let resolve_path value =
+    match (base_dir, value) with
+    | Some base, T.String path
+      when path <> "" && path.[0] <> '/' ->
+        T.String (base ^ "/" ^ path)
+    | _ -> value
+  in
+  let rec go value =
+    match value with
+    | T.Table entries ->
+        T.Table
+          (List.map
+             (fun (k, v) ->
+               if k = "tls" then
+                 match v with
+                 | T.Table tls ->
+                     ( k,
+                       T.Table
+                         (List.map (fun (tk, tv) -> (tk, resolve_path tv)) tls)
+                     )
+                 | other -> (k, other)
+               else (k, go v))
+             entries)
+    | other -> other
+  in
+  go exporter
+
+let compose_otel_requirements layers merged =
+  let entries_of = function T.Table entries -> entries | _ -> [] in
+  let merge_string_map existing incoming =
+    List.fold_left
+      (fun acc (k, v) -> (k, v) :: List.filter (fun (ek, _) -> ek <> k) acc)
+      existing (entries_of incoming)
+  in
+  let exact = ref [] in
+  let span = ref [] in
+  let resource = ref [] in
+  let tracestate = ref [] in
+  List.iter
+    (fun (layer, value) ->
+      match T.get "otel" value with
+      | Some (T.Table _ as otel) ->
+          List.iter
+            (fun field ->
+              match T.get field otel with
+              | Some v ->
+                  let v =
+                    if
+                      List.mem field
+                        [ "exporter"; "trace_exporter"; "metrics_exporter" ]
+                    then resolve_otel_tls_paths layer.base_dir v
+                    else v
+                  in
+                  exact :=
+                    (field, v)
+                    :: List.filter (fun (k, _) -> k <> field) !exact
+              | None -> ())
+            otel_exact_fields;
+          (match T.get "span_attributes" otel with
+          | Some (T.Table (_ :: _) as attrs) ->
+              span := merge_string_map !span attrs
+          | _ -> ());
+          (match T.get "resource_attributes" otel with
+          | Some (T.Table (_ :: _) as attrs) ->
+              resource := merge_string_map !resource attrs
+          | _ -> ());
+          (match T.get "tracestate" otel with
+          | Some (T.Table members) ->
+              List.iter
+                (fun (member, attrs) ->
+                  match attrs with
+                  | T.Table (_ :: _) ->
+                      let existing =
+                        Option.value (List.assoc_opt member !tracestate)
+                          ~default:[]
+                      in
+                      tracestate :=
+                        (member, merge_string_map existing attrs)
+                        :: List.filter (fun (k, _) -> k <> member) !tracestate
+                  | _ -> ())
+                members
+          | _ -> ())
+      | _ -> ())
+    layers;
+  let metadata =
+    (if !span = [] then [] else [ ("span_attributes", T.Table !span) ])
+    @ (if !resource = [] then []
+       else [ ("resource_attributes", T.Table !resource) ])
+    @
+    if !tracestate = [] then []
+    else
+      [
+        ( "tracestate",
+          T.Table
+            (List.map (fun (m, attrs) -> (m, T.Table attrs)) !tracestate) );
+      ]
+  in
+  let fields = !exact @ metadata in
+  if fields = [] then table_remove_key "otel" merged
+  else table_set_key "otel" (T.Table fields) merged
 
 (* Layers compose lowest precedence first, highest last; TOML merge
    policy matches config (scalar/list replace, tables recursive) via
@@ -3488,7 +3704,7 @@ let compose_requirements ?(bootstrap = false) ?resolution ~hostname layers =
                   (Parse_error
                      { layer_source = layer.source; message = e.message })
             | Ok value -> (
-                match prepare_requirements_layer layer value with
+                match prepare_requirements_layer ?hostname layer value with
                 | Error _ as e -> e
                 | Ok value -> Ok (acc @ [ (layer, value) ]))))
       (Ok []) layers
@@ -3622,12 +3838,21 @@ let compose_requirements ?(bootstrap = false) ?resolution ~hostname layers =
           match compose_network_requirements layers with
           | Error e -> Error e
           | Ok network ->
+              let merged = compose_otel_requirements layers merged in
               let merged =
                 match network with
                 | None -> merged
                 | Some (network, _source) ->
-                    set_path merged [ "network" ]
-                      (network_requirements_to_toml network)
+                    (* into_toml public view: canonical [network]
+                       plus the permissions.network mirror; the
+                       legacy alias tables do not survive. *)
+                    let network_toml = network_requirements_to_toml network in
+                    let merged =
+                      table_remove_key "network_proxy"
+                        (table_remove_key "experimental_network" merged)
+                    in
+                    let merged = set_path merged [ "network" ] network_toml in
+                    set_path merged [ "permissions"; "network" ] network_toml
               in
               let shared_seen, shared, profile_credentials =
                 constrain_credentials_layers layers

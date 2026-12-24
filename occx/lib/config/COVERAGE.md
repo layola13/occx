@@ -4952,3 +4952,81 @@ requirements 160/160, loader 92/92, misc 135/135, cloud 59/59,
 model-provider 47/47.  Remaining: 0 unregistered, 0 blocked;
 root consumption of managed-preferences/projectless surfaces
 stays with cli/root.
+
+## Completeness deepening round 4 (2026-12-24): shallow pins -> semantics
+
+Registry recheck name-by-name against upstream 52baeae (scripted):
+config 534 test fns (531 plain #[test]/#[tokio::test] + 3
+test_case-only fns the plain-attr scan misses:
+removed_settings_have_migration_hints,
+otel_requirements_project_exact_values_and_lock_only_managed_map_entries,
+single_or_empty_web_search_allowlist), cloud-config 59,
+model-provider-info 47, config-schema 0.  Total 640/640 registered
+exactly once (upstream 147 + requirements 160 + loader 92 + misc
+135 + cloud 59 + model-provider 47), remaining unregistered 0,
+blocked 0, duplicates 0.
+
+Deepened pins (weakest upstream-assertion/pin ratio first):
+requirements 16 (merge_unset copies-every-field/fills/does-not-
+overwrite with exact sourced equality, guardian refresh full
+scenario, otel exact/atomic/metadata compose, inactive hook dirs,
+managed credential file rules, MCP identity/matcher/plugin
+deserialize, network aliases both orders, load_requirements
+constraints, plus the 6 mcp_requirements_tests shape pins);
+loader 8 (project layers disabled untrusted+unknown, project
+unsupported keys with exact warning, credential-masking 11-case
+broker matrix, codex_home in project tree, managed discovery
+markers + managed trust, bundle execution-host paths, enterprise
+layer order/effective); misc 8 (header-helper grant matrix +
+validation errors, permission selector precedence matrix, legacy
+merge sources/translation, computer/browser round-trips, sandbox
+mode executor matrix, hook windows override snake+camel).
+
+Production fixes from the deepened pins:
+- New codex_config_guardian_policy_refresh (426 lines):
+  guardian_policy.rs snapshot/fallback projection +
+  copy_guardian_requirements field set, state.rs
+  apply/retain/threshold/pinned/binding/guardian_config/
+  refresh_mcp_requirements, loader/managed_requirements.rs
+  load_guardian_policy_snapshot pure core (enterprise fragments
+  lowest-first, legacy projection, layer key retention,
+  config-server gate).  Filesystem/bundle fetch stays with loader.
+- MCP requirements identity decode now matches protocol
+  mcp_policy.rs: identity required (missing-field error), exact
+  command/url, command matcher {executable,args=[{match,value|
+  expression}]}, url matcher incl. prefix, sibling fields ignored,
+  unknown matcher fields rejected (was invented shapes).
+- compose_requirements: otel exact-field atomic merge + metadata
+  key merge + empty-metadata/empty-otel dropping + TLS relative
+  paths resolved per layer base; network aliases canonicalize to
+  [network] + permissions.network mirror (alias tables dropped);
+  hooks events use PascalCase HookEventsToml names (snake_case
+  read alias); remote_sandbox_config materializes per layer
+  (hostname match replaces allowed_sandbox_modes, selector table
+  dropped); deny_read patterns resolve against layer base/$HOME;
+  decode_requirements reads [features] alias for
+  feature_requirements.
+- Loader: sanitize_project_config full upstream semantics
+  (denylist order, guardianv3/multi_agent_v2/respect-system-proxy/
+  credential-masking feature filtering, broker-configured
+  network_proxy stripping, broker-enabled shell_snapshot/profile/
+  provider-env stripping, tui keymap permission keys) for trusted
+  and disabled project layers, ignored-keys startup warning for
+  enabled layers; broker state from trusted config +
+  credential-masking/network-proxy pins + managed network;
+  legacy managed config merges into discovery (markers/trust/
+  broker) while its layer stays above project.
+- mcp_header_helper resolve/validate transcribed
+  (grant displacement, user/admin gate, same-entry URL+absolute
+  path+valid names); sandbox_mode_for_executor corrected to
+  effective_sandbox_mode matrix.
+
+Build + tests green (dune -j 2, separate build dir + TMPDIR in
+workspace, /tmp full from concurrent tracks): config_test 241,
+upstream 147 (146 consistent / 1 drift / 0 blocked),
+requirements 160/160, loader 92/92, misc 135/135, cloud 59/59,
+model-provider 47/47.  Remaining: 0 unregistered, 0 blocked;
+root consumption of guardian refresh / header-helper env /
+LocalConfigLayers wiring stays with cli/root.  The Windows-active
+arm of inactive_hook_dir_conflicts is platform-gated upstream
+(HookDirectoryField::current_platform); the Linux arm is pinned.

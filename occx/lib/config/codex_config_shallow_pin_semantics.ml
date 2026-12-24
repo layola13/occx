@@ -334,6 +334,261 @@ let apply_credential_broker_requirements ~state
     if enabled && managed_network_enabled <> Some false then Broker_enabled
     else Broker_disabled
 
+(* Initial broker state from trusted config (project_trust_context):
+   features.network_proxy.credential_broker = true configures the
+   broker, enabled only when the same table enables the proxy.
+   Provider env keys come from the configured credentials table. *)
+let credential_broker_state_of_trusted trusted =
+  let network_proxy =
+    T.get_path [ "features"; "network_proxy" ] trusted
+  in
+  let configured =
+    match network_proxy with
+    | Some table -> T.get "credential_broker" table = Some (T.Boolean true)
+    | None -> false
+  in
+  if not configured then Broker_unconfigured
+  else
+    match network_proxy with
+    | Some table when T.get "enabled" table = Some (T.Boolean true) ->
+        Broker_enabled
+    | _ -> Broker_disabled
+
+let credential_broker_provider_env_keys trusted =
+  match
+    T.get_path [ "features"; "network_proxy"; "credentials" ] trusted
+  with
+  | Some (T.Table providers) ->
+      List.concat_map
+        (fun (_name, provider) ->
+          let env =
+            match T.get "env" provider with
+            | Some (T.Array items) ->
+                List.filter_map
+                  (function T.String s -> Some s | _ -> None)
+                  items
+            | _ -> []
+          in
+          env
+          @
+          match T.get "url_prefix_from_env" provider with
+          | Some (T.String s) -> [ s ]
+          | _ -> [])
+        providers
+  | _ -> []
+
+(* network-proxy credential_broker provider env keys
+   (providers/github.rs + providers/openai.rs sources and context
+   keys); matching is exact on POSIX. *)
+let credential_broker_provider_env_key key =
+  List.mem key
+    [
+      "GH_TOKEN";
+      "GITHUB_TOKEN";
+      "GH_ENTERPRISE_TOKEN";
+      "GITHUB_ENTERPRISE_TOKEN";
+      "GH_HOST";
+      "OPENAI_API_KEY";
+      "OPENAI_BASE_URL";
+    ]
+
+(* sanitize_project_config (loader/mod.rs): denylist removal in
+   denylist order, protected feature filtering, broker-state
+   dependent network_proxy/shell stripping, tui keymap permission
+   keys.  Returns the sanitized config and ignored keys in
+   upstream order. *)
+let sanitize_project_config_broker ~broker ~trusted_provider_env_keys config =
+  let ignored = ref [] in
+  let note key = ignored := key :: !ignored in
+  let remove_keys prefix keys entries =
+    List.iter
+      (fun k -> if List.mem_assoc k entries then note (prefix ^ k))
+      keys;
+    List.filter (fun (k, _) -> not (List.mem k keys)) entries
+  in
+  let entries_of = function T.Table entries -> entries | _ -> [] in
+  match config with
+  | T.Table entries ->
+      let entries =
+        remove_keys ""
+          [
+            "openai_base_url";
+            "chatgpt_base_url";
+            "apps_mcp_product_sku";
+            "responses_api_metadata";
+            "model_provider";
+            "model_providers";
+            "notify";
+            "profile";
+            "profiles";
+            "experimental_realtime_webrtc_call_base_url";
+            "experimental_realtime_ws_base_url";
+            "otel";
+          ]
+          entries
+      in
+      let broker_configured = broker <> Broker_unconfigured in
+      let sanitize_features features =
+        let features =
+          if broker = Broker_enabled then
+            remove_keys "features." [ "shell_snapshot" ] features
+          else features
+        in
+        let features =
+          match List.assoc_opt "guardianv3" features with
+          | Some (T.Array _) ->
+              note "features.guardianv3";
+              List.filter (fun (k, _) -> k <> "guardianv3") features
+          | Some (T.Table guardian) ->
+              let guardian =
+                remove_keys "features.guardianv3."
+                  [
+                    "max_instruction_tokens";
+                    "shadow_board_limit_mib";
+                    "shadow_enabled";
+                    "shadow_variant_split";
+                  ]
+                  guardian
+              in
+              let guardian =
+                List.fold_left
+                  (fun guardian (section, key) ->
+                    match List.assoc_opt section guardian with
+                    | Some (T.Array _) ->
+                        note ("features.guardianv3." ^ section);
+                        List.filter (fun (k, _) -> k <> section) guardian
+                    | Some (T.Table settings) ->
+                        let settings =
+                          remove_keys
+                            ("features.guardianv3." ^ section ^ ".")
+                            [ key ] settings
+                        in
+                        (section, T.Table settings)
+                        :: List.filter (fun (k, _) -> k <> section) guardian
+                    | _ -> guardian)
+                  guardian
+                  [
+                    ("housekeeper", "routing_instructions");
+                    ("reviewer", "retrieval_instructions");
+                  ]
+              in
+              ("guardianv3", T.Table guardian)
+              :: List.filter (fun (k, _) -> k <> "guardianv3") features
+          | _ -> features
+        in
+        let features =
+          match List.assoc_opt "multi_agent_v2" features with
+          | Some (T.Table multi_agent) ->
+              let multi_agent =
+                remove_keys "features.multi_agent_v2."
+                  [ "message_board_remote" ] multi_agent
+              in
+              ("multi_agent_v2", T.Table multi_agent)
+              :: List.filter (fun (k, _) -> k <> "multi_agent_v2") features
+          | _ -> features
+        in
+        let features =
+          remove_keys "features."
+            [
+              "respect_system_proxy";
+              "system_proxy_fallback";
+              "credential_masking";
+              "guardianv3.shadow_enabled";
+            ]
+            features
+        in
+        match List.assoc_opt "network_proxy" features with
+        | Some (T.Boolean _)
+          when broker_configured ->
+            note "features.network_proxy";
+            List.filter (fun (k, _) -> k <> "network_proxy") features
+        | Some (T.Table network_proxy) ->
+            let network_proxy =
+              remove_keys "features.network_proxy."
+                [ "credential_broker"; "credentials" ] network_proxy
+            in
+            let network_proxy =
+              if broker_configured then
+                remove_keys "features.network_proxy." [ "enabled" ]
+                  network_proxy
+              else network_proxy
+            in
+            ("network_proxy", T.Table network_proxy)
+            :: List.filter (fun (k, _) -> k <> "network_proxy") features
+        | _ -> features
+      in
+      let entries =
+        List.map
+          (fun (key, value) ->
+            match (key, value) with
+            | "features", T.Table features ->
+                (key, T.Table (sanitize_features features))
+            | "shell_environment_policy", T.Table policy
+              when broker = Broker_enabled ->
+                let policy =
+                  remove_keys "shell_environment_policy."
+                    [ "experimental_use_profile" ] policy
+                in
+                let policy =
+                  List.map
+                    (fun (k, v) ->
+                      match (k, v) with
+                      | "set", T.Table overrides ->
+                          ( k,
+                            T.Table
+                              (List.filter
+                                 (fun (env_key, _) ->
+                                   let upper =
+                                     String.uppercase_ascii env_key
+                                   in
+                                   if
+                                     upper = "ZDOTDIR" || upper = "BASH_ENV"
+                                     || credential_broker_provider_env_key
+                                          env_key
+                                     || List.mem env_key
+                                          trusted_provider_env_keys
+                                   then (
+                                     note
+                                       ("shell_environment_policy.set."
+                                      ^ env_key);
+                                     false)
+                                   else true)
+                                 overrides) )
+                      | _ -> (k, v))
+                    policy
+                in
+                (key, T.Table policy)
+            | "tui", T.Table tui -> (
+                match List.assoc_opt "keymap" tui with
+                | Some (T.Table keymap) -> (
+                    match List.assoc_opt "chat" keymap with
+                    | Some (T.Table chat) ->
+                        let chat =
+                          remove_keys "tui.keymap.chat."
+                            [
+                              "previous_permission_mode";
+                              "next_permission_mode";
+                            ]
+                            chat
+                        in
+                        let keymap =
+                          ("chat", T.Table chat)
+                          :: List.filter (fun (k, _) -> k <> "chat") keymap
+                        in
+                        let tui =
+                          ("keymap", T.Table keymap)
+                          :: List.filter (fun (k, _) -> k <> "keymap") tui
+                        in
+                        (key, T.Table tui)
+                    | _ -> (key, value))
+                | _ -> (key, value))
+            | _ -> (key, value))
+          entries
+      in
+      ignore entries_of;
+      (T.Table entries, List.rev !ignored)
+  | other -> (other, [])
+
 (* A project strip-only policy can only narrow broker access
    when no trusted hook gates it (loader/mod.rs): deny_unknown
    fields, every action strips at least one non-empty header,

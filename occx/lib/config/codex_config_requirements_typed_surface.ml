@@ -1272,14 +1272,24 @@ let otel_exact_requirement_for_path requirements segments =
 
 (* ---------- MCP server requirements identity/matcher ---------- *)
 
-type mcp_value_matcher = Exact of string | Regex of string
+type mcp_value_matcher =
+  | Exact of string
+  | Prefix of string
+  | Regex of string
 
+(* protocol/src/mcp_policy.rs McpServerRequirement: Identity keeps
+   the released exact-match contract (identity.command / identity.url
+   strings); Command/Url are the matcher forms under the same key
+   (identity.command = { executable, args = [{match, value|
+   expression}] }, identity.url = { match, value|expression }).
+   Sibling fields beside [identity] are ignored; a requirement
+   without [identity] is the missing-field error. *)
 type mcp_identity =
   | Legacy_command of string
   | Legacy_url of string
   | Matcher_command of {
-      command : mcp_value_matcher option;
-      args : mcp_value_matcher list option;
+      executable : string;
+      args : mcp_value_matcher list;
     }
   | Matcher_url of mcp_value_matcher
 
@@ -1310,67 +1320,81 @@ let regex_valid pattern =
 let matcher_matches matcher value =
   match matcher with
   | Exact expected -> expected = value
+  | Prefix prefix ->
+      String.length value >= String.length prefix
+      && String.sub value 0 (String.length prefix) = prefix
   | Regex pattern -> regex_full_match pattern value
 
+(* McpServerValueMatcher: serde tag [match], deny_unknown_fields. *)
 let decode_value_matcher context value =
   match value with
-  | T.String s -> Ok (Exact s)
   | T.Table entries -> (
-      let* () =
-        validate_unknown_fields ~context [ "exact"; "regex" ] value
-      in
-      match entries with
-      | [ ("exact", T.String s) ] -> Ok (Exact s)
-      | [ ("regex", T.String pattern) ] ->
-          if regex_valid pattern then Ok (Regex pattern)
-          else err "invalid regex `%s`" pattern
+      match List.assoc_opt "match" entries with
+      | Some (T.String "exact") -> (
+          match entries with
+          | [ ("match", _); ("value", T.String v) ]
+          | [ ("value", T.String v); ("match", _) ] ->
+              Ok (Exact v)
+          | _ -> err "invalid exact matcher in %s" context)
+      | Some (T.String "prefix") -> (
+          match entries with
+          | [ ("match", _); ("value", T.String v) ]
+          | [ ("value", T.String v); ("match", _) ] ->
+              Ok (Prefix v)
+          | _ -> err "invalid prefix matcher in %s" context)
+      | Some (T.String "regex") -> (
+          match entries with
+          | [ ("match", _); ("expression", T.String pattern) ]
+          | [ ("expression", T.String pattern); ("match", _) ] ->
+              if regex_valid pattern then Ok (Regex pattern)
+              else err "invalid regex `%s`" pattern
+          | _ -> err "invalid regex matcher in %s" context)
       | _ -> err "invalid matcher in %s" context)
   | _ -> err "invalid type for matcher in %s" context
 
-let decode_mcp_identity server_name value =
-  let* () =
-    validate_unknown_fields
-      ~context:("mcp_servers." ^ server_name)
-      [ "identity"; "command"; "url" ] value
-  in
+let decode_mcp_identity _server_name value =
   match get "identity" value with
-  | Some identity ->
-      let* () =
-        validate_unknown_fields ~context:"mcp identity"
-          [ "command"; "url"; "args" ] identity
-      in
-      (match (get "command" identity, get "url" identity) with
-      | Some command, None ->
-          let* command_matcher =
-            decode_value_matcher "identity.command" command
-          in
-          let* args =
-            match get "args" identity with
-            | None -> Ok None
-            | Some (T.Array items) ->
-                let rec go acc = function
-                  | [] -> Ok (Some (List.rev acc))
-                  | item :: rest ->
-                      let* m = decode_value_matcher "identity.args" item in
-                      go (m :: acc) rest
+  | None -> err "missing field `identity`"
+  | Some identity -> (
+      let keys = List.map fst (entries_of identity) in
+      match (get "command" identity, get "url" identity) with
+      | Some (T.String command), None ->
+          if keys = [ "command" ] then Ok (Legacy_command command)
+          else err "unknown field in mcp identity"
+      | None, Some (T.String url) ->
+          if keys = [ "url" ] then Ok (Legacy_url url)
+          else err "unknown field in mcp identity"
+      | Some (T.Table _ as matcher), None ->
+          if keys <> [ "command" ] then err "unknown field in mcp identity"
+          else
+            let* () =
+              validate_unknown_fields ~context:"identity.command"
+                [ "executable"; "args" ] matcher
+            in
+            (match (get "executable" matcher, get "args" matcher) with
+            | Some (T.String executable), Some (T.Array items) ->
+                let rec go index acc = function
+                  | [] -> Ok (List.rev acc)
+                  | item :: rest -> (
+                      match
+                        decode_value_matcher "identity.command.args" item
+                      with
+                      | Ok m -> go (index + 1) (m :: acc) rest
+                      | Error reason ->
+                          err "invalid argument matcher at index %d: %s"
+                            index reason)
                 in
-                go [] items
-            | Some _ -> err "invalid type for `identity.args`"
-          in
-          Ok (Matcher_command { command = Some command_matcher; args })
-      | None, Some url ->
-          let* url_matcher = decode_value_matcher "identity.url" url in
-          Ok (Matcher_url url_matcher)
+                let* args = go 0 [] items in
+                Ok (Matcher_command { executable; args })
+            | _ ->
+                err
+                  "identity.command matcher requires executable and args")
+      | None, Some (T.Table _ as matcher) ->
+          if keys <> [ "url" ] then err "unknown field in mcp identity"
+          else
+            let* m = decode_value_matcher "identity.url" matcher in
+            Ok (Matcher_url m)
       | _ -> err "mcp identity requires exactly one of command or url")
-  | None -> (
-      match (get "command" value, get "url" value) with
-      | Some (T.String command), None -> Ok (Legacy_command command)
-      | None, Some (T.String url) -> Ok (Legacy_url url)
-      | Some (T.Table _), _ | _, Some (T.Table _) ->
-          err
-            "MCP server requirements should use the identity key for \
-             matchers"
-      | _ -> err "mcp server requirement requires command or url identity")
 
 let mcp_identity_matches identity ~command ~args ~url =
   match identity with
@@ -1378,21 +1402,10 @@ let mcp_identity_matches identity ~command ~args ~url =
   | Legacy_url expected -> url = Some expected
   | Matcher_url matcher ->
       Option.fold ~none:false ~some:(matcher_matches matcher) url
-  | Matcher_command { command = command_matcher; args = args_matcher } ->
-      let command_ok =
-        match (command_matcher, command) with
-        | None, _ -> true
-        | Some matcher, Some value -> matcher_matches matcher value
-        | Some _, None -> false
-      in
-      let args_ok =
-        match args_matcher with
-        | None -> true
-        | Some matchers ->
-            List.length matchers = List.length args
-            && List.for_all2 matcher_matches matchers args
-      in
-      command_ok && args_ok
+  | Matcher_command { executable; args = matchers } ->
+      command = Some executable
+      && List.length matchers = List.length args
+      && List.for_all2 matcher_matches matchers args
 
 (* Validate every mcp_servers / plugins.*.mcp_servers requirement;
    regex failures report server (or plugin/server) name + source. *)

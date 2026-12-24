@@ -9,6 +9,8 @@ module Req = Codex_config.Codex_config_requirements
 module Typed = Codex_config.Codex_config_requirements_typed_surface
 module Loader = Codex_config.Codex_config_loader
 module Surface = Codex_config.Codex_config_loader_state_surface
+module Guardian = Codex_config.Codex_config_guardian_policy_refresh
+module LS = Codex_config.Codex_config_layer_source
 
 let results : (string, bool) Hashtbl.t = Hashtbl.create 256
 
@@ -566,37 +568,98 @@ let () =
        (parse "x = 'allow'\ny = 'deny'\nz = 'allow'\n")
      = ([ "x"; "z" ], [ "y" ]));
   check "deserialize_mcp_server_requirements"
-    (Result.is_ok
-       (Typed.validate_mcp_requirements ~source:Req.Unknown
-          (parse "[mcp_servers.s]\ncommand = 'mcp-cli'\n")));
+    (let raw =
+       parse
+         "[mcp_servers.docs]\ndescription = 'ignored legacy field'\n\
+          [mcp_servers.docs.identity]\ncommand = 'codex-mcp'\n\
+          [mcp_servers.remote.identity]\nurl = 'https://example.com/mcp'\n"
+     in
+     Result.is_ok (Typed.validate_mcp_requirements ~source:Req.Unknown raw)
+     && Typed.decode_mcp_identity "docs"
+          (Option.get (T.get_path [ "mcp_servers"; "docs" ] raw))
+        = Ok (Typed.Legacy_command "codex-mcp")
+     && Typed.decode_mcp_identity "remote"
+          (Option.get (T.get_path [ "mcp_servers"; "remote" ] raw))
+        = Ok (Typed.Legacy_url "https://example.com/mcp"));
   check "deserialize_mcp_server_matcher_requirements"
-    (Result.is_ok
-       (Typed.validate_mcp_requirements ~source:Req.Unknown
-          (parse
-             "[mcp_servers.s.identity]\ncommand = { regex = 'mcp-.*' }\n")));
+    (let raw =
+       parse
+         "[mcp_servers.internal_mcp_proxy.identity]\n\
+          command = { executable = 'company-cli', args = [\
+          { match = 'exact', value = 'mcp' }, \
+          { match = 'exact', value = 'proxy' }, \
+          { match = 'exact', value = '--server' }, \
+          { match = 'regex', expression = \
+          '^https://[A-Za-z0-9-]+\\.mcp\\.internal\\.example\\.com(?::443)?(?:/.*)?$' }] }\n"
+     in
+     Result.is_ok (Typed.validate_mcp_requirements ~source:Req.Unknown raw)
+     &&
+     match
+       Typed.decode_mcp_identity "internal_mcp_proxy"
+         (Option.get (T.get_path [ "mcp_servers"; "internal_mcp_proxy" ] raw))
+     with
+     | Ok
+         (Typed.Matcher_command
+            {
+              executable = "company-cli";
+              args =
+                [
+                  Typed.Exact "mcp";
+                  Typed.Exact "proxy";
+                  Typed.Exact "--server";
+                  Typed.Regex expression;
+                ];
+            }) ->
+         contains expression "mcp"
+     | _ -> false);
   check "invalid_mcp_server_requirement_regex_reports_the_server_name_and_source"
     (match
        Typed.validate_mcp_requirements ~source:Req.Unknown
-         (parse "[mcp_servers.broken_rule.identity]\ncommand = { regex = '[' }\n")
+         (parse
+            "[mcp_servers.broken_rule.identity]\n\
+             command = { executable = 'company-cli', args = [\
+             { match = 'regex', expression = '[' }] }\n")
      with
     | Error e -> contains e "broken_rule" && contains e "invalid regex"
     | Ok () -> false);
   check "deserialize_plugin_mcp_server_requirements"
-    (Result.is_ok
-       (Typed.validate_mcp_requirements ~source:Req.Unknown
-          (parse "[plugins.'sample@test'.mcp_servers.s]\ncommand = 'x'\n")));
+    (let raw =
+       parse
+         "[plugins.'sample@test'.mcp_servers.sample.identity]\n\
+          command = 'sample-mcp'\n\
+          [plugins.'remote@test'.mcp_servers.remote.identity]\n\
+          url = 'https://example.com/mcp'\n"
+     in
+     Result.is_ok (Typed.validate_mcp_requirements ~source:Req.Unknown raw)
+     && Typed.decode_mcp_identity "sample"
+          (Option.get
+             (T.get_path
+                [ "plugins"; "sample@test"; "mcp_servers"; "sample" ]
+                raw))
+        = Ok (Typed.Legacy_command "sample-mcp")
+     && Typed.decode_mcp_identity "remote"
+          (Option.get
+             (T.get_path
+                [ "plugins"; "remote@test"; "mcp_servers"; "remote" ]
+                raw))
+        = Ok (Typed.Legacy_url "https://example.com/mcp"));
   check "deserialize_plugin_mcp_server_matcher_requirement"
-    (Result.is_ok
-       (Typed.validate_mcp_requirements ~source:Req.Unknown
-          (parse
-             "[plugins.'sample@test'.mcp_servers.s.identity]\n\
-              url = { exact = 'https://example.com/mcp' }\n")));
+    (let raw =
+       parse
+         "[plugins.'sample@test'.mcp_servers.s.identity]\n\
+          url = { match = 'prefix', value = 'https://example.com/' }\n"
+     in
+     Result.is_ok (Typed.validate_mcp_requirements ~source:Req.Unknown raw)
+     && Typed.decode_mcp_identity "s"
+          (Option.get
+             (T.get_path [ "plugins"; "sample@test"; "mcp_servers"; "s" ] raw))
+        = Ok (Typed.Matcher_url (Typed.Prefix "https://example.com/")));
   check "invalid_plugin_mcp_server_regex_reports_plugin_and_server_name"
     (match
        Typed.validate_mcp_requirements ~source:Req.Unknown
          (parse
             "[plugins.'sample@test'.mcp_servers.broken_rule.identity]\n\
-             command = { regex = '[' }\n")
+             url = { match = 'regex', expression = '[' }\n")
      with
     | Error e -> contains e "sample@test/broken_rule"
     | Ok () -> false);
@@ -632,20 +695,125 @@ let () =
        ]
      = Req.Composite [ Req.Unknown; Req.Legacy_managed_config_toml_from_mdm ]);
   check "merge_unset_fields_copies_every_field_and_sets_sources"
-    (let sourced =
-       Typed.merge_unset_fields [] ~source:Req.Unknown
-         (parse "allow_local = false\nmodel_provider = 'managed'\n")
+    (let source = Req.Legacy_managed_config_toml_from_mdm in
+     let other =
+       parse
+         "allowed_login_methods = ['chatgpt']\n\
+          allowed_chatgpt_workspaces = ['managed-workspace']\n\
+          cli_auth_credentials_store = 'keyring'\n\
+          chatgpt_base_url = 'https://managed.example/backend-api/'\n\
+          sqlite_home = '/tmp/managed-state'\n\
+          unsafe_enforce_sqlite_journal_mode = true\n\
+          log_dir = '/tmp/managed-logs'\n\
+          model_catalog_json = '/tmp/managed-models.json'\n\
+          model_provider = 'gateway'\nallowed_model_providers = []\n\
+          check_for_update_on_startup = false\nallow_login_shell = false\n\
+          allowed_approval_policies = ['untrusted', 'never']\n\
+          allowed_approvals_reviewers = ['auto_review', 'user']\n\
+          allowed_sandbox_modes = ['workspace-write', 'danger-full-access']\n\
+          default_permissions = 'managed'\n\
+          allowed_web_search_modes = ['cached', 'live']\n\
+          allow_managed_hooks_only = true\n\
+          allow_browser_and_computer_use = false\nallow_appshots = false\n\
+          allow_local = false\nallow_remote_control = false\n\
+          enforce_residency = 'us'\n\
+          additional_developer_instructions = 'Follow the company policy.'\n\
+          guardian_policy_config = 'Use the company-managed guardian policy.'\n\
+          guardian_extra_policy = 'Use the company-managed extra policy.'\n\
+          [feedback]\nenabled = false\n\
+          [allowed_permission_profiles]\nmanaged = true\n\
+          [computer_use]\nallow_locked_computer_use = false\n\
+          allow_persistent_approval = false\n\
+          [browser_use]\nallow_history_access = false\n\
+          disable_auto_review = true\n\
+          [windows]\nallowed_sandbox_implementations = ['elevated']\n\
+          require_mxc = true\n\
+          [feature_requirements]\npersonality = true\n\
+          [[workspace_announcements]]\nid = 'maintenance'\n\
+          message = 'Scheduled maintenance on Friday.'\n\
+          [otel]\nenvironment = 'managed'\n\
+          [auto_review]\nrequired_on_models = ['managed-model']\n\
+          [models.new_thread]\nmodel = 'managed-model'\n\
+          model_reasoning_effort = 'medium'\nservice_tier = 'fast'\n"
      in
-     List.length sourced = 2
-     && into_get [ "allow_local" ] sourced = Some (T.Boolean false));
+     let sourced = Typed.merge_unset_fields [] ~source other in
+     let keys = List.map (fun (k, _, _) -> k) sourced in
+     List.length sourced = List.length keys
+     && List.for_all
+          (fun key ->
+            match Typed.field_of sourced key with
+            | Some (_, field_source) -> field_source = source
+            | None -> false)
+          keys
+     && List.for_all (fun key -> List.mem key keys)
+          [
+            "allowed_login_methods"; "allowed_chatgpt_workspaces";
+            "cli_auth_credentials_store"; "chatgpt_base_url"; "sqlite_home";
+            "unsafe_enforce_sqlite_journal_mode"; "log_dir";
+            "model_catalog_json"; "model_provider";
+            "allowed_model_providers"; "check_for_update_on_startup";
+            "allow_login_shell"; "feedback"; "allowed_approval_policies";
+            "allowed_approvals_reviewers"; "allowed_sandbox_modes";
+            "allowed_permission_profiles"; "default_permissions";
+            "allowed_web_search_modes"; "allow_managed_hooks_only";
+            "allow_browser_and_computer_use"; "allow_appshots";
+            "allow_local"; "allow_remote_control"; "computer_use";
+            "browser_use"; "windows"; "feature_requirements";
+            "workspace_announcements"; "otel"; "enforce_residency";
+            "auto_review"; "models"; "additional_developer_instructions";
+            "guardian_policy_config"; "guardian_extra_policy";
+          ]
+     && into_get [ "allowed_approval_policies" ] sourced
+        = Some (T.Array [ T.String "untrusted"; T.String "never" ])
+     && into_get [ "browser_use"; "disable_auto_review" ] sourced
+        = Some (T.Boolean true)
+     && into_get [ "windows"; "require_mxc" ] sourced
+        = Some (T.Boolean true)
+     && into_get [ "models"; "new_thread"; "service_tier" ] sourced
+        = Some (T.String "fast")
+     && into_get [ "guardian_extra_policy" ] sourced
+        = Some (T.String "Use the company-managed extra policy."));
   check "merge_unset_fields_fills_missing_values"
-    (into_get [ "model_provider" ]
-       (merge_unset "allow_local = false\n" "model_provider = 'managed'\n")
-     = Some (T.String "managed"));
+    (let source =
+       Req.Mdm_managed_preferences
+         { domain = "com.codex"; key = "allowed_approval_policies" }
+     in
+     let sourced =
+       Typed.merge_unset_fields [] ~source
+         (parse "allowed_approval_policies = ['on-request']\n")
+     in
+     sourced
+     = [
+         ( "allowed_approval_policies",
+           T.Array [ T.String "on-request" ],
+           source );
+       ]);
   check "merge_unset_fields_does_not_overwrite_existing_values"
-    (into_get [ "allow_local" ]
-       (merge_unset "allow_local = false\n" "allow_local = true\n")
-     = Some (T.Boolean false));
+    (let existing_source = Req.Legacy_managed_config_toml_from_mdm in
+     let populated =
+       Typed.merge_unset_fields [] ~source:existing_source
+         (parse
+            "unsafe_enforce_sqlite_journal_mode = true\n\
+             allowed_approval_policies = ['never']\n\
+             guardian_extra_policy = 'Use the managed extra policy.'\n")
+     in
+     let merged =
+       Typed.merge_unset_fields populated
+         ~source:
+           (Req.Mdm_managed_preferences
+              { domain = "com.codex"; key = "allowed_approval_policies" })
+         (parse
+            "unsafe_enforce_sqlite_journal_mode = false\n\
+             allowed_approval_policies = ['on-request']\n\
+             guardian_extra_policy = 'Use the lower-priority extra policy.'\n")
+     in
+     merged = populated
+     && into_get [ "unsafe_enforce_sqlite_journal_mode" ] merged
+        = Some (T.Boolean true)
+     && into_get [ "allowed_approval_policies" ] merged
+        = Some (T.Array [ T.String "never" ])
+     && into_get [ "guardian_extra_policy" ] merged
+        = Some (T.String "Use the managed extra policy."));
   check "merge_unset_fields_ignores_blank_guardian_override"
     (into_get [ "guardian_policy_config" ]
        (merge_unset "guardian_policy_config = 'managed'\n"
@@ -776,7 +944,10 @@ let identity src =
 
 let () =
   check "only_the_host_can_supply_the_url_for_proxied_http_requirements"
-    (match identity "[identity]\nurl = { exact = 'https://proxy.example/mcp' }\n" with
+    (match
+       identity
+         "[identity]\nurl = { match = 'prefix', value = 'https://proxy.example/mcp' }\n"
+     with
     | Ok id ->
         Typed.mcp_identity_matches id ~command:None ~args:[]
           ~url:(Some "https://proxy.example/mcp")
@@ -787,7 +958,9 @@ let () =
   check "command_matcher_matches_exact_positional_arguments"
     (match
        identity
-         "[identity]\ncommand = 'mcp-cli'\nargs = ['serve', { regex = '--port=[0-9]+' }]\n"
+         "[identity]\ncommand = { executable = 'mcp-cli', args = [\
+          { match = 'exact', value = 'serve' }, \
+          { match = 'regex', expression = '--port=[0-9]+' }] }\n"
      with
     | Ok id ->
         Typed.mcp_identity_matches id ~command:(Some "mcp-cli")
@@ -811,27 +984,55 @@ let () =
     (not (Typed.regex_valid "[")
     && not (Typed.regex_valid "\\(a\\)\\1"));
   check "legacy_command_identity_keeps_ignoring_arguments"
-    (match identity "command = 'mcp-cli'\n" with
+    (match identity "[identity]\ncommand = 'company-cli'\n" with
     | Ok id ->
-        Typed.mcp_identity_matches id ~command:(Some "mcp-cli")
+        Typed.mcp_identity_matches id ~command:(Some "company-cli")
           ~args:[ "anything" ] ~url:None
         && not
              (Typed.mcp_identity_matches id ~command:(Some "different-cli")
                 ~args:[] ~url:None)
     | Error _ -> false);
   check "requirement_deserializes_command_and_url_matcher_shapes"
-    (Result.is_ok (identity "[identity]\ncommand = { exact = 'x' }\n")
-    && Result.is_ok (identity "[identity]\nurl = { regex = 'https://.*' }\n"));
+    (identity
+       "[identity]\ncommand = { executable = 'company-cli', args = [\
+        { match = 'exact', value = 'mcp' }, \
+        { match = 'regex', expression = '^https://[a-z]+\\.example\\.com$' }] }\n"
+     = Ok
+         (Typed.Matcher_command
+            {
+              executable = "company-cli";
+              args =
+                [
+                  Typed.Exact "mcp";
+                  Typed.Regex "^https://[a-z]+\\.example\\.com$";
+                ];
+            })
+    && identity
+         "[identity]\nurl = { match = 'prefix', value = 'https://mcp.example.com/' }\n"
+       = Ok (Typed.Matcher_url (Typed.Prefix "https://mcp.example.com/")));
   check "requirement_rejects_matchers_outside_identity"
-    (match identity "command = { regex = 'x' }\n" with
-    | Error e -> contains e "identity"
-    | Ok _ -> false);
+    (List.for_all
+       (fun contents ->
+         match identity contents with
+         | Error e -> contains e "missing field `identity`"
+         | Ok _ -> false)
+       [
+         "command = 'company-cli'\n";
+         "command = { executable = 'company-cli', args = [] }\n";
+         "url = { match = 'prefix', value = 'https://mcp.example.com/' }\n";
+       ]);
   check "matcher_identity_rejects_unknown_fields"
-    (Result.is_error (identity "[identity]\ncommand = 'x'\nbogus = 1\n"));
+    (List.for_all
+       (fun contents -> Result.is_error (identity contents))
+       [
+         "[identity]\nunknown = 'value'\n\
+          command = { executable = 'company-cli', args = [] }\n";
+         "[identity]\ncommand = { executable = 'company-cli', args = [], \
+          unknown = 'value' }\n";
+       ]);
   check "identity_requirement_keeps_ignoring_unrelated_sibling_fields"
-    (Result.is_ok
-       (Typed.decode_mcp_identity "s"
-          (parse "command = 'x'\n")))
+    (identity "unrelated = 'ignored'\n[identity]\ncommand = 'company-cli'\n"
+     = Ok (Typed.Legacy_command "company-cli"))
 
 (* ---------- requirements_exec_policy_tests ---------- *)
 
@@ -906,10 +1107,45 @@ let () =
        ]
      = Some (T.String "deny"));
   check "network_aliases_merge_with_layer_precedence_and_sources"
-    (into_get [ "network"; "enabled" ]
-       (merge_unset "[experimental_network]\nenabled = true\n"
-          "[network_proxy]\nenabled = false\n")
-     = Some (T.Boolean true));
+    (List.for_all
+       (fun (low_key, high_key) ->
+         let layers =
+           [
+             layer "low"
+               (Printf.sprintf
+                  "[%s]\nenabled = true\nallow_local_binding = false\n\
+                   [%s.domains]\n'low.example.com' = 'allow'\n\
+                   'shared.example.com' = 'allow'\n"
+                  low_key low_key);
+             layer "high"
+               (Printf.sprintf
+                  "[%s]\nenabled = false\nallow_upstream_proxy = true\n\
+                   [%s.domains]\n'high.example.com' = 'allow'\n\
+                   'shared.example.com' = 'deny'\n"
+                  high_key high_key);
+           ]
+         in
+         composed_get [ "network"; "enabled" ] layers
+         = Some (T.Boolean false)
+         && composed_get [ "network"; "allow_local_binding" ] layers
+            = Some (T.Boolean false)
+         && composed_get [ "network"; "allow_upstream_proxy" ] layers
+            = Some (T.Boolean true)
+         && composed_get [ "network"; "domains"; "low.example.com" ] layers
+            = Some (T.String "allow")
+         && composed_get [ "network"; "domains"; "high.example.com" ] layers
+            = Some (T.String "allow")
+         && composed_get [ "network"; "domains"; "shared.example.com" ]
+              layers
+            = Some (T.String "deny")
+         && composed_get
+              [ "permissions"; "network"; "domains"; "shared.example.com" ]
+              layers
+            = Some (T.String "deny"))
+       [
+         ("network_proxy", "experimental_network");
+         ("experimental_network", "network_proxy");
+       ]);
   check "list_replacements_preserve_unrelated_keyed_hosts"
     (composed_ok
        [
@@ -1145,11 +1381,30 @@ let () =
          ]
          "hooks.managed_dir");
   check "inactive_hook_dir_conflicts_do_not_fail_composition"
-    (composed_ok
+    (let layers =
        [
-         layer "low" "[hooks]\nmanaged_dir = '/same/hooks'\n";
-         layer "high" "[hooks]\nmanaged_dir = '/same/hooks'\n";
-       ]);
+         layer "low"
+           "[hooks]\nmanaged_dir = '/managed/hooks'\n\
+            windows_managed_dir = 'C:\\managed\\low'\n\
+            [[hooks.PreToolUse]]\nmatcher = 'Bash'\n\
+            [[hooks.PreToolUse.hooks]]\ntype = 'command'\ncommand = 'low'\n";
+         layer "high"
+           "[hooks]\nmanaged_dir = '/managed/hooks'\n\
+            windows_managed_dir = 'C:\\managed\\high'\n\
+            [[hooks.PreToolUse]]\nmatcher = 'Edit'\n\
+            [[hooks.PreToolUse.hooks]]\ntype = 'command'\ncommand = 'high'\n";
+       ]
+     in
+     composed_get [ "hooks"; "managed_dir" ] layers
+     = Some (T.String "/managed/hooks")
+     && composed_get [ "hooks"; "windows_managed_dir" ] layers
+        = Some (T.String "C:\\managed\\high")
+     &&
+     match composed_get [ "hooks"; "PreToolUse" ] layers with
+     | Some (T.Array [ high_group; low_group ]) ->
+         T.get "matcher" high_group = Some (T.String "Edit")
+         && T.get "matcher" low_group = Some (T.String "Bash")
+     | _ -> false);
   check "permissions_deny_read_unions_while_profiles_use_regular_toml_merge"
     (match
        composed_get
@@ -1162,11 +1417,60 @@ let () =
     | Some (T.Array paths) -> List.length paths = 2
     | _ -> false);
   check "managed_file_rules_preserve_denials_and_normalize_destinations"
-    (composed_ok
-       [
-         layer "a"
-           "[permissions.filesystem]\ndeny_read = ['/home/alice/.ssh']\n";
-       ]);
+    (let low =
+       "[permissions.credentials]\nfuture_setting = true\n\
+        files = [{ path = '/token', url_prefixes = \
+        ['https://a.example/', 'https://b.example/'] }]\n\
+        [permissions.build]\nextends = ':read-only'\n\
+        credentials.mask_files = true\ncredentials.future_setting = true\n\
+        [permissions.team]\nextends = ':read-only'\n\
+        credentials.mask_files = false\n\
+        [permissions.conflict.credentials]\nmask_files = true\n\
+        files = [{ path = '/token', url_prefixes = \
+        ['https://a.example/private'] }]\n"
+     in
+     let high =
+       "[permissions.credentials]\nfiles = [{ path = '/token', \
+        url_prefixes = ['https://b.example/', 'https://a.example/', \
+        'https://a.example/'] }]\n\
+        [permissions.team.credentials]\nmask_files = true\n\
+        [permissions.conflict.credentials]\nfiles = [{ path = '/token', \
+        url_prefixes = ['https://a.example/', 'https://b.example/'] }]\n"
+     in
+     let user =
+       parse
+         "[build.credentials]\nmask_files = false\n\
+          files = [{ path = '/other', url_prefixes = \
+          ['https://other.example/'] }]\n\
+          [child]\nextends = 'team'\ncredentials.mask_files = true\n"
+     in
+     match compose [ layer "low" low; layer "high" high ] with
+     | Ok (Some req) -> (
+         let managed =
+           Option.value (T.get "permissions" req.Req.raw)
+             ~default:(T.Table [])
+         in
+         let rules_for profile_id =
+           Req.credential_files_for_profile ~managed ~profiles:user
+             ~user:(Some user) profile_id
+         in
+         rules_for None = Ok []
+         && rules_for (Some "child") = Ok []
+         &&
+         (match rules_for (Some "conflict") with
+         | Ok rules -> List.length rules = 2
+         | Error _ -> false)
+         && rules_for (Some "build")
+            = Ok
+                [
+                  {
+                    Req.path = "/token";
+                    extract = None;
+                    url_prefixes =
+                      [ "https://a.example/"; "https://b.example/" ];
+                  };
+                ])
+     | _ -> false);
   check "permissions_network_merges_with_higher_precedence_filesystem_requirements"
     (composed_get
        [ "network"; "enabled" ]
@@ -1263,13 +1567,96 @@ let () =
          layer "high" "[model_providers.company]\nwire_api = 'responses'\n";
        ]);
   check "otel_requirements_compose_exact_values_atomic_exporters_and_metadata"
-    (composed_get
-       [ "otel"; "environment" ]
+    (let with_base base (entry : Req.requirements_layer_entry) =
+       { entry with base_dir = Some base }
+     in
+     let layers =
        [
-         layer "low" "[otel]\nenvironment = 'low'\nexporter = 'none'\n";
-         layer "high" "[otel]\nenvironment = 'high'\n";
+         with_base "/layers/low"
+           (layer "low"
+              "[otel]\ntool_result = { max_bytes = 1024 }\n\
+               log_user_prompt = true\nenvironment = 'low'\n\
+               exporter = { otlp-http = { endpoint = 'https://low.example', \
+               protocol = 'json', headers = { stale = 'low' }, \
+               tls = { ca-certificate = 'low-ca.pem' } } }\n\
+               trace_exporter = { otlp-grpc = { \
+               endpoint = 'https://low.example', \
+               tls = { client-certificate = 'low-client.pem' } } }\n\
+               metrics_exporter = 'statsig'\n\
+               span_attributes = { shared = 'low', lower = 'preserved' }\n\
+               resource_attributes = { shared = 'low', lower = 'preserved' }\n\
+               tracestate = { shared = { tenant = 'low', region = 'us' }, \
+               lower = { tenant = 'preserved' }, empty = {} }\n");
+         with_base "/layers/high"
+           (layer "high"
+              "[otel]\ntool_result = { max_bytes = 4096 }\n\
+               log_user_prompt = false\nenvironment = 'high'\n\
+               exporter = { otlp-http = { endpoint = 'https://high.example', \
+               protocol = 'binary', tls = { ca-certificate = 'high-ca.pem' } } }\n\
+               metrics_exporter = 'none'\n\
+               span_attributes = { shared = 'high', higher = 'added' }\n\
+               resource_attributes = { shared = 'high', higher = 'added' }\n\
+               tracestate = { shared = { tenant = 'replacement' }, \
+               lower = {}, higher = { tenant = 'added' } }\n");
+         layer "empty"
+           "[otel]\nspan_attributes = {}\nresource_attributes = {}\n\
+            tracestate = { lower = {} }\n";
        ]
-     = Some (T.String "high"));
+     in
+     composed_get [ "otel"; "environment" ] layers
+     = Some (T.String "high")
+     && composed_get [ "otel"; "log_user_prompt" ] layers
+        = Some (T.Boolean false)
+     && composed_get [ "otel"; "tool_result"; "max_bytes" ] layers
+        = Some (T.Integer 4096L)
+     && composed_get [ "otel"; "metrics_exporter" ] layers
+        = Some (T.String "none")
+     && composed_get
+          [ "otel"; "exporter"; "otlp-http"; "endpoint" ]
+          layers
+        = Some (T.String "https://high.example")
+     && composed_get [ "otel"; "exporter"; "otlp-http"; "headers" ] layers
+        = None
+     && composed_get
+          [ "otel"; "exporter"; "otlp-http"; "tls"; "ca-certificate" ]
+          layers
+        = Some (T.String "/layers/high/high-ca.pem")
+     && composed_get
+          [
+            "otel"; "trace_exporter"; "otlp-grpc"; "tls";
+            "client-certificate";
+          ]
+          layers
+        = Some (T.String "/layers/low/low-client.pem")
+     && composed_get [ "otel"; "span_attributes"; "lower" ] layers
+        = Some (T.String "preserved")
+     && composed_get [ "otel"; "span_attributes"; "shared" ] layers
+        = Some (T.String "high")
+     && composed_get [ "otel"; "resource_attributes"; "higher" ] layers
+        = Some (T.String "added")
+     && composed_get [ "otel"; "tracestate"; "shared"; "tenant" ] layers
+        = Some (T.String "replacement")
+     && composed_get [ "otel"; "tracestate"; "shared"; "region" ] layers
+        = Some (T.String "us")
+     && composed_get [ "otel"; "tracestate"; "lower"; "tenant" ] layers
+        = Some (T.String "preserved")
+     && composed_get [ "otel"; "tracestate"; "empty" ] layers = None
+     && composed_get
+          [ "otel"; "exporter" ]
+          [
+            layer "mixed"
+              "[otel]\nexporter = 'none'\nspan_attributes = {}\n\
+               tracestate = { empty = {} }\n";
+          ]
+        = Some (T.String "none")
+     && List.for_all
+          (fun empty -> compose [ layer "empty" empty ] = Ok None)
+          [
+            "[otel]\n";
+            "[otel.span_attributes]\n";
+            "[otel.resource_attributes]\n";
+            "[otel.tracestate.empty]\n";
+          ]);
   check "otel_managed_headers_follow_each_exporters_owning_layer"
     (composed_ok
        [
@@ -1692,10 +2079,26 @@ let () =
   check "load_requirements_toml_produces_expected_constraints"
     (match
        load_with_requirements
-         "allowed_approval_policies = ['on-request']\n\
-          allowed_sandbox_modes = ['read-only']\n"
+         "allowed_approval_policies = ['never', 'on-request']\n\
+          allowed_web_search_modes = ['cached']\nenforce_residency = 'us'\n\
+          [features]\npersonality = true\n"
      with
-    | Ok loaded -> loaded.Loader.requirements <> None
+    | Ok loaded -> (
+        match loaded.Loader.requirements with
+        | Some req ->
+            req.Req.allowed_approval_policies
+            = Some [ "never"; "on-request" ]
+            && req.Req.allowed_web_search_modes = Some [ "cached" ]
+            && req.Req.enforce_residency = Some "us"
+            && req.Req.feature_requirements = [ ("personality", true) ]
+            &&
+            (match view (T.to_string req.Req.raw) with
+            | Some v ->
+                v.Typed.approval_default = "never"
+                && v.Typed.web_search_default = "cached"
+                && List.mem "disabled" v.Typed.web_search_allowed
+            | None -> false)
+        | None -> false)
     | Error _ -> false);
   check "load_requirements_toml_resolves_deny_read_against_parent"
     (match
@@ -1737,11 +2140,101 @@ let () =
      && T.get "cli_auth_credentials_store" filtered
         = Some (T.String "file"));
   check "guardian_refresh_validates_fallback_after_merging_retained_layers"
-    (composed_ok
+    (let pin = "/home/models.json" in
+     let stack =
+       Guardian.make_stack
+         ~layers:
+           [
+             LS.make_layer
+               (LS.Enterprise_managed { id = "workspace"; name = "Workspace" })
+               (parse "[auto_review]\npolicy = 'old policy'\n");
+             LS.make_layer LS.Session_flags
+               (parse "model = 'session-model'\n");
+           ]
+         ~requirements:
+           (parse
+              (Printf.sprintf
+                 "model_catalog_json = '%s'\nallow_login_shell = false\n"
+                 pin))
+     in
+     let bundle_layers =
        [
-         layer "low" "guardian_policy_config = 'managed'\n";
-         layer "high" "guardian_extra_policy = 'extra'\n";
-       ]);
+         layer "req"
+           "model_catalog_json = 'models.json'\n\
+            allowed_approvals_reviewers = ['auto_review']\n";
+       ]
+     in
+     let bundle_layers =
+       List.map
+         (fun (entry : Req.requirements_layer_entry) ->
+           { entry with base_dir = Some "/home" })
+         bundle_layers
+     in
+     match
+       Guardian.load_guardian_policy_snapshot
+         {
+           Guardian.enterprise_fragments =
+             [
+               ("a", "A", "model = 'irrelevant'\n");
+               ("b", "B", "auto_review = 1\n");
+               ("c", "C", "auto_review.policy = 'lower priority'\n");
+             ];
+           legacy_managed_file =
+             Some ("/home/managed.toml", parse "sandbox_mode = 'invalid'\n");
+           legacy_managed_mdm = None;
+           requirements_layers = bundle_layers;
+           applied_config_server = None;
+           binding = Some "bundle-1";
+           revision = 1L;
+           ignore_managed_requirements = false;
+         }
+     with
+     | Error _ -> false
+     | Ok snapshot ->
+         let before = LS.effective_config stack.Guardian.layers in
+         let applied = Guardian.apply_guardian_policy stack snapshot in
+         let retained =
+           Guardian.retain_guardian_policy_from stack applied
+         in
+         Guardian.loaded_model_catalog_is_pinned applied
+         && retained.Guardian.guardian_config
+            = applied.Guardian.guardian_config
+         && retained.Guardian.requirements = applied.Guardian.requirements
+         && T.get "allowed_approvals_reviewers" applied.Guardian.requirements
+            = Some (T.Array [ T.String "auto_review" ])
+         && LS.effective_config applied.Guardian.layers = before
+         && T.get "allow_login_shell" applied.Guardian.requirements
+            = Some (T.Boolean false)
+         && Result.is_error (Guardian.guardian_config applied)
+         &&
+         (let local =
+            Guardian.with_session_config applied
+              (parse "auto_review.policy = 'local'\n")
+          in
+          Guardian.guardian_config local = Ok (Some "local"))
+         &&
+         (match
+            Guardian.load_guardian_policy_snapshot
+              {
+                Guardian.enterprise_fragments = [];
+                legacy_managed_file = None;
+                legacy_managed_mdm = None;
+                requirements_layers = [];
+                applied_config_server = None;
+                binding = None;
+                revision = 2L;
+                ignore_managed_requirements = false;
+              }
+          with
+         | Error _ -> false
+         | Ok removed ->
+             let applied = Guardian.apply_guardian_policy applied removed in
+             let retained =
+               Guardian.retain_guardian_policy_from stack applied
+             in
+             (not (Guardian.loaded_model_catalog_is_pinned applied))
+             && not (Guardian.loaded_model_catalog_is_pinned retained)
+             && Guardian.guardian_config applied = Ok None));
   check "legacy_managed_config_backfill_includes_read_only_sandbox_mode"
     (T.get "allowed_sandbox_modes"
        (Surface.legacy_managed_backfill

@@ -1802,6 +1802,7 @@ let load options =
      (options.project_trust) overrides derivation. *)
   let derived_project_trust = ref options.project_trust in
   let derived_project_trust_key = ref None in
+  let project_startup_warnings = ref [] in
   let* () =
     match (options.cwd, options.ignore_project_config) with
     | Some cwd, false ->
@@ -1809,6 +1810,25 @@ let load options =
           Codex_config_merge.merge_toml_values
             (L.effective_config !layers)
             session_value
+        in
+        (* merge_managed_config_for_discovery +
+           credential_broker_trusted_config: legacy managed config
+           wins over CLI config for project root/trust/broker
+           discovery, while its final layer stays above project. *)
+        let merged_so_far =
+          if options.ignore_managed_requirements then merged_so_far
+          else
+            match read_file options.legacy_managed_config_path with
+            | Ok (Some contents) -> (
+                match T.parse contents with
+                | Ok managed ->
+                    Codex_config_merge.merge_toml_values merged_so_far
+                      (resolve_layer_paths
+                         (Filename.dirname
+                            options.legacy_managed_config_path)
+                         managed)
+                | Error _ -> merged_so_far)
+            | _ -> merged_so_far
         in
         let* validated_markers =
           project_root_markers_validated !layers merged_so_far
@@ -1911,73 +1931,75 @@ let load options =
                 trust_key user_config_file
         in
         let closest_disabled = ref None in
-        (* broker state: trusted features.network_proxy
-           credential_broker + managed network requirements
-           (apply_credential_broker_requirements) *)
-        let broker_enabled =
-          let network_proxy =
-            T.get_path [ "features"; "network_proxy" ] merged_so_far
+        (* broker state (loader/mod.rs project_trust_context +
+           apply_credential_broker_requirements): initial state
+           from trusted features.network_proxy.credential_broker,
+           then credential-masking / network-proxy feature pins
+           and managed network requirements decide. *)
+        let broker_state, broker_provider_env_keys =
+          let module Shallow = Codex_config_shallow_pin_semantics in
+          let initial =
+            Shallow.credential_broker_state_of_trusted merged_so_far
           in
-          let configured =
-            match network_proxy with
+          let requirement_layers =
+            (match read_file options.system_requirements_path with
+             | Ok (Some contents) ->
+                 [
+                   {
+                     Req.source =
+                       Req.System_requirements_toml
+                         { file = options.system_requirements_path };
+                     contents;
+                     base_dir =
+                       Some
+                         (Filename.dirname
+                            options.system_requirements_path);
+                   };
+                 ]
+             | _ -> [])
+            @ options.extra_requirements_layers
+          in
+          let managed_network_enabled, masking_pin, network_proxy_pin =
+            match
+              Req.compose_requirements ~hostname:options.hostname
+                requirement_layers
+            with
+            | Ok (Some req) ->
+                ( (match
+                     T.get_path [ "network"; "enabled" ] req.Req.raw
+                   with
+                  | Some (T.Boolean b) -> Some b
+                  | _ -> None),
+                  List.assoc_opt "credential_masking"
+                    req.Req.feature_requirements,
+                  List.assoc_opt "network_proxy"
+                    req.Req.feature_requirements )
+            | _ -> (None, None, None)
+          in
+          let trusted_masking =
+            match
+              T.get_path [ "features"; "credential_masking" ] merged_so_far
+            with
+            | Some (T.Boolean b) -> Some b
+            | _ -> None
+          in
+          let trusted_network_proxy_enabled =
+            match
+              T.get_path [ "features"; "network_proxy" ] merged_so_far
+            with
+            | Some (T.Boolean b) -> b
             | Some table ->
-                T.get "credential_broker" table = Some (T.Boolean true)
+                T.get "enabled" table = Some (T.Boolean true)
             | None -> false
           in
-          if not configured then false
-          else
-            let trusted_enabled =
-              match network_proxy with
-              | Some table ->
-                  T.get "enabled" table = Some (T.Boolean true)
-              | None -> false
-            in
-            let requirement_layers =
-              (match read_file options.system_requirements_path with
-               | Ok (Some contents) ->
-                   [
-                     {
-                       Req.source =
-                         Req.System_requirements_toml
-                           { file = options.system_requirements_path };
-                       contents;
-                       base_dir =
-                         Some
-                           (Filename.dirname
-                              options.system_requirements_path);
-                     };
-                   ]
-               | _ -> [])
-              @ options.extra_requirements_layers
-            in
-            let managed_network_enabled, feature_pin =
-              match
-                Req.compose_requirements ~hostname:options.hostname
-                  requirement_layers
-              with
-              | Ok (Some req) ->
-                  ( (match
-                       T.get_path [ "network"; "enabled" ] req.Req.raw
-                     with
-                    | Some (T.Boolean b) -> Some b
-                    | _ -> None),
-                    List.assoc_opt "network_proxy"
-                      req.Req.feature_requirements )
-              | _ -> (None, None)
-            in
-            Codex_config_shallow_pin_semantics
-            .apply_credential_broker_requirements
-              ~state:
-                (if trusted_enabled then
-                   Codex_config_shallow_pin_semantics.Broker_enabled
-                 else Codex_config_shallow_pin_semantics.Broker_disabled)
-              ~requirements_credential_masking:None
-              ~trusted_credential_masking:None
-              ~requirements_network_proxy:feature_pin
-              ~trusted_network_proxy_enabled:trusted_enabled
-              ~managed_network_enabled
-            = Codex_config_shallow_pin_semantics.Broker_enabled
+          ( Shallow.apply_credential_broker_requirements ~state:initial
+              ~requirements_credential_masking:masking_pin
+              ~trusted_credential_masking:trusted_masking
+              ~requirements_network_proxy:network_proxy_pin
+              ~trusted_network_proxy_enabled ~managed_network_enabled,
+            Shallow.credential_broker_provider_env_keys merged_so_far )
         in
+        let project_warnings = ref [] in
         (* discover_project_layers (loader/mod.rs): only dirs
            carrying a .codex directory are project layers (the
            user codex_home itself is skipped); a missing
@@ -2006,42 +2028,24 @@ let load options =
                   .root_checkout_hooks_folder checkout dir
                 in
                 let make config load_hooks =
-                  let config =
-                    if trusted then L.strip_project_local_denylist config
-                    else config
+                  (* sanitize_project_config runs for disabled
+                     layers too; the ignored-keys warning only
+                     fires for enabled layers. *)
+                  let config, ignored_keys =
+                    Codex_config_shallow_pin_semantics
+                    .sanitize_project_config_broker ~broker:broker_state
+                      ~trusted_provider_env_keys:broker_provider_env_keys
+                      config
                   in
-                  (* credential broker enabled (loader/mod.rs
-                     sanitize_project_config): project shell_snapshot
-                     and shell profile hooks are stripped *)
-                  let config =
-                    if trusted && broker_enabled then
-                      match config with
-                      | T.Table entries ->
-                          T.Table
-                            (List.map
-                               (fun (key, value) ->
-                                 match (key, value) with
-                                 | "features", T.Table fields ->
-                                     ( key,
-                                       T.Table
-                                         (List.filter
-                                            (fun (k, _) ->
-                                              k <> "shell_snapshot")
-                                            fields) )
-                                 | "shell_environment_policy", T.Table fields
-                                   ->
-                                     ( key,
-                                       T.Table
-                                         (List.filter
-                                            (fun (k, _) ->
-                                              k
-                                              <> "experimental_use_profile")
-                                            fields) )
-                                 | _ -> (key, value))
-                               entries)
-                      | other -> other
-                    else config
-                  in
+                  if trusted && ignored_keys <> [] then
+                    project_warnings :=
+                      Printf.sprintf
+                        "Ignored unsupported project-local config keys \
+                         in %s: %s. If you want these settings to apply, \
+                         manually set them in your user-level config.toml."
+                        file
+                        (String.concat ", " ignored_keys)
+                      :: !project_warnings;
                   let config_result =
                     if load_hooks then
                       Codex_config_shallow_pin_semantics
@@ -2089,6 +2093,7 @@ let load options =
             dirs
         in
         let* () = go project_dirs in
+        project_startup_warnings := List.rev !project_warnings;
         (* load_result trust: explicit cwd decision wins, else the
            closest disabled layer's decision (loader/mod.rs) *)
         (match saved_decision cwd with
@@ -2269,7 +2274,8 @@ let load options =
        of the merged effective config attributed per carrying
        layer, plus unknown fields of the original requirements
        layers under their own schema *)
-    (match
+    !project_startup_warnings
+    @ (match
        Codex_config_loader_blocked_surfaces
        .ignored_config_warning_with_requirements ~layers
          ~requirements:!requirements_layers_for_warning

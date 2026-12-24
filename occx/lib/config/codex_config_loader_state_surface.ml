@@ -694,11 +694,13 @@ let validate_gcp_credential_file config =
       err "gcp credential_file must be an absolute path"
   | _ -> Ok ()
 
-let sandbox_mode_for_executor ~platform ~level =
-  match (platform, level) with
-  | _, "read-only" -> "read-only"
-  | "windows", _ -> "workspace-write"
-  | _, level -> level
+(* config_toml.rs effective_sandbox_mode(mode, platform, level):
+   workspace-write on Windows with the sandbox disabled falls back
+   to read-only; every other combination keeps the mode. *)
+let sandbox_mode_for_executor ~mode ~platform ~level =
+  if mode = "workspace-write" && platform = "windows" && level = "disabled"
+  then "read-only"
+  else mode
 
 (* ---------- mcp_ema.rs authority ---------- *)
 
@@ -735,11 +737,107 @@ let xaa_opt_in_allowed source = ema_source_allowed source
 
 (* ---------- mcp_header_helper.rs ---------- *)
 
-let header_helper_env ~selected_entry_env ~other_env =
-  (* environment follows the config entry that selected the executable *)
-  match selected_entry_env with
-  | Some _ as env -> env
-  | None -> other_env
+let accepts_helper_grants = function
+  | LS.User _ | LS.System _ | LS.Enterprise_managed _ | LS.Mdm _
+  | LS.Legacy_managed_config_toml_from_file _
+  | LS.Legacy_managed_config_toml_from_mdm ->
+      true
+  | LS.Packaged_defaults _ | LS.Project _ | LS.Session_flags -> false
+
+(* resolve_http_headers_helper_env: the highest-priority entry that
+   sets the helper path decides; it grants its variable list only
+   when no higher entry displaced the grant (url or env-vars
+   override), the entry is user/administrator config, and its URL
+   matches the effective server URL.  A deciding entry without a
+   variable list leaves env_vars unset (None); a displaced or
+   untrusted grant revokes to Some []. *)
+let resolve_http_headers_helper_env ~layers ~name ~url ~command =
+  let rec go grant_displaced = function
+    | [] -> None
+    | (layer : LS.config_layer) :: rest -> (
+        match
+          Option.bind (T.get "mcp_servers" layer.config) (T.get name)
+        with
+        | None -> go grant_displaced rest
+        | Some entry -> (
+            let names = T.get "http_headers_helper_env_vars" entry in
+            match T.get "http_headers_helper" entry with
+            | None ->
+                go
+                  (grant_displaced || T.get "url" entry <> None
+                  || names <> None)
+                  rest
+            | Some (T.String entry_command)
+              when entry_command = command -> (
+                match names with
+                | Some (T.Array items) ->
+                    let granted =
+                      (not grant_displaced)
+                      && accepts_helper_grants layer.name
+                      && T.get "url" entry = Some (T.String url)
+                    in
+                    Some
+                      (if granted then
+                         List.filter_map
+                           (function T.String n -> Some n | _ -> None)
+                           items
+                       else [])
+                | _ -> None)
+            | Some _ -> None))
+  in
+  go false (List.rev layers)
+
+(* validate_http_headers_helper_grants: a non-empty variable list
+   needs user/administrator config specifying URL, absolute helper
+   path and valid names in the same entry; an empty list needs no
+   authorization. *)
+let validate_http_headers_helper_grants (layer : LS.config_layer) =
+  match T.get "mcp_servers" layer.config with
+  | Some (T.Table servers) ->
+      List.fold_left
+        (fun acc (name, entry) ->
+          let* () = acc in
+          match T.get "http_headers_helper_env_vars" entry with
+          | None | Some (T.Array []) -> Ok ()
+          | Some names ->
+              let error reason =
+                err
+                  "mcp_servers.%s.http_headers_helper_env_vars %s in %s"
+                  name reason
+                  (LS.format_config_layer_source layer.name
+                     LS.config_toml_file)
+              in
+              if not (accepts_helper_grants layer.name) then
+                error "requires user or administrator config"
+              else if
+                (match T.get "url" entry with
+                | Some (T.String _) -> false
+                | _ -> true)
+                || (match T.get "http_headers_helper" entry with
+                   | Some (T.String path) ->
+                       path = "" || path.[0] <> '/'
+                   | _ -> true)
+              then
+                error
+                  "requires a URL and an absolute helper path in the \
+                   same entry"
+              else
+                match names with
+                | T.Array items
+                  when List.for_all
+                         (function
+                           | T.String n ->
+                               n <> "" && not (String.contains n '=')
+                               && not (String.contains n '\000')
+                           | _ -> false)
+                         items ->
+                    Ok ()
+                | _ ->
+                    error
+                      "must be a list of valid environment variable \
+                       names")
+        (Ok ()) servers
+  | _ -> Ok ()
 
 (* ---------- model_provider_requirements.rs ---------- *)
 
