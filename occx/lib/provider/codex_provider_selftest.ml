@@ -14625,6 +14625,208 @@ let () =
      in
      fetch_ok && dup_ok && gates_ok && ME.registry_count = 44);
 
+
+  check "r32 http pool policy/redirect/cache"
+    (let module HP = P.Codex_provider_http_pool_execution_semantics in
+     let controller = HP.network_policy_controller_default () in
+     let policy = HP.controller_policy controller in
+     let unavailable_ok =
+       HP.network_policy_acquire policy "https://api.openai.com/v1"
+       = Error HP.Unavailable
+     in
+     let published =
+       HP.controller_publish controller 0
+         (HP.Restricted { allowed_hosts = [ "api.openai.com" ] })
+     in
+     let permit =
+       match HP.network_policy_acquire policy "https://api.openai.com/v1" with
+       | Ok permit -> permit
+       | Error _ -> { HP.inner = None }
+     in
+     let denied_ok =
+       HP.network_policy_acquire policy "https://evil.example/v1"
+       = Error HP.Destination_denied
+       && HP.network_policy_acquire policy "http://api.openai.com/v1"
+          = Error HP.Destination_denied
+       && HP.network_policy_acquire_for_unsupported_sdk policy
+          = Error HP.Unsupported_transport
+     in
+     HP.network_policy_invalidate policy;
+     let revoked_ok =
+       HP.network_permit_check permit = Error HP.Revoked
+       && HP.network_policy_revision policy = 1
+     in
+     (* Pool redirect: cross-origin hop strips sensitive headers,
+        route cache reuses one client, default-port origin equal. *)
+     let factory =
+       HP.factory_with_sensitive_header_protection
+         (HP.http_client_factory_new HP.Respect_system_proxy)
+     in
+     let seen = ref [] in
+     let host _plan _route request_logging default_headers =
+       Ok
+         (HP.transport_client_new ~plan:_plan ~route:_route ~request_logging
+            ~default_headers (fun request ->
+              seen := request :: !seen;
+              if List.length !seen = 1 then
+                Ok
+                  (HP.http_response_new ~status:302
+                     ~headers:
+                       [ HP.header "location" "https://other.example:443/next" ]
+                     ~body:"" ~url:request.HP.url)
+              else
+                Ok
+                  (HP.http_response_new ~status:200 ~headers:[] ~body:"ok"
+                     ~url:request.HP.url)))
+     in
+     let pool =
+       HP.pool_new ~host ~resolve_route:(fun _ -> Ok HP.Direct) factory HP.Api
+     in
+     let request =
+       {
+         (HP.http_request_new "GET" "https://api.openai.com:443/start") with
+         HP.headers =
+           [
+             HP.header ~sensitive:true "x-secret" "s";
+             HP.header "authorization" "Bearer t";
+           ];
+       }
+     in
+     let redirect_ok =
+       match HP.pool_execute pool request with
+       | Ok (response, _) ->
+           response.HP.status = 200 && response.HP.body = "ok"
+           && List.length !seen = 2
+           && (match !seen with
+              | second :: _ ->
+                  not (HP.headers_contain second.HP.headers "x-secret")
+                  && not (HP.headers_contain second.HP.headers "authorization")
+                  && HP.headers_get second.HP.headers "referer"
+                     = Some "https://api.openai.com/"
+              | [] -> false)
+       | Error _ -> false
+     in
+     let origin_ok =
+       P.Codex_http_engine.same_origin "https://a.example"
+         "https://a.example:443/x"
+       && not
+            (P.Codex_http_engine.same_origin "https://a.example"
+               "https://a.example:8443/x")
+     in
+     unavailable_ok && published && denied_ok && revoked_ok && redirect_ok
+     && origin_ok && HP.registry_count = 58);
+
+  check "r32 http transport request/cookies/retry-after"
+    (let module HP = P.Codex_provider_http_pool_execution_semantics in
+     let module HT = P.Codex_provider_http_transport_execution_semantics in
+     let module J = P.Codex_json in
+     let private_body =
+       HT.encoded_json_with_private_json
+         (HT.encoded_json_encode (J.obj [ ("a", J.int 1) ]))
+         "{\"a\":1,\"private\":true}"
+     in
+     let request =
+       {
+         (HT.transport_request_new "POST" "https://api.openai.com/v1") with
+         HT.req_body = Some (HT.Body_encoded_json private_body);
+       }
+     in
+     let private_ok =
+       HT.request_prepare_body_for_send request
+       = Error "private JSON requires Request::into_prepared"
+       && HT.encoded_json_trace_bytes private_body = "{\"a\":1}"
+       && (match HT.request_into_prepared request with
+          | Ok prepared -> (
+              match prepared.HT.req_body with
+              | Some (HT.Body_encoded_json body) ->
+                  body.HT.prepared && body.HT.private_body
+                  && HT.encoded_json_trace_bytes body = "{\"a\":1}"
+              | _ -> false)
+          | Error _ -> false)
+     in
+     let jar = HT.cookie_jar_create () in
+     HT.jar_set_cookies ~now_ms:1000.0 jar
+       [
+         "__cflb=west; Path=/backend-api; Secure";
+         "session=nope; Path=/; Secure";
+       ]
+       "https://chatgpt.com/backend-api/codex";
+     let cookie_ok =
+       HT.jar_cookies ~now_ms:1000.0 jar
+         "https://chatgpt.com/backend-api/ps"
+       = Some "__cflb=west"
+       && HT.jar_cookies ~now_ms:1000.0 jar "https://chatgpt.com/other"
+          = None
+       && HT.jar_cookies ~now_ms:1000.0 jar "https://api.openai.com/backend-api/ps"
+          = None
+     in
+     let retry_ok =
+       (match
+          HT.retry_after_from_header ~wall_now_ms:0.0 ~now_ms:1000.0 " 5 "
+        with
+       | Some retry -> HT.retry_after_deadline retry = 6000.0
+       | None -> false)
+       && (match
+             HT.retry_after_from_header ~wall_now_ms:0.0 ~now_ms:0.0
+               "Sun, 06 Nov 1994 08:49:37 GMT"
+           with
+          | Some retry -> HT.retry_after_deadline retry = 784111777000.0
+          | None -> false)
+       && HT.retry_after_from_header ~wall_now_ms:0.0 ~now_ms:0.0 "-3" = None
+     in
+     private_ok && cookie_ok && retry_ok && HT.registry_count = 52);
+
+  check "r32 http transport execute limits/errors"
+    (let module HP = P.Codex_provider_http_pool_execution_semantics in
+     let module HT = P.Codex_provider_http_transport_execution_semantics in
+     let make_transport status body =
+       let client =
+         HP.transport_client_new
+           ~plan:(HP.builder_base_plan (HP.http_client_builder_new ()))
+           ~route:HP.Direct ~request_logging:HP.Logging_disabled
+           ~default_headers:[] (fun request ->
+             Ok
+               (HP.http_response_new ~status
+                  ~headers:[ HP.header "retry-after" "2" ] ~body
+                  ~url:request.HP.url))
+       in
+       HT.reqwest_transport_new client
+     in
+     let request =
+       {
+         (HT.transport_request_new "GET" "https://api.openai.com/v1") with
+         HT.response_body_limit_bytes = Some 4;
+       }
+     in
+     let too_large_ok =
+       match
+         HT.transport_execute ~wall_now_ms:0.0 ~now_ms:(fun () -> 0.0)
+           (make_transport 200 "12345") request
+       with
+       | Error (HT.Transport_response_too_large { max_bytes = 4 }) -> true
+       | _ -> false
+     in
+     let http_error_ok =
+       match
+         HT.transport_execute ~wall_now_ms:0.0 ~now_ms:(fun () -> 0.0)
+           (make_transport 429 "slow") request
+       with
+       | Error (HT.Transport_http { status = 429; body = Some "slow"; retry_after = Some retry; _ }) ->
+           HT.retry_after_deadline retry = 2000.0
+       | _ -> false
+     in
+     let bounded_diag_ok =
+       (* Oversized error body still surfaces ResponseTooLarge,
+          not the HTTP status. *)
+       match
+         HT.transport_execute ~wall_now_ms:0.0 ~now_ms:(fun () -> 0.0)
+           (make_transport 500 "12345") request
+       with
+       | Error (HT.Transport_response_too_large _) -> true
+       | _ -> false
+     in
+     too_large_ok && http_error_ok && bounded_diag_ok);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

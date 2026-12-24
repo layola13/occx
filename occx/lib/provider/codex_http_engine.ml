@@ -65,6 +65,18 @@ let max_redirects = 10
 let is_redirect status =
   List.mem status [ 301; 302; 303; 307; 308 ]
 
+(* port_or_known_default: an explicit default port is the same
+   origin as no port (round-32 fix; was raw port equality). *)
+let port_or_known_default (url : Codex_http_client.url_parts) =
+  match url.Codex_http_client.port with
+  | Some _ as port -> port
+  | None -> (
+      match url.Codex_http_client.scheme with
+      | "http" | "ws" -> Some 80
+      | "https" | "wss" -> Some 443
+      | "ftp" -> Some 21
+      | _ -> None)
+
 let same_origin previous next =
   match
     ( Codex_http_client.parse_url previous, Codex_http_client.parse_url next )
@@ -72,7 +84,7 @@ let same_origin previous next =
   | Some a, Some b ->
       a.Codex_http_client.scheme = b.Codex_http_client.scheme
       && a.Codex_http_client.host = b.Codex_http_client.host
-      && a.Codex_http_client.port = b.Codex_http_client.port
+      && port_or_known_default a = port_or_known_default b
   | _ -> false
 
 let resolve_redirect_url ~current ~location =
@@ -142,10 +154,19 @@ let insert_referer ~headers ~previous ~next =
       then headers
       else
         let host = Option.value prev.Codex_http_client.host ~default:"" in
+        (* Url serialization drops an explicit default port and
+           an empty path serializes as "/" (round-32 fix). *)
         let port_part =
           match prev.Codex_http_client.port with
-          | Some port -> ":" ^ string_of_int port
-          | None -> ""
+          | Some port
+            when Some port
+                 <> (match prev.Codex_http_client.scheme with
+                    | "http" | "ws" -> Some 80
+                    | "https" | "wss" -> Some 443
+                    | "ftp" -> Some 21
+                    | _ -> None) ->
+              ":" ^ string_of_int port
+          | _ -> ""
         in
         let referer =
           if same_origin previous next then
@@ -154,8 +175,12 @@ let insert_referer ~headers ~previous ~next =
               | Some q -> "?" ^ q
               | None -> ""
             in
-            prev.Codex_http_client.scheme ^ "://" ^ host ^ port_part
-            ^ prev.Codex_http_client.path ^ query_part
+            let path =
+              if prev.Codex_http_client.path = "" then "/"
+              else prev.Codex_http_client.path
+            in
+            prev.Codex_http_client.scheme ^ "://" ^ host ^ port_part ^ path
+            ^ query_part
           else prev.Codex_http_client.scheme ^ "://" ^ host ^ port_part ^ "/"
         in
         headers @ [ ("referer", referer) ]
@@ -169,8 +194,6 @@ let execute_with_redirects ~send ~protect_sensitive_headers
     | Error e -> Error e
     | Ok response ->
         if not (is_redirect response.T.status) then Ok response
-        else if redirects >= max_redirects then
-          Error "too many redirects"
         else
           (match
              List.find_map
@@ -190,6 +213,20 @@ let execute_with_redirects ~send ~protect_sensitive_headers
                    with
                    | None -> Ok response
                    | Some (meth, drop_body) ->
+                       (* Upstream order: scheme, then limit, after
+                          the next request exists (round-32 fix). *)
+                       let scheme =
+                         match Codex_http_client.parse_url next_url with
+                         | Some parsed -> parsed.Codex_http_client.scheme
+                         | None -> ""
+                       in
+                       if scheme <> "http" && scheme <> "https" then
+                         Error
+                           ("redirect target uses unsupported URL scheme: "
+                           ^ scheme)
+                       else if redirects >= max_redirects then
+                         Error "too many redirects"
+                       else
                        let headers =
                          if drop_body then
                            List.filter

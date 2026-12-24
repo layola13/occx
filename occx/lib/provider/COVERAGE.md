@@ -6592,3 +6592,80 @@ round-30 configured-provider module, ModelsClient from the
 round-29 endpoint module, dispatch-target matching from
 Codex_gateway_discovery; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 32: http-client pool + transport execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_http_pool_execution_semantics 1,977,
+codex_provider_http_transport_execution_semantics 1,485)
+transcribe the executing layer earlier rounds left as policy
+shaping over supplied state — network_policy.rs whole
+(controller publish/unavailable revision gating, permit
+revocation, restrict intersection, account binding, acquire
+ladders), outbound_proxy.rs factory surface (sensitive-header
+protection, network policy, system-proxy fallback gate, ChatGPT
+cookies, resolve/async/cached route, reuse key), client_builder
+.rs whole (every setter, build_client{,_without_request_logging},
+build_with_tls/macos_rustls, build_respecting_outbound_proxy_
+policy pooled vs fixed arms, build_for_resolved_route explicit
+roots, build_direct and legacy custom-CA fallback terminals with
+reuse-key latch, base builder op order), client.rs whole
+(HttpClient/TransportClient execute + logging, apply_default_
+headers, trace-header injection), tls_backend_fallback.rs whole
+(rustls cache 16-destination eviction + route-client cleanup,
+retryable-TLS classification incl. Schannel code), and
+route_aware_client_pool.rs + execution.rs whole (error
+failure_class/status/is_* surface, every constructor/with_* arm,
+client_for_url resolver + unix-socket identity eviction +
+double-checked route cache + custom-CA build ladder + 16-route
+eviction, send_authorized redirect loop with per-hop permit,
+draft build, Proxy-Authorization stripping on socket/route
+change, remaining timeout, private-body redirect prevention,
+windows proxy-auth and rustls retries, scheme/limit/same-origin/
+sensitive-header/Referer handling); request.rs whole
+(EncodedJsonBody private/trace/omit semantics, into_prepared,
+prepare wire/body gates, zstd conflict + content-type default),
+request_builder.rs whole (direct/routed, error latching,
+same-origin gate, bearer sensitive marking, json/query/body/
+stream, send), transport.rs whole (ReqwestTransport send/map
+errors, execute/stream error-body ladders with bounded-body
+hiding rules, bounded stream/bytes limits), response.rs whole
+(permit-bound bytes/text/json/chunk/stream, error_for_status,
+policy body), route_aware_redirect.rs, retry_after.rs (delay
+and HTTP-date arms), error.rs, header_map.rs (request-id
+accessors/summary with sensitive filtering), and
+chatgpt_cloudflare_cookies.rs whole (shared jar with domain/
+path/secure/max-age scoping, allowlist filter, configured-cookie
+merge, factory header/store arms, wss rewrite).  58+52 registry
+entries.  Production deviations fixed in codex_http_engine:
+same_origin now compares port_or_known_default (explicit :443
+equals no port; was raw port equality), insert_referer drops an
+explicit default port and serializes an empty path as "/"
+(Url serialization), and execute_with_redirects determines the
+next request before the scheme and redirect-limit checks in
+upstream order (was limit-first with no scheme check, so a
+limit-hop redirect without Location errored instead of
+returning the response).  Missing remains 0: no registry entry
+was removed or renamed.
+
+Verification: TMPDIR under ~/workspace/.tmp-cache unique
+subdir, dune build -j 2 with a unique --build-dir (provider
+selftest target) passes; codex_provider_selftest 629 ok lines,
+all self-checks passed (3 new checks: network-policy
+publish/deny/invalidate-revoke + pool cross-origin redirect
+sensitive-header strip/referer + default-port origin; private
+JSON prepare/trace + cookie jar path/host scoping + Retry-After
+delay/HTTP-date; transport bounded-limit vs HTTP-error vs
+oversized-error-body ladders).  Remaining shallow surface:
+0 registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; reqwest clients are host records with send/build
+injectable where upstream holds reqwest types, async
+cancellation collapses to permit revocation checked at the same
+points.  Overlap registered only: route/env resolution from
+Codex_http_client/Codex_platform_proxy, redirect shaping and
+zstd from Codex_http_engine, URL/host policy from
+Codex_http_client; nothing replaced.  ococ overlap unchanged.
