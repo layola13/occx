@@ -4919,3 +4919,71 @@ live-test surface); fixture/helper definition data
 is upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.  Constant values and fixture
 payloads deliberately not copied.
+
+## Completeness deepening round 21: unit-test fixture/helper definition surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the unit/fixture surface.  Rounds 17-19 pinned
+the 447 unit cases (cli/src 357 + exec/src 76 +
+arg0/src 14, 49 files) by environment/configuration,
+network and async/time, and round 20 transcribed the
+live-test fixture/helper definitions, but every unit
+round extracted case bodies only -- the helper and
+fixture definitions the cases drive, and the module
+wiring mounting the test files, were never
+transcribed.  Independently re-extracted from upstream
+52baeae over the test scope of the 49 registry files
+(whole file for the 28 *_tests.rs, #[cfg(test)] mod
+tests body for the 21 inline files, container mod not
+an item) plus the 28 #[path] wiring declarations
+wherever declared (string/comment/raw-string aware;
+extracted case set equals the assertion registry
+exactly, 447 cases, no duplicates): 108 non-case items
+in 41 files, reconciling exactly 501 fn definitions
+in test scope = 447 cases + 54 helpers.  Helper_fn 54
+(async 6; free 41, &self 8, &mut self 4, &'a self 1;
+params 0/1/2/3/4/6 = 17/19/8/6/3/1; returns () 13,
+HumanOutputOptions 4, String 3), Module_decl 28 (all
+#[path] wiring mounting a *_tests.rs file, 20 named
+tests + 8 named for their file; no file/inline mod),
+Fixture_const 12 (&str 11, u32 1; CHILD x4 and
+PROMPT x4 all fn-parented,
+CLOUD_MANAGED_PERMISSION_PROFILE_REQUIREMENTS twice
+at top level; values not copied), Impl_block 6 (4
+trait impls, no Drop), Fixture_struct 6 (all
+named-field), Fixture_enum 1 (Failure), Type_alias 1
+(Writer, inside the MakeWriter impl); zero
+trait/union/static/macro_rules and zero pub items.
+Areas cli 82, exec 22, arg0 4; cfg-gated 29 (28
+wiring: 27 cfg(test) + 1 cfg(all(test, unix)) for
+daemon_update_tests, plus write_macos_bundle under
+cfg(target_os = "macos")).  Parenting top-level 85,
+impl 15, fn 8 (every fn-parented item a const; no
+struct/enum/impl inside a case or helper); longest
+sample_report 111 lines, 1,074 spanned lines total.
+Same-file uses within test scope 333 (heaviest
+assert_detail 30, app_server_from_args 22,
+finalize_resume_from_args 15); 10 named zero-use
+items, each explained (9 trait-invoked,
+CURRENT_SESSION only inside a format string).  21 of
+49 registry files define an item (login.rs only its
+2 wiring decls), 28 define nothing outside their
+cases, 20 wiring-only parent files outside the
+registry.  Deepened in
+codex_cli_unit_test_fixture_surface (826 lines, typed
+kind/area variants, wired into codex_cli_selftest:
+1,050 checks, 0 failures; dune build -j 2, isolated
+build dir + TMPDIR=~/workspace/.tmp-cache).  Goldens
+pin every aggregate, the 501 = 447 + 54
+reconciliation, the 41 = 21 registry + 20 wiring-only
+file relation, parenting, cfg and detail shapes.
+Remaining untranscribed cli surface: none known;
+correctness replay of the 447 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+unit-test surface); fixture/helper definition data
+is upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.  Constant values and fixture
+payloads deliberately not copied.
