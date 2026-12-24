@@ -5095,3 +5095,67 @@ overlap found to register (ococ has no codex
 unit-test surface); import data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
+
+## Completeness deepening round 24: live-test attribute surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the live/annotation surface.  Rounds 2 and
+4-10, 14-16, 20 and 22 pinned the 424 live cases
+(doctor 18 + integration 270 + exec 136) by outcome,
+failure channel, stimulus, expected output, exit
+status, filesystem fixture, JSON, process lifecycle,
+network, environment, configuration, fixture/helper
+definitions and imports, but the attribute layer
+every case, helper and file stands under was never
+transcribed as its own surface (round 2 recorded
+only per-case kind and cfg gate).  Independently
+re-extracted from upstream 52baeae over all 67
+live-test .rs files (63 registry + 4 support;
+string/comment/raw-string aware; a line-anchored
+census reconciles exactly 579 outer attributes, the
+31 inner #![...] being precisely what it cannot
+see): 610 attributes in 66 files, only
+cli/tests/common/remote_exec.rs carrying none.
+Heads tokio::test 284, cfg 162, test 140, allow 12,
+path 7, derive 3, cfg_attr 2 -- seven heads, 32
+distinct bodies; zero census ignore (both ignores
+ride inside cfg_attr(windows, ignore = ...), the
+sole multiline attributes, reasons verbatim),
+should_panic, doc, inline, must_use, deprecated.
+Test attributes are the registry: 140 + 284 = 424,
+target fn set and per-case kind (Sync 140,
+Tokio_current 189, Tokio_multi 95 = w2 89/w4 5/w1 1)
+equal to round 2 exactly.  Inner 31 in 25 files:
+cfg 19 whole-file gates and allow 12 (every allow
+inner, no item-level lint suppression), 6 exec
+suite files carrying both.  Outer cfg 143 by target
+fn 57 (47 cfg-gated cases matching round 2 + 10
+helpers), let 29, use 21, if 10, expr 6, block 4,
+macro 3, mod 3, const 2, tuple element 2, statement
+2, variant/arm/enum/impl 1 each; complementary cfg
+pairs on same-named let/const are alternatives, not
+stacks.  Stacking 51 adjacent outer pairs, never a
+triple (cfg+tokio 22, tokio+cfg 18, cfg+test 7,
+cfg+path 2, test/tokio+cfg_attr 1 each; #[path]
+under a whole-file inner cfg is not a stack).
+Placement top-level 551, fn-parented 58,
+enum-parented 1.  Domains integration 380/39 files,
+exec 194/22, doctor 30/2, support 6/3 (no support
+test attribute).  Deepened in
+codex_cli_live_test_attribute_surface (1,180 lines,
+typed kind/domain variants, wired into
+codex_cli_selftest: 1,188 checks, 0 failures; dune
+build -j 2, isolated build dir + TMPDIR=
+~/workspace/.tmp-cache).  Goldens pin every
+aggregate, the 66 = 63 registry + 3 support file
+relation, exact test-target set and kind agreement
+against round 2, stacking, parenting and shape/flag
+agreement.  Remaining untranscribed cli surface:
+none known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); attribute data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
