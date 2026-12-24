@@ -5549,3 +5549,74 @@ dune run this round; ocamlc -stop-after parsing green on the new
 module, selftest and codex_guardian_review.ml; selftest gains 3
 checks (372 expected, unverified until integrator build).
 No commit/push (integrator).
+
+## Completeness deepening round 26: guardian-v3 board/inbox/delivery/tools (2026-12-25)
+
+Census at 2dd2123a vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  A non-test function-name sweep over the
+sandbox-adjacent crates found guardian-context and
+ext/guardian-reviewer production names all present in sandbox
+modules (rounds 22-25) bar shallow-summary helpers, while
+ext/guardian-v3 was named by no sandbox module beyond its shadow
+metric names.  Deepened 53 bodies semantic 1:1 in
+codex_guardian_v3_board_inbox_semantics.ml (1,867 lines, semantic
+name, <= 2,000): lib 5 (board_retrieval/board_instructions
+trim-or-default strategy + review rules verbatim,
+local_board_options/local_board guardian namespace,
+delete_local_boards), sampling 1 (context_input guardian
+namespace FunctionCallOutput over to_json_string_bounded),
+delivery 6 (post_policy half-window min, evidence_item ordinal
+gate + oversized routing, truncated_notification metadata-budget
+wording, fit_record largest-text-first trimming with excerpt
+fallback, text_fields per payload type, fit_text JSON-escape
+aware shrink loop over truncate_middle_with_marker), feedback 4
+(RootWorker-over-ActorReviewer selection, warn-and-None,
+serialize_evidence pretty originals, Channel::from, render_board
+type=board pretty bytes), conversation 2 (read_inbox delivered
+gate, start ephemeral/shadow/persistent option mutations +
+allowed-tool allowlist incl. guardian_board.submit_verdict +
+post_policy wiring), inbox 18 (LiveDelivery new/from_cursor/
+cursor/acknowledge/register/subscribers/append with
+published-post retry dedup + subscriber snapshot before record +
+out-of-order wording, InboxPost::evidence, Drop/close
+unsubscribe-all, unsubscribe empty-channel removal, record_post
+same-ordinal dedup, subscriptions_and_len/subscribed_channels
+ThreadNotFound, set_subscription validate-on-subscribe +
+new-channel flag, len, read_posts board/caller/range gates +
+page-size 20 paging + window admission with has_more; cfg(test)
+queued_posts stays test-registry), retrieval tools 8 (binding
+namespace/identity gates + json-search pointer
+/original/payload/arguments, for_fork fixed channels,
+live-vs-fork subscribed/set subscription, tool_names
+guardian_board allowlist, tools extension order, contributor
+binding+replies, install capabilities-only), subscription tools
+9 (names/table verbatim, template-derived specs retaining
+limit/cursor or channel_name with required channel_name,
+parallel only for list, handle 128 KiB argument cap +
+response_byte_budget direct/code-mode, list_error 512-char cap,
+list halving re-page loop, change response shape + budget gate +
+description-on-new-subscription sort_all_objects).  Delegates
+transcribed where executed: EvidenceCursor pending/acknowledge,
+BatchInterruption/check_active, message-board validate_channel
+(512-byte/control/edge-whitespace wording) and paginate
+(base64url u32 cursor, limit cap 50), Page serialization.
+Production deviations: none found in the overlapped surface
+(no prior sandbox board/inbox pins existed; shadow inbox wording
+and transcript truncation re-verified against upstream); the
+only correction was inside the new module (LIVE_READ_TOOLS order
+and Replies::name = guardian_board.submit_verdict verified
+against upstream before landing).  Host effects (board storage,
+thread spawn, registry, model catalog, uuid/clock,
+spawn_blocking, tracing) enter as injected inputs; no platform
+arms, platform_verified = false.  Approximations in module
+header (synchronous async boundary, posting-lock flags, Weak
+alive flag, explicit _drop, string identities, RawValue
+re-render byte accounting, Display-string errors).  ococ overlap
+registered only: no ococ guardian-v3 board/inbox code.  Per task
+instruction no dune/git run this round; ocamlc -stop-after
+parsing green on the new module and selftest, typing green
+against the existing build objects (round-25 module compiled
+alongside), and the 3 new selftest checks run green in a stub-
+dependency driver (375 expected total, unverified until
+integrator build).  No commit/push (integrator).

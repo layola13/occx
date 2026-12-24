@@ -10280,6 +10280,216 @@ let () =
              G.Reviewer_auto_review));
 
 
+  check "round26 guardian v3 board instructions delivery fitting"
+    (let module M = Codex_guardian_v3_board_inbox_semantics in
+     let instructions = M.board_instructions (Some "  custom strategy  ") in
+     M.deepened_count = 53
+     && not M.platform_verified
+     && String.length instructions > 20
+     && String.sub instructions 0 15 = "custom strategy"
+     && (match M.board_retrieval None with
+         | M.Retrieval_extension text ->
+             String.length text > 100
+             && String.sub text 0 18 = "For the first revi")
+     && M.post_policy (M.Policy_tokens 10_000) 4_000 = M.Policy_bytes 8_000
+     && M.post_policy (M.Policy_bytes 100) 4_000 = M.Policy_bytes 100
+     && (match
+           M.evidence_item 7 "msg-1"
+             "{\"id\":{\"ordinal\":7},\"original\":{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"content\":\"hello\"}}}"
+             (M.Policy_bytes 10_000)
+         with
+         | Ok item ->
+             item.M.item_name = Some "guardian_original_evidence"
+             && item.M.item_namespace = Some "guardian"
+         | Error _ -> false)
+     && (match
+           M.evidence_item 8 "msg-1"
+             "{\"id\":{\"ordinal\":7},\"original\":{}}" (M.Policy_bytes 10_000)
+         with
+         | Error "selected board post has a different source ordinal" -> true
+         | _ -> false)
+     && (let big = String.make 5_000 'x' in
+         match
+           M.evidence_item 1 "msg-2"
+             (Printf.sprintf
+                "{\"id\":{\"ordinal\":1},\"original\":{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"arguments\":\"%s\"}}}"
+                big)
+             (M.Policy_bytes 400)
+         with
+         | Ok item ->
+             String.length item.M.item_output_text <= 400
+             && String.length item.M.item_output_text > 100
+         | Error _ -> false)
+     && M.validate_channel "topic" = Ok ()
+     && (match M.validate_channel " topic" with
+         | Error (M.Invalid_request _) -> true
+         | _ -> false));
+
+  check "round26 guardian v3 inbox subscription append dedup"
+    (let module M = Codex_guardian_v3_board_inbox_semantics in
+     let delivery = M.live_delivery_new "root-1" in
+     let ids = ref 0 in
+     let new_id () =
+       incr ids;
+       "inbox-" ^ string_of_int !ids
+     in
+     let board =
+       { M.board_identity = "root-1";
+         board_storage_namespace = Some "guardian";
+         board_with_json_search = (fun _ -> Error (M.Other_codex_err "unused"));
+         board_append =
+           (fun _ _ ->
+             Ok { M.post_message_id = "post-1"; post_channel_name = "topic" });
+         board_read_post_texts_by_id =
+           (fun _ _ ->
+             Ok
+               [ "{\"id\":{\"ordinal\":1},\"original\":{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"content\":\"hi\"}}}" ]);
+         board_channel_description = (fun _ _ -> Ok (Some " limits ")) }
+     in
+     let inbox = M.live_delivery_register delivery ~new_id "actor-1" in
+     let subscribed =
+       M.actor_inbox_set_subscription inbox "topic" M.Subscribe
+     in
+     let resubscribed =
+       M.actor_inbox_set_subscription inbox "topic" M.Subscribe
+     in
+     let request =
+       { M.append_request_id = "r1";
+         append_destination_channel = "topic";
+         append_text = "text" }
+     in
+     let appended =
+       M.live_delivery_append delivery ~board ~request ~ordinal:1
+         ~deadline:M.Deadline_unlimited ~now_ms:0 ~cancelled:false
+         ~acquire_posting:(fun () -> Ok ())
+     in
+     let retried =
+       M.live_delivery_append delivery ~board ~request ~ordinal:1
+         ~deadline:M.Deadline_unlimited ~now_ms:0 ~cancelled:false
+         ~acquire_posting:(fun () -> Ok ())
+     in
+     let read =
+       M.actor_inbox_read_posts inbox ~actor:"actor-1" ~board ~range_start:0
+         ~range_end:1 ~window:10_000
+         ~estimate_item_tokens:(fun _ -> 10)
+         (fun post text -> M.inbox_post_evidence post text (M.Policy_bytes 10_000))
+     in
+     subscribed = Ok true && resubscribed = Ok false && appended = Ok ()
+     && retried = Ok () && M.actor_inbox_len inbox = 1
+     && !(inbox.M.inbox_post_count) = 1
+     && (match read with
+         | Ok inputs ->
+             List.length inputs.M.inputs_items = 1
+             && not inputs.M.inputs_has_more
+         | Error _ -> false)
+     && (match
+           M.actor_inbox_read_posts inbox ~actor:"actor-2" ~board
+             ~range_start:0 ~range_end:1 ~window:10
+             ~estimate_item_tokens:(fun _ -> 1)
+             (fun post text ->
+               M.inbox_post_evidence post text (M.Policy_bytes 100))
+         with
+         | Error "Guardian inbox opened with the wrong board or caller" -> true
+         | _ -> false));
+
+  check "round26 guardian v3 subscription tools list change feedback"
+    (let module M = Codex_guardian_v3_board_inbox_semantics in
+     let delivery = M.live_delivery_new "root-1" in
+     let board =
+       { M.board_identity = "root-1";
+         board_storage_namespace = Some "guardian";
+         board_with_json_search =
+           (fun pointer ->
+             if pointer = "/original/payload/arguments" then
+               Ok
+                 { M.board_identity = "root-1";
+                   board_storage_namespace = Some "guardian";
+                   board_with_json_search =
+                     (fun _ -> Error (M.Other_codex_err "unused"));
+                   board_append =
+                     (fun _ _ -> Error "unused");
+                   board_read_post_texts_by_id = (fun _ _ -> Ok []);
+                   board_channel_description =
+                     (fun _ _ -> Ok (Some "channel limits")) }
+             else Error (M.Other_codex_err "bad pointer"));
+         board_append = (fun _ _ -> Error "unused");
+         board_read_post_texts_by_id = (fun _ _ -> Ok []);
+         board_channel_description = (fun _ _ -> Ok None) }
+     in
+     match
+       M.live_retrieval_binding_new ~board ~caller:"actor-1" ~path:"/root/a"
+         ~delivery ~new_id:(fun () -> "inbox-1")
+     with
+     | Error _ -> false
+     | Ok binding ->
+         let tools =
+           M.subscription_tools binding M.retrieval_namespace
+             M.live_description ~warn_debug:(fun _ _ -> ())
+         in
+         let names =
+           List.map
+             (fun tool -> M.tool_name_to_string tool.M.executor_name)
+             tools
+         in
+         let subscribe = List.nth tools 1 in
+         let call arguments =
+           { M.call_tool_name = subscribe.M.executor_name;
+             call_arguments = Some arguments;
+             call_source = M.Source_code_mode;
+             call_truncation_policy = M.Policy_bytes 10_000 }
+         in
+         let changed =
+           subscribe.M.executor_handle (call "{\"channel_name\":\"topic\"}")
+         in
+         let list_tool = List.nth tools 0 in
+         let listed =
+           list_tool.M.executor_handle
+             { (call "{}") with M.call_tool_name = list_tool.M.executor_name }
+         in
+         names
+         = [ "guardian_board.subscribed_channels"; "guardian_board.subscribe";
+             "guardian_board.unsubscribe" ]
+         && list_tool.M.executor_supports_parallel
+         && not subscribe.M.executor_supports_parallel
+         && (match changed with
+             | Ok output ->
+                 output.M.output_external_context
+                 && M.json_get_field output.M.output_value "description"
+                    = Some (M.json_string "channel limits")
+                 && M.json_get_field output.M.output_value "enabled"
+                    = Some (M.json_bool true)
+             | Error _ -> false)
+         && (match listed with
+             | Ok output ->
+                 M.json_get_field output.M.output_value "n_returned"
+                 = Some (M.json_int 1)
+             | Error _ -> false)
+         && List.map M.tool_name_to_string
+              (M.live_retrieval_binding_tool_names ())
+            = [ "guardian_board.get_channels"; "guardian_board.list_threads";
+                "guardian_board.search_posts"; "guardian_board.read_thread";
+                "guardian_board.read_post";
+                "guardian_board.subscribed_channels";
+                "guardian_board.subscribe"; "guardian_board.unsubscribe" ]
+         && (match
+               M.render_board
+                 { M.worker_root_identity = "root-1";
+                   worker_shadow = true;
+                   worker_export =
+                     (fun _ ->
+                       Ok
+                         [ { M.exported_name = "topic";
+                             exported_description = None;
+                             exported_posts =
+                               [ { M.exported_message_id = "m1";
+                                   exported_created_at_rfc3339 =
+                                     "2026-12-25T00:00:00Z";
+                                   exported_text = "{\"a\":1}" } ] } ]) }
+             with
+             | Ok text -> String.length text > 50
+             | Error _ -> false));
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
