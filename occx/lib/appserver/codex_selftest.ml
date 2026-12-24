@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1245 && V.blocked_count = 2174
+     (V.consistent_count = 1277 && V.blocked_count = 2142
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -11493,6 +11493,370 @@ for line in sys.stdin:
             ("remoteControl/status/changed", false);
             ("remoteControl/*", true);
           ]));
+
+  (* deepening round 22: outgoing notification goldens,
+     experimental derive, daemon client/output, request
+     serialization queue, fuzzy search session *)
+  (let module O =
+     Codex_appserver
+     .Codex_appserver_outgoing_notification_serialization_semantics
+   in
+   let module E =
+     Codex_appserver.Codex_appserver_experimental_api_derive_semantics
+   in
+   let module D =
+     Codex_appserver.Codex_appserver_daemon_client_output_semantics
+   in
+   let module Q =
+     Codex_appserver.Codex_appserver_request_serialization_queue_semantics
+   in
+   let module F =
+     Codex_appserver.Codex_appserver_fuzzy_search_session_semantics
+   in
+   let js json = J.to_string json in
+   check_eq "deepening22 modules transcribed" "7"
+     (string_of_int
+        (List.length O.transcribed_modules
+        + List.length E.transcribed_modules
+        + List.length D.transcribed_modules
+        + List.length Q.transcribed_modules
+        + List.length F.transcribed_modules));
+   check "outgoing account login completed golden + envelope"
+     (let notification =
+        O.Account_login_completed
+          {
+            login_id = Some O.nil_uuid;
+            success = true;
+            error = None;
+            onboarding_entrypoint = None;
+          }
+      in
+      js (O.notification_to_json notification)
+      = {|{"method":"account/login/completed","params":{"loginId":"00000000-0000-0000-0000-000000000000","success":true,"error":null,"onboardingEntrypoint":null}}|}
+      && js (O.envelope_to_json ~emitted_at_ms:(Some 1234) notification)
+         = {|{"method":"account/login/completed","params":{"loginId":"00000000-0000-0000-0000-000000000000","success":true,"error":null,"onboardingEntrypoint":null},"emittedAtMs":1234}|}
+      && O.envelope_to_json ~emitted_at_ms:None notification
+         = O.notification_to_json notification);
+   check "outgoing rate limits + account updated goldens"
+     (js
+        (O.notification_to_json
+           (O.Account_rate_limits_updated
+              {
+                rate_limits =
+                  {
+                    O.limit_id = Some "codex";
+                    limit_name = None;
+                    normal_model_slug = None;
+                    primary =
+                      Some
+                        {
+                          O.used_percent = 25;
+                          window_duration_mins = Some 15;
+                          resets_at = Some 123;
+                        };
+                    secondary = None;
+                    credits = None;
+                    individual_limit = None;
+                    spend_control_reached = None;
+                    plan_type = Some "SelfServeBusinessProLite";
+                    rate_limit_reached_type = None;
+                  };
+              }))
+      = {|{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","limitName":null,"normalModelSlug":null,"primary":{"usedPercent":25,"windowDurationMins":15,"resetsAt":123},"secondary":null,"credits":null,"individualLimit":null,"spendControlReached":null,"planType":"self_serve_business_prolite","rateLimitReachedType":null}}}|}
+      && js
+           (O.notification_to_json
+              (O.Account_updated
+                 {
+                   reason = None;
+                   auth_mode = Some "Chatgpt";
+                   plan_type = Some "SelfServeBusinessProLite";
+                 }))
+         = {|{"method":"account/updated","params":{"authMode":"chatgpt","planType":"self_serve_business_prolite","reason":null}}|});
+   check "outgoing config/guardian/model/moderation goldens"
+     (js
+        (O.notification_to_json
+           (O.Config_warning
+              {
+                summary = "Config error: using defaults";
+                details = Some "error loading config: bad config";
+                path = None;
+                range = None;
+              }))
+      = {|{"method":"configWarning","params":{"summary":"Config error: using defaults","details":"error loading config: bad config"}}|}
+      && js
+           (O.notification_to_json
+              (O.Guardian_warning
+                 {
+                   thread_id = "thread-1";
+                   message =
+                     "Automatic approval review denied the requested action.";
+                 }))
+         = {|{"method":"guardianWarning","params":{"threadId":"thread-1","message":"Automatic approval review denied the requested action."}}|}
+      && js
+           (O.notification_to_json
+              (O.Model_rerouted
+                 {
+                   thread_id = "thread-1";
+                   turn_id = "turn-1";
+                   from_model = "gpt-5.3-codex";
+                   to_model = "gpt-5.2";
+                   reason = "HighRiskCyberActivity";
+                 }))
+         = {|{"method":"model/rerouted","params":{"threadId":"thread-1","turnId":"turn-1","fromModel":"gpt-5.3-codex","toModel":"gpt-5.2","reason":"highRiskCyberActivity"}}|}
+      && js
+           (O.notification_to_json
+              (O.Model_verification
+                 {
+                   thread_id = "thread-1";
+                   turn_id = "turn-1";
+                   verifications = [ "TrustedAccessForCyber" ];
+                 }))
+         = {|{"method":"model/verification","params":{"threadId":"thread-1","turnId":"turn-1","verifications":["trustedAccessForCyber"]}}|}
+      && js
+           (O.notification_to_json
+              (O.Turn_moderation_metadata
+                 {
+                   thread_id = "thread-1";
+                   turn_id = "turn-1";
+                   metadata =
+                     J.Object [ ("presentation", J.String "inline") ];
+                 }))
+         = {|{"method":"turn/moderationMetadata","params":{"threadId":"thread-1","turnId":"turn-1","metadata":{"presentation":"inline"}}}|});
+   check "outgoing typed response from result"
+     (O.command_approval_response_from_result ~request_id:(O.Integer 7)
+        (J.Object [ ("decision", J.String "acceptForSession") ])
+      = Ok
+          (O.Command_execution_request_approval
+             { request_id = O.Integer 7; decision = O.Accept_for_session })
+      && (match
+            O.command_approval_response_from_result
+              ~request_id:(O.Integer 7)
+              (J.Object [ ("decision", J.String "bogus") ])
+          with
+          | Error _ -> true
+          | Ok _ -> false));
+   check "experimental derive enum variant shapes"
+     (E.enum_variant_reason E.Unit = Some "enum/unit"
+     && E.enum_variant_reason (E.Tuple 1) = Some "enum/tuple"
+     && E.enum_variant_reason (E.Named { value = 1 }) = Some "enum/named"
+     && E.enum_variant_reason (E.Stable_tuple 1) = None
+     && E.experimental_required_message "enum/unit"
+        = "enum/unit requires experimentalApi capability");
+   check "experimental derive nested field/collection/map"
+     (E.nested_field_reason { E.inner = Some (E.Named { value = 1 }) }
+      = Some "enum/named"
+     && E.nested_field_reason { E.inner = None } = None
+     && E.nested_collection_reason
+          { E.inners = [ E.Stable_tuple 1; E.Tuple 2 ] }
+        = Some "enum/tuple"
+     && E.nested_collection_reason { E.inners = [] } = None
+     && E.nested_map_reason
+          { E.inners = [ ("default", E.Named { value = 1 }) ] }
+        = Some "enum/named"
+     && E.nested_map_reason { E.inners = [] } = None);
+   check "experimental derive optional field marked when some"
+     (E.experimental_field_reason { E.optional_collection = Some [] }
+      = Some "field/optionalCollection"
+     && E.experimental_field_reason { E.optional_collection = None } = None
+     && E.struct_reason
+          [
+            (E.Nested, E.Present None);
+            (E.Direct "field/optionalCollection", E.Present None);
+          ]
+        = Some "field/optionalCollection");
+   check "daemon user-agent version parsing"
+     (D.parse_version_from_user_agent
+        "codex_app_server_daemon/1.2.3 (Linux 6.8.0; x86_64) codex_cli_rs/1.2.3"
+      = Ok "1.2.3"
+     && (match D.parse_version_from_user_agent "codex_app_server_daemon" with
+         | Error _ -> true
+         | Ok _ -> false)
+     && D.control_socket_response_timeout_secs = 2
+     && D.initialize_request_id = 1);
+   check "daemon remote control status camelCase"
+     (js (D.remote_control_status_to_json D.Already_enabled)
+      = {|"alreadyEnabled"|});
+   check "daemon start output untagged inner serialization"
+     (let lifecycle =
+        {
+          D.status = D.Already_running;
+          backend = Some D.Pid;
+          pid = None;
+          managed_codex_path = "codex";
+          managed_codex_version = Some "1.2.3";
+          socket_path = "codex.sock";
+          cli_version = Some "1.2.3";
+          app_server_version = Some "1.2.4";
+        }
+      in
+      let bootstrap =
+        {
+          D.bootstrap_status = "bootstrapped";
+          backend = D.Pid;
+          auto_update_enabled = true;
+          remote_control_enabled = true;
+          managed_codex_path = "codex";
+          managed_codex_version = Some "1.2.3";
+          socket_path = "codex.sock";
+          cli_version = "1.2.3";
+          app_server_version = "1.2.4";
+        }
+      in
+      js (D.lifecycle_output_to_json lifecycle)
+      = {|{"status":"alreadyRunning","backend":"pid","managedCodexPath":"codex","managedCodexVersion":"1.2.3","socketPath":"codex.sock","cliVersion":"1.2.3","appServerVersion":"1.2.4"}|}
+      && D.remote_control_start_output_to_json (D.Start lifecycle)
+         = D.lifecycle_output_to_json lifecycle
+      && js (D.bootstrap_output_to_json bootstrap)
+         = {|{"status":"bootstrapped","backend":"pid","autoUpdateEnabled":true,"remoteControlEnabled":true,"managedCodexPath":"codex","managedCodexVersion":"1.2.3","socketPath":"codex.sock","cliVersion":"1.2.3","appServerVersion":"1.2.4"}|}
+      && D.remote_control_start_output_to_json (D.Bootstrap bootstrap)
+         = D.bootstrap_output_to_json bootstrap);
+   check "serialization queue different keys run concurrently"
+     (let scheduler = Q.scheduler_new () in
+      Q.enqueue scheduler (Q.Global "blocked")
+        { Q.id = 1; access = Q.Exclusive; gate = Some 1 };
+      Q.enqueue scheduler (Q.Global "other")
+        { Q.id = 2; access = Q.Exclusive; gate = Some 1 };
+      Q.running_ids scheduler (Q.Global "blocked") = [ 1 ]
+      && Q.running_ids scheduler (Q.Global "other") = [ 2 ]
+      && Q.started_ids scheduler = [ 1; 2 ]);
+   check "serialization queue later read waits behind queued writer"
+     (let scheduler = Q.scheduler_new () in
+      let key = Q.Global "test" in
+      let enqueue id access =
+        Q.enqueue scheduler key { Q.id; access; gate = Some 1 }
+      in
+      enqueue 1 Q.Shared_read;
+      enqueue 2 Q.Exclusive;
+      enqueue 3 Q.Shared_read;
+      Q.running_ids scheduler key = [ 1 ]
+      && Q.pending_ids scheduler key = [ 2; 3 ]
+      && (Q.finish scheduler key 1;
+          Q.running_ids scheduler key = [ 2 ]
+          && Q.pending_ids scheduler key = [ 3 ])
+      && (Q.finish scheduler key 2;
+          Q.running_ids scheduler key = [ 3 ]
+          && Q.started_ids scheduler = [ 1; 2; 3 ]));
+   check "serialization queue shutdown skips queued, waits running"
+     (let scheduler = Q.scheduler_new () in
+      let key = Q.Global "test" in
+      Q.enqueue scheduler key { Q.id = 1; access = Q.Exclusive; gate = Some 9 };
+      Q.enqueue scheduler key { Q.id = 2; access = Q.Exclusive; gate = Some 9 };
+      Q.close_gate scheduler 9;
+      Q.discard_closed scheduler;
+      Q.skipped_ids scheduler = [ 2 ]
+      && Q.pending_ids scheduler key = []
+      && Q.running_ids scheduler key = [ 1 ]
+      && Q.shutdown_waits scheduler 9
+      && (Q.finish scheduler key 1;
+          not (Q.shutdown_waits scheduler 9)
+          && Q.started_ids scheduler = [ 1 ]));
+   check "serialization queue startup config reads exclude writes"
+     (let scheduler = Q.scheduler_new () in
+      let enqueue_method id method_ =
+        match Q.config_scope_of_method method_ with
+        | Some scope ->
+            let key, access =
+              Q.key_and_access_of_scope ~connection_id:0 scope
+            in
+            Q.enqueue scheduler key { Q.id; access; gate = Some 1 };
+            key
+        | None -> Q.Global "none"
+      in
+      Q.enqueue scheduler (Q.Global "config")
+        { Q.id = 0; access = Q.Exclusive; gate = Some 1 };
+      let key = enqueue_method 1 "hooks/list" in
+      ignore (enqueue_method 2 "configRequirements/read");
+      ignore (enqueue_method 3 "config/batchWrite");
+      key = Q.Global "config"
+      && Q.running_ids scheduler key = [ 0 ]
+      && (Q.finish scheduler key 0;
+          Q.running_ids scheduler key = [ 1; 2 ]
+          && Q.pending_ids scheduler key = [ 3 ])
+      && (Q.finish scheduler key 1;
+          Q.running_ids scheduler key = [ 2 ]
+          && Q.pending_ids scheduler key = [ 3 ])
+      && (Q.finish scheduler key 2;
+          Q.running_ids scheduler key = [ 3 ]));
+   check "fuzzy sorts by score then path, keeps indices"
+     (let bonus = 65536 in
+      let result path score indices =
+        {
+          F.root = "/root";
+          path;
+          match_type = F.File;
+          file_name = F.file_name_of_path path;
+          score;
+          indices;
+        }
+      in
+      let sorted =
+        F.one_shot_results ~roots:[ "/root" ]
+          [
+            result "abcde" (bonus + 71) [ 0; 1; 4 ];
+            result "abexy" (bonus + 84) [ 0; 1; 2 ];
+            result "sub/abce" (bonus + 72) [ 2; 3; 5 ];
+          ]
+      in
+      List.map (fun r -> (r.F.path, r.F.indices)) sorted
+      = [
+          ("abexy", [ 0; 1; 2 ]);
+          ("sub/abce", [ 2; 3; 5 ]);
+          ("abcde", [ 0; 1; 4 ]);
+        ]
+      && F.one_shot_results ~roots:[] sorted = []
+      && F.match_limit = 50 && F.worker_threads ~cores:64 = 12
+      && F.worker_threads ~cores:0 = 1);
+   check "fuzzy case-insensitive grapheme indices"
+     (F.match_indices ~query:"ALP" ~path:"alpha.txt" = Some [ 0; 1; 2 ]
+     && F.match_indices ~query:"alp" ~path:"\240\159\145\169\226\128\141\240\159\146\187alpha.txt"
+        = Some [ 1; 2; 3 ]
+     && F.match_indices ~query:"zzzz" ~path:"alpha.txt" = None);
+   check "fuzzy session streams, completes, re-arms on edit"
+     (let registry = F.registry_new () in
+      let session =
+        F.start_session registry ~session_id:"session-1" ~roots:[ "/root" ]
+      in
+      F.update_query registry ~session_id:"session-1" ~query:"alp" = Ok ()
+      && (match
+            F.on_snapshot session ~snapshot_query:"alp"
+              ~matches:
+                [
+                  {
+                    F.root = "/root";
+                    path = "alpha.txt";
+                    match_type = F.File;
+                    file_name = "alpha.txt";
+                    score = 10;
+                    indices = [ 0; 1; 2 ];
+                  };
+                ]
+          with
+          | Some update ->
+              update.F.query = "alp" && List.length update.F.files = 1
+          | None -> false)
+      && F.on_snapshot session ~snapshot_query:"stale" ~matches:[] = None
+      && F.on_complete session = Some "session-1"
+      && F.on_snapshot session ~snapshot_query:"alp" ~matches:[] = None
+      && F.update_query registry ~session_id:"session-1" ~query:"alpha"
+         = Ok ()
+      && F.on_snapshot session ~snapshot_query:"alpha" ~matches:[] <> None);
+   check "fuzzy cleared query blank, stop silences, sessions independent"
+     (let registry = F.registry_new () in
+      let a = F.start_session registry ~session_id:"a" ~roots:[ "/a" ] in
+      let b = F.start_session registry ~session_id:"b" ~roots:[ "/b" ] in
+      ignore (F.update_query registry ~session_id:"a" ~query:"alp");
+      ignore (F.update_query registry ~session_id:"a" ~query:"");
+      (match F.on_snapshot a ~snapshot_query:"" ~matches:[] with
+       | Some update -> update.F.query = "" && update.F.files = []
+       | None -> false)
+      && b.F.latest_query = "" && b.F.roots = [ "/b" ]
+      && (ignore (F.update_query registry ~session_id:"b" ~query:"bet");
+          F.stop_session registry ~session_id:"b";
+          F.on_snapshot b ~snapshot_query:"bet" ~matches:[] = None
+          && F.on_complete b = None
+          && (match F.update_query registry ~session_id:"b" ~query:"bet" with
+              | Error _ -> true
+              | Ok () -> false))));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

@@ -83,6 +83,11 @@
   codex_appserver_protocol_payload_serialization_semantics
   codex_appserver_protocol_v2_core_conversion_semantics
   codex_appserver_transport_routing_delivery_semantics
+  codex_appserver_outgoing_notification_serialization_semantics
+  codex_appserver_experimental_api_derive_semantics
+  codex_appserver_daemon_client_output_semantics
+  codex_appserver_request_serialization_queue_semantics
+  codex_appserver_fuzzy_search_session_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

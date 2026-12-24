@@ -5256,3 +5256,51 @@ wire semantics):
   --build-dir ~/workspace/.tmp-cache/appserver-build-r20
   lib/appserver/codex_selftest.exe` from occx/ (independent build
   dir; shared _build was locked by another track).
+
+### Completeness deepening round 22 (notification goldens, derive, daemon output, serialization queue, fuzzy session)
+
+- Executable typed notification serialization in
+  `codex_appserver_outgoing_notification_serialization_semantics.ml`
+  for the 9 outgoing_message.rs verify_* goldens (envelope
+  emittedAtMs skip-none, explicit account nulls vs ConfigWarning
+  path/range omission, snake_case plan type inside camelCase
+  params) plus typed server-request response decoding.
+- Executable ExperimentalApi derive semantics in
+  `codex_appserver_experimental_api_derive_semantics.ml` (enum
+  unit/tuple/named/stable shapes, nested Option/Vec/map
+  delegation, optional field marked when Some even if empty).
+- Daemon client/output semantics in
+  `codex_appserver_daemon_client_output_semantics.ml`
+  (user-agent version parse + error wording, initialize
+  handshake constants, RemoteControlStatus camelCase,
+  Lifecycle/Bootstrap camelCase skip-none rules, untagged
+  RemoteControlStartOutput).
+- Request-serialization queue scheduler in
+  `codex_appserver_request_serialization_queue_semantics.ml`
+  (independent per-key drains, shared-read batches barred by a
+  queued writer, discard_closed/gate-shutdown skipping queued
+  work while running work finishes, startup config shared reads
+  excluding config writes on the "config" key).
+- Fuzzy search session semantics in
+  `codex_appserver_fuzzy_search_session_semantics.ml`
+  (MATCH_LIMIT 50, threads min(cores,12), score-desc/path-asc
+  sort with indices, case-insensitive grapheme matching, session
+  registry usable before start response, reporter stale/canceled
+  drops, blank cleared query, completion re-arm on edit,
+  independent sessions).  Live sockets/filesystem/daemon
+  processes remain pending.  ococ overlap registered only
+  (no linking).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 0
+  backend/long-tail-note modules remain.
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,245 consistent / 2,174 blocked -> 1,277 consistent / 2,142
+  blocked (10 outgoing + 5 derive + 4 daemon + 4 serialization
+  queue + 9 fuzzy entries blocked -> consistent, 0 real
+  differences).
+- Selftest: 575 checks, 0 failures (18 new deepening22 pins;
+one unrelated sigterm check flaked once and passed on rerun);
+  build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
+  --build-dir ~/workspace/.tmp-cache/appserver-build-r21
+  lib/appserver/codex_selftest.exe` from occx/ (independent
+  build dir).

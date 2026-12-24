@@ -257,3 +257,21 @@ generic-note modules stay 0, all 300 inventory modules stay
 Partial, census verdicts advance 1,201 consistent / 2,218
 blocked -> 1,245 consistent / 2,174 blocked (44 blocked ->
 consistent, 0 real differences).
+Deepening round 22 (outgoing notification goldens, experimental
+derive, daemon client/output, request-serialization queue, fuzzy
+search session): executable semantics in
+`codex_appserver_outgoing_notification_serialization_semantics.ml`
+(9 verify_* serialization goldens + typed response decoding),
+`codex_appserver_experimental_api_derive_semantics.ml` (5 derive
+shapes), `codex_appserver_daemon_client_output_semantics.ml`
+(user-agent version parse, camelCase/untagged daemon outputs),
+`codex_appserver_request_serialization_queue_semantics.ml`
+(per-key drain scheduler, writer-barred shared reads, gate
+shutdown discard, startup config shared reads) and
+`codex_appserver_fuzzy_search_session_semantics.ml` (session
+registry/reporter gates, blank cleared query, completion
+re-arm, case-insensitive grapheme indices, score/path sort);
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, census verdicts advance 1,245 consistent / 2,174
+blocked -> 1,277 consistent / 2,142 blocked (32 blocked ->
+consistent, 0 real differences).
