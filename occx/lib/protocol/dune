@@ -156,7 +156,10 @@
   codex_app_server_v2_surface_semantics
   codex_app_server_v2_exec_policy_mcp_codecs
   codex_app_server_v2_exec_policy_mcp_surface_semantics
-  codex_thread_history_surface_semantics))
+  codex_thread_history_surface_semantics
+  codex_app_server_v2_item_plugin_codecs
+  codex_app_server_v2_thread_turn_codecs
+  codex_app_server_v2_item_plugin_thread_surface_semantics))
 
 (executable
  (name codex_protocol_selfcheck)

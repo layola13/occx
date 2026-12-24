@@ -1213,7 +1213,7 @@ let () =
      B.shlex_join [ "echo"; "quote'case"; "two words"; ""; "a@b" ]
      = "echo \"quote'case\" 'two words' '' a@b"
      && B.shlex_join [ "echo"; "a'\"$`\\b" ]
-        = "echo \"a'\\\"\\$\\`\\\\b\""
+        = "echo \"a'\\\"\"'$`'\"\\\\b\""
      && B.path_uri_join "file:///repo/work" "src/../lib/x.ml"
         = Some "/repo/work/lib/x.ml"
      && B.path_uri_join "/repo/work" "/abs/x.ml" = Some "/abs/x.ml"
@@ -3168,6 +3168,16 @@ let () =
   check "thread history surface pin count"
     (Codex_protocol.Codex_thread_history_surface_semantics.check_count
      = 57);
+  List.iter
+    (fun (name, ok) ->
+      check ("app server v2 item plugin thread surface: " ^ name) ok)
+    Codex_protocol
+    .Codex_app_server_v2_item_plugin_thread_surface_semantics.checks;
+  check "app server v2 item plugin thread surface pin count"
+    (Codex_protocol
+     .Codex_app_server_v2_item_plugin_thread_surface_semantics
+     .check_count
+     = 67);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

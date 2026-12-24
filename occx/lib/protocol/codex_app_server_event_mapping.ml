@@ -217,6 +217,319 @@ let image_view_payload id path environment_id =
         J.some
           (match link with None -> J.Null | Some uri -> J.String uri) ) ]
 
+
+(* ---------- v2 UserInput <-> core UserInput (turn.rs) ---------- *)
+
+let image_detail_variants = [ "auto"; "low"; "high"; "original" ]
+
+let user_input_detail json =
+  match J.find "detail" json with
+  | None | Some J.Null -> Ok J.Null
+  | Some (J.String value) when List.mem value image_detail_variants ->
+      Ok (J.String value)
+  | Some _ -> Error "unknown variant for ImageDetail"
+
+let text_element_of_json json =
+  match J.find "byteRange" json with
+  | Some range ->
+      Ok
+        (J.obj
+           [ ( "byteRange",
+               J.some
+                 (J.obj
+                    [ ("start", J.some (opt_json (J.find "start" range)));
+                      ("end", J.some (opt_json (J.find "end" range))) ]) );
+             ("placeholder", J.some (opt_json (J.find "placeholder" json))) ])
+  | None -> Error "missing field `byteRange`"
+
+let core_text_element_of_json json =
+  match J.find "byte_range" json with
+  | Some range ->
+      Ok
+        (J.obj
+           [ ( "byte_range",
+               J.some
+                 (J.obj
+                    [ ("start", J.some (opt_json (J.find "start" range)));
+                      ("end", J.some (opt_json (J.find "end" range))) ]) );
+             ("placeholder", J.some (opt_json (J.find "placeholder" json))) ])
+  | None -> Error "missing field `byte_range`"
+
+let map_result f items =
+  let rec go acc = function
+    | [] -> Ok (List.rev acc)
+    | item :: rest -> (
+        match f item with
+        | Ok value -> go (value :: acc) rest
+        | Error e -> Error e)
+  in
+  go [] items
+
+(* v2 UserInput wire decode/encode: detail renders null
+   (serde default without skip), textElements default []. *)
+let user_input_of_json json =
+  match J.opt_string json "type" with
+  | Some "text" -> (
+      match J.opt_string json "text" with
+      | None -> Error "missing field `text`"
+      | Some text ->
+          let elements =
+            match J.find "textElements" json with
+            | Some (J.Array items) -> items
+            | _ -> []
+          in
+          match map_result text_element_of_json elements with
+          | Error e -> Error e
+          | Ok elements ->
+              Ok
+                (J.obj
+                   [ ("type", J.some (J.String "text"));
+                     ("text", J.some (J.String text));
+                     ("textElements", J.some (J.Array elements)) ]))
+  | Some "image" -> (
+      match user_input_detail json with
+      | Error e -> Error e
+      | Ok detail -> (
+          match (J.opt_string json "url", J.opt_string json "fileId") with
+          | Some url, _ ->
+              Ok
+                (J.obj
+                   [ ("type", J.some (J.String "image"));
+                     ("url", J.some (J.String url));
+                     ("detail", J.some detail) ])
+          | None, Some file_id ->
+              Ok
+                (J.obj
+                   [ ("type", J.some (J.String "image"));
+                     ("fileId", J.some (J.String file_id));
+                     ("detail", J.some detail) ])
+          | None, None -> Error "missing field `url`"))
+  | Some "localImage" -> (
+      match (J.opt_string json "path", user_input_detail json) with
+      | Some path, Ok detail ->
+          Ok
+            (J.obj
+               [ ("type", J.some (J.String "localImage"));
+                 ("detail", J.some detail);
+                 ("path", J.some (J.String path)) ])
+      | None, _ -> Error "missing field `path`"
+      | _, Error e -> Error e)
+  | Some "audio" -> (
+      match (J.opt_string json "url", J.opt_string json "fileId") with
+      | Some url, _ ->
+          Ok
+            (J.obj
+               [ ("type", J.some (J.String "audio"));
+                 ("url", J.some (J.String url)) ])
+      | None, Some file_id ->
+          Ok
+            (J.obj
+               [ ("type", J.some (J.String "audio"));
+                 ("fileId", J.some (J.String file_id)) ])
+      | None, None -> Error "missing field `url`")
+  | Some "localAudio" -> (
+      match J.opt_string json "path" with
+      | Some path ->
+          Ok
+            (J.obj
+               [ ("type", J.some (J.String "localAudio"));
+                 ("path", J.some (J.String path)) ])
+      | None -> Error "missing field `path`")
+  | Some ("skill" | "mention" as kind) -> (
+      match (J.opt_string json "name", J.opt_string json "path") with
+      | Some name, Some path ->
+          Ok
+            (J.obj
+               [ ("type", J.some (J.String kind));
+                 ("name", J.some (J.String name));
+                 ("path", J.some (J.String path)) ])
+      | _ -> Error "missing field `name`")
+  | Some other -> Error ("unknown variant `" ^ other ^ "`")
+  | None -> Error "missing field `type`"
+
+let detail_field_skip detail =
+  match detail with J.Null -> [] | value -> [ ("detail", J.some value) ]
+
+(* UserInput::into_core: snake_case tags/fields, detail
+   skips when None on the core side. *)
+let user_input_into_core json =
+  match user_input_of_json json with
+  | Error e -> Error e
+  | Ok input -> (
+      match J.opt_string input "type" with
+      | Some "text" ->
+          let elements =
+            match J.find "textElements" input with
+            | Some (J.Array items) ->
+                List.map
+                  (fun element ->
+                    let range =
+                      match J.find "byteRange" element with
+                      | Some range -> range
+                      | None -> J.Null
+                    in
+                    J.obj
+                      [ ( "byte_range",
+                          J.some
+                            (J.obj
+                               [ ( "start",
+                                   J.some (opt_json (J.find "start" range)) );
+                                 ( "end",
+                                   J.some (opt_json (J.find "end" range)) ) ])
+                        );
+                        ( "placeholder",
+                          J.some (opt_json (J.find "placeholder" element)) )
+                      ])
+                  items
+            | _ -> []
+          in
+          Ok
+            (J.obj
+               [ ("type", J.some (J.String "text"));
+                 ("text", J.some (opt_json (J.find "text" input)));
+                 ("text_elements", J.some (J.Array elements)) ])
+      | Some "image" ->
+          let reference =
+            match J.opt_string input "url" with
+            | Some url -> [ ("image_url", J.some (J.String url)) ]
+            | None ->
+                [ ( "file_id",
+                    J.some (opt_json (J.find "fileId" input)) ) ]
+          in
+          Ok
+            (J.obj
+               ([ ("type", J.some (J.String "image")) ] @ reference
+               @ detail_field_skip (opt_json (J.find "detail" input))))
+      | Some "localImage" ->
+          Ok
+            (J.obj
+               ([ ("type", J.some (J.String "local_image"));
+                  ("path", J.some (opt_json (J.find "path" input))) ]
+               @ detail_field_skip (opt_json (J.find "detail" input))))
+      | Some "audio" ->
+          let reference =
+            match J.opt_string input "url" with
+            | Some url -> [ ("audio_url", J.some (J.String url)) ]
+            | None ->
+                [ ( "file_id",
+                    J.some (opt_json (J.find "fileId" input)) ) ]
+          in
+          Ok (J.obj ([ ("type", J.some (J.String "audio")) ] @ reference))
+      | Some "localAudio" ->
+          Ok
+            (J.obj
+               [ ("type", J.some (J.String "local_audio"));
+                 ("path", J.some (opt_json (J.find "path" input))) ])
+      | Some ("skill" | "mention" as kind) ->
+          Ok
+            (J.obj
+               [ ("type", J.some (J.String kind));
+                 ("name", J.some (opt_json (J.find "name" input)));
+                 ("path", J.some (opt_json (J.find "path" input))) ])
+      | _ -> Error "unknown variant for UserInput")
+
+(* UserInput::from(core). *)
+let user_input_of_core json =
+  match J.opt_string json "type" with
+  | Some "text" ->
+      let elements =
+        match J.find "text_elements" json with
+        | Some (J.Array items) -> items
+        | _ -> []
+      in
+      let elements =
+        List.map
+          (fun element ->
+            let range =
+              match J.find "byte_range" element with
+              | Some range -> range
+              | None -> J.Null
+            in
+            J.obj
+              [ ( "byteRange",
+                  J.some
+                    (J.obj
+                       [ ("start", J.some (opt_json (J.find "start" range)));
+                         ("end", J.some (opt_json (J.find "end" range))) ]) );
+                ( "placeholder",
+                  J.some (opt_json (J.find "placeholder" element)) ) ])
+          elements
+      in
+      Ok
+        (J.obj
+           [ ("type", J.some (J.String "text"));
+             ("text", J.some (opt_json (J.find "text" json)));
+             ("textElements", J.some (J.Array elements)) ])
+  | Some "image" -> (
+      match user_input_detail json with
+      | Error e -> Error e
+      | Ok detail -> (
+          match
+            (J.opt_string json "image_url", J.opt_string json "file_id")
+          with
+          | Some url, _ ->
+              Ok
+                (J.obj
+                   [ ("type", J.some (J.String "image"));
+                     ("url", J.some (J.String url));
+                     ("detail", J.some detail) ])
+          | None, Some file_id ->
+              Ok
+                (J.obj
+                   [ ("type", J.some (J.String "image"));
+                     ("fileId", J.some (J.String file_id));
+                     ("detail", J.some detail) ])
+          | None, None -> Error "missing field `image_url`"))
+  | Some "local_image" -> (
+      match user_input_detail json with
+      | Error e -> Error e
+      | Ok detail ->
+          Ok
+            (J.obj
+               [ ("type", J.some (J.String "localImage"));
+                 ("detail", J.some detail);
+                 ("path", J.some (opt_json (J.find "path" json))) ]))
+  | Some "audio" -> (
+      match
+        (J.opt_string json "audio_url", J.opt_string json "file_id")
+      with
+      | Some url, _ ->
+          Ok
+            (J.obj
+               [ ("type", J.some (J.String "audio"));
+                 ("url", J.some (J.String url)) ])
+      | None, Some file_id ->
+          Ok
+            (J.obj
+               [ ("type", J.some (J.String "audio"));
+                 ("fileId", J.some (J.String file_id)) ])
+      | None, None -> Error "missing field `audio_url`")
+  | Some "local_audio" ->
+      Ok
+        (J.obj
+           [ ("type", J.some (J.String "localAudio"));
+             ("path", J.some (opt_json (J.find "path" json))) ])
+  | Some ("skill" | "mention" as kind) ->
+      Ok
+        (J.obj
+           [ ("type", J.some (J.String kind));
+             ("name", J.some (opt_json (J.find "name" json)));
+             ("path", J.some (opt_json (J.find "path" json))) ])
+  | Some other -> Error ("unknown variant `" ^ other ^ "`")
+  | None -> Error "missing field `type`"
+
+(* Core TurnItem serialization: CommandExecutionItem's
+   sandbox_type/executor_environment_id/model_context are
+   serde(skip) and never reach the wire. *)
+let core_turn_item_to_json item =
+  match J.opt_string item "type" with
+  | Some "CommandExecution" ->
+      item
+      |> (fun j -> remove_field j "sandbox_type")
+      |> (fun j -> remove_field j "executor_environment_id")
+      |> fun j -> remove_field j "model_context"
+  | _ -> item
+
 let thread_item_payload_of_turn_item item =
   let ty =
     match str_field item "type" with
@@ -233,11 +546,84 @@ let thread_item_payload_of_turn_item item =
       (J.String (turn_item_type_to_payload_type ty))
   in
   match ty with
+  | "UserMessage" ->
+      (* content converts through v2 UserInput::from(core);
+         clientId renders null when the core side skipped it *)
+      let content =
+        match J.find "content" item with
+        | Some (J.Array items) ->
+            J.Array
+              (List.map
+                 (fun input ->
+                   match user_input_of_core input with
+                   | Ok converted -> converted
+                   | Error _ -> camelize_json input)
+                 items)
+        | _ -> J.Array []
+      in
+      base
+      |> (fun j ->
+           set_field j "clientId" (opt_json (J.find "client_id" item)))
+      |> fun j -> set_field j "content" content
   | "AgentMessage" ->
+      (* moderation renders the app-server shape (nulls for
+         skipped core fields), memoryCitation rolloutIds
+         become threadIds, absent Option fields render null,
+         intelligentUi is serde(skip) *)
+      let moderation =
+        match J.find "moderation" item with
+        | None | Some J.Null -> J.Null
+        | Some moderation ->
+            J.obj
+              [ ( "promptWellbeingResults",
+                  J.some
+                    (opt_json
+                       (J.find "promptWellbeingResults" moderation)) );
+                ( "moderated",
+                  J.some (opt_json (J.find "moderated" moderation)) );
+                ("display", J.some (opt_json (J.find "display" moderation)))
+              ]
+      in
+      let memory_citation =
+        match J.find "memory_citation" item with
+        | None | Some J.Null -> J.Null
+        | Some citation ->
+            let entries =
+              match J.find "entries" citation with
+              | Some (J.Array entries) ->
+                  J.Array (List.map camelize_json entries)
+              | _ -> J.Array []
+            in
+            J.obj
+              [ ("entries", J.some entries);
+                ( "threadIds",
+                  J.some (opt_json (J.find "rollout_ids" citation)) ) ]
+      in
+      let file_environment =
+        match J.find "file_environment" item with
+        | None | Some J.Null -> J.Null
+        | Some environment ->
+            J.obj
+              [ ( "environmentId",
+                  J.some
+                    (opt_json (J.find "environment_id" environment)) );
+                ("cwd", J.some (opt_json (J.find "cwd" environment)));
+                ( "workspaceRoots",
+                  J.some
+                    (opt_json (J.find "workspace_roots" environment)) ) ]
+      in
       base
       |> (fun j -> remove_field j "content")
       |> (fun j -> remove_field j "contentFormat")
       |> (fun j -> remove_field j "rendering")
+      |> (fun j -> remove_field j "intelligentUi")
+      |> (fun j -> set_field j "moderation" moderation)
+      |> (fun j -> set_field j "phase" (opt_json (J.find "phase" item)))
+      |> (fun j -> set_field j "memoryCitation" memory_citation)
+      |> (fun j -> set_field j "delivery" (opt_json (J.find "delivery" item)))
+      |> (fun j ->
+           set_field j "questions" (opt_json (J.find "questions" item)))
+      |> (fun j -> set_field j "fileEnvironment" file_environment)
       |> fun j ->
       set_field j "text" (J.String (agent_message_source_text item))
   | "Reasoning" ->
@@ -251,7 +637,27 @@ let thread_item_payload_of_turn_item item =
       set_field j "content" (opt_json (J.find "raw_content" item))
   | "CommandExecution" ->
       let presentation = B.presentation_of_payload item in
+      let cwd =
+        match Codex_path_uri.path_uri_parse (str_field item "cwd") with
+        | Ok uri ->
+            Codex_path_uri.legacy_app_path_string_into_string
+              (Codex_path_uri.legacy_app_path_string_of_path_uri uri)
+        | Error _ -> str_field item "cwd"
+      in
       base
+      |> (fun j -> remove_field j "sandboxType")
+      |> (fun j -> remove_field j "executorEnvironmentId")
+      |> (fun j -> remove_field j "modelContext")
+      |> (fun j -> remove_field j "interactionInput")
+      |> (fun j -> set_field j "cwd" (J.String cwd))
+      |> (fun j ->
+           set_field j "pluginId" (opt_json (J.find "plugin_id" item)))
+      |> (fun j ->
+           set_field j "scriptPath" (opt_json (J.find "script_path" item)))
+      |> (fun j ->
+           set_field j "processId" (opt_json (J.find "process_id" item)))
+      |> (fun j ->
+           set_field j "exitCode" (opt_json (J.find "exit_code" item)))
       |> (fun j -> remove_field j "parsedCmd")
       |> (fun j -> remove_field j "duration")
       |> (fun j ->
@@ -284,6 +690,32 @@ let thread_item_payload_of_turn_item item =
          | Some ms -> J.int64 ms)
   | "DynamicToolCall" ->
       base
+      |> (fun j ->
+           set_field j "namespace" (opt_json (J.find "namespace" item)))
+      |> (fun j ->
+           set_field j "contentItems"
+             (match J.find "content_items" item with
+              | Some (J.Array items) ->
+                  J.Array
+                    (List.map
+                       (fun entry ->
+                         entry
+                         |> (fun e ->
+                              match J.find "image_url" e with
+                              | Some v ->
+                                  set_field
+                                    (remove_field e "image_url")
+                                    "imageUrl" v
+                              | None -> e)
+                         |> fun e ->
+                         match J.find "audio_url" e with
+                         | Some v ->
+                             set_field (remove_field e "audio_url")
+                               "audioUrl" v
+                         | None -> e)
+                       items)
+              | other -> opt_json other))
+      |> (fun j -> set_field j "success" (opt_json (J.find "success" item)))
       |> (fun j -> remove_field j "duration")
       |> fun j ->
       set_field j "durationMs"
@@ -321,6 +753,9 @@ let thread_item_payload_of_turn_item item =
   | "FileChange" ->
       base
       |> (fun j -> remove_field j "environmentCwd")
+      |> (fun j -> remove_field j "autoApproved")
+      |> (fun j -> remove_field j "stdout")
+      |> (fun j -> remove_field j "stderr")
       |> (fun j ->
            set_field j "changes"
              (J.Array
@@ -397,6 +832,40 @@ let thread_item_payload_of_turn_item item =
         (match duration_ms_opt item "duration" with
          | None -> J.Null
          | Some ms -> J.int64 ms)
+  | "SubAgentActivity" ->
+      base
+      |> (fun j -> set_field j "model" (opt_json (J.find "model" item)))
+      |> (fun j ->
+           set_field j "reasoningEffort"
+             (opt_json (J.find "reasoning_effort" item)))
+      |> fun j ->
+      set_field j "kind" (J.String (camelize (str_field item "kind")))
+  | "WebSearch" ->
+      (* results are opaque JSON and pass through verbatim;
+         action Option fields render null *)
+      let action =
+        match J.find "action" item with
+        | None | Some J.Null -> J.Null
+        | Some action ->
+            let kind = str_field action "type" in
+            let fields =
+              match kind with
+              | "search" ->
+                  [ ("query", opt_json (J.find "query" action));
+                    ("queries", opt_json (J.find "queries" action)) ]
+              | "open_page" ->
+                  [ ("url", opt_json (J.find "url" action)) ]
+              | "find_in_page" ->
+                  [ ("url", opt_json (J.find "url" action));
+                    ("pattern", opt_json (J.find "pattern" action)) ]
+              | _ -> []
+            in
+            J.Object (("type", J.String (camelize kind)) :: fields)
+      in
+      base
+      |> (fun j -> set_field j "action" action)
+      |> fun j ->
+      set_field j "results" (opt_json (J.find "results" item))
   | "EnteredReviewMode" ->
       base
       |> (fun j -> remove_field j "userFacingHint")
@@ -465,6 +934,9 @@ let thread_item_payload_of_turn_item item =
               in
               if payload_type = "imageGeneration" then
                 normalize_image_generation_payload payload
+              else if payload_type = "webSearch" then
+                set_field payload "results"
+                  (opt_json (J.find "results" item))
               else payload
           | None -> base))
   | _ -> base

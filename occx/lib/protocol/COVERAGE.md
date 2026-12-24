@@ -6056,3 +6056,98 @@ no codex app-server v2 wire surface); nothing reused.
 
 Remaining shallow pins: 494 (rollout 167, state 243,
 app-server-protocol 84, of which v2/tests.rs 67).
+
+## Completeness deepening round 17: app-server v2 item/plugin/thread surface
+## (2026-12-25)
+
+Shallow pins deepened: all remaining 67 Registered_semantics
+cases of app-server-protocol protocol/v2/tests.rs
+(answer_moderation_display_contract_is_enforced through
+an_undated_live_voice_item) are now executable semantic 1:1
+pins in codex_app_server_v2_item_plugin_thread_surface_semantics
+(1,063 lines), run by codex_protocol_selfcheck (1166 -> 1234
+checks incl. pin count, all green, dune -j 2, TMPDIR workspace
+cache; the pre-existing compress-rollout check still passes
+only without that TMPDIR at run time), and flipped to
+Already_pinned in codex_app_server_protocol_unit_test_registry
+(app-server-protocol Registered_semantics 84 -> 17, v2/tests.rs
+67 -> 0; total Registered_semantics 494 -> 427). Modelled
+deltas as in prior rounds: typed values as normalized
+camelCase wire JSON (Option null unless skip_serializing_if,
+serde defaults filled, unknown fields dropped), core values
+as snake_case wire JSON, canonical JSON equality,
+absent-vs-null asserted at serde skip / older-server default
+points, absolute-path fixtures as native paths, generated
+ThreadIds as fixed UUID strings.
+
+New production bodies:
+codex_app_server_v2_item_plugin_codecs (1,091 lines)
+transcribes protocol/v2/{item,plugin,shared}.rs plus core
+items/display.rs wire surface -- AgentMessageModeration
+display contract (version 1, mode/annotation/replacement/
+reason shapes, StoredModeration fold: unreadable display
+restricts, invalid promptWellbeingResults dropped without
+dropping the block), MessageFileEnvironment,
+McpToolCallAppContext, ThreadItemPayload normalization for
+agentMessage/userMessage/mcpToolCall/subAgentActivity,
+HookHandlerMetadata, skills/marketplace/plugin params,
+responses, sources, interfaces, share surface and
+PluginSummary (availability default + ENABLED alias,
+disabledReason other -> unknown), CodexErrorInfo (unit and
+structured variants, u16 httpStatusCode, untagged Other
+catchall, core snake_case mapping), and DynamicTool
+content/response/result custom decode (presence counting,
+exactly-one, errorMessage requires success=false) with call
+params. codex_app_server_v2_thread_turn_codecs (661 lines)
+transcribes protocol/v2/{thread,turn,model,realtime,
+feedback}.rs plus core access_programs -- ThreadStart/Fork
+responses, instructionSources LegacyAppPathString ->
+PathUri fail-open parsing, ThreadSortKey snake_case,
+CyberAccessProgram / ModelAccessPrograms both directions
+(DaybreakAvailability other -> default, legacy absence,
+core unknown-program filtering), TurnEnvironmentParams,
+thread/turn start params with multiAgentMode and
+cyberAccessProgram validation, ThreadSettingsUpdateParams
+(double-option serviceTier), field-level experimental gates
+in declaration order (bool only true, Option present
+non-null, approvalPolicy only granular), realtime
+appendText/start params and ThreadRealtimeItem, tool
+request-user-input (isBlocking legacy default true), and
+feedback save flatten with native savePath/savedPath
+spellings preserved verbatim.
+
+Production-body deviations the pins exposed, fixed 1:1:
+event mapping gained v2 <-> core UserInput conversion
+(detail null vs skip-none, image/audio url|fileId,
+localImage/localAudio, textElements byteRange) and
+core_turn_item_to_json (CommandExecution sandbox_type /
+executor_environment_id / model_context never on the wire);
+thread_item_payload_of_turn_item now converts UserMessage
+content and renders clientId null, renders AgentMessage
+moderation in app shape with memoryCitation threadIds and
+null phase/delivery/questions/fileEnvironment (cwd default
+null, no intelligentUi), drops CommandExecution
+sandboxType/executorEnvironmentId/modelContext/
+interactionInput with cwd PathUri -> LegacyAppPathString
+and null pluginId/scriptPath/processId/exitCode, renders
+DynamicToolCall namespace/contentItems/success null and
+content-item imageUrl/audioUrl camelCase, drops FileChange
+autoApproved/stdout/stderr, and gained SubAgentActivity
+(null model/reasoningEffort, camelized kind) and WebSearch
+(results verbatim, action Option nulls) arms, with
+extension webSearch results restored verbatim.
+codex_app_server_item_builders shlex quoting now runs the
+shlex crate 1.3 chunked strategy search (unquoted_ok is
+alphanumerics plus + - . / : @ ] _ -- '=' '%' ',' quote, so
+http.extraHeader=X-Trace:example single-quotes; single/
+double-quoted byte exclusions and leading-^ chunking)
+instead of the Python shlex safe set with whole-token
+double-quoting; the round-9 selfcheck expectation for the
+mixed-quote token was corrected to the crate's chunked
+output. ococ overlap registered only (ococ has no codex
+app-server v2 wire surface); nothing reused.
+
+Remaining shallow pins: 427 (rollout 167, state 243,
+app-server-protocol 17, of which export.rs 9,
+schema_fixtures_tests.rs 6, schema_fixtures.rs 2;
+v2/tests.rs 0).

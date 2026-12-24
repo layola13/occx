@@ -71,37 +71,97 @@ let starts_with prefix s =
   && String.sub s 0 (String.length prefix) = prefix
 
 (* ---------- shlex_join (shell-command parse_command.rs) ----------
-   shlex::try_join (crate 1.3): NUL anywhere fails the whole
-   join and the caller substitutes the placeholder verbatim.
-   Bare when every byte is in the safe set; otherwise
-   single-quoted, except a token containing a single quote
-   is double-quoted with backslash escapes for the
-   double-quote, backslash, dollar and backtick bytes
-   (upstream resume_command test: quote'case renders
-   double-quoted); empty renders two single quotes.
-   Fix round 9: the previous
-   '\'' escape spelling was not the crate's. *)
+   shlex::try_join (crate 1.3, bytes::Quoter::quote): NUL
+   anywhere fails the whole join and the caller substitutes
+   the placeholder verbatim.  Quoting runs the crate's
+   chunked strategy search: a chunk stays unquoted while
+   every byte is unquoted_ok (alphanumerics plus
+   '+' '-' '.' '/' ':' '@' ']' '_'; notably '=' '%' ','
+   are NOT unquoted_ok, so http.extraHeader=X-Trace:example
+   single-quotes), else single-quoted while no byte is
+   '\'' '^' or '\\', else double-quoted while no byte is
+   '`' '$' '!' or '^'; a leading '^' forces single-quoted
+   for its chunk; when no strategy covers the next byte
+   the chunk ends and quoting restarts on the rest.
+   Double-quoted chunks backslash-escape '"' and '\\'
+   ('$'/'`' never reach them).  Empty renders two single
+   quotes.  Fix round 9: the previous '\'' escape spelling
+   was not the crate's.  Fix round 17: the safe set was
+   Python shlex's (_@%+=:,./-), not the crate's. *)
 
-let shlex_safe_byte c =
+let shlex_unquoted_ok c =
   (c >= 'a' && c <= 'z')
   || (c >= 'A' && c <= 'Z')
   || (c >= '0' && c <= '9')
-  || String.contains "_@%+=:,./-" c
+  || String.contains "+-./:@]_" c
+
+let shlex_single_quoted_ok c = c <> '\'' && c <> '^' && c <> '\\'
+
+let shlex_double_quoted_ok c =
+  c <> '`' && c <> '$' && c <> '!' && c <> '^'
+
+(* (chunk length, strategy) for a prefix of [s] starting at
+   [start]; strategy: 0 unquoted, 1 single, 2 double. *)
+let shlex_quoting_strategy s start =
+  let len = String.length s in
+  let prev_ok = ref 0b111 in
+  let i = ref start in
+  if s.[start] = '^' then begin
+    prev_ok := 0b010;
+    incr i
+  end;
+  let stopped = ref false in
+  while (not !stopped) && !i < len do
+    let c = s.[!i] in
+    let cur_ok = ref !prev_ok in
+    if Char.code c >= 0x80 then cur_ok := !cur_ok land lnot 0b001
+    else begin
+      if not (shlex_unquoted_ok c) then
+        cur_ok := !cur_ok land lnot 0b001;
+      if not (shlex_single_quoted_ok c) then
+        cur_ok := !cur_ok land lnot 0b010;
+      if not (shlex_double_quoted_ok c) then
+        cur_ok := !cur_ok land lnot 0b100
+    end;
+    if !cur_ok = 0 then stopped := true
+    else begin
+      prev_ok := !cur_ok;
+      incr i
+    end
+  done;
+  let strategy =
+    if !prev_ok land 0b001 <> 0 then 0
+    else if !prev_ok land 0b010 <> 0 then 1
+    else 2
+  in
+  (!i - start, strategy)
 
 let shlex_quote token =
-  if token <> "" && String.for_all shlex_safe_byte token then token
-  else if not (String.contains token '\'') then
-    "'" ^ token ^ "'"
+  if token = "" then "''"
   else
     let buf = Buffer.create (String.length token + 2) in
-    Buffer.add_char buf '"';
-    String.iter
-      (fun c ->
-        if c = '"' || c = '\\' || c = '$' || c = '`' then
-          Buffer.add_char buf '\\';
-        Buffer.add_char buf c)
-      token;
-    Buffer.add_char buf '"';
+    let start = ref 0 in
+    while !start < String.length token do
+      let chunk_len, strategy =
+        shlex_quoting_strategy token !start
+      in
+      let chunk = String.sub token !start chunk_len in
+      (match strategy with
+       | 0 -> Buffer.add_string buf chunk
+       | 1 ->
+           Buffer.add_char buf '\'';
+           Buffer.add_string buf chunk;
+           Buffer.add_char buf '\''
+       | _ ->
+           Buffer.add_char buf '"';
+           String.iter
+             (fun c ->
+               if c = '"' || c = '\\' then Buffer.add_char buf '\\';
+               Buffer.add_char buf c)
+             chunk;
+           Buffer.add_char buf '"');
+      start := !start + chunk_len
+    done;
     Buffer.contents buf
 
 let shlex_join tokens =
