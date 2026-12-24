@@ -94,6 +94,7 @@
   codex_appserver_credential_provider_remapping_semantics
   codex_appserver_config_manager_service_semantics
   codex_appserver_config_rpc_experimental_gate_semantics
+  codex_appserver_mcp_connection_reconciliation_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

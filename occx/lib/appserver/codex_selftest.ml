@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1417 && V.blocked_count = 2002
+     (V.consistent_count = 1470 && V.blocked_count = 1949
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -16541,6 +16541,1052 @@ for line in sys.stdin:
                [ "featureRequirements"; "in_app_updates" ]
              = Some (J.Bool required))
         [ (false, true); (true, true); (false, false) ]));
+
+
+
+  (* deepening round 26: MCP connection-manager normalization,
+     startup display, elicitation routing, identity, reconciliation *)
+  (let module C =
+     Codex_appserver
+     .Codex_appserver_mcp_connection_reconciliation_semantics
+   in
+   let module T =
+     Codex_appserver.Codex_appserver_mcp_catalog_tool_semantics
+   in
+   let tool = C.create_test_tool in
+   let normalize ?(prefix = true) ?(non_prefixed = []) tools =
+     C.normalize_tools_for_model tools ~prefix_mcp_tool_names:prefix
+       ~non_prefixed_servers:non_prefixed ~exposure:C.Legacy
+   in
+   let names tools = C.model_tool_names tools in
+   check_eq "deepening26 modules transcribed" "7"
+     (string_of_int (List.length C.transcribed_modules));
+   check "normalize short prefix selection raw server global omit"
+     (names
+        (normalize [ tool "server1" "tool1"; tool "server1" "tool2" ])
+      = [ ("mcp__server1", "tool1"); ("mcp__server1", "tool2") ]
+     && names
+          (normalize
+             ~non_prefixed:[ "history"; "notes" ]
+             [
+               tool "history" "search";
+               tool "notes" "read";
+               tool "calendar" "list";
+             ])
+        = [
+            ("history", "search");
+            ("mcp__calendar", "list");
+            ("notes", "read");
+          ]
+     && names
+          (normalize ~non_prefixed:[ "codex_apps" ]
+             [
+               {
+                 (tool "codex_apps" "search") with
+                 T.callable_namespace = "codex_apps__calendar";
+               };
+             ])
+        = [ ("codex_apps__calendar", "search") ]
+     && names
+          (normalize ~prefix:false ~non_prefixed:[ "history" ]
+             [ tool "history" "search"; tool "calendar" "list" ])
+        = [ ("calendar", "list"); ("history", "search") ]);
+   check "normalize duplicated sanitizes hyphenated raw preserved"
+     (names
+        (normalize
+           [ tool "server1" "duplicate_tool";
+             tool "server1" "duplicate_tool" ])
+      = [ ("mcp__server1", "duplicate_tool") ]
+     &&
+     let normalized = normalize [ tool "server.one" "tool.two-three" ] in
+     List.length normalized = 1
+     &&
+     let t = List.hd normalized in
+     (t.T.callable_namespace, t.T.callable_name)
+     = ("mcp__server_one", "tool_two_three")
+     && t.T.server_name = "server.one"
+     && t.T.raw_tool_name = "tool.two-three"
+     && C.is_code_mode_compatible_tool_name
+          (t.T.callable_namespace, t.T.callable_name)
+     &&
+     let normalized =
+       normalize [ tool "music-studio" "get-strudel-guide" ]
+     in
+     let t = List.hd normalized in
+     (t.T.callable_namespace, t.T.callable_name)
+     = ("mcp__music_studio", "get_strudel_guide")
+     && t.T.raw_tool_name = "get-strudel-guide");
+   check "normalize length boundaries and long names same server"
+     (List.for_all
+        (fun total_len ->
+          let tool_name = String.make (total_len - 17) 'a' in
+          let normalized =
+            normalize [ tool "codex_apps" tool_name ]
+          in
+          let t = List.hd normalized in
+          C.model_tool_name_len
+            (t.T.callable_namespace, t.T.callable_name)
+          = 128
+          && t.T.callable_namespace = "mcp__codex_apps"
+          && if total_len = 128 then t.T.callable_name = tool_name
+             else t.T.callable_name <> tool_name)
+        [ 128; 129 ]
+     &&
+     let normalized =
+       normalize
+         [
+           tool "my_server" (String.make 128 'a');
+           tool "my_server" (String.make 128 'b');
+         ]
+     in
+     List.length normalized = 2
+     && List.for_all
+          (fun (t : T.tool_info) ->
+            C.model_tool_name_len
+              (t.T.callable_namespace, t.T.callable_name)
+            = 128
+            && t.T.callable_namespace = "mcp__my_server"
+            && C.is_code_mode_compatible_tool_name
+                 (t.T.callable_namespace, t.T.callable_name))
+          normalized);
+   check "normalize disambiguates namespace and tool collisions"
+     (let normalized =
+        normalize
+          [
+            tool "basic-server" "lookup";
+            tool "basic_server" "query";
+            tool "npm:@scope/package.name" "lookup";
+            tool "npm__scope_package_name" "lookup";
+          ]
+      in
+      List.length normalized = 4
+      && List.length
+           (List.sort_uniq compare
+              (List.map
+                 (fun (t : T.tool_info) -> t.T.callable_namespace)
+                 normalized))
+         = 4
+      && List.sort compare
+           (List.map (fun (t : T.tool_info) -> t.T.server_name) normalized)
+         = [
+             "basic-server";
+             "basic_server";
+             "npm:@scope/package.name";
+             "npm__scope_package_name";
+           ]
+      && List.for_all
+           (fun (t : T.tool_info) ->
+             C.is_code_mode_compatible_tool_name
+               (t.T.callable_namespace, t.T.callable_name))
+           normalized
+     &&
+     let normalized =
+       normalize [ tool "server" "tool-name"; tool "server" "tool_name" ]
+     in
+     List.length normalized = 2
+     && List.sort compare
+          (List.map (fun (t : T.tool_info) -> t.T.raw_tool_name) normalized)
+        = [ "tool-name"; "tool_name" ]
+     && List.length
+          (List.sort_uniq compare
+             (List.map
+                (fun (t : T.tool_info) -> t.T.callable_name)
+                normalized))
+        = 2);
+   check "widget resource requires opening link on current action"
+     (let meta accounts =
+        Some
+          (J.Object
+             [
+               ("link_id", J.String "personal");
+               ( "link_accounts",
+                 J.Array
+                   (List.map
+                      (fun id ->
+                        J.Object [ ("link_id", J.String id) ])
+                      accounts) );
+               ( "_codex_apps",
+                 J.Object
+                   [ ("requires_explicit_link_id", J.Bool true) ] );
+             ])
+      in
+      let widget accounts =
+        { (tool "codex_apps" "open") with T.meta = meta accounts }
+      in
+      C.tool_allows_resource_link (widget [ "personal"; "work" ])
+        (Some "work")
+      && not
+           (C.tool_allows_resource_link
+              (widget [ "personal"; "work" ]) None)
+      && not
+           (C.tool_allows_resource_link (widget [ "personal" ])
+              (Some "work"))
+      && C.tool_allows_resource_link (widget [ "personal" ])
+           (Some "personal"));
+   check "elicitation capability shapes"
+     (C.elicitation_capability_to_json
+        C.elicitation_capability_default
+      = J.Object []
+     && C.elicitation_capability_to_json { C.form = true; url = true }
+        = J.Object [ ("form", J.Object []); ("url", J.Object []) ]);
+   check "mcp init error github pat and generic"
+     (C.mcp_init_error_display "github"
+        (Some (C.http_config "https://api.githubcopilot.com/mcp/"))
+        (C.startup_error_of_message "OAuth is unsupported") None
+      = "GitHub MCP does not support OAuth. Log in by adding a \
+         personal access token \
+         (https://github.com/settings/personal-access-tokens) to \
+         your environment and config.toml:\n\
+         [mcp_servers.github]\n\
+         bearer_token_env_var = CODEX_GITHUB_PERSONAL_ACCESS_TOKEN"
+     && C.mcp_init_error_display "custom"
+          (Some
+             (C.http_config ~bearer_token_env_var:"TOKEN"
+                "https://example.com"))
+          (C.startup_error_of_message "boom") None
+        = "MCP client for `custom` failed to start: MCP startup \
+           failed: boom"
+     && not
+          (C.should_share_codex_apps_tools_cache "codex_apps"
+             ~uses_env_bearer_token:true)
+     && C.should_share_codex_apps_tools_cache "codex_apps"
+          ~uses_env_bearer_token:false);
+   check "mcp init error login and reauthentication hints"
+     (let executor =
+        C.http_config ~environment_id:"executor-1"
+          "https://example.com/mcp"
+      in
+      let errors =
+        [
+          C.startup_error_of_message "Auth required for server";
+          {
+            (C.startup_error_of_message
+               "OAuth refresh token was rejected: invalid_grant")
+            with
+            C.authentication_required = true;
+          };
+        ]
+      in
+      List.for_all
+        (fun error ->
+          C.mcp_init_error_display "example" None error None
+          = "The example MCP server is not logged in. Run `codex \
+             mcp login example`."
+          && C.mcp_init_error_display "example" (Some executor)
+               error None
+             = "The example MCP server is not logged in. Use your \
+                client's MCP OAuth sign-in flow.")
+        errors
+     &&
+     let error =
+       {
+         (C.startup_error_of_message "authorization required")
+         with
+         C.authentication_required = true;
+       }
+     in
+     C.mcp_init_error_display "example" None error
+       (Some C.Reauthentication_required)
+     = "The example MCP server requires OAuth reauthentication. \
+        Run `codex mcp login example`."
+     && C.mcp_init_error_display "example"
+          (Some
+             (C.http_config ~environment_id:"executor-1"
+                "https://example.com/mcp"))
+          error (Some C.Reauthentication_required)
+        = "The example MCP server requires OAuth \
+           reauthentication. Use your client's MCP OAuth sign-in \
+           flow.");
+   check "mcp init error quotes names and timeout hint"
+     (let github =
+        C.http_config "https://api.githubcopilot.com/mcp/"
+      in
+      let error = C.startup_error_of_message "request timed out" in
+      let displays =
+        List.concat_map
+          (fun server_name ->
+            List.map
+              (fun config ->
+                C.mcp_init_error_display server_name config error None)
+              [ None; Some github ])
+          [ "npm:@scope/package.name"; "server.name" ]
+      in
+      String.concat "\n\n" displays
+      = "MCP client for `npm:@scope/package.name` timed out after \
+         30 seconds. Add or adjust `startup_timeout_sec` in your \
+         config.toml:\n\
+         [mcp_servers.\"npm:@scope/package.name\"]\n\
+         startup_timeout_sec = XX\n\n\
+         GitHub MCP does not support OAuth. Log in by adding a \
+         personal access token \
+         (https://github.com/settings/personal-access-tokens) to \
+         your environment and config.toml:\n\
+         [mcp_servers.\"npm:@scope/package.name\"]\n\
+         bearer_token_env_var = CODEX_GITHUB_PERSONAL_ACCESS_TOKEN\n\n\
+         MCP client for `server.name` timed out after 30 seconds. \
+         Add or adjust `startup_timeout_sec` in your config.toml:\n\
+         [mcp_servers.\"server.name\"]\n\
+         startup_timeout_sec = XX\n\n\
+         GitHub MCP does not support OAuth. Log in by adding a \
+         personal access token \
+         (https://github.com/settings/personal-access-tokens) to \
+         your environment and config.toml:\n\
+         [mcp_servers.\"server.name\"]\n\
+         bearer_token_env_var = CODEX_GITHUB_PERSONAL_ACCESS_TOKEN"
+     && List.for_all
+          (fun message ->
+            C.mcp_init_error_display "slow" None
+              (C.startup_error_of_message message) None
+            = "MCP client for `slow` timed out after 30 seconds. \
+               Add or adjust `startup_timeout_sec` in your \
+               config.toml:\n\
+               [mcp_servers.slow]\n\
+               startup_timeout_sec = XX")
+          [ "request timed out";
+            "MCP client startup timed out after 30s" ]);
+   check "mcp startup failure reason table"
+     (List.for_all
+        (fun (auth_state, required, expected) ->
+          let error =
+            {
+              (C.startup_error_of_message "startup failed") with
+              C.authentication_required = required;
+            }
+          in
+          C.mcp_startup_failure_reason auth_state error = expected)
+        [
+          ( Some (C.Logged_out C.Reauthentication),
+            true,
+            Some C.Reauthentication_required );
+          (Some (C.Logged_out C.Reauthentication), false, None);
+          (Some (C.Logged_out C.Login), true, None);
+          (Some C.Unsupported, true, None);
+          (Some C.Bearer_token, true, None);
+          (Some C.OAuth_state, true, Some C.Reauthentication_required);
+          (Some C.OAuth_state, false, None);
+          (None, true, None);
+        ]);
+   check "elicitation granular policy"
+     (let granular =
+        C.Granular
+          {
+            C.sandbox_approval = true;
+            rules = true;
+            skill_approval = true;
+            request_permissions = true;
+            mcp_elicitations = false;
+          }
+      in
+      not (C.elicitation_is_rejected_by_policy C.On_request)
+      && not (C.elicitation_is_rejected_by_policy C.Unless_trusted)
+      && C.elicitation_is_rejected_by_policy granular
+      && C.elicitation_is_rejected_by_policy C.Never);
+   let elicitation_setup ?(full_access = false) ?reviewer
+       approval_policy permission_profile =
+     let router = C.elicitation_router_new () in
+     if full_access then C.router_enable_full_access_form_input router;
+     let manager =
+       C.elicitation_manager_new ~router
+         ~authority:
+           {
+             C.approval_policy;
+             permission_profile;
+             servers = [ "server" ];
+             reviewer;
+           }
+     in
+     let events = ref [] in
+     let sender =
+       C.make_sender manager ~server_name:"server"
+         ~channel:(Some events)
+     in
+     (router, manager, events, sender)
+   in
+   let form ?meta requested_properties : C.elicitation_form =
+     { C.meta; message = "What should I say?"; requested_properties }
+   in
+   let immediate = function
+     | C.Immediate response -> Some response
+     | C.Surfaced _ -> None
+   in
+   let declining_reviewer () : C.reviewer =
+     { C.calls = 0; respond = (fun _ -> Some C.decline_response) }
+   in
+   check "disabled permissions auto accept only empty form"
+     (let _, _, _, sender =
+        elicitation_setup C.Never C.Disabled
+      in
+      immediate (sender (form []))
+      = Some
+          {
+            C.action = C.Accept;
+            content = Some (J.Object []);
+            meta = None;
+          }
+      && immediate (sender (form [ "message" ]))
+         = Some C.decline_response);
+   check "tool suggestion declined before review, approval reviewed"
+     (let reviewer = declining_reviewer () in
+      let _, _, events, sender =
+        elicitation_setup ~full_access:true ~reviewer C.On_request
+          C.Disabled
+      in
+      let suggestion =
+        form
+          ~meta:
+            (J.Object
+               [
+                 ( "codex_approval_kind",
+                   J.String "tool_suggestion" );
+               ])
+          []
+      in
+      immediate (sender suggestion) = Some C.decline_response
+      && reviewer.C.calls = 0
+      && !events = []
+      &&
+      let approval =
+        form
+          ~meta:
+            (J.Object
+               [
+                 ("codex_request_type", J.String "approval_request");
+                 ("codex_approval_kind", J.String "mcp_tool_call");
+                 ("tool_name", J.String "test_tool");
+               ])
+          []
+      in
+      immediate (sender approval) = Some C.decline_response
+      && reviewer.C.calls = 1
+      && !events = []);
+   check "disabled permissions surface requested user input"
+     (let reviewer = declining_reviewer () in
+      let router, _, events, sender =
+        elicitation_setup ~full_access:true ~reviewer C.Never
+          C.Disabled
+      in
+      List.for_all
+        (fun meta ->
+          match sender (form ?meta [ "message" ]) with
+          | C.Immediate _ -> false
+          | C.Surfaced { event; pending } ->
+              let response =
+                {
+                  C.action = C.Accept;
+                  content =
+                    Some
+                      (J.Object
+                         [
+                           ( "message",
+                             J.String "The actual user response." );
+                         ]);
+                  meta = None;
+                }
+              in
+              event.C.server_name = "server"
+              && event.C.form.C.meta = meta
+              && reviewer.C.calls = 0
+              && C.router_resolve router ~server_name:"server"
+                   ~request_id:event.C.request_id response
+                 = Ok ()
+              && !pending = Some response)
+        [
+          None;
+          Some
+            (J.Object
+               [
+                 ("origin", J.String "https://example.com");
+                 ("persist", J.String "always");
+               ]);
+        ]
+      && List.length !events = 2);
+   check "restricted and granular do not surface user input"
+     (let reviewer = declining_reviewer () in
+      let _, _, events, sender =
+        elicitation_setup ~full_access:true ~reviewer C.Never
+          C.Disabled
+      in
+      let approval_meta =
+        J.Object
+          [
+            ("codex_approval_kind", J.String "mcp_tool_call");
+            ("connector_id", J.String "browser-use");
+            ("tool_name", J.String "access_browser_origin");
+          ]
+      in
+      immediate (sender (form ~meta:approval_meta [ "confirmation" ]))
+      = Some C.decline_response
+      && reviewer.C.calls = 0
+      && !events = []
+     &&
+     let _, _, events, sender =
+       elicitation_setup ~full_access:true C.Never
+         C.default_permission_profile
+     in
+     immediate (sender (form [ "message" ]))
+     = Some C.decline_response
+     && !events = []
+     &&
+     let granular =
+       C.Granular
+         {
+           C.sandbox_approval = true;
+           rules = true;
+           skill_approval = true;
+           request_permissions = true;
+           mcp_elicitations = false;
+         }
+     in
+     let _, _, events, sender =
+       elicitation_setup ~full_access:true granular C.Disabled
+     in
+     immediate (sender (form [ "message" ]))
+     = Some C.decline_response
+     && !events = []
+     &&
+     let router = C.elicitation_router_new () in
+     C.router_enable_full_access_form_input router;
+     let manager =
+       C.elicitation_manager_new ~router
+         ~authority:
+           {
+             C.approval_policy = C.Never;
+             permission_profile = C.Disabled;
+             servers = [ "server" ];
+             reviewer = None;
+           }
+     in
+     let sender =
+       C.make_sender manager ~server_name:"server" ~channel:None
+     in
+     immediate (sender (form [ "message" ]))
+     = Some C.decline_response);
+   let identity_of ?env_lookup config =
+     C.connection_identity_new ~server_name:"docs" ~config
+       ~store_mode:"file" ~keyring_backend_kind:"direct"
+       ?env_lookup ()
+   in
+   check "connection identity tracks only active oauth credentials"
+     (let oauth client_id client_secret callback_url callback_port :
+          C.oauth_config =
+        { C.client_id; client_secret; callback_url; callback_port }
+      in
+      let original_oauth =
+        oauth (Some "client") (Some "old-secret")
+          (Some "http://127.0.0.1:12799/callback/original")
+          (Some 12799)
+      in
+      List.for_all
+        (fun authorization ->
+          let config oauth_value =
+            C.http_config
+              ?http_headers:
+                (match authorization with
+                | Some value -> Some [ ("Authorization", value) ]
+                | None -> None)
+              ?oauth:oauth_value "http://127.0.0.1:1"
+          in
+          let identity oauth_value =
+            identity_of ~env_lookup:(fun _ -> None)
+              (config oauth_value)
+          in
+          let original = identity (Some original_oauth) in
+          C.has_same_connection_config original
+            (identity (Some original_oauth))
+          && List.for_all
+               (fun changed ->
+                 C.has_same_connection_config original
+                   (identity (Some changed))
+                 = (authorization <> None))
+               [
+                 { original_oauth with
+                   C.client_secret = Some "new-secret" };
+                 { original_oauth with
+                   C.client_id = Some "new-client" };
+               ]
+          && List.for_all
+               (fun changed ->
+                 C.has_same_connection_config original
+                   (identity (Some changed)))
+               [
+                 {
+                   original_oauth with
+                   C.callback_url =
+                     Some
+                       "http://127.0.0.1:12799/callback/changed";
+                 };
+                 { original_oauth with C.callback_port = Some 12800 };
+               ]
+          && C.has_same_connection_config (identity None)
+               (identity
+                  (Some
+                     (oauth None None
+                        (Some
+                           "http://127.0.0.1:12799/callback/changed")
+                        None)))
+          && C.has_same_connection_config (identity None)
+               (identity (Some (oauth None None None (Some 12800)))))
+        [ None; Some "Bearer token" ]);
+   check "connection identity uses effective authorization headers"
+     (let env_lookup = function
+        | "PATH" -> Some "/usr/bin"
+        | _ -> None
+      in
+      List.for_all
+        (fun (static_header, environment_header, has_authorization) ->
+          let config =
+            C.http_config
+              ?http_headers:
+                (match static_header with
+                | Some value -> Some [ ("aUtHoRiZaTiOn", value) ]
+                | None -> None)
+              ?env_http_headers:
+                (match environment_header with
+                | Some value -> Some [ ("aUtHoRiZaTiOn", value) ]
+                | None -> None)
+              "http://127.0.0.1:1"
+          in
+          let identity keyring refresh =
+            C.connection_identity_new ~server_name:"docs" ~config
+              ~store_mode:"file" ~keyring_backend_kind:keyring
+              ~oauth_refresh_mode:refresh ~env_lookup ()
+          in
+          C.has_same_connection_config
+            (identity "direct" "legacy")
+            (identity "secrets" "legacy")
+          = has_authorization
+          && C.has_same_connection_config
+               (identity "direct" "legacy")
+               (identity "direct" "coordinated")
+             = has_authorization)
+        [
+          (Some "Bearer token", None, true);
+          (Some "invalid\nheader", None, false);
+          (None, Some "PATH", true);
+          (None, Some "CODEX_TEST_UNSET_MCP_AUTHORIZATION", false);
+          (None, None, false);
+        ]);
+   check "connection identity distinguishes accounts and agent record"
+     (let config =
+        C.http_config
+          ~bearer_token_env_var:"CODEX_MCP_REUSE_TEST_TOKEN"
+          "http://127.0.0.1:1"
+      in
+      let identity auth =
+        C.connection_identity_new ~server_name:"docs" ~config
+          ~runtime_auth_provider:"provider" ~runtime_auth:auth ()
+      in
+      let external_auth account_id =
+        C.External_chatgpt
+          {
+            token = "shared-token";
+            account_id;
+            chatgpt_user_id = None;
+            fedramp = false;
+          }
+      in
+      C.runtime_auth_equal (external_auth "account-a")
+        (external_auth "account-b")
+      && not
+           (C.has_same_connection_config
+              (identity (external_auth "account-a"))
+              (identity (external_auth "account-b")))
+     &&
+     let record : C.agent_identity_record =
+       {
+         C.agent_runtime_id = "agent-a";
+         account_id = "account-a";
+         chatgpt_user_id = "user-a";
+         email = Some "agent@example.com";
+         plan_type = "plus";
+         fedramp = false;
+         task_id = Some "task-a";
+       }
+     in
+     let config =
+       C.http_config
+         ~bearer_token_env_var:"CODEX_MCP_REUSE_TEST_TOKEN"
+         "http://127.0.0.1:1"
+     in
+     let identity auth =
+       C.connection_identity_new ~server_name:"codex_apps" ~config
+         ~runtime_auth_provider:"provider" ~runtime_auth:auth ()
+     in
+     let previous = identity (C.Agent_identity record) in
+     List.for_all
+       (fun changed ->
+         C.runtime_auth_equal (C.Agent_identity record)
+           (C.Agent_identity changed)
+         && not
+              (C.has_same_connection_config previous
+                 (identity (C.Agent_identity changed))))
+       [
+         { record with C.account_id = "account-b" };
+         { record with C.chatgpt_user_id = "user-b" };
+         { record with C.fedramp = true };
+         { record with C.agent_runtime_id = "agent-b" };
+         { record with C.task_id = Some "task-b" };
+       ]);
+   let reusable_config url =
+     C.http_config
+       ~bearer_token_env_var:"CODEX_MCP_REUSE_TEST_TOKEN" url
+   in
+   let manager_with_ready ?host_plugin_root config tools :
+       C.connection_set =
+     let identity =
+       C.connection_identity_new ~server_name:"docs" ~config
+         ?host_plugin_root ()
+     in
+     let connection =
+       C.connection_new ~identity:(Some identity)
+         ~client_state:(C.Ready C.Legacy_mode)
+         ~startup_timeout_sec:30 ~tools
+     in
+     let router = C.elicitation_router_new () in
+     C.router_enable_full_access_form_input router;
+     let manager =
+       C.elicitation_manager_new ~router
+         ~authority:
+           {
+             C.approval_policy = C.On_request;
+             permission_profile = C.default_permission_profile;
+             servers = [ "docs" ];
+             reviewer = None;
+           }
+     in
+     {
+       C.servers =
+         [
+           ( "docs",
+             {
+               C.connection;
+               protocol_mode = C.Legacy_mode;
+               tool_filter = C.tool_filter_of_config config;
+               default_tools_approval_mode =
+                 C.approval_mode_of_config config;
+               catalog_item_limit = 0;
+               refresh_tool_list = true;
+             } );
+         ];
+       elicitation = manager;
+     }
+   in
+   let connection_of set =
+     (List.assoc "docs" set.C.servers).C.connection
+   in
+   check "reconciliation reuses unchanged ready and pending"
+     (let config = reusable_config "http://127.0.0.1:1" in
+      let previous =
+        manager_with_ready config [ tool "docs" "search" ]
+      in
+      let reconciled =
+        C.reconcile_server ~previous ~server_name:"docs" ~config ()
+      in
+      C.shares_connection previous reconciled "docs"
+      && names (C.list_all_tools reconciled "docs")
+         = [ ("mcp__docs", "search") ]
+     &&
+     let config = reusable_config "http://127.0.0.1:1" in
+     let previous =
+       manager_with_ready config
+         [ tool "docs" "search"; tool "docs" "write" ]
+     in
+     (connection_of previous).C.client_state <- C.Pending;
+     let config =
+       {
+         config with
+         C.enabled_tools = Some [ "search" ];
+         startup_timeout_sec = Some 30;
+       }
+     in
+     let reconciled =
+       C.reconcile_server ~previous ~server_name:"docs" ~config ()
+     in
+     let shares = C.shares_connection previous reconciled "docs" in
+     (connection_of reconciled).C.client_state <-
+       C.Ready C.Legacy_mode;
+     shares
+     && names (C.list_all_tools reconciled "docs")
+        = [ ("mcp__docs", "search") ]);
+   check "reconciliation cancels reused pending when disabled"
+     (let config = reusable_config "http://127.0.0.1:1" in
+      let previous =
+        manager_with_ready config [ tool "docs" "search" ]
+      in
+      (connection_of previous).C.client_state <- C.Pending;
+      let reused =
+        C.reconcile_server ~previous ~server_name:"docs" ~config ()
+      in
+      let removed =
+        C.reconcile_server ~previous:reused ~server_name:"docs"
+          ~config:{ config with C.enabled = false } ()
+      in
+      let shares = C.shares_connection previous reused "docs" in
+      let absent = List.assoc_opt "docs" removed.C.servers = None in
+      let cancelled_before_drop =
+        (connection_of previous).C.cancelled
+      in
+      C.drop_connection_set previous;
+      C.drop_connection_set reused;
+      shares && absent && not cancelled_before_drop
+      && (connection_of previous).C.cancelled);
+   check "reconciliation retries auth failure and replaces closed"
+     (let config = reusable_config "http://127.0.0.1:1" in
+      let previous = manager_with_ready config [] in
+      (connection_of previous).C.client_state <-
+        C.Failed
+          {
+            (C.startup_error_of_message "bearer rejected") with
+            C.authentication_required = true;
+          };
+      let reconciled =
+        C.reconcile_server ~previous ~server_name:"docs" ~config ()
+      in
+      not (C.shares_connection previous reconciled "docs")
+     &&
+     let config = reusable_config "http://127.0.0.1:1" in
+     let previous =
+       manager_with_ready config [ tool "docs" "search" ]
+     in
+     (connection_of previous).C.client_state <-
+       C.Closed C.Legacy_mode;
+     let reconciled =
+       C.reconcile_server ~previous ~server_name:"docs" ~config ()
+     in
+     not (C.shares_connection previous reconciled "docs"));
+   check "reconciliation legacy stdio and protocol mode change"
+     (let stdio env : C.server_config =
+        {
+          (reusable_config "http://127.0.0.1:1") with
+          C.transport =
+            C.Stdio
+              {
+                command = "legacy-server";
+                args = [];
+                env;
+                env_vars = [];
+                cwd = None;
+              };
+        }
+      in
+      let config =
+        stdio (Some [ ("CODEX_MCP_PROTOCOL_VERSION", "1999-01-01") ])
+      in
+      let previous =
+        manager_with_ready config [ tool "docs" "search" ]
+      in
+      C.shares_connection previous
+        (C.reconcile_server ~previous ~server_name:"docs" ~config ())
+        "docs"
+     &&
+     let config = stdio None in
+     let previous =
+       manager_with_ready config [ tool "docs" "search" ]
+     in
+     C.shares_connection previous
+       (C.reconcile_server ~previous ~server_name:"docs" ~config
+          ~default_protocol_mode:C.V20260728 ())
+       "docs"
+     &&
+     let config = reusable_config "http://127.0.0.1:1" in
+     let previous =
+       manager_with_ready config [ tool "docs" "search" ]
+     in
+     not
+       (C.shares_connection previous
+          (C.reconcile_server ~previous ~server_name:"docs" ~config
+             ~default_protocol_mode:C.V20260728 ())
+          "docs"));
+   check "reconciliation replaces on auth mode change"
+     (let base =
+        {
+          (reusable_config
+             "https://chatgpt.com/backend-api/ps/mcp")
+          with
+          C.environment_id = "customer-executor";
+        }
+      in
+      let previous =
+        manager_with_ready { base with C.auth = C.OAuth }
+          [ tool "docs" "search" ]
+      in
+      let reconciled =
+        C.reconcile_server ~previous ~server_name:"docs"
+          ~config:{ base with C.auth = C.Chat_gpt } ()
+      in
+      (match (connection_of reconciled).C.client_state with
+      | C.Failed error ->
+          error.C.message
+          = "executor-owned MCP server `docs` cannot use hosted \
+             ChatGPT authentication; configure executor-owned \
+             credentials instead"
+          && not error.C.authentication_required
+      | _ -> false)
+      && C.list_all_tools reconciled "docs" = []);
+   check "reconciliation reconnects identity and host root change"
+     (let config = reusable_config "http://127.0.0.1:1" in
+      let with_helper granted =
+        C.http_config
+          ~bearer_token_env_var:"CODEX_MCP_REUSE_TEST_TOKEN"
+          ~http_headers_helper:
+            ("helper",
+             if granted then Some [ "HTTPS_PROXY" ] else None)
+          "http://127.0.0.1:1"
+      in
+      List.for_all
+        (fun (previous_config, next_config) ->
+          let previous =
+            manager_with_ready previous_config
+              [ tool "docs" "search" ]
+          in
+          not
+            (C.shares_connection previous
+               (C.reconcile_server ~previous ~server_name:"docs"
+                  ~config:next_config ())
+               "docs"))
+        [
+          (config, reusable_config "http://127.0.0.1:2");
+          (with_helper true, with_helper false);
+        ]
+     &&
+     let config = reusable_config "http://127.0.0.1:1" in
+     let previous =
+       manager_with_ready ~host_plugin_root:"file:///plugins/original"
+         config [ tool "docs" "search" ]
+     in
+     let unchanged =
+       C.reconcile_server ~previous ~server_name:"docs" ~config
+         ~host_plugin_root:"file:///plugins/original" ()
+     in
+     let replacement =
+       C.reconcile_server ~previous:unchanged ~server_name:"docs"
+         ~config ~host_plugin_root:"file:///plugins/replacement" ()
+     in
+     C.shares_connection previous unchanged "docs"
+     && not (C.shares_connection unchanged replacement "docs"));
+   check "reconciliation updates elicitation policy in place"
+     (let config = reusable_config "http://127.0.0.1:1" in
+      let previous =
+        manager_with_ready config [ tool "docs" "search" ]
+      in
+      ignore
+        (C.elicitation_manager_update previous.C.elicitation
+           {
+             C.approval_policy = C.Never;
+             permission_profile = C.Disabled;
+             servers = [ "docs" ];
+             reviewer = None;
+           });
+      let events = ref [] in
+      let sender =
+        C.make_sender previous.C.elicitation ~server_name:"docs"
+          ~channel:(Some events)
+      in
+      let response =
+        {
+          C.action = C.Accept;
+          content =
+            Some (J.Object [ ("message", J.String "continue") ]);
+          meta = None;
+        }
+      in
+      let current = ref previous in
+      List.for_all
+        (fun approval_policy ->
+          let reconciled =
+            C.reconcile_server ~previous:!current
+              ~server_name:"docs" ~config ~approval_policy
+              ~permission_profile:C.default_permission_profile ()
+          in
+          let shares =
+            C.shares_connection !current reconciled "docs"
+          in
+          let authority_ok =
+            match !(reconciled.C.elicitation.C.authority) with
+            | Some authority ->
+                authority.C.approval_policy = approval_policy
+                && authority.C.permission_profile
+                   = C.default_permission_profile
+            | None -> false
+          in
+          let outcome_ok =
+            match sender (form [ "message" ]) with
+            | C.Surfaced { event; pending } ->
+                approval_policy = C.On_request
+                && C.router_resolve previous.C.elicitation.C.router
+                     ~server_name:"docs"
+                     ~request_id:event.C.request_id response
+                   = Ok ()
+                && !pending = Some response
+            | C.Immediate outcome ->
+                approval_policy = C.Never
+                && outcome = C.decline_response
+          in
+          current := reconciled;
+          shares && authority_ok && outcome_ok)
+        [ C.On_request; C.Never; C.On_request ]);
+   check "reconciliation startup timeout and read-only policy"
+     (let config = reusable_config "http://127.0.0.1:1" in
+      let previous =
+        manager_with_ready config [ tool "docs" "search" ]
+      in
+      let reconciled =
+        C.reconcile_server ~previous ~server_name:"docs"
+          ~config:{ config with C.startup_timeout_sec = Some 60 }
+          ()
+      in
+      names (C.list_all_tools reconciled "docs")
+      = [ ("mcp__docs", "search") ]
+     &&
+     let config = reusable_config "http://127.0.0.1:1" in
+     let previous =
+       manager_with_ready config [ tool "docs" "write" ]
+     in
+     List.for_all
+       (fun read_only ->
+         C.shares_connection previous
+           (C.reconcile_server ~previous ~server_name:"docs" ~config
+              ~requires_read_only_mcp_tools:read_only ())
+           "docs"
+         = not read_only)
+       [ false; true ]);
+   check "view only changes reuse and preserve old binding"
+     (let old_config =
+        {
+          (reusable_config "http://127.0.0.1:1") with
+          C.default_tools_approval_mode = Some "prompt";
+        }
+      in
+      let previous =
+        manager_with_ready old_config
+          [ tool "docs" "search"; tool "docs" "write" ]
+      in
+      let old_binding = C.capture_binding previous "docs" in
+      let new_config =
+        {
+          old_config with
+          C.enabled_tools = Some [ "search" ];
+          default_tools_approval_mode = Some "approve";
+        }
+      in
+      let reconciled =
+        C.reconcile_server ~previous ~server_name:"docs"
+          ~config:new_config ()
+      in
+      let new_binding = C.capture_binding reconciled "docs" in
+      C.shares_connection previous reconciled "docs"
+      && List.sort compare
+           (List.map
+              (fun (t : T.tool_info) -> t.T.raw_tool_name)
+              old_binding.C.tools)
+         = [ "search"; "write" ]
+      && C.binding_prepare_call old_binding "search" = Some "prompt"
+      && List.map
+           (fun (t : T.tool_info) -> t.T.raw_tool_name)
+           new_binding.C.tools
+         = [ "search" ]
+      && C.binding_prepare_call new_binding "search"
+         = Some "approve"));
 
 
   (* completeness census: every remaining upstream test/file/module

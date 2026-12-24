@@ -5507,3 +5507,50 @@ one unrelated sigterm check flaked once and passed on rerun);
   --build-dir ~/workspace/.tmp-cache/appserver-build-r24
   lib/appserver/codex_selftest.exe` from occx/ (independent
   build dir).
+
+### Completeness deepening round 26 (MCP connection manager; appserver round25 dispatch)
+
+- Executable connection-manager semantics in
+  `codex_appserver_mcp_connection_reconciliation_semantics.ml`
+  for 53 blocked `codex-mcp/src/connection_manager_tests.rs`
+  entries: tool-name normalization (prefix selection, raw-server
+  selection, global omit, dedupe, 128-byte boundaries, sanitize,
+  hyphenated names, namespace/tool collision hash suffixes) and
+  widget resource-link admission; elicitation capability shape
+  (default `{}` vs form/url objects), startup-failure reason
+  table, init-error display (GitHub PAT, login/reauthentication
+  hints incl. executor flow, quoted server keys snapshot,
+  startup-timeout hint, generic failure) and shared Apps cache
+  env-bearer bypass; elicitation policy/sender routing (granular
+  rejection, empty-schema auto-accept under disabled permissions,
+  tool-suggestion decline before review, full-access user-input
+  surfacing with/without non-approval metadata, approval-metadata
+  decline, restricted-never and granular non-surfacing,
+  on-request reviewer path, no-channel decline); connection
+  identity (OAuth inputs tracked only while OAuth is the active
+  credential path, callback settings excluded, effective
+  Authorization header detection incl. invalid/env-resolved
+  values, account and agent-identity record distinction); and
+  reconciliation (unchanged ready/pending reuse, pending cancel
+  on disable after last owner drop, non-OAuth auth-failure retry,
+  closed replacement, legacy stdio marker/modern-protocol reuse,
+  HTTP protocol-mode and auth-mode replacement with the
+  executor-owned ChatGPT startup error, identity/host-plugin-root
+  reconnect, in-place elicitation policy update observed by a
+  captured sender, startup-timeout change reuse, read-only
+  policy replacement, view-only changes preserving the old
+  binding snapshot).  Live MCP connections, startup
+  timing/concurrency, catalog capture/broadcast, shared-cache
+  and credential-store backends remain blocked (58
+  connection_manager_tests.rs entries stay blocked).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 0
+  backend/long-tail-note modules remain.
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,417 consistent / 2,002 blocked -> 1,470 consistent / 1,949
+  blocked (53 connection_manager entries blocked -> consistent,
+  0 real differences).
+- Selftest: 28 new deepening26 pins; dune not run per dispatch
+  instruction — pins verified by standalone ocamlc compile+run
+  of the new block against its dependency closure (28 checks,
+  0 failures), full selftest parse-checked.

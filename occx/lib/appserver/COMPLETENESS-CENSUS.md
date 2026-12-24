@@ -304,3 +304,23 @@ on platform); generic-note modules stay 0, all 300 inventory
 modules stay Partial, census verdicts advance 1,320 consistent /
 2,099 blocked -> 1,369 consistent / 2,050 blocked (49 blocked ->
 consistent, 0 real differences).
+Deepening round 25 (config RPC surface, experimental gate):
+executable config-RPC + experimental-capability-gate semantics in
+`codex_appserver_config_rpc_experimental_gate_semantics.ml`
+covering the 37 blocked config_rpc.rs and 11 blocked
+experimental_api.rs entries; generic-note modules stay 0, all 300
+inventory modules stay Partial, census verdicts advance 1,369
+consistent / 2,050 blocked -> 1,417 consistent / 2,002 blocked
+(48 blocked -> consistent, 0 real differences).
+Deepening round 26 (MCP connection manager): executable
+normalization/widget-link, startup display/failure-reason,
+elicitation policy/sender routing, connection identity and
+reconciliation reuse/replace semantics in
+`codex_appserver_mcp_connection_reconciliation_semantics.ml`,
+covering 53 blocked connection_manager_tests.rs entries (live
+connection/startup timing, catalog capture/broadcast and
+credential-store entries in that file stay blocked);
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, census verdicts advance 1,417 consistent / 2,002
+blocked -> 1,470 consistent / 1,949 blocked (53 blocked ->
+consistent, 0 real differences).
