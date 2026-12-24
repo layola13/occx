@@ -1612,6 +1612,8 @@ let decisions_url = "https://api.openai.com/v1/decisions"
 let decisions_staging_url = "https://api.openai.org/v1/decisions"
 let default_max_input_tokens = 128_000
 
+(* Full DecisionsError taxonomy (decisions.rs); round 30 completed
+   the six startup arms transcribed in round 29. *)
 type decisions_error =
   | Decisions_credentials
   | Decisions_client_setup
@@ -1619,6 +1621,12 @@ type decisions_error =
   | Decisions_unsupported_input_item
   | Decisions_unsupported_image
   | Decisions_unsupported_audio
+  | Decisions_input_too_large
+  | Decisions_timeout
+  | Decisions_transport
+  | Decisions_http of int
+  | Decisions_response_too_large
+  | Decisions_invalid_response
 
 let decisions_error_to_string = function
   | Decisions_credentials -> "Decisions credentials are missing or empty"
@@ -1629,6 +1637,13 @@ let decisions_error_to_string = function
       "Decisions cannot represent this input item"
   | Decisions_unsupported_image -> "Decisions cannot represent this image evidence"
   | Decisions_unsupported_audio -> "Decisions cannot represent this audio evidence"
+  | Decisions_input_too_large -> "Decisions input exceeds the request limit"
+  | Decisions_timeout -> "Decisions request timed out"
+  | Decisions_transport -> "Decisions transport failed"
+  | Decisions_http status -> Printf.sprintf "Decisions returned HTTP %d" status
+  | Decisions_response_too_large ->
+      "Decisions response exceeds the response limit"
+  | Decisions_invalid_response -> "Decisions returned an invalid classification"
 
 (* Credential payloads stay opaque host values; only the arm and
    the runtime generation are modelled. *)

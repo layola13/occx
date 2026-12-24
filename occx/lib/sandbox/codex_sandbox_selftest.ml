@@ -11458,6 +11458,157 @@ let () =
           ~is_fedramp_api_key:(fun _ -> false) "key");
 
 
+  check "round30 guardian v2 metrics decisions comparison"
+    (let module L = Codex_guardian_v2_lifecycle_decisions_semantics in
+     let events = ref [] in
+     let metrics =
+       { L.counter =
+           (fun name inc tags -> events := ("c", name, inc, tags) :: !events);
+         L.histogram =
+           (fun name value tags -> events := ("h", name, value, tags) :: !events);
+         L.histogram_with_boundaries =
+           (fun name value _boundaries tags ->
+             events := ("b", name, value, tags) :: !events) }
+     in
+     L.record_decisions_comparison
+       (Ok (Ok "low", 12)) (Some ("high", 20)) (Some metrics);
+     L.sampler_failure_reason (L.Sampler_api (L.Api_api 503)) = "http_5xx"
+     && L.sampler_failure_reason
+          (L.Sampler_api (L.Api_transport L.Transport_policy))
+        = "network_policy_denied"
+     && L.decisions_failure_reason
+          Codex_guardian_v2_async_scorer_semantics.Decisions_unsupported_image
+        = "image"
+     && L.decisions_failure_reason
+          (Codex_guardian_v2_async_scorer_semantics.Decisions_http 429)
+        = "http_429"
+     && List.exists
+          (fun (_, name, _, tags) ->
+            name = "codex.guardian_v2.decisions_comparison.comparison"
+            && List.assoc_opt "comparison" tags = Some "disagree")
+          !events
+     && List.length
+          (List.filter
+             (fun (_, name, _, _) ->
+               name = "codex.guardian_v2.decisions_comparison.duration_ms")
+             !events)
+        = 2);
+
+  check "round30 guardian v2 decisions body parse task"
+    (let module L = Codex_guardian_v2_lifecycle_decisions_semantics in
+     let module V = Codex_guardian_v2_async_scorer_semantics in
+     let body =
+       L.decisions_request_body (L.Content_input_text "rubric")
+         [ L.Item_reasoning;
+           L.Item_message
+             { message_role = "user";
+               message_content =
+                 [ L.Content_input_text "hi";
+                   L.Content_input_image_inline "data:image/png;base64,AA" ];
+               message_phase = None };
+           L.Item_message
+             { message_role = "assistant";
+               message_content =
+                 [ L.Content_output_text
+                     { output_text = "ok"; output_annotations = None;
+                       output_logprobs = None } ];
+               message_phase = Some L.Phase_final_answer } ]
+     in
+     let audio =
+       L.decisions_request_body (L.Content_input_text "r")
+         [ L.Item_message
+             { message_role = "user";
+               message_content = [ L.Content_input_audio ];
+               message_phase = None } ]
+     in
+     let answer =
+       match
+         Codex_guardian_reviewer_prompt_shadow_semantics.json_parse
+           "{\"answers\":[{\"type\":\"choice\",\"name\":\"guardian_risk\",\"choice\":\"high\"}]}"
+       with
+       | Ok json -> L.decisions_parse_answer json
+       | Error _ -> Error V.Decisions_invalid_response
+     in
+     (match body with
+      | Ok json ->
+          Codex_guardian_reviewer_prompt_shadow_semantics.json_get_field json
+            "model"
+          = Some
+              (Codex_guardian_reviewer_prompt_shadow_semantics.Json_string
+                 "gpt-6-luna")
+      | Error _ -> false)
+     && audio = Error V.Decisions_unsupported_audio
+     && answer = Ok "high"
+     && V.decisions_error_to_string (V.Decisions_http 500)
+        = "Decisions returned HTTP 500"
+     && L.transcript_config_default.L.tc_include_images
+     && L.transcript_config_default.L.tc_max_message_entry_tokens = 2_000
+     && L.transcript_config_default.L.tc_sources
+        = [ V.Source_tool_calls; V.Source_tool_outputs ]);
+
+  check "round30 guardian v2 reviewer config lifecycle gates"
+    (let module L = Codex_guardian_v2_lifecycle_decisions_semantics in
+     let parent =
+       { L.rc_model_provider_request_max_retries = Some 9;
+         L.rc_model_provider_stream_max_retries = Some 9;
+         L.rc_model_post_turn_compact_threshold_percent = 50;
+         L.rc_include_skill_instructions = true;
+         L.rc_memories_use_memories = true;
+         L.rc_memories_dedicated_tools = true;
+         L.rc_token_budget_startup_config = Some "x";
+         L.rc_token_budget = None;
+         L.rc_history_notes_disabled = false;
+         L.rc_notify = Some "n";
+         L.rc_developer_instructions = Some "d";
+         L.rc_approval_policy = "on_request";
+         L.rc_permission_profile = "workspace";
+         L.rc_include_apps_instructions = true;
+         L.rc_mcp_servers = [ ("a", "b") ];
+         L.rc_features =
+           [ (L.Feature_apps, true);
+             (L.Feature_guardian_conversation_history_tools, true);
+             (L.Feature_async_compaction, true);
+             (L.Feature_collab, true) ];
+         L.rc_guardian_model_provider = None }
+     in
+     let disabled = ref [] in
+     let host =
+       { L.rch_reviewer_permission_profile = (fun _ -> "read_only");
+         L.rch_set_permission_profile =
+           (fun config profile ->
+             config.L.rc_permission_profile <- profile;
+             Ok ());
+         L.rch_clear_mcp_servers =
+           (fun config ->
+             config.L.rc_mcp_servers <- [];
+             Ok ());
+         L.rch_disable_feature =
+           (fun config feature ->
+             disabled := feature :: !disabled;
+             config.L.rc_features <-
+               List.map
+                 (fun (f, enabled) ->
+                   if f = feature then (f, false) else (f, enabled))
+                 config.L.rc_features;
+             Ok ());
+         L.rch_warn = (fun _ -> ()) }
+     in
+     match L.build_reviewer_config host parent with
+     | Error _ -> false
+     | Ok config ->
+         config.L.rc_approval_policy = "never"
+         && config.L.rc_permission_profile = "read_only"
+         && config.L.rc_mcp_servers = []
+         && config.L.rc_model_provider_request_max_retries = Some 1
+         && L.reviewer_feature_enabled config L.Feature_apps
+         && L.reviewer_feature_enabled config L.Feature_async_compaction
+         && not (L.reviewer_feature_enabled config L.Feature_collab)
+         && parent.L.rc_approval_policy = "on_request"
+         && L.feature_key L.Feature_collab = "multi_agent"
+         && L.feature_key L.Feature_guardian_v2 = "guardianv2"
+         && not L.local_skill_trust_requires_host_skill_discovery
+         && L.deepened_count = 50 && not L.platform_verified);
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

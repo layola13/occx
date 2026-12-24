@@ -5822,3 +5822,82 @@ guardian-v2: approval, classification, conversation, decisions,
 extension, metrics, observation, sampler family, transcript,
 sync_reviewer; next sweep candidates those files, then core
 guardian.  No commit/push (integrator).
+
+## Completeness deepening round 30: guardian-v2 lifecycle/decisions (2026-12-25)
+
+Census at b518119a vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 29 named the remaining guardian-v2
+files; deepened 50 bodies semantic 1:1 in
+codex_guardian_v2_lifecycle_decisions_semantics.ml (1,593 lines,
+semantic name, <= 2,000): metrics 9 (sampler_failure_reason full
+Api/Transport taxonomy with HTTP status buckets, never error
+messages as tags; record_classification probe-first + failure
+warning before metrics-absent return; risk/fast-decision
+counters; section costs with ceil(bytes/4) estimated tokens and
+shared boundaries; request tokens existing/new/total with
+token_bucket only on total; decisions comparison outcome,
+failure reason, and comparison with skipped-vs-failure arms,
+cancelled-as-superseded, latency only for paired successes,
+agree/disagree/unavailable), transcript 9 (default async profile
+2000/1000/10000/10000/40, sources tool-calls+outputs, images on;
+collect_with_retained profile/elastic selected-exec gating and
+image input shape; select full-vs-delta by cursor; compose
+presentation + retain-native only without elastic;
+SnapshotHistory delegates), extension 9 (thread-start gate
+order: guardian-approval feature, explicit-provider model
+suppression, resolve warning, scoring/background gate, sampler
+setup warning wording, image capture, sampler replace, catalog
+only when starting, backend install, decisions replace/insert
+gates, config/evidence/enabled inserts, prewarm only when
+starting; thread-stop, local skill trust start/discovery/
+invocation, tool start/finish, install/install_local_skill_trust
+registration order), decisions 11 (credential from/source
+generation/resolve with generation pin + implicit-key validity;
+task drop abort+unregister and finish; sampler new blank-key
+refusal, runtime-auth binding only for OpenAI URL with context,
+sensitive-header protection, 16 slots; start comparison setup
+shape validation; spawn capacity-16 oldest eviction, permit
+failure as transport, 6s deadline as timeout; request auth/
+runtime/provider/bind/header/post order, non-2xx HTTP error,
+16KiB response bound, parse; request_body reasoning/compaction
+omission, role/content/phase preservation, user data-image
+8MiB bound with detail cleared, unsupported image/audio/item;
+parse_answer single guardian_risk choice low/high),
+sync_reviewer 11 (thread start internal skip + config/tasks/
+blocking/pool init, pool spawn register-before-cancel-check
+with "Guardian is stopping"/manager wording, ephemeral-forked,
+internal guardian session/thread source, isolation, tool policy
+plus conversation-history tools extension and namespaced
+search/read tools; thread-ready prewarm gates in upstream order;
+thread stop pool shutdown; turn start/stop/abort blocking +
+denial clearing with completed/aborted; install registration;
+conversation-history phase, 4000 default output tokens,
+parent-absent empty tools, stored-tools read; reviewer config
+clone with retries 1, post-turn compaction 0, skills/memories/
+history-notes/notify/developer-instructions off, token budget
+explicit default, approval never, permission-profile and MCP
+clear error wording, feature disable list with Apps-kept-when-
+history-tools and async-compaction-kept-without-guardian-
+provider exceptions, still-enabled warning, feature keys
+verified against features crate: multi_agent/guardianv2/hooks),
+mod/authorization wiring 1 (module order, ScoreAuthorization
+re-export).  Production deviation fixed:
+codex_guardian_v2_async_scorer_semantics decisions_error carried
+only the six startup arms from round 29; completed to the full
+12-arm taxonomy with verbatim Display wording (incl. Http
+status).  Host effects (metrics/tracing, section registry,
+stores, sampler/backend, auth, HTTP, task executor, ThreadManager,
+pool) enter as injected callbacks invoked in upstream order; no
+platform arms, platform_verified = false.  Approximations in
+module header (integer-ms durations, opaque credential/auth
+projections, synchronous async resolution with explicit
+timeout/cancel outcomes, ASCII trim, JSON lexeme equality).
+ococ overlap registered only: no ococ guardian-v2 lifecycle,
+decisions-comparison or sync-reviewer code.  Build: TMPDIR=
+~/workspace/.tmp-cache dune build -j2 --build-dir
+~/workspace/.build-sandbox selftest exe green; selftest 387
+checks, all pass (384 + 3 new).  Remaining guardian-v2:
+approval, classification, conversation, observation, sampler
+family; next sweep candidates those files, then core guardian.
+No commit/push (integrator).
