@@ -36,7 +36,12 @@
   codex_windows_setup_diagnostics codex_execpolicy_check_command
   codex_permission_profile_launch codex_debug_sandbox_command
   codex_sandbox_residual_registry codex_sandbox_core_residual
-  codex_proxy_windows_residual)
+  codex_proxy_windows_residual codex_live_platform_plan
+  codex_proxy_http_socks_execution codex_proxy_mitm_jwt_execution
+  codex_proxy_upstream_dns_execution
+  codex_windows_acl_desktop_helper_execution
+  codex_windows_setup_provisioning_execution
+  codex_windows_runner_firewall_execution)
  (libraries unix threads)
  (foreign_stubs
   (language c)

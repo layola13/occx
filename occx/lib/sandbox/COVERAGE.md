@@ -4074,3 +4074,27 @@ linux-sandbox/sandboxing/execpolicy/execpolicy-rules/
 mxc-sandbox/windows-sandbox-service/bwrap exact-name
 residual is zero. The 245 remain registered in the
 residual registry under live-host/platform classes.
+
+## Completeness remaining 245 live/platform bodies (2026-12-24)
+Post-round exact-name residual 245 (network-proxy 75 +
+windows-sandbox-rs 170) now transcribed semantic 1:1 as
+state/plan/execution bodies, completeness before correctness:
+codex_live_platform_plan.ml (plan substrate + execute
+semantics: ordered steps, Fatal [?] short-circuit vs Guarded
+recovery, honestly unverified live/platform label) +
+codex_proxy_http_socks_execution.ml (23),
+codex_proxy_mitm_jwt_execution.ml (25),
+codex_proxy_upstream_dns_execution.ml (27),
+codex_windows_acl_desktop_helper_execution.ml (50),
+codex_windows_setup_provisioning_execution.ml (61),
+codex_windows_runner_firewall_execution.ml (59); each new
+file <= 2,000 lines, semantic names. Per body: exact upstream
+signature/path, ordered effect-call sequence classified by
+effect kind, fatal-vs-guarded failure mode, string literals
+(error wordings/keys/paths), numeric constants, control shape
+(match/loop/try/early-return), body-line accounting; extern
+Win32 decls (load_library_w/free_library) carry call-site
+semantics. Exact-name recheck excluding the residual
+registry: remaining 0. Live listener/TLS and Win32/registry/
+WFP/ACL/token execution remain platform/live effects, NOT
+claimed verified on this Linux host (plan_verified=false).

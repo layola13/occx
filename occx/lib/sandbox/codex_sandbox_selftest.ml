@@ -3414,6 +3414,37 @@ let () =
                   ~path_env:trusted ~program:"bwrap" ~cwd:"/"
                   ~writable_roots:(Some []) ~full_disk_write:true ()
                 = None)));
+  (* --- completeness: remaining 245 live/platform bodies --- *)
+  check "live/platform 245 group counts"
+    (Codex_proxy_http_socks_execution.group_count = 23
+     && Codex_proxy_mitm_jwt_execution.group_count = 25
+     && Codex_proxy_upstream_dns_execution.group_count = 27
+     && Codex_windows_acl_desktop_helper_execution.group_count = 50
+     && Codex_windows_setup_provisioning_execution.group_count = 61
+     && Codex_windows_runner_firewall_execution.group_count = 59);
+  check "live/platform 245 plans complete + unverified-labelled"
+    (let st = Codex_live_platform_plan.empty_state in
+     Codex_proxy_http_socks_execution.group_complete st
+     && Codex_proxy_mitm_jwt_execution.group_complete st
+     && Codex_proxy_upstream_dns_execution.group_complete st
+     && Codex_windows_acl_desktop_helper_execution.group_complete st
+     && Codex_windows_setup_provisioning_execution.group_complete st
+     && Codex_windows_runner_firewall_execution.group_complete st);
+  check "live/platform plan execute fatal short-circuits"
+    (let plan =
+       Codex_proxy_http_socks_execution.run_http_proxy
+         Codex_live_platform_plan.empty_state
+     in
+     let outcome =
+       Codex_live_platform_plan.execute
+         (fun step _ ->
+           if step.Codex_live_platform_plan.step_failure
+              = Codex_live_platform_plan.Fatal
+           then Error "boom" else Ok ())
+         plan
+     in
+     (not outcome.Codex_live_platform_plan.outcome_completed)
+     && outcome.Codex_live_platform_plan.outcome_fatal <> None);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
