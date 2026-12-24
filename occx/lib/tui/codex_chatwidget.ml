@@ -296,6 +296,11 @@ let handle_esc t =
     in
     ({ t with composer }, [ Redraw ])
   else if is_task_running t then request_interrupt t
+  else if not (Codex_composer.is_empty t.composer) then
+    (* backtrack hint arms only on an empty composer
+       (oracle main12 esc frame: draft present, esc
+       leaves the warning footer) *)
+    (t, [ Redraw ])
   else if t.esc_armed then backtrack t
   else
     ( { t with esc_armed = true; footer_mode = Codex_status.Esc_hint },

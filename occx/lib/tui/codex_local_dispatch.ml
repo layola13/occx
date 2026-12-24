@@ -73,7 +73,10 @@ let local_slash_outcome (options : local_options)
                else m)
             ^ " (reasoning none, summaries auto)";
             "  Directory:           " ^ options.cwd_display;
-            "  Permissions:         Workspace (Ask for approval)";
+            "  Permissions:         "
+            ^ (let perm = Codex_session_supply.permission_state () in
+               perm.permission_profile_label ^ " ("
+               ^ perm.permission_reviewer_label ^ ")");
             "  Agents.md:           <none>";
             "  Collaboration mode:  Default";
             "  Session:             "
@@ -105,21 +108,45 @@ let local_slash_outcome (options : local_options)
           picker_on_select =
             (fun v -> Slash_done [ "  Model set to " ^ v ]) }
   | "permissions" ->
+      let perm = Codex_session_supply.permission_state () in
+      let presets =
+        [ ("Ask for approval",
+           "Read and edit workspace files and run commands, with approval required for internet access or edits outside the workspace");
+          ("Approve for me",
+           "Only ask for actions detected as potentially unsafe");
+          ("Full Access",
+           "Use with caution: Codex can edit files outside this workspace and access the internet without approval");
+          ("Read Only",
+           "Read workspace files, with approval required for edits or internet access") ]
+        |> List.filter (fun (label, _) ->
+               label <> "Approve for me"
+               || perm.permission_guardian_enabled)
+      in
+      let selected =
+        match perm.permission_current with
+        | None -> 0
+        | Some current ->
+            let rec find i = function
+              | [] -> 0
+              | (label, _) :: _
+                when label = current -> i
+              | _ :: rest -> find (i + 1) rest
+            in
+            find 0 presets
+      in
       Slash_picker
         { picker_title = "Update Model Permissions";
-          picker_selected = 0;
+          picker_selected = selected;
           picker_numbered = true;
           picker_hint = "enter select \xc2\xb7 esc back";
           picker_footer_blank = false;
           picker_entries =
-            [ ("Ask for approval (current)",
-               "Read and edit workspace files and run commands, with approval required for internet access or edits outside the workspace");
-              ("Approve for me",
-               "Only ask for actions detected as potentially unsafe");
-              ("Full Access",
-               "Use with caution: Codex can edit files outside this workspace and access the internet without approval");
-              ("Read Only",
-               "Read workspace files, with approval required for edits or internet access") ]
+            presets
+            |> List.map (fun (label, desc) ->
+                   ( (if perm.permission_current = Some label
+                      then label ^ " (current)"
+                      else label),
+                     desc ))
             |> List.map (fun (label, desc) ->
                    { picker_value = label; picker_label = label;
                      picker_description = Some desc });

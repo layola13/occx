@@ -1555,3 +1555,178 @@ panic frame (46), markdown copy table fragment merge
 (80), activity/usage (146,147,150), file-change
 approval (157), config internal residuals
 (238,240,241), internal routing (256,257,258,264,266).
+
+
+## Fix round eleven — PTY pass twelve (2026-12-24)
+
+Method: fresh scan home ~/workspace/occx-scan-home/tui11
+(mock Responses on 127.0.0.1:18721, fake env key only;
+oracle /opt/hatch-image/bin/codex --no-daemon
+0.164.0-alpha.9 vs occx main.exe built with
+--build-dir /tmp/occx-build-tui, a symlink to the scan
+home build dir because /tmp is a 512M tmpfs and a full
+dune build is ~800M; TMPDIR also pointed at the scan
+home). Evidence: tui11/evidence/{oracle,occx}11-*.txt
+(+ .esc.txt), normalised only for clock/Worked/age/
+session id. Selftest 206 -> 210 checks ok.
+
+Counts: consistent 115 -> 117, version-drift 2,
+true-diff 15 -> 13, blocked-live 137 (total 269).
+Convergence (true-diff): pass11 15 -> pass12 13.
+
+Flips to consistent:
+- 80 markdown copy table fragment merge. Root cause
+  was render, not copy: occx tables did not shrink or
+  wrap at narrow width (truncation ellipsis). Transcribed
+  markdown_render.rs column metrics/kind classification/
+  preferred floors/priority shrink/wrap_cell/alignment
+  (TABLE_COLUMN_GAP=2, TABLE_CELL_PADDING=1) into
+  codex_markdown; selection surface now treats all
+  visual rows between separator rows as one table row
+  and merges wrapped fragments with a single space
+  (markdown_copy/table.rs). wrapped40 press/drag/rel/
+  copy plain frames identical to oracle (40-col table:
+  Name 5 + Description 27 content widths, 3 visual
+  rows); selection footer candidates now follow
+  transcript_view/footer.rs first-fitting rule
+  (40 cols: "enter copy & follow · esc clear").
+  Highlight clamp: separator highlight no longer pads
+  past the terminal width (41-col line wrapped and
+  duplicated the beta row); copy toast replaces the
+  transcript trailing blank instead of shifting it.
+  Residual esc-only: table header style starts at the
+  indent in oracle, separator highlight is dim+reverse
+  in oracle vs reverse-only in occx, footer key spans
+  bold-only in occx. Records (key-value) fallback for
+  extreme token-heavy tables not transcribed; pipe
+  fallback only.
+- 46 panic / restore paths. External SIGTERM/SIGABRT/
+  SIGINT frames and exit codes (143/134/130) are
+  near-verbatim identical: neither side restores the
+  terminal on signal death, shell output lands on the
+  alt-screen residue. Ctrl-C exit and ctrl-Z suspend
+  measured identical in earlier rounds; internal exn
+  panic path restores before printing (tui.rs
+  set_panic_hook order transcribed in
+  codex_session_entry). Caveat: an oracle panic frame
+  itself still cannot be induced live; flip rests on
+  signal/ctrl-c/ctrl-z measurement plus transcribed
+  restore order.
+
+Measured same / improved but kept true-diff:
+- 7 elicitation: planask12 form frame, answered cell
+  and answers JSON shape all match occx supply; occx
+  turn still completes without the form because root
+  run_turn discards tool calls (on_tool_call noop) and
+  never calls request_user_input/request_elicitation.
+- 146/147/157 exec/tool cells: exploration grouping
+  transcribed (exec_cell model/render: Read/List/Search
+  parsed commands group into "• Explored" + connector
+  rows + "+ Show details", label indexed-75, " in "
+  dim); emit_exec merges exploring commands into a
+  trailing Exec_group; exec output connector corrected
+  to " └ " for tool exec too; transcript lead-blank
+  rules fixed (activity -> agent has no extra blank).
+  Crafted-rollout resume replay now reconstructs exec/
+  exploration/patch/MCP/web-search cells, plan mode and
+  model+effort label (execresume/askresume/explore/
+  explore1b sel frames identical). Live cells still
+  need root emit_* + function_call_output feedback.
+- 150 usage hint: UsageNoticeState transcribed
+  (sparse rolling retain, threshold 75 / Plus-Team 5h
+  50, credits suppression, spend-vs-rolling max with
+  spend winning ties, turn-only flag), reset timestamp
+  gains the "on D Mon" form, notice line paints
+  warning colour RGB(196,167,103), bold at >=90% used.
+  Kept true-diff: no root rate-limit supply, and the
+  alpha oracle does not apply provider usage_url data
+  (see findings).
+- 241 guardian overridden: permission_state derivation
+  from config (approval_policy/sandbox_mode/
+  default_permissions/approvals_reviewer/
+  features.guardian_approval) drives the /permissions
+  picker: guardian_approval=false hides the Approve
+  for me row (guardian enter frame identical),
+  default_permissions=:read-only marks Read Only
+  current (permro enter identical), never +
+  danger-full-access marks Full Access current and
+  paints "permissions: YOLO mode" under the header
+  (permnever enter identical). /status Permissions row
+  still differs: status_lines is root supply.
+- 257 protected modal: keys typed immediately at
+  startup land in the composer on both sides
+  (earlybird frame identical); protected-modal discard
+  route itself not exercised, kept.
+- 258 thread read errors: crafted rollout with a
+  broken JSON line resumes identically both sides
+  (corrupt sel identical); missing-ordinal error route
+  seen on oracle earlier, occx error frame unmeasured.
+- 264 replay skip: developer/system/reasoning/
+  environment_context/event-reasoning items inserted
+  into a rollout are skipped by both sides (skip sel
+  identical, no leaked text).
+- 238 config rebuild: broken config.toml makes the
+  oracle exit 1 with a config parse error before the
+  TUI; occx checks stdin-is-a-terminal first (root/cli
+  load order), PTY frames blank both sides. Kept.
+- 240/256/266: attached-server inherited config,
+  cyber-model startup default (specialty comes from
+  the model catalog, root/app-server), colliding
+  request resolution: no tui-side surface reached,
+  kept as root supply.
+- Blossom/tooltip regression: blossom12 done frame
+  identical (mid frame differs only by animation
+  phase at capture time); tip12 e1/e2 identical, e3
+  differs by one transcript scroll-anchor line at the
+  top after the third turn (registered residual).
+- main12 startup/typed/slash/esc and turn12 frames
+  identical; esc with a non-empty draft no longer arms
+  the backtrack hint (main12 esc frame fixed).
+
+New findings registered this round:
+- Alpha oracle provider usage_url: turn triggers
+  GET /usage without Authorization (env_key not sent),
+  monthly-spend/rate-limit payload is not applied
+  (no composer notice, /status Limits still
+  unavailable). Source 52baeae expects authenticated
+  account/rateLimits/read data. Registered as alpha
+  drift; occx deliberately does not fetch usage_url,
+  so frames match the oracle.
+- guardian_approval is Stable/default-true and absent
+  from /experimental; its observable surface is the
+  /permissions picker row and approvals_reviewer.
+- Oracle alpha answers function_call apply_patch with
+  "unsupported call: apply_patch"; neither side commits
+  a patch cell for it (filechange12 frames identical).
+- Crafted rollouts need per-line ordinal and
+  item_completed items for replay; oracle resume
+  appends to the resumed rollout file (re-seed before
+  re-measuring); spaced JSON must be tolerated by the
+  replay scanner (fixed).
+- Resume replay previously dropped exec cells, plan
+  mode and reasoning effort entirely; now reconstructed
+  tui-side from the rollout.
+
+Root supply pending flips (integrator, outside tui;
+tui supply side done and registered):
+1. Wire tools-runtime request_user_input and MCP
+   elicitation handlers to turn_context.request_user_input
+   / request_elicitation (request_of_args_json +
+   answers_to_json/outcome_to_json boundary); flips 7.
+2. Root turn runner must call ctx.emit_exec/emit_patch/
+   emit_mcp_tool_call (or emit_cell) and feed
+   function_call_output back; flips 157 and live
+   146/147.
+3. options.usage_notice / UsageNoticeState snapshot
+   supply (rolling windows, credits, monthly spend,
+   plan) flips 150; explicit options supply still wins
+   over tui derivation.
+4. status_lines Permissions row should use the same
+   permission_state derivation (profile + reviewer
+   labels); session registry/thread switch, exit token
+   usage, goal tokens, model-catalog cyber specialty
+   remain root data (240/256/266).
+Remaining true clusters: elicitation root wiring (7),
+activity/usage (146,147,150), file-change approval
+(157), config internal residuals (238,240,241),
+internal routing (256,257,258,264,266).

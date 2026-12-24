@@ -117,9 +117,9 @@ let plain_highlight_row state ~row ~plain ~styled =
    the cell rectangle, and copies a markdown table
    fragment (header row + delimiter + selected rows,
    unselected cells empty; a standalone single cell
-   copies its text). Wrapped-cell fragment merging
-   across visual rows is registered residual: this
-   surface handles the unwrapped grid. *)
+   copies its text). Wrapped cells span several visual
+   rows between separator rows; fragments merge with a
+   single space (whitespace gap rule, table.rs render). *)
 
 type table_grid = {
   grid_columns : (int * int) list; (* [start, stop) runs *)
@@ -180,18 +180,21 @@ let table_at plain_lines row =
   | None -> None
   | Some (sep_row, columns) ->
       let header_row = sep_row - 1 in
+      (* body blocks: visual rows between separator rows
+         belong to one table row (wrapped fragments); a
+         blank line ends the table *)
       let rec collect i table_row cells seps =
         if i >= n then (List.rev cells, List.rev seps)
         else
           match separator_runs lines.(i) with
           | Some runs when runs = columns ->
-              collect (i + 1) table_row cells (i :: seps)
+              collect (i + 1) (table_row + 1) cells (i :: seps)
           | _ ->
-              if i = sep_row + 1 || (cells <> [] && List.hd seps = i - 1)
-              then
-                collect (i + 1) (table_row + 1)
+              if String.trim lines.(i) = "" then
+                (List.rev cells, List.rev seps)
+              else
+                collect (i + 1) table_row
                   ((i, table_row) :: cells) seps
-              else (List.rev cells, List.rev seps)
       in
       let body_cells, body_seps =
         collect (sep_row + 1) 1 [] []
@@ -274,18 +277,20 @@ let table_selection state plain_lines =
         | _ -> None)
 
 let cell_text plain_lines grid table_row column =
-  match
-    List.find_opt (fun (_, tr) -> tr = table_row) grid.cell_rows
-  with
+  match List.nth_opt grid.grid_columns column with
   | None -> ""
-  | Some (screen_row, _) -> (
-      match List.nth_opt plain_lines screen_row with
-      | None -> ""
-      | Some line -> (
-          match List.nth_opt grid.grid_columns column with
-          | None -> ""
-          | Some (a, b) ->
-              String.trim (slice_columns line a b)))
+  | Some (a, b) ->
+      grid.cell_rows
+      |> List.filter (fun (_, tr) -> tr = table_row)
+      |> List.filter_map (fun (screen_row, _) ->
+             match List.nth_opt plain_lines screen_row with
+             | None -> None
+             | Some line ->
+                 let fragment =
+                   String.trim (slice_columns line a b)
+                 in
+                 if fragment = "" then None else Some fragment)
+      |> String.concat " "
 
 let escape_cell text =
   let buf = Buffer.create (String.length text) in
@@ -345,10 +350,16 @@ let table_highlight_span state plain_lines row =
                (fun (_, tr) -> tr = table_row)
                sel.grid.cell_rows)
         in
+        let last_screen_of table_row =
+          Option.map fst
+            (List.find_opt
+               (fun (_, tr) -> tr = table_row)
+               (List.rev sel.grid.cell_rows))
+        in
         let in_range =
           match
             ( screen_of sel.first_table_row,
-              screen_of sel.last_table_row )
+              last_screen_of sel.last_table_row )
           with
           | Some first_screen, Some last_screen ->
               row > first_screen && row < last_screen
@@ -377,8 +388,17 @@ let table_highlight_span state plain_lines row =
               Codex_text.display_width
                 (String.sub s 0 (trim_end (String.length s)))
             in
+            let first_visual =
+              match
+                List.find_opt
+                  (fun (_, tr) -> tr = sel.first_table_row)
+                  sel.grid.cell_rows
+              with
+              | Some (r, _) -> r = row
+              | None -> false
+            in
             let left =
-              if table_row = sel.first_table_row then
+              if first_visual then
                 max (grid_left sel.grid) first.col
               else grid_left sel.grid
             in
@@ -394,11 +414,21 @@ let selected_text state plain_lines =
   | Some sel -> table_payload plain_lines sel
   | None -> plain_selected_text state plain_lines
 
-let highlight_row ?plain_lines state ~row ~plain ~styled =
+let highlight_row ?plain_lines ?(width = max_int) state ~row ~plain ~styled =
   match plain_lines with
   | Some lines -> (
       match table_highlight_span state lines row with
       | Some (from, until) ->
+          let until = min until width in
+          (* highlight extends one column past the text;
+             the plain line has no trailing space *)
+          let plain =
+            let missing =
+              until - Codex_text.display_width plain
+            in
+            if missing > 0 then plain ^ String.make missing ' '
+            else plain
+          in
           let start, stop = byte_range plain from until in
           if stop <= start then styled
           else

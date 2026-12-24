@@ -144,8 +144,19 @@ let startup_warnings () = deprecation_warnings ()
 
 (* ---- /resume rows from rollout files ---- *)
 
+let contains_sub text needle =
+  let n = String.length text and m = String.length needle in
+  let rec go i =
+    i + m <= n && (String.sub text i m = needle || go (i + 1))
+  in
+  go 0
+
 let json_string_field text field =
-  let needle = "\"" ^ field ^ "\":\"" in
+  let needle =
+    if contains_sub text ("\"" ^ field ^ "\":\"") then
+      "\"" ^ field ^ "\":\""
+    else "\"" ^ field ^ "\": \""
+  in
   let n = String.length text and m = String.length needle in
   let rec find i =
     if i + m > n then None
@@ -214,12 +225,8 @@ let rollout_title lines =
     | line :: rest ->
         if
           starts_with line "{\"timestamp\""
-          && (let rec contains i =
-                i + 13 <= String.length line
-                && (String.sub line i 13 = "\"role\":\"user\""
-                    || contains (i + 1))
-              in
-              contains 0)
+          && (contains_sub line "\"role\":\"user\""
+              || contains_sub line "\"role\": \"user\"")
         then
           match json_string_field line "text" with
           | Some text
@@ -380,6 +387,72 @@ let has_prior_sessions () =
   || Sys.file_exists (Filename.concat (codex_home ()) "history.jsonl")
 
 let first_run () = not (has_prior_sessions ())
+
+(* ---- permission profile state (config derivation) ----
+   Presets (permission presets in app/config_persistence):
+   Ask = workspace + on-request + user reviewer;
+   Approve for me = workspace + on-request + auto_review
+   (row hidden when guardian_approval is off);
+   Full Access = danger-full-access + never (YOLO);
+   Read Only = read-only profile. Explicit root supply
+   (status_lines / options) still wins where present. *)
+type permission_state = {
+  permission_profile_label : string;
+  permission_reviewer_label : string;
+  permission_current : string option;
+  permission_guardian_enabled : bool;
+  permission_yolo : bool;
+}
+
+let permission_state () =
+  let approval = config_string "" "approval_policy" in
+  let sandbox = config_string "" "sandbox_mode" in
+  let default_permissions =
+    config_string "" "default_permissions"
+  in
+  let reviewer = config_string "" "approvals_reviewer" in
+  let guardian =
+    config_bool "features" "guardian_approval" <> Some false
+  in
+  let profile_label, profile_key =
+    match default_permissions with
+    | Some ":read-only" -> ("Read Only", "read-only")
+    | Some ":workspace" -> ("Workspace", "workspace")
+    | Some ":danger-full-access" ->
+        ("Full Access", "danger-full-access")
+    | Some custom -> (custom, "custom")
+    | None -> (
+        match sandbox with
+        | Some "read-only" -> ("Read Only", "read-only")
+        | Some "danger-full-access" ->
+            ("Full Access", "danger-full-access")
+        | _ -> ("Workspace", "workspace"))
+  in
+  let reviewer_label =
+    if reviewer = Some "auto_review" then "Approve for me"
+    else "Ask for approval"
+  in
+  let yolo =
+    approval = Some "never"
+    && profile_key = "danger-full-access"
+  in
+  let current =
+    if yolo then Some "Full Access"
+    else if profile_key = "read-only" then Some "Read Only"
+    else if profile_key = "workspace" then
+      if reviewer = Some "auto_review" then
+        if guardian then Some "Approve for me" else None
+      else if
+        approval = None || approval = Some "on-request"
+      then Some "Ask for approval"
+      else None
+    else None
+  in
+  { permission_profile_label = profile_label;
+    permission_reviewer_label = reviewer_label;
+    permission_current = current;
+    permission_guardian_enabled = guardian;
+    permission_yolo = yolo }
 
 let feature_enabled name =
   config_bool "features" name = Some true
@@ -751,106 +824,465 @@ let rename_session session_id name =
     true
   with _ -> false
 
-(* Resume effect: replay a rollout's user/assistant
-   messages into the transcript (oracle session switch
-   shows the prior conversation). *)
-let resume_transcript session_id =
+(* Resume effect: replay a rollout into transcript
+   cells + thread settings (thread_transcript.rs
+   projection: user/agent messages, command executions
+   grouped as exploration, file changes, MCP/search
+   items, worked separators; collaboration mode and
+   model/effort restored from thread_settings_applied).
+   Item-completed records win over function_call pairs
+   when both are present (no duplicate exec cells). *)
+
+type resume_replay = {
+  replay_cells : Codex_history_cell.cell list;
+  replay_plan_mode : bool;
+  replay_model_label : string option;
+}
+
+let json_number_field text field =
+  let needle =
+    if contains_sub text ("\"" ^ field ^ "\":") then
+      "\"" ^ field ^ "\":"
+    else "\"" ^ field ^ "\": "
+  in
+  let n = String.length text and m = String.length needle in
+  let rec find i =
+    if i + m > n then None
+    else if String.sub text i m = needle then Some (i + m)
+    else find (i + 1)
+  in
+  match find 0 with
+  | None -> None
+  | Some start ->
+      let start =
+        let rec skip i =
+          if i < n && text.[i] = ' ' then skip (i + 1) else i
+        in
+        skip start
+      in
+      let rec stop i =
+        if
+          i < n
+          && ((text.[i] >= '0' && text.[i] <= '9') || text.[i] = '-')
+        then stop (i + 1)
+        else i
+      in
+      int_of_string_opt (String.sub text start (stop start - start))
+
+let trim_trailing_newlines text =
+  let rec go i =
+    if i > 0 && (text.[i - 1] = '\n' || text.[i - 1] = '\r')
+    then go (i - 1)
+    else i
+  in
+  String.sub text 0 (go (String.length text))
+
+let contains_json text field value =
+  contains_sub text ("\"" ^ field ^ "\":\"" ^ value ^ "\"")
+  || contains_sub text ("\"" ^ field ^ "\": \"" ^ value ^ "\"")
+
+let resume_replay session_id =
   match find_rollout session_id with
-  | None -> []
+  | None ->
+      { replay_cells = []; replay_plan_mode = false;
+        replay_model_label = None }
   | Some path ->
-      first_lines path 100000
-      |> List.filter_map (fun line ->
-             let role =
-               if
-                 let rec contains i =
-                   i + 18 <= String.length line
-                   && (String.sub line i 18 = "\"role\":\"assistant\""
-                       || contains (i + 1))
-                 in
-                 contains 0
-               then Some `Assistant
-               else if
-                 let rec contains i =
-                   i + 13 <= String.length line
-                   && (String.sub line i 13 = "\"role\":\"user\""
-                       || contains (i + 1))
-                 in
-                 contains 0
-               then Some `User
-               else None
-             in
-             match (role, json_string_field line "text") with
-             | Some role, Some text
-               when not (starts_with text "<environment_context")
-                    && not (starts_with text "# AGENTS.md") ->
-                 let rec trim_end i =
-                   if i > 0 && text.[i - 1] = '\n' then
-                     trim_end (i - 1)
-                   else i
-                 in
-                 Some
-                   ( role,
-                     String.sub text 0
-                       (trim_end (String.length text)) )
-             | _ ->
-                 (* worked separator from task_complete *)
-                 if
-                   let needle = "\"type\":\"task_complete\"" in
-                   let rec contains i =
-                     i + String.length needle <= String.length line
-                     && (String.sub line i (String.length needle)
-                         = needle
-                         || contains (i + 1))
-                   in
-                   contains 0
-                 then
-                   let number_field field =
-                     let needle = "\"" ^ field ^ "\":" in
-                     let rec find i =
-                       if i + String.length needle > String.length line
-                       then None
-                       else if
-                         String.sub line i (String.length needle)
-                         = needle
-                       then Some (i + String.length needle)
-                       else find (i + 1)
+      let lines = first_lines path 100000 in
+      let has_item_exec =
+        List.exists
+          (fun line -> contains_sub line "\"CommandExecution\"")
+          lines
+      in
+      let pending_calls = Hashtbl.create 16 in
+      let cells = ref [] in
+      let plan_mode = ref false in
+      let model_label = ref None in
+      let push cell = cells := cell :: !cells in
+      let push_exec command output exit_code =
+        let status =
+          if exit_code = 0 then
+            Codex_history_cell.Completed exit_code
+          else Codex_history_cell.Failed exit_code
+        in
+        match Codex_exec_cell.parsed_label command with
+        | Some (label, value) -> (
+            match !cells with
+            | Codex_history_cell.Exec_group { calls } :: rest ->
+                cells :=
+                  Codex_history_cell.Exec_group
+                    { calls = calls @ [ (label, value, status) ] }
+                  :: rest
+            | _ ->
+                push
+                  (Codex_history_cell.Exec_group
+                     { calls = [ (label, value, status) ] }))
+        | None ->
+            push
+              (Codex_history_cell.Exec
+                 { command; output; status })
+      in
+      let push_exec_parsed label value exit_code =
+        let status =
+          if exit_code = 0 then
+            Codex_history_cell.Completed exit_code
+          else Codex_history_cell.Failed exit_code
+        in
+        match !cells with
+        | Codex_history_cell.Exec_group { calls } :: rest ->
+            cells :=
+              Codex_history_cell.Exec_group
+                { calls = calls @ [ (label, value, status) ] }
+              :: rest
+        | _ ->
+            push
+              (Codex_history_cell.Exec_group
+                 { calls = [ (label, value, status) ] })
+      in
+      List.iter
+        (fun line ->
+          if contains_sub line "\"thread_settings_applied\"" then (
+            plan_mode := contains_json line "mode" "plan";
+            match json_string_field line "model" with
+            | Some model ->
+                let effort =
+                  json_string_field line "reasoning_effort"
+                in
+                model_label :=
+                  Some
+                    (model ^ " "
+                     ^ Option.value effort ~default:"default")
+            | None -> ())
+          else if
+            contains_json line "type" "item_completed"
+            && contains_sub line "\"CommandExecution\""
+          then
+            let command =
+              (* command: ["/bin/bash","-lc","<cmd>"] *)
+              match json_string_field line "aggregated_output" with
+              | _ -> (
+                  let needle =
+                    if contains_sub line "\"-lc\",\"" then
+                      "\"-lc\",\""
+                    else "\"-lc\", \""
+                  in
+                  let n = String.length line in
+                  let m = String.length needle in
+                  let rec find i =
+                    if i + m > n then None
+                    else if String.sub line i m = needle then
+                      Some (i + m)
+                    else find (i + 1)
+                  in
+                  match find 0 with
+                  | None -> ""
+                  | Some start ->
+                      (* reuse the string-field scanner shape *)
+                      let buf = Buffer.create 64 in
+                      let rec go i =
+                        if i >= n then Buffer.contents buf
+                        else
+                          match line.[i] with
+                          | '"' -> Buffer.contents buf
+                          | '\\' when i + 1 < n -> (
+                              match line.[i + 1] with
+                              | 'n' ->
+                                  Buffer.add_char buf '\n';
+                                  go (i + 2)
+                              | 't' ->
+                                  Buffer.add_char buf '\t';
+                                  go (i + 2)
+                              | c ->
+                                  Buffer.add_char buf c;
+                                  go (i + 2))
+                          | c ->
+                              Buffer.add_char buf c;
+                              go (i + 1)
+                      in
+                      go start)
+            in
+            let output =
+              Option.value
+                (json_string_field line "aggregated_output")
+                ~default:""
+              |> trim_trailing_newlines
+            in
+            let exit_code =
+              Option.value (json_number_field line "exit_code")
+                ~default:0
+            in
+            (* parsed_cmd label wins over command heuristics *)
+            let parsed =
+              let marker =
+                if contains_sub line "\"parsed_cmd\":[{" then
+                  "\"parsed_cmd\":[{"
+                else "\"parsed_cmd\": [{"
+              in
+              let n = String.length line in
+              let m = String.length marker in
+              let rec find i =
+                if i + m > n then None
+                else if String.sub line i m = marker then
+                  Some
+                    (String.sub line (i + m) (n - i - m))
+                else find (i + 1)
+              in
+              match find 0 with
+              | None -> None
+              | Some rest -> (
+                  match json_string_field rest "type" with
+                  | Some "read" ->
+                      Option.map
+                        (fun name -> ("Read", name))
+                        (json_string_field rest "name")
+                  | Some "list_files" ->
+                      Some
+                        ( "List",
+                          Option.value
+                            (json_string_field rest "path")
+                            ~default:
+                              (Option.value
+                                 (json_string_field rest "cmd")
+                                 ~default:command) )
+                  | Some "search" ->
+                      Option.map
+                        (fun query ->
+                          ( "Search",
+                            query
+                            ^
+                            match
+                              json_string_field rest "path"
+                            with
+                            | Some path -> " in " ^ path
+                            | None -> "" ))
+                        (json_string_field rest "query")
+                  | _ -> None)
+            in
+            (match parsed with
+             | Some (label, value) ->
+                 push_exec_parsed label value exit_code
+             | None -> push_exec command output exit_code)
+          else if
+            contains_json line "type" "item_completed"
+            && contains_sub line "\"FileChange\""
+          then
+            (match json_string_field line "path" with
+             | Some path ->
+                 push
+                   (Codex_history_cell.Patch
+                      { summary = "Edited " ^ path })
+             | None -> ())
+          else if
+            contains_json line "type" "item_completed"
+            && contains_sub line "\"McpToolCall\""
+          then
+            push
+              (Codex_history_cell.Mcp_tool_call
+                 { server =
+                     Option.value
+                       (json_string_field line "server")
+                       ~default:"";
+                   tool =
+                     Option.value
+                       (json_string_field line "tool")
+                       ~default:"";
+                   output =
+                     Option.value
+                       (json_string_field line "text")
+                       ~default:"" })
+          else if
+            contains_json line "type" "item_completed"
+            && contains_sub line "\"WebSearch\""
+          then
+            push
+              (Codex_history_cell.Web_search
+                 { query =
+                     Option.value
+                       (json_string_field line "query")
+                       ~default:"" })
+          else if
+            contains_json line "type" "function_call"
+            && not has_item_exec
+          then
+            (match
+               ( json_string_field line "name",
+                 json_string_field line "call_id",
+                 json_string_field line "arguments" )
+             with
+             | Some "exec_command", Some call_id, Some args ->
+                 Hashtbl.replace pending_calls call_id
+                   (Option.value
+                      (json_string_field args "cmd")
+                      ~default:"")
+             | Some "apply_patch", Some call_id, Some args ->
+                 Hashtbl.replace pending_calls call_id
+                   ("patch:"
+                    ^ Option.value
+                        (json_string_field args "input")
+                        ~default:"")
+             | _ -> ())
+          else if
+            contains_sub line
+              "\"type\":\"function_call_output\""
+            && not has_item_exec
+          then
+            (match
+               ( json_string_field line "call_id",
+                 json_string_field line "output" )
+             with
+             | Some call_id, Some output -> (
+                 match Hashtbl.find_opt pending_calls call_id with
+                 | Some command
+                   when starts_with command "patch:" ->
+                     let input =
+                       String.sub command 6
+                         (String.length command - 6)
                      in
-                     match find 0 with
-                     | None -> None
-                     | Some start ->
+                     let files =
+                       String.split_on_char '\n' input
+                       |> List.filter_map (fun l ->
+                              let prefixes =
+                                [ "*** Add File: ";
+                                  "*** Update File: ";
+                                  "*** Delete File: " ]
+                              in
+                              List.find_map
+                                (fun prefix ->
+                                  if starts_with l prefix then
+                                    Some
+                                      (String.sub l
+                                         (String.length prefix)
+                                         (String.length l
+                                          - String.length prefix))
+                                  else None)
+                                prefixes)
+                     in
+                     List.iter
+                       (fun file ->
+                         push
+                           (Codex_history_cell.Patch
+                              { summary = "Edited " ^ file }))
+                       files
+                 | Some command ->
+                     let exit_code =
+                       let marker =
+                         "Process exited with code "
+                       in
+                       if contains_sub output marker then
+                         let idx =
+                           let n = String.length output in
+                           let m = String.length marker in
+                           let rec find i =
+                             if i + m > n then 0
+                             else if
+                               String.sub output i m = marker
+                             then i + m
+                             else find (i + 1)
+                           in
+                           find 0
+                         in
                          let rec stop i =
                            if
-                             i < String.length line
-                             && line.[i] >= '0' && line.[i] <= '9'
+                             i < String.length output
+                             && output.[i] >= '0'
+                             && output.[i] <= '9'
                            then stop (i + 1)
                            else i
                          in
-                         int_of_string_opt
-                           (String.sub line start (stop start - start))
-                   in
-                   let duration =
-                     match number_field "duration_ms" with
-                     | Some ms when ms >= 1000 ->
-                         Printf.sprintf "%ds" (ms / 1000)
-                     | _ -> "<1s"
-                   in
-                   let clock =
-                     match number_field "completed_at" with
-                     | Some epoch ->
-                         let tm =
-                           Unix.localtime (float_of_int epoch)
+                         Option.value
+                           (int_of_string_opt
+                              (String.sub output idx
+                                 (stop idx - idx)))
+                           ~default:0
+                       else 0
+                     in
+                     let body =
+                       let marker = "Output:\n" in
+                       if contains_sub output marker then
+                         let n = String.length output in
+                         let m = String.length marker in
+                         let rec find i =
+                           if i + m > n then output
+                           else if
+                             String.sub output i m = marker
+                           then
+                             String.sub output (i + m)
+                               (n - i - m)
+                           else find (i + 1)
                          in
-                         let hour12 =
-                           let h = tm.Unix.tm_hour mod 12 in
-                           if h = 0 then 12 else h
-                         in
-                         Printf.sprintf " \xe2\x80\xa2 %d:%02d %s"
-                           hour12 tm.Unix.tm_min
-                           (if tm.Unix.tm_hour < 12 then "AM"
-                            else "PM")
-                     | None -> ""
-                   in
-                   Some
-                     (`Worked,
-                      "  Worked for " ^ duration ^ clock)
-                 else None)
+                         find 0
+                       else output
+                     in
+                     push_exec command
+                       (trim_trailing_newlines body) exit_code
+                 | None -> ())
+             | _ -> ())
+          else
+            let role =
+              if contains_json line "role" "assistant" then
+                Some `Assistant
+              else if contains_json line "role" "user" then
+                Some `User
+              else None
+            in
+            match (role, json_string_field line "text") with
+            | Some role, Some text
+              when not (starts_with text "<environment_context")
+                   && not (starts_with text "# AGENTS.md")
+                   && not (starts_with text "<skills_instructions")
+              ->
+                let text = trim_trailing_newlines text in
+                push
+                  (match role with
+                   | `User ->
+                       Codex_history_cell.User
+                         { message = text; image_count = 0 }
+                   | `Assistant ->
+                       Codex_history_cell.Agent_message
+                         { text })
+            | _ ->
+                if contains_json line "type" "task_complete"
+                then
+                  let duration =
+                    match json_number_field line "duration_ms" with
+                    | Some ms when ms >= 1000 ->
+                        Printf.sprintf "%ds" (ms / 1000)
+                    | _ -> "<1s"
+                  in
+                  let clock =
+                    match
+                      json_number_field line "completed_at"
+                    with
+                    | Some epoch ->
+                        let tm =
+                          Unix.localtime (float_of_int epoch)
+                        in
+                        let hour12 =
+                          let h = tm.Unix.tm_hour mod 12 in
+                          if h = 0 then 12 else h
+                        in
+                        Printf.sprintf " \xe2\x80\xa2 %d:%02d %s"
+                          hour12 tm.Unix.tm_min
+                          (if tm.Unix.tm_hour < 12 then "AM"
+                           else "PM")
+                    | None -> ""
+                  in
+                  push
+                    (Codex_history_cell.Session_info
+                       { text =
+                           "  Worked for " ^ duration ^ clock }))
+        lines;
+      { replay_cells = List.rev !cells;
+        replay_plan_mode = !plan_mode;
+        replay_model_label = !model_label }
+
+(* Back-compat tuple view for older callers. *)
+let resume_transcript session_id =
+  (resume_replay session_id).replay_cells
+  |> List.filter_map (function
+       | Codex_history_cell.User { message; _ } ->
+           Some (`User, message)
+       | Codex_history_cell.Agent_message { text } ->
+           Some (`Assistant, text)
+       | Codex_history_cell.Session_info { text } ->
+           Some (`Worked, text)
+       | _ -> None)

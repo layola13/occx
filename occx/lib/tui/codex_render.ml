@@ -741,6 +741,13 @@ let approval_styled_line is_first line : styled_line =
 (* Generic override surfaces (picker bottom block):
    title lines before the first blank bold, selected row
    reverse+bold, hint line keys bold / rest dim. *)
+let contains_text text needle =
+  let n = String.length text and m = String.length needle in
+  let rec go i =
+    i + m <= n && (String.sub text i m = needle || go (i + 1))
+  in
+  go 0
+
 let style_override_lines lines : styled_line list =
   let seen_blank = ref false in
   let prev_selected = ref false in
@@ -760,6 +767,36 @@ let style_override_lines lines : styled_line list =
         pair_of_spans (selected_row_spans line))
       else if !prev_selected && is_continuation line then
         pair_of_spans (selected_continuation_spans line)
+      else if
+        String.length line > 5
+        && String.sub line 0 5 = "  \xe2\x9a\xa0"
+        && (let rec contains i =
+              i + 5 <= String.length line
+              && (String.sub line i 5 = " left"
+                  || contains (i + 1))
+            in
+            contains 0)
+      then (
+        (* usage notice: warning_notice_style, bold at
+           >=90% used (<=10% left) *)
+        prev_selected := false;
+        let is_bold =
+          contains_text line "only "
+          || contains_text line "<1% left"
+          || List.exists
+               (fun n ->
+                 contains_text line
+                   (Printf.sprintf " %d%% left" n))
+               [ 1; 2; 3; 4; 5; 6; 7; 8; 9; 10 ]
+        in
+        let style =
+          fg (Rgb (196, 167, 103)) default_style
+        in
+        pair_of_spans
+          [ span "  ";
+            span
+              ~style:(if is_bold then bold style else style)
+              (String.sub line 2 (String.length line - 2)) ])
       else if
         line = "  Select Syntax Theme" || line = "  Keymap"
         || line = " Resume a previous session"
@@ -1278,26 +1315,58 @@ let transcript_screen_lines ~width ~version ~cwd_display
   let header =
     [ ""; "  >_ OpenAI Codex (v" ^ version ^ ")";
       "     "
-      ^ Codex_text.center_truncate_path cwd_display (max 1 (width - 5));
-      "" ]
+      ^ Codex_text.center_truncate_path cwd_display (max 1 (width - 5)) ]
+    @ (if
+         (Codex_session_supply.permission_state ())
+           .permission_yolo
+       then [ "  permissions: YOLO mode" ]
+       else [])
+    @ [ "" ]
   in
   let lead cell =
     match cell with
-    | Codex_history_cell.User _ | Codex_history_cell.Agent_message _ ->
+    | Codex_history_cell.User _
+    | Codex_history_cell.Agent_message _
+    | Codex_history_cell.Exec _
+    | Codex_history_cell.Exec_group _
+    | Codex_history_cell.Patch _
+    | Codex_history_cell.Mcp_tool_call _
+    | Codex_history_cell.Web_search _ ->
         [ "" ]
     | _ -> []
   in
   let cells =
-    app.chat.transcript.committed
-    |> List.filter (fun cell ->
-           not
-             (hide_warnings
-              && match cell with
-                 | Codex_history_cell.Warning _ -> true
-                 | _ -> false))
-    |> List.concat_map (fun cell ->
-           lead cell
-           @ Codex_history_render.render_plain ~width cell @ [ "" ])
+    let visible =
+      app.chat.transcript.committed
+      |> List.filter (fun cell ->
+             not
+               (hide_warnings
+                && match cell with
+                   | Codex_history_cell.Warning _ -> true
+                   | _ -> false))
+    in
+    visible
+    |> List.mapi (fun pos cell ->
+           let prev =
+             if pos = 0 then None
+             else List.nth_opt visible (pos - 1)
+           in
+           let lead =
+             match (prev, cell) with
+             | Some
+                 ( Codex_history_cell.Exec _
+                 | Codex_history_cell.Exec_group _
+                 | Codex_history_cell.Patch _
+                 | Codex_history_cell.Mcp_tool_call _
+                 | Codex_history_cell.Web_search _ ),
+               Codex_history_cell.Agent_message _ ->
+                 []
+             | _ -> lead cell
+           in
+           lead
+           @ Codex_history_render.render_plain ~width cell
+           @ [ "" ])
+    |> List.concat
   in
   let streaming =
     match app.chat.transcript.streaming with
@@ -1331,8 +1400,16 @@ let transcript_styled_lines_with_spans ~width ~version
             span ~style:bold_style "OpenAI Codex";
             span ~style:dim_style (" (v" ^ version ^ ")") ];
         pair_of_spans
-          [ span "     "; span ~style:dim_style cwd ];
-        pair_of_plain "" ]
+          [ span "     "; span ~style:dim_style cwd ] ]
+      @ (if
+           (Codex_session_supply.permission_state ())
+             .permission_yolo
+         then
+           [ pair_of_spans
+               [ span "  permissions: ";
+                 span ~style:dim_style "YOLO mode" ] ]
+         else [])
+      @ [ pair_of_plain "" ]
   in
   let cell_lines cell =
     if raw_mode then
@@ -1369,7 +1446,13 @@ let transcript_styled_lines_with_spans ~width ~version
   in
   let lead cell =
     match cell with
-    | Codex_history_cell.User _ | Codex_history_cell.Agent_message _ ->
+    | Codex_history_cell.User _
+    | Codex_history_cell.Agent_message _
+    | Codex_history_cell.Exec _
+    | Codex_history_cell.Exec_group _
+    | Codex_history_cell.Patch _
+    | Codex_history_cell.Mcp_tool_call _
+    | Codex_history_cell.Web_search _ ->
         [ pair_of_plain "" ]
     | _ -> []
   in
@@ -1389,6 +1472,16 @@ let transcript_styled_lines_with_spans ~width ~version
       Codex_history_cell.Agent_message _
       when String.length text >= 26
            && String.sub text 0 26 = "<< Code review finished >>" ->
+        []
+    | Some
+        ( Codex_history_cell.Exec _
+        | Codex_history_cell.Exec_group _
+        | Codex_history_cell.Patch _
+        | Codex_history_cell.Mcp_tool_call _
+        | Codex_history_cell.Web_search _ ),
+      Codex_history_cell.Agent_message _ ->
+        (* activity cell trailing blank is the only gap
+           before the agent reply (oracle exec frame) *)
         []
     | _ -> lead cell
   in
@@ -1469,6 +1562,22 @@ let screen_of_app ~width ~height ~version ~cwd_display ~model_label
   in
   let transcript, scroll_offset =
     let lines = List.map (pair_truncate ~width) transcript in
+    (* copy toast replaces the transcript trailing blank
+       row (oracle wrapped40 rel frame): dropping it
+       keeps the content anchored when the toast row
+       grows the bottom block *)
+    let lines =
+      match above_composer with
+      | Some above
+        when List.exists
+               (fun line ->
+                 contains_text line "Copy sent to terminal")
+               above -> (
+          match List.rev lines with
+          | ("", _) :: rest -> List.rev rest
+          | _ -> lines)
+      | _ -> lines
+    in
     match transcript_scroll with
     | Some scroll ->
         (* copy-mode reveal: explicit transcript offset *)

@@ -75,12 +75,74 @@ let render ~command ~output ~status ~user_shell =
      the red bullet (activity label adds " (exit N)") *)
   let header = "\xe2\x80\xa2 " ^ title ^ " " ^ command in
   header
-  :: (if output = "" then
-        [ if user_shell then "  \xe2\x94\x94 (no output)"
-          else "  (no output)" ]
+  :: (if output = "" then [ "  \xe2\x94\x94 (no output)" ]
       else
         truncate_output ~max_lines output
         |> List.mapi (fun i l ->
-               if user_shell && i = 0 then "  \xe2\x94\x94 " ^ l
-               else if user_shell then "    " ^ l
-               else "  " ^ l))
+               if i = 0 then "  \xe2\x94\x94 " ^ l
+               else "    " ^ l))
+
+(* Exploration parsing (parse_command.rs ParsedCommand):
+   read/list/search commands group under Explored;
+   anything else is a Ran cell. Returns (label, value). *)
+let parsed_label command =
+  let words =
+    String.split_on_char ' ' (String.trim command)
+    |> List.filter (fun w -> w <> "")
+  in
+  match words with
+  | [] -> None
+  | prog :: args ->
+      let base =
+        match String.rindex_opt prog '/' with
+        | Some i ->
+            String.sub prog (i + 1) (String.length prog - i - 1)
+        | None -> prog
+      in
+      let positional =
+        List.filter
+          (fun a -> a = "" || a.[0] <> '-')
+          args
+      in
+      (match base with
+       | "ls" | "tree" | "find" | "fd" ->
+           Some
+             ( "List",
+               match positional with
+               | path :: _ -> path
+               | [] -> command )
+       | "cat" | "head" | "tail" | "less" | "more" | "bat" -> (
+           match positional with
+           | path :: _ ->
+               let name =
+                 match String.rindex_opt path '/' with
+                 | Some i ->
+                     String.sub path (i + 1)
+                       (String.length path - i - 1)
+                 | None -> path
+               in
+               Some ("Read", name)
+           | [] -> None)
+       | "grep" | "rg" | "ag" | "ack" -> (
+           match positional with
+           | query :: path :: _ ->
+               Some ("Search", query ^ " in " ^ path)
+           | [ query ] -> Some ("Search", query)
+           | [] -> None)
+       | _ -> None)
+
+let is_exploring command = parsed_label command <> None
+
+(* Explored group lines (exec_cell/render.rs
+   exploring_display_lines): dim bullet, bold title,
+   connector rows, "+ Show details" affordance. *)
+let group_lines calls =
+  let active =
+    List.exists (fun (_, _, status) -> status = Running) calls
+  in
+  ("• " ^ if active then "Exploring" else "Explored")
+  :: (calls
+      |> List.mapi (fun i (label, value, _status) ->
+             (if i = 0 then "  └ " else "    ")
+             ^ label ^ " " ^ value))
+  @ [ "    + Show details" ]

@@ -22,6 +22,12 @@ let table_cell_padding = 1
 let table_header_separator_char = "\xe2\x94\x81" (* ━ *)
 let table_body_separator_char = "\xe2\x94\x80" (* ─ *)
 
+type table_alignment =
+  | Align_none
+  | Align_left
+  | Align_center
+  | Align_right
+
 type block =
   | Heading of int * string
   | Paragraph of string
@@ -30,7 +36,10 @@ type block =
   | Ordered_list of (int * string) list (* number, text *)
   | Blockquote of string list
   | Horizontal_rule
-  | Table of string list * string list list (* header, rows *)
+  | Table of
+      string list * table_alignment list * string list list
+      (* header, alignments, rows *)
+
   | Blank
 
 let starts_with s prefix =
@@ -367,13 +376,30 @@ let parse_blocks text =
                   | sep :: rest2
                     when String.contains line '|' && is_table_separator sep ->
                       let header = split_table_row line in
+                      let alignments =
+                        List.map
+                          (fun c ->
+                            let c = trim c in
+                            let starts =
+                              String.length c > 0 && c.[0] = ':'
+                            in
+                            let ends =
+                              String.length c > 0
+                              && c.[String.length c - 1] = ':'
+                            in
+                            if starts && ends then Align_center
+                            else if ends then Align_right
+                            else if starts then Align_left
+                            else Align_none)
+                          (split_table_row sep)
+                      in
                       let rec collect rows = function
                         | l :: r when String.contains l '|' ->
                             collect (split_table_row l :: rows) r
                         | r -> (List.rev rows, r)
                       in
                       let rows, rest' = collect [] rest2 in
-                      go (Table (header, rows) :: acc) rest'
+                      go (Table (header, alignments, rows) :: acc) rest'
                   | _ ->
                       (* paragraph: join until blank/block start *)
                       let rec collect parts = function
@@ -725,50 +751,310 @@ let rec render_block ~width = function
         [ [ span ~style:(dim default_style)
               (String.concat ""
                  (List.init (max 0 width) (fun _ -> table_body_separator_char))) ] ]
-    | Table (header, rows) ->
+    | Table (header, alignments, rows) ->
+        (* markdown_render.rs render_table_lines: column
+           metrics/kind, preferred floors, priority shrink
+           (token-heavy, narrative, compact), wrapped cells
+           across visual rows (entry 80). Available width
+           subtracts gaps + cell padding; the caller width
+           already excludes the history prefix. *)
         let cols = List.length header in
         let cell row i =
-          match List.nth_opt row i with Some c -> inline_plain c | None -> ""
+          match List.nth_opt row i with
+          | Some c -> inline_plain c
+          | None -> ""
+        in
+        let tokens text =
+          String.split_on_char ' ' text
+          |> List.filter (fun t -> t <> "")
+        in
+        let longest_token text =
+          List.fold_left
+            (fun acc t -> max acc (Codex_text.display_width t))
+            0 (tokens text)
+        in
+        let metrics =
+          List.init cols (fun i ->
+              let header_text = cell header i in
+              let max_width =
+                List.fold_left
+                  (fun acc row ->
+                    max acc (Codex_text.display_width (cell row i)))
+                  (Codex_text.display_width header_text)
+                  rows
+              in
+              let body_token_width = ref 0 in
+              let body_token_count = ref 0 in
+              let long_body = ref 0 in
+              let total_words = ref 0 in
+              let total_cells = ref 0 in
+              let total_width = ref 0 in
+              List.iter
+                (fun row ->
+                  let plain = cell row i in
+                  let toks = tokens plain in
+                  List.iter
+                    (fun t ->
+                      let w = Codex_text.display_width t in
+                      body_token_width := max !body_token_width w;
+                      if w >= 20 then incr long_body)
+                    toks;
+                  if toks <> [] then (
+                    body_token_count :=
+                      !body_token_count + List.length toks;
+                    total_words := !total_words + List.length toks;
+                    incr total_cells;
+                    total_width :=
+                      !total_width + Codex_text.display_width plain))
+                rows;
+              let avg_words =
+                if !total_cells = 0 then
+                  float_of_int (List.length (tokens header_text))
+                else
+                  float_of_int !total_words
+                  /. float_of_int !total_cells
+              in
+              let avg_width =
+                if !total_cells = 0 then
+                  float_of_int
+                    (Codex_text.display_width header_text)
+                else
+                  float_of_int !total_width
+                  /. float_of_int !total_cells
+              in
+              let kind =
+                if
+                  !long_body > 0
+                  && !long_body
+                     >= !body_token_count - !long_body
+                then `Token_heavy
+                else if avg_words >= 4.0 || avg_width >= 28.0
+                then `Narrative
+                else `Compact
+              in
+              ( max_width,
+                longest_token header_text,
+                !body_token_width,
+                kind ))
+        in
+        let shrink widths floors amount =
+          let widths = Array.of_list widths in
+          let floors = Array.of_list floors in
+          let kinds =
+            Array.of_list (List.map (fun (_, _, _, k) -> k) metrics)
+          in
+          let amount = ref amount in
+          List.iter
+            (fun kind ->
+              if !amount > 0 then (
+                let slack i = max 0 (widths.(i) - floors.(i)) in
+                let slack_total =
+                  Array.fold_left
+                    (fun acc i ->
+                      if kinds.(i) = kind then acc + slack i
+                      else acc)
+                    0
+                    (Array.init cols Fun.id)
+                in
+                let to_remove = min !amount slack_total in
+                if to_remove > 0 then (
+                  let high =
+                    Array.fold_left
+                      (fun acc i ->
+                        if kinds.(i) = kind then max acc (slack i)
+                        else acc)
+                      0
+                      (Array.init cols Fun.id)
+                  in
+                  let low = ref 0 and high = ref high in
+                  while !low < !high do
+                    let cap = !low + ((!high - !low) / 2) in
+                    let removed =
+                      Array.fold_left
+                        (fun acc i ->
+                          if kinds.(i) = kind then
+                            acc + max 0 (slack i - cap)
+                          else acc)
+                        0
+                        (Array.init cols Fun.id)
+                    in
+                    if removed > to_remove then low := cap + 1
+                    else high := cap
+                  done;
+                  let cap = !low in
+                  let removed = ref 0 in
+                  for i = 0 to cols - 1 do
+                    if kinds.(i) = kind then (
+                      let reduction = max 0 (slack i - cap) in
+                      widths.(i) <- widths.(i) - reduction;
+                      removed := !removed + reduction)
+                  done;
+                  let remainder = ref (to_remove - !removed) in
+                  for i = 0 to cols - 1 do
+                    if
+                      !remainder > 0 && kinds.(i) = kind
+                      && slack i = cap
+                    then (
+                      widths.(i) <- widths.(i) - 1;
+                      decr remainder)
+                  done;
+                  amount := !amount - to_remove)))
+            [ `Token_heavy; `Narrative; `Compact ];
+          (Array.to_list widths, !amount)
+        in
+        let available =
+          width
+          - ((cols - 1) * table_column_gap)
+          - (cols * table_cell_padding * 2)
         in
         let widths =
-          List.init cols (fun i ->
-              List.fold_left
-                (fun acc row -> max acc (Codex_text.display_width (cell row i)))
-                (max 3
-                   (Codex_text.display_width (cell header i)))
-                rows
-              |> max 3)
-        in
-        let render_row row style =
-          let parts =
-            List.mapi
-              (fun i w ->
-                String.make table_cell_padding ' '
-                ^ Codex_text.pad_to_width (cell row i) w
-                ^ String.make table_cell_padding ' ')
-              widths
+          let natural =
+            List.map
+              (fun (max_width, _, _, _) -> max max_width 3)
+              metrics
           in
-          [ [ span ~style
-                (String.concat (String.make table_column_gap ' ') parts) ] ]
+          if available < cols * 3 then None
+          else
+            let floors =
+              List.map
+                (fun (max_width, header_token, body_token, kind) ->
+                  let target =
+                    match kind with
+                    | `Narrative | `Token_heavy -> 16
+                    | `Compact ->
+                        max header_token (min body_token 16)
+                  in
+                  max 3 (min target max_width))
+                metrics
+            in
+            let floor_total =
+              List.fold_left ( + ) 0 floors
+            in
+            let floors =
+              if floor_total > available then
+                fst
+                  (shrink floors
+                     (List.init cols (fun _ -> 3))
+                     (floor_total - available))
+              else floors
+            in
+            let total = List.fold_left ( + ) 0 natural in
+            if total <= available then Some natural
+            else
+              let shrunk, remaining =
+                shrink natural floors (total - available)
+              in
+              if remaining > 0 then None else Some shrunk
         in
-        let sep ch =
-          [ [ span ~style:(dim default_style)
-                (String.concat (String.make table_column_gap ' ')
-                   (List.map
-                      (fun w ->
-                        String.concat ""
-                          (List.init (w + 2 * table_cell_padding) (fun _ -> ch)))
-                      widths)) ] ]
-        in
-        render_row header
-          (bold (fg (Rgb (108, 184, 230)) default_style))
-        @ sep table_header_separator_char
-        @ (rows
-           |> List.mapi (fun i row ->
-                  (if i = 0 then []
-                   else sep table_body_separator_char)
-                  @ render_row row default_style)
-           |> List.concat)
+        (match widths with
+         | None ->
+             (* pipe fallback (header-only / too narrow) *)
+             let pipe row =
+               [ [ span
+                     ("| "
+                      ^ String.concat " | "
+                          (List.init cols (cell row))
+                      ^ " |") ] ]
+             in
+             let delimiter =
+               "|"
+               ^ String.concat "|"
+                   (List.init cols (fun i ->
+                        match List.nth_opt alignments i with
+                        | Some Align_left -> ":---"
+                        | Some Align_center -> ":---:"
+                        | Some Align_right -> "---:"
+                        | _ -> "---"))
+               ^ "|"
+             in
+             pipe header @ [ [ span delimiter ] ]
+             @ List.concat_map pipe rows
+         | Some widths ->
+             let wrap_cell text w =
+               if text = "" then [ "" ]
+               else
+                 Codex_text.wrap_line
+                   (Codex_text.wrap_options (max 1 w))
+                   text
+             in
+             let render_row row style =
+               let wrapped =
+                 List.mapi
+                   (fun i w -> wrap_cell (cell row i) w)
+                   widths
+               in
+               let height =
+                 List.fold_left
+                   (fun acc lines -> max acc (List.length lines))
+                   1 wrapped
+               in
+               List.init height (fun line_index ->
+                   let visible =
+                     List.mapi
+                       (fun i lines ->
+                         ( i,
+                           match List.nth_opt lines line_index with
+                           | Some text -> text
+                           | None -> "" ))
+                       wrapped
+                   in
+                   let last_visible =
+                     List.fold_left
+                       (fun acc (i, text) ->
+                         if text <> "" then i else acc)
+                       0 visible
+                   in
+                   let parts =
+                     visible
+                     |> List.filter (fun (i, _) -> i <= last_visible)
+                     |> List.map (fun (i, text) ->
+                            let w = List.nth widths i in
+                            let remaining =
+                              max 0
+                                (w - Codex_text.display_width text)
+                            in
+                            let left, right =
+                              match List.nth_opt alignments i with
+                              | Some Align_center ->
+                                  ( remaining / 2,
+                                    remaining - (remaining / 2) )
+                              | Some Align_right -> (remaining, 0)
+                              | _ -> (0, remaining)
+                            in
+                            String.make table_cell_padding ' '
+                            ^ String.make left ' ' ^ text
+                            ^ (if i = last_visible then ""
+                               else
+                                 String.make right ' '
+                                 ^ String.make table_cell_padding
+                                     ' '))
+                   in
+                   [ span ~style
+                       (String.concat
+                          (String.make table_column_gap ' ')
+                          parts) ])
+             in
+             let sep ch =
+               [ [ span ~style:(dim default_style)
+                     (String.concat
+                        (String.make table_column_gap ' ')
+                        (List.map
+                           (fun w ->
+                             String.concat ""
+                               (List.init
+                                  (w + (2 * table_cell_padding))
+                                  (fun _ -> ch)))
+                           widths)) ] ]
+             in
+             render_row header
+               (bold (fg (Rgb (108, 184, 230)) default_style))
+             @ sep table_header_separator_char
+             @ (rows
+                |> List.mapi (fun i row ->
+                       (if i = 0 then []
+                        else sep table_body_separator_char)
+                       @ render_row row default_style)
+                |> List.concat))
 
 let render ?(width = 80) text =
   parse_blocks text |> List.concat_map (render_block ~width)

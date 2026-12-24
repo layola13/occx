@@ -3957,3 +3957,78 @@ suspend/resume <-> lib/tui_notty.ml terminal
 restore shape. No replacement performed;
 differential convergence first per standing
 instruction.
+
+
+### Differential fix round eleven (PTY pass twelve)
+
+Only occx/lib/tui/ changed; no commit, no push.
+Scan home ~/workspace/occx-scan-home/tui11 (mock
+Responses 127.0.0.1:18721, fake key only; oracle
+0.164.0-alpha.9 --no-daemon). Build:
+TMPDIR=<scan>/tmp dune build --build-dir
+/tmp/occx-build-tui (symlink into the scan home;
+512M /tmp tmpfs cannot hold the ~800M build)
+occx/lib/tui/codex_tui_selftest.exe occx/bin/main.exe.
+Selftest 206 -> 210 checks ok. Counts: consistent
+115 -> 117, version-drift 2, true-diff 15 -> 13,
+blocked-live 137 (flips 80, 46; full record in
+DIFFERENTIAL_SCAN_VERDICTS.md fix round eleven).
+
+Changed (all <= 2000 lines, semantic names):
+- codex_markdown: table column metrics/kind/floors/
+  priority shrink/wrap/alignment transcription,
+  pipe fallback at extreme widths.
+- codex_selection_surface: wrapped table fragments
+  merge across visual rows; highlight clamped to
+  terminal width.
+- codex_session_state: selection footer first-fitting
+  candidates; copy toast replaces trailing blank;
+  highlight width passed through.
+- codex_exec_cell / codex_history_cell /
+  codex_history_render: parsed exploration labels,
+  Exec_group cell + styled render, exec connector.
+- codex_session_supply: resume_replay reconstruction
+  (exec/exploration/patch/MCP/web-search cells, plan
+  mode, model+effort, spaced-JSON tolerance,
+  item_completed precedence) and permission_state
+  config derivation.
+- codex_interactive_session: emit_exec exploration
+  grouping; resume picker applies replay cells/plan/
+  model.
+- codex_local_dispatch: /permissions picker from
+  permission_state (guardian row gate, current marker,
+  selected index); status fallback Permissions row.
+- codex_render: transcript lead-blank rules, YOLO
+  header line, usage-notice warning style, copy-toast
+  trailing-blank suppression.
+- codex_usage_notice: UsageNoticeState machine,
+  reset-date format, spend thresholds.
+- codex_chatwidget: esc backtrack hint only on empty
+  composer.
+- codex_tui_selftest: +4 checks (narrow table wrap,
+  wrapped fragment merge, exploration grouping,
+  usage state machine).
+
+Root supply checklist (integrator): wire
+request_user_input/MCP elicitation to
+turn_context.request_user_input/request_elicitation
+(flips 7); call ctx.emit_exec/emit_patch/
+emit_mcp_tool_call + function_call_output feedback
+(157, live 146/147); UsageNoticeState snapshot supply
+(150); status_lines Permissions from permission_state;
+explicit options supply still wins over tui
+derivation; session registry/thread switch + exit
+token usage + goal tokens + cyber specialty remain
+root data.
+
+### ococ overlap candidates (registered only)
+
+Unchanged from round ten, plus: markdown table
+width/wrap <-> lib/tui_message.ml markdown kernel;
+exec exploration grouping <-> lib/mini.ml tool entry
+rendering; resume replay projection <-> lib/mini.ml
+session-file scan; selection footer candidates <->
+lib/tui_dialog.ml hint shape; permission picker <->
+lib/tui_dialog.ml option list shape. No replacement
+performed; differential convergence first per
+standing instruction.

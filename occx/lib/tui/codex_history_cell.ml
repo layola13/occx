@@ -32,6 +32,10 @@ type cell =
       output : string;
       status : exec_status;
     } (* !cmd typed by the user: "You ran ..." cell *)
+  | Exec_group of {
+      calls : (string * string * exec_status) list;
+        (* exploration group: (label, value, status) *)
+    }
   | Patch of { summary : string } (* apply_patch result *)
   | Patch_failure of { message : string }
   | Proposed_plan of { text : string }
@@ -51,6 +55,7 @@ let kind_name = function
   | Agent_streaming_tail _ -> "agent-streaming"
   | Reasoning _ -> "reasoning"
   | Exec _ -> "exec"
+  | Exec_group _ -> "exec-group"
   | User_shell _ -> "user-shell"
   | Patch _ -> "patch"
   | Patch_failure _ -> "patch-failure"
@@ -90,6 +95,17 @@ let plain_lines = function
            String.split_on_char '\n' output
            |> List.mapi (fun i l ->
                   if i = 0 then "  \xe2\x94\x94 " ^ l else "    " ^ l))
+  | Exec_group { calls } ->
+      Codex_exec_cell.group_lines
+        (List.map
+           (fun (label, value, status) ->
+             ( label,
+               value,
+               match status with
+               | Running -> Codex_exec_cell.Running
+               | Completed c -> Codex_exec_cell.Completed c
+               | Failed c -> Codex_exec_cell.Failed c ))
+           calls)
   | Patch { summary } -> prefix_lines "\xe2\x80\xa2 " summary
   | Patch_failure { message } -> prefix_lines "\xe2\x80\xa2 " message
   | Proposed_plan { text } -> prefix_lines "\xe2\x80\xa2 " text

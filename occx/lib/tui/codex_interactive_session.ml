@@ -123,14 +123,40 @@ let turn_context session =
         paint session);
     emit_exec =
       (fun ~command ~output ~exit_code ->
-        commit_cell session
-          (Codex_history_cell.Exec
-             { command;
-               output;
-               status =
-                 (if exit_code = 0 then
-                    Codex_history_cell.Completed exit_code
-                  else Codex_history_cell.Failed exit_code) });
+        (* exploration calls group under Explored
+           (exec_cell append_completed); others Ran *)
+        let status =
+          if exit_code = 0 then
+            Codex_history_cell.Completed exit_code
+          else Codex_history_cell.Failed exit_code
+        in
+        (match Codex_exec_cell.parsed_label command with
+         | Some (label, value) -> (
+             let chat = session.app.chat in
+             match List.rev chat.transcript.committed with
+             | Codex_history_cell.Exec_group { calls } :: rest ->
+                 session.app <-
+                   { session.app with
+                     chat =
+                       { chat with
+                         transcript =
+                           { chat.transcript with
+                             committed =
+                               List.rev
+                                 (Codex_history_cell.Exec_group
+                                    { calls =
+                                        calls
+                                        @ [ (label, value, status) ]
+                                    }
+                                  :: rest) } } }
+             | _ ->
+                 commit_cell session
+                   (Codex_history_cell.Exec_group
+                      { calls = [ (label, value, status) ] }))
+         | None ->
+             commit_cell session
+               (Codex_history_cell.Exec
+                  { command; output; status }));
         paint session);
     emit_patch =
       (fun ~summary ->
@@ -1346,21 +1372,19 @@ let handle_surface_key session ev =
                          transcript =
                            Codex_history_cell.empty_transcript;
                          thread_name = chat.thread_name } };
-                 List.iter
-                   (fun (role, text) ->
-                     commit_cell session
-                       (match role with
-                        | `User ->
-                            Codex_history_cell.User
-                              { message = text; image_count = 0 }
-                        | `Assistant ->
-                            Codex_history_cell.Agent_message
-                              { text }
-                        | `Worked ->
-                            Codex_history_cell.Session_info
-                              { text }))
-                   (Codex_session_supply.resume_transcript
-                      entry.resume_id)
+                 let replay =
+                   Codex_session_supply.resume_replay
+                     entry.resume_id
+                 in
+                 session.dispatch <-
+                   { session.dispatch with
+                     plan_mode = replay.replay_plan_mode };
+                 (match replay.replay_model_label with
+                  | Some label ->
+                      session.model_override <- Some label
+                  | None -> ());
+                 List.iter (commit_cell session)
+                   replay.replay_cells
              | outcome ->
                  ignore
                    (apply_slash_outcome session

@@ -250,6 +250,52 @@ let render_cell ?(width = 80) cell =
         | Failed c -> Codex_exec_cell.Failed c
       in
       exec_styled ~command ~output ~status:st ~user_shell:true
+  | Exec_group { calls } ->
+      let active =
+        List.exists
+          (fun (_, _, status) -> status = Running)
+          calls
+      in
+      [ [ span ~style:(dim default_style) "•";
+          span " ";
+          span ~style:(bold default_style)
+            (if active then "Exploring" else "Explored") ] ]
+      @ (calls
+         |> List.mapi (fun i (label, value, _status) ->
+                let connector =
+                  if i = 0 then "  └ " else "    "
+                in
+                let value_spans =
+                  (* Search: query plain, " in " dim, path *)
+                  let needle = " in " in
+                  let rec find j =
+                    if j + 4 > String.length value then None
+                    else if String.sub value j 4 = needle
+                    then Some j
+                    else find (j + 1)
+                  in
+                  match
+                    if label = "Search" then find 0 else None
+                  with
+                  | Some j ->
+                      [ span (String.sub value 0 j);
+                        span ~style:(dim default_style) needle;
+                        span
+                          (String.sub value (j + 4)
+                             (String.length value - j - 4)) ]
+                  | None -> [ span value ]
+                in
+                span
+                  ~style:
+                    (if i = 0 then dim default_style
+                     else default_style)
+                  connector
+                :: span
+                     ~style:(fg (Indexed 75) default_style)
+                     label
+                :: span " " :: value_spans))
+      @ [ [ span ~style:(dim default_style)
+              "    + Show details" ] ]
   | Patch { summary } -> wrap_plain ~width agent_prefix summary
   | Patch_failure { message } ->
       wrap_plain ~width agent_prefix message

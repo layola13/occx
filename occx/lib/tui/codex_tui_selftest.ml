@@ -607,7 +607,25 @@ let () =
        (Codex_history_cell.Exec
           { command = "touch x"; output = "";
             status = Codex_history_cell.Completed 0 })
-     = [ "\xe2\x80\xa2 Ran touch x"; "  (no output)" ]);
+     = [ "\xe2\x80\xa2 Ran touch x";
+         "  \xe2\x94\x94 (no output)" ]);
+  check "exec exploration grouping labels"
+    (Codex_exec_cell.parsed_label "ls -la" = Some ("List", "ls -la")
+     && Codex_exec_cell.parsed_label "cat README.md"
+        = Some ("Read", "README.md")
+     && Codex_exec_cell.parsed_label "grep -rn foo src"
+        = Some ("Search", "foo in src")
+     && Codex_exec_cell.parsed_label "echo hi" = None
+     && Codex_history_render.render_plain
+          (Codex_history_cell.Exec_group
+             { calls =
+                 [ ("List", "ls -la",
+                    Codex_history_cell.Completed 0);
+                   ("Read", "README.md",
+                    Codex_history_cell.Completed 0) ] })
+        = [ "\xe2\x80\xa2 Explored";
+            "  \xe2\x94\x94 List ls -la";
+            "    Read README.md"; "    + Show details" ]);
   check "session label dim value plain"
     (let l =
        Codex_history_render.session_info_line
@@ -672,9 +690,9 @@ let () =
     (Codex_markdown.render_plain
        "see [link](https://example.com).\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n- item\n\n```bash\necho hi\n```"
      = [ "see link (https://example.com)."; "";
-          " A      B   ";
+          " A      B";
           "\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81  \xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81";
-          " 1      2   "; ""; "\xe2\x80\xa2 item"; "";
+          " 1      2"; ""; "\xe2\x80\xa2 item"; "";
          "echo hi" ]);
   check "wrap breaks after slash"
     (Codex_text.wrap_line
@@ -1179,4 +1197,99 @@ let () =
                   answer_values = [ "Red" ] } ]
             = "{\"answers\":{\"color\":{\"answers\":[\"Red\"]}}}"
      | None -> false);
+  (* --- fix round eleven: wrapped table fragments --- *)
+  check "markdown table shrink wrap narrow"
+    (Codex_markdown.render_plain ~width:38
+       "| Name | Description |\n|---|---|\n| alpha | a very long description that keeps going and going here |\n| beta | short |"
+     = [ " Name     Description";
+         "━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━";
+         " alpha    a very long description";
+         "          that keeps going and going";
+         "          here";
+         "───────  ─────────────────────────────";
+         " beta     short" ]);
+  check "wrapped table fragment merge payload"
+    (let lines =
+       [ "   Name     Description";
+         "  ━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━";
+         "   alpha    a very long description";
+         "            that keeps going and going";
+         "            here";
+         "  ───────  ─────────────────────────────";
+         "   beta     short";
+         "";
+         "  Final." ]
+     in
+     let state =
+       Codex_selection_surface.drag
+         (Codex_selection_surface.press ~row:2 ~col:3)
+         ~row:6 ~col:29
+     in
+     Codex_selection_surface.selected_text state lines
+     = "|  |  |\n|---|---|\n| alpha | a very long description that keeps going and going here |\n| beta | short |"
+     && Codex_selection_surface.table_highlight_span state lines 3
+        = Some (2, 39)
+     && Codex_selection_surface.table_highlight_span state lines 4
+        = Some (2, 17)
+     && (let single =
+           Codex_selection_surface.drag
+             (Codex_selection_surface.press ~row:2 ~col:13)
+             ~row:4 ~col:16
+         in
+         Codex_selection_surface.selected_text single lines
+         = "a very long description that keeps going and going here"));
+  check "usage notice state machine"
+    (let open Codex_usage_notice in
+     let window used minutes =
+       Some
+         { window_used_percent = used;
+           window_minutes = minutes;
+           window_resets_at = Some 2000000000.0 }
+     in
+     let snapshot primary secondary spend =
+       { snapshot_primary = primary;
+         snapshot_secondary = secondary;
+         snapshot_credits_usable = None;
+         snapshot_spend = spend;
+         snapshot_plan_plus_or_team = false }
+     in
+     let state =
+       update empty_state ~source:Account_usage
+         (snapshot (window 80 (Some 300))
+            (window 90 (Some 10080)) None)
+     in
+     (match notice_of_state ~now:1000.0 state with
+      | Some notice ->
+          notice.label = "weekly"
+          && notice.used_percent = 90
+      | None -> false)
+     && (let sparse =
+           update state ~source:Rolling_update
+             (snapshot (window 10 None) None None)
+         in
+         (* sparse drop below threshold retains window *)
+         match notice_of_state ~now:1000.0 sparse with
+         | Some notice -> notice.used_percent = 90
+         | None -> false)
+     && (let spend =
+           update state ~source:Rolling_update
+             (snapshot None None (Some (95, 2000000000.0)))
+         in
+         match notice_of_state ~now:1000.0 spend with
+         | Some notice ->
+             notice.label = "monthly spend"
+             && notice.used_percent = 95
+         | None -> false)
+     && gated_line ~width:80 ~now:1000.0
+          ~modal_or_popup:true ~following:true
+          ~active_interaction:false ~backtrack:false
+          { label = "5h"; used_percent = 90;
+            resets_at = None; turn_only = false }
+        = None
+     && gated_line ~width:2 ~now:1000.0
+          ~modal_or_popup:false ~following:true
+          ~active_interaction:false ~backtrack:false
+          { label = "5h"; used_percent = 90;
+            resets_at = None; turn_only = false }
+        = None);
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks

@@ -428,6 +428,7 @@ let paint_screen session screen =
             (fun row styled ->
               Codex_selection_surface.highlight_row
                 ~plain_lines:screen.screen_lines
+                ~width:session.width
                 session.selection ~row
                 ~plain:
                   (Option.value
@@ -558,6 +559,7 @@ let paint session =
                          ' '
                        ^ toast;
                        "" ],
+
                      false )
                  else
                    (match session.options.usage_notice with
@@ -653,7 +655,22 @@ let paint session =
           not
             (Codex_selection_surface.is_empty session.selection)
         then
-          [ "  ^c copy \xc2\xb7 enter copy & follow \xc2\xb7 esc clear" ]
+          (* transcript_view/footer.rs selection_hint:
+             first fitting candidate at footer width *)
+          let candidates =
+            [ "^c copy \xc2\xb7 enter copy & follow \xc2\xb7 esc clear";
+              "enter copy & follow \xc2\xb7 esc clear";
+              "enter copy+\xe2\x86\x93 \xc2\xb7 esc";
+              "esc clear" ]
+          in
+          [ "  "
+            ^ Option.value
+                (List.find_opt
+                   (fun c ->
+                     Codex_text.display_width c
+                     <= session.width - 2)
+                   candidates)
+                ~default:"" ]
         else if session.copy_mode <> None then
           Codex_copy_mode_surface.footer_lines
             (Option.get session.copy_mode)
