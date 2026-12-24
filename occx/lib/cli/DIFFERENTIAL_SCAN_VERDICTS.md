@@ -1772,3 +1772,89 @@ profile compile: occx default_permissions config error vs
 oracle launch attempt (config/sandbox); apply_patch argv0
 usage (unchanged); execpolicy parse-error starlark wording
 (unchanged).
+
+## Fix round 13 (2026-12-24, T3 cli) + pass-14 acceptance prep
+
+Baseline: pass-13 cli 421 registered (一致 216, 版本漂移 108,
+真不同 43, blocked-live 54), head 78b76b1c, global true 225.
+Probes: isolated CODEX_HOME under ~/workspace/occx-scan-home/cli13,
+stdin closed, dead proxy 127.0.0.1:18301, oracle vs occx
+main.exe rebuilt in cli13/build (TMPDIR redirected, /tmp tmpfs
+full); cli selftest 498 checks.  Matrices: mcp add url/env/oauth,
+daemon arms, clap help/short-eq edges, exec guards, completion
+shells, plugin remove, cloud/apply/tcp-tunnel surfaces (~110 argv).
+
+Pass-14 acceptance measured: fix12 root wiring byte-exact --
+mcp add --url / --url+bearer-token-env-var / stdio --env arms,
+app-server daemon bootstrap/update/enable-remote-control/
+disable-remote-control/version/start/stop/restart/status.
+Residuals: mcp add --url --oauth-client-id lacks the
+"OAuth callback URL: http://127.0.0.1/callback/<rand>" line
+(root passes callback_url:None; config supply, shape-only
+match possible); doctor binary still subset (JSON ~3.4kB vs
+oracle ~13.1kB, summary 1286B vs 2528B) -- assembly supply
+unchanged, bin adoption still root; debug prompt-input stub,
+features/debug-models catalogs, completion scripts and help
+snapshots source-newer drift; login --device-auth provider;
+exec schema/image/add-dir/-C wording byte-exact modulo the
+registered stdin-notice drift.
+
+Cli-side fixes this round (deep-scan guard matrix):
+
+- Clap help-subcommand unrecognized error carries no
+  similar-subcommand tip (help bogus / help logot / help mcp
+  bogus byte-exact); direct unknown subcommand keeps the tip
+  (mcp bogus tips 'logout', unchanged).
+- Clap short attached empty value: -m= / -c= are empty
+  values, the next argv stays positional/subcommand
+  (exec -m= hi reaches the trust check; -c= exec hi reports
+  the empty override).  Previously the next argv was
+  swallowed as the value.
+- mcp add --url --env error single prefix: the config
+  write-back error arrives with "Error: " already attached;
+  the driver strips it (oracle "Error: command is required",
+  was "Error: Error: command is required").
+
+New findings registered this round (7; 3 fixed same round,
+1 new true, 3 drift):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| help-unrecognized-no-tip | 一致 | clap-error | help bogus/logot/mcp bogus byte-exact; mcp bogus tip kept |
+| short-equals-empty-value | 一致 | clap-error | exec -m= hi trust shape; -c= exec empty override byte-exact |
+| mcp-add-url-env-error-prefix | 一致 | integration-tests | --url+--env single Error prefix byte-exact vs oracle |
+| plugin-remove-unknown | 真不同 | integration-tests | oracle rc0 Removed plugin line; occx stub (config uninstall effect) |
+| cloud-subcommand-removed | 版本漂移 | dispatch | oracle cloud list auth guard; source has --cloud flag only, occx matches source |
+| apply-subcommand-removed | 版本漂移 | dispatch | oracle apply <TASK_ID>; source removed, occx matches source |
+| tcp-tunnel-args | 版本漂移 | dispatch | oracle requires proxy-url/origins/target; source environment-id/target/token-file, occx matches source |
+
+Counts: cli true 43 -> 44 net (+1 new true, no flips),
+registered 421 -> 428 (一致 219, 版本漂移 111, 真不同 44,
+blocked-live 54).  Remaining true clusters: integration
+suites (12) + exec tests (7) turn surfaces, doctor binary
+assembly adoption (3 + dns), standalone/root wiring (6),
+sandbox launch (2), startup identity/oauth (2), miniz/serde
+goldens (2), plugin-remove-unknown (1), broken-pipe / arg0 /
+legacy-keys / execpolicy parse wording (tools/root/sandbox).
+Registry .ml tables not synced this round (verdict md is the
+record, as in rounds 1-12).
+
+Root supply needed (coordinator): bin doctor effect adopt
+Doctor_assembly.outcome_of_matches_supplied (unchanged) --
+flips doctor-human-report/doctor-json-report/
+env-proxy-both-cases; plugin remove valid selection:
+uninstall effect (core-plugins store.uninstall +
+clear_user_plugin config edit; unknown plugin is a no-op
+success, human "Removed plugin `X` from marketplace `Y`."
+/ --json pretty {pluginId,name,marketplaceName} -- Logic
+messages already transcribed, driver validation cli-side)
+-- flips plugin-remove-unknown; mcp add --url
+--oauth-client-id callback URL generation (config; driver
+shape ready); plugin marketplace add install effect for
+valid git/local sources (unchanged; oracle git-clone error
+chain measured); exec auth_ready should not pre-empt the
+turn (unchanged); debug prompt-input prompt-construction
+effect (unchanged); login --device-auth flow (provider);
+sandbox execvp "(os error N)" suffix (sandbox); apply_patch
+argv0 usage (unchanged); execpolicy parse-error starlark
+wording (unchanged).

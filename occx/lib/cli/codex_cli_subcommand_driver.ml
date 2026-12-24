@@ -1007,7 +1007,20 @@ let run_mcp (effects : effects) (m : Clap.matches) =
                 else out
               in
               ran ~stdout 0
-          | Error msg -> anyhow_error msg))
+          | Error msg ->
+              (* The config write-back error for --env with
+                 --url arrives already carrying the anyhow
+                 "Error: " prefix; strip it so the shape stays
+                 single-prefixed (oracle: "Error: command is
+                 required"). *)
+              let msg =
+                if
+                  String.length msg >= 7
+                  && String.sub msg 0 7 = "Error: "
+                then String.sub msg 7 (String.length msg - 7)
+                else msg
+              in
+              anyhow_error msg))
   | [ "codex"; "mcp"; "remove" ] -> (
       (* run_remove validates the name before the lookup. *)
       match Logic.validate_mcp_server_name name with

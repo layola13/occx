@@ -88,8 +88,10 @@ let () =
   | _ -> check "help exec" false);
   expect_error "help unknown" [ "help"; "exce" ]
     "error: unrecognized subcommand 'exce'";
-  expect_error "help unknown tip" [ "help"; "exce" ]
-    "tip: a similar subcommand exists: 'exec'";
+  (* clap help-subcommand errors carry no similar tip
+     (oracle-verified fix round 13). *)
+  expect_error "help unknown no tip" [ "help"; "exce" ]
+    "error: unrecognized subcommand 'exce'\n\nUsage: codex";
 
   (* unknown word is the interactive prompt (upstream test
      import_remains_an_interactive_prompt) *)
@@ -1475,6 +1477,23 @@ let () =
      with
     | Subcommand_driver.Ran o -> o.exit_code = 2 && o.stdout = ""
     | Not_cli_owned -> false);
+  (* fix round 13: help-path unrecognized subcommand has no
+     similar tip; direct unknown subcommand keeps it. *)
+  expect_error "help bogus no tip" [ "help"; "bogus" ]
+    "error: unrecognized subcommand 'bogus'\n\nUsage: codex";
+  expect_error "help mcp bogus no tip" [ "help"; "mcp"; "bogus" ]
+    "error: unrecognized subcommand 'bogus'\n\nUsage: codex mcp";
+  expect_error "mcp bogus keeps tip" [ "mcp"; "bogus" ]
+    "tip: a similar subcommand exists: 'logout'";
+  (* fix round 13: -m= / -c= are attached empty values; the
+     next argv stays a positional / subcommand. *)
+  check "short equals empty model"
+    (let m = expect_parsed "exec -m= parse" [ "exec"; "-m="; "hi" ] in
+     Clap.get_one m "model" = Some ""
+     && Clap.get_positional m "prompt" = Some "hi");
+  check "short equals empty config"
+    (let m = expect_parsed "-c= parse" [ "-c="; "doctor" ] in
+     Clap.get_all m "raw_overrides" = [ "" ]);
   check "root guard known feature toggle passes"
     (Subcommand_driver.root_guard_outcome
        (expect_parsed "doctor enable known parse"

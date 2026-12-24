@@ -1092,7 +1092,11 @@ let err_unexpected_value ?inherited:_ ?(used = []) ?(flag_id = "") cmd ~value
        value flag_display
        ("\n\n" ^ usage ^ "\n\nFor more information, try '--help'.\n"))
 
-let err_unrecognized_subcommand ?inherited cmd name =
+(* Clap's help-subcommand error carries no similar-subcommand
+   tip (help bogus / help mcp bogus), unlike a direct unknown
+   subcommand (mcp bogus tips 'logout'); [~suggest:false] on
+   the help path. *)
+let err_unrecognized_subcommand ?inherited ?(suggest = true) cmd name =
   let candidates =
     List.concat_map
       (fun c -> c.name :: Option.to_list c.alias)
@@ -1100,7 +1104,7 @@ let err_unrecognized_subcommand ?inherited cmd name =
     @ if cmd.subcommands <> [] then [ "help" ] else []
   in
   let tip =
-    match did_you_mean candidates name with
+    match if suggest then did_you_mean candidates name else [] with
     | s :: _ ->
         Printf.sprintf "\n\n  tip: a similar subcommand exists: '%s'" s
     | [] -> ""
@@ -2182,13 +2186,14 @@ let parse root argv =
                                         s tl
                                   | None ->
                                       raise_err
-                                        (err_unrecognized_subcommand c n))
+                                        (err_unrecognized_subcommand
+                                           ~suggest:false c n))
                             in
                             descend
                               (List.filter (fun a -> a.global_) available)
                               sub deeper
                         | None ->
-                            raise_err (err_unrecognized_subcommand ~inherited:inherited_globals cmd name)))
+                            raise_err (err_unrecognized_subcommand ~inherited:inherited_globals ~suggest:false cmd name)))
                 else if
                   cmd.subcommands <> [] && (not cmd.positional_fallback)
                   && !seen_positional = 0
@@ -2386,12 +2391,16 @@ let parse root argv =
                     let attached =
                       String.sub chars (i + 1) (String.length chars - i - 1)
                     in
-                    let attached =
+                    (* -m= is an attached empty value (clap), not
+                       a missing one: the next argv stays a
+                       positional. *)
+                    let attached, had_equals =
                       if attached <> "" && attached.[0] = '=' then
-                        String.sub attached 1 (String.length attached - 1)
-                      else attached
+                        ( String.sub attached 1 (String.length attached - 1),
+                          true )
+                      else (attached, false)
                     in
-                    if attached <> "" then (
+                    if attached <> "" || had_equals then (
                       match a.kind with
                       | Fixed_values n ->
                           let rec take acc k = function

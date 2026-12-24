@@ -3678,3 +3678,28 @@ source 52baeae per CONTRACT section 7 (exec stdin notice /
 resume stdin context registered as drift, spec not rolled
 back).  ococ overlap remains registered only, nothing
 replaced.
+
+## Differential fix round 13 (2026-12-24, T3 cli)
+
+Pass-14 acceptance prep + cli-side guard fixes.  Full evidence
+and verdict deltas in DIFFERENTIAL_SCAN_VERDICTS.md (fix
+round 13 section): cli true differences 43 -> 44 net
+(3 new 一致 findings fixed same round, 1 new 真不同
+plugin-remove-unknown registered for root/config supply,
+3 new 版本漂移; registered 428).  fix12 root mcp-add
+url/env and daemon four-arm wiring verified byte-exact;
+doctor assembly adoption still root.  Selftest 498 checks.
+
+Modules touched: codex_clap (help-path unrecognized
+subcommand without similar tip, short -x= attached empty
+value), codex_cli_subcommand_driver (mcp add error prefix
+normalisation), codex_cli_selftest (round-13 checks; help
+tip expectation corrected to oracle shape).
+
+Reuse: no ococ code carried verbatim this round; fixes are
+transcriptions of upstream clap help/attached-value behaviour
+and mcp_cmd.rs error shape, verified byte-wise against the
+oracle and source 52baeae per CONTRACT section 7 (cloud/apply
+removal and tcp-tunnel args registered as drift, spec not
+rolled back).  ococ overlap remains registered only, nothing
+replaced.
