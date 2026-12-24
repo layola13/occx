@@ -6361,3 +6361,95 @@ overlap registered only (mini/tui_input/tui_dialog/
 tui_notty shapes named in module headers); no
 replacement.  Only occx/lib/tui/ files changed; not
 committed, not pushed.
+
+### Body-implementation round thirty-three (tui line, 2026-12-25)
+
+Completeness deepening round thirty-two: 350 more
+registered declarations moved to semantic 1:1 bodies --
+the analytics_status tail (103, pets sixel..tooltips
+keybinding) plus root_activation declarations 1-247
+(analytics_tests..diff_render snapshot_lines_text),
+transcribed as ordered setup/act/check/snapshot step
+scenarios over the already-transcribed bodies (inputs,
+keys, widths, snapshot names and asserted text/styles
+follow upstream), plus executable semantic pins for the
+pure-logic assertions (sixel encoder exact bytes and
+plan-label remapping, status token/credit/permission
+wording, thread-usage grouping percentages and credit
+rounding, realtime redaction and backtrack preview-key
+plan, assistant-directive parsing and the ten-denial
+cap, OSC 52 sequence/tmux wrap/size cap and clock
+locale/strftime precedence, terminal rect geometry and
+trust-entry quoting, daybreak program selection and
+side-chat exclusion); registry entries removed,
+residual 2,844 -> 2,494 of 25,710 (12,060 name-present
+before + 11,156 body + 2,494 residual), still entirely
+inline-test declarations.  New modules (semantic names,
+each <= 2000 lines, 6,954 lines total):
+
+- codex_pets_sixel_recap_status_helpers_checks (597;
+  pets sixel 6 incl. const, recap 9, status helpers 8,
+  rate_limits 2, remote_connection 4; 29 declarations,
+  28 scenarios + const).
+- codex_status_card_permissions_limits_checks (1,143;
+  status tests 48; 48 scenarios).
+- codex_status_usage_indicator_provider_tooltip_analytics_checks
+  (849; status thread_usage 3, status_indicator
+  effects 3 + timer 2, statusline_provider discovery 9
+  incl. enum, inventory 3, test_support 2 incl. type,
+  tooltips keybinding 4, analytics_tests 19 incl. 5
+  mods; 45 declarations, 38 scenarios).
+- codex_backtrack_command_approval_session_bootstrap_checks
+  (938; app_backtrack 13, app_command 2,
+  app_server_approval_conversions 3, app_server_session
+  declarations 1-27; 45 scenarios).
+- codex_session_lifecycle_directives_questions_branch_checks
+  (1,061; app_server_session tail 22,
+  assistant_directives 6, async_question_reply 5,
+  auto_review_denials 2, backend_banners 1,
+  branch_summary 8 incl. 2 structs; 44 declarations,
+  42 scenarios).
+- codex_clipboard_copy_html_paste_clock_checks (633;
+  clipboard_copy 22, clipboard_html 5, clipboard_paste
+  13 incl. 2 mods, clipboard_paste_tests 2,
+  clock_format 4; 46 declarations, 44 scenarios).
+- codex_config_terminal_cwd_daemon_checks (948;
+  config_update 5, custom_terminal 23 incl. mod +
+  struct, custom_terminal_test_support 2 incl. static,
+  cwd_prompt 12, daemon_recovery 1, daemon_startup 8;
+  51 declarations, 48 scenarios).
+- codex_daybreak_debug_config_device_login_diff_checks
+  (785; daybreak 4, debug_config 19, device_login 10,
+  diff_render declarations 1-9; 42 scenarios).
+
+The analytics_status residual registry module is
+emptied (0 entries); the root_activation registry keeps
+its tail (275 entries, diff_render gallery..keymap).
+Production deviations fixed: plan_type_display_name in
+codex_status_card was a simplified label table
+(business read "Business", team/edu_plus/edu_pro/sci/
+sci_plus missing, invented enterprise_automation /
+business_premium keys) -- it now follows
+SubscriptionDisplay::Status over PlanType raw values
+(team/self-serve usage-based Business, business
+Enterprise, self-serve prolite Business Premium,
+edu/sci detail kept, else Unknown), and
+subscription_label in codex_app_info_backend_cli now
+follows the Analytics collapse (business plans
+Business, automation Enterprise, edu plans Education,
+unknown Account) instead of leaking Edu Plus/Edu Pro;
+format_credit_micros / format_estimated_usd_micros in
+codex_status_card were one plain USD formatter --
+credits now clamp negatives and round to one decimal
+with K/M/B/T units, estimated USD is None when
+negative, keeps sub-cent precision below a cent and
+~$ cent rounding otherwise, matching thread_usage.rs.
+Host effects are explicit ordered steps; guard order,
+wording, constants and asserted outcomes follow
+upstream.  selftest +8 body checks (513 total).
+Remaining residual by kind: fn 2,382, const 55, struct
+9, enum 22, mod 20, type 3, static 3, trait 0 -- all
+inline-test declarations.  ococ overlap registered only
+(mini/tui_input/tui_dialog/tui_notty shapes named in
+module headers); no replacement.  Only occx/lib/tui/
+files changed; not committed, not pushed.

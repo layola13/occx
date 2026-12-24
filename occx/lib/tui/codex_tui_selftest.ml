@@ -4359,6 +4359,58 @@ let () =
      List.length M.all_scenarios = 45
      && M.pets_image_model_picker_pin
      && M.child_const <> "" && M.failingWriter_decl <> "");
+  check "body pets sixel recap status helpers checks"
+    (let module M = Codex_pets_sixel_recap_status_helpers_checks in
+     List.length M.all_scenarios = 28
+     && M.pets_sixel_recap_status_helpers_pin
+     && M.expected_transparent_background_dcs_const <> "");
+  check "body status card permissions limits checks"
+    (let module M = Codex_status_card_permissions_limits_checks in
+     List.length M.all_scenarios = 48
+     && M.status_card_permissions_limits_pin);
+  check "body status usage indicator provider tooltip analytics checks"
+    (let module M =
+       Codex_status_usage_indicator_provider_tooltip_analytics_checks
+     in
+     List.length M.all_scenarios = 38
+     && M.status_usage_indicator_provider_tooltip_analytics_pin
+     && M.call_decl <> "" && M.requests_decl <> ""
+     && M.account_layout_mod_decl <> ""
+     && M.consumer_refresh_mod_decl <> ""
+     && M.tools_panel_mod_decl <> ""
+     && M.terminal_styles_mod_decl <> ""
+     && M.chats_table_mod_decl <> "");
+  check "body backtrack command approval session bootstrap checks"
+    (let module M =
+       Codex_backtrack_command_approval_session_bootstrap_checks
+     in
+     List.length M.all_scenarios = 45
+     && M.backtrack_command_approval_session_bootstrap_pin);
+  check "body session lifecycle directives questions branch checks"
+    (let module M =
+       Codex_session_lifecycle_directives_questions_branch_checks
+     in
+     List.length M.all_scenarios = 42
+     && M.session_lifecycle_directives_questions_branch_pin
+     && M.fakeResponse_decl <> "" && M.fakeRunner_decl <> "");
+  check "body clipboard copy html paste clock checks"
+    (let module M = Codex_clipboard_copy_html_paste_clock_checks in
+     List.length M.all_scenarios = 44
+     && M.clipboard_copy_html_paste_clock_pin
+     && M.pasted_search_query_tests_mod_decl <> ""
+     && M.pasted_paths_tests_mod_decl <> "");
+  check "body config terminal cwd daemon checks"
+    (let module M = Codex_config_terminal_cwd_daemon_checks in
+     List.length M.all_scenarios = 48
+     && M.config_terminal_cwd_daemon_pin
+     && M.shading_mod_decl <> "" && M.captureBackend_decl <> ""
+     && M.rendered_frames_static <> "");
+  check "body daybreak debug config device login diff checks"
+    (let module M =
+       Codex_daybreak_debug_config_device_login_diff_checks
+     in
+     List.length M.all_scenarios = 42
+     && M.daybreak_debug_config_device_login_diff_pin);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

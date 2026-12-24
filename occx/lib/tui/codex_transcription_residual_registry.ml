@@ -792,26 +792,59 @@
    codex_analytics_recovery_summary_pets_catalog_checks,
    codex_pets_image_model_picker_checks.
    Residual is 2,844.
+   Body round thirty-three (completeness deepening round
+   thirty-two, 2026-12-25): 350 more registered
+   declarations moved to semantic 1:1 bodies -- the
+   analytics_status tail (103, pets sixel..tooltips
+   keybinding) and root_activation declarations 1-247
+   (analytics_tests..diff_render snapshot_lines_text;
+   fn 335, const 1, struct 3, enum 1, mod 8, type 1,
+   static 1), transcribed as ordered
+   setup/act/check/snapshot scenarios plus executable
+   pins; registry entries removed, residual 2,844 ->
+   2,494, still entirely inline-test declarations.
+   Production deviations fixed: plan_type_display_name
+   (codex_status_card) was a simplified label table
+   (business read Business, team/edu_plus/sci missing)
+   -- it now follows SubscriptionDisplay::Status over
+   raw plan values, and subscription_label
+   (codex_app_info_backend_cli) follows the Analytics
+   collapse (business Business, automation Enterprise,
+   edu Education, unknown Account);
+   format_credit_micros/format_estimated_usd_micros
+   (codex_status_card) were a plain USD formatter --
+   credits now round to one decimal with K/M/B/T units
+   and estimated USD keeps sub-cent precision / ~$
+   wording, matching thread_usage.rs.
+   Modules codex_pets_sixel_recap_status_helpers_checks,
+   codex_status_card_permissions_limits_checks,
+   codex_status_usage_indicator_provider_tooltip_analytics_checks,
+   codex_backtrack_command_approval_session_bootstrap_checks,
+   codex_session_lifecycle_directives_questions_branch_checks,
+   codex_clipboard_copy_html_paste_clock_checks,
+   codex_config_terminal_cwd_daemon_checks,
+   codex_daybreak_debug_config_device_login_diff_checks.
+   Residual is 2,494.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 10806
-let declarations_registered_residual = 2844
+let declarations_body_implemented_after_registry = 11156
+let declarations_registered_residual = 2494
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (10806 implemented):
-   fn 2717, const 56, struct 12, enum 23, mod 28, type 4,
-   static 4, trait 0. *)
+(* Residual by kind after body rounds (11156 implemented):
+   fn 2382, const 55, struct 9, enum 22, mod 20, type 3,
+   static 3, trait 0. *)
 let residual_kinds =
-  [ ("fn", 2717); ("const", 56); ("struct", 12);
-    ("enum", 23); ("mod", 28); ("type", 4);
-    ("static", 4); ("trait", 0) ]
+  [ ("fn", 2382); ("const", 55); ("struct", 9);
+    ("enum", 22); ("mod", 20); ("type", 3);
+    ("static", 3); ("trait", 0) ]
 
 let residual_modules =
-  [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 522);
+  [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 275);
     ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 402);
     ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 0);
     ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 0);
@@ -826,7 +859,7 @@ let residual_modules =
     ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 0);
     ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 0);
     ("codex_transcription_residual_transcript_history", 0);
-    ("codex_transcription_residual_analytics_status", 103);
+    ("codex_transcription_residual_analytics_status", 0);
     ("codex_transcription_residual_terminal_render", 0);
     ("codex_transcription_residual_onboarding_keymap", 0);
     ("codex_transcription_residual_streaming_markdown", 0);

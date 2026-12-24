@@ -10,18 +10,32 @@
 type account_display = Chatgpt_account | Api_key_account
 
 (* ---- helpers.rs ---- *)
-let plan_type_display_name = function
+(* SubscriptionDisplay::Status.label (subscription.rs)
+   over PlanType::from_raw_value keys: team/self-serve
+   usage-based read Business, business reads Enterprise,
+   self-serve prolite reads Business Premium, edu/sci
+   keep their detail, anything else is Unknown. *)
+let plan_type_display_name plan =
+  match String.lowercase_ascii plan with
   | "free" -> "Free"
   | "go" -> "Go"
   | "plus" -> "Plus"
   | "pro" -> "Pro 200"
-  | "pro_lite" -> "Pro 100"
-  | "pro_max" -> "Pro 500"
-  | "business" -> "Business"
-  | "enterprise" -> "Enterprise"
-  | "enterprise_automation" -> "Enterprise (Automation)"
-  | "edu" -> "Edu"
-  | "business_premium" -> "Business Premium"
+  | "prolite" -> "Pro 100"
+  | "promax" -> "Pro 500"
+  | "team" | "self_serve_business_usage_based" -> "Business"
+  | "business" -> "Enterprise"
+  | "self_serve_business_prolite" -> "Business Premium"
+  | "enterprise_cbp_automation" -> "Enterprise (Automation)"
+  | "enterprise" | "hc" | "ent26"
+  | "enterprise_cbp_usage_based" | "hc_consumption" | "law"
+  | "finserv" ->
+      "Enterprise"
+  | "education" | "edu" -> "Edu"
+  | "edu_plus" -> "Edu Plus"
+  | "edu_pro" -> "Edu Pro"
+  | "sci" -> "Academic Researchers"
+  | "sci_plus" -> "Academic Researchers Plus"
   | _ -> "Unknown"
 
 (* format_tokens_compact: promote values that would round
@@ -612,16 +626,39 @@ let compare_breakdown_names dim a b =
   let c = compare (pos a) (pos b) in
   if c <> 0 then c else compare a b
 
-(* format_credit_micros / estimated USD micros. *)
-let format_micros micros =
-  let sign = if micros < 0 then "-" else "" in
-  let micros = abs micros in
-  let dollars = micros / 1_000_000 in
-  let cents = micros mod 1_000_000 / 10_000 in
-  Printf.sprintf "%s$%d.%02d" sign dollars cents
+(* format_credit_micros (thread_usage.rs): credits with
+   one rounded decimal, K/M/B/T units, negatives clamp
+   to zero.  format_estimated_usd_micros: None when
+   negative, sub-cent precision below a cent, else ~$
+   rounded to cents. *)
+let format_credit_micros micros =
+  let micros = max micros 0 in
+  let units =
+    [ (1_000_000_000_000_000_000, "T");
+      (1_000_000_000_000_000, "B"); (1_000_000_000_000, "M");
+      (1_000_000_000, "K") ]
+  in
+  let unit, suffix =
+    match List.find_opt (fun (unit, _) -> micros >= unit) units with
+    | Some found -> found
+    | None -> (1_000_000, "")
+  in
+  let tenths =
+    (micros / unit) * 10 + ((micros mod unit) * 10 + unit / 2) / unit
+  in
+  let whole = tenths / 10 and fraction = tenths mod 10 in
+  if fraction = 0 then Printf.sprintf "%d%s" whole suffix
+  else Printf.sprintf "%d.%d%s" whole fraction suffix
 
-let format_credit_micros = format_micros
-let format_estimated_usd_micros = format_micros
+let format_estimated_usd_micros micros =
+  if micros < 0 then None
+  else if micros > 0 && micros < 100 then
+    Some (Printf.sprintf "~$0.%06d" micros)
+  else if micros > 0 && micros < 10_000 then
+    Some (Printf.sprintf "~$0.%04d" ((micros + 50) / 100))
+  else
+    let cents = (micros + 5_000) / 10_000 in
+    Some (Printf.sprintf "~$%d.%02d" (cents / 100) (cents mod 100))
 
 (* thread_cost_micros: native USD plans use server-reported
    amount when available. *)

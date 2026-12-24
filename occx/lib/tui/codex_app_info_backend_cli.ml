@@ -842,11 +842,20 @@ let unsent_draft_note text = "\nUnsent draft:\n" ^ text ^ "\n"
 (* ---- subscription.rs ---- *)
 type subscription_display = Display_status | Display_analytics
 
+(* SubscriptionDisplay::Analytics.label (subscription.rs):
+   business plans collapse to Business, automation to
+   Enterprise, edu plans to Education, unknown to Account;
+   the rest matches the status label. *)
 let subscription_label display plan =
-  match (display, plan) with
-  | Display_analytics, "edu" -> "Education"
-  | Display_analytics, "edu_plus" -> "Edu Plus"
-  | Display_analytics, "edu_pro" -> "Edu Pro"
+  match (display, String.lowercase_ascii plan) with
+  | Display_analytics, ("business" | "self_serve_business_prolite") ->
+      "Business"
+  | Display_analytics, "enterprise_cbp_automation" -> "Enterprise"
+  | Display_analytics, ("education" | "edu" | "edu_plus" | "edu_pro") ->
+      "Education"
+  | Display_analytics, other
+    when Codex_status_card.plan_type_display_name other = "Unknown" ->
+      "Account"
   | _, other -> Codex_status_card.plan_type_display_name other
 
 (* ---- terminal_size_telemetry.rs ---- *)
