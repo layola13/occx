@@ -1311,15 +1311,35 @@ let default_prefix_items ~identity ~model ~input =
           @ configured_roots) )
     else (false, None)
   in
+  let include_usage =
+    match M.bundled_models () with
+    | Ok models -> (
+        match M.find_model models model with
+        | Some info -> info.M.include_skills_usage_instructions
+        | None -> false)
+    | Error _ -> false
+  in
   let skills_part =
-    match Codex_skills_catalog.skills_instructions_text ~cwd with
+    match
+      Codex_skills_catalog.skills_instructions_text
+        ~include_usage ~cwd
+    with
     | Some text -> [ input_text_part text ]
     | None -> []
+  in
+  (* Config developer_instructions rides as its own part
+     ahead of the skills catalog (pass 14 oracle capture). *)
+  let developer_part =
+    match
+      Codex_user_config_defaults.developer_instructions ()
+    with
+    | Some text when text <> "" -> [ input_text_part text ]
+    | _ -> []
   in
   [ developer_message (base_instructions_for_slug model);
     message_item ~role:"developer"
       ~content:
-        (skills_part
+        (developer_part @ skills_part
         @ [ input_text_part
               (permissions_instructions_text ~mode ~cwd
                  ~network_enabled ?writable_roots ()) ]) ]
@@ -1341,18 +1361,78 @@ let default_prefix_items ~identity ~model ~input =
    prepended verbatim; the tool array remains caller-owned
    (tools track). Root passes the resolved sandbox identity
    (with_sandbox_mode) and prefix here. *)
+(* Reasoning/verbosity resolution at the provider boundary
+   (client.rs build_reasoning + verbosity gate, pass 14):
+   config model_reasoning_effort / model_reasoning_summary /
+   model_verbosity win over the bundled catalog defaults;
+   an unknown slug uses the fallback metadata (no default
+   effort, summary auto, verbosity unsupported). Summary is
+   dropped when none or the model does not advertise the
+   summary parameter; verbosity only when supported. *)
+let resolved_reasoning_and_text model =
+  let module Cfg = Codex_user_config_defaults in
+  let info =
+    match M.bundled_models () with
+    | Ok models -> M.find_model models model
+    | Error _ -> None
+  in
+  let effort =
+    match Cfg.model_reasoning_effort () with
+    | Some spelling -> (
+        match M.reasoning_effort_of_string spelling with
+        | Ok effort -> Some effort
+        | Error _ -> None)
+    | None -> (
+        match info with
+        | Some info -> info.M.default_reasoning_level
+        | None -> None)
+  in
+  let summary =
+    let configured =
+      Option.bind (Cfg.model_reasoning_summary ())
+        M.reasoning_summary_of_string
+    in
+    let summary =
+      match configured with
+      | Some summary -> summary
+      | None -> (
+          match info with
+          | Some info -> info.M.default_reasoning_summary
+          | None -> M.Summary_auto)
+    in
+    let supported =
+      match info with
+      | Some info -> info.M.supports_reasoning_summary_parameter
+      | None -> true
+    in
+    if supported && summary <> M.Summary_none then Some summary
+    else None
+  in
+  let verbosity =
+    match info with
+    | Some info when info.M.support_verbosity -> (
+        match Cfg.model_verbosity () with
+        | Some spelling -> M.verbosity_of_string spelling
+        | None -> info.M.default_verbosity)
+    | _ -> None
+  in
+  ( { effort; summary; context = None },
+    create_text_param_for_request ~verbosity ~output_schema:None
+      ~output_schema_strict:false )
+
 let assemble_exec_request_supplied ~identity ~model ~prefix_items
     ~input ~tools =
   let input = prefix_items @ input in
   (* ExecutionMetadata::apply_to (turn_metadata.rs): extra
      model always, reasoning_effort when the request carries
      one (removed when it does not). *)
-  let base = default_request ~model ~input in
-  let effort =
-    match base.reasoning with
-    | Some reasoning -> reasoning.effort
-    | None -> None
+  let reasoning, text = resolved_reasoning_and_text model in
+  let base =
+    { (default_request ~model ~input) with
+      reasoning = Some reasoning;
+      text }
   in
+  let effort = reasoning.effort in
   let extra =
     ("model", model)
     :: List.filter
@@ -1438,6 +1518,8 @@ let assemble_exec_request ~identity ~model ~input ~tools =
      goals order, on the exec default surface only; explicit
      root supply through assemble_exec_request_supplied is
      verbatim. *)
-  let tools = Codex_default_tool_supply.complete_default_tools tools in
+  let tools =
+    Codex_default_tool_supply.complete_default_tools ~model tools
+  in
   assemble_exec_request_supplied ~identity ~model ~prefix_items
     ~input ~tools

@@ -1667,7 +1667,7 @@ let () =
      let saved_codex_home = Sys.getenv_opt "CODEX_HOME" in
      Unix.putenv "HOME" userhome;
      Unix.putenv "CODEX_HOME" home;
-     let rendered = S.skills_instructions_text ~cwd:work in
+     let rendered = S.skills_instructions_text ~include_usage:false ~cwd:work in
      (match saved_home with
       | Some value -> Unix.putenv "HOME" value
       | None -> Unix.putenv "HOME" "");
@@ -1737,7 +1737,7 @@ let () =
      Unix.putenv "CODEX_HOME" home;
      write_config "[skills.bundled]\nenabled = false\n";
      let disabled_text =
-       P.Codex_skills_catalog.skills_instructions_text ~cwd:work
+       P.Codex_skills_catalog.skills_instructions_text ~include_usage:false ~cwd:work
      in
      let not_installed =
        not
@@ -1883,6 +1883,82 @@ let () =
      && not
           (P.Codex_encoding_utilities.contains_substring body2
              "request_user_input"));
+  check "config gates and model defaults supply"
+    (let module R = P.Codex_responses in
+     let home =
+       Filename.concat (Filename.get_temp_dir_name ())
+         ("occx-provider-gates-" ^ string_of_int (Unix.getpid ()))
+     in
+     (try Unix.mkdir home 0o755 with _ -> ());
+     Unix.putenv "CODEX_HOME" home;
+     let write_config text =
+       let oc = open_out (Filename.concat home "config.toml") in
+       output_string oc text;
+       close_out oc
+     in
+     let fn name =
+       J.obj
+         [ ("type", J.str "function"); ("name", J.str name);
+           ("description", J.str "x"); ("strict", J.bool false);
+           ("parameters", J.obj [ ("type", J.str "object") ]) ]
+     in
+     let ns name subs =
+       J.obj
+         [ ("type", J.str "namespace"); ("name", J.str name);
+           ("description", J.str "d");
+           ("tools", J.arr (List.map fn subs)) ]
+     in
+     let tools =
+       Some
+         (J.arr
+            [ fn "exec_command"; fn "write_stdin"; fn "view_image";
+              ns "multi_agent_v1" [ "spawn_agent" ];
+              ns "goals" [ "get_goal" ];
+              J.obj
+                [ ("type", J.str "web_search");
+                  ("external_web_access", J.bool false) ] ])
+     in
+     let identity =
+       R.exec_identity ~installation_id:"inst" ~session_id:"s"
+         ~thread_id:"t" ~turn_id:"turn" ~window_number:0
+         ~context_window_id:"t" ~agent_name:""
+     in
+     let body model =
+       let request, _ =
+         R.assemble_exec_request ~identity ~model
+           ~input:[ R.user_message "hi" ] ~tools
+       in
+       J.to_string (R.request_to_json request)
+     in
+     let contains text sub =
+       P.Codex_encoding_utilities.contains_substring text sub
+     in
+     write_config
+       "web_search = \"live\"\n\
+        model_reasoning_effort = \"high\"\n\
+        developer_instructions = \"Be terse.\"\n\
+        [features]\n\
+        multi_agent = false\n\
+        goals = false\n\
+        view_image = false\n";
+     let gated = body "gpt-mock" in
+     write_config "";
+     let known = body "gpt-5.5" in
+     let plain = body "gpt-mock" in
+     (not (contains gated "\"multi_agent_v1\""))
+     && (not (contains gated "\"goals\""))
+     && (not (contains gated "\"view_image\""))
+     && contains gated "\"external_web_access\":true"
+     && contains gated "\"effort\":\"high\""
+     && contains gated "Be terse."
+     && contains known "\"apply_patch\""
+     && contains known "\"tool_search\""
+     && contains known "\"search_content_types\":[\"text\",\"image\"]"
+     && contains known "\"effort\":\"medium\""
+     && contains known "\"verbosity\":\"low\""
+     && (not (contains known "\"summary\""))
+     && contains plain "\"summary\":\"auto\""
+     && (not (contains plain "\"apply_patch\"")));
   check "socks proxy unsupported route applicability"
     (let module N = P.Codex_native_http in
      Unix.putenv "ALL_PROXY" "socks5h://user:pass@127.0.0.1:1080";

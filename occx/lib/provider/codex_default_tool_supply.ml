@@ -34,7 +34,20 @@
    through assemble_exec_request_supplied is untouched.
    Overlap registered: tools track carries spec_plan /
    multi_agents / request_user_input transcriptions
-   (abbreviated specs); nothing replaced there. *)
+   (abbreviated specs); nothing replaced there.
+
+   Fix round 13 (pass 14 mock): config gates the root
+   assembly does not resolve -- [features] multi_agent /
+   goals / view_image = false and [agents] enabled = false
+   drop their tools, web_search = disabled drops the
+   hosted tool and live/indexed flip external_web_access
+   (hosted_spec.rs), and a catalog model advertising
+   apply_patch freeform / supports_search_tool /
+   text_and_image web search gains apply_patch after
+   request_user_input, tool_search ahead of web_search,
+   and search_content_types (oracle known-slug capture;
+   the oracle catalog's multi-agent version for that slug
+   is older than source, registered drift). *)
 
 module J = Codex_json
 module M = Codex_models
@@ -485,6 +498,78 @@ let multi_agent_v1_tool name =
   | "close_agent" -> Some (close_agent_tool ())
   | _ -> None
 
+(* ---------- apply_patch / tool_search
+   (handlers/apply_patch_spec.rs + assets/tools/
+   apply_patch.lark; handlers/tool_search_spec.rs with the
+   multi-agent source listing the exec surface registers;
+   MCP/plugin sources remain root supply) ------------------ *)
+
+let apply_patch_tool () =
+  J.obj
+    [ ("type", J.str "custom");
+      ("name", J.str "apply_patch");
+      ( "description",
+        J.str
+          "The `apply_patch` tool can be used to edit files. \
+           This is a FREEFORM tool, so do not wrap the patch \
+           in JSON." );
+      ( "format",
+        J.obj
+          [ ("type", J.str "grammar");
+            ("syntax", J.str "lark");
+            ( "definition",
+              J.str
+                "start: begin_patch hunk+ end_patch\n\
+                 begin_patch: \"*** Begin Patch\" LF\n\
+                 end_patch: \"*** End Patch\" LF?\n\n\
+                 hunk: add_hunk | delete_hunk | update_hunk\n\
+                 add_hunk: \"*** Add File: \" filename LF add_line+\n\
+                 delete_hunk: \"*** Delete File: \" filename LF\n\
+                 update_hunk: \"*** Update File: \" filename LF \
+                 change_move? change?\n\n\
+                 filename: /(.+)/\n\
+                 add_line: \"+\" /(.*)/ LF -> line\n\n\
+                 change_move: \"*** Move to: \" filename LF\n\
+                 change: (change_context | change_line)+ eof_line?\n\
+                 change_context: (\"@@\" | \"@@ \" /(.+)/) LF\n\
+                 change_line: (\"+\" | \"-\" | \" \") /(.*)/ LF\n\
+                 eof_line: \"*** End of File\" LF\n\n\
+                 %import common.LF\n" ) ] ) ]
+
+let tool_search_tool () =
+  J.obj
+    [ ("type", J.str "tool_search");
+      ("execution", J.str "client");
+      ( "description",
+        J.str
+          "# Tool discovery\n\n\
+           Searches over deferred tool metadata with BM25 and \
+           exposes matching tools for the next model call.\n\n\
+           You have access to tools from the following sources:\n\
+           - Multi-agent tools: Spawn and manage sub-agents.\n\
+           Some of the tools may not have been provided to you \
+           upfront, and you should use this tool (`tool_search`) \
+           to search for the required tools. For MCP tool \
+           discovery, always use `tool_search` instead of \
+           `list_mcp_resources` or \
+           `list_mcp_resource_templates`." );
+      ( "parameters",
+        schema_object
+          [ ( "limit",
+              schema_number
+                (Some
+                   "Maximum number of tools to return. \
+                    Defaults to 8.") );
+            ( "query",
+              schema_string
+                (Some "Search query for deferred tools.") ) ]
+          (Some [ "query" ])) ]
+
+let catalog_model slug =
+  match M.bundled_models () with
+  | Ok models -> M.find_model models slug
+  | Error _ -> None
+
 (* ---------- completion ------------------------------------ *)
 
 let tool_name tool = J.get_string "name" tool
@@ -549,20 +634,99 @@ let rewrite_namespace tool =
         ~tools:(List.map (fun (_, _, t) -> t) sorted)
   | _ -> tool
 
+let insert_after anchor_names new_tool items =
+  let rec go = function
+    | [] -> [ new_tool ]
+    | tool :: rest
+      when List.exists
+             (fun name -> is_function_named name tool)
+             anchor_names
+           || (tool_type tool = Some "namespace"
+              && List.mem (Option.value (tool_name tool) ~default:"")
+                   anchor_names) ->
+        tool :: new_tool :: rest
+    | tool :: rest -> tool :: go rest
+  in
+  go items
+
+let insert_before_web_search new_tool items =
+  let rec go = function
+    | [] -> [ new_tool ]
+    | tool :: rest when tool_type tool = Some "web_search" ->
+        new_tool :: tool :: rest
+    | tool :: rest -> tool :: go rest
+  in
+  go items
+
 (* Complete the default exec tool array. Anything that is
    not the exec default surface (no exec_command function)
    passes through verbatim. *)
-let complete_default_tools tools =
+let complete_default_tools ~model tools =
   match tools with
   | Some (J.Arr items)
     when List.exists (is_function_named "exec_command") items ->
+      let module Cfg = Codex_user_config_defaults in
+      let info = catalog_model model in
+      (* Config gates (pass 14): feature/agent/web-search
+         opt-outs drop their tools from the default set. *)
+      let multi_agent_enabled =
+        Cfg.feature_enabled ~key:"multi_agent" ~default:true
+        && Cfg.agents_enabled ()
+      in
+      let goals_enabled =
+        Cfg.feature_enabled ~key:"goals" ~default:true
+      in
+      let view_image_enabled =
+        Cfg.feature_enabled ~key:"view_image" ~default:true
+      in
+      let web_search_mode =
+        Option.value (Cfg.web_search_mode ()) ~default:"cached"
+      in
+      let dropped tool =
+        (not multi_agent_enabled
+        && tool_type tool = Some "namespace"
+        && tool_name tool = Some "multi_agent_v1")
+        || (not goals_enabled
+           && ((tool_type tool = Some "namespace"
+               && tool_name tool = Some "goals")
+              || List.exists
+                   (fun name -> is_function_named name tool)
+                   [ "get_goal"; "create_goal"; "update_goal" ]))
+        || (not view_image_enabled
+           && is_function_named "view_image" tool)
+        || (web_search_mode = "disabled"
+           && tool_type tool = Some "web_search")
+      in
+      let items = List.filter (fun tool -> not (dropped tool)) items in
+      (* Hosted web search shape (hosted_spec.rs): live and
+         indexed are external, indexed also stamps
+         indexed_web_access, text_and_image catalog models
+         carry search_content_types. *)
+      let rewrite_web_search tool =
+        if tool_type tool <> Some "web_search" then tool
+        else
+          let external_access = web_search_mode <> "cached" in
+          J.obj
+            ([ ("type", J.str "web_search");
+               ("external_web_access", J.bool external_access) ]
+            @ (if web_search_mode = "indexed" then
+                 [ ("indexed_web_access", J.bool true) ]
+               else [])
+            @
+            match info with
+            | Some info
+              when info.M.web_search_tool_type
+                   = M.Web_search_text_and_image ->
+                [ ( "search_content_types",
+                    J.arr [ J.str "text"; J.str "image" ] ) ]
+            | _ -> [])
+      in
+      let items = List.map rewrite_web_search items in
       let items = List.map rewrite_namespace items in
       let items =
         if
           has_request_user_input items
-          || not
-               (Codex_user_config_defaults
-                .experimental_request_user_input_enabled ())
+          || not (Cfg.experimental_request_user_input_enabled ())
         then items
         else
           (* spec_plan order on the exec surface: after
@@ -573,13 +737,44 @@ let complete_default_tools tools =
             then "write_stdin"
             else "exec_command"
           in
-          let rec insert = function
-            | [] -> [ request_user_input_tool () ]
-            | tool :: rest when is_function_named anchor tool ->
-                tool :: request_user_input_tool () :: rest
-            | tool :: rest -> tool :: insert rest
-          in
-          insert items
+          insert_after [ anchor ] (request_user_input_tool ()) items
+      in
+      (* Catalog-advertised tools the root assembly does not
+         supply (pass 14 known-slug capture): apply_patch
+         freeform after request_user_input, tool_search
+         ahead of web_search. *)
+      let items =
+        match info with
+        | Some info
+          when info.M.apply_patch_tool_type = Some M.Freeform
+               && not
+                    (List.exists
+                       (fun tool -> tool_name tool = Some "apply_patch")
+                       items) ->
+            let anchor =
+              List.find_opt
+                (fun name ->
+                  List.exists
+                    (fun tool -> tool_name tool = Some name)
+                    items)
+                [ "message_user"; "request_user_input";
+                  "write_stdin" ]
+            in
+            insert_after
+              (Option.to_list anchor)
+              (apply_patch_tool ()) items
+        | _ -> items
+      in
+      let items =
+        match info with
+        | Some info
+          when info.M.supports_search_tool
+               && not
+                    (List.exists
+                       (fun tool -> tool_type tool = Some "tool_search")
+                       items) ->
+            insert_before_web_search (tool_search_tool ()) items
+        | _ -> items
       in
       Some (J.Arr items)
   | other -> other

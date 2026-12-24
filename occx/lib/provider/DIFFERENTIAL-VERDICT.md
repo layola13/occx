@@ -1,5 +1,61 @@
 # T4 provider differential loop pass 1 — verdict registry (2026-12-23)
 
+## Fix round 13 + pass 14 acceptance (2026-12-24, provider partition only)
+
+Counts: total 170 (168), 一致 109 (108), 真不同 4 (4, net 0),
+版本漂移 18 (17 by recount; pass 13 header said 16),
+blocked-live 39. No flip to or from 真不同; regression
+review of previously-flipped 一致 entries: 0 regressions
+(一致 -> 真不同 回退 0). New: #169 (config tool gates /
+web_search mode / developer_instructions / reasoning +
+verbosity defaults / known-slug catalog tools, discovered
+as true diffs in pass 14 and fixed same round, 一致),
+#170 (known-slug multi-agent version catalog, 版本漂移).
+Build: provider selftest 176 checks pass (1 new); main.exe
+in clean 78b76b1c worktree + provider changes only
+(TMPDIR under ~/.cache; /tmp tmpfs full, other tracks'
+builds OOM-killed several mock runs, retried singly).
+Mock pass 14 (evidence ~/.cache/occx-t4-pass14, env-key
+mock provider): hi/err401 counts match oracle (1/6), exit
+codes match; new scenarios nomulti/nogoals/noweb/liveweb/
+noview drop or flip exactly as oracle, effort sends
+{effort:high,summary:auto}, devinstr prepends its own
+developer part, approval on-request and verbosity-low on
+unknown slug match oracle (no-ops), extsbx config error
+stderr byte-identical, known gpt-5.5 gains apply_patch +
+tool_search (byte-identical objects), web_search
+search_content_types, reasoning {effort:medium} without
+summary, text verbosity low, skills usage block; residual
+known diffs are drift #167/#168/#170 + base/skills text
+#162/#166. Extra probes (instructions/summary/indexed/
+agents-off/tier/knownverb) were OOM-blocked by other
+tracks' builds and remain unprobed, not verdicts.
+
+- Config gates + model defaults supply
+  (codex_user_config_defaults readers,
+  codex_default_tool_supply gates,
+  codex_responses resolved_reasoning_and_text +
+  developer_instructions part, codex_skills_catalog
+  usage block): [features] multi_agent/goals/view_image
+  = false and [agents] enabled = false drop their tools,
+  web_search disabled drops the hosted tool, live/indexed
+  flip external_web_access (indexed stamps
+  indexed_web_access), catalog apply_patch freeform /
+  supports_search_tool / text_and_image insert
+  apply_patch/tool_search/search_content_types, config
+  model_reasoning_effort/summary/verbosity win over
+  catalog defaults (unknown slug: summary auto, no
+  verbosity), include_skills_usage_instructions appends
+  the How-to-use-skills block. Explicit root supply
+  through assemble_exec_request_supplied keeps prefix and
+  tools verbatim. Overlap registered: tools track
+  spec_plan/apply_patch/tool_search transcriptions,
+  protocol/cli config resolution; nothing replaced.
+- TLS (#28/#53) residual re-probed: OpenSSL 3.0.13 still,
+  s_client has no ec point-format option; MLKEM/pss-pss/
+  ec_point_formats/extension-order fingerprint stands.
+- blocked-live unchanged: no real credentials used.
+
 ## Fix round 12 + pass 13 acceptance (2026-12-24, provider partition only)
 
 Counts: total 168 (166), 一致 108, 真不同 4 (5, net -1),
@@ -943,3 +999,5 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 166 | System skills set/description | 版本漂移 | new pass12: provider installs source 52baeae system skills (7 dirs incl explicit-only create-statusline/match-settings-to-the-task) and renders source openai-docs description; oracle 0.164.0-alpha.9 installs 5 dirs with older openai-docs description; listed four skills identical, source spelling kept per CONTRACT §7 |
 | 167 | Tool namespace wrap (message_user/goals) | 版本漂移 | new pass13: source 52baeae wraps request_user_input in message_user namespace (request_user_input_spec.rs) and goal tools in goals namespace (tools goal_spec.rs); oracle 0.164.0-alpha.9 sends both flat; inner tool objects byte-identical, source spelling kept per CONTRACT §7 |
 | 168 | Tool spec text/catalog drift | 版本漂移 | new pass13: spawn_agent description lists source bundled catalog picker models (12, priority order, gpt-6.3-astra first) vs oracle older catalog (5, gpt-6.1-sol first, cf. #88); exec_command login description source "Request login-shell startup. Omit to inherit." vs oracle older wording; source spelling kept per CONTRACT §7 |
+| 169 | Config gates and model defaults supply | 一致 | new pass14: [features] multi_agent/goals/view_image=false, web_search disabled/live, developer_instructions part, model_reasoning_effort, known-slug apply_patch/tool_search/search_content_types/reasoning-medium-no-summary/verbosity-low/skills-usage all match oracle after provider supply; approval on-request + unknown-slug verbosity are oracle no-ops and match; extsbx error byte-identical |
+| 170 | Known-slug multi-agent version catalog | 版本漂移 | new pass14: oracle gpt-5.5 sends no multi_agent_v1 (older catalog multi-agent version, deferred via tool_search listing); source 52baeae catalog multi_agent_version null + multi_agent feature default true resolves V1, occx keeps multi_agent_v1; source spelling kept per CONTRACT §7 |

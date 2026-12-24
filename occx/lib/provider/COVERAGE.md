@@ -3752,3 +3752,32 @@ codex_responses/codex_instructions overlap candidates.
   flipped to 版本漂移), 版本漂移 16, blocked-live 39.
   Selftest 175 checks. Remaining true: #8/#153 root
   render/gates, #28/#53 TLS fingerprint.
+
+## Fix round 13 (2026-12-24)
+
+- Config gates + model defaults supply: user-config
+  readers for [features] gates, web_search mode,
+  developer_instructions, model_reasoning_effort/
+  summary/verbosity, [agents] enabled; default tool
+  supply drops gated tools, rewrites hosted web_search
+  (live/indexed external, indexed stamp, text_and_image
+  search_content_types), inserts catalog apply_patch
+  freeform + tool_search; responses assembly resolves
+  reasoning/verbosity from config over catalog defaults
+  and prepends developer_instructions as its own
+  developer part; skills catalog appends the
+  How-to-use-skills usage block for models advertising
+  include_skills_usage_instructions. Pass 14 mock:
+  nomulti/nogoals/noweb/liveweb/noview/effort/devinstr/
+  known match oracle modulo registered drift
+  (#162/#166/#167/#168/#170); hi/err401 counts and exit
+  codes match. Overlap registered only: tools track
+  spec_plan/apply_patch/tool_search, protocol/cli config
+  resolution; nothing replaced. ococ overlap unchanged.
+- TLS residual stands (OpenSSL 3.0.13, no MLKEM, no
+  s_client point-format option).
+- Counts pass 14: total 170, 一致 109, 真不同 4,
+  版本漂移 18 (pass 13 drift recount 17, header said
+  16), blocked-live 39. Selftest 176 checks. Regression
+  review: 0 一致 -> 真不同 regressions. Remaining true:
+  #8/#153 root render/gates, #28/#53 TLS fingerprint.

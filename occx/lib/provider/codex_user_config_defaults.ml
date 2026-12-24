@@ -176,6 +176,48 @@ let default_mode_request_user_input_enabled () =
   | Some enabled -> enabled
   | None -> false
 
+(* [features] <key> (features/src/lib.rs FeatureSpec
+   default_enabled): only an explicit value overrides the
+   caller's registered default. *)
+let feature_enabled ~key ~default =
+  match bool_value ~section:"features" ~key with
+  | Some enabled -> enabled
+  | None -> default
+
+(* Top-level web_search (WebSearchMode, default cached):
+   disabled/cached/indexed/live spellings only. *)
+let web_search_mode () =
+  match string_value ~section:"" ~key:"web_search" with
+  | Some (("disabled" | "cached" | "indexed" | "live") as mode) ->
+      Some mode
+  | _ -> None
+
+(* Top-level developer_instructions: prepended as its own
+   part of the second developer message (pass 14 oracle
+   capture), ahead of the skills catalog part. *)
+let developer_instructions () =
+  string_value ~section:"" ~key:"developer_instructions"
+
+(* Top-level model_reasoning_effort / model_verbosity /
+   model_reasoning_summary spellings; validation against
+   the model catalog is the caller's (client.rs
+   build_reasoning / verbosity gate). *)
+let model_reasoning_effort () =
+  string_value ~section:"" ~key:"model_reasoning_effort"
+
+let model_verbosity () =
+  string_value ~section:"" ~key:"model_verbosity"
+
+let model_reasoning_summary () =
+  string_value ~section:"" ~key:"model_reasoning_summary"
+
+(* [agents] enabled (config agents_enabled, default true):
+   false resolves the multi-agent version to Disabled. *)
+let agents_enabled () =
+  match bool_value ~section:"agents" ~key:"enabled" with
+  | Some enabled -> enabled
+  | None -> true
+
 (* Any [agents.<role>] table: spec_plan expose_agent_type is
    !config.agent_roles.is_empty(). Role description listing
    remains root supply. *)
