@@ -5595,3 +5595,124 @@ overlap found to register (ococ has no codex live-test
 surface); helper network-surface data is upstream
 semantics copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.
+
+## Completeness deepening round 30: live-test helper-body environment + configuration surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds 15/16
+transcribed the environment and configuration
+surfaces of the 424 live case bodies (373 + 607
+entries) and rounds 20/22/24/26-29 the helper
+definitions, imports, attributes and helper-body
+async/time, filesystem, JSON and network surfaces,
+but no round extracted the environment and
+configuration the 141 helper fns themselves install
+-- the codex_command builders that strip
+credentials, the daemon/worktree scenario builders
+that assemble an env map and seed config.toml, and
+the doctor fixture that plants a PATH of decoy
+helpers.  Independently re-extracted from upstream
+52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent; the fn census reconciles
+exactly 565 = 424 cases + 141 helpers, the row set
+equals the round-20 Helper_fn set and the round-29
+rows on file/name/line with async agreement, and the
+same extractor over case bodies reproduces rounds
+15/16 entry for entry except the漏登记 below): 318
+entries in 54 helpers, 87 setting no environment or
+configuration in-body; environment kinds 149,
+configuration kinds 169.  Sync-led: 32 of 86 sync
+helpers carry entries against 22 of 55 async.
+Domains integration 247/39, doctor 49/5, exec 15/6,
+support 7/4; 39 files define helpers, 30 carry
+entries; max 61 in worktree_start_and_fork, then 55
+in daemon_startup -- the two scenario builders hold
+116 of the 318.  Command_env_set 71/36 (68 literal
+keys, 26 distinct, 3 const: in the login
+workload-identity builder; forms literal 27, ident
+24, path 19, uri 1; CODEX_HOME ident 18 + path 15,
+NO_PROXY/no_proxy literal pair 6 each together in
+all 6), Command_env_remove 34/9 (29 literal, 3
+const:, dynamic:name/key loop removals; credential
+trio CODEX_ACCESS_TOKEN 5, OPENAI_API_KEY 5,
+CODEX_API_KEY 4 together in 4 helpers; 9 helpers
+both set and remove).  Env_map_insert 20 and
+Env_map_remove 7 in the same 2 helpers
+(daemon_startup, worktree_start_and_fork) -- the
+env-map assembly case bodies never needed; inserts
+all literal-keyed (TERM:literal 2), removals 5
+literal + 2 dynamic:key.  Command_envs 6/4
+(envs:&env 4, envs:command.env, envs:get_envs) and
+Env_clear 4/2, every clear paired with envs(&env) --
+the pair round 15 found helper-only.  Env_overrides
+1 dynamic:env_overrides, no literal tuple.
+Process_env_read 5/4 all std::env::-qualified (vars
+2, split_paths, var_os:PATH,
+var:const:IN_SANDBOX_ENV_VAR), Env_macro 1
+env!:CARGO_PKG_VERSION; zero census set_var,
+remove_var, vars_os, env::home_dir.  Override_arg
+8/3 (1 long --config, no inline; log_dir:bare 2;
+forms bool 3, bare 2, table 2, string 1; 3 non-
+key=value -c excluded and counted),
+Feature_toggle_arg 7/2 (enable 4 all worktrees,
+disable 3; every toggle helper also overrides),
+Profile_arg zero.  Toml_section 25/13 from 27
+TOML-shaped literals, 14 distinct, no
+array-of-tables ([projects.{}] 5, [features] 4,
+[model_providers.local] 3, named-capture
+[mcp_servers.{MANAGED_SERVER_NAME}] and
+[plugins."{plugin_key}"]), Toml_key 100/18 (44
+distinct, 2 quoted "/" roots;
+cli_auth_credentials_store:string 10,
+chatgpt_base_url:string 6; forms string 66, bool
+28, array 4, table 1, dynamic 1).  Config_path
+28/18 (config.toml 19, .codex/config.toml 8,
+managed_config.toml 1; 24 write-context),
+Builder_config 1 (support with_root_config); zero
+census with_config, write_config, other with_*
+config builders, requirements.toml.  Outside the
+taxonomy, counted: std::env::consts::* 4,
+current_exe 2, args 1, join_paths 1; 6 single-
+key=value literals below the TOML-shaped threshold
+(2 of them config.toml writes); 4
+.join(CONFIG_TOML_FILE) const paths; 4 snapshot-
+placeholder section literals ([AUTHORIZATION_URL]
+2, [WORKSPACE], [CODEX_HOME]); 14 file-level TOML
+entries in 3 const templates outside any fn.  Deepened
+in codex_cli_live_test_helper_environment_
+configuration_surface (1,151 lines, typed kind/domain
+variants, wired into codex_cli_selftest; selftest
+total 1,330 + 25 = 1,355 checks, 0 failures; dune
+build -j 2, isolated build dir +
+TMPDIR=~/workspace/.tmp-cache).  Goldens pin every
+aggregate, the exact round-20/round-29 row-set
+equality and async agreement, per-domain splits, the
+credential-trio and NO_PROXY pairings, overlaps and
+detail shapes.
+
+Recheck of rounds 15/16 against this extractor
+(registered, rounds 15/16 not rewritten): round 15's
+373 entries reproduce exactly except 8 env-map
+operations outside its taxonomy -- Env_map_insert 7
+and Env_map_remove 1 in 2 cases
+(interactive_tmux_startup_does_not_execute_workspace_
+helpers, sandbox_blocks_terminal_input_injection).
+Round 16's 607 entries reproduce exactly except 8
+entries in 5 cases its section pattern missed
+because the section carries a named format capture
+-- [projects.{project_key}] + trust_level twice,
+[projects.{workspace_key}], [mcp_servers."{name}"]
+and [plugins."{PLUGIN_KEY}"] + enabled.  Its 9
+excluded non-configuration literals stay excluded.
+No production deviation found this round.  Remaining
+untranscribed cli surface: none known; live replay of
+the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper environment/configuration data is
+upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.  Values
+deliberately not copied, only keys, sections and
+value forms.
