@@ -940,25 +940,75 @@ let validate_mcp_identity_regex = function
       in
       go 0 args
 
-let sorted_entries value =
-  List.sort (fun (a, _) (b, _) -> String.compare a b) (entries_of value)
-
+(* Two phases, as upstream (round 32): deserialize first, in
+   document order -- mcp_servers / plugins are BTreeMaps, a plugin
+   is struct PluginMcpRequirements, a requirement without
+   [identity] is missing-field, a no-variant identity is the bare
+   untagged message; none of these is wrapped in the
+   ConstraintError, because upstream fails before TryFrom.  Only
+   then does loader-side regex validation run over the
+   deserialized maps, sorted by server / plugin name (byte order),
+   top-level servers before plugins however the document orders
+   them, reporting server (or plugin/server) name + source via
+   ConstraintError::McpServerRequirementParse.  Unknown top-level
+   and plugin keys are ignored (no deny_unknown_fields). *)
 let validate_mcp_requirements ~source raw =
-  let check_servers prefix servers =
+  let decode_servers = function
+    | T.Table entries ->
+        List.fold_left
+          (fun acc (name, requirement) ->
+            let* decoded = acc in
+            let* identity = decode_mcp_identity name requirement in
+            Ok ((name, identity) :: decoded))
+          (Ok []) entries
+        |> Result.map List.rev
+    | other -> err "invalid type: %s, expected a map" (T.type_name other)
+  in
+  let decode_plugins = function
+    | T.Table plugins ->
+        List.fold_left
+          (fun acc (plugin_id, plugin) ->
+            let* decoded = acc in
+            match plugin with
+            | T.Table _ -> (
+                match get "mcp_servers" plugin with
+                | None -> Ok ((plugin_id, []) :: decoded)
+                | Some servers ->
+                    let* servers = decode_servers servers in
+                    Ok ((plugin_id, servers) :: decoded))
+            | other ->
+                err "invalid type: %s, expected struct PluginMcpRequirements"
+                  (T.type_name other))
+          (Ok []) plugins
+        |> Result.map List.rev
+    | other -> err "invalid type: %s, expected a map" (T.type_name other)
+  in
+  let* top, plugins =
+    match raw with
+    | T.Table entries ->
+        List.fold_left
+          (fun acc (key, value) ->
+            let* top, plugins = acc in
+            match key with
+            | "mcp_servers" ->
+                let* servers = decode_servers value in
+                Ok (servers, plugins)
+            | "plugins" ->
+                let* decoded = decode_plugins value in
+                Ok (top, decoded)
+            | _ -> Ok (top, plugins))
+          (Ok ([], [])) entries
+    | other ->
+        err "invalid type: %s, expected struct ConfigRequirementsToml"
+          (T.type_name other)
+  in
+  let check_sorted prefix servers =
     List.fold_left
-      (fun acc (name, requirement) ->
+      (fun acc (name, identity) ->
         let* () = acc in
-        let reason =
-          match decode_mcp_identity name requirement with
-          | Error reason -> Some reason
-          | Ok identity -> (
-              match validate_mcp_identity_regex identity with
-              | Ok () -> None
-              | Error reason -> Some reason)
-        in
-        match reason with
-        | None -> Ok ()
-        | Some reason ->
+        match validate_mcp_identity_regex identity with
+        | Ok () -> Ok ()
+        | Error reason ->
             Error
               (Req.constraint_error_to_string
                  (Req.Mcp_server_requirement_parse
@@ -967,23 +1017,16 @@ let validate_mcp_requirements ~source raw =
                       requirement_source = source;
                       reason;
                     })))
-      (Ok ()) (sorted_entries servers)
+      (Ok ())
+      (List.sort (fun (a, _) (b, _) -> String.compare a b) servers)
   in
-  let* () =
-    match get "mcp_servers" raw with
-    | None -> Ok ()
-    | Some servers -> check_servers "" servers
-  in
-  match get "plugins" raw with
-  | None -> Ok ()
-  | Some plugins ->
-      List.fold_left
-        (fun acc (plugin_id, plugin) ->
-          let* () = acc in
-          match get "mcp_servers" plugin with
-          | None -> Ok ()
-          | Some servers -> check_servers (plugin_id ^ "/") servers)
-        (Ok ()) (sorted_entries plugins)
+  let* () = check_sorted "" top in
+  List.fold_left
+    (fun acc (plugin_id, servers) ->
+      let* () = acc in
+      check_sorted (plugin_id ^ "/") servers)
+    (Ok ())
+    (List.sort (fun (a, _) (b, _) -> String.compare a b) plugins)
 
 (* ---------- exec policy requirements ---------- *)
 

@@ -4496,112 +4496,95 @@ let validate_hooks_requirements value =
    command matcher, then the deny-unknown url value matcher.  A
    regex expression is only a string at deserialize time; compile
    failures stay with the loader-side requirement validation that
-   names the server. *)
-let validate_mcp_value_matcher context value =
-  let* () = require_table context value in
-  (* Internally tagged on `match`: unknown/missing tag wins over
-     buffered content; unknown-field and payload errors then
-     follow document order. *)
-  let payload key kind =
-    validate_fields_in_document_order
-      ~unknown:
-        ( [ "match"; key ],
-          fun k -> err "unknown field `%s` in %s" k context )
-      value
-      [
-        ( key,
-          fun () ->
-            match get key value with
-            | Some (T.String _) -> Ok ()
-            | Some _ ->
-                err "invalid type for `%s.%s`, expected a string" context key
-            | None -> Ok () );
-      ]
-    |> fun result ->
-    let* () = result in
-    if get key value = None then
-      err "missing field `%s` in %s (%s matcher)" key context kind
-    else Ok ()
-  in
-  match get "match" value with
-  | Some (T.String ("exact" | "prefix" as kind)) -> payload "value" kind
-  | Some (T.String "regex") -> payload "expression" "regex"
-  | Some v ->
-      unknown_variant (context ^ ".match")
-        "one of `exact`, `prefix`, `regex`" v
-  | None -> err "missing field `match` in %s" context
+   names the server.  Serde wording is exact (round 32): the
+   untagged RawMcpServerIdentity buffers and discards every inner
+   failure (bad matcher tag/payload, unknown fields, missing
+   executable/args, sibling keys beside a matcher table,
+   ill-typed command/url, non-table identity), so a no-variant
+   identity reports only the bare did-not-match message; the
+   requirement struct itself reports missing-field / invalid-type
+   against RawMcpServerRequirement, and the BTreeMap containers
+   report invalid-type against a map.  Entries are checked in
+   document order, as serde encounters them while filling the
+   BTreeMap; sorted iteration is only the loader-side regex
+   validation over the deserialized map. *)
+let no_mcp_identity_variant =
+  "data did not match any variant of untagged enum RawMcpServerIdentity"
 
-let validate_mcp_server_requirement context value =
-  let* () = require_table context value in
-  match get "identity" value with
-  | None -> err "missing field `identity` in %s" context
-  | Some identity ->
-      let* () = require_table (context ^ ".identity") identity in
-      let keys = List.map fst (entries_of identity) in
-      (match (get "command" identity, get "url" identity) with
-      | Some (T.String _), _ | _, Some (T.String _) -> Ok ()
-      | Some (T.Table _ as matcher), None when keys = [ "command" ] ->
-          let mcontext = context ^ ".identity.command" in
-          let* () =
-            validate_fields_in_document_order
-              ~unknown:
-                ( [ "executable"; "args" ],
-                  fun k -> err "unknown field `%s` in %s" k mcontext )
-              matcher
-              [
-                ( "executable",
-                  fun () ->
-                    validate_string_field mcontext matcher "executable" );
-                ( "args",
-                  fun () ->
-                    match get "args" matcher with
-                    | Some (T.Array items) ->
-                        fold_ok
-                          (validate_mcp_value_matcher (mcontext ^ ".args"))
-                          items
-                    | Some _ ->
-                        err "invalid type for `%s.args`, expected a list"
-                          mcontext
-                    | None -> Ok () );
-              ]
-          in
-          validate_missing_fields mcontext matcher [ "executable"; "args" ]
-      | None, Some (T.Table _ as matcher) when keys = [ "url" ] ->
-          validate_mcp_value_matcher (context ^ ".identity.url") matcher
-      | Some (T.Table _), _ ->
-          (* The command-matcher identity is deny_unknown_fields:
-             any sibling key (url table, unknown) makes every
-             untagged variant fail.  Exact string identities above
-             already matched, so no variant remains. *)
-          let extra =
-            List.find (fun k -> k <> "command") keys
-          in
-          err "unknown field `%s` in %s.identity" extra context
-      | _, Some (T.Table _) ->
-          let extra = List.find (fun k -> k <> "url") keys in
-          err "unknown field `%s` in %s.identity" extra context
-      | _ ->
-          err "%s.identity requires exactly one of command or url" context)
+(* McpServerValueMatcher: serde tag [match], deny_unknown_fields. *)
+let mcp_value_matcher_ok = function
+  | T.Table entries -> (
+      match List.assoc_opt "match" entries with
+      | Some (T.String ("exact" | "prefix")) -> (
+          match entries with
+          | [ ("match", _); ("value", T.String _) ]
+          | [ ("value", T.String _); ("match", _) ] ->
+              true
+          | _ -> false)
+      | Some (T.String "regex") -> (
+          match entries with
+          | [ ("match", _); ("expression", T.String _) ]
+          | [ ("expression", T.String _); ("match", _) ] ->
+              true
+          | _ -> false)
+      | _ -> false)
+  | _ -> false
 
-let validate_mcp_servers_map context value =
-  let* () = require_table context value in
-  fold_ok
-    (fun (name, requirement) ->
-      validate_mcp_server_requirement (context ^ "." ^ name) requirement)
-    (entries_of value)
+let mcp_identity_ok identity =
+  let keys = List.map fst (entries_of identity) in
+  match (get "command" identity, get "url" identity) with
+  | Some (T.String _), _ | _, Some (T.String _) -> true
+  | Some (T.Table _ as matcher), None when keys = [ "command" ] -> (
+      match
+        ( List.sort String.compare (List.map fst (entries_of matcher)),
+          get "executable" matcher,
+          get "args" matcher )
+      with
+      | [ "args"; "executable" ], Some (T.String _), Some (T.Array items) ->
+          List.for_all mcp_value_matcher_ok items
+      | _ -> false)
+  | None, Some (T.Table _ as matcher) when keys = [ "url" ] ->
+      mcp_value_matcher_ok matcher
+  | _ -> false
+
+let validate_mcp_server_requirement _context = function
+  | T.Table _ as value -> (
+      match get "identity" value with
+      | None -> err "missing field `identity`"
+      | Some identity ->
+          if mcp_identity_ok identity then Ok ()
+          else err "%s" no_mcp_identity_variant)
+  | other ->
+      err "invalid type: %s, expected struct RawMcpServerRequirement"
+        (T.type_name other)
+
+let validate_mcp_servers_map context = function
+  | T.Table entries ->
+      fold_ok
+        (fun (name, requirement) ->
+          validate_mcp_server_requirement (context ^ "." ^ name) requirement)
+        entries
+  | other -> err "invalid type: %s, expected a map" (T.type_name other)
 
 (* PluginRequirementsToml = PluginMcpRequirements: only
    mcp_servers is typed; other plugin keys are ignored. *)
-let validate_plugins_requirements value =
-  let* () = require_table "plugins" value in
-  fold_ok
-    (fun (plugin_id, plugin) ->
-      let context = "plugins." ^ plugin_id in
-      let* () = require_table context plugin in
-      match get "mcp_servers" plugin with
-      | None -> Ok ()
-      | Some servers -> validate_mcp_servers_map (context ^ ".mcp_servers") servers)
-    (entries_of value)
+let validate_plugins_requirements = function
+  | T.Table plugins ->
+      fold_ok
+        (fun (plugin_id, plugin) ->
+          match plugin with
+          | T.Table _ -> (
+              match get "mcp_servers" plugin with
+              | None -> Ok ()
+              | Some servers ->
+                  validate_mcp_servers_map
+                    ("plugins." ^ plugin_id ^ ".mcp_servers")
+                    servers)
+          | other ->
+              err "invalid type: %s, expected struct PluginMcpRequirements"
+                (T.type_name other))
+        plugins
+  | other -> err "invalid type: %s, expected a map" (T.type_name other)
 
 (* RequirementsExecPolicyToml: prefix_rules is required (no serde
    default); each rule's pattern is required, canonical_matching

@@ -675,12 +675,9 @@ let () =
                hooks.PreToolUse.hooks" );
             ( "[mcp_servers.docs.identity.command]\n\
                args = [{match = 'exact'}]\n",
-              "missing field `value` in \
-               mcp_servers.docs.identity.command.args (exact matcher)" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity.command]\nexecutable = 1\n",
-              "invalid type for \
-               `mcp_servers.docs.identity.command.executable`, expected \
-               a string" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[network_proxy]\nheader_injections = \
                [{methods = 'GET', path_prefixes = [], headers = {}}]\n",
               "invalid type for `network_proxy.header_injections.methods`, \
@@ -1043,24 +1040,19 @@ let () =
                expected a string" );
             ( "[mcp_servers.docs.identity]\n\
                url = {match = 'exact', bogus = 1, value = 1}\n",
-              "unknown field `bogus` in mcp_servers.docs.identity.url" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\n\
                url = {match = 'exact', value = 1, bogus = 1}\n",
-              "invalid type for `mcp_servers.docs.identity.url.value`, \
-               expected a string" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity.command]\nbogus = 1\n\
                executable = 1\n",
-              "unknown field `bogus` in mcp_servers.docs.identity.command" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity.command]\nexecutable = 1\n\
                bogus = 1\n",
-              "invalid type for \
-               `mcp_servers.docs.identity.command.executable`, expected a \
-               string" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity.command]\n\
                args = [{match = 'exact', value = 1}]\nexecutable = 1\n",
-              "invalid type for \
-               `mcp_servers.docs.identity.command.args.value`, expected a \
-               string" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[rules]\nprefix_rules = [{decision = 'bogus', \
                canonical_matching = 'x', pattern = []}]\n",
               "unknown variant `bogus` for `rules.prefix_rules.decision`, \
@@ -2686,49 +2678,40 @@ let () =
           (fun (src, message) -> invalid_exact src message)
           [
             ( "mcp_servers = 7\n",
-              "invalid type for `mcp_servers`, expected a table" );
+              "invalid type: integer, expected a map" );
             ( "[mcp_servers]\ndocs = 7\n",
-              "invalid type for `mcp_servers.docs`, expected a table" );
+              "invalid type: integer, expected struct RawMcpServerRequirement" );
             ( "[mcp_servers.docs]\ndescription = 'x'\n",
-              "missing field `identity` in mcp_servers.docs" );
+              "missing field `identity`" );
             ( "[mcp_servers.docs]\nidentity = 7\n",
-              "invalid type for `mcp_servers.docs.identity`, expected a \
-               table" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\n",
-              "mcp_servers.docs.identity requires exactly one of command or \
-               url" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\ncommand = 7\nurl = 7\n",
-              "mcp_servers.docs.identity requires exactly one of command or \
-               url" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity.command]\nexecutable = 'x'\n",
-              "missing field `args` in mcp_servers.docs.identity.command" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity.command]\nexecutable = 7\n\
                args = []\n",
-              "invalid type for \
-               `mcp_servers.docs.identity.command.executable`, expected a \
-               string" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity.command]\nexecutable = 'x'\n\
                args = []\nbogus = 1\n",
-              "unknown field `bogus` in mcp_servers.docs.identity.command" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\n\
                url = {match = 'bogus', value = 'x'}\n",
-              "unknown variant `bogus` for `mcp_servers.docs.identity.url.match`, \
-               expected one of `exact`, `prefix`, `regex`" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\nurl = {match = 'exact'}\n",
-              "missing field `value` in mcp_servers.docs.identity.url \
-               (exact matcher)" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\nurl = {match = 'regex'}\n",
-              "missing field `expression` in mcp_servers.docs.identity.url \
-               (regex matcher)" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\n\
                url = {match = 'exact', value = 'x', bogus = 1}\n",
-              "unknown field `bogus` in mcp_servers.docs.identity.url" );
-            ("plugins = 7\n", "invalid type for `plugins`, expected a table");
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
+            ("plugins = 7\n", "invalid type: integer, expected a map");
             ( "[plugins]\n'sample@test' = 7\n",
-              "invalid type for `plugins.sample@test`, expected a table" );
+              "invalid type: integer, expected struct PluginMcpRequirements" );
             ( "[plugins.'sample@test'.mcp_servers.sample]\n",
-              "missing field `identity` in \
-               plugins.sample@test.mcp_servers.sample" );
+              "missing field `identity`" );
           ]
      && List.for_all valid
           [
@@ -5509,12 +5492,12 @@ let () =
          ( "[hooks]\nmanaged_dir = 1\n",
            "invalid type for `hooks.managed_dir`, expected a string" );
          ( "[mcp_servers.docs]\ndescription = 'x'\n",
-           "missing field `identity` in mcp_servers.docs" );
+           "missing field `identity`" );
          ( "[rules]\nprefix_rules = [{pattern = [{token = 'rm'}], \
             decision = 'bogus'}]\n",
            "unknown variant `bogus` for `rules.prefix_rules.decision`, \
             expected `allow`, `prompt`, `prompt-user`, `forbidden`" );
-         ("plugins = 7\n", "invalid type for `plugins`, expected a table");
+         ("plugins = 7\n", "invalid type: integer, expected a map");
          ( "permissions = 7\n",
            "invalid type for `permissions`, expected a table" );
        ]

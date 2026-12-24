@@ -7089,3 +7089,84 @@ valid/decode_ok boolean helpers remain where the exact value
 is already pinned by sibling assertions; async transport /
 OAuth session manager / production-loader timing stay with
 their owning tracks.
+
+## Completeness deepening round 32 (2026-12-25)
+
+Registry re-verified mechanically against upstream
+(config + cloud-config + model-provider-info + config-schema):
+639 #[test]/#[tokio::test] fns + 1 test_case
+(removed_settings_have_migration_hints) = 640, and the six
+unit-surface files register exactly those 640 names once each
+(upstream 147, requirements 160, loader 92, misc 135, cloud 59,
+model-provider 47); remaining unregistered 0, blocked 0.
+One new config_test check name.  No new file.
+
+Cluster: mcp requirements deserialize wording + phase order
+(round 31's long-tail items; protocol mcp_policy.rs, config
+config_requirements.rs validate_mcp_server_requirements /
+TryFrom).  69 new exact pins in one new check (24 validator
+container/struct/identity wordings across value types, 8
+validator document-order first-error pins, 13 loader
+deserialize failures bare and unwrapped incl. 3 non-table
+document shapes, 10 whole-document-deserialize-before-regex
+phase pins, 8 loader ignored-key/exact-identity accepts, 6
+validator regex-is-a-string accepts), plus 39 existing pins
+updated to the exact wording (14 round-30 validator pins, 25
+requirements-unit pins incl. 5 document-order and 2
+layer-naming pins).
+
+Production fixes from the deepened pins:
+- The requirements validator (validate_requirements_toml)
+  reported field-level context wording for mcp shapes
+  ("missing field `identity` in mcp_servers.docs",
+  "unknown field `bogus` in ...identity.url",
+  "invalid type for `mcp_servers`, expected a table"); serde
+  reports the bare shapes, so it now emits exactly:
+  BTreeMap containers "invalid type: <type>, expected a map",
+  a plugin "expected struct PluginMcpRequirements", a
+  requirement "expected struct RawMcpServerRequirement",
+  missing identity the bare missing-field error, and every
+  no-variant identity (non-table identity, bad matcher
+  tag/payload, unknown fields, missing executable/args,
+  sibling keys beside a matcher table) the bare
+  did-not-match-any-variant message.  Entries check in
+  document order, as serde encounters them filling the
+  BTreeMap.
+- Typed.validate_mcp_requirements wrapped decode shape
+  failures in the server/source ConstraintError and silently
+  accepted non-table mcp_servers/plugins/plugin shapes
+  (entries_of a non-table is empty), interleaving decode and
+  regex validation per server in sorted order.  It now runs
+  two phases as upstream: deserialize the whole document
+  first in document order (shape failures bare, never
+  wrapped; unknown top-level/plugin keys ignored), then
+  loader-side regex validation over the deserialized maps,
+  sorted top-level before plugins, wrapped with server name
+  + source.  A shape failure anywhere therefore beats a bad
+  regex anywhere, and a non-table document is invalid type
+  against struct ConfigRequirementsToml.
+
+ococ overlap registration (registration only, no linking):
+mcp deserialize wording / phase order have no verified ococ
+counterpart beyond topic-only overlaps registered in earlier
+rounds; no reuse was available this round.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 1,
+separate build dir): config_test 246, upstream 147
+(146 consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.  Long tail,
+honestly: invalid-type wordings carry the type only, not
+serde's Unexpected value spelling ("integer `7`"), matching
+the typed-surface convention pinned since round 31;
+duplicate mcp_servers/plugins/identity keys in a
+programmatically built raw table are not modeled as serde
+duplicate-field errors (the TOML parser rejects them before
+either validator runs); BTreeMap-valued fields other than
+application domains and mcp_servers/plugins have no
+post-deserialize semantic pass to order; Windows-convention
+deny_read resolution stays with the supplied-facts modules;
+HOME="" is treated as no home; valid/decode_ok boolean
+helpers remain where the exact value is already pinned by
+sibling assertions; async transport / OAuth session manager
+/ production-loader timing stay with their owning tracks.

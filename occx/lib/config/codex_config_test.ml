@@ -4968,9 +4968,9 @@ all "inv" (fun src -> err src = gateway_err)
      Sibling fields beside [identity] are ignored (no
      deny_unknown_fields on RawMcpServerRequirement); without
      [identity] it is the missing-field error.  The requirements
-     validator keeps its field-level wording with the same
-     accept set; a regex expression is only a string at
-     deserialize time. *)
+     validator reports the same serde wording (round 32; it
+     previously kept field-level wording); a regex expression
+     is only a string at deserialize time. *)
   check "round30 mcp identity untagged exactness"
     (let module Typed =
        Codex_config.Codex_config_requirements_typed_surface
@@ -5151,56 +5151,47 @@ all "inv" (fun src -> err src = gateway_err)
             "[mcp_servers.docs.identity]\ncommand = { executable = 'e', \
              args = [{ match = 'regex', expression = '[' }] }\n";
           ]
-     (* requirements validator: field-level wording (14) *)
+     (* requirements validator: serde wording (14) *)
      && List.for_all
           (fun (src, message) -> req src = Error message)
           [
             ( "[mcp_servers.docs]\ndescription = 'x'\n",
-              "missing field `identity` in mcp_servers.docs" );
+              "missing field `identity`" );
             ( "[mcp_servers.docs]\nidentity = 7\n",
-              "invalid type for `mcp_servers.docs.identity`, expected a \
-               table" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\n",
-              "mcp_servers.docs.identity requires exactly one of command \
-               or url" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\ncommand = 7\nurl = 7\n",
-              "mcp_servers.docs.identity requires exactly one of command \
-               or url" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\nunknown = 'v'\n\
                command = { executable = 'e', args = [] }\n",
-              "unknown field `unknown` in mcp_servers.docs.identity" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\n\
                command = { executable = 'e', args = [] }\n\
                url = { match = 'exact', value = 'https://u' }\n",
-              "unknown field `url` in mcp_servers.docs.identity" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\n\
                url = { match = 'exact', value = 'https://u' }\n\
                unknown = 'v'\n",
-              "unknown field `unknown` in mcp_servers.docs.identity" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\ncommand = 7\n\
                url = { match = 'exact', value = 'https://u' }\n",
-              "unknown field `command` in mcp_servers.docs.identity" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity.command]\nexecutable = 'e'\n",
-              "missing field `args` in \
-               mcp_servers.docs.identity.command" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\ncommand = { executable = 'e', \
                args = [], bogus = 1 }\n",
-              "unknown field `bogus` in \
-               mcp_servers.docs.identity.command" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\n\
                url = { match = 'bogus', value = 'x' }\n",
-              "unknown variant `bogus` for \
-               `mcp_servers.docs.identity.url.match`, expected one of \
-               `exact`, `prefix`, `regex`" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers.docs.identity]\nurl = { match = 'exact' }\n",
-              "missing field `value` in mcp_servers.docs.identity.url \
-               (exact matcher)" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[plugins.'sample@test'.mcp_servers.sample.identity]\n\
                unknown = 'v'\ncommand = { executable = 'e', args = [] }\n",
-              "unknown field `unknown` in \
-               plugins.sample@test.mcp_servers.sample.identity" );
+              "data did not match any variant of untagged enum RawMcpServerIdentity" );
             ( "[mcp_servers]\ndocs = 7\n",
-              "invalid type for `mcp_servers.docs`, expected a table" );
+              "invalid type: integer, expected struct RawMcpServerRequirement" );
           ]);
 
 
@@ -5454,6 +5445,211 @@ all "inv" (fun src -> err src = gateway_err)
             ( T.Datetime ("1979-05-27", T.Local_date),
               "invalid type: datetime, expected struct \
                RawMcpServerRequirement" );
+          ]);
+
+
+
+  (* round 32: mcp requirements deserialize wording + phase order
+     (round 31's long-tail items; protocol mcp_policy.rs, config
+     config_requirements.rs TryFrom).  The requirements validator
+     now reports serde's exact wording instead of field-level
+     context: BTreeMap containers expect a map, a plugin expects
+     struct PluginMcpRequirements, a requirement expects struct
+     RawMcpServerRequirement, a missing identity is the bare
+     missing-field error, and every no-variant identity is the
+     bare untagged message.  Deserialize errors are encountered
+     in document order and are never wrapped in the loader-side
+     ConstraintError; regex validation runs only after the whole
+     document deserializes, sorted, wrapped. *)
+  check "round32 mcp deserialize wording phase order"
+    (let module Typed =
+       Codex_config.Codex_config_requirements_typed_surface
+     in
+     let req src =
+       match T.parse src with
+       | Ok v -> Req.validate_requirements_toml v
+       | Error e -> Error ("parse: " ^ e.T.message)
+     in
+     let validate src =
+       match T.parse src with
+       | Ok v -> Typed.validate_mcp_requirements ~source:Req.Unknown v
+       | Error e -> Error ("parse: " ^ e.T.message)
+     in
+     let no_variant =
+       "data did not match any variant of untagged enum \
+        RawMcpServerIdentity"
+     in
+     let missing = "missing field `identity`" in
+     let map_err ty = "invalid type: " ^ ty ^ ", expected a map" in
+     let requirement_err ty =
+       "invalid type: " ^ ty ^ ", expected struct RawMcpServerRequirement"
+     in
+     let plugin_err ty =
+       "invalid type: " ^ ty ^ ", expected struct PluginMcpRequirements"
+     in
+     let broken key =
+       Printf.sprintf
+         "[mcp_servers.%s.identity]\n\
+          url = { match = 'regex', expression = '[' }\n"
+         key
+     in
+     let wrapped_broken name =
+       "invalid requirement for MCP server `" ^ name
+       ^ "` (set by <unspecified>): invalid regex `[`: regex parse \
+          error:\n    [\n    ^\nerror: unclosed character class"
+     in
+     (* validator: container / struct / identity wording (24) *)
+     List.for_all
+       (fun (src, message) -> req src = Error message)
+       [
+         ("mcp_servers = 'x'\n", map_err "string");
+         ("mcp_servers = true\n", map_err "boolean");
+         ("mcp_servers = 1.5\n", map_err "float");
+         ("mcp_servers = []\n", map_err "array");
+         ("mcp_servers = 1979-05-27\n", map_err "datetime");
+         ("plugins = 'x'\n", map_err "string");
+         ("plugins = []\n", map_err "array");
+         ("[plugins]\np = 'x'\n", plugin_err "string");
+         ("[plugins]\np = true\n", plugin_err "boolean");
+         ("[plugins]\np = []\n", plugin_err "array");
+         ("[plugins.'p@test']\nmcp_servers = 7\n", map_err "integer");
+         ("[plugins.'p@test']\nmcp_servers = 'x'\n", map_err "string");
+         ("[mcp_servers]\ndocs = 'x'\n", requirement_err "string");
+         ("[mcp_servers]\ndocs = true\n", requirement_err "boolean");
+         ("[mcp_servers]\ndocs = 1.5\n", requirement_err "float");
+         ("[mcp_servers]\ndocs = []\n", requirement_err "array");
+         ("[mcp_servers]\ndocs = 1979-05-27\n", requirement_err "datetime");
+         ("[plugins.'p@test'.mcp_servers.sample]\ndescription = 'x'\n", missing);
+         ("[mcp_servers.docs]\ndescription = 'x'\nextra = 1\n", missing);
+         ("[mcp_servers.docs]\nidentity = 'x'\n", no_variant);
+         ("[mcp_servers.docs]\nidentity = []\n", no_variant);
+         ("[mcp_servers.docs]\nidentity = true\n", no_variant);
+         ("[mcp_servers.docs]\nidentity = 1.5\n", no_variant);
+         ("[mcp_servers.docs]\nidentity = 1979-05-27\n", no_variant);
+       ]
+     (* validator: deserialize errors in document order (8) *)
+     && List.for_all
+          (fun (src, message) -> req src = Error message)
+          [
+            ( "[mcp_servers.zeta]\ndescription = 'x'\n\
+               [mcp_servers.alpha.identity]\n",
+              missing );
+            ( "[mcp_servers.alpha.identity]\n\
+               [mcp_servers.zeta]\ndescription = 'x'\n",
+              no_variant );
+            ( "[plugins]\np = 7\n[mcp_servers.docs]\ndescription = 'x'\n",
+              plugin_err "integer" );
+            ( "[mcp_servers.docs]\ndescription = 'x'\n[plugins]\np = 7\n",
+              missing );
+            ( "[mcp_servers]\nzeta = 7\n[mcp_servers.alpha]\n\
+               description = 'x'\n",
+              requirement_err "integer" );
+            ( "[mcp_servers.alpha]\ndescription = 'x'\n[mcp_servers]\n\
+               zeta = 7\n",
+              missing );
+            ( "[plugins.'zeta@test'.mcp_servers.s]\ndescription = 'x'\n\
+               [plugins.'alpha@test'.mcp_servers.s.identity]\n",
+              missing );
+            ( "[plugins.'alpha@test'.mcp_servers.s.identity]\n\
+               [plugins.'zeta@test'.mcp_servers.s]\ndescription = 'x'\n",
+              no_variant );
+          ]
+     (* loader: deserialize failures bare, never wrapped (13) *)
+     && List.for_all
+          (fun (src, message) -> validate src = Error message)
+          [
+            ("[mcp_servers.docs]\ndescription = 'x'\n", missing);
+            ( "[plugins.'p@test'.mcp_servers.sample]\ndescription = 'x'\n",
+              missing );
+            ("[mcp_servers.docs.identity]\n", no_variant);
+            ("[plugins.'p@test'.mcp_servers.sample.identity]\n", no_variant);
+            ("[mcp_servers]\ndocs = 7\n", requirement_err "integer");
+            ( "[plugins.'p@test'.mcp_servers]\nsample = 'x'\n",
+              requirement_err "string" );
+            ("mcp_servers = 7\n", map_err "integer");
+            ("plugins = 'x'\n", map_err "string");
+            ("[plugins]\np = 7\n", plugin_err "integer");
+            ("[plugins.'p@test']\nmcp_servers = []\n", map_err "array");
+          ]
+     && Typed.validate_mcp_requirements ~source:Req.Unknown (T.Integer 7L)
+        = Error
+            "invalid type: integer, expected struct ConfigRequirementsToml"
+     && Typed.validate_mcp_requirements ~source:Req.Unknown (T.String "x")
+        = Error
+            "invalid type: string, expected struct ConfigRequirementsToml"
+     && Typed.validate_mcp_requirements ~source:Req.Unknown (T.Array [])
+        = Error "invalid type: array, expected struct ConfigRequirementsToml"
+     (* loader: whole document deserializes before any regex
+        validation, however the document orders them (10) *)
+     && List.for_all
+          (fun (src, message) -> validate src = Error message)
+          [
+            ( broken "alpha"
+              ^ "[mcp_servers.zeta]\ndescription = 'x'\n",
+              missing );
+            ( "[mcp_servers.zeta]\ndescription = 'x'\n" ^ broken "alpha",
+              missing );
+            ( "[plugins.'p@test'.mcp_servers.s.identity]\n\
+               url = { match = 'regex', expression = '[' }\n\
+               [mcp_servers.docs]\ndescription = 'x'\n",
+              missing );
+            ( broken "docs"
+              ^ "[plugins.'p@test'.mcp_servers.sample.identity]\n",
+              no_variant );
+            ( "[plugins.'alpha@test'.mcp_servers.s.identity]\n\
+               url = { match = 'regex', expression = '[' }\n\
+               [plugins.'zeta@test'.mcp_servers.s]\ndescription = 'x'\n",
+              missing );
+            ( "mcp_servers = 7\n\
+               [plugins.'p@test'.mcp_servers.s.identity]\n\
+               url = { match = 'regex', expression = '[' }\n",
+              map_err "integer" );
+            ("plugins = 7\n" ^ broken "docs", map_err "integer");
+            ( "[mcp_servers.zeta]\ndescription = 'x'\n\
+               [mcp_servers.alpha.identity]\n",
+              missing );
+            ( "[mcp_servers.alpha.identity]\n\
+               [mcp_servers.zeta]\ndescription = 'x'\n",
+              no_variant );
+            ( broken "zeta"
+              ^ "[mcp_servers.alpha.identity]\ncommand = 'c'\n",
+              wrapped_broken "zeta" );
+          ]
+     (* loader: ignored keys and exact identities accept (8) *)
+     && List.for_all
+          (fun src -> validate src = Ok ())
+          [
+            "";
+            "mcp_servers = {}\nplugins = {}\n";
+            "[plugins.'p@test']\n";
+            "[plugins.'p@test']\nfuture_field = { nested = 1 }\n";
+            "future_field = 7\n[mcp_servers.docs.identity]\ncommand = 'c'\n";
+            "[mcp_servers.docs]\ndescription = 'x'\n\
+             [mcp_servers.docs.identity]\ncommand = 'c'\n";
+            "[mcp_servers.docs.identity]\ncommand = 'c'\n\
+             url = { match = 'regex', expression = '[' }\n";
+            "[mcp_servers.docs.identity]\n\
+             command = { executable = 'e', args = [\
+             { match = 'exact', value = '[' }] }\n";
+          ]
+     (* validator: regex is a plain string at deserialize (6) *)
+     && List.for_all
+          (fun src -> req src = Ok ())
+          [
+            "[mcp_servers.docs.identity]\n\
+             url = { match = 'regex', expression = '[' }\n";
+            "[mcp_servers.docs.identity]\n\
+             command = { executable = 'e', args = [\
+             { match = 'regex', expression = '[' }] }\n";
+            "[plugins.'p@test'.mcp_servers.sample.identity]\n\
+             url = { match = 'regex', expression = '[' }\n";
+            "[mcp_servers.docs.identity]\ncommand = 'c'\n\
+             url = { match = 'regex', expression = '[' }\n";
+            "[plugins.'p@test']\nfuture_field = 1\n\
+             [plugins.'p@test'.mcp_servers.sample.identity]\n\
+             command = 'c'\n";
+            "future_field = { nested = 1 }\n\
+             [mcp_servers.docs.identity]\nurl = 'https://u'\n";
           ]);
 
 
