@@ -4237,3 +4237,48 @@ bottom_pane/list_selection_view.rs, app_server_session.rs,
 wrapping.rs, diff_render.rs. ococ overlap registered only
 (tui_dialog/tui_input/tui_message/mini/tui_theme shapes
 named in module headers); no replacement.
+
+### Body-implementation round three (tui line, 2026-12-24)
+
+Completeness deepening round two, main clusters
+chat_composer / resume_picker / textarea: 320 more
+registered declarations moved to semantic 1:1 bodies
+(no test-form copying; inline-test declarations stay
+registered); registry entries removed, residual
+13,204 -> 12,884 of 25,710 (12,060 name-present before +
+766 body + 12,884 residual). New modules (semantic
+names, each <= 2000 lines, 4,687 lines total):
+
+- codex_textarea_vim_objects (textarea/vim.rs +
+  vim_counts.rs, 25), codex_textarea_core_state
+  (textarea.rs 86-520 + editing/single_line/register/
+  paste_anchor, 42), codex_textarea_mouse_wrap
+  (mouse/wrapping/hyperlinks/vim_search, 26).
+- codex_composer_draft_attachments (draft_state/
+  attachment_state/image_paste/history_search_draft,
+  27), codex_composer_inline_status (inline_input/
+  status_surface/warning_notice/popup_state, 26),
+  codex_composer_hints_mouse (passive_hints/
+  agents_navigation/mouse/vim_register/vim_search/
+  sparkle_field, 25), codex_composer_config_catalog
+  (chat_composer.rs 562-1550, 51).
+- codex_resume_picker_pagination (page_loading/catalog/
+  layout/sources, 17), codex_resume_picker_archive_preview
+  (archive + transcript_preview, 15),
+  codex_resume_picker_surface (resume_picker.rs
+  104-520 + 2619-2740 + 2891-3335 + 4137-4230, 66).
+
+Host/widget effects are explicit state records plus
+ordered effect lists; guard order, wording, constants
+and state transitions follow upstream. selftest +10
+body checks. Remaining residual by kind: fn 11,354,
+const 611, struct 561, enum 211, mod 55, type 43,
+static 43, trait 6. Largest remaining clusters:
+bottom_pane/chat_composer.rs 327, resume_picker.rs 222,
+app/tests.rs 208, chatwidget/tests/status_and_layout.rs
+203, bottom_pane/mod.rs 195, bottom_pane/textarea.rs
+185, chatwidget/tests/slash_commands.rs 176,
+markdown_render.rs 139, keymap.rs 124,
+bottom_pane/list_selection_view.rs 117. ococ overlap
+registered only (tui_input/tui_dialog/tui_message/mini
+shapes named in module headers); no replacement.

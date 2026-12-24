@@ -50,33 +50,55 @@
    codex_shortcut_hud_layout, codex_app_history_ui,
    codex_markdown_table_key_value,
    codex_style_semantic_surface.  Residual is 13,204.
+   Body round three (2026-12-24, completeness deepening
+   round two): 320 more, main clusters chat_composer /
+   resume_picker / textarea: their non-test subfiles
+   whole (textarea vim/mouse/vim_search/paste_anchor/
+   vim_counts/wrapping/register/editing/single_line/
+   hyperlinks 67; composer draft_state/inline_input/
+   attachment_state/status_surface/mouse/passive_hints/
+   vim_register/image_paste/agents_navigation/popup_state/
+   warning_notice/sparkle_field/vim_search/
+   history_search_draft 78; resume page_loading/catalog/
+   layout/sources/archive/transcript_preview 32) plus
+   main-file slices chat_composer.rs 562-1550 (51),
+   textarea.rs 86-520 (26), resume_picker.rs 104-520 +
+   2619-2740 + 2891-3335 + 4137-4230 (66).  Modules
+   codex_textarea_vim_objects, codex_textarea_core_state,
+   codex_textarea_mouse_wrap,
+   codex_composer_draft_attachments,
+   codex_composer_inline_status, codex_composer_hints_mouse,
+   codex_composer_config_catalog,
+   codex_resume_picker_pagination,
+   codex_resume_picker_archive_preview,
+   codex_resume_picker_surface.  Residual is 12,884.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 446
-let declarations_registered_residual = 13204
+let declarations_body_implemented_after_registry = 766
+let declarations_registered_residual = 12884
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (446 implemented:
-   fn 366, const 43, struct 21, enum 15, trait 1):
-   fn 11592, const 630, struct 597, enum 236, mod 55,
-   type 45, static 43, trait 6. *)
+(* Residual by kind after body rounds (766 implemented:
+   fn 604, const 62, struct 57, enum 40, type 2, trait 1):
+   fn 11354, const 611, struct 561, enum 211, mod 55,
+   type 43, static 43, trait 6. *)
 let residual_kinds =
-  [ ("fn", 11592); ("const", 630); ("struct", 597);
-    ("enum", 236); ("mod", 55); ("type", 45);
+  [ ("fn", 11354); ("const", 611); ("struct", 561);
+    ("enum", 211); ("mod", 55); ("type", 43);
     ("static", 43); ("trait", 6) ]
 
 let residual_modules =
   [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 914);
-    ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 931);
-    ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 800);
+    ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 865);
+    ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 791);
     ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 167);
-    ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 805);
-    ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 784);
-    ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 844);
+    ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 698);
+    ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 762);
+    ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 751);
     ("codex_transcription_residual_bottom_pane_unified_exec_footer_to_warnings_view_tests", 49);
     ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 824);
     ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 850);
@@ -89,7 +111,7 @@ let residual_modules =
     ("codex_transcription_residual_terminal_render", 609);
     ("codex_transcription_residual_onboarding_keymap", 463);
     ("codex_transcription_residual_streaming_markdown", 445);
-    ("codex_transcription_residual_session_backend", 470) ]
+    ("codex_transcription_residual_session_backend", 447) ]
 
 let registered_residual_total =
   List.fold_left (fun acc (_, n) -> acc + n) 0 residual_modules

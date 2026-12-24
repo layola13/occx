@@ -217,6 +217,16 @@
   codex_app_history_ui
   codex_markdown_table_key_value
   codex_style_semantic_surface
+  codex_textarea_vim_objects
+  codex_textarea_core_state
+  codex_textarea_mouse_wrap
+  codex_composer_draft_attachments
+  codex_composer_inline_status
+  codex_composer_hints_mouse
+  codex_composer_config_catalog
+  codex_resume_picker_pagination
+  codex_resume_picker_archive_preview
+  codex_resume_picker_surface
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests

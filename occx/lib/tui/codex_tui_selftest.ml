@@ -2424,6 +2424,107 @@ let () =
           (Codex_style.Rgb Codex_style.ui_accent)
           (Codex_style.Rgb (0, 0, 0))
         <> None);
+  check "body textarea vim objects and counts"
+    (let open Codex_textarea_vim_objects in
+     let buf = { text = "foo(bar baz) 'qux'"; cursor_pos = 6; elements = [] } in
+     text_object_range buf Parentheses Inner = Some (4, 11)
+     && text_object_range buf Word Around = Some (4, 8)
+     && (let counts = vim_counts_default () in
+         push_digit counts ~now_ms:0 ~modifiers_none:true '0' = false
+         && push_digit counts ~now_ms:0 ~modifiers_none:true '1'
+         && push_digit counts ~now_ms:0 ~modifiers_none:true '2'
+         && counts_value counts ~now_ms:0 = 12
+         && counts_value counts ~now_ms:20000 = 1));
+  check "body textarea core state"
+    (let open Codex_textarea_core_state in
+     let ta = new_single_line () in
+     set_text_with_elements ta "a\nb [Image #1]" [ (4, 14) ];
+     ta.text = "a b [Image #1]"
+     && (set_vim_enabled ta true; is_vim_normal_mode ta
+         && keymap_context ta = VimNormal
+         && vim_mode_label ta = Some "Normal")
+     && text_for_display "a\tb" = "a b"
+     && edit_offset (5, 5) (0, 2) 4 = Some 2
+     && edit_offset (1, 3) (2, 4) 1 = None);
+  check "body textarea mouse wrap search"
+    (let open Codex_textarea_mouse_wrap in
+     visible_prefix "a  b" 2 = "a  "
+     && is_breakable_space_cp 0x20
+     && not (is_breakable_space_cp 0xa0)
+     && matching_ranges "abab" "ab" = [ (0, 2); (2, 4) ]
+     && apply_vim_search ~text:"x ab y ab" ~cursor:0
+          ~is_target:(fun _ -> true)
+          { text = "ab"; direction = Forward } None
+        = Move_cursor 2);
+  check "body composer draft attachments"
+    (let open Codex_composer_draft_attachments in
+     let st = attachment_state_default () in
+     ignore (set_remote_image_urls st [ "u1" ]);
+     ignore (reset_local_images st [ "/tmp/a.png" ]);
+     (List.hd st.local_images).placeholder = "[Image #2]"
+     && find_next_mention_token_range "mail a@b @sample x" "@sample" 0
+        = Some (9, 16)
+     && (for_recall "  /help" true).literal_slash = Some 2
+     && no_shell.literal_bang);
+  check "body composer inline status warning"
+    (let open Codex_composer_inline_status in
+     let state = popup_state_default () in
+     state.active <- Popup_command 5;
+     is_above_composer state.active
+     && required_height state.active 80 2 = 7
+     && before_warning { x = 0; y = 0; width = 40; height = 1 }
+          (Some { x = 30; y = 0; width = 10; height = 1 })
+        = { x = 0; y = 0; width = 28; height = 1 });
+  check "body composer hints mouse register"
+    (let open Codex_composer_hints_mouse in
+     let hints = hints_default () in
+     hints_add hints Shell [ "shell" ];
+     hints_add hints Action [ "tab to queue message"; "tab queue" ];
+     desired_rows hints 12 = 2
+     && Array.length dots = 8
+     && agents_navigation_hint_for ~vim_move_left_keys:[ "h" ]
+          (fun k -> k = "h")
+        = Some "h");
+  check "body composer config catalog"
+    (let open Codex_composer_config_catalog in
+     parent_owned_command_is_allowed "status" ""
+     && not (parent_owned_command_is_allowed "status" "x")
+     && parent_owned_command_is_allowed "export" "x"
+     && (config_plain_text ()).popups_enabled = false
+     && (let c =
+           new_with_config ~has_input_focus:true
+             ~enhanced_keys_supported:true ~placeholder_text:""
+             ~disable_paste_burst:false (config_default ())
+         in
+         set_plugins_command_enabled c true;
+         c.plugins_command_enabled && take_effects c = [ Sync_popups ]));
+  check "body resume pagination catalog"
+    (let open Codex_resume_picker_pagination in
+     let catalog = thread_catalog_default () in
+     let first = begin_page catalog "local" Store_default in
+     first <> None && begin_page catalog "local" Store_default = None
+     && catalog_next_cursor catalog [] = Some Sources_pending
+     && (areas { x = 0; y = 0; width = 80; height = 24 }).list.height
+        = 14
+     && min_list_rows = 6);
+  check "body resume archive preview"
+    (let open Codex_resume_picker_archive_preview in
+     max_transcript_preview_lines = 6
+     && append_transcript_preview_text [] User "a\n\nb"
+          ~rewrite_assistant:Fun.id
+        = [ { speaker = User; text = "b" };
+            { speaker = User; text = "a" } ]
+     && scan_legacy_transcript_preview ~file_len:10 [ Rolled_back ]
+          ~rewrite_assistant:Fun.id
+        = None);
+  check "body resume surface footer time"
+    (let open Codex_resume_picker_surface in
+     format_relative_time 1000 (Some 940) = "1m ago"
+     && format_relative_time_long 1000 999 = "1 second ago"
+     && filter_mode_label Repo = "Repo"
+     && list_viewport_width 80 = 76
+     && parse_timestamp_str "1970-01-01T00:01:00Z" = Some 60
+     && format_timestamp 60 Twenty_four_hour = "1970-01-01 00:01:00");
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
