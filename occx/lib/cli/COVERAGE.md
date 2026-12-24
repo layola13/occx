@@ -4287,3 +4287,66 @@ overlap found to register (ococ has no codex live-test
 surface); lifecycle data is upstream semantics copied
 1:1, no link to ocaml_opencode_lib.  Program literals
 are binary names only, no fixture credential wording.
+
+## Completeness deepening round 11: unit-test filesystem fixture (2026-12-24)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow fixture surface of the 447 unit
+tests (cli/src 357 + exec/src 76 + arg0/src 14),
+previously pinned by assertion arms, outcome ontology
+and failure channels but not by the on-disk /
+environment state each case seeds, reads back or
+demands absent -- the unit-test analogue of live-test
+round 8.  Independently re-extracted from upstream
+52baeae bodies (string/comment/raw-string aware;
+447 cases / 49 files / 977 assert macros re-verified
+exact, 564 eq + 364 holds + 37 snapshot + 9 matches
++ 3 ne, src-tree total 981 with the 4 helper-body
+macros; extracted (file, name) set equals the
+assertion registry exactly, no duplicates): 458
+entries in 120 cases (cli 327/94, exec 39/14, arg0
+92/12; max 38 in package_update_runs_outside_the_
+project), 327 cases pure or helper-seeded.
+Tempdir_new 93/74 (tempfile::tempdir 50, bare
+tempdir 22, TempDir::new 20, tempdir_in 1),
+Tempfile_new 3 (NamedTempFile 2, Builder tempfile_in
+1); Join_segment 118/48 (83 distinct, config.toml
+12; 16 string joins and 3 thread joins excluded and
+counted, reconciling raw 160) + Join_dynamic 23/14
+(LOCK_FILENAME 5, 6 format! templates, 1 if-cfg
+pair); Pathbuf_from 36/21, Path_new 26/18.
+Write_file 61/38 + Write_executable 3, Create_dir
+11 + Create_dir_all 13, Remove_file 2,
+Symlink_create 2, File_create 5, File_open_options
+1; Set_mode 4 feeding Set_permissions 5; 29 cases
+both tempdir and write, 10 write without one.
+Read_to_string 11, Read_bytes 6, Read_dir 4;
+Exists_probe 8 (4 negated, 4 asserted), Is_file 2,
+Is_dir 1, Canonicalize 1.  Environment: no process
+env mutation at all (set_var/remove_var/env!/
+option_env! zero census) -- Env_read 5 (var_os,
+const:CHILD 3, SystemRoot 2), Env_set 8/3
+(CODEX_HOME 2, TMPDIR, PATH, const:CHILD 3, dynamic
+key; keys only), Env_remove 1, Env_clear 1,
+Current_dir_read 2, Current_dir_set 1,
+Home_directory 1.  Zero census also: remove_dir,
+rename, fs::copy, hard_link, read_link,
+symlink_metadata, metadata, OpenOptions, File::open,
+tokio::fs, persist.  Deepened in
+codex_cli_unit_test_filesystem_fixture (790 lines,
+typed kind variants, wired into codex_cli_selftest:
+823 checks, 0 failures; dune build -j 2, isolated
+build dir + TMPDIR=~/workspace/.tmp-cache, sibling
+lines holding the shared _build lock).  Goldens pin
+exact set equality against the assertion registry,
+every aggregate and per-area split, the
+tempdir/write overlap and detail shapes.  Remaining
+untranscribed cli surface: none known; correctness
+replay of the 447 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+unit-test surface); fixture data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+Env values and seeded file contents deliberately not
+copied.

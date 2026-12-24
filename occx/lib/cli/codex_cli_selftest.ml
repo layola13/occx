@@ -3197,5 +3197,9 @@ let () =
     (fun (name, ok) ->
       check ("live test process lifecycle: " ^ name) ok)
     (Live_test_process_lifecycle.live_lifecycle_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check ("unit test filesystem fixture: " ^ name) ok)
+    (Unit_test_filesystem_fixture.unit_fixture_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
