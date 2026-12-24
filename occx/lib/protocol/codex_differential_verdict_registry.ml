@@ -64,9 +64,9 @@ let verdict_registry : verdict_entry list =
     v 2 "permission profiles + intersection" "codex_differential_scan_registry" True_diff 10 "fix round10: project-roots glob prefix codex-project-roots:// verbatim (was :project_roots/, new #354), materialize/share-target/grants exact; Windows/glob enforcement + consumption remain";
     v 3 "config types" "codex_differential_scan_registry" True_diff 15 "pass12 probe: config/read 109 keys, origins 6 = oracle origins; values vs oracle unprobed";
     v 4 "models + openai models" "codex_differential_scan_registry" True_diff 20 "pass13 mock exec input 4 = oracle 4 but message ids absent, tools 12 vs oracle 13 flattened (request_user_input only, goals drift #344); assemble_request_entry supply + fix round12 id prefixes for all ResponseItem variants, provider/root consumption pending; originator drift #343, namespace drift #353";
-    v 5 "items" "codex_differential_scan_registry" True_diff 14 "pass13: rollout 10 vs oracle 14, initial dev/env + world_state + thread_settings absent (record_turn_with_initial_entry supply, root consumption); summary placeholder + token_count cross-fill fix round12";
+    v 5 "items" "codex_differential_scan_registry" True_diff 12 "pass13: rollout 10 vs oracle 14, initial dev/env + world_state + thread_settings absent (record_turn_with_initial_entry supply, root consumption); summary placeholder + token_count snapshot/window synthesis fix round12/13";
     v 6 "history compaction + retained context" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 10/34 fn 27/61; batch probe no contrary evidence";
-    v 7 "rollout JSONL envelope" "codex_differential_scan_registry" True_diff 6 "pass13 rollout 10 vs oracle 14; initial/world/settings live inputs root-owned, record_turn_with_initial_entry supply, turn_context summary=none + model_context_window cross-fill synthesized fix round12";
+    v 7 "rollout JSONL envelope" "codex_differential_scan_registry" True_diff 5 "pass13 rollout 10 vs oracle 14; initial/world/settings live inputs root-owned, record_turn_with_initial_entry supply, turn_context summary=none + token_count snapshot/window synthesized fix round12/13";
     v 8 "rollout listing/search/session index" "codex_differential_scan_registry" True_diff 5 "pass12: threads title/preview/first_user_message = say hello; thread/list data [] vs oracle 1 (appserver consumption, filesystem list supply fix round7)";
     v 9 "rollout compression (zstd frames)" "codex_differential_scan_registry" True_diff 28 "explicit modelled/injected delta: libzstd via zstd 0.13.3/zstd-safe 7.2.4; encoder byte-identity not claimed";
     v 10 "state sqlite schema + migrations" "codex_differential_scan_registry" Consistent 0 "pass4 probe: binary creates 6 state dbs, state_5 migrations 64, thread_history 11 (oracle 61/8 = drift #44)";
@@ -78,7 +78,7 @@ let verdict_registry : verdict_entry list =
     v 16 "pydantic error wording + truncation" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: pydantic truncation modelled, not core-verified";
     v 17 "record codecs (generated)" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 0/1 fn 0/0; batch probe no contrary evidence";
     v 18 "serde_json float rendering (Ryu)" "codex_differential_scan_registry" Consistent 0 "fix round11 flip: Codex_json.float now Ryu accept-interval digit generation (copy-style from cover trainer, ties to even, asymmetric interval), serde_json vectors in selfcheck (5e-324, max f64, 1e16/1e-5 thresholds)";
-    v 19 "serde_json error positions" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: error column model not core-verified";
+    v 19 "serde_json error positions" "codex_differential_scan_registry" Consistent 0 "fix round13 flip: Codex_json parser serde_json 1.0.157 exact grammar + error wording/byte-column positions, oracle-verified via exec --output-schema probe (32 vectors in selfcheck: EOF/expected/trailing/ident/number/escape/control/surrogate/recursion-128th); duplicates retained for derive duplicate-field";
     v 20 "IDNA UTS46 + bidi + CONTEXTJ" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: mapping/NFC/joining 15.1.0, bidi/Mc 15.0.0-derived; pinned icu may be newer";
     v 21 "emoji data + RGI sequences" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: table Unicode 17.0";
     v 22 "redact word-boundary tables" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: table Unicode 17.0";
@@ -130,7 +130,7 @@ let verdict_registry : verdict_entry list =
     v 68 "generated python SDK model_dump" "codex_scan_registry_state_utils" Blocked_live 0 "delta=pydantic version on oracle machine; needs host/live oracle not available in isolation";
     v 69 "zstd dictionary finalize + shrink" "codex_scan_registry_state_utils" True_diff 10 "explicit modelled/injected delta: trainer byte-identity not claimed";
     v 70 "idna domain_to_ascii checked (bidi+contextj)" "codex_scan_registry_state_utils" True_diff 10 "explicit modelled/injected delta: mapping/NFC/joining 15.1.0, bidi/Mc 15.0.0-derived";
-    v 71 "serde strict derive edges" "codex_scan_registry_state_utils" True_diff 10 "explicit modelled/injected delta: error columns modelled (r16)";
+    v 71 "serde strict derive edges" "codex_scan_registry_state_utils" True_diff 5 "fix round13: parse error columns exact (oracle vectors); derive duplicate/missing/unknown-field errors still bare wording without serde line/column suffix in typed decoders";
     v 72 "turn metadata extract dispatch + FORMAT tag" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 0/1 fn 1/1; batch probe no contrary evidence";
     v 73 "turn metadata activity extractor" "codex_scan_registry_turn_metadata" Consistent 0 "fix round1: Pattern_White_Space trim/trim_start/trim_end exact";
     v 74 "turn metadata agents extractor + assignment preview" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 5/6 fn 0/0; batch probe no contrary evidence";
@@ -151,7 +151,7 @@ let verdict_registry : verdict_entry list =
     v 89 "turn metadata list params/entry/page shapes" "codex_scan_registry_turn_metadata" True_diff 10 "explicit modelled/injected delta: paging body is app-server track's";
     v 90 "extractor golden suites (mcp/activity/agents/attachments/images/extraction)" "codex_scan_registry_turn_metadata" True_diff 10 "explicit modelled/injected delta: execution deferred by hard rule";
     v 91 "thread_data SessionSource/ThreadSource/history-mode conversions" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 19/27 fn 1/1; batch probe no contrary evidence";
-    v 92 "thread_data Thread compat decoder" "codex_scan_registry_turn_metadata" True_diff 10 "explicit modelled/injected delta: turns decode delegated";
+    v 92 "thread_data Thread compat decoder" "codex_scan_registry_turn_metadata" Consistent 0 "fix round13 flip: thread_of_json_compat decodes turns (turn_of_json/turn_error_of_json, itemsView default Full) and requires required-but-nullable fields + turns, only environments/section/sectionEnteredAt/projectId/historyMode default; selfcheck vectors";
     v 93 "thread_data Turn/TurnError + misalignment redaction" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 19/27 fn 1/1; batch probe no contrary evidence";
     v 94 "realtime history params/response contract" "codex_scan_registry_turn_metadata" True_diff 10 "known delta: projection read path is app-server/state tracks'";
     v 95 "mappers v1 exec-one-off to v2 command/exec" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
@@ -414,17 +414,18 @@ let verdict_registry : verdict_entry list =
     v 352 "token_usage_record model key" "fix_round_9_new_findings" Version_drift 0 "new finding pass9: occx token_usage_record model key follows source TokenUsageRecord.model (skip if none), oracle 0.164 predates it";
     v 353 "request_user_input namespace shape" "fix_round_9_new_findings" Version_drift 0 "new finding fix round9: source wraps request_user_input in message_user namespace, oracle 0.164 sends flat function; spec supply follows source";
     v 354 "project-roots glob pattern prefix" "fix_round_10_new_findings" Consistent 0 "new finding fix round10 deep scan: occx prefix was :project_roots/ (auxiliary) and :workspace_roots/ (census) vs source codex-project-roots://, so upstream deny globs never materialized/intersected; fixed verbatim, selfcheck vector; sandbox track carries its own materialize copy with the stale spelling, registered for that line";
-    v 355 "token_count rate_limits + context window" "fix_round_12_new_findings" True_diff 5 "new finding pass13 probe: occx token_count rate_limits null + info.model_context_window null vs oracle snapshot {limit_id codex, rest null} + 258400; fix round12 cross-fill from task_started + limit_id default + default_rate_limit_snapshot_entry supply, root snapshot/window values pending";
+    v 355 "token_count rate_limits + context window" "fix_round_12_new_findings" True_diff 3 "pass13 probe + fix round13: token_count_entry one-call supply and record_turn synthesis fill default limit_id-codex snapshot when usage info present without snapshot (parse_default_rate_limit always Some) + window cross-fill; root window value pending";
     v 356 "turn_context summary placeholder" "fix_round_12_new_findings" Consistent 0 "new finding pass13 probe: occx turn_context summary absent vs oracle none; source context_item_with_mode always writes Some(None) legacy placeholder, synthesized in Codex_turn_record_defaults fix round12, selfcheck";
     v 357 "request input id prefixes all variants" "fix_round_12_new_findings" Consistent 0 "new finding fix round12: stamp_request_input_ids_entry covered message only vs models.rs id_prefix for 14 variants (at/amsg/rs/lsh/fc/tsc/fco/ctc/ctco/tso/ws/ig/cmp); extended verbatim, selfcheck fco_ vector";
     v 358 "generate export path + prettier invoke" "fix_round_12_new_findings" Consistent 0 "new finding fix round12: validated_export_path rejected inner ./ and // that Rust Path::components normalizes, prettier spawn failure lacked upstream Failed to invoke Prettier context; both exact, selfcheck";
-    v 359 "task_complete time_to_first_token_ms" "fix_round_12_new_findings" True_diff 5 "new finding pass13 probe: oracle task_complete time_to_first_token_ms present vs occx absent (root supplies None); protocol type/serialization exact, first-token timing provider/root-owned";
+    v 359 "task_complete time_to_first_token_ms" "fix_round_12_new_findings" True_diff 3 "pass13 probe + fix round13: fill_turn_complete_ttft_entry supply (turn_timing saturating first-token minus start) re-exported from binary entry; root/provider instants pending";
+    v 360 "serde_json Value semantics (arbitrary_precision + preserve_order)" "fix_round_13_new_findings" Consistent 0 "new finding fix round13 deep scan: strict Value parser modelled number-out-of-range, -0 normalization and last-position dedup, but codex build enables arbitrary_precision (1e999 valid, -0 preserved, oracle probe) + preserve_order (dedup last-wins first position); strict parser now delegates to Codex_json + dedup, selfcheck vectors";
   ]
 
-let verdict_registry_count = List.length verdict_registry (* 360: 326 scan + fix-round new findings; pass13 fix round12 *)
-let consistent_count = 253 (* 250 + new consistent #356/#357/#358 fix round12 *)
+let verdict_registry_count = List.length verdict_registry (* 361: 326 scan + fix-round new findings; pass14 fix round13 *)
+let consistent_count = 256 (* 253 + flips #19/#92 + new consistent #360 fix round13 *)
 let version_drift_count = 20 (* 18 + 2 new drift #352/#353 *)
-let true_diff_count = 77 (* 75 + new true #355/#359 pass13 probe, no cluster flip; density down #4/#5/#7/#335 *)
+let true_diff_count = 75 (* 77 - flips #19/#92 fix round13; density down #5/#7/#71/#355/#359 *)
 let blocked_live_count = 10
 
 let true_diffs_by_density =

@@ -503,13 +503,12 @@ let golden_experimental_derive_verdicts =
    newlines before index + 1, column = index - line start,
    with the error index pointing just past the offending
    byte for peek errors and at EOF for EOF errors).
-   Duplicate object keys: last wins (Map insert).
-   Numbers classify into i64/u64/f64 storage: integer
-   spelling within i64 (negative) or u64 (non-negative);
-   overflow integers and any fraction/exponent spelling
-   become f64; non-finite f64 result is "number out of
-   range". -0 is i64 0. Recursion limit 128 nested
-   arrays/objects ("recursion limit exceeded"). *)
+   Duplicate object keys: last wins at first position
+   (preserve_order/IndexMap). Numbers keep source text
+   (arbitrary_precision); storage-class accessors below
+   classify i64/u64/f64 for as_i64/as_u64/is_f64.
+   Recursion limit: the 128th nested container errors
+   ("recursion limit exceeded"). *)
 
 type serde_error = {
   se_message : string;
@@ -532,341 +531,61 @@ let serde_number_class_of_text text =
   else if int_in_range RT_u64 text then SN_u64
   else SN_f64
 
-let serde_parse_strict source =
-  let n = String.length source in
-  let pos = ref 0 in
-  let error_at message index =
-    let line = ref 1 in
-    let line_start = ref 0 in
-    for i = 0 to min index n - 1 do
-      if source.[i] = '\n' then begin
-        incr line;
-        line_start := i + 1
-      end
-    done;
-    let column =
-      if index >= n then index - !line_start
-      else index - !line_start + 1
-    in
-    Error { se_message = message; se_line = !line; se_column = column }
-  in
-  let peek () = if !pos < n then Some source.[!pos] else None in
-  let skip_ws () =
-    while
-      !pos < n
-      && (source.[!pos] = ' ' || source.[!pos] = '\t'
-          || source.[!pos] = '\n' || source.[!pos] = '\r')
-    do
-      incr pos
-    done
-  in
-  let rec parse_value depth =
-    skip_ws ();
-    match peek () with
-    | None -> error_at "EOF while parsing a value" !pos
-    | Some '{' ->
-        if depth >= 128 then
-          error_at "recursion limit exceeded" !pos
-        else parse_object (depth + 1)
-    | Some '[' ->
-        if depth >= 128 then
-          error_at "recursion limit exceeded" !pos
-        else parse_array (depth + 1)
-    | Some '"' -> (
-        match parse_string () with
-        | Ok s -> Ok (J.String s)
-        | Error e -> Error e)
-    | Some 't' -> parse_ident "true" (J.Bool true)
-    | Some 'f' -> parse_ident "false" (J.Bool false)
-    | Some 'n' -> parse_ident "null" J.Null
-    | Some ('-' | '0' .. '9') -> parse_number ()
-    | Some _ -> error_at "expected value" !pos
-  and parse_ident word value =
-    let len = String.length word in
-    if !pos + len > n || String.sub source !pos len <> word then
-      error_at "expected ident" (min n (!pos + len))
-    else begin
-      pos := !pos + len;
-      Ok value
-    end
-  and parse_number () =
-    let start = !pos in
-    if peek () = Some '-' then incr pos;
-    let digits_from () =
-      let count = ref 0 in
-      while
-        !pos < n && source.[!pos] >= '0' && source.[!pos] <= '9'
-      do
-        incr pos;
-        incr count
-      done;
-      !count
-    in
-    let int_ok =
-      match peek () with
-      | Some '0' ->
-          incr pos;
-          (* leading zero must stand alone *)
-          (match peek () with
-           | Some ('0' .. '9') -> false
-           | _ -> true)
-      | Some ('1' .. '9') -> digits_from () > 0
-      | _ -> false
-    in
-    if not int_ok then error_at "invalid number" !pos
-    else
-      let frac_ok =
-        if peek () = Some '.' then begin
-          incr pos;
-          digits_from () > 0
-        end
-        else true
+(* Fix round 13: the strict Value parser delegates to
+   Codex_json.of_string_result (serde_json-exact grammar and
+   error positions, oracle-verified) and applies Value
+   semantics on top: duplicate keys last-wins at first
+   position (preserve_order/IndexMap in the codex build),
+   numbers keep source text (arbitrary_precision: 1e999
+   valid, -0 preserved; the earlier number-out-of-range /
+   -0-normalizing / last-position dedup model was wrong for
+   this build, new finding #360). *)
+let rec serde_value_dedup = function
+  | J.Object fields ->
+      let dedup =
+        List.fold_left
+          (fun acc (k, v) ->
+            if List.mem_assoc k acc then
+              List.map
+                (fun (k', v') -> if k' = k then (k', v) else (k', v'))
+                acc
+            else acc @ [ (k, v) ])
+          [] fields
       in
-      if not frac_ok then error_at "invalid number" !pos
-      else
-        let exp_ok =
-          match peek () with
-          | Some ('e' | 'E') ->
-              incr pos;
-              (match peek () with
-               | Some ('+' | '-') -> incr pos
-               | _ -> ());
-              digits_from () > 0
-          | _ -> true
-        in
-        if not exp_ok then error_at "invalid number" !pos
-        else
-          let text = String.sub source start (!pos - start) in
-          let text = if text = "-0" then "0" else text in
-          (match serde_number_class_of_text text with
-           | SN_f64 ->
-               let f = float_of_string text in
-               if Float.is_infinite f then
-                 error_at "number out of range" !pos
-               else Ok (J.Number text)
-           | SN_i64 | SN_u64 -> Ok (J.Number text))
-  and parse_string () =
-    (* at opening quote *)
-    incr pos;
-    let buf = Buffer.create 32 in
-    let hex4 () =
-      if !pos + 4 > n then
-        Error ("EOF while parsing a string", !pos)
-      else
-        let v = ref 0 in
-        let ok = ref true in
-        for i = 0 to 3 do
-          let c = source.[!pos + i] in
-          let d =
-            match c with
-            | '0' .. '9' -> Char.code c - Char.code '0'
-            | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
-            | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
-            | _ ->
-                ok := false;
-                0
-          in
-          v := (!v lsl 4) lor d
-        done;
-        if !ok then begin
-          pos := !pos + 4;
-          Ok !v
-        end
-        else Error ("invalid escape", !pos)
-    in
-    let encode cp =
-      (* UTF-8 encode into buf *)
-      if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
-      else if cp < 0x800 then begin
-        Buffer.add_char buf (Char.chr (0xC0 lor (cp lsr 6)));
-        Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
-      end
-      else if cp < 0x10000 then begin
-        Buffer.add_char buf (Char.chr (0xE0 lor (cp lsr 12)));
-        Buffer.add_char buf
-          (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
-        Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
-      end
-      else begin
-        Buffer.add_char buf (Char.chr (0xF0 lor (cp lsr 18)));
-        Buffer.add_char buf
-          (Char.chr (0x80 lor ((cp lsr 12) land 0x3F)));
-        Buffer.add_char buf
-          (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
-        Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
-      end
-    in
-    let rec loop () =
-      match peek () with
-      | None -> error_at "EOF while parsing a string" !pos
-      | Some '"' ->
-          incr pos;
-          Ok (Buffer.contents buf)
-      | Some '\\' -> (
-          incr pos;
-          match peek () with
-          | None -> error_at "EOF while parsing a string" !pos
-          | Some esc ->
-              incr pos;
-              (match esc with
-               | '"' -> Buffer.add_char buf '"'; loop ()
-               | '\\' -> Buffer.add_char buf '\\'; loop ()
-               | '/' -> Buffer.add_char buf '/'; loop ()
-               | 'b' -> Buffer.add_char buf '\b'; loop ()
-               | 'f' -> Buffer.add_char buf '\012'; loop ()
-               | 'n' -> Buffer.add_char buf '\n'; loop ()
-               | 'r' -> Buffer.add_char buf '\r'; loop ()
-               | 't' -> Buffer.add_char buf '\t'; loop ()
-               | 'u' -> (
-                   match hex4 () with
-                   | Error (msg, at) -> error_at msg at
-                   | Ok cp ->
-                       if cp >= 0xD800 && cp <= 0xDBFF then
-                         (* leading surrogate: \uDC00-\uDFFF must
-                            follow *)
-                         if
-                           !pos + 1 < n && source.[!pos] = '\\'
-                           && source.[!pos + 1] = 'u'
-                         then begin
-                           pos := !pos + 2;
-                           match hex4 () with
-                           | Error (msg, at) -> error_at msg at
-                           | Ok lo ->
-                               if lo >= 0xDC00 && lo <= 0xDFFF then begin
-                                 encode
-                                   (0x10000
-                                    + ((cp - 0xD800) lsl 10)
-                                    + (lo - 0xDC00));
-                                 loop ()
-                               end
-                               else
-                                 error_at
-                                   "lone leading surrogate in hex \
-                                    escape"
-                                   !pos
-                         end
-                         else
-                           error_at
-                             "lone leading surrogate in hex escape"
-                             !pos
-                       else if cp >= 0xDC00 && cp <= 0xDFFF then
-                         error_at "invalid unicode code point" !pos
-                       else begin
-                         encode cp;
-                         loop ()
-                       end)
-               | _ -> error_at "invalid escape" (!pos - 1)))
-      | Some c when Char.code c < 0x20 ->
-          error_at
-            "control character (\\u0000-\\u001F) found while parsing \
-             a string"
-            !pos
-      | Some c ->
-          Buffer.add_char buf c;
-          incr pos;
-          loop ()
-    in
-    loop ()
-  and parse_array depth =
-    incr pos;
-    skip_ws ();
-    match peek () with
-    | Some ']' ->
-        incr pos;
-        Ok (J.Array [])
-    | None -> error_at "EOF while parsing a list" !pos
-    | _ ->
-        let rec items acc =
-          match parse_value depth with
-          | Error e -> Error e
-          | Ok value -> (
-              skip_ws ();
-              match peek () with
-              | Some ',' -> (
-                  incr pos;
-                  skip_ws ();
-                  match peek () with
-                  | Some ']' -> error_at "trailing comma" !pos
-                  | None -> error_at "EOF while parsing a list" !pos
-                  | _ -> items (value :: acc))
-              | Some ']' ->
-                  incr pos;
-                  Ok (J.Array (List.rev (value :: acc)))
-              | None -> error_at "EOF while parsing a list" !pos
-              | Some _ -> error_at "expected `,` or `]`" !pos)
-        in
-        items []
-  and parse_object depth =
-    incr pos;
-    skip_ws ();
-    match peek () with
-    | Some '}' ->
-        incr pos;
-        Ok (J.Object [])
-    | None -> error_at "EOF while parsing an object" !pos
-    | _ ->
-        let rec fields acc =
-          skip_ws ();
-          (match peek () with
-           | Some '"' -> (
-               match parse_string () with
-               | Error e -> Error e
-               | Ok key -> (
-                   skip_ws ();
-                   match peek () with
-                   | Some ':' -> (
-                       incr pos;
-                       match parse_value depth with
-                       | Error e -> Error e
-                       | Ok value -> (
-                           skip_ws ();
-                           match peek () with
-                           | Some ',' -> (
-                               incr pos;
-                               skip_ws ();
-                               match peek () with
-                               | Some '}' ->
-                                   error_at "trailing comma" !pos
-                               | None ->
-                                   error_at
-                                     "EOF while parsing an object"
-                                     !pos
-                               | _ -> fields ((key, value) :: acc))
-                           | Some '}' ->
-                               incr pos;
-                               (* duplicate keys: last wins,
-                                  BTreeMap position *)
-                               let all =
-                                 List.rev ((key, value) :: acc)
-                               in
-                               let dedup =
-                                 List.fold_left
-                                   (fun acc (k, v) ->
-                                     (k, v) :: List.remove_assoc k acc)
-                                   [] all
-                                 |> List.rev
-                               in
-                               Ok (J.Object dedup)
-                           | None ->
-                               error_at "EOF while parsing an object"
-                                 !pos
-                           | Some _ ->
-                               error_at "expected `,` or `}`" !pos))
-                   | None ->
-                       error_at "EOF while parsing an object" !pos
-                   | Some _ -> error_at "expected `:`" !pos))
-           | None -> error_at "EOF while parsing an object" !pos
-           | Some _ -> error_at "key must be a string" !pos)
-        in
-        fields []
-  in
-  match parse_value 0 with
-  | Error e -> Error e
-  | Ok value -> (
-      skip_ws ();
-      match peek () with
-      | None -> Ok value
-      | Some _ -> error_at "trailing characters" !pos)
+      J.Object
+        (List.map (fun (k, v) -> (k, serde_value_dedup v)) dedup)
+  | J.Array items -> J.Array (List.map serde_value_dedup items)
+  | scalar -> scalar
+
+let serde_parse_strict source =
+  match J.of_string_result source with
+  | Ok value -> Ok (serde_value_dedup value)
+  | Error display ->
+      (* display is "<message> at line <L> column <C>" *)
+      let marker = " at line " in
+      let rec find i =
+        if i + String.length marker > String.length display then None
+        else if String.sub display i (String.length marker) = marker
+        then Some i
+        else find (i + 1)
+      in
+      (match find 0 with
+       | Some i -> (
+           let rest =
+             String.sub display (i + String.length marker)
+               (String.length display - i - String.length marker)
+           in
+           match String.split_on_char ' ' rest with
+           | [ line; "column"; column ] ->
+               Error
+                 { se_message = String.sub display 0 i;
+                   se_line = int_of_string line;
+                   se_column = int_of_string column }
+           | _ ->
+               Error
+                 { se_message = display; se_line = 1; se_column = 0 })
+       | None ->
+           Error { se_message = display; se_line = 1; se_column = 0 })
 
 (* serde_json serializer escape table: only quote, backslash
    and control

@@ -1814,6 +1814,149 @@ let () =
           = [ "session_meta"; "event:task_started"; "response_item";
               "response_item"; "world_state"; "response_item";
               "event:item_completed"; "event:task_complete" ]));
+  (* Fix round 13: serde_json error wording/positions,
+     oracle-verified via exec --output-schema (#19/#71/#360). *)
+  (let cases =
+     [ ("", "EOF while parsing a value at line 1 column 0");
+       ("x", "expected value at line 1 column 1");
+       ("{", "EOF while parsing an object at line 1 column 1");
+       ("[1,", "EOF while parsing a value at line 1 column 3");
+       ("[1,]", "trailing comma at line 1 column 4");
+       ("{\"a\":1,}", "trailing comma at line 1 column 8");
+       ("{\"a\":1,", "EOF while parsing a value at line 1 column 7");
+       ("{\"a\"}", "expected `:` at line 1 column 5");
+       ( "{\"a\":1 \"b\":2}",
+         "expected `,` or `}` at line 1 column 8" );
+       ("[1 2]", "expected `,` or `]` at line 1 column 4");
+       ("1 2", "trailing characters at line 1 column 3");
+       ("01", "invalid number at line 1 column 2");
+       ("1.", "EOF while parsing a value at line 1 column 2");
+       ("1.x", "invalid number at line 1 column 3");
+       ("-", "EOF while parsing a value at line 1 column 1");
+       ("-x", "invalid number at line 1 column 2");
+       ("1e", "EOF while parsing a value at line 1 column 2");
+       ("tru", "EOF while parsing a value at line 1 column 3");
+       ("tx", "expected ident at line 1 column 2");
+       ("nulL", "expected ident at line 1 column 4");
+       ("\"abc", "EOF while parsing a string at line 1 column 4");
+       ("\"\\x\"", "invalid escape at line 1 column 3");
+       ( "\"a\001b\"",
+         "control character (\\u0000-\\u001F) found while parsing \
+          a string at line 1 column 3" );
+       ( "\"\\ud800\"",
+         "unexpected end of hex escape at line 1 column 8" );
+       ( "\"\\udc00\"",
+         "lone leading surrogate in hex escape at line 1 column 7" );
+       ( "\"\\ud800\\u0041\"",
+         "lone leading surrogate in hex escape at line 1 column 13" );
+       ("\"\\u00G0\"", "invalid escape at line 1 column 7");
+       ("\"\\u12\"", "EOF while parsing a string at line 1 column 6");
+       ("{]", "key must be a string at line 1 column 2");
+       ("[,]", "expected value at line 1 column 2");
+       ( "[\n1,\n2 3]",
+         "expected `,` or `]` at line 3 column 3" );
+       ( String.make 128 '[' ^ String.make 128 ']',
+         "recursion limit exceeded at line 1 column 128" ) ]
+   in
+   check "serde_json error positions exact (oracle vectors)"
+     (List.for_all
+        (fun (input, expected) ->
+          J.of_string_result input = Error expected)
+        cases);
+   check "serde_json arbitrary_precision numbers preserved"
+     (J.of_string_result "1e999" = Ok (J.Number "1e999")
+      && J.of_string_result "-0" = Ok (J.Number "-0")
+      && J.of_string_result (String.make 127 '[' ^ "1"
+                             ^ String.make 127 ']')
+         <> Error "recursion limit exceeded at line 1 column 128");
+   let module G = Codex_protocol.Codex_export_goldens_number_rendering in
+   check "serde Value dedup last-wins first position"
+     (match G.serde_parse_strict "{\"a\":1,\"b\":2,\"a\":3}" with
+      | Ok value -> J.to_string value = "{\"a\":3,\"b\":2}"
+      | Error _ -> false));
+  (* Fix round 13: Thread compat turns decode (#92). *)
+  (let module M = Codex_protocol.Codex_thread_data_realtime_mappers in
+   let thread_json =
+     J.of_string
+       "{\"id\":\"t1\",\"extra\":null,\"sessionId\":\"s1\",\
+        \"forkedFromId\":null,\"attachedToThreadId\":null,\
+        \"parentThreadId\":null,\"preview\":\"hi\",\
+        \"ephemeral\":false,\"modelProvider\":\"openai\",\
+        \"model\":null,\"reasoningEffort\":null,\"createdAt\":10,\
+        \"updatedAt\":11,\"recencyAt\":null,\
+        \"status\":{\"type\":\"idle\"},\"path\":null,\
+        \"cwd\":\"/tmp\",\"cliVersion\":\"0.1\",\
+        \"originator\":null,\"source\":\"cli\",\
+        \"canAcceptDirectInput\":null,\"threadSource\":null,\
+        \"agentNickname\":null,\"agentRole\":null,\"gitInfo\":null,\
+        \"name\":null,\"daybreakEnabled\":null,\
+        \"daybreakProgramPropagationEnrolled\":null,\
+        \"turns\":[{\"id\":\"turn1\",\"clientTurnId\":null,\
+        \"rootTurnId\":\"turn1\",\"items\":[{\"type\":\"userMessage\",\
+        \"id\":\"i1\"}],\"status\":\"completed\",\"error\":null,\
+        \"startedAt\":10,\"completedAt\":11,\"durationMs\":1000}]}"
+   in
+   check "thread compat decoder decodes turns"
+     (match M.thread_of_json_compat thread_json with
+      | Ok thread ->
+          List.length thread.M.th_turns = 1
+          && (List.hd thread.M.th_turns).M.tu_id = "turn1"
+          && (List.hd thread.M.th_turns).M.tu_items_view = M.Full
+          && thread.M.th_history_mode = Proto.History_legacy
+      | Error _ -> false);
+   check "thread compat decoder requires turns"
+     (match
+        M.thread_of_json_compat
+          (J.Object
+             [ ("id", J.String "t1"); ("extra", J.Null);
+               ("sessionId", J.String "s1") ])
+      with
+      | Error _ -> true
+      | Ok _ -> false));
+  (* Fix round 13: token_count default snapshot + ttft (#355/#359). *)
+  (let module D = Codex_protocol.Codex_turn_record_defaults in
+   let info : Proto.token_usage_info =
+     { Proto.total_token_usage =
+         { Proto.input_tokens = 1L; cached_input_tokens = 0L;
+           cache_write_input_tokens = 0L; output_tokens = 1L;
+           reasoning_output_tokens = 0L; total_tokens = 2L };
+       last_token_usage =
+         { Proto.input_tokens = 1L; cached_input_tokens = 0L;
+           cache_write_input_tokens = 0L; output_tokens = 1L;
+           reasoning_output_tokens = 0L; total_tokens = 2L };
+       model_context_window = None;
+       last_usage_includes_reasoning = None }
+   in
+   check "token_count entry default snapshot + window cross-fill"
+     (match
+        D.token_count_entry ~model_context_window:(Some 258400L)
+          ~info:(Some info) ~rate_limits:None
+      with
+      | Some (Some filled, Some snapshot) ->
+          filled.Proto.model_context_window = Some 258400L
+          && snapshot.Proto.limit_id = Some "codex"
+      | _ -> false);
+   let complete : Proto.turn_complete_event =
+     { Proto.root_turn_id = Some "turn1"; turn_id = "turn1";
+       client_turn_id = None; last_agent_message = None;
+       error = None; started_at = Some 10L;
+       completed_at = Some 11L; duration_ms = Some 1000L;
+       time_to_first_token_ms = None }
+   in
+   check "turn_complete ttft fill saturating"
+     ((D.fill_turn_complete_ttft_entry ~started_at_ms:(Some 10000L)
+         ~first_token_at_ms:(Some 10420L) complete)
+        .Proto.time_to_first_token_ms
+      = Some 420L
+      && (D.fill_turn_complete_ttft_entry
+            ~started_at_ms:(Some 10000L)
+            ~first_token_at_ms:(Some 9000L) complete)
+           .Proto.time_to_first_token_ms
+         = Some 0L
+      && (D.fill_turn_complete_ttft_entry ~started_at_ms:None
+            ~first_token_at_ms:(Some 10420L) complete)
+           .Proto.time_to_first_token_ms
+         = None));
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

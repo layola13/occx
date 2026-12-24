@@ -514,7 +514,29 @@ let to_string j =
   print_into buf j;
   Buffer.contents buf
 
-(* ---------- parser ---------- *)
+(* ---------- parser (serde_json 1.0.157 exact) ----------
+
+   Fix round 13 (#19/#71): grammar and error wording/positions
+   are serde_json's, verified against the oracle binary
+   (exec --output-schema invalid-JSON surface, pass 13):
+   "expected value", "key must be a string", "expected `:`",
+   "expected `,` or `}`/`]`", "trailing comma", "trailing
+   characters", "expected ident", "invalid number", "invalid
+   escape", "control character (\\u0000-\\u001F) found while
+   parsing a string", "lone leading surrogate in hex escape",
+   "unexpected end of hex escape", "EOF while parsing a
+   value/an object/a list/a string", "recursion limit
+   exceeded" (128th nested container), each suffixed
+   " at line L column C" (byte columns; peek errors point at
+   the offending byte, EOF errors one past the last byte,
+   consumed errors at the consumed index). Numbers keep
+   source text (arbitrary_precision is enabled in the codex
+   build: 1e999 and -0 are valid and preserved). Duplicate
+   object keys are retained in order: serde derive decoders
+   must see them to raise duplicate-field; Value-typed
+   consumers dedup last-wins at first position
+   (preserve_order/IndexMap), see the strict parser in
+   Codex_export_goldens_number_rendering. *)
 
 type parser = { src : string; mutable pos : int }
 
@@ -529,11 +551,27 @@ let skip_ws p =
     p.pos <- p.pos + 1
   done
 
-let expect p c =
-  skip_ws p;
-  match peek p with
-  | Some c' when c' = c -> p.pos <- p.pos + 1
-  | _ -> error (Printf.sprintf "expected `%c` at offset %d" c p.pos)
+(* serde_json Position::from_source: line = newlines before
+   the effective index + 1, column = effective index - line
+   start. Peek errors use index+1 (offending byte column),
+   EOF/consumed errors use the index itself. *)
+let parse_error_at p message effective_index =
+  let n = String.length p.src in
+  let index = max 0 (min effective_index n) in
+  let line = ref 1 in
+  let line_start = ref 0 in
+  for i = 0 to index - 1 do
+    if p.src.[i] = '\n' then begin
+      incr line;
+      line_start := i + 1
+    end
+  done;
+  error
+    (Printf.sprintf "%s at line %d column %d" message !line
+       (index - !line_start))
+
+let peek_error p message = parse_error_at p message (p.pos + 1)
+let consumed_error p message = parse_error_at p message p.pos
 
 let utf8_encode buf cp =
   if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
@@ -553,66 +591,90 @@ let utf8_encode buf cp =
     Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
   end
 
+(* decode_hex_escape: four chars are consumed even when one
+   is not hex (error position is after the fourth); running
+   out of input is EOF-while-parsing-a-string. *)
 let parse_hex4 p =
-  if p.pos + 4 > String.length p.src then error "truncated \\u escape";
+  let n = String.length p.src in
   let v = ref 0 in
+  let ok = ref true in
   for i = 0 to 3 do
+    if p.pos + i >= n then begin
+      p.pos <- n;
+      consumed_error p "EOF while parsing a string"
+    end;
     let c = p.src.[p.pos + i] in
     let d =
       match c with
       | '0' .. '9' -> Char.code c - Char.code '0'
       | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
       | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
-      | _ -> error "invalid \\u escape"
+      | _ ->
+          ok := false;
+          0
     in
     v := (!v lsl 4) lor d
   done;
   p.pos <- p.pos + 4;
+  if not !ok then consumed_error p "invalid escape";
   !v
 
 let parse_string p =
-  expect p '"';
+  (* at opening quote *)
+  p.pos <- p.pos + 1;
   let buf = Buffer.create 64 in
   let rec loop () =
     match peek p with
-    | None -> error "unterminated string"
+    | None -> consumed_error p "EOF while parsing a string"
     | Some '"' -> p.pos <- p.pos + 1
-    | Some '\\' ->
+    | Some '\\' -> (
         p.pos <- p.pos + 1;
-        (match peek p with
-         | None -> error "unterminated escape"
-         | Some e ->
-             p.pos <- p.pos + 1;
-             (match e with
-              | '"' -> Buffer.add_char buf '"'
-              | '\\' -> Buffer.add_char buf '\\'
-              | '/' -> Buffer.add_char buf '/'
-              | 'b' -> Buffer.add_char buf '\b'
-              | 'f' -> Buffer.add_char buf '\012'
-              | 'n' -> Buffer.add_char buf '\n'
-              | 'r' -> Buffer.add_char buf '\r'
-              | 't' -> Buffer.add_char buf '\t'
-              | 'u' ->
-                  let cp = parse_hex4 p in
-                  if cp >= 0xD800 && cp <= 0xDBFF then begin
-                    (* surrogate pair *)
-                    if
-                      p.pos + 1 < String.length p.src
-                      && p.src.[p.pos] = '\\'
+        match peek p with
+        | None -> consumed_error p "EOF while parsing a string"
+        | Some e ->
+            p.pos <- p.pos + 1;
+            (match e with
+             | '"' -> Buffer.add_char buf '"'
+             | '\\' -> Buffer.add_char buf '\\'
+             | '/' -> Buffer.add_char buf '/'
+             | 'b' -> Buffer.add_char buf '\b'
+             | 'f' -> Buffer.add_char buf '\012'
+             | 'n' -> Buffer.add_char buf '\n'
+             | 'r' -> Buffer.add_char buf '\r'
+             | 't' -> Buffer.add_char buf '\t'
+             | 'u' ->
+                 let cp = parse_hex4 p in
+                 if cp >= 0xD800 && cp <= 0xDBFF then begin
+                   (* leading surrogate: \uDC00-\uDFFF must follow *)
+                   let n = String.length p.src in
+                   if p.pos + 1 < n && p.src.[p.pos] = '\\'
                       && p.src.[p.pos + 1] = 'u'
-                    then begin
-                      p.pos <- p.pos + 2;
-                      let lo = parse_hex4 p in
-                      if lo >= 0xDC00 && lo <= 0xDFFF then
-                        utf8_encode buf
-                          (0x10000 + ((cp - 0xD800) lsl 10) + (lo - 0xDC00))
-                      else utf8_encode buf 0xFFFD
-                    end
-                    else utf8_encode buf 0xFFFD
-                  end
-                  else utf8_encode buf cp
-              | _ -> error "invalid escape"));
-        loop ()
+                   then begin
+                     p.pos <- p.pos + 2;
+                     let lo = parse_hex4 p in
+                     if lo >= 0xDC00 && lo <= 0xDFFF then
+                       utf8_encode buf
+                         (0x10000 + ((cp - 0xD800) lsl 10)
+                          + (lo - 0xDC00))
+                     else
+                       consumed_error p
+                         "lone leading surrogate in hex escape"
+                   end
+                   else if p.pos >= n then
+                     consumed_error p "EOF while parsing a string"
+                   else
+                     peek_error p "unexpected end of hex escape"
+                 end
+                 else if cp >= 0xDC00 && cp <= 0xDFFF then
+                   consumed_error p
+                     "lone leading surrogate in hex escape"
+                 else utf8_encode buf cp
+             | _ -> consumed_error p "invalid escape");
+            loop ())
+    | Some c when Char.code c < 0x20 ->
+        peek_error p
+          "control character (\\u0000-\\u001F) found while parsing \
+           a string"
     | Some c ->
         Buffer.add_char buf c;
         p.pos <- p.pos + 1;
@@ -624,100 +686,148 @@ let parse_string p =
 let parse_number p =
   let start = p.pos in
   let is_digit c = c >= '0' && c <= '9' in
-  if peek p = Some '-' then p.pos <- p.pos + 1;
-  while p.pos < String.length p.src && is_digit p.src.[p.pos] do
-    p.pos <- p.pos + 1
-  done;
-  if peek p = Some '.' then begin
-    p.pos <- p.pos + 1;
+  let digits () =
+    let count = ref 0 in
     while p.pos < String.length p.src && is_digit p.src.[p.pos] do
-      p.pos <- p.pos + 1
-    done
-  end;
+      p.pos <- p.pos + 1;
+      incr count
+    done;
+    !count
+  in
+  if peek p = Some '-' then p.pos <- p.pos + 1;
+  (match peek p with
+   | None -> consumed_error p "EOF while parsing a value"
+   | Some '0' ->
+       p.pos <- p.pos + 1;
+       (match peek p with
+        | Some c when is_digit c -> peek_error p "invalid number"
+        | _ -> ())
+   | Some ('1' .. '9') -> ignore (digits ())
+   | Some _ -> peek_error p "invalid number");
+  (if peek p = Some '.' then begin
+     p.pos <- p.pos + 1;
+     match peek p with
+     | None -> consumed_error p "EOF while parsing a value"
+     | Some c when is_digit c -> ignore (digits ())
+     | Some _ -> peek_error p "invalid number"
+   end);
   (match peek p with
    | Some ('e' | 'E') ->
        p.pos <- p.pos + 1;
-       (match peek p with Some ('+' | '-') -> p.pos <- p.pos + 1 | _ -> ());
-       while p.pos < String.length p.src && is_digit p.src.[p.pos] do
-         p.pos <- p.pos + 1
-       done
+       (match peek p with
+        | Some ('+' | '-') -> p.pos <- p.pos + 1
+        | _ -> ());
+       (match peek p with
+        | None -> consumed_error p "EOF while parsing a value"
+        | Some c when is_digit c -> ignore (digits ())
+        | Some _ -> peek_error p "invalid number")
    | _ -> ());
-  if p.pos = start then error (Printf.sprintf "invalid value at offset %d" start);
   Number (String.sub p.src start (p.pos - start))
 
-let rec parse_value p =
+let parse_ident p word value =
+  let n = String.length p.src in
+  let len = String.length word in
+  for i = 0 to len - 1 do
+    if p.pos + i >= n then begin
+      p.pos <- n;
+      consumed_error p "EOF while parsing a value"
+    end
+    else if p.src.[p.pos + i] <> word.[i] then begin
+      p.pos <- p.pos + i + 1;
+      consumed_error p "expected ident"
+    end
+  done;
+  p.pos <- p.pos + len;
+  value
+
+let rec parse_value depth p =
   skip_ws p;
   match peek p with
-  | None -> error "unexpected end of input"
+  | None -> consumed_error p "EOF while parsing a value"
   | Some '{' ->
+      if depth >= 127 then peek_error p "recursion limit exceeded";
       p.pos <- p.pos + 1;
       skip_ws p;
-      if peek p = Some '}' then begin
-        p.pos <- p.pos + 1;
-        Object []
-      end
-      else
-        let rec fields acc =
-          skip_ws p;
-          let k = parse_string p in
-          expect p ':';
-          let v = parse_value p in
-          skip_ws p;
-          match peek p with
-          | Some ',' ->
-              p.pos <- p.pos + 1;
-              fields ((k, v) :: acc)
-          | Some '}' ->
-              p.pos <- p.pos + 1;
-              Object (List.rev ((k, v) :: acc))
-          | _ -> error (Printf.sprintf "expected `,` or `}` at offset %d" p.pos)
-        in
-        fields []
+      (match peek p with
+       | Some '}' ->
+           p.pos <- p.pos + 1;
+           Object []
+       | None -> consumed_error p "EOF while parsing an object"
+       | _ ->
+           let rec fields after_comma acc =
+             skip_ws p;
+             (match peek p with
+              | Some '"' -> ()
+              | None ->
+                  (* after a comma serde expects the next key as
+                     a value: EOF while parsing a value *)
+                  consumed_error p
+                    (if after_comma then
+                       "EOF while parsing a value"
+                     else "EOF while parsing an object")
+              | Some _ -> peek_error p "key must be a string");
+             let k = parse_string p in
+             skip_ws p;
+             (match peek p with
+              | Some ':' -> p.pos <- p.pos + 1
+              | None ->
+                  consumed_error p "EOF while parsing an object"
+              | Some _ -> peek_error p "expected `:`");
+             let v = parse_value (depth + 1) p in
+             skip_ws p;
+             match peek p with
+             | Some ',' ->
+                 p.pos <- p.pos + 1;
+                 skip_ws p;
+                 (match peek p with
+                  | Some '}' -> peek_error p "trailing comma"
+                  | _ -> fields true ((k, v) :: acc))
+             | Some '}' ->
+                 p.pos <- p.pos + 1;
+                 Object (List.rev ((k, v) :: acc))
+             | None -> consumed_error p "EOF while parsing an object"
+             | Some _ -> peek_error p "expected `,` or `}`"
+           in
+           fields false [])
   | Some '[' ->
+      if depth >= 127 then peek_error p "recursion limit exceeded";
       p.pos <- p.pos + 1;
       skip_ws p;
-      if peek p = Some ']' then begin
-        p.pos <- p.pos + 1;
-        Array []
-      end
-      else
-        let rec items acc =
-          let v = parse_value p in
-          skip_ws p;
-          match peek p with
-          | Some ',' ->
-              p.pos <- p.pos + 1;
-              items (v :: acc)
-          | Some ']' ->
-              p.pos <- p.pos + 1;
-              Array (List.rev (v :: acc))
-          | _ -> error (Printf.sprintf "expected `,` or `]` at offset %d" p.pos)
-        in
-        items []
+      (match peek p with
+       | Some ']' ->
+           p.pos <- p.pos + 1;
+           Array []
+       | None -> consumed_error p "EOF while parsing a list"
+       | _ ->
+           let rec items acc =
+             let v = parse_value (depth + 1) p in
+             skip_ws p;
+             match peek p with
+             | Some ',' ->
+                 p.pos <- p.pos + 1;
+                 skip_ws p;
+                 (match peek p with
+                  | Some ']' -> peek_error p "trailing comma"
+                  | _ -> items (v :: acc))
+             | Some ']' ->
+                 p.pos <- p.pos + 1;
+                 Array (List.rev (v :: acc))
+             | None -> consumed_error p "EOF while parsing a list"
+             | Some _ -> peek_error p "expected `,` or `]`"
+           in
+           items [])
   | Some '"' -> String (parse_string p)
-  | Some 't' ->
-      literal p "true";
-      Bool true
-  | Some 'f' ->
-      literal p "false";
-      Bool false
-  | Some 'n' ->
-      literal p "null";
-      Null
-  | Some _ -> parse_number p
-
-and literal p word =
-  let n = String.length word in
-  if p.pos + n > String.length p.src || String.sub p.src p.pos n <> word then
-    error (Printf.sprintf "invalid literal at offset %d" p.pos);
-  p.pos <- p.pos + n
+  | Some 't' -> parse_ident p "true" (Bool true)
+  | Some 'f' -> parse_ident p "false" (Bool false)
+  | Some 'n' -> parse_ident p "null" Null
+  | Some ('-' | '0' .. '9') -> parse_number p
+  | Some _ -> peek_error p "expected value"
 
 let of_string s =
   let p = { src = s; pos = 0 } in
-  let v = parse_value p in
+  let v = parse_value 0 p in
   skip_ws p;
-  if p.pos <> String.length s then
-    error (Printf.sprintf "trailing characters at offset %d" p.pos);
+  if p.pos <> String.length s then peek_error p "trailing characters";
   v
 
 let of_string_result s =

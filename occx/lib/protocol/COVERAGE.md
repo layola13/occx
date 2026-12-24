@@ -4905,3 +4905,40 @@ coordinator-maintained.
   (+2 new pass13 findings #355/#359, no cluster flip),
   blocked 10. Root consumption still pending for
   assemble/record/generate entries.
+
+## Fix round 13 (T2 protocol, pass 14 probe)
+- Oracle probe surface found: `exec --output-schema <file>`
+  reports serde_json errors verbatim ("... is not valid
+  JSON: <msg> at line L column C"). 40+ invalid inputs
+  probed (EOF/expected/trailing/ident/number/escape/
+  control-char/surrogate/recursion/multiline).
+- #19 flip: Codex_json parser rewritten serde_json
+  1.0.157-exact (grammar + wording + byte columns; peek
+  vs consumed vs EOF positions; 128th nested container
+  recursion limit; duplicates retained for derive
+  duplicate-field). Was: lax grammar (control chars,
+  01/1./lone surrogates accepted) + "at offset N" wording.
+- #360 new finding (consistent): strict Value parser
+  modelled number-out-of-range / -0 normalization /
+  last-position dedup; codex build enables
+  arbitrary_precision (1e999 valid, -0 preserved) +
+  preserve_order (dedup last-wins, first position).
+  Strict parser now delegates to Codex_json + dedup.
+- #92 flip: thread_of_json_compat decodes turns
+  (turn_of_json/turn_error_of_json, itemsView default
+  Full) and requires required-but-nullable fields;
+  only environments/section/sectionEnteredAt/projectId/
+  historyMode default.
+- Supply: token_count_entry (default limit_id-codex
+  snapshot when usage info present without snapshot,
+  parse_default_rate_limit always Some) wired into
+  record_turn synthesis (#355 density 5->3);
+  fill_turn_complete_ttft_entry (turn_timing saturating
+  first-token minus start) re-exported from binary
+  entry (#359 density 5->3). #71 density 10->5 (parse
+  columns exact; derive errors still bare wording).
+- Verdicts 360 -> 361: consistent 256 (+flips #19/#92,
+  +new #360), drift 20, true 75 (-2 flips), blocked 10.
+  Root consumption still pending for assemble/record/
+  generate entries; ttft instants + context-window value
+  root/provider-owned.

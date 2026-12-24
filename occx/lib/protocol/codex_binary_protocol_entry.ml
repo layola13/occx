@@ -869,10 +869,18 @@ let synthesize_turn_inputs recorder inputs =
            ~model_context_window:context_window_of_token_count)
         turn_started
     in
+    (* Fix round 13 (#355): post-sampling token_count with
+       usage info but no snapshot gains the default
+       limit_id-codex snapshot upstream always persists
+       (parse_default_rate_limit is always Some); window
+       cross-fill as before. *)
     let token_count =
-      Codex_turn_record_defaults.fill_token_count_defaults
-        ~model_context_window:context_window_of_started
-        inputs.token_count
+      match inputs.token_count with
+      | Some (info, rate_limits) ->
+          Codex_turn_record_defaults.token_count_entry
+            ~model_context_window:context_window_of_started ~info
+            ~rate_limits
+      | None -> None
     in
     { inputs with
       turn_started;
@@ -1963,6 +1971,11 @@ let generate_dispatch_entry ~kind ~out_dir ~experimental ~prettier =
   | "generate-json-schema" -> generate_json_default_entry ~out_dir ~experimental
   | "generate-internal-json-schema" -> generate_internal_json_default_entry ~out_dir
   | other -> Error ("unknown generate kind: " ^ other)
+
+(* task_complete ttft supply (fix round 13, #359): root
+   passes its turn-start / first-token millisecond instants. *)
+let fill_turn_complete_ttft_entry =
+  Codex_turn_record_defaults.fill_turn_complete_ttft_entry
 
 (* One-call turn recording with initial block (fix round 11, #5/#7/#350/#351):
    section texts + prompt + world sections assembled here; explicit inputs win. *)

@@ -483,11 +483,118 @@ let thread_to_json t =
         Some (T.opt_bool t.th_daybreak_program_propagation_enrolled) );
       ("turns", Some (J.Array (List.map turn_to_json t.th_turns))) ]
 
+(* TurnError decoder: message + codexErrorInfo required
+   (nullable), additionalDetails/misalignment serde default. *)
+let misalignment_of_json j =
+  match j with
+  | J.Object _ ->
+      Some
+        { med_error_type = J.opt_string j "errorType";
+          med_detailed_explanation =
+            J.opt_string j "detailedExplanation";
+          med_steer =
+            (match get "steer" j with
+             | J.Object _ as s ->
+                 Some
+                   { ms_message =
+                       (match J.opt_string s "message" with
+                        | Some m -> m
+                        | None -> "") }
+             | _ -> None);
+          med_review_target = J.opt_string j "reviewTarget" }
+  | _ -> None
+
+let turn_error_of_json j : (turn_error option, string) result =
+  match j with
+  | J.Null -> Ok None
+  | J.Object _ -> (
+      match (J.opt_string j "message", J.find "codexErrorInfo" j) with
+      | None, _ -> Error "missing field `message`"
+      | _, None -> Error "missing field `codexErrorInfo`"
+      | Some message, Some codex_error_info ->
+          Ok
+            (Some
+               { te_message = message;
+                 te_codex_error_info =
+                   (if T.is_null codex_error_info then None
+                    else Some codex_error_info);
+                 te_additional_details =
+                   J.opt_string j "additionalDetails";
+                 te_misalignment =
+                   misalignment_of_json (get "misalignment" j) }))
+  | _ -> Error "invalid type: expected struct TurnError"
+
+(* Turn decoder (fix round 13, #92): id/items/status and the
+   nullable clientTurnId/rootTurnId/error/startedAt/
+   completedAt/durationMs are required; itemsView defaults
+   to Full. Items stay verbatim ThreadItem envelopes. *)
+let turn_of_json j : (turn, string) result =
+  match j with
+  | J.Object _ -> (
+      let required key =
+        match J.find key j with
+        | Some v -> Ok v
+        | None -> Error ("missing field `" ^ key ^ "`")
+      in
+      match
+        ( J.opt_string j "id", required "items",
+          J.opt_string j "status", required "clientTurnId",
+          required "rootTurnId", required "error",
+          required "startedAt", required "completedAt",
+          required "durationMs" )
+      with
+      | None, _, _, _, _, _, _, _, _ -> Error "missing field `id`"
+      | _, Error e, _, _, _, _, _, _, _ -> Error e
+      | _, _, None, _, _, _, _, _, _ ->
+          Error "missing field `status`"
+      | _, _, _, Error e, _, _, _, _, _ -> Error e
+      | _, _, _, _, Error e, _, _, _, _ -> Error e
+      | _, _, _, _, _, Error e, _, _, _ -> Error e
+      | _, _, _, _, _, _, Error e, _, _ -> Error e
+      | _, _, _, _, _, _, _, Error e, _ -> Error e
+      | _, _, _, _, _, _, _, _, Error e -> Error e
+      | Some id, Ok items, Some status, Ok _, Ok _, Ok error,
+        Ok _, Ok _, Ok _ -> (
+          match turn_error_of_json error with
+          | Error e -> Error e
+          | Ok turn_error ->
+              Ok
+                { tu_id = id;
+                  tu_client_turn_id = J.opt_string j "clientTurnId";
+                  tu_root_turn_id = J.opt_string j "rootTurnId";
+                  tu_items =
+                    (match items with
+                     | J.Array items -> items
+                     | _ -> []);
+                  tu_items_view =
+                    (match
+                       turn_items_view_of_string
+                         (match J.opt_string j "itemsView" with
+                          | Some s -> s
+                          | None -> "full")
+                     with
+                     | Some view -> view
+                     | None -> Full);
+                  tu_status = status;
+                  tu_error = turn_error;
+                  tu_started_at = J.opt_int64 j "startedAt";
+                  tu_completed_at = J.opt_int64 j "completedAt";
+                  tu_duration_ms = J.opt_int64 j "durationMs" }))
+  | _ -> Error "invalid type: expected struct Turn"
+
 (* ThreadCompatibility decoder: fields newer servers may
    omit (environments/section/sectionEnteredAt/projectId/
-   historyMode) default; everything else is required.
-   projectId omission is the version-skew compat shim. *)
+   historyMode) default; everything else is required,
+   including required-but-nullable Option fields and turns
+   (fix round 13, #92: turns decode here, no longer
+   delegated/dropped). projectId omission is the
+   version-skew compat shim. *)
 let thread_of_json_compat j : (thread, string) result =
+  let required key =
+    match J.find key j with
+    | Some v -> Ok v
+    | None -> Error ("missing field `" ^ key ^ "`")
+  in
   let req_str key =
     match J.opt_string j key with
     | Some s -> Ok s
@@ -495,102 +602,146 @@ let thread_of_json_compat j : (thread, string) result =
   in
   let opt_str_field key = J.opt_string j key in
   let opt_i64 key = J.opt_int64 j key in
-  match
-    ( req_str "id", req_str "sessionId", req_str "preview",
-      req_str "modelProvider", req_str "cwd", req_str "cliVersion" )
-  with
-  | Ok id, Ok session_id, Ok preview, Ok model_provider, Ok cwd,
-    Ok cli_version ->
-      let ephemeral =
-        match J.as_bool (get "ephemeral" j) with
-        | Some b -> b
-        | None -> false
-      in
-      let history_mode =
-        match thread_history_mode_of_json (get "historyMode" j) with
-        | Some m -> m
-        | None -> P.History_legacy
-      in
-      let section =
-        match get "section" j with
-        | J.Object _ as s ->
-            Some
-              { ts_id =
-                  (match J.opt_string s "id" with
-                   | Some v -> v | None -> "");
-                ts_name =
-                  (match J.opt_string s "name" with
-                   | Some v -> v | None -> "");
-                ts_appearance =
-                  (match get "appearance" s with
-                   | J.Object _ as a ->
-                       Some
-                         { tsa_icon = J.opt_string a "icon";
-                           tsa_color = J.opt_string a "color" }
-                   | _ -> None) }
-        | _ -> None
-      in
-      let git_info =
-        match get "gitInfo" j with
-        | J.Object _ as g ->
-            Some
-              { gi_sha = J.opt_string g "sha";
-                gi_branch = J.opt_string g "branch";
-                gi_origin_url = J.opt_string g "originUrl" }
-        | _ -> None
-      in
-      Ok
-        { th_id = id;
-          th_environments =
-            (match J.find "environments" j with
-             | Some v when not (T.is_null v) -> Some v
-             | _ -> None);
-          th_extra =
-            (match J.find "extra" j with
-             | Some v when not (T.is_null v) -> Some v
-             | _ -> None);
-          th_session_id = session_id;
-          th_forked_from_id = opt_str_field "forkedFromId";
-          th_attached_to_thread_id = opt_str_field "attachedToThreadId";
-          th_parent_thread_id = opt_str_field "parentThreadId";
-          th_preview = preview;
-          th_ephemeral = ephemeral;
-          th_section = section;
-          th_section_entered_at = opt_i64 "sectionEnteredAt";
-          th_project_id = opt_str_field "projectId";
-          th_history_mode = history_mode;
-          th_model_provider = model_provider;
-          th_model = opt_str_field "model";
-          th_reasoning_effort =
-            (match J.find "reasoningEffort" j with
-             | Some v when not (T.is_null v) -> Some v
-             | _ -> None);
-          th_created_at = J.int64_or j "createdAt" 0L;
-          th_updated_at = J.int64_or j "updatedAt" 0L;
-          th_recency_at = opt_i64 "recencyAt";
-          th_status = get "status" j;
-          th_path = opt_str_field "path";
-          th_cwd = cwd;
-          th_cli_version = cli_version;
-          th_originator = opt_str_field "originator";
-          th_source = session_source_of_json (get "source" j);
-          th_can_accept_direct_input =
-            J.as_bool (get "canAcceptDirectInput" j);
-          th_thread_source = thread_source_of_json (get "threadSource" j);
-          th_agent_nickname = opt_str_field "agentNickname";
-          th_agent_role = opt_str_field "agentRole";
-          th_git_info = git_info;
-          th_name = opt_str_field "name";
-          th_daybreak_enabled = J.as_bool (get "daybreakEnabled" j);
-          th_daybreak_program_propagation_enrolled =
-            J.as_bool (get "daybreakProgramPropagationEnrolled" j);
-          th_turns = [] (* turns decoded by the turn track *) }
-  | Error e, _, _, _, _, _ -> Error e
-  | _, Error e, _, _, _, _ -> Error e
-  | _, _, Error e, _, _, _ -> Error e
-  | _, _, _, Error e, _, _ -> Error e
-  | _, _, _, _, Error e, _ -> Error e
-  | _, _, _, _, _, Error e -> Error e
+  let required_keys =
+    [ "extra"; "forkedFromId"; "attachedToThreadId";
+      "parentThreadId"; "ephemeral"; "model"; "reasoningEffort";
+      "createdAt"; "updatedAt"; "recencyAt"; "status"; "path";
+      "originator"; "source"; "canAcceptDirectInput";
+      "threadSource"; "agentNickname"; "agentRole"; "gitInfo";
+      "name"; "daybreakEnabled";
+      "daybreakProgramPropagationEnrolled"; "turns" ]
+  in
+  let missing =
+    List.find_opt (fun key -> J.find key j = None) required_keys
+  in
+  match missing with
+  | Some key -> Error ("missing field `" ^ key ^ "`")
+  | None -> (
+      match
+        ( req_str "id", req_str "sessionId", req_str "preview",
+          req_str "modelProvider", req_str "cwd",
+          req_str "cliVersion", required "turns" )
+      with
+      | Ok id, Ok session_id, Ok preview, Ok model_provider, Ok cwd,
+        Ok cli_version, Ok turns_json -> (
+          let turns_result =
+            match turns_json with
+            | J.Array items ->
+                List.fold_right
+                  (fun item acc ->
+                    match (turn_of_json item, acc) with
+                    | Ok turn, Ok turns -> Ok (turn :: turns)
+                    | Error e, _ -> Error e
+                    | _, Error e -> Error e)
+                  items (Ok [])
+            | _ -> Error "invalid type: expected a sequence"
+          in
+          match turns_result with
+          | Error e -> Error e
+          | Ok turns ->
+              let ephemeral =
+                match J.as_bool (get "ephemeral" j) with
+                | Some b -> b
+                | None -> false
+              in
+              let history_mode =
+                match
+                  thread_history_mode_of_json (get "historyMode" j)
+                with
+                | Some m -> m
+                | None -> P.History_legacy
+              in
+              let section =
+                match get "section" j with
+                | J.Object _ as s ->
+                    Some
+                      { ts_id =
+                          (match J.opt_string s "id" with
+                           | Some v -> v
+                           | None -> "");
+                        ts_name =
+                          (match J.opt_string s "name" with
+                           | Some v -> v
+                           | None -> "");
+                        ts_appearance =
+                          (match get "appearance" s with
+                           | J.Object _ as a ->
+                               Some
+                                 { tsa_icon =
+                                     J.opt_string a "icon";
+                                   tsa_color =
+                                     J.opt_string a "color" }
+                           | _ -> None) }
+                | _ -> None
+              in
+              let git_info =
+                match get "gitInfo" j with
+                | J.Object _ as g ->
+                    Some
+                      { gi_sha = J.opt_string g "sha";
+                        gi_branch = J.opt_string g "branch";
+                        gi_origin_url = J.opt_string g "originUrl" }
+                | _ -> None
+              in
+              Ok
+                { th_id = id;
+                  th_environments =
+                    (match J.find "environments" j with
+                     | Some v when not (T.is_null v) -> Some v
+                     | _ -> None);
+                  th_extra =
+                    (match J.find "extra" j with
+                     | Some v when not (T.is_null v) -> Some v
+                     | _ -> None);
+                  th_session_id = session_id;
+                  th_forked_from_id = opt_str_field "forkedFromId";
+                  th_attached_to_thread_id =
+                    opt_str_field "attachedToThreadId";
+                  th_parent_thread_id =
+                    opt_str_field "parentThreadId";
+                  th_preview = preview;
+                  th_ephemeral = ephemeral;
+                  th_section = section;
+                  th_section_entered_at = opt_i64 "sectionEnteredAt";
+                  th_project_id = opt_str_field "projectId";
+                  th_history_mode = history_mode;
+                  th_model_provider = model_provider;
+                  th_model = opt_str_field "model";
+                  th_reasoning_effort =
+                    (match J.find "reasoningEffort" j with
+                     | Some v when not (T.is_null v) -> Some v
+                     | _ -> None);
+                  th_created_at = J.int64_or j "createdAt" 0L;
+                  th_updated_at = J.int64_or j "updatedAt" 0L;
+                  th_recency_at = opt_i64 "recencyAt";
+                  th_status = get "status" j;
+                  th_path = opt_str_field "path";
+                  th_cwd = cwd;
+                  th_cli_version = cli_version;
+                  th_originator = opt_str_field "originator";
+                  th_source =
+                    session_source_of_json (get "source" j);
+                  th_can_accept_direct_input =
+                    J.as_bool (get "canAcceptDirectInput" j);
+                  th_thread_source =
+                    thread_source_of_json (get "threadSource" j);
+                  th_agent_nickname = opt_str_field "agentNickname";
+                  th_agent_role = opt_str_field "agentRole";
+                  th_git_info = git_info;
+                  th_name = opt_str_field "name";
+                  th_daybreak_enabled =
+                    J.as_bool (get "daybreakEnabled" j);
+                  th_daybreak_program_propagation_enrolled =
+                    J.as_bool
+                      (get "daybreakProgramPropagationEnrolled" j);
+                  th_turns = turns })
+      | Error e, _, _, _, _, _, _ -> Error e
+      | _, Error e, _, _, _, _, _ -> Error e
+      | _, _, Error e, _, _, _, _ -> Error e
+      | _, _, _, Error e, _, _, _ -> Error e
+      | _, _, _, _, Error e, _, _ -> Error e
+      | _, _, _, _, _, Error e, _ -> Error e
+      | _, _, _, _, _, _, Error e -> Error e)
 
 (* ---------- realtime_history.rs ---------- *)
 

@@ -118,6 +118,45 @@ let fill_token_count_defaults ~model_context_window token_count =
       (info, rate_limits))
     token_count
 
+(* token_count one-call supply (fix round 13, #355): the
+   post-sampling token_count root records always carries a
+   rate-limit snapshot upstream, because parse_default_rate_
+   limit always yields Some (limit_id "codex" when no quota
+   headers were reported, pass 13 oracle shape). When root
+   supplies usage info but no snapshot, fill the default
+   snapshot; a supplied snapshot only gains the limit_id
+   default. No info and no snapshot stays absent (pre-
+   sampling token counts invent nothing). *)
+let token_count_entry ~model_context_window ~info ~rate_limits =
+  match (info, rate_limits) with
+  | None, None -> None
+  | _ ->
+      let rate_limits =
+        match rate_limits with
+        | Some _ as supplied -> supplied
+        | None -> Some default_rate_limit_snapshot_entry
+      in
+      fill_token_count_defaults ~model_context_window
+        (Some (info, rate_limits))
+
+(* task_complete time_to_first_token_ms supply (fix round
+   13, #359): turn_timing.rs measures first-token instant
+   minus turn start, saturating, capped at i64::MAX
+   (duration.as_millis try_from). Root/provider supplies
+   the two millisecond instants it already tracks; a
+   supplied value wins, missing instants stay absent. *)
+let fill_turn_complete_ttft_entry ~started_at_ms ~first_token_at_ms
+    (event : Proto.turn_complete_event) =
+  match event.Proto.time_to_first_token_ms with
+  | Some _ -> event
+  | None -> (
+      match (started_at_ms, first_token_at_ms) with
+      | Some started, Some first ->
+          let delta = Int64.sub first started in
+          let delta = if delta < 0L then 0L else delta in
+          { event with Proto.time_to_first_token_ms = Some delta }
+      | _ -> event)
+
 (* Reverse cross-fill for task_started: the window root
    supplied on token_count info, when task_started lacks
    it. Returns the filled event unchanged otherwise. *)
