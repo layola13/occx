@@ -315,11 +315,21 @@ let account_thread_goal_usage store thread_id ~mode ~token_delta
 
 (* ---- goal tools (ext/goal) ---- *)
 
-(* validate_goal_budget: budget must be positive when present. *)
-let validate_goal_budget = function
+(* validate_goal_budget (ext/goal/src/tool.rs): positive
+   when present, and at most the configured maximum. *)
+let validate_goal_budget ?max_goal_token_budget = function
   | None -> Ok ()
-  | Some budget when budget > 0 -> Ok ()
-  | Some _ -> Error "token_budget must be a positive integer"
+  | Some budget when budget <= 0 ->
+      Error "goal budgets must be positive when provided"
+  | Some budget -> (
+      match max_goal_token_budget with
+      | Some max_budget when budget > max_budget ->
+          Error
+            (Printf.sprintf
+               "goal token budget %d exceeds the maximum allowed \
+                goal token budget of %d"
+               budget max_budget)
+      | _ -> Ok ())
 
 type goal_tool_kind = Get_goal | Create_goal | Update_goal
 

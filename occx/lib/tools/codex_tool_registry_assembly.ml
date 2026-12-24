@@ -189,6 +189,9 @@ type host = {
   apply_patch_enabled : bool;
   view_image_enabled : bool;
   request_user_input_enabled : bool;
+  (* turn.root_capabilities_restricted (non-root agent):
+     request_user_input rejects before the mode gate *)
+  root_capabilities_restricted : bool;
   (* request_user_input_available_modes (tools/tool_config.rs):
      Plan only unless the DefaultModeRequestUserInput feature
      adds Default; drives the spec description and the
@@ -212,6 +215,10 @@ type host = {
      instead of the in-memory store; the root supplies
      the sqlite home alongside the thread id *)
   goal_sqlite_home : string option;
+  (* [goals] max_goal_token_budget config: create_goal
+     defaults an absent budget to it and rejects above it
+     (ext/goal tool.rs); root fills from config *)
+  max_goal_token_budget : int option;
   exec_options : Exec.exec_command_handler_options;
   (* MCP tools deferred behind tool_search when true
      (can_defer_tools); direct otherwise *)
@@ -286,6 +293,7 @@ let default_host ~cwd =
     apply_patch_enabled = false;
     view_image_enabled = true;
     request_user_input_enabled = true;
+    root_capabilities_restricted = false;
     request_user_input_available_modes = [ Extra.Plan_mode ];
     request_permissions_enabled = false;
     in_plan_mode = false;
@@ -294,6 +302,7 @@ let default_host ~cwd =
     goal_thread_id = "";
     goal_store = Goals.create_store ();
     goal_sqlite_home = None;
+    max_goal_token_budget = None;
     exec_options =
       { Exec.default_exec_command_options with allow_tty = true };
     defer_mcp_tools = false;
@@ -531,6 +540,10 @@ let request_user_input_handler host ask : Registry.handler =
       (fun payload ->
         match payload with
         | Registry.Function_payload { arguments } -> (
+            if host.root_capabilities_restricted then
+              Error
+                "request_user_input can only be used by the root thread"
+            else
             let mode =
               if host.in_plan_mode then Extra.Plan_mode else Extra.Default_mode
             in
@@ -545,7 +558,12 @@ let request_user_input_handler host ask : Registry.handler =
               | Ok args -> (
                   match Extra.normalize_request_user_input_args args with
                   | Error e -> Error e
-                  | Ok args -> (
+                  | Ok args ->
+                      let args =
+                        { args with
+                          Extra.is_blocking = mode = Extra.Plan_mode }
+                      in
+                      (
                       match ask with
                       | None ->
                           Error
@@ -695,7 +713,7 @@ let goal_handler host kind : Registry.handler =
                        let token_budget =
                          match Json.member "token_budget" json with
                          | Some (Json.Int budget) -> Some budget
-                         | _ -> None
+                         | _ -> host.max_goal_token_budget
                        in
                        if objective = "" then
                          Error "goal objective must not be empty"
@@ -703,10 +721,23 @@ let goal_handler host kind : Registry.handler =
                          Error
                            "goal objective must be at most 4000 characters"
                        else if
-                         match token_budget with
-                         | Some budget -> budget <= 0
-                         | None -> false
-                       then Error "goal budgets must be positive when provided"
+                         match
+                           Goals.validate_goal_budget
+                             ?max_goal_token_budget:
+                               host.max_goal_token_budget token_budget
+                         with
+                         | Error _ -> true
+                         | Ok () -> false
+                       then
+                         Error
+                           (match
+                              Goals.validate_goal_budget
+                                ?max_goal_token_budget:
+                                  host.max_goal_token_budget
+                                token_budget
+                            with
+                            | Error message -> message
+                            | Ok () -> "")
                        else
                          match goal_get host with
                          | Error e -> Error e

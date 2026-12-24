@@ -439,3 +439,78 @@ let coalesce_loadable_tool_specs specs =
          | None -> go (Loadable_namespace ns :: acc) rest)
   in
   go [] specs
+
+(* create_tools_json_for_responses_lite (tool_spec.rs):
+   top-level function/custom tools and any existing
+   default-namespace members collect into one "functions"
+   namespace inserted at the first such tool's position;
+   other specs keep their order around it.  A non-blank
+   existing functions description wins (last one); an
+   empty collection adds no namespace.  Member JSON is
+   the namespace-tool wire shape. *)
+let create_tools_json_for_responses_lite tools =
+  let members = ref [] in
+  let description = ref None in
+  let functions_index = ref None in
+  let tools_json = ref [] in
+  let note_functions () =
+    match !functions_index with
+    | Some _ -> ()
+    | None -> functions_index := Some (List.length !tools_json)
+  in
+  List.iter
+    (fun tool ->
+      match tool with
+      | Function _ | Freeform _ ->
+          members := spec_to_json tool :: !members;
+          note_functions ()
+      | Namespace ns when ns.name = default_function_namespace ->
+          if String.trim ns.description <> "" then
+            description := Some ns.description;
+          members :=
+            List.rev_append
+              (List.map namespace_tool_to_json ns.tools)
+              !members;
+          note_functions ()
+      | tool -> tools_json := spec_to_json tool :: !tools_json)
+    tools;
+  let tools_json = List.rev !tools_json in
+  match (!functions_index, List.rev !members) with
+  | Some index, (_ :: _ as members) ->
+      let namespace =
+        spec_to_json
+          (Namespace
+             {
+               name = default_function_namespace;
+               description =
+                 (match !description with
+                  | Some description -> description
+                  | None ->
+                      default_namespace_description
+                        default_function_namespace);
+               tools = [];
+             })
+      in
+      let namespace =
+        match namespace with
+        | Json.Object fields ->
+            Json.Object
+              (List.map
+                 (fun (key, value) ->
+                   if key = "tools" then (key, Json.Array members)
+                   else (key, value))
+                 fields)
+        | other -> other
+      in
+      let rec insert i = function
+        | [] -> [ namespace ]
+        | _ :: _ as rest when i = 0 -> namespace :: rest
+        | head :: rest -> head :: insert (i - 1) rest
+      in
+      Json.Array (insert index tools_json)
+  | _ -> Json.Array tools_json
+
+(* create_tools_raw_json_for_responses_api: the same
+   array serialized, embeddable verbatim. *)
+let create_tools_raw_json_for_responses_api tools =
+  Json.to_string (create_tools_json_for_responses_api tools)

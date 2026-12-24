@@ -2117,3 +2117,60 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 401 | starlark diagnostic spans/wording | 一致 | none-known | pass15: tab rejection, unfinished string, indent wording + codemap multi-line span, EOF degenerate span, **/-> tokens, ellipsis, repeated named argument, compare-chain + tuple spans; oracle byte-identical |
 | 402 | starlark %-format conversions/wording | 一致 | none-known | pass15: conversion set s r d x X o e E f F g G %%, crate error wordings, negative radix; oracle byte-identical |
 | 403 | starlark call stack overflow bound | 一致 | none-known | pass15: depth 49 user calls then Starlark call stack overflow with frame chain (was OCaml Stack overflow crash); oracle frame count identical |
+
+## Fix round 16 — upstream unit-test surface (tools subset, 2026-12-24)
+
+Redirected from pure differential scan to upstream codex unit tests
+(52baeae), semantic 1:1 only: occx selftest pins the same assertion
+semantics (`upstream <group> <fn>` checks), no line-by-line test
+transcription. Registered 274 cases: 173 pinned in selftest, all
+passing after fixes below (selftest 1172 -> 1345/1345 full run, no
+regression); 101 root-owned/excluded host-integration cases listed
+per group. Tools true-difference count unchanged at 38 (fixes are
+newly covered surface; 15/174/388/390/391/394 still await root
+config/signature supply). No ococ overlap in the new surface.
+
+| group | upstream source | registered | pinned | verdict |
+| --- | --- | --- | --- | --- |
+| A execpolicy | execpolicy/tests/basic.rs 31 + cli/tests/execpolicy.rs 2 | 33 | 33 | 一致, no fix needed |
+| B apply-patch | parser 6 + seek_sequence 4 + file_update_tests 5 + streaming_parser 11 | 26 | 26 | 一致 after fix 1 |
+| C tools | tool_spec 10 + tool_search 5 + mcp_tool 6 + tool_output 1 + json_schema 44 | 66 | 66 | 一致 after fixes 2-4 |
+| D goal | ext/goal/tests accounting 7 + backend 27 + steering 2 | 36 | 12 | pinned 一致 after fix 5; accounting 7 + steering 2 + backend runtime/accounting ~15 root-owned (turn baseline/plan/continuation/descendant rollup/thread registry live in root turn loop) |
+| E handlers | request_user_input 3 + unified_exec 21 + mcp handler 7 + code_mode output 1 + code-mode mcp_result 4 | 36 | 19 | pinned 一致 after fix 6; unified_exec hook/telemetry/environment/foreign-grant 15 + mcp post-payload/lazy-definitions 2 root-owned |
+| F multi_agents | core handlers multi_agents_tests 77 | 77 | 17 | pinned validation/main-path 一致; remaining 60 host-integration (spawn config, service tier, mailbox, residency) root-owned/excluded |
+
+Fixes (tools partition only):
+1. apply-patch: blank line after `*** End of File` no longer adds an
+   empty new-line to the EOF chunk (parse_preserves_end_of_file_marker,
+   unified_diff_insert_at_eof).
+2. tool_spec: `create_tools_json_for_responses_lite` +
+   `create_tools_raw_json_for_responses_api` added (top-level
+   function/custom tools merged into one `functions` namespace at
+   first such position, existing non-empty description wins).
+3. mcp_tool: structuredContent materializes `{}` when output_schema
+   is absent (was null).
+4. tool_output: `content_items_to_code_mode_text` covers output_text.
+5. goal: max_goal_token_budget supply chain — validate ceiling +
+   default-to-max on create (`codex_goals.validate_goal_budget`,
+   assembly host field, `supply_max_goal_token_budget`); root must
+   fill from config.
+6. request_user_input: `is_blocking` in args (Plan=true, Default=
+   false) + restricted-thread gate wording `request_user_input can
+   only be used by the root thread` (assembly host
+   `root_capabilities_restricted`, `supply_root_capabilities_restricted`);
+   root must fill from thread role. Root terminal callback reads
+   questions only; type change is additive.
+
+Pre-redirect pure-scan probe findings (starlark evaluator vs oracle
+`execpolicy check`, 356 cases, 228 一致 / 128 DIFF) registered as
+new discoveries, NOT repaired this round: repr non-ASCII escapes;
+string find/index/count/startswith/endswith start/end params +
+splitlines CR + index/join error wordings; Unicode case mapping
+beyond common ranges (ß/İ/ﬀ/word-final sigma/titlecase digraphs) and
+isdigit/isalnum/isalpha/isspace/islower/isupper/istitle property
+precision (no uppercase/titlecase tables yet; UCD data available
+locally); str.format !r/!s, mixed numbering, out-of-bound and
+unmatched-brace wordings; dict | dict merge; bytes() builtin absent;
+float/int literal parsing too lax (underscores/whitespace/hex) with
+error wording/traceback gaps; traceback truncation splitting
+multibyte chars.

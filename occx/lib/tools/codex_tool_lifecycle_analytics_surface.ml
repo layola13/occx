@@ -670,7 +670,8 @@ let content_items_to_code_mode_text items =
            | _ -> None
          in
          match Json.member "type" item with
-         | Some (Json.String "input_text") -> text_field "text"
+         | Some (Json.String ("input_text" | "output_text")) ->
+             text_field "text"
          | Some (Json.String "input_image") -> (
              match text_field "image_url" with
              | Some _ as v -> v

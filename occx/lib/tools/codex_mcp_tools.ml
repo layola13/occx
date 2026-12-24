@@ -436,7 +436,9 @@ let parse_mcp_tool ?description_limit ?schema_max_bytes (info : tool_info) : too
         (mcp_call_tool_result_output_schema
            (match info.output_schema with
             | Some schema -> schema
-            | None -> Json.Null));
+            (* from_mcp_output_schema: absent structured
+               schema materializes as {}, not null *)
+            | None -> Json.Object []));
     defer_loading = false;
   }
 

@@ -426,6 +426,15 @@ let process_line p line =
             in
             if move_consumed then ()
             else if
+              update_line = ""
+              && (match last_chunk () with
+                  | Some c -> c.b_is_end_of_file
+                  | None -> false)
+            then
+              (* empty lines after *** End of File are ignored
+                 (upstream streaming_parser/parser tests) *)
+              ()
+            else if
               (update_line = empty_change_context_marker
               || starts_with ~prefix:change_context_marker update_line)
               && (match last_chunk () with

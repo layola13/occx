@@ -436,6 +436,7 @@ type root_supply = {
   supply_cwd : string;
   supply_codex_home : string;
   supply_configured_sqlite_home : string option;
+  supply_max_goal_token_budget : int option;
   (* MCP _meta (394) *)
   supply_session_id : string;
   supply_window_id : string option;
@@ -453,6 +454,7 @@ type root_supply = {
   supply_request_user_input_enabled : bool;
   supply_in_plan_mode : bool;
   supply_default_mode_request_user_input : bool;
+  supply_root_capabilities_restricted : bool;
   (* spec_plan config/model gates (51): defaults are the
      assembly zero-config defaults, so a root that only
      fills default_root_supply is unchanged; a root with
@@ -481,6 +483,7 @@ let default_root_supply ~cwd ~codex_home ~thread_id ~session_id =
     supply_cwd = cwd;
     supply_codex_home = codex_home;
     supply_configured_sqlite_home = None;
+    supply_max_goal_token_budget = None;
     supply_session_id = session_id;
     (* Session::current_window_id is
        "<thread_id>:<window_number>", number 0 before
@@ -502,6 +505,7 @@ let default_root_supply ~cwd ~codex_home ~thread_id ~session_id =
     supply_request_user_input_enabled = true;
     supply_in_plan_mode = false;
     supply_default_mode_request_user_input = false;
+    supply_root_capabilities_restricted = false;
     supply_goals_enabled = true;
     supply_update_plan_enabled = false;
     supply_apply_patch_enabled = false;
@@ -540,7 +544,10 @@ let apply_root_supply (host : Assembly.host) supply =
     host with
     Assembly.request_user_input_enabled =
       supply.supply_request_user_input_enabled;
+    root_capabilities_restricted =
+      supply.supply_root_capabilities_restricted;
     goals_enabled = supply.supply_goals_enabled;
+    max_goal_token_budget = supply.supply_max_goal_token_budget;
     update_plan_enabled = supply.supply_update_plan_enabled;
     apply_patch_enabled = supply.supply_apply_patch_enabled;
     request_permissions_enabled =

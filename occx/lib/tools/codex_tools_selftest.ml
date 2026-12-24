@@ -7333,6 +7333,1757 @@ let () =
      && (not gated.Assembly.goals_enabled)
      && gated.Assembly.update_plan_enabled)
 
+(* ---- upstream unit-test semantics: execpolicy basic.rs
+   (31) + cli/tests/execpolicy.rs (2), fix round 16.
+   Assertion semantics only, table-driven over the
+   occx policy evaluator; names are upstream test fns. *)
+let () =
+  let module EP = Codex_tools.Codex_execpolicy_body in
+  let module EV =
+    Codex_tools.Codex_starlark_policy_evaluator
+  in
+  let parse src =
+    EV.parse_policy ~windows:false ~identifier:"test.rules"
+      ~contents:src
+  in
+  let parse2 first second =
+    let state = EV.create_parser ~windows:false in
+    match
+      EV.parse_into state ~identifier:"first.rules"
+        ~contents:first
+    with
+    | Error _ -> Error "first"
+    | Ok () -> (
+        match
+          EV.parse_into state ~identifier:"second.rules"
+            ~contents:second
+        with
+        | Error _ -> Error "second"
+        | Ok () -> Ok (EV.build_parser state))
+  in
+  let err_has src needle =
+    match parse src with
+    | Ok _ -> false
+    | Error e ->
+        contains (EP.execpolicy_error_display e) needle
+  in
+  let allow_all _ = EP.Allow in
+  let prompt_all _ = EP.Prompt in
+  let eval_of src cmd heuristics =
+    match parse src with
+    | Ok policy ->
+        Some (EP.policy_check ~windows:false policy cmd heuristics)
+    | Error _ -> None
+  in
+  let decision_is src cmd heuristics expected =
+    match eval_of src cmd heuristics with
+    | Some ev -> ev.EP.evaluation_decision = expected
+    | None -> false
+  in
+  let matches_of src cmd =
+    match eval_of src cmd allow_all with
+    | Some ev -> ev.EP.matched_rules
+    | None -> []
+  in
+  let prefix_match_is src cmd prefix decision justification =
+    match matches_of src cmd with
+    | [ EP.Prefix_rule_match fields ] ->
+        fields.matched_prefix = prefix
+        && fields.match_decision = decision
+        && fields.justification = justification
+        && fields.resolved_program = None
+    | _ -> false
+  in
+  let resolve_eval src cmd =
+    match parse src with
+    | Ok policy ->
+        EP.evaluation_from_matches
+          (EP.policy_matches_for_command ~windows:false policy
+             cmd (Some allow_all)
+             { EP.resolve_host_executables = true })
+    | Error _ ->
+        EP.evaluation_from_matches
+          [ EP.Heuristics_rule_match
+              { heuristics_command = cmd;
+                heuristics_decision = EP.Forbidden } ]
+  in
+  (* append_allow_prefix_rule_dedupes_existing_rule: the
+     amend append step is idempotent for an existing line *)
+  check "upstream execpolicy append_allow_prefix_rule_dedupes"
+    (let line =
+       match EP.amend_allow_prefix_line [ "python3" ] with
+       | Ok line -> line
+       | Error _ -> ""
+     in
+     line = "prefix_rule(pattern=[\"python3\"], decision=\"allow\")"
+     && EP.append_locked_line_contents (line ^ "\n") line = None);
+  check "upstream execpolicy network_rules_compile_into_domain_lists"
+    (match
+       parse
+         "network_rule(host=\"google.com\", protocol=\"http\", decision=\"allow\")\n\
+          network_rule(host=\"api.github.com\", protocol=\"https\", decision=\"allow\")\n\
+          network_rule(host=\"blocked.example.com\", protocol=\"https\", decision=\"deny\")\n\
+          network_rule(host=\"prompt-only.example.com\", protocol=\"https\", decision=\"prompt\")\n"
+     with
+     | Ok policy ->
+         List.length policy.EP.network_rules = 4
+         && (List.nth policy.EP.network_rules 1).EP.network_protocol
+            = EP.Https
+         && EP.policy_compiled_network_domains policy
+            = ( [ "google.com"; "api.github.com" ],
+                [ "blocked.example.com" ] )
+     | Error _ -> false);
+  check "upstream execpolicy network_rule_rejects_wildcard_hosts"
+    (err_has
+       "network_rule(host=\"*\", protocol=\"http\", decision=\"allow\")"
+       "wildcards are not allowed");
+  check "upstream execpolicy basic_match"
+    (prefix_match_is "prefix_rule(pattern=[\"git\", \"status\"])"
+       [ "git"; "status" ] [ "git"; "status" ] EP.Allow None);
+  check "upstream execpolicy justification_is_attached_to_forbidden"
+    (prefix_match_is
+       "prefix_rule(pattern=[\"rm\"], decision=\"forbidden\", justification=\"destructive command\")"
+       [ "rm"; "-rf"; "/x" ] [ "rm" ] EP.Forbidden
+       (Some "destructive command"));
+  check "upstream execpolicy justification_can_be_used_with_allow"
+    (decision_is
+       "prefix_rule(pattern=[\"ls\"], decision=\"allow\", justification=\"safe and commonly used\")"
+       [ "ls"; "-l" ] prompt_all EP.Allow);
+  check "upstream execpolicy justification_cannot_be_empty"
+    (err_has
+       "prefix_rule(pattern=[\"ls\"], decision=\"prompt\", justification=\"   \")"
+       "justification cannot be empty");
+  check "upstream execpolicy add_prefix_rule_extends_policy"
+    (match
+       EP.policy_add_prefix_rule EP.policy_empty [ "ls"; "-l" ]
+         EP.Prompt
+     with
+     | Ok policy ->
+         let ev =
+           EP.policy_check ~windows:false policy
+             [ "ls"; "-l"; "/x" ] allow_all
+         in
+         ev.EP.evaluation_decision = EP.Prompt
+         && List.length (EP.multimap_get policy.EP.rules_by_program "ls")
+            = 1
+     | Error _ -> false);
+  check "upstream execpolicy add_prefix_rule_rejects_empty_prefix"
+    (EP.policy_add_prefix_rule EP.policy_empty [] EP.Allow
+     = Error (EP.Invalid_pattern "prefix cannot be empty"));
+  check "upstream execpolicy parses_multiple_policy_files"
+    (match
+       parse2 "prefix_rule(pattern=[\"git\"], decision=\"prompt\")"
+         "prefix_rule(pattern=[\"git\", \"commit\"], decision=\"forbidden\")"
+     with
+     | Ok policy ->
+         let status =
+           EP.policy_check ~windows:false policy
+             [ "git"; "status" ] allow_all
+         in
+         let commit =
+           EP.policy_check ~windows:false policy
+             [ "git"; "commit"; "-m"; "hi" ] allow_all
+         in
+         status.EP.evaluation_decision = EP.Prompt
+         && commit.EP.evaluation_decision = EP.Forbidden
+         && List.length commit.EP.matched_rules = 2
+     | Error _ -> false);
+  check "upstream execpolicy only_first_token_alias_expands"
+    (prefix_match_is
+       "prefix_rule(pattern=[[\"bash\", \"sh\"], [\"-c\", \"-l\"]])"
+       [ "sh"; "-l"; "echo" ] [ "sh"; "-l" ] EP.Allow None
+     && prefix_match_is
+          "prefix_rule(pattern=[[\"bash\", \"sh\"], [\"-c\", \"-l\"]])"
+          [ "bash"; "-c"; "echo" ] [ "bash"; "-c" ] EP.Allow None);
+  check "upstream execpolicy tail_aliases_not_cartesian"
+    (prefix_match_is
+       "prefix_rule(pattern=[\"npm\", [\"i\", \"install\"], [\"--legacy-peer-deps\", \"--no-save\"]])"
+       [ "npm"; "install"; "--no-save"; "leftpad" ]
+       [ "npm"; "install"; "--no-save" ] EP.Allow None);
+  check "upstream execpolicy match_and_not_match_examples_enforced"
+    (let src =
+       "prefix_rule(pattern=[\"git\", \"status\"], match=[[\"git\", \"status\"], \"git status\"], not_match=[[\"git\", \"--config\", \"color.status=always\", \"status\"], \"git --config color.status=always status\"])"
+     in
+     prefix_match_is src [ "git"; "status" ] [ "git"; "status" ]
+       EP.Allow None
+     && (match
+           matches_of src
+             [ "git"; "--config"; "color.status=always"; "status" ]
+         with
+         | [ EP.Heuristics_rule_match _ ] -> true
+         | _ -> false));
+  check "upstream execpolicy strictest_decision_wins_across_matches"
+    (decision_is
+       "prefix_rule(pattern=[\"git\"], decision=\"prompt\")\nprefix_rule(pattern=[\"git\", \"commit\"], decision=\"forbidden\")"
+       [ "git"; "commit"; "-m"; "hi" ] allow_all EP.Forbidden);
+  check "upstream execpolicy strictest_decision_across_multiple_commands"
+    (match
+       parse
+         "prefix_rule(pattern=[\"git\"], decision=\"prompt\")\nprefix_rule(pattern=[\"git\", \"commit\"], decision=\"forbidden\")"
+     with
+     | Ok policy ->
+         let ev =
+           EP.policy_check_multiple ~windows:false policy
+             [ [ "git"; "status" ]; [ "git"; "commit"; "-m"; "hi" ] ]
+             allow_all EP.match_options_default
+         in
+         ev.EP.evaluation_decision = EP.Forbidden
+         && List.length ev.EP.matched_rules = 3
+     | Error _ -> false);
+  check "upstream execpolicy heuristics_match_when_no_policy_matches"
+    (let ev =
+       EP.policy_check ~windows:false EP.policy_empty [ "python" ]
+         prompt_all
+     in
+     ev.EP.evaluation_decision = EP.Prompt
+     && ev.EP.matched_rules
+        = [ EP.Heuristics_rule_match
+              { heuristics_command = [ "python" ];
+                heuristics_decision = EP.Prompt } ]);
+  check "upstream execpolicy parses_host_executable_paths"
+    (match
+       parse
+         "host_executable(name=\"git\", paths=[\"/opt/homebrew/bin/git\", \"/usr/bin/git\", \"/usr/bin/git\"])"
+     with
+     | Ok policy ->
+         List.assoc_opt "git" policy.EP.host_executables_by_name
+         = Some [ "/opt/homebrew/bin/git"; "/usr/bin/git" ]
+     | Error _ -> false);
+  check "upstream execpolicy host_executable_rejects_non_absolute_path"
+    (err_has "host_executable(name=\"git\", paths=[\"git\"])"
+       "host_executable paths must be absolute");
+  check "upstream execpolicy host_executable_rejects_name_with_separator"
+    (err_has
+       "host_executable(name=\"/usr/bin/git\", paths=[\"/usr/bin/git\"])"
+       "host_executable name must be a bare executable name");
+  check "upstream execpolicy host_executable_rejects_wrong_basename"
+    (err_has "host_executable(name=\"git\", paths=[\"/usr/bin/rg\"])"
+       "must have basename `git`");
+  check "upstream execpolicy host_executable_last_definition_wins"
+    (match
+       parse2 "host_executable(name=\"git\", paths=[\"/usr/bin/git\"])"
+         "host_executable(name=\"git\", paths=[\"/opt/homebrew/bin/git\"])"
+     with
+     | Ok policy ->
+         List.assoc_opt "git" policy.EP.host_executables_by_name
+         = Some [ "/opt/homebrew/bin/git" ]
+     | Error _ -> false);
+  check "upstream execpolicy host_resolution_uses_basename_rule"
+    (let ev =
+       resolve_eval
+         "prefix_rule(pattern=[\"git\", \"status\"], decision=\"prompt\")\nhost_executable(name=\"git\", paths=[\"/usr/bin/git\"])"
+         [ "/usr/bin/git"; "status" ]
+     in
+     ev.EP.evaluation_decision = EP.Prompt
+     && (match ev.EP.matched_rules with
+         | [ EP.Prefix_rule_match fields ] ->
+             fields.matched_prefix = [ "git"; "status" ]
+             && fields.resolved_program = Some "/usr/bin/git"
+         | _ -> false));
+  check "upstream execpolicy inherited_absolute_amendments_preserve"
+    (match
+       parse
+         "prefix_rule(pattern=[\"git\", [\"push\", \"send-pack\"]], canonical_matching=True, decision=\"forbidden\")"
+     with
+     | Ok managed ->
+         let preserves args decision =
+           match
+             EP.policy_add_prefix_rule managed
+               ("/usr/bin/git" :: args) decision
+           with
+           | Ok snapshot ->
+               EP.policy_preserves_managed_requirements
+                 ~windows:false snapshot managed
+           | Error _ -> false
+         in
+         preserves [ "status" ] EP.Allow
+         && not (preserves [] EP.Allow)
+         && not (preserves [ "send-pack"; "origin" ] EP.Allow)
+         && preserves [ "push" ] EP.Forbidden
+     | Error _ -> false);
+  check "upstream execpolicy inherited_absolute_amendment_exact_denials"
+    (let managed =
+       match
+         EP.policy_add_prefix_rule EP.policy_empty [ "git"; "push" ]
+           EP.Forbidden
+       with
+       | Ok p -> p
+       | Error _ -> EP.policy_empty
+     in
+     let with_exact args =
+       match
+         EP.policy_add_prefix_rule managed
+           ("/usr/bin/git" :: args) EP.Forbidden
+       with
+       | Ok p -> p
+       | Error _ -> managed
+     in
+     let preserves managed =
+       match
+         EP.policy_add_prefix_rule managed [ "/usr/bin/git" ]
+           EP.Allow
+       with
+       | Ok snapshot ->
+           EP.policy_preserves_managed_requirements ~windows:false
+             snapshot managed
+       | Error _ -> false
+     in
+     preserves (with_exact [ "push" ])
+     && not (preserves (with_exact [ "push"; "origin" ])));
+  check "upstream execpolicy examples_honor_host_resolution"
+    (match
+       parse
+         "prefix_rule(pattern=[\"git\", \"status\"], match=[[\"/usr/bin/git\", \"status\"]], not_match=[[\"/opt/homebrew/bin/git\", \"status\"]])\nhost_executable(name=\"git\", paths=[\"/usr/bin/git\"])"
+     with
+     | Ok _ -> true
+     | Error _ -> false);
+  check "upstream execpolicy canonical_host_resolution_relevant_decls"
+    (match
+       parse
+         "prefix_rule(pattern=[\"bash\"], canonical_matching=True, decision=\"forbidden\", match=[[\"/usr/bin/bash\"]], not_match=[[\"/usr/bin/ba\xc5\xbfh\"]])\nhost_executable(name=\"bash\", paths=[\"/usr/bin/bash\"])\nhost_executable(name=\"ba\xc5\xbfh\", paths=[\"/usr/bin/ba\xc5\xbfh\"])"
+     with
+     | Ok _ -> true
+     | Error _ -> false);
+  check "upstream execpolicy host_resolution_empty_allowlist"
+    (let ev =
+       resolve_eval
+         "prefix_rule(pattern=[\"git\"], decision=\"prompt\")\nhost_executable(name=\"git\", paths=[])"
+         [ "/usr/bin/git"; "status" ]
+     in
+     ev.EP.evaluation_decision = EP.Allow
+     && (match ev.EP.matched_rules with
+         | [ EP.Heuristics_rule_match _ ] -> true
+         | _ -> false));
+  check "upstream execpolicy host_resolution_ignores_unlisted_path"
+    (let ev =
+       resolve_eval
+         "prefix_rule(pattern=[\"git\"], decision=\"prompt\")\nhost_executable(name=\"git\", paths=[\"/usr/bin/git\"])"
+         [ "/opt/homebrew/bin/git"; "status" ]
+     in
+     ev.EP.evaluation_decision = EP.Allow);
+  check "upstream execpolicy host_resolution_falls_back_without_mapping"
+    (let ev =
+       resolve_eval
+         "prefix_rule(pattern=[\"git\"], decision=\"prompt\")"
+         [ "/usr/bin/git"; "status" ]
+     in
+     ev.EP.evaluation_decision = EP.Prompt
+     && (match ev.EP.matched_rules with
+         | [ EP.Prefix_rule_match fields ] ->
+             fields.resolved_program = Some "/usr/bin/git"
+         | _ -> false));
+  check "upstream execpolicy host_resolution_no_override_exact"
+    (let ev =
+       resolve_eval
+         "prefix_rule(pattern=[\"/usr/bin/git\"], decision=\"allow\")\nprefix_rule(pattern=[\"git\"], decision=\"prompt\")\nhost_executable(name=\"git\", paths=[\"/usr/bin/git\"])"
+         [ "/usr/bin/git"; "status" ]
+     in
+     ev.EP.evaluation_decision = EP.Allow
+     && (match ev.EP.matched_rules with
+         | [ EP.Prefix_rule_match fields ] ->
+             fields.matched_prefix = [ "/usr/bin/git" ]
+             && fields.resolved_program = None
+         | _ -> false));
+  check "upstream execpolicy canonical_matching_prefix_each_token"
+    (match
+       parse
+         "prefix_rule(pattern=[[\"Tool\", \"bash\"], \"Run\", [\"ONE\", \"two\", \"set\"]], canonical_matching=True, match=[\"TOOL rUn Two extra\", \"bash RUN one\", \"bash run set\"], not_match=[\"TOOL run three\", \"tool runner two\"])\n\
+          prefix_rule(pattern=[\"straße\"], canonical_matching=True, match=[\"STRASSE\"], not_match=[\"STRAS SE\"])\n\
+          prefix_rule(pattern=[\"bash\"], not_match=[\"ba\xc5\xbfh\"])\n\
+          prefix_rule(pattern=[\"Tool\", \"Run\"], not_match=[\"tool Run\", \"Tool run\"])"
+     with
+     | Ok _ -> true
+     | Error _ -> false);
+  (* cli/tests/execpolicy.rs: check JSON shape through the
+     tools effect supply (root dispatch is 174) *)
+  let cli_check src cmd =
+    EV.evaluate_execpolicy_effect ~windows:false
+      ~rules:[ ("test.rules", src) ] ~command:cmd ~pretty:false
+      ~resolve_host_executables:false
+  in
+  check "upstream cli execpolicy_check_matches_expected_json"
+    (match
+       cli_check "prefix_rule(pattern=[\"git\", \"status\"], decision=\"allow\")"
+         [ "git"; "status" ]
+     with
+     | Ok json ->
+         contains json "\"matchedPrefix\":[\"git\",\"status\"]"
+         && contains json "\"decision\":\"allow\""
+     | Error _ -> false);
+  check "upstream cli execpolicy_check_includes_justification"
+    (match
+       cli_check
+         "prefix_rule(pattern=[\"rm\"], decision=\"forbidden\", justification=\"destructive\")"
+         [ "rm"; "-rf" ]
+     with
+     | Ok json -> contains json "\"justification\":\"destructive\""
+     | Error _ -> false)
+
+(* ---- upstream unit-test semantics: apply-patch parser
+   (6) + seek_sequence (4) + file_update (5) +
+   streaming_parser (11), fix round 16. *)
+let () =
+  let hunks_of patch =
+    match Patch.parse_patch patch with
+    | Ok args -> Some args.Patch.hunks
+    | Error _ -> None
+  in
+  let err_of patch =
+    match Patch.parse_patch patch with
+    | Ok _ -> None
+    | Error e -> Some e
+  in
+  check "upstream apply_patch test_parse_patch"
+    (err_of "bad"
+     = Some
+         (Patch.Invalid_patch
+            "The first line of the patch must be '*** Begin Patch'")
+     && err_of "*** Begin Patch\nbad"
+        = Some
+            (Patch.Invalid_patch
+               "The last line of the patch must be '*** End Patch'")
+     && hunks_of "*** Begin Patch \n*** Add File: foo\n+hi\n *** End Patch"
+        = Some [ Patch.Add_file { path = "foo"; contents = "hi\n" } ]
+     && err_of "*** Begin Patch\n*** Update File: test.py\n*** End Patch"
+        = Some
+            (Patch.Invalid_hunk
+               { message =
+                   "Update file hunk for path 'test.py' is empty";
+                 line_number = 2 })
+     && hunks_of "*** Begin Patch\n*** End Patch" = Some []
+     && (match
+           hunks_of
+             "*** Begin Patch\n*** Add File: path/add.py\n+abc\n+def\n*** Delete File: path/delete.py\n*** Update File: path/update.py\n*** Move to: path/update2.py\n@@ def f():\n-    pass\n+    return 123\n*** End Patch"
+         with
+         | Some
+             [ Patch.Add_file _; Patch.Delete_file _;
+               Patch.Update_file { move_path = Some "path/update2.py";
+                                   chunks = [ chunk ]; _ } ] ->
+             chunk.Patch.change_context = Some "def f():"
+             && chunk.Patch.old_lines = [ "    pass" ]
+             && chunk.Patch.new_lines = [ "    return 123" ]
+         | _ -> false));
+  check "upstream apply_patch parse_preserves_end_of_file_marker"
+    (match
+       hunks_of
+         "*** Begin Patch\n*** Update File: file.txt\n@@\n+quux\n*** End of File\n\n*** End Patch"
+     with
+     | Some [ Patch.Update_file { chunks = [ chunk ]; _ } ] ->
+         chunk.Patch.is_end_of_file
+         && chunk.Patch.new_lines = [ "quux" ]
+     | _ -> false);
+  check "upstream apply_patch accepts_relative_and_absolute_paths"
+    (match
+       hunks_of
+         "*** Begin Patch\n*** Add File: relative-add.py\n+content\n*** Delete File: /tmp/absolute-delete.py\n*** Update File: /tmp/absolute-update.py\n@@\n-old\n+new\n*** End Patch"
+     with
+     | Some hunks ->
+         List.map Patch.hunk_path hunks
+         = [ "relative-add.py"; "/tmp/absolute-delete.py";
+             "/tmp/absolute-update.py" ]
+     | None -> false);
+  check "upstream apply_patch hunk_resolve_path_relative_absolute"
+    (Patch.resolve_path "/cwd" "relative-add.py"
+     = "/cwd/relative-add.py"
+     && Patch.resolve_path "/cwd" "/tmp/absolute-add.py"
+        = "/tmp/absolute-add.py");
+  check "upstream apply_patch test_parse_patch_lenient"
+    (let body =
+       "*** Begin Patch\n*** Update File: file2.py\n import foo\n+bar\n*** End Patch"
+     in
+     (match hunks_of ("<<EOF\n" ^ body ^ "\nEOF\n") with
+      | Some [ Patch.Update_file { chunks = [ chunk ]; _ } ] ->
+          chunk.Patch.old_lines = [ "import foo" ]
+          && chunk.Patch.new_lines = [ "import foo"; "bar" ]
+          && chunk.Patch.context_line_indices = [ (0, 0) ]
+      | _ -> false)
+     && hunks_of ("<<'EOF'\n" ^ body ^ "\nEOF\n") <> None
+     && hunks_of ("<<\"EOF\"\n" ^ body ^ "\nEOF\n") <> None
+     && err_of ("<<\"EOF'\n" ^ body ^ "\nEOF\n")
+        = Some
+            (Patch.Invalid_patch
+               "The first line of the patch must be '*** Begin Patch'")
+     && err_of
+          "<<EOF\n*** Begin Patch\n*** Update File: file2.py\nEOF\n"
+        = Some
+            (Patch.Invalid_patch
+               "The last line of the patch must be '*** End Patch'"));
+  check "upstream apply_patch environment_id_preamble"
+    ((match
+        Patch.parse_patch
+          "*** Begin Patch\n*** Environment ID: remote\n*** Add File: hello.txt\n+hello\n*** End Patch"
+      with
+      | Ok args -> args.Patch.environment_id = Some "remote"
+      | Error _ -> false)
+     && err_of
+          "*** Begin Patch\n*** Environment ID:   \n*** Add File: hello.txt\n+hello\n*** End Patch"
+        = Some
+            (Patch.Invalid_patch
+               "apply_patch environment_id cannot be empty"));
+  check "upstream seek exact_match_finds_sequence"
+    (Patch.seek_sequence [ "foo"; "bar"; "baz" ] [ "bar"; "baz" ] 0
+       false
+     = Some 1);
+  check "upstream seek rstrip_match_ignores_trailing_ws"
+    (Patch.seek_sequence [ "foo   "; "bar\t\t" ] [ "foo"; "bar" ] 0
+       false
+     = Some 0);
+  check "upstream seek trim_match_ignores_leading_trailing_ws"
+    (Patch.seek_sequence [ "    foo   "; "   bar\t" ] [ "foo"; "bar" ]
+       0 false
+     = Some 0);
+  check "upstream seek pattern_longer_than_input_none"
+    (Patch.seek_sequence [ "just one line" ]
+       [ "too"; "many"; "lines" ] 0 false
+     = None);
+  (* file_update unified diffs, through temp files *)
+  let unified_case name original body expected_diff expected_content =
+    let dir = temp_dir ("occx-upstream-" ^ name) in
+    let path = Filename.concat dir "file.txt" in
+    let oc = open_out_bin path in
+    output_string oc original;
+    close_out oc;
+    let patch =
+      "*** Begin Patch\n*** Update File: " ^ path ^ "\n" ^ body
+      ^ "\n*** End Patch"
+    in
+    match Patch.parse_patch patch with
+    | Ok { Patch.hunks = [ Patch.Update_file { chunks; _ } ]; _ } -> (
+        match Patch.unified_diff_from_chunks path chunks dir with
+        | Ok update ->
+            update.Patch.unified_diff = expected_diff
+            && update.Patch.original_content = original
+            && update.Patch.content = expected_content
+        | Error _ -> false)
+    | _ -> false
+  in
+  check "upstream file_update test_unified_diff"
+    (unified_case "multi" "foo\nbar\nbaz\nqux\n"
+       "@@\n foo\n-bar\n+BAR\n@@\n baz\n-qux\n+QUX"
+       "@@ -1,4 +1,4 @@\n foo\n-bar\n+BAR\n baz\n-qux\n+QUX\n"
+       "foo\nBAR\nbaz\nQUX\n");
+  check "upstream file_update unified_diff_first_line"
+    (unified_case "first" "foo\nbar\nbaz\n" "@@\n-foo\n+FOO\n bar\n"
+       "@@ -1,2 +1,2 @@\n-foo\n+FOO\n bar\n" "FOO\nbar\nbaz\n");
+  check "upstream file_update unified_diff_last_line"
+    (unified_case "last" "foo\nbar\nbaz\n" "@@\n foo\n bar\n-baz\n+BAZ\n"
+       "@@ -2,2 +2,2 @@\n bar\n-baz\n+BAZ\n" "foo\nbar\nBAZ\n");
+  check "upstream file_update unified_diff_insert_at_eof"
+    (unified_case "insert" "foo\nbar\nbaz\n"
+       "@@\n+quux\n*** End of File\n" "@@ -3 +3,2 @@\n baz\n+quux\n"
+       "foo\nbar\nbaz\nquux\n");
+  check "upstream file_update unified_diff_interleaved"
+    (unified_case "interleaved" "a\nb\nc\nd\ne\nf\n"
+       "@@\n a\n-b\n+B\n@@\n d\n-e\n+E\n@@\n f\n+g\n*** End of File"
+       "@@ -1,6 +1,7 @@\n a\n-b\n+B\n c\n d\n-e\n+E\n f\n+g\n"
+       "a\nB\nc\nd\nE\nf\ng\n");
+  (* streaming parser *)
+  let push deltas =
+    let parser = Patch.create_streaming_parser () in
+    List.map (Patch.push_delta parser) deltas
+  in
+  check "upstream streaming streams_complete_lines_before_end"
+    (push
+       [ "*** Begin Patch\n*** Add File: src/hello.txt\n+hello\n+wor";
+         "ld\n" ]
+     = [ Ok [ Patch.Add_file { path = "src/hello.txt";
+                                contents = "hello\n" } ];
+         Ok [ Patch.Add_file { path = "src/hello.txt";
+                                contents = "hello\nworld\n" } ] ]
+     && push [ "*** Begin Patch\n*** Delete File: gone.txt"; "\n" ]
+        = [ Ok [];
+            Ok [ Patch.Delete_file { path = "gone.txt" } ] ]);
+  check "upstream streaming environment_id_mode"
+    (let parser = Patch.create_streaming_parser () in
+     (match
+        Patch.push_delta parser
+          "*** Begin Patch\n*** Environment ID: remote\n*** Add File: src/hello.txt\n+hello\n*** End Patch\n"
+      with
+      | Ok [ Patch.Add_file _ ] ->
+          parser.Patch.environment_id = Some "remote"
+      | _ -> false)
+     && push
+          [ "*** Begin Patch\n*** Environment ID: first\n*** Environment ID: second\n" ]
+        = [ Error
+              (Patch.Invalid_patch
+                 "apply_patch environment_id cannot be specified more than once") ]
+     && push [ "*** Begin Patch\n*** Environment ID:   \n" ]
+        = [ Error
+              (Patch.Invalid_patch
+                 "apply_patch environment_id cannot be empty") ]);
+  check "upstream streaming large_patch_split_by_character"
+    (let patch =
+       "*** Begin Patch\n*** Add File: a.md\n+# Notes\n+\n*** Update File: b.rs\n@@ impl\n-old\n+new\n ctx\n*** Delete File: c.rs\n*** Update File: d.rs\n*** Move to: e.rs\n@@ fn\n-old\n+new\n*** Add File: f.json\n+{}\n*** Update File: README.md\n@@ Dev\n ctx\n*** Delete File: g.md\n*** End Patch"
+     in
+     let parser = Patch.create_streaming_parser () in
+     let counts = ref [] in
+     let last = ref [] in
+     String.iter
+       (fun ch ->
+         match Patch.push_delta parser (String.make 1 ch) with
+         | Ok hunks when hunks <> [] ->
+             let n = List.length hunks in
+             (match !counts with
+              | prev :: _ when n <= prev -> ()
+              | _ -> counts := n :: !counts);
+             last := hunks
+         | _ -> ())
+       patch;
+     List.rev !counts = [ 1; 2; 3; 4; 5; 6; 7 ]
+     && List.length !last = 7);
+  check "upstream streaming indented_update_markers_context"
+    (match
+       push
+         [ "*** Begin Patch\n*** Update File: a.txt\n@@\n-old a\n+new a\n *** Update File: b.txt\n@@\n-old b\n+new b\n*** End Patch\n" ]
+     with
+     | [ Ok [ Patch.Update_file { chunks = [ first; _ ]; _ } ] ] ->
+         first.Patch.old_lines
+         = [ "old a"; "*** Update File: b.txt" ]
+         && first.Patch.context_line_indices = [ (1, 1) ]
+     | _ -> false);
+  check "upstream streaming preserves_bare_empty_update_lines"
+    (match
+       push
+         [ "*** Begin Patch\n*** Update File: file.txt\n@@\n context before\n\n context after\n*** End Patch\n" ]
+     with
+     | [ Ok [ Patch.Update_file { chunks = [ chunk ]; _ } ] ] ->
+         chunk.Patch.old_lines
+         = [ "context before"; ""; "context after" ]
+         && chunk.Patch.context_line_indices
+            = [ (0, 0); (1, 1); (2, 2) ]
+     | _ -> false);
+  check "upstream streaming ignores_empty_after_end_of_file"
+    (match
+       push
+         [ "*** Begin Patch\n*** Update File: file.txt\n@@\n+quux\n*** End of File\n\n*** End Patch\n" ]
+     with
+     | [ Ok [ Patch.Update_file { chunks = [ chunk ]; _ } ] ] ->
+         chunk.Patch.is_end_of_file
+     | _ -> false);
+  check "upstream streaming matches_line_ending_behavior"
+    ((match
+        push
+          [ "*** Begin Patch\r\n*** Update File: file.txt\r\n@@\r\n-old\r\n+new\r\n*** End Patch\r\n" ]
+      with
+      | [ Ok [ Patch.Update_file { chunks = [ chunk ]; _ } ] ] ->
+          chunk.Patch.old_lines = [ "old" ]
+      | _ -> false)
+     && (match
+           push
+             [ "*** Begin Patch\r\n*** Update File: file.txt\r\n@@\r\n-old\r\r\n+new\r\n*** End Patch\r\n" ]
+         with
+         | [ Ok [ Patch.Update_file { chunks = [ chunk ]; _ } ] ] ->
+             chunk.Patch.old_lines = [ "old\r" ]
+         | _ -> false));
+  check "upstream streaming finish_final_line_without_newline"
+    (let parser = Patch.create_streaming_parser () in
+     ignore
+       (Patch.push_delta parser
+          "*** Begin Patch\n*** Add File: file.txt\n+hello\n*** End Patch");
+     Patch.finish parser
+     = Ok [ Patch.Add_file { path = "file.txt";
+                              contents = "hello\n" } ]);
+  check "upstream streaming finish_requires_end_patch"
+    (let parser = Patch.create_streaming_parser () in
+     ignore
+       (Patch.push_delta parser
+          "*** Begin Patch\n*** Add File: file.txt\n+hello\n");
+     Patch.finish parser
+     = Error
+         (Patch.Invalid_patch
+            "The last line of the patch must be '*** End Patch'"));
+  check "upstream streaming rejects_content_after_end_patch"
+    (push
+       [ "*** Begin Patch\n*** Add File: file.txt\n+hello\n*** End Patch\nextra\n" ]
+     = [ Error
+           (Patch.Invalid_patch
+              "The last line of the patch must be '*** End Patch'") ]
+     && push
+          [ "*** Begin Patch\n*** Add File: file.txt\n+hello\n*** End Patch\n \t\n" ]
+        = [ Ok [ Patch.Add_file { path = "file.txt";
+                                   contents = "hello\n" } ] ]);
+  check "upstream streaming returns_errors"
+    (let header_error line =
+       Patch.Invalid_hunk
+         { message =
+             "'bad' is not a valid hunk header. Valid hunk headers: '*** Add File: {path}', '*** Delete File: {path}', '*** Update File: {path}'";
+           line_number = line }
+     in
+     push [ "bad\n" ]
+     = [ Error
+           (Patch.Invalid_patch
+              "The first line of the patch must be '*** Begin Patch'") ]
+     && push [ "*** Begin Patch\n"; "bad\n" ]
+        = [ Ok []; Error (header_error 2) ]
+     && push [ "*** Begin Patch\n*** Add File: file.txt\nbad\n" ]
+        = [ Error (header_error 3) ]
+     && push
+          [ "*** Begin Patch\n*** Update File: file.txt\n*** End Patch\n" ]
+        = [ Error
+              (Patch.Invalid_hunk
+                 { message =
+                     "Update file hunk for path 'file.txt' is empty";
+                   line_number = 2 }) ]
+     && push
+          [ "*** Begin Patch\n*** Update File: file.txt\n@@\n*** End Patch\n" ]
+        = [ Error
+              (Patch.Invalid_hunk
+                 { message = "Update hunk does not contain any lines";
+                   line_number = 4 }) ]
+     && push
+          [ "*** Begin Patch\n*** Update File: file.txt\n@@\n@@\n" ]
+        = [ Error
+              (Patch.Invalid_hunk
+                 { message =
+                     "Unexpected line found in update hunk: '@@'. Every line should start with ' ' (context line), '+' (added line), or '-' (removed line)";
+                   line_number = 4 }) ]
+     && push
+          [ "*** Begin Patch\n*** Update File: file.txt\n@@\n-old\nbad\n" ]
+        = [ Error
+              (Patch.Invalid_hunk
+                 { message =
+                     "Expected update hunk to start with a @@ context marker, got: 'bad'";
+                   line_number = 5 }) ])
+
+(* ---- upstream unit-test semantics: tools tool_spec (10)
+   + tool_search (5) + mcp_tool (6) + tool_output (1),
+   fix round 16. *)
+let () =
+  let fn name description : Spec.responses_api_tool =
+    { Spec.name; description; strict = false; defer_loading = None;
+      parameters = Spec.schema_object [] None None;
+      output_schema = None }
+  in
+  let freeform name : Spec.freeform_tool =
+    { Spec.name; description = "Apply a patch"; defer_loading = None;
+      format =
+        { Spec.format_type = "grammar"; syntax = "lark";
+          definition = "start: \"patch\"" } }
+  in
+  let render spec = Json.to_string (Spec.spec_to_json spec) in
+  check "upstream tool_spec name_covers_all_variants"
+    (Spec.spec_name (Spec.Function (fn "lookup_order" "x"))
+     = "lookup_order"
+     && Spec.spec_name
+          (Spec.Namespace
+             { Spec.name = "mcp__demo__"; description = "Demo";
+               tools = [] })
+        = "mcp__demo__"
+     && Spec.spec_name
+          (Spec.Tool_search
+             { execution = "sync"; description = "Search";
+               parameters = Spec.schema_object [] None None })
+        = "tool_search"
+     && Spec.spec_name
+          (Spec.Web_search
+             { external_web_access = Some true;
+               indexed_web_access = None; filters = None;
+               user_location = None; search_context_size = None;
+               search_content_types = None })
+        = "web_search"
+     && Spec.spec_name (Spec.Freeform (freeform "exec")) = "exec");
+  check "upstream tool_spec web_search_config_converts"
+    (render
+       (Spec.Web_search
+          { external_web_access = None; indexed_web_access = None;
+            filters =
+              Some { Spec.allowed_domains = Some [ "example.com" ] };
+            user_location =
+              Some
+                { Spec.location_type = "approximate";
+                  country = Some "US"; region = Some "California";
+                  city = Some "San Francisco";
+                  timezone = Some "America/Los_Angeles" };
+            search_context_size = None; search_content_types = None })
+     = {|{"type":"web_search","filters":{"allowed_domains":["example.com"]},"user_location":{"type":"approximate","country":"US","region":"California","city":"San Francisco","timezone":"America/Los_Angeles"}}|});
+  check "upstream tool_spec create_tools_json_top_level_name"
+    (Json.to_string
+       (Spec.create_tools_json_for_responses_api
+          [ Spec.Function
+              { (fn "demo" "A demo tool") with
+                Spec.parameters =
+                  Spec.schema_object
+                    [ ("foo", Spec.schema_string None) ] None None } ])
+     = {|[{"type":"function","name":"demo","description":"A demo tool","strict":false,"parameters":{"type":"object","properties":{"foo":{"type":"string"}}}}]|});
+  let lite_specs =
+    [ Spec.Tool_search
+        { execution = "client"; description = "Search tools";
+          parameters = Spec.schema_object [] None None };
+      Spec.Function (fn "lookup_order" "lookup_order tool");
+      Spec.Namespace
+        { Spec.name = "editor"; description = "Editing tools";
+          tools = [ Spec.Namespace_function (fn "edit" "edit tool") ] };
+      Spec.Freeform
+        { (freeform "exec") with Spec.description = "Run code";
+          format =
+            { Spec.format_type = "grammar"; syntax = "lark";
+              definition = "start: /.+/" } };
+      Spec.Namespace
+        { Spec.name = "functions";
+          description = "Existing default tools";
+          tools =
+            [ Spec.Namespace_function (fn "existing" "existing tool") ] };
+      Spec.Function (fn "last" "last tool") ]
+  in
+  check "upstream tool_spec responses_lite_groups_default_tools"
+    (let lite =
+       Json.to_string
+         (Spec.create_tools_json_for_responses_lite lite_specs)
+     in
+     contains lite "\"name\":\"functions\""
+     && contains lite "\"description\":\"Existing default tools\""
+     && contains lite "\"name\":\"lookup_order\""
+     && contains lite "\"name\":\"exec\""
+     && contains lite "\"name\":\"existing\""
+     && contains lite "\"name\":\"last\""
+     && contains lite "\"name\":\"editor\"");
+  check "upstream tool_spec responses_lite_empty_description"
+    (contains
+       (Json.to_string
+          (Spec.create_tools_json_for_responses_lite
+             [ Spec.Function (fn "lookup_order" "lookup_order tool") ]))
+       "\"description\":\"\"");
+  check "upstream tool_spec responses_lite_no_empty_namespace"
+    (Spec.create_tools_json_for_responses_lite
+       [ Spec.Namespace
+           { Spec.name = "functions";
+             description = "Empty default tools"; tools = [] } ]
+     = Json.Array []);
+  check "upstream tool_spec raw_tool_json_matches_value"
+    (Spec.create_tools_raw_json_for_responses_api
+       [ Spec.Function (fn "demo" "A demo tool") ]
+     = Json.to_string
+         (Spec.create_tools_json_for_responses_api
+            [ Spec.Function (fn "demo" "A demo tool") ]));
+  check "upstream tool_spec namespace_wire_shape"
+    (render
+       (Spec.Namespace
+          { Spec.name = "mcp__demo__"; description = "Demo tools";
+            tools =
+              [ Spec.Namespace_function
+                  { (fn "lookup_order" "Look up an order") with
+                    Spec.parameters =
+                      Spec.schema_object
+                        [ ("order_id", Spec.schema_string None) ]
+                        None None };
+                Spec.Namespace_custom (freeform "apply_patch") ] })
+     = {|{"type":"namespace","name":"mcp__demo__","description":"Demo tools","tools":[{"type":"function","name":"lookup_order","description":"Look up an order","strict":false,"parameters":{"type":"object","properties":{"order_id":{"type":"string"}}}},{"type":"custom","name":"apply_patch","description":"Apply a patch","format":{"type":"grammar","syntax":"lark","definition":"start: \"patch\""}}]}|});
+  check "upstream tool_spec web_search_wire_shape"
+    (render
+       (Spec.Web_search
+          { external_web_access = Some true;
+            indexed_web_access = Some true;
+            filters =
+              Some { Spec.allowed_domains = Some [ "example.com" ] };
+            user_location =
+              Some
+                { Spec.location_type = "approximate";
+                  country = Some "US"; region = Some "California";
+                  city = Some "San Francisco";
+                  timezone = Some "America/Los_Angeles" };
+            search_context_size = Some "high";
+            search_content_types = Some [ "text"; "image" ] })
+     = {|{"type":"web_search","external_web_access":true,"indexed_web_access":true,"filters":{"allowed_domains":["example.com"]},"user_location":{"type":"approximate","country":"US","region":"California","city":"San Francisco","timezone":"America/Los_Angeles"},"search_context_size":"high","search_content_types":["text","image"]}|});
+  check "upstream tool_spec tool_search_wire_shape"
+    (render
+       (Spec.Tool_search
+          { execution = "sync"; description = "Search app tools";
+            parameters =
+              Spec.schema_object
+                [ ( "query",
+                    Spec.schema_string (Some "Tool search query") ) ]
+                (Some [ "query" ])
+                (Some (Spec.Additional_bool false)) })
+     = {|{"type":"tool_search","execution":"sync","description":"Search app tools","parameters":{"type":"object","properties":{"query":{"type":"string","description":"Tool search query"}},"required":["query"],"additionalProperties":false}}|});
+  (* tool_search *)
+  let entry_text spec =
+    match Search.entry_of_spec spec with
+    | Some entry -> entry.Search.search_text
+    | None -> "<none>"
+  in
+  let loadable_names spec =
+    match Search.entry_of_spec spec with
+    | Some entry ->
+        List.map Spec.tool_name_to_string
+          (Search.entry_tool_names entry)
+    | None -> []
+  in
+  check "upstream tool_search shared_specs_preserve_results"
+    (loadable_names (Spec.Function (fn "lookup" "Look up an item"))
+     = [ "lookup" ]
+     && loadable_names (Spec.Freeform (freeform "patch")) = [ "patch" ]
+     && loadable_names
+          (Spec.Namespace
+             { Spec.name = "example"; description = "";
+               tools =
+                 [ Spec.Namespace_function
+                     (fn "lookup" "Look up an item");
+                   Spec.Namespace_custom (freeform "patch") ] })
+        = [ "examplelookup"; "examplepatch" ]
+     && loadable_names
+          (Spec.Namespace
+             { Spec.name = "empty"; description = ""; tools = [] })
+        = []);
+  check "upstream tool_search top_level_function_default_namespace"
+    (entry_text
+       (Spec.Function (fn "lookup_order" "Look up an order"))
+     = "lookup_order lookup order Look up an order"
+     && (match
+           Search.entry_of_spec
+             (Spec.Function (fn "lookup_order" "Look up an order"))
+         with
+         | Some entry -> (
+             match Search.entry_to_loadable_spec entry with
+             | Spec.Loadable_namespace ns ->
+                 ns.Spec.name = "functions"
+                 && ns.Spec.description = ""
+                 && (match ns.Spec.tools with
+                     | [ Spec.Namespace_function tool ] ->
+                         tool.Spec.defer_loading = Some true
+                         && tool.Spec.output_schema = None
+                     | _ -> false)
+             | _ -> false)
+         | None -> false));
+  check "upstream tool_search top_level_custom_searchable"
+    (entry_text (Spec.Freeform (freeform "apply_patch"))
+     = "apply_patch Apply a patch lark");
+  check "upstream tool_search default_text_namespace_metadata_once"
+    (let schedule =
+       Spec.with_description
+         (Spec.schema_object
+            [ ( "timezone",
+                Spec.schema_string (Some "IANA timezone.") ) ]
+            None None)
+         (Some "Schedule settings.")
+     in
+     let parameters =
+       Spec.with_description
+         (Spec.schema_object
+            [ ("mode", Spec.schema_string (Some "Update mode."));
+              ("schedule", schedule) ]
+            None None)
+         (Some "Automation options.")
+     in
+     entry_text
+       (Spec.Namespace
+          { Spec.name = "codex_app";
+            description = "Manage Codex automations.";
+            tools =
+              [ Spec.Namespace_function
+                  { (fn "automation_update"
+                       "Create or update automations.")
+                    with Spec.parameters } ] })
+     = "codex_app Manage Codex automations. automation_update automation update Create or update automations. Automation options. mode Update mode. schedule Schedule settings. timezone IANA timezone.");
+  check "upstream tool_search mixed_namespaced_searchable"
+    (entry_text
+       (Spec.Namespace
+          { Spec.name = "editor"; description = "Editing tools";
+            tools =
+              [ Spec.Namespace_function
+                  (fn "lookup_order" "Look up an order");
+                Spec.Namespace_custom (freeform "apply_patch") ] })
+     = "editor Editing tools lookup_order lookup order Look up an order apply_patch Apply a patch lark");
+  (* mcp_tool *)
+  let mcp_info name description input output : Mcp.tool_info =
+    { Mcp.server_name = "srv"; raw_tool_name = name;
+      callable_namespace = "mcp__srv__"; callable_name = name;
+      namespace_description = None; description = Some description;
+      input_schema = input; output_schema = output;
+      supports_parallel_tool_calls = false; connector_id = None;
+      environment_id = None }
+  in
+  let json_of_string s =
+    match Json.of_string s with Ok v -> v | Error _ -> Json.Null
+  in
+  check "upstream mcp_tool schema_max_bytes_utf8_threshold"
+    (let description =
+       String.concat "" (List.init 400 (fun _ -> "parameter guidance \xc3\xa9 "))
+     in
+     let input =
+       json_of_string
+         (Printf.sprintf
+            {|{"type":"object","properties":{"query":{"type":"string","description":"%s"}},"required":["query"],"additionalProperties":false}|}
+            description)
+     in
+     let schema_bytes = String.length (Json.to_string input) in
+     let compacted =
+       Mcp.parse_mcp_tool ~schema_max_bytes:(schema_bytes - 1)
+         (mcp_info "search" "Search" input None)
+     in
+     let expanded =
+       Mcp.parse_mcp_tool ~schema_max_bytes:schema_bytes
+         (mcp_info "search" "Search" input None)
+     in
+     Json.to_string (Spec.schema_to_json compacted.Mcp.input_schema)
+     = {|{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}|}
+     && contains
+          (Json.to_string (Spec.schema_to_json expanded.Mcp.input_schema))
+          "parameter guidance");
+  check "upstream mcp_tool parse_inserts_empty_properties"
+    (let definition =
+       Mcp.parse_mcp_tool
+         (mcp_info "no_props" "No properties"
+            (json_of_string {|{"type":"object"}|}) None)
+     in
+     definition.Mcp.name = "no_props"
+     && Json.to_string (Spec.schema_to_json definition.Mcp.input_schema)
+        = {|{"type":"object","properties":{}}|}
+     && (match definition.Mcp.output_schema with
+         | Some schema ->
+             contains (Json.to_string schema)
+               "\"structuredContent\":{}"
+         | None -> false)
+     && not definition.Mcp.defer_loading);
+  check "upstream mcp_tool agent_plugin_bounds_description"
+    (let description =
+       String.make (Mcp.max_mcp_tool_description_bytes - 1) 'a'
+       ^ "\xc3\xa9"
+     in
+     let parsed =
+       Mcp.parse_agent_plugin_mcp_tool
+         (mcp_info "bounded_description" description
+            (json_of_string {|{"type":"object"}|}) None)
+     in
+     String.length parsed.Mcp.description
+     = Mcp.max_mcp_tool_description_bytes - 1);
+  check "upstream mcp_tool legacy_preserves_long_description"
+    (let description =
+       String.make (Mcp.max_mcp_tool_description_bytes + 100) 'a'
+     in
+     (Mcp.parse_mcp_tool
+        (mcp_info "legacy_description" description
+           (json_of_string {|{"type":"object"}|}) None))
+       .Mcp.description
+     = description);
+  check "upstream mcp_tool preserves_top_level_output_schema"
+    (let definition =
+       Mcp.parse_mcp_tool
+         (mcp_info "with_output" "Has output schema"
+            (json_of_string {|{"type":"object"}|})
+            (Some
+               (json_of_string
+                  {|{"properties":{"result":{"properties":{"nested":{}}}},"required":["result"]}|})))
+     in
+     match definition.Mcp.output_schema with
+     | Some schema ->
+         contains (Json.to_string schema) "\"nested\":{}"
+     | None -> false);
+  check "upstream mcp_tool preserves_output_without_inferred_type"
+    (let definition =
+       Mcp.parse_mcp_tool
+         (mcp_info "with_enum_output" "Has enum output schema"
+            (json_of_string {|{"type":"object"}|})
+            (Some (json_of_string {|{"enum":["ok","error"]}|})))
+     in
+     match definition.Mcp.output_schema with
+     | Some schema ->
+         contains (Json.to_string schema)
+           "\"structuredContent\":{\"enum\":[\"ok\",\"error\"]}"
+     | None -> false);
+  (* tool_output *)
+  check "upstream tool_output code_mode_text_preserves_message"
+    (let module Surface =
+       Codex_tools.Codex_tool_lifecycle_analytics_surface
+     in
+     let item fields = Json.Object fields in
+     Surface.content_items_to_code_mode_text
+       [ item [ ("type", Json.String "input_text");
+                ("text", Json.String "Input text") ];
+         item [ ("type", Json.String "output_text");
+                ("text", Json.String "Output text") ];
+         item [ ("type", Json.String "input_image");
+                ("file_id", Json.String "file_123") ];
+         item [ ("type", Json.String "input_image");
+                ( "image_url",
+                  Json.String "data:image/png;base64,abc" ) ];
+         item [ ("type", Json.String "input_audio");
+                ( "audio_url",
+                  Json.String "data:audio/wav;base64,def" ) ];
+         item [ ("type", Json.String "input_audio");
+                ("file_id", Json.String "file_audio") ] ]
+     = "Input text\nOutput text\nfile_123\ndata:image/png;base64,abc\ndata:audio/wav;base64,def\nfile_audio")
+
+(* ---- upstream unit-test semantics: tools json_schema
+   (44), fix round 16.  Serialized-schema semantics. *)
+let () =
+  let module Schema = Codex_tools.Codex_json_schema in
+  let render input =
+    match Json.of_string input with
+    | Error _ -> "json-error"
+    | Ok value -> (
+        match Schema.parse_tool_input_schema_result value with
+        | Ok schema -> Json.to_string (Spec.schema_to_json schema)
+        | Error e -> "error:" ^ e)
+  in
+  let eq name input expected = check_eq name expected (render input) in
+  let has name input needles =
+    let rendered = render input in
+    check name (List.for_all (contains rendered) needles)
+  in
+  let hasnt name input needles =
+    let rendered = render input in
+    check name
+      (List.for_all (fun n -> not (contains rendered n)) needles)
+  in
+  check "upstream json_schema catalog_preserve_no_normalization"
+    (match
+       Schema.parse_catalog_tool_parameters
+         {|{"type":"object","properties":{"paths":{"type":"array"}},"$defs":{"unused":{"type":"string"}}}|}
+     with
+     | Ok schema ->
+         Json.to_string (Spec.schema_to_json schema)
+         = {|{"type":"object","properties":{"paths":{"type":"array"}},"$defs":{"unused":{"type":"string"}}}|}
+     | Error _ -> false);
+  check "upstream json_schema catalog_reject_invalid_shapes"
+    (List.for_all
+       (fun (input, reason) ->
+         Schema.parse_catalog_tool_parameters input = Error reason)
+       [ ("", "schema is not valid JSON");
+         ("null", "schema must declare an object type");
+         ("{}", "schema must declare an object type");
+         ({|{"type":"array"}|}, "schema must declare an object type");
+         ( {|{"type":"object","properties":{"text":{"type":"unsupported"}}}|},
+           "schema uses unsupported JSON Schema structures" ) ]);
+  eq "upstream json_schema coerces_boolean_schemas" "true"
+    {|{"type":"string"}|};
+  eq "upstream json_schema infers_object_defaults_properties"
+    {|{"properties":{"query":{"description":"search query"}}}|}
+    {|{"type":"object","properties":{"query":{}}}|};
+  eq "upstream json_schema unrecognized_object_to_empty"
+    {|{"description":"Ticket identifier","title":"Ticket ID"}|} "{}";
+  eq "upstream json_schema integer_and_array_items"
+    {|{"type":"object","properties":{"page":{"type":"integer"},"tags":{"type":"array"}}}|}
+    {|{"type":"object","properties":{"page":{"type":"integer"},"tags":{"type":"array","items":{"type":"string"}}}}|};
+  has "upstream json_schema sanitizes_additional_properties"
+    {|{"type":"object","additionalProperties":{"required":["value"],"properties":{"value":{"anyOf":[{"type":"string"},{"type":"number"}]}}}}|}
+    [ "\"additionalProperties\""; "\"anyOf\"" ];
+  eq "upstream json_schema bool_additional_properties_only"
+    {|{"additionalProperties":false}|}
+    {|{"type":"object","properties":{},"additionalProperties":false}|};
+  eq "upstream json_schema number_from_numeric_keywords"
+    {|{"minimum":1}|} {|{"type":"number"}|};
+  eq "upstream json_schema number_from_multiple_of"
+    {|{"multipleOf":5}|} {|{"type":"number"}|};
+  check "upstream json_schema string_from_enum_const_format"
+    (render {|{"enum":["fast","safe"]}|}
+     = {|{"type":"string","enum":["fast","safe"]}|}
+     && render {|{"const":"file"}|}
+        = {|{"type":"string","enum":["file"]}|}
+     && render {|{"format":"date-time"}|} = {|{"type":"string"}|});
+  eq "upstream json_schema preserves_empty" "{}" "{}";
+  eq "upstream json_schema preserves_nested_empty"
+    {|{"type":"object","properties":{"metadata":{"properties":{"extra":{}}}}}|}
+    {|{"type":"object","properties":{"metadata":{"type":"object","properties":{"extra":{}}}}}|};
+  eq "upstream json_schema array_from_prefix_items"
+    {|{"prefixItems":[{"type":"string"}]}|}
+    {|{"type":"array","items":{"type":"string"}}|};
+  eq "upstream json_schema bool_additional_on_inferred_object"
+    {|{"type":"object","properties":{"metadata":{"additionalProperties":true}}}|}
+    {|{"type":"object","properties":{"metadata":{"type":"object","properties":{},"additionalProperties":true}}}|};
+  eq "upstream json_schema object_from_schema_additional_only"
+    {|{"additionalProperties":{"type":"string"}}|}
+    {|{"type":"object","properties":{},"additionalProperties":{"type":"string"}}|};
+  eq "upstream json_schema rewrites_const_single_enum"
+    {|{"const":"tagged"}|} {|{"type":"string","enum":["tagged"]}|};
+  eq "upstream json_schema rejects_singleton_null"
+    {|{"type":"null"}|}
+    "error:tool input schema must not be a singleton null type";
+  eq "upstream json_schema nullable_object_union_properties"
+    {|{"type":["object","null"]}|}
+    {|{"type":["object","null"],"properties":{}}|};
+  eq "upstream json_schema nullable_array_union_items"
+    {|{"type":["array","null"]}|}
+    {|{"type":["array","null"],"items":{"type":"string"}}|};
+  has "upstream json_schema nested_nullable_any_of"
+    {|{"type":"object","properties":{"open":{"anyOf":[{"type":"array","items":{"type":"object","properties":{"ref_id":{"type":"string"},"lineno":{"anyOf":[{"type":"integer"},{"type":"null"}]}},"required":["ref_id"],"additionalProperties":false}},{"type":"null"}]}}}|}
+    [ "\"anyOf\""; "\"ref_id\""; "\"lineno\"" ];
+  has "upstream json_schema nested_nullable_type_union"
+    {|{"type":"object","properties":{"nickname":{"type":["string","null"],"description":"Optional nickname"}},"required":["nickname"],"additionalProperties":false}|}
+    [ "\"type\":[\"string\",\"null\"]"; "Optional nickname" ];
+  eq "upstream json_schema nested_any_of_property"
+    {|{"type":"object","properties":{"query":{"anyOf":[{"type":"string"},{"type":"number"}]}}}|}
+    {|{"type":"object","properties":{"query":{"anyOf":[{"type":"string"},{"type":"number"}]}}}|};
+  eq "upstream json_schema nested_one_of_property"
+    {|{"type":"object","properties":{"query":{"oneOf":[{"const":"exact"},{"type":"number"}]}}}|}
+    {|{"type":"object","properties":{"query":{"oneOf":[{"type":"string","enum":["exact"]},{"type":"number"}]}}}|};
+  has "upstream json_schema nested_all_of_property"
+    {|{"type":"object","properties":{"query":{"allOf":[{"type":"string"},{"description":"unrecognized by itself"}]}}}|}
+    [ "\"allOf\""; "\"type\":\"string\"" ];
+  eq "upstream json_schema type_unions_not_any_of"
+    {|{"type":["string","null"],"description":"optional string"}|}
+    {|{"type":["string","null"],"description":"optional string"}|};
+  has "upstream json_schema explicit_enum_type_union"
+    {|{"type":["string","null"],"enum":["short","medium","long"],"description":"optional response length"}|}
+    [ "\"enum\":[\"short\",\"medium\",\"long\"]" ];
+  let big = String.make 5500 'x' in
+  hasnt "upstream json_schema large_compacts_descriptions_only"
+    (Printf.sprintf
+       {|{"type":"object","description":"%s","properties":{"metadata":{"$ref":"#/$defs/metadata","encrypted":true}},"$defs":{"metadata":{"type":"string","description":"Metadata value"}}}|}
+       big)
+    [ big; "Metadata value" ];
+  has "upstream json_schema large_ignores_dropped_metadata_budget"
+    (Printf.sprintf
+       {|{"type":"object","description":"%s","properties":{"query":{"type":"string"}}}|}
+       big)
+    [ "\"query\"" ];
+  hasnt "upstream json_schema large_stops_after_dropping_defs"
+    (Printf.sprintf
+       {|{"type":"object","properties":{"query":{"type":"string"}},"$defs":{"unused":{"type":"string","description":"%s"}}}|}
+       big)
+    [ big ];
+  has "upstream json_schema large_strips_desc_keeps_property"
+    (Printf.sprintf
+       {|{"type":"object","description":"%s","properties":{"description":{"type":"string","description":"User-facing description value"}}}|}
+       big)
+    [ "\"description\":{\"type\":\"string\"}" ];
+  eq "upstream json_schema large_prunes_compositions_last"
+    (Printf.sprintf
+       {|{"type":"object","properties":{"choice":{"anyOf":[{"type":"string","enum":["%s"]}]}}}|}
+       big)
+    {|{"type":"object","properties":{"choice":{}}}|};
+  hasnt "upstream json_schema large_prunes_single_variant"
+    (Printf.sprintf
+       {|{"type":"object","properties":{"choice":{"anyOf":[{"type":"string"},{"type":"string","enum":["%s"]}]}}}|}
+       big)
+    [ big ];
+  has "upstream json_schema large_preserves_enum_literal_descs"
+    (Printf.sprintf
+       {|{"type":"object","description":"%s","properties":{"choice":{"enum":[{"description":"first literal","id":1},{"description":"second literal","id":2}]}}}|}
+       big)
+    [ "first literal"; "second literal" ];
+  has "upstream json_schema preserves_string_enum_constraints"
+    {|{"type":"object","properties":{"kind":{"type":"const","const":"tagged"},"response_length":{"type":"enum","enum":["short","medium","long"]},"pair":{"enum":["one","two"]}}}|}
+    [ "\"tagged\""; "\"short\""; "\"one\"" ];
+  hasnt "upstream json_schema refs_prune_unreachable_defs"
+    {|{"type":"object","properties":{"user":{"$ref":"#/$defs/User"}},"$defs":{"User":{"type":"object","properties":{"name":{"type":"string"}}},"Unused":{"type":"string"}}}|}
+    [ "Unused" ];
+  has "upstream json_schema refs_from_properties_named_def_tables"
+    {|{"type":"object","properties":{"$defs":{"$ref":"#/$defs/User"}},"$defs":{"User":{"type":"string"},"Unused":{"type":"boolean"}}}|}
+    [ "\"User\":{\"type\":\"string\"}" ];
+  has "upstream json_schema collects_refs_child_keywords"
+    {|{"type":"object","properties":{"list":{"type":"array","items":{"$ref":"#/$defs/Item"}},"extra":{"type":"object","additionalProperties":{"$ref":"#/$defs/Extra"}},"choice":{"anyOf":[{"$ref":"#/$defs/Choice"}]},"exclusive":{"oneOf":[{"$ref":"#/$defs/ExclusiveChoice"}]},"combined":{"allOf":[{"$ref":"#/$defs/Combined"}]}},"$defs":{"Item":{"type":"string"},"Extra":{"type":"string"},"Choice":{"type":"string"},"ExclusiveChoice":{"type":"string"},"Combined":{"type":"string"},"Unused":{"type":"boolean"}}}|}
+    [ "\"Item\""; "\"Extra\""; "\"Choice\""; "\"Combined\"" ];
+  has "upstream json_schema handles_cyclic_local_refs"
+    {|{"type":"object","properties":{"node":{"$ref":"#/$defs/Node"}},"$defs":{"Node":{"type":"object","properties":{"next":{"$ref":"#/$defs/Node"}}}}}|}
+    [ "\"Node\""; "\"next\"" ];
+  has "upstream json_schema preserves_legacy_definitions"
+    {|{"type":"object","properties":{"user":{"$ref":"#/definitions/User"}},"definitions":{"User":{"type":"object","properties":{"profile":{"$ref":"#/definitions/Profile"}}},"Profile":{"type":"string"},"Unused":{"type":"boolean"}}}|}
+    [ "\"definitions\""; "\"Profile\"" ];
+  has "upstream json_schema preserves_unresolved_external_refs"
+    {|{"type":"object","properties":{"missing":{"$ref":"#/$defs/Missing"},"remote":{"$ref":"https://example.com/schema.json"}},"$defs":{"Unused":{"type":"string"}}}|}
+    [ "Missing"; "https://example.com/schema.json" ];
+  has "upstream json_schema preserves_nested_defs_ref_parent"
+    {|{"type":"object","properties":{"name":{"$ref":"#/$defs/User/properties/name"}},"$defs":{"User":{"type":"object","properties":{"name":{"type":"string"}}},"Unused":{"type":"boolean"}}}|}
+    [ "\"User\"" ];
+  has "upstream json_schema preserves_percent_encoded_refs"
+    {|{"type":"object","properties":{"user":{"$ref":"#/$defs/User%20Name"},"profile":{"$ref":"#/%24defs/Profile%7E0Name"}},"$defs":{"User Name":{"type":"string"},"Profile~Name":{"type":"string"},"Unused":{"type":"boolean"}}}|}
+    [ "User Name"; "Profile~Name" ];
+  hasnt "upstream json_schema drops_malformed_definition_tables"
+    {|{"type":"object","properties":{"user":{"$ref":"#/$defs/User"}},"$defs":["not","an","object"]}|}
+    [ "\"$defs\":[" ]
+
+(* ---- upstream unit-test semantics: ext/goal backend
+   tools-owned subset, fix round 16.  Accounting/
+   steering/runtime cases are root-owned (registered in
+   the verdict file, not pinned here). *)
+let () =
+  let module Assembly = Codex_tools.Codex_tool_registry_assembly in
+  let module Goals = Codex_tools.Codex_goals in
+  let dir = temp_dir "occx-upstream-goal" in
+  let make_host ?max_budget thread_id =
+    { (Assembly.default_host ~cwd:dir) with
+      Assembly.goal_thread_id = thread_id;
+      goal_store = Goals.create_store ();
+      max_goal_token_budget = max_budget }
+  in
+  let call assembly name arguments =
+    Assembly.dispatch_model_call assembly
+      { Assembly.call_id = "g1"; namespace = Some "goals"; name;
+        arguments; custom_input = None }
+  in
+  check "upstream goal installed_create_and_fill_empty_preview"
+    (let assembly = Assembly.build (make_host "th-goal-1") in
+     let created =
+       call assembly "create_goal"
+         {|{"objective":"Ship it","token_budget":10000}|}
+     in
+     let fetched = call assembly "get_goal" "{}" in
+     assembly.close ();
+     contains created "Ship it" && contains fetched "Ship it"
+     && contains fetched "\"tokenBudget\":10000");
+  check "upstream goal installed_apply_maximum_token_budget"
+    (let assembly =
+       Assembly.build (make_host ~max_budget:100 "th-goal-2")
+     in
+     let over =
+       call assembly "create_goal"
+         {|{"objective":"Too big","token_budget":101}|}
+     in
+     let defaulted =
+       call assembly "create_goal" {|{"objective":"Defaulted"}|}
+     in
+     assembly.close ();
+     contains over
+       "goal token budget 101 exceeds the maximum allowed goal token budget of 100"
+     && contains defaulted "\"tokenBudget\":100");
+  check "upstream goal ephemeral_preserve_specs_reject_execution"
+    (let assembly = Assembly.build (make_host "") in
+     let specs = Assembly.tools_json_text assembly in
+     let result =
+       call assembly "create_goal" {|{"objective":"Nope"}|}
+     in
+     assembly.close ();
+     contains specs "create_goal"
+     && contains result "Goal tools require a persistent thread.");
+  check "upstream goal hidden_when_disabled"
+    (let host =
+       { (make_host "th-goal-3") with Assembly.goals_enabled = false }
+     in
+     let assembly = Assembly.build host in
+     let specs = Assembly.tools_json_text assembly in
+     assembly.close ();
+     not (contains specs "create_goal"));
+  check "upstream goal only_replace_complete_goal"
+    (let assembly = Assembly.build (make_host "th-goal-4") in
+     ignore (call assembly "create_goal" {|{"objective":"First"}|});
+     let second =
+       call assembly "create_goal" {|{"objective":"Second"}|}
+     in
+     ignore
+       (call assembly "update_goal" {|{"status":"complete"}|});
+     let third =
+       call assembly "create_goal" {|{"objective":"Third"}|}
+     in
+     assembly.close ();
+     contains second "unfinished goal" && contains third "Third");
+  check "upstream goal update_can_stop"
+    (let assembly = Assembly.build (make_host "th-goal-5") in
+     ignore (call assembly "create_goal" {|{"objective":"Stop"}|});
+     let paused =
+       call assembly "update_goal" {|{"status":"paused"}|}
+     in
+     assembly.close ();
+     contains paused "\"status\":\"paused\"");
+  check "upstream goal update_rejects_resume_and_system_statuses"
+    (let assembly = Assembly.build (make_host "th-goal-6") in
+     ignore (call assembly "create_goal" {|{"objective":"Stay"}|});
+     let resumed =
+       call assembly "update_goal" {|{"status":"active"}|}
+     in
+     let limited =
+       call assembly "update_goal" {|{"status":"budget_limited"}|}
+     in
+     assembly.close ();
+     contains resumed "can only mark"
+     && contains limited "can only mark");
+  check "upstream goal service_sets_gets_and_clears"
+    (let store = Goals.create_store () in
+     let goal =
+       Goals.replace_thread_goal store ~thread_id:"th-svc"
+         ~objective:"Service goal" ~status:Goals.Active
+         ~token_budget:(Some 500) ~now_ms:1000
+     in
+     Goals.get_thread_goal store "th-svc" = Some goal
+     && Goals.delete_thread_goal store "th-svc"
+     && Goals.get_thread_goal store "th-svc" = None);
+  check "upstream goal service_max_budget_creation_and_updates"
+    (Goals.validate_goal_budget ~max_goal_token_budget:100
+       (Some 101)
+     = Error
+         "goal token budget 101 exceeds the maximum allowed goal token budget of 100"
+     && Goals.validate_goal_budget ~max_goal_token_budget:100
+          (Some 100)
+        = Ok ()
+     && Goals.validate_goal_budget (Some 0)
+        = Error "goal budgets must be positive when provided");
+  check "upstream goal budget_limit_status_promotion"
+    (Goals.status_after_budget_limit Goals.Active ~tokens_used:100
+       ~token_budget:(Some 100)
+     = Goals.Budget_limited
+     && Goals.status_after_budget_limit Goals.Active ~tokens_used:99
+          ~token_budget:(Some 100)
+        = Goals.Active);
+  check "upstream goal usage_limit_active_only"
+    (let store = Goals.create_store () in
+     ignore
+       (Goals.replace_thread_goal store ~thread_id:"th-limit"
+          ~objective:"Limited" ~status:Goals.Active
+          ~token_budget:None ~now_ms:1000);
+     match
+       Goals.usage_limit_active_thread_goal store "th-limit"
+         ~now_ms:2000
+     with
+     | Some goal -> goal.Goals.status = Goals.Usage_limited
+     | None -> false);
+  check "upstream goal external_mutation_permit_serializes"
+    (let permit = Goals.create_mutation_permit () in
+     Goals.prepare_external_mutation permit "owner-a" = Ok ()
+     && Goals.prepare_external_mutation permit "owner-b" <> Ok ()
+     && (Goals.release_external_mutation permit "owner-a";
+         Goals.prepare_external_mutation permit "owner-b" = Ok ()))
+
+(* ---- upstream unit-test semantics: request_user_input
+   (3) + unified_exec shell/login/hook subset + mcp
+   handler (7) + code-mode output (1) + mcp_result (4),
+   fix round 16. *)
+let () =
+  let module Assembly = Codex_tools.Codex_tool_registry_assembly in
+  let module Extra = Codex_tools.Codex_plan_view_image_context_tools in
+  let dir = temp_dir "occx-upstream-e" in
+  let question_args =
+    {|{"questions":[{"header":"Hdr","question":"Pick one","id":"pick_one","options":[{"label":"A","description":"A"},{"label":"B","description":"B"}]}]}|}
+  in
+  let ask_capture captured =
+    Some
+      (fun (args : Extra.request_user_input_args) ->
+        captured := Some args.Extra.is_blocking;
+        Ok {|{"answers":{}}|})
+  in
+  let dispatch_rui host =
+    let assembly = Assembly.build host in
+    let result =
+      Assembly.dispatch_model_call assembly
+        { Assembly.call_id = "call-1";
+          namespace = Some "message_user";
+          name = "request_user_input"; arguments = question_args;
+          custom_input = None }
+    in
+    assembly.close ();
+    result
+  in
+  check "upstream request_user_input rejects_restricted_threads"
+    (contains
+       (dispatch_rui
+          { (Assembly.default_host ~cwd:dir) with
+            Assembly.root_capabilities_restricted = true;
+            request_user_input = ask_capture (ref None) })
+       "request_user_input can only be used by the root thread");
+  check "upstream request_user_input non_blocking_outside_plan"
+    (let captured = ref None in
+     let result =
+       dispatch_rui
+         { (Assembly.default_host ~cwd:dir) with
+           Assembly.in_plan_mode = false;
+           request_user_input_available_modes =
+             [ Extra.Plan_mode; Extra.Default_mode ];
+           request_user_input = ask_capture captured }
+     in
+     contains result "answers" && !captured = Some false);
+  check "upstream request_user_input blocking_from_plan_mode"
+    (let captured = ref None in
+     let result =
+       dispatch_rui
+         { (Assembly.default_host ~cwd:dir) with
+           Assembly.in_plan_mode = true;
+           request_user_input_available_modes = [ Extra.Plan_mode ];
+           request_user_input = ask_capture captured }
+     in
+     contains result "answers" && !captured = Some true);
+  (* unified_exec shell derivation + login gate *)
+  let module Shell = Codex_tools.Codex_shell_snapshot_effect in
+  let module Spawn = Codex_tools.Codex_shell_spawn_environment in
+  let shell ty path : Shell.shell =
+    { Shell.shell_type = ty; shell_path = path }
+  in
+  check "upstream unified_exec default_shell_command_shape"
+    (Shell.derive_exec_args (shell Spawn.Shell_bash "/bin/bash")
+       ~login:true "echo hello"
+     = [ "/bin/bash"; "-lc"; "echo hello" ]);
+  check "upstream unified_exec explicit_bash_shell"
+    (Shell.derive_exec_args (shell Spawn.Shell_bash "/bin/bash")
+       ~login:false "echo hello"
+     = [ "/bin/bash"; "-c"; "echo hello" ]);
+  check "upstream unified_exec powershell_no_profile_non_login"
+    (Shell.derive_exec_args (shell Spawn.Shell_powershell "pwsh")
+       ~login:false "echo hello"
+     = [ "pwsh"; "-NoProfile"; "-Command"; "echo hello" ]
+     && Shell.derive_exec_args (shell Spawn.Shell_powershell "pwsh")
+          ~login:true "echo hello"
+        = [ "pwsh"; "-Command"; "echo hello" ]);
+  check "upstream unified_exec explicit_cmd_shell"
+    (Shell.derive_exec_args (shell Spawn.Shell_cmd "cmd")
+       ~login:true "echo hello"
+     = [ "cmd"; "/c"; "echo hello" ]);
+  check "upstream unified_exec rejects_login_when_disallowed"
+    (let module Exec = Codex_tools.Codex_exec in
+     match Exec.parse_exec_command_args {|{"cmd":"echo hello","login":true}|} with
+     | Ok args ->
+         Exec.resolve_login_shell ~allow_login_shell:false args
+         = Error Exec.Login_shell_disabled
+         && Exec.resolve_login_shell ~allow_login_shell:true args
+            = Ok true
+     | Error _ -> false);
+  check "upstream unified_exec pre_tool_use_raw_command"
+    (let module Exec = Codex_tools.Codex_exec in
+     Exec.exec_pre_tool_use_payload {|{"cmd":"echo hello"}|}
+     = Some ("bash", Json.Object [ ("command", Json.String "echo hello") ])
+     && Exec.exec_pre_tool_use_payload "not json" = None);
+  (* mcp handler hook payloads + parallel *)
+  let module Dispatch = Codex_tools.Codex_mcp_dispatch in
+  let definition ?(read_only = None) ?(parallel = false) namespace name =
+    Dispatch.make_definition ~exposure:Dispatch.Unscoped
+      ~agent_plugin:false ~schema_max_bytes:None
+      ~read_only_hint:read_only
+      { Mcp.server_name = namespace; raw_tool_name = name;
+        callable_namespace = namespace; callable_name = name;
+        namespace_description = None; description = Some "tool";
+        input_schema =
+          (match Json.of_string {|{"type":"object"}|} with
+           | Ok v -> v
+           | Error _ -> Json.Null);
+        output_schema = None;
+        supports_parallel_tool_calls = parallel; connector_id = None;
+        environment_id = None }
+  in
+  let module Registry = Codex_tools.Codex_registry in
+  check "upstream mcp pre_tool_use_prefixed_name_raw_args"
+    (Dispatch.pre_tool_use_payload
+       (definition "memory" "create_entities")
+       (Registry.Function_payload
+          { arguments = {|{"entities":[{"name":"Ada"}]}|} })
+     = Some
+         ( "mcp__memory__create_entities",
+           match Json.of_string {|{"entities":[{"name":"Ada"}]}|} with
+           | Ok v -> v
+           | Error _ -> Json.Null ));
+  check "upstream mcp pre_tool_use_builtin_like_namespaced"
+    (Dispatch.hook_tool_name (definition "mcp__foo" "exec_command")
+     = "mcp__foo__exec_command");
+  check "upstream mcp updated_input_rewrites_as_mcp"
+    (match
+       Dispatch.with_updated_hook_input
+         (definition "mcp__foo" "exec_command")
+         (Registry.Function_payload
+            { arguments = {|{"message":"hello"}|} })
+         (match Json.of_string {|{"message":"rewritten"}|} with
+          | Ok v -> v
+          | Error _ -> Json.Null)
+     with
+     | Ok (Registry.Function_payload { arguments }) ->
+         arguments = {|{"message":"rewritten"}|}
+     | _ -> false);
+  check "upstream mcp parallel_read_only_hint_without_opt_in"
+    (Dispatch.supports_parallel_tool_calls
+       (definition ~read_only:(Some true) "srv" "read")
+     && not
+          (Dispatch.supports_parallel_tool_calls
+             (definition ~read_only:(Some false) "srv" "write")));
+  check "upstream mcp parallel_requires_hint_or_opt_in"
+    (Dispatch.supports_parallel_tool_calls
+       (definition ~parallel:true "srv" "read")
+     && not (Dispatch.supports_parallel_tool_calls (definition "srv" "read")));
+  (* code-mode output timing *)
+  let module Surface =
+    Codex_tools.Codex_tool_lifecycle_analytics_surface
+  in
+  check "upstream code_mode completed_timing_zero_vs_unavailable"
+    (Surface.code_mode_output_header_with_overhead
+       ~status:"Script failed" ~handler_duration_ms:1250
+       ~host_duration_seconds:0.75
+     = "Script failed\nWall time 1.250 seconds (code-mode 0.750 seconds; overhead 0.500 seconds)\nOutput:\n"
+     && Surface.code_mode_output_header_with_overhead
+          ~status:"Script failed" ~handler_duration_ms:1250
+          ~host_duration_seconds:0.0
+        = "Script failed\nWall time 1.250 seconds (code-mode 0.000 seconds; overhead 1.250 seconds)\nOutput:\n"
+     && Surface.code_mode_output_header ~status:"Script failed"
+          ~wall_time_seconds:0.75
+        = "Script failed\nWall time 0.8 seconds\nOutput:\n");
+  (* code-mode mcp_result fallback omission *)
+  let module V8 = Codex_tools.Codex_code_mode_v8 in
+  check "upstream mcp_result preserves_fields_around_fallback"
+    (V8.without_fallback
+       {|{"extra":1e+27,"content":[{"text":" [\"a\", true] ","type":"text"}],"structuredContent":["a",true],"last":42}|}
+     = Some {|{"extra":1e+27,"structuredContent":["a",true],"last":42}|});
+  check "upstream mcp_result equivalent_decimal_spellings"
+    (V8.without_fallback
+       {|{"content":[{"type":"text","text":"[1.0,1e0,-12.300E+2,0.0120,1000000000000000000000,0.0]"}],"structuredContent":[1,1,-1230,12e-3,1e+21,0]}|}
+     = Some {|{"structuredContent":[1,1,-1230,12e-3,1e+21,0]}|});
+  check "upstream mcp_result distinct_or_invalid_preserved"
+    (List.for_all
+       (fun text ->
+         V8.without_fallback
+           (Printf.sprintf
+              {|{"structuredContent":1,"content":[{"type":"text","text":%s}]}|}
+              (Json.to_string (Json.String text)))
+         = None)
+       [ "note"; "null"; "1.1"; "1 trailing"; "+1"; "1," ]
+     && V8.without_fallback
+          {|{"structuredContent":null,"content":[{"type":"text","text":"null"}]}|}
+        = None);
+  check "upstream mcp_result errors_and_richer_blocks_preserved"
+    (V8.without_fallback
+       {|{"structuredContent":{},"content":[{"type":"text","text":"{}"}],"isError":true}|}
+     = None
+     && V8.without_fallback
+          {|{"structuredContent":{},"content":[{"type":"text","text":"{}"},{"type":"image","data":"abc"}],"isError":false}|}
+        = None
+     && V8.without_fallback
+          {|{"structuredContent":{},"content":[{"type":"text","text":"{}","annotations":{}}],"isError":false}|}
+        = None
+     && V8.without_fallback
+          {|{"structuredContent":{},"content":[{"type":"text","text":"{}","_meta":{}}],"isError":false}|}
+        = None)
+
+(* ---- upstream unit-test semantics: multi_agents
+   main-path validation subset, fix round 16.  Host-
+   integration cases (spawn config/service tier/mailbox)
+   are root-owned, registered in the verdict file. *)
+let () =
+  let module H = Codex_tools.Codex_multi_agent_handlers in
+  let module Registry = Codex_tools.Codex_registry in
+  let uuid = "123e4567-e89b-12d3-a456-426614174000" in
+  let host ?(depth = 0) ?(max_depth = 1) () : H.host =
+    { H.sender_thread_id = uuid; session_depth = depth;
+      agent_max_depth = max_depth;
+      prepare_spawn =
+        (fun ~role_name ~model:_ ~reasoning_effort:_
+             ~service_tier:_ ~fork_context:_ -> Ok role_name);
+      spawn =
+        (fun ~input_items:_ ~role_name ~fork_context:_ ->
+          Ok
+            { H.thread_id = uuid; status = H.Running;
+              nickname = Some "worker"; role = role_name;
+              model = "m"; reasoning_effort = "low" });
+      get_agent_metadata = (fun _ -> Some H.empty_metadata);
+      owned_live_thread = (fun _ -> Ok ());
+      ensure_agent_in_session = (fun _ -> Ok ());
+      ensure_v2_agent_loaded = (fun _ -> Ok ());
+      interrupt_thread = (fun _ -> Ok ());
+      send_input = (fun ~target:_ ~input_items:_ -> Ok "sub-1");
+      agent_status = (fun _ -> H.Running);
+      wait_final =
+        (fun ~targets ~timeout_ms:_ ->
+          Ok (List.map (fun id -> (id, H.Completed (Some "done"))) targets));
+      resolve_owner_session = (fun _ -> Ok (Some uuid));
+      session_id = uuid;
+      close_agent = (fun _ -> Ok (H.Running, H.empty_metadata));
+      close_unloaded_agent =
+        (fun _ -> Ok (H.Running, H.empty_metadata));
+      resume_agent = (fun _ -> Ok (H.Running, H.empty_metadata));
+      emit_started = (fun _ -> ()); emit_completed = (fun _ -> ()) }
+  in
+  let payload arguments = Registry.Function_payload { arguments } in
+  let err_text = function
+    | Error (Registry.Respond_to_model message) -> message
+    | Error _ -> "<other error>"
+    | Ok _ -> "<ok>"
+  in
+  check "upstream multi_agent handler_rejects_non_function"
+    (err_text
+       (H.handle_spawn_v1 (host ()) ~call_id:"c"
+          (Registry.Custom_payload { input = "x" }))
+     <> "<ok>");
+  check "upstream multi_agent spawn_rejects_empty_message"
+    (err_text
+       (H.handle_spawn_v1 (host ()) ~call_id:"c"
+          (payload {|{"message":"   "}|}))
+     = "Empty message can't be sent to an agent");
+  check "upstream multi_agent spawn_rejects_message_and_items"
+    (err_text
+       (H.handle_spawn_v1 (host ()) ~call_id:"c"
+          (payload
+             {|{"message":"hi","items":[{"type":"text","text":"hi"}]}|}))
+     = "Provide either message or items, but not both");
+  check "upstream multi_agent spawn_returns_agent_id"
+    (match
+       H.handle_spawn_v1 (host ()) ~call_id:"c"
+         (payload {|{"message":"do it"}|})
+     with
+     | Ok output -> contains output.Registry.text uuid
+     | Error _ -> false);
+  check "upstream multi_agent spawn_depth_limit_exceeded"
+    (err_text
+       (H.handle_spawn_v1 (host ~depth:1 ~max_depth:1 ()) ~call_id:"c"
+          (payload {|{"message":"do it"}|}))
+     = H.depth_limit_message);
+  check "upstream multi_agent spawn_depth_up_to_max"
+    (match
+       H.handle_spawn_v1 (host ~depth:0 ~max_depth:1 ()) ~call_id:"c"
+         (payload {|{"message":"do it"}|})
+     with
+     | Ok _ -> true
+     | Error _ -> false);
+  check "upstream multi_agent send_input_rejects_empty"
+    (err_text
+       (H.handle_send_input_v1 (host ()) ~call_id:"c"
+          (payload
+             (Printf.sprintf {|{"target":"%s","message":" "}|} uuid)))
+     = "Empty message can't be sent to an agent");
+  check "upstream multi_agent send_input_rejects_both"
+    (err_text
+       (H.handle_send_input_v1 (host ()) ~call_id:"c"
+          (payload
+             (Printf.sprintf
+                {|{"target":"%s","message":"hi","items":[{"type":"text","text":"hi"}]}|}
+                uuid)))
+     = "Provide either message or items, but not both");
+  check "upstream multi_agent send_input_rejects_invalid_id"
+    (contains
+       (err_text
+          (H.handle_send_input_v1 (host ()) ~call_id:"c"
+             (payload {|{"target":"nope","message":"hi"}|})))
+       "invalid agent id");
+  check "upstream multi_agent send_input_accepts_items"
+    (match
+       H.handle_send_input_v1 (host ()) ~call_id:"c"
+         (payload
+            (Printf.sprintf
+               {|{"target":"%s","items":[{"type":"text","text":"hi"}]}|}
+               uuid))
+     with
+     | Ok output -> contains output.Registry.text "sub-1"
+     | Error _ -> false);
+  check "upstream multi_agent resume_rejects_invalid_id"
+    (contains
+       (err_text
+          (H.handle_resume_v1 (host ()) ~call_id:"c"
+             (payload {|{"id":"nope"}|})))
+       "invalid agent id");
+  check "upstream multi_agent wait_rejects_non_positive_timeout"
+    (err_text
+       (H.handle_wait_v1 (host ()) ~call_id:"c"
+          ~options:Agents.default_wait_agent_timeout_options
+          (payload
+             (Printf.sprintf {|{"targets":["%s"],"timeout_ms":0}|}
+                uuid)))
+     = "timeout_ms must be greater than zero");
+  check "upstream multi_agent wait_rejects_invalid_target"
+    (contains
+       (err_text
+          (H.handle_wait_v1 (host ()) ~call_id:"c"
+             ~options:Agents.default_wait_agent_timeout_options
+             (payload {|{"targets":["nope"]}|})))
+       "invalid agent id");
+  check "upstream multi_agent wait_rejects_empty_targets"
+    (err_text
+       (H.handle_wait_v1 (host ()) ~call_id:"c"
+          ~options:Agents.default_wait_agent_timeout_options
+          (payload {|{"targets":[]}|}))
+     = "agent ids must be non-empty");
+  check "upstream multi_agent wait_clamps_short_timeout"
+    (Agents.clamp_wait_timeout
+       Agents.default_wait_agent_timeout_options 1
+     = Agents.min_wait_timeout_ms
+     && Agents.clamp_wait_timeout
+          Agents.default_wait_agent_timeout_options 999999999
+        = Agents.default_wait_agent_timeout_options.max_timeout_ms);
+  check "upstream multi_agent wait_returns_final_status"
+    (match
+       H.handle_wait_v1 (host ()) ~call_id:"c"
+         ~options:Agents.default_wait_agent_timeout_options
+         (payload (Printf.sprintf {|{"targets":["%s"]}|} uuid))
+     with
+     | Ok output ->
+         contains output.Registry.text "\"timed_out\":false"
+     | Error _ -> false);
+  check "upstream multi_agent close_returns_previous_status"
+    (match
+       H.handle_close_v1 (host ()) ~call_id:"c"
+         (payload (Printf.sprintf {|{"target":"%s"}|} uuid))
+     with
+     | Ok output -> contains output.Registry.text "running"
+     | Error _ -> false)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

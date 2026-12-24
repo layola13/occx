@@ -216,7 +216,7 @@ let parse_tool_args arguments =
       | None -> Error (parse_error "missing field `questions`")
       | Some value -> (
           match questions_of_json value with
-          | Ok questions -> Ok { Extra.questions }
+          | Ok questions -> Ok { Extra.questions; is_blocking = false }
           | Error e -> Error (parse_error e)))
   | Ok _ -> Error (parse_error "invalid type for request_user_input arguments")
 

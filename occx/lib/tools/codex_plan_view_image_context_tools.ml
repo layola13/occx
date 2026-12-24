@@ -486,6 +486,9 @@ type request_user_input_question = {
 
 type request_user_input_args = {
   questions : request_user_input_question list;
+  (* RequestUserInputArgs.is_blocking: mode == Plan,
+     set by the handler, not the model arguments *)
+  is_blocking : bool;
 }
 
 (* normalize_request_user_input_tool_args *)
@@ -500,6 +503,7 @@ let normalize_request_user_input_args args =
   else
     Ok
       {
+        args with
         questions =
           List.map (fun q -> { q with is_other = true }) args.questions;
       }
