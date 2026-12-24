@@ -5823,3 +5823,100 @@ surface); helper process-launch data is upstream
 semantics copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Argv literals are subcommand/
 flag words only, no credential values.
+
+## Completeness deepening round 32: live-test helper-body assertion + failure-channel surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds 2/4
+transcribed the assert arms, outcome idioms and
+failure messages of the 424 live case bodies and
+rounds 20/22/24/26-31 the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration
+and process-launch surfaces, but no round extracted
+how the 141 helper fns themselves assert and fail --
+the assert_* scenario helpers, the context chains
+that turn a helper Err into the printed diagnosis,
+and the wiremock call-count expectations planted
+inside fixture builders.  Independently re-extracted
+from upstream 52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent and counted in their own
+row; the fn census reconciles exactly 565 = 424 cases
++ 141 helpers, the row set and order equal the
+round-20 Helper_fn set and the round-31 rows with
+async agreement, and the same extractor over case
+bodies reproduces rounds 2/4 entry for entry, see
+below): 282 entries in 54 helpers, 87 asserting only
+through their return value.  Async-led, unlike the
+launch surface: 34 of 55 async helpers carry entries
+against 20 of 86 sync.  Domains integration 224/30,
+exec 47/17, support 7/5, doctor 4/2; 39 files define
+helpers, 24 carry entries; max 78 in
+worktree_start_and_fork, then packaged_daemon_launch
+32 and daemon_startup 23 -- the three scenario
+helpers hold 133 of the 282.  Assert arms 135 in 29
+helpers: Assert_holds 68/21 (36 custom messages in
+16, 18 extra format args), Assert_eq 58/15 (6 custom
+in 4), Assert_ne 6/4 (2 custom -- no case body gives
+assert_ne! a message), Assert_snapshot 3/2 (2 named
+in daemon_startup, 1 inline, no debug/json spelling).
+Expect 29/12 (18 literal messages, 11 non-literal
+wiremock call-count expectations: 1 x6, 1../2/0,
+expected_requests, expected_registry_requests - 1;
+7 of the 11 in assert_pat_registry_reload), Unwrap
+1, Unwrap_or 7/7 (unwrap_or_default 6, unwrap_or 1,
+no literal argument), Is_ok 5/3, Is_err 7/5, none
+negated; Expect_err zero.  Context 79/25, every one
+literal (72 distinct, 1 format! template),
+With_context 10/5 (9 format! literals, 1 dynamic),
+Bail 7/5, Unreachable 2 argument-less; Panic and
+Anyhow zero -- helpers bail and contextualize, they
+never panic.  157 literal messages (129 distinct, 57
+with inline captures, 29 extra format arguments,
+none empty/non-ASCII/newline, longest 135); 16
+helpers both assert and contextualize, 11
+contextualize with no arm.  [?] propagation 580 (80
+[.await?]) in 100 helpers, max 132, split integration
+502 / exec 31 / support 29 / doctor 18; 58 helpers
+propagate with no entry, 12 assert with no [?];
+early [return] 23 in 18.  Outside the taxonomy,
+counted: matches! 23 in 6 (never inside assert!),
+is_some 1, is_none 2, is_empty 17 in 8, map_err 5 in
+3, ok_or 1, .ok() 3, assert_cmd .assert() 1; zero
+census unwrap_err, debug_assert family,
+assert_matches!, todo!, unimplemented!,
+should_panic, .err(), pretty_assertions.  Deepened
+in codex_cli_live_test_helper_assertion_failure_
+surface (998 lines, typed kind/domain variants,
+wired into codex_cli_selftest; selftest total 1,380
++ 25 = 1,405 checks, 0 failures; dune build -j 2,
+isolated build dir + TMPDIR=~/workspace/.tmp-cache).
+Goldens pin every aggregate, the exact round-20/
+round-31 row-set and order equality and async
+agreement, per-domain splits, message shapes,
+overlaps and detail shapes.
+
+Recheck of rounds 2/4 against this extractor
+(registered, rounds 2/4 not rewritten): zero
+differences -- no漏登记 found this round.  Round 2's
+arm sequences reproduce per case and in aggregate
+(q 496, h 463, s 36, n 15) and its idiom sequences
+likewise (E 215, e 1, U 53, R 9, O 4, P 10); round
+4's 522 verbatim messages reproduce entry for entry
+in all 424 cases with channel and extra-arg count,
+its [?] 2,147 / [.await?] 412 / [return] 47 per
+case, and its non-literal-expect 42 / dynamic-context
+1 shares.  The only forms this taxonomy adds over
+rounds 2/4 are Unwrap_or (their prose census 9 in
+cases) and the Assert_snapshot named/inline detail.
+No production deviation found this round.  Remaining
+untranscribed cli surface: none known; live replay of
+the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper assertion/failure data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Secret-shaped wording in
+messages is flag names only, no fixture values.
