@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1369 && V.blocked_count = 2050
+     (V.consistent_count = 1417 && V.blocked_count = 2002
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -14921,6 +14921,1627 @@ for line in sys.stdin:
            (Some "z_managed", G.Upsert);
            (Some "z_managed", G.Replace);
          ])));
+
+  (* deepening round 25: config RPC surface, experimental gate *)
+  (let module R =
+     Codex_appserver
+     .Codex_appserver_config_rpc_experimental_gate_semantics
+   in
+   let module G =
+     Codex_appserver.Codex_appserver_config_manager_service_semantics
+   in
+   let obj fields = J.Object fields in
+   let str s = J.String s in
+   let arr items = J.Array items in
+   let strs items = arr (List.map str items) in
+   let at config path = R.value_at config path in
+   let req ?(toml = obj []) ?(exact = []) ?(features = []) () =
+     { G.toml; G.exact_paths = exact; G.feature_requirements = features }
+   in
+   let svc ?user_config ?system_config ?project_layers ?session_flags
+       ?managed_config ?requirements ?document () =
+     R.make_rpc_service ~home:"/home/test" ?user_config ?system_config
+       ?project_layers ?session_flags ?managed_config ?requirements
+       ?document ()
+   in
+   let origin_name (read : R.config_read) path =
+     match List.assoc_opt path read.R.origins with
+     | Some source -> Some (G.source_name source)
+     | None -> None
+   in
+   let requirements_of service =
+     Option.get (R.requirements_read service.G.requirements).R.requirements
+   in
+   check_eq "deepening25 modules transcribed" "2"
+     (string_of_int (List.length R.transcribed_modules));
+   check "experimental method gate reasons and error shape"
+     (List.for_all
+        (fun (method_name, reason) ->
+          match
+            R.gate ~experimental_api:false ~method_name ~field_reasons:[]
+          with
+          | Error e ->
+              e.R.code = -32600
+              && e.R.message = reason ^ " requires experimentalApi capability"
+              && e.R.data = None
+          | Ok () -> false)
+        [
+          ("mock/experimentalMethod", "mock/experimentalMethod");
+          ("thread/items/read", "thread/items/read");
+          ("thread/realtime/start", "thread/realtime/start");
+          ("thread/memoryMode/set", "thread/memoryMode/set");
+          ("thread/settings/update", "thread/settings/update");
+          ("turn/settings/update", "turn/settings/update");
+        ]
+     && Result.is_ok
+          (R.gate ~experimental_api:true
+             ~method_name:"thread/realtime/start" ~field_reasons:[])
+     && Result.is_ok
+          (R.gate ~experimental_api:false ~method_name:"config/read"
+             ~field_reasons:[]));
+   check "experimental field gate mock granular dynamic tools absent"
+     (let reasons mock dynamic granular =
+        R.thread_start_field_reasons ~mock_experimental_field:mock
+          ~dynamic_tools:dynamic ~granular_approval:granular
+      in
+      (match
+         R.gate ~experimental_api:false ~method_name:"thread/start"
+           ~field_reasons:(reasons (Some "mock") None false)
+       with
+       | Error e ->
+           e.R.message
+           = "thread/start.mockExperimentalField requires experimentalApi \
+              capability"
+       | Ok () -> false)
+      && (match
+            R.gate ~experimental_api:false ~method_name:"thread/start"
+              ~field_reasons:(reasons None None true)
+          with
+          | Error e ->
+              e.R.message
+              = "askForApproval.granular requires experimentalApi capability"
+          | Ok () -> false)
+      && reasons None (Some []) false = [ "thread/start.dynamicTools" ]
+      && Result.is_ok
+           (R.gate ~experimental_api:false ~method_name:"thread/start"
+              ~field_reasons:(reasons None None false))
+      && not (R.experimental_api_of_capabilities None)
+      && not
+           (R.experimental_api_of_capabilities
+              (Some (obj [ ("experimentalApi", J.Bool false) ])))
+      && R.experimental_api_of_capabilities
+           (Some (obj [ ("experimentalApi", J.Bool true) ])));
+   check "requirements announcements preserve order and labels"
+     (let service =
+        svc
+          ~requirements:
+            (req
+               ~toml:
+                 (obj
+                    [
+                      ( "workspace_announcements",
+                        arr
+                          [
+                            obj
+                              [
+                                ("id", str "maintenance");
+                                ( "message",
+                                  str "Scheduled maintenance on Friday." );
+                                ("title", str "Upcoming downtime");
+                                ("button_label", str "Dismiss");
+                              ];
+                            obj
+                              [
+                                ("id", str "access");
+                                ("message", str "Review the access policy.");
+                              ];
+                          ] );
+                    ])
+               ())
+          ()
+      in
+      at (requirements_of service) [ "workspaceAnnouncements" ]
+      = Some
+          (arr
+             [
+               obj
+                 [
+                   ("id", str "maintenance");
+                   ("message", str "Scheduled maintenance on Friday.");
+                   ("title", str "Upcoming downtime");
+                   ("buttonLabel", str "Dismiss");
+                 ];
+               obj
+                 [
+                   ("id", str "access");
+                   ("message", str "Review the access policy.");
+                   ("title", J.Null);
+                   ("buttonLabel", J.Null);
+                 ];
+             ]));
+   check "requirements independent speed policy all combinations"
+     (List.for_all
+        (fun (fast, ultrafast) ->
+          let service =
+            svc
+              ~requirements:
+                (req ~features:[ ("fast_mode", fast); ("ultrafast_mode", ultrafast) ] ())
+              ()
+          in
+          let read = R.requirements_read service.G.requirements in
+          read.R.supports_independent_speed_modes = Some true
+          && at (Option.get read.R.requirements) [ "featureRequirements" ]
+             = Some
+                 (obj
+                    [
+                      ("fast_mode", J.Bool fast);
+                      ("ultrafast_mode", J.Bool ultrafast);
+                    ]))
+        [ (false, false); (false, true); (true, false); (true, true) ]);
+   check "requirements network review domains"
+     (let service =
+        svc
+          ~requirements:
+            (req
+               ~toml:
+                 (obj
+                    [
+                      ( "experimental_network",
+                        obj
+                          [
+                            ("enabled", J.Bool true);
+                            ("allowed_domains", strs [ "**.example.com" ]);
+                            ("review_domains", strs [ "review.example.com" ]);
+                          ] );
+                    ])
+               ())
+          ()
+      in
+      let network = Option.get (at (requirements_of service) [ "network" ]) in
+      at network [ "enabled" ] = Some (J.Bool true)
+      && at network [ "domains" ]
+         = Some (obj [ ("**.example.com", str "allow") ])
+      && at network [ "reviewDomains" ]
+         = Some (strs [ "review.example.com" ])
+      && at network [ "allowedDomains" ] = Some (strs [ "**.example.com" ])
+      && at network [ "deniedDomains" ] = Some J.Null
+      && at network [ "allowLocalBinding" ] = Some J.Null);
+   check "managed auth exposed enforced readonly document unchanged"
+     (let document =
+        "cli_auth_credentials_store = \"file\"\n\
+         chatgpt_base_url = \"https://user.example/backend-api/\"\n"
+      in
+      let service =
+        svc ~document
+          ~user_config:
+            (obj
+               [
+                 ("cli_auth_credentials_store", str "file");
+                 ("chatgpt_base_url", str "https://user.example/backend-api/");
+               ])
+          ~requirements:
+            (R.managed_auth_requirements
+               ~cli_auth_credentials_store:"ephemeral"
+               ~chatgpt_base_url:"https://managed.example/backend-api/")
+          ()
+      in
+      let requirements = requirements_of service in
+      let read =
+        R.config_read service ~include_layers:false ~exclude_origins:false
+      in
+      at requirements [ "cliAuthCredentialsStore" ] = Some (str "ephemeral")
+      && at requirements [ "chatgptBaseUrl" ]
+         = Some (str "https://managed.example/backend-api/")
+      && at read.R.config [ "cli_auth_credentials_store" ]
+         = Some (str "ephemeral")
+      && at read.R.config [ "chatgpt_base_url" ]
+         = Some (str "https://managed.example/backend-api/")
+      && List.for_all
+           (fun (key_path, value) ->
+             R.write_error_code
+               (R.value_write service ~file_path:None ~key_path
+                  ~value:(Some value) ~strategy:G.Replace
+                  ~expected_version:None)
+             = Some "configRequirementReadonly")
+           [
+             ("cli_auth_credentials_store", str "file");
+             ("chatgpt_base_url", str "https://user.example/backend-api/");
+           ]
+      && service.G.document = document);
+   check "requirements effective allow local"
+     (List.for_all
+        (fun (toml, expected) ->
+          let service = svc ~requirements:(req ~toml ()) () in
+          at (requirements_of service) [ "allowLocal" ]
+          = Some (J.Bool expected))
+        [
+          (obj [ ("allow_local", J.Bool false) ], false);
+          (obj [ ("allow_local", J.Bool true) ], true);
+          (obj [ ("allow_remote_control", J.Bool false) ], true);
+        ]);
+   check "requirements remote control and managed hooks"
+     (let service =
+        svc
+          ~requirements:
+            (req
+               ~toml:
+                 (obj
+                    [
+                      ("allow_remote_control", J.Bool false);
+                      ( "hooks",
+                        obj
+                          [
+                            ( "PreToolUse",
+                              arr
+                                [
+                                  obj
+                                    [
+                                      ("matcher", str "config-read-fixture");
+                                      ( "hooks",
+                                        arr
+                                          [
+                                            obj
+                                              [
+                                                ("type", str "command");
+                                                ("command", str "echo managed");
+                                                ( "includeWorkspaceRoots",
+                                                  J.Bool true );
+                                                ( "additionalContextLimit",
+                                                  J.int 4096 );
+                                                ("onFailure", str "block");
+                                              ];
+                                            obj
+                                              [
+                                                ("type", str "mcp_tool");
+                                                ("server", str "security");
+                                                ("tool", str "scan");
+                                                ( "input",
+                                                  obj
+                                                    [
+                                                      ( "path",
+                                                        str
+                                                          "${tool_input.file_path}"
+                                                      );
+                                                      ( "metadata",
+                                                        obj
+                                                          [
+                                                            ( "enabled",
+                                                              J.Bool true );
+                                                            ( "retries",
+                                                              J.int 2 );
+                                                          ] );
+                                                    ] );
+                                                ("timeout", J.int 30);
+                                                ( "statusMessage",
+                                                  str "Scanning file" );
+                                                ( "includeWorkspaceRoots",
+                                                  J.Bool true );
+                                                ( "additionalContextLimit",
+                                                  J.int 8000 );
+                                                ("onFailure", str "continue");
+                                              ];
+                                          ] );
+                                    ];
+                                ] );
+                          ] );
+                    ])
+               ())
+          ()
+      in
+      let requirements = requirements_of service in
+      at requirements [ "allowRemoteControl" ] = Some (J.Bool false)
+      && (match at requirements [ "hooks"; "preToolUse" ] with
+          | Some (J.Array [ group ]) -> (
+              match at group [ "hooks" ] with
+              | Some (J.Array [ command; mcp ]) ->
+                  at command [ "command" ] = Some (str "echo managed")
+                  && at command [ "async" ] = Some (J.Bool false)
+                  && at command [ "timeoutSec" ] = Some J.Null
+                  && at command [ "onFailure" ] = Some (str "block")
+                  && at command [ "additionalContextLimit" ]
+                     = Some (J.int 4096)
+                  && at mcp [ "type" ] = Some (str "mcpTool")
+                  && at mcp [ "server" ] = Some (str "security")
+                  && at mcp [ "timeoutSec" ] = Some (J.int 30)
+                  && at mcp [ "onFailure" ] = Some (str "continue")
+                  && at mcp [ "input"; "metadata"; "retries" ]
+                     = Some (J.int 2)
+              | _ -> false)
+          | _ -> false));
+   check "requirements browser computer schema"
+     (let policy access downloads uploads cdp review persistent lifetime =
+        obj
+          [
+            ("access", str access);
+            ("downloads", str downloads);
+            ("uploads", str uploads);
+            ("full_cdp_access", str cdp);
+            ("auto_review", str review);
+            ("persistent_approval", J.Bool persistent);
+            ("access_approval_lifetime", str lifetime);
+          ]
+      in
+      let service =
+        svc
+          ~requirements:
+            (req
+               ~toml:
+                 (obj
+                    [
+                      ("allow_browser_and_computer_use", J.Bool false);
+                      ( "browser_use",
+                        obj
+                          [
+                            ("allow_history_access", J.Bool false);
+                            ("disable_auto_review", J.Bool true);
+                            ( "allow_global_persistent_approval",
+                              J.Bool false );
+                            ( "extension",
+                              obj
+                                [
+                                  ( "request_headers",
+                                    arr
+                                      [
+                                        obj
+                                          [
+                                            ("name", str "x-browser-agent");
+                                            ( "value",
+                                              str "ChatGPT/{{session_id}}" );
+                                          ];
+                                      ] );
+                                ] );
+                            ( "default_origin_policy",
+                              policy "deny" "allow" "deny" "allow" "deny"
+                                false "turn" );
+                            ( "origins",
+                              obj
+                                [
+                                  ( "https://example.com",
+                                    policy "allow" "deny" "allow" "deny"
+                                      "deny" true "thread" );
+                                ] );
+                          ] );
+                      ( "computer_use",
+                        obj
+                          [
+                            ("allow_locked_computer_use", J.Bool false);
+                            ("allow_persistent_approval", J.Bool false);
+                            ("default_app_access", str "deny");
+                            ( "macos",
+                              obj
+                                [
+                                  ( "bundle_ids",
+                                    obj [ ("com.apple.Safari", str "allow") ]
+                                  );
+                                ] );
+                            ( "windows",
+                              obj
+                                [
+                                  ( "aumids",
+                                    obj
+                                      [
+                                        ( "Microsoft.Paint_8wekyb3d8bbwe!App",
+                                          str "allow" );
+                                      ] );
+                                  ( "exes",
+                                    arr
+                                      [
+                                        obj
+                                          [
+                                            ( "publisher_name",
+                                              str "CN=Google LLC" );
+                                            ( "product_name",
+                                              str "Google Chrome" );
+                                            ("binary_name", str "chrome.exe");
+                                            ("access", str "deny");
+                                          ];
+                                      ] );
+                                ] );
+                          ] );
+                    ])
+               ())
+          ()
+      in
+      let requirements = requirements_of service in
+      let browser = Option.get (at requirements [ "browserUse" ]) in
+      let computer = Option.get (at requirements [ "computerUse" ]) in
+      at requirements [ "allowBrowserAndComputerUse" ] = Some (J.Bool false)
+      && at browser [ "allowHistoryAccess" ] = Some (J.Bool false)
+      && at browser [ "disableAutoReview" ] = Some (J.Bool true)
+      && at browser [ "extension"; "requestHeaders" ]
+         = Some
+             (arr
+                [
+                  obj
+                    [
+                      ("name", str "x-browser-agent");
+                      ("value", str "ChatGPT/{{session_id}}");
+                    ];
+                ])
+      && at browser [ "defaultOriginPolicy"; "access" ] = Some (str "deny")
+      && at browser [ "defaultOriginPolicy"; "fullCdpAccess" ]
+         = Some (str "allow")
+      && at browser [ "defaultOriginPolicy"; "accessApprovalLifetime" ]
+         = Some (str "turn")
+      && at browser [ "origins"; "https://example.com"; "persistentApproval" ]
+         = Some (J.Bool true)
+      && at computer [ "defaultAppAccess" ] = Some (str "deny")
+      && at computer [ "macos"; "bundleIds"; "com.apple.Safari" ]
+         = Some (str "allow")
+      && (match at computer [ "windows"; "exes" ] with
+          | Some (J.Array [ exe ]) ->
+              at exe [ "binaryName" ] = Some (str "chrome.exe")
+              && at exe [ "access" ] = Some (str "deny")
+          | _ -> false));
+   check "requirements in app updates managed model policy instructions"
+     (let service =
+        svc
+          ~user_config:
+            (obj [ ("developer_instructions", str "ordinary instructions") ])
+          ~requirements:
+            (req
+               ~toml:
+                 (obj
+                    [
+                      ( "additional_developer_instructions",
+                        str "Follow the managed policy.\nPreserve its formatting."
+                      );
+                      ( "auto_review",
+                        obj
+                          [
+                            ( "required_on_models",
+                              strs [ "gpt-protected"; "gpt-sensitive" ] );
+                            ("ignore_rules", strs [ "gpt-protected" ]);
+                          ] );
+                      ( "models",
+                        obj
+                          [
+                            ( "new_thread",
+                              obj
+                                [
+                                  ("model", str "gpt-managed");
+                                  ("model_reasoning_effort", str "medium");
+                                  ("service_tier", str "fast");
+                                ] );
+                          ] );
+                    ])
+               ~features:[ ("in_app_updates", false) ] ())
+          ()
+      in
+      let requirements = requirements_of service in
+      let read =
+        R.config_read service ~include_layers:false ~exclude_origins:false
+      in
+      at requirements [ "featureRequirements"; "in_app_updates" ]
+      = Some (J.Bool false)
+      && at requirements [ "additionalDeveloperInstructions" ]
+         = Some (str "Follow the managed policy.\nPreserve its formatting.")
+      && at requirements [ "autoReview"; "requiredOnModels" ]
+         = Some (strs [ "gpt-protected"; "gpt-sensitive" ])
+      && at requirements [ "autoReview"; "ignoreRules" ]
+         = Some (strs [ "gpt-protected" ])
+      && at requirements [ "models"; "newThread"; "model" ]
+         = Some (str "gpt-managed")
+      && at requirements [ "models"; "newThread"; "modelReasoningEffort" ]
+         = Some (str "medium")
+      && at requirements [ "models"; "newThread"; "serviceTier" ]
+         = Some (str "fast")
+      && at read.R.config [ "developer_instructions" ]
+         = Some (str "ordinary instructions")
+      && at read.R.config [ "additional_developer_instructions" ] = None);
+   check "config read disables guardian v2 under managed v1"
+     (let service =
+        svc
+          ~user_config:
+            (obj [ ("features", obj [ ("guardianv2", J.Bool true) ]) ])
+          ~requirements:
+            (req
+               ~toml:
+                 (obj
+                    [
+                      ( "allowed_approvals_reviewers",
+                        strs [ "auto_review" ] );
+                    ])
+               ())
+          ()
+      in
+      let read =
+        R.config_read service ~include_layers:false ~exclude_origins:false
+      in
+      at read.R.config [ "features"; "guardianv2" ] = Some (J.Bool false));
+   check "managed otel tracestate merges protects required only"
+     (let service =
+        svc
+          ~user_config:
+            (obj
+               [
+                 ( "otel",
+                   obj
+                     [
+                       ( "tracestate",
+                         obj
+                           [
+                             ( "vendor",
+                               obj
+                                 [
+                                   ("tenant", str "user");
+                                   ("region", str "us");
+                                 ] );
+                           ] );
+                     ] );
+               ])
+          ~requirements:
+            (req
+               ~toml:
+                 (obj
+                    [
+                      ( "otel",
+                        obj
+                          [
+                            ( "tracestate",
+                              obj
+                                [
+                                  ( "vendor",
+                                    obj [ ("tenant", str "enterprise") ] );
+                                ] );
+                          ] );
+                    ])
+               ())
+          ()
+      in
+      let read =
+        R.config_read service ~include_layers:false ~exclude_origins:false
+      in
+      at read.R.config [ "otel"; "tracestate" ]
+      = Some
+          (obj
+             [
+               ( "vendor",
+                 obj [ ("tenant", str "enterprise"); ("region", str "us") ] );
+             ])
+      && List.assoc_opt "otel.tracestate.vendor.tenant" read.R.origins = None
+      && List.assoc_opt "otel.tracestate.vendor.region" read.R.origins <> None
+      && Result.is_ok
+           (R.value_write service ~file_path:None
+              ~key_path:"otel.tracestate.vendor.region"
+              ~value:(Some (str "eu")) ~strategy:G.Replace
+              ~expected_version:None)
+      && List.for_all
+           (fun key_path ->
+             R.write_error_code
+               (R.value_write service ~file_path:None ~key_path
+                  ~value:(Some (str "user")) ~strategy:G.Replace
+                  ~expected_version:None)
+             = Some "configRequirementReadonly")
+           [
+             "otel.tracestate.vendor.tenant";
+             "otel.tracestate.vendor";
+             "otel.tracestate";
+           ]
+      && at
+           (R.config_read service ~include_layers:false ~exclude_origins:false)
+             .R.config
+           [ "otel"; "tracestate"; "vendor"; "region" ]
+         = Some (str "eu"));
+   check "config read redacts otel headers effective layers flags"
+     (let exporter transport endpoint protocol secret =
+        obj
+          [
+            ( transport,
+              obj
+                [
+                  ("endpoint", str endpoint);
+                  ("protocol", str protocol);
+                  ("headers", obj [ ("Authorization", str secret) ]);
+                ] );
+          ]
+      in
+      let service =
+        svc
+          ~user_config:
+            (obj
+               [
+                 ( "otel",
+                   obj
+                     [
+                       ( "exporter",
+                         exporter "otlp-http" "http://127.0.0.1:1/v1/logs"
+                           "json" "logs-secret" );
+                       ( "trace_exporter",
+                         exporter "otlp-grpc" "http://127.0.0.1:1" "grpc"
+                           "traces-secret" );
+                       ( "metrics_exporter",
+                         exporter "otlp-http" "http://127.0.0.1:1/v1/metrics"
+                           "binary" "metrics-secret" );
+                     ] );
+               ])
+          ~session_flags:
+            (obj
+               [
+                 ( "otel",
+                   obj
+                     [
+                       ( "exporter",
+                         obj
+                           [
+                             ( "otlp-http",
+                               obj
+                                 [
+                                   ( "headers",
+                                     obj
+                                       [ ("Authorization", str "session-secret") ]
+                                   );
+                                 ] );
+                           ] );
+                     ] );
+               ])
+          ()
+      in
+      let read =
+        R.config_read service ~include_layers:true ~exclude_origins:false
+      in
+      let serialized =
+        J.to_string read.R.config
+        ^ String.concat ""
+            (List.map (fun (_, layer) -> J.to_string layer) read.R.layers)
+      in
+      let redacted = obj [ ("Authorization", str "[redacted]") ] in
+      List.for_all
+        (fun (field_name, transport, secret) ->
+          at read.R.config [ "otel"; field_name; transport; "headers" ]
+          = Some redacted
+          && not (G.contains_substring serialized secret))
+        [
+          ("exporter", "otlp-http", "logs-secret");
+          ("trace_exporter", "otlp-grpc", "traces-secret");
+          ("metrics_exporter", "otlp-http", "metrics-secret");
+        ]
+      && (match
+            List.find_opt
+              (fun (source, _) -> G.source_name source = "sessionFlags")
+              read.R.layers
+          with
+          | Some (_, flags) ->
+              at flags [ "otel" ]
+              = Some
+                  (obj
+                     [
+                       ( "exporter",
+                         obj
+                           [
+                             ( "otlp-http",
+                               obj [ ("headers", redacted) ] );
+                           ] );
+                     ])
+              && not (G.contains_substring serialized "session-secret")
+          | None -> false));
+   check "config read relative cwd picks up external edits"
+     (let ext_model = ref "before" in
+      let service =
+        svc ~user_config:(obj [ ("model", str "before") ]) ()
+      in
+      let reload (service : G.service) =
+        service.G.user_config <- obj [ ("model", str !ext_model) ]
+      in
+      let models =
+        List.map
+          (fun model ->
+            ext_model := model;
+            let read =
+              R.config_read_fresh service ~reload ~include_layers:false
+                ~exclude_origins:false ~cwd:(Some ".")
+            in
+            at read.R.config [ "model" ])
+          [ "before"; "after" ]
+      in
+      models = [ Some (str "before"); Some (str "after") ]);
+   check "config read effective layers origins exclude origins"
+     (let service =
+        svc
+          ~user_config:
+            (obj
+               [
+                 ("model", str "gpt-user");
+                 ("sandbox_mode", str "workspace-write");
+               ])
+          ~system_config:(obj [])
+          ()
+      in
+      let read =
+        R.config_read service ~include_layers:true ~exclude_origins:false
+      in
+      let compact =
+        R.config_read service ~include_layers:true ~exclude_origins:true
+      in
+      at read.R.config [ "model" ] = Some (str "gpt-user")
+      && origin_name read "model" = Some "user"
+      && List.for_all
+           (fun (_, source) -> G.source_name source <> "packagedDefaults")
+           read.R.origins
+      && List.map (fun (source, _) -> G.source_name source) read.R.layers
+         = [ "sessionFlags"; "user"; "system" ]
+      && (match read.R.layers with
+          | (_, flags) :: _ -> flags = R.default_session_flags
+          | [] -> false)
+      && compact.R.config = read.R.config
+      && compact.R.origins = []
+      && compact.R.layers = read.R.layers);
+   check "config read includes tools with array origins"
+     (let service =
+        svc
+          ~user_config:
+            (obj
+               [
+                 ("model", str "gpt-user");
+                 ( "tools",
+                   obj
+                     [
+                       ( "web_search",
+                         obj
+                           [
+                             ("context_size", str "low");
+                             ("allowed_domains", strs [ "example.com" ]);
+                           ] );
+                     ] );
+               ])
+          ()
+      in
+      let read =
+        R.config_read service ~include_layers:true ~exclude_origins:false
+      in
+      R.tools_web_search read.R.config
+      = Some
+          (obj
+             [
+               ("contextSize", str "low");
+               ("allowedDomains", strs [ "example.com" ]);
+               ("location", J.Null);
+             ])
+      && origin_name read "tools.web_search.context_size" = Some "user"
+      && origin_name read "tools.web_search.allowed_domains.0" = Some "user");
+   check "config read browser computer merge requirements separate"
+     (let user =
+        obj
+          [
+            ( "browser_use",
+              obj
+                [
+                  ("allow_history_access", J.Bool true);
+                  ( "default_origin_policy",
+                    obj [ ("access", str "deny"); ("downloads", str "allow") ]
+                  );
+                  ( "origins",
+                    obj
+                      [
+                        ( "https://example.com",
+                          obj
+                            [
+                              ("downloads", str "deny");
+                              ("uploads", str "allow");
+                            ] );
+                      ] );
+                ] );
+            ( "computer_use",
+              obj
+                [
+                  ("default_app_access", str "deny");
+                  ( "macos",
+                    obj
+                      [
+                        ( "bundle_ids",
+                          obj [ ("com.apple.Safari", str "allow") ] );
+                      ] );
+                  ( "windows",
+                    obj
+                      [
+                        ( "aumids",
+                          obj
+                            [
+                              ( "Microsoft.Paint_8wekyb3d8bbwe!App",
+                                str "deny" );
+                            ] );
+                        ( "exes",
+                          arr
+                            [
+                              obj
+                                [
+                                  ("publisher_name", str "CN=Google LLC");
+                                  ("product_name", str "Google Chrome");
+                                  ("binary_name", str "chrome.exe");
+                                  ("access", str "allow");
+                                ];
+                            ] );
+                      ] );
+                ] );
+          ]
+      in
+      let project =
+        G.make_layer (G.Project "/workspace/.codex")
+          (obj
+             [
+               ( "browser_use",
+                 obj
+                   [
+                     ( "default_origin_policy",
+                       obj
+                         [
+                           ("uploads", str "deny");
+                           ("full_cdp_access", str "allow");
+                         ] );
+                     ( "origins",
+                       obj
+                         [
+                           ( "https://example.com",
+                             obj
+                               [
+                                 ("access", str "allow");
+                                 ("full_cdp_access", str "deny");
+                               ] );
+                         ] );
+                   ] );
+               ( "computer_use",
+                 obj
+                   [
+                     ( "macos",
+                       obj
+                         [
+                           ( "bundle_ids",
+                             obj
+                               [
+                                 ("com.apple.TextEdit", str "allow");
+                                 ("com.apple.Safari", str "deny");
+                               ] );
+                         ] );
+                     ( "windows",
+                       obj
+                         [
+                           ( "aumids",
+                             obj
+                               [
+                                 ( "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+                                   str "allow" );
+                               ] );
+                           ( "exes",
+                             arr
+                               [
+                                 obj
+                                   [
+                                     ( "publisher_name",
+                                       str "CN=Microsoft Corporation" );
+                                     ( "product_name",
+                                       str "Microsoft Visual Studio Code" );
+                                     ("access", str "deny");
+                                   ];
+                               ] );
+                         ] );
+                   ] );
+             ])
+      in
+      let service =
+        svc ~user_config:user ~project_layers:[ project ]
+          ~requirements:
+            (req
+               ~toml:
+                 (obj
+                    [
+                      ("allow_browser_and_computer_use", J.Bool false);
+                      ( "browser_use",
+                        obj
+                          [
+                            ("allow_history_access", J.Bool false);
+                            ( "allow_global_persistent_approval",
+                              J.Bool false );
+                            ( "default_origin_policy",
+                              obj [ ("access", str "allow") ] );
+                          ] );
+                      ( "computer_use",
+                        obj [ ("default_app_access", str "allow") ] );
+                    ])
+               ())
+          ()
+      in
+      let read =
+        R.config_read service ~include_layers:false ~exclude_origins:false
+      in
+      let browser =
+        R.browser_config_wire
+          (Option.get (at read.R.config [ "browser_use" ]))
+      in
+      let computer =
+        R.computer_config_wire
+          (Option.get (at read.R.config [ "computer_use" ]))
+      in
+      let requirements = requirements_of service in
+      at browser [ "allowHistoryAccess" ] = Some (J.Bool true)
+      && at browser [ "defaultOriginPolicy"; "access" ] = Some (str "deny")
+      && at browser [ "defaultOriginPolicy"; "downloads" ]
+         = Some (str "allow")
+      && at browser [ "defaultOriginPolicy"; "uploads" ] = Some (str "deny")
+      && at browser [ "defaultOriginPolicy"; "fullCdpAccess" ]
+         = Some (str "allow")
+      && at browser [ "origins"; "https://example.com"; "access" ]
+         = Some (str "allow")
+      && at browser [ "origins"; "https://example.com"; "downloads" ]
+         = Some (str "deny")
+      && at computer [ "defaultAppAccess" ] = Some (str "deny")
+      && at computer [ "macos"; "bundleIds"; "com.apple.Safari" ]
+         = Some (str "deny")
+      && at computer [ "macos"; "bundleIds"; "com.apple.TextEdit" ]
+         = Some (str "allow")
+      && (match at computer [ "windows"; "exes" ] with
+          | Some (J.Array [ exe ]) ->
+              at exe [ "productName" ]
+              = Some (str "Microsoft Visual Studio Code")
+              && at exe [ "binaryName" ] = Some J.Null
+          | _ -> false)
+      && origin_name read "browser_use.default_origin_policy.access"
+         = Some "user"
+      && origin_name read "browser_use.default_origin_policy.full_cdp_access"
+         = Some "project"
+      && origin_name read "browser_use.allow_history_access" = Some "user"
+      && origin_name read "computer_use.windows.exes.0.access"
+         = Some "project"
+      && at requirements [ "allowBrowserAndComputerUse" ]
+         = Some (J.Bool false)
+      && at requirements [ "browserUse"; "allowHistoryAccess" ]
+         = Some (J.Bool false)
+      && at requirements [ "computerUse"; "defaultAppAccess" ]
+         = Some (str "allow"));
+   check "config read forced workspace legacy and list"
+     (R.forced_workspace_ids
+        (obj
+           [
+             ( "forced_chatgpt_workspace_id",
+               str "123e4567-e89b-42d3-a456-426614174000" );
+           ])
+      = Some (R.Single "123e4567-e89b-42d3-a456-426614174000")
+     && R.forced_workspace_ids
+          (obj
+             [
+               ( "forced_chatgpt_workspace_id",
+                 strs
+                   [
+                     "123e4567-e89b-42d3-a456-426614174000";
+                     "123e4567-e89b-42d3-a456-426614174001";
+                   ] );
+             ])
+        = Some
+            (R.Multiple
+               [
+                 "123e4567-e89b-42d3-a456-426614174000";
+                 "123e4567-e89b-42d3-a456-426614174001";
+               ]));
+   check "config read nested web search and bool ignored"
+     (R.tools_web_search
+        (obj
+           [
+             ("web_search", str "live");
+             ( "tools",
+               obj
+                 [
+                   ( "web_search",
+                     obj
+                       [
+                         ("context_size", str "high");
+                         ("allowed_domains", strs [ "example.com" ]);
+                         ( "location",
+                           obj
+                             [
+                               ("country", str "US");
+                               ("city", str "New York");
+                               ("timezone", str "America/New_York");
+                             ] );
+                       ] );
+                 ] );
+           ])
+      = Some
+          (obj
+             [
+               ("contextSize", str "high");
+               ("allowedDomains", strs [ "example.com" ]);
+               ( "location",
+                 obj
+                   [
+                     ("country", str "US");
+                     ("region", J.Null);
+                     ("city", str "New York");
+                     ("timezone", str "America/New_York");
+                   ] );
+             ])
+     && R.tools_web_search
+          (obj [ ("tools", obj [ ("web_search", J.Bool true) ]) ])
+        = None);
+   check "config read apps defaults links plugin tools origins"
+     (let config =
+        obj
+          [
+            ( "apps",
+              obj
+                [
+                  ( "_default",
+                    obj
+                      [
+                        ("approvals_reviewer", str "auto_review");
+                        ("default_tools_approval_mode", str "writes");
+                      ] );
+                  ( "app1",
+                    obj
+                      [
+                        ("enabled", J.Bool false);
+                        ("omit_tools_from", strs [ "deferred" ]);
+                        ("approvals_reviewer", str "user");
+                        ("destructive_enabled", J.Bool false);
+                        ("default_tools_approval_mode", str "prompt");
+                        ( "tools",
+                          obj
+                            [
+                              ( "list",
+                                obj [ ("approvals_reviewer", str "auto_review") ]
+                              );
+                            ] );
+                        ( "links",
+                          obj
+                            [
+                              ( "link_work",
+                                obj
+                                  [
+                                    ( "approvals_reviewer",
+                                      str "auto_review" );
+                                    ( "default_tools_approval_mode",
+                                      str "approve" );
+                                  ] );
+                              ( "link_personal",
+                                obj
+                                  [
+                                    ( "default_tools_approval_mode",
+                                      str "writes" );
+                                  ] );
+                            ] );
+                      ] );
+                  ("app_without_links", obj [ ("enabled", J.Bool true) ]);
+                  ( "app_with_empty_links",
+                    obj
+                      [
+                        ("omit_tools_from", arr []);
+                        ("links", obj []);
+                      ] );
+                ] );
+            ( "plugins",
+              obj
+                [
+                  ( "sample@test",
+                    obj
+                      [
+                        ( "apps",
+                          obj
+                            [
+                              ( "app1",
+                                obj
+                                  [
+                                    ("enabled", J.Bool true);
+                                    ( "tools",
+                                      obj
+                                        [
+                                          ( "list",
+                                            obj [ ("enabled", J.Bool false) ]
+                                          );
+                                        ] );
+                                  ] );
+                            ] );
+                      ] );
+                ] );
+          ]
+      in
+      let service = svc ~user_config:config () in
+      let read =
+        R.config_read service ~include_layers:true ~exclude_origins:false
+      in
+      let apps = Option.get (R.apps_projection read.R.config) in
+      at apps [ "default"; "enabled" ] = Some (J.Bool true)
+      && at apps [ "default"; "destructiveEnabled" ] = Some (J.Bool true)
+      && at apps [ "default"; "openWorldEnabled" ] = Some (J.Bool true)
+      && at apps [ "default"; "approvalsReviewer" ] = Some (str "auto_review")
+      && at apps [ "apps"; "app1"; "enabled" ] = Some (J.Bool false)
+      && at apps [ "apps"; "app1"; "tools"; "list"; "enabled" ]
+         = Some (J.Bool false)
+      && at apps [ "apps"; "app1"; "tools"; "list"; "approvalsReviewer" ]
+         = None
+      && at read.R.config
+           [ "apps"; "app1"; "tools"; "list"; "approvals_reviewer" ]
+         = Some (str "auto_review")
+      && at apps [ "apps"; "app1"; "links"; "link_work"; "approvalsReviewer" ]
+         = Some (str "auto_review")
+      && at apps [ "apps"; "app1"; "links"; "link_personal"; "approvalsReviewer" ]
+         = Some J.Null
+      && at apps [ "apps"; "app_without_links"; "links" ] = Some J.Null
+      && at apps [ "apps"; "app_with_empty_links"; "links" ] = Some (obj [])
+      && at apps [ "apps"; "app_with_empty_links"; "enabled" ]
+         = Some (J.Bool true)
+      && origin_name read "apps._default.approvals_reviewer" = Some "user"
+      && origin_name read "apps.app1.enabled" = Some "user"
+      && List.assoc_opt "apps.app1.tools.list.enabled" read.R.origins
+         = List.assoc_opt "plugins.sample@test.apps.app1.tools.list.enabled"
+             read.R.origins);
+   check "config read desktop settings"
+     (let service =
+        svc
+          ~user_config:
+            (obj
+               [
+                 ( "desktop",
+                   obj
+                     [
+                       ("appearanceTheme", str "dark");
+                       ("selected-avatar-id", str "codex");
+                       ( "workspace",
+                         obj
+                           [
+                             ("collapsed", J.Bool true);
+                             ("width", J.int 320);
+                           ] );
+                     ] );
+               ])
+          ()
+      in
+      let read =
+        R.config_read service ~include_layers:false ~exclude_origins:false
+      in
+      at read.R.config [ "desktop"; "appearanceTheme" ] = Some (str "dark")
+      && at read.R.config [ "desktop"; "selected-avatar-id" ]
+         = Some (str "codex")
+      && at read.R.config [ "desktop"; "workspace" ]
+         = Some (obj [ ("collapsed", J.Bool true); ("width", J.int 320) ]));
+   check "config read project layers and managed root markers"
+     (let candidate folder config marker =
+        {
+          R.dot_codex_folder = folder;
+          R.config;
+          R.has_root_marker = marker;
+        }
+      in
+      let ancestor =
+        candidate "/workspace/.codex"
+          (obj [ ("model_context_window", J.int 32768) ]) true
+      in
+      let child =
+        candidate "/workspace/child/.codex"
+          (obj [ ("model_reasoning_effort", str "high") ]) false
+      in
+      let service =
+        svc
+          ~user_config:
+            (obj
+               [
+                 ("model", str "gpt-user");
+                 ("model_context_window", J.int 16384);
+               ])
+          ~project_layers:
+            (R.select_project_layers ~root_markers:[ ".git" ] ~trusted:true
+               [
+                 candidate "/workspace/.codex"
+                   (obj [ ("model_reasoning_effort", str "high") ]) true;
+               ])
+          ()
+      in
+      let read =
+        R.config_read service ~include_layers:true ~exclude_origins:false
+      in
+      let marked =
+        R.select_project_layers ~root_markers:[] ~trusted:true
+          [ ancestor; child ]
+      in
+      let service =
+        svc
+          ~user_config:(obj [ ("model_context_window", J.int 16384) ])
+          ~project_layers:marked
+          ~managed_config:
+            ("/home/test/managed_config.toml",
+             obj [ ("project_root_markers", arr []) ])
+          ()
+      in
+      let marked_read =
+        R.config_read service ~include_layers:true ~exclude_origins:false
+      in
+      at read.R.config [ "model_reasoning_effort" ] = Some (str "high")
+      && origin_name read "model_reasoning_effort" = Some "project"
+      && List.length marked = 1
+      && at marked_read.R.config [ "project_root_markers" ] = Some (arr [])
+      && at marked_read.R.config [ "model_context_window" ]
+         = Some (J.int 16384)
+      && at marked_read.R.config [ "model_reasoning_effort" ]
+         = Some (str "high")
+      && List.filter
+           (fun (source, _) -> G.source_name source = "project")
+           marked_read.R.layers
+         |> List.map snd
+         = [ obj [ ("model_reasoning_effort", str "high") ] ]);
+   check "config read system managed layer overrides origins"
+     (let service =
+        svc
+          ~user_config:
+            (obj
+               [
+                 ("model", str "gpt-user");
+                 ("approval_policy", str "on-request");
+                 ("sandbox_mode", str "workspace-write");
+                 ( "sandbox_workspace_write",
+                   obj
+                     [
+                       ("writable_roots", strs [ "/user" ]);
+                       ("network_access", J.Bool true);
+                     ] );
+               ])
+          ~system_config:(obj [])
+          ~managed_config:
+            ( "/home/test/managed_config.toml",
+              obj
+                [
+                  ("model", str "gpt-system");
+                  ("approval_policy", str "never");
+                  ( "sandbox_workspace_write",
+                    obj [ ("writable_roots", strs [ "/system" ]) ] );
+                ] )
+          ()
+      in
+      let read =
+        R.config_read service ~include_layers:true ~exclude_origins:false
+      in
+      at read.R.config [ "model" ] = Some (str "gpt-system")
+      && origin_name read "model" = Some "legacyManagedConfigTomlFromFile"
+      && at read.R.config [ "approval_policy" ] = Some (str "never")
+      && origin_name read "approval_policy"
+         = Some "legacyManagedConfigTomlFromFile"
+      && at read.R.config [ "sandbox_mode" ] = Some (str "workspace-write")
+      && origin_name read "sandbox_mode" = Some "user"
+      && at read.R.config [ "sandbox_workspace_write"; "writable_roots" ]
+         = Some (strs [ "/system" ])
+      && origin_name read "sandbox_workspace_write.writable_roots.0"
+         = Some "legacyManagedConfigTomlFromFile"
+      && at read.R.config [ "sandbox_workspace_write"; "network_access" ]
+         = Some (J.Bool true)
+      && origin_name read "sandbox_workspace_write.network_access"
+         = Some "user"
+      && List.map (fun (source, _) -> G.source_name source) read.R.layers
+         = [
+             "legacyManagedConfigTomlFromFile";
+             "sessionFlags";
+             "user";
+             "system";
+           ]);
+   check "value write replaces despite stale daemon update setting"
+     (let service =
+        svc ~document:"model = \"gpt-old\"\n"
+          ~user_config:
+            (obj
+               [
+                 ("model", str "gpt-old");
+                 ( "features",
+                   obj [ ("daemon_updates", J.Bool true) ] );
+               ])
+          ~requirements:(req ~features:[ ("daemon_updates", false) ] ())
+          ()
+      in
+      let expected_version = G.service_version service in
+      match
+        R.value_write service ~file_path:None ~key_path:"model"
+          ~value:(Some (str "gpt-new")) ~strategy:G.Replace
+          ~expected_version:(Some expected_version)
+      with
+      | Ok response ->
+          response.G.status = "ok"
+          && response.G.file_path = "/home/test/config.toml"
+          && response.G.overridden = None
+          && at
+               (R.config_read service ~include_layers:false
+                  ~exclude_origins:false)
+                 .R.config
+               [ "model" ]
+             = Some (str "gpt-new")
+      | Error _ -> false);
+   check "desktop value and batch writes"
+     (let service = svc ~user_config:(obj []) () in
+      (match
+         R.value_write service ~file_path:None
+           ~key_path:"desktop.appearanceTheme" ~value:(Some (str "dark"))
+           ~strategy:G.Replace ~expected_version:None
+       with
+       | Ok response -> response.G.status = "ok"
+       | Error _ -> false)
+      && at
+           (R.config_read service ~include_layers:false ~exclude_origins:false)
+             .R.config
+           [ "desktop"; "appearanceTheme" ]
+         = Some (str "dark")
+      && (let service = svc ~user_config:(obj []) () in
+          match
+            R.batch_write service
+              ~file_path:(Some "/home/test/config.toml")
+              ~expected_version:None
+              [
+                ("desktop.selected-avatar-id", Some (str "codex"), G.Replace);
+                ( "desktop.workspace",
+                  Some
+                    (obj
+                       [ ("collapsed", J.Bool true); ("width", J.int 320) ]),
+                  G.Replace );
+              ]
+          with
+          | Ok response ->
+              response.G.status = "ok"
+              && at
+                   (R.config_read service ~include_layers:false
+                      ~exclude_origins:false)
+                     .R.config
+                   [ "desktop"; "workspace" ]
+                 = Some
+                     (obj [ ("collapsed", J.Bool true); ("width", J.int 320) ])
+          | Error _ -> false));
+   check "pipelined read after write sees written value"
+     (let service =
+        svc ~user_config:(obj [ ("model", str "gpt-old") ]) ()
+      in
+      match
+        R.run_pipeline service
+          [
+            R.Pipeline_write ("model", Some (str "gpt-new"), G.Replace);
+            R.Pipeline_read;
+          ]
+      with
+      | [ `Write (Ok response); `Read read ] ->
+          response.G.status = "ok"
+          && at read.R.config [ "model" ] = Some (str "gpt-new")
+      | _ -> false);
+   check "value write rejects version conflict"
+     (let service =
+        svc ~document:"model = \"gpt-old\"\n"
+          ~user_config:(obj [ ("model", str "gpt-old") ]) ()
+      in
+      R.write_error_code
+        (R.value_write service
+           ~file_path:(Some "/home/test/config.toml") ~key_path:"model"
+           ~value:(Some (str "gpt-new")) ~strategy:G.Replace
+           ~expected_version:(Some "sha256:stale"))
+      = Some "configVersionConflict");
+   check "batch write applies multiple edits"
+     (let service = svc ~user_config:(obj []) () in
+      match
+        R.batch_write service ~file_path:(Some "/home/test/config.toml")
+          ~expected_version:None
+          [
+            ("sandbox_mode", Some (str "workspace-write"), G.Replace);
+            ( "sandbox_workspace_write",
+              Some
+                (obj
+                   [
+                     ("writable_roots", strs [ "/tmp/writable" ]);
+                     ("network_access", J.Bool false);
+                   ]),
+              G.Replace );
+          ]
+      with
+      | Ok response ->
+          let read =
+            R.config_read service ~include_layers:false ~exclude_origins:false
+          in
+          response.G.status = "ok"
+          && response.G.file_path = "/home/test/config.toml"
+          && at read.R.config [ "sandbox_mode" ]
+             = Some (str "workspace-write")
+          && at read.R.config [ "sandbox_workspace_write"; "writable_roots" ]
+             = Some (strs [ "/tmp/writable" ])
+          && at read.R.config [ "sandbox_workspace_write"; "network_access" ]
+             = Some (J.Bool false)
+      | Error _ -> false);
+   check "batch write round trips browser computer config"
+     (let service =
+        svc
+          ~user_config:
+            (obj
+               [
+                 ("model", str "gpt-existing");
+                 ( "browser_use",
+                   obj
+                     [
+                       ( "origins",
+                         obj
+                           [
+                             ( "https://stale.example",
+                               obj [ ("access", str "deny") ] );
+                           ] );
+                     ] );
+                 ( "computer_use",
+                   obj
+                     [
+                       ( "macos",
+                         obj
+                           [
+                             ( "bundle_ids",
+                               obj [ ("com.example.Stale", str "deny") ] );
+                           ] );
+                       ( "windows",
+                         obj
+                           [
+                             ( "aumids",
+                               obj [ ("Stale.App_123!App", str "allow") ] );
+                             ( "exes",
+                               arr
+                                 [
+                                   obj
+                                     [
+                                       ("publisher_name", str "CN=Stale");
+                                       ("product_name", str "Stale App");
+                                       ("binary_name", str "stale.exe");
+                                       ("access", str "deny");
+                                     ];
+                                 ] );
+                           ] );
+                     ] );
+               ])
+          ()
+      in
+      let policy access downloads uploads cdp =
+        obj
+          [
+            ("access", str access);
+            ("downloads", str downloads);
+            ("uploads", str uploads);
+            ("full_cdp_access", str cdp);
+          ]
+      in
+      match
+        R.batch_write service ~file_path:None ~expected_version:None
+          [
+            ( "browser_use.allow_history_access",
+              Some (J.Bool true),
+              G.Replace );
+            ( "browser_use.default_origin_policy",
+              Some (policy "allow" "deny" "allow" "deny"),
+              G.Replace );
+            ( "browser_use.origins.\"https://example.com\"",
+              Some (policy "deny" "allow" "deny" "allow"),
+              G.Replace );
+            ( "browser_use.origins.\"https://stale.example\"",
+              None,
+              G.Replace );
+            ("computer_use.default_app_access", Some (str "deny"), G.Replace);
+            ( "computer_use.macos.bundle_ids.\"com.apple.Safari\"",
+              Some (str "allow"),
+              G.Replace );
+            ( "computer_use.macos.bundle_ids.\"com.example.Stale\"",
+              None,
+              G.Replace );
+            ( "computer_use.windows.aumids.\"Microsoft.Paint_8wekyb3d8bbwe!App\"",
+              Some (str "deny"),
+              G.Replace );
+            ( "computer_use.windows.aumids.\"Stale.App_123!App\"",
+              None,
+              G.Replace );
+            ( "computer_use.windows.exes",
+              Some
+                (arr
+                   [
+                     obj
+                       [
+                         ("publisher_name", str "CN=Google LLC");
+                         ("product_name", str "Google Chrome");
+                         ("binary_name", str "chrome.exe");
+                         ("access", str "allow");
+                       ];
+                     obj
+                       [
+                         ( "publisher_name",
+                           str "CN=Microsoft Corporation" );
+                         ( "product_name",
+                           str "Microsoft Visual Studio Code" );
+                         ("access", str "deny");
+                       ];
+                   ]),
+              G.Replace );
+          ]
+      with
+      | Ok response ->
+          let read =
+            R.config_read service ~include_layers:false ~exclude_origins:false
+          in
+          let browser =
+            R.browser_config_wire
+              (Option.get (at read.R.config [ "browser_use" ]))
+          in
+          let computer =
+            R.computer_config_wire
+              (Option.get (at read.R.config [ "computer_use" ]))
+          in
+          response.G.status = "ok"
+          && response.G.file_path = "/home/test/config.toml"
+          && response.G.overridden = None
+          && at service.G.user_config [ "model" ] = Some (str "gpt-existing")
+          && at browser [ "allowHistoryAccess" ] = Some (J.Bool true)
+          && at browser [ "defaultOriginPolicy"; "access" ]
+             = Some (str "allow")
+          && at browser [ "origins"; "https://example.com"; "access" ]
+             = Some (str "deny")
+          && at browser [ "origins"; "https://stale.example" ] = None
+          && at computer [ "defaultAppAccess" ] = Some (str "deny")
+          && at computer [ "macos"; "bundleIds" ]
+             = Some (obj [ ("com.apple.Safari", str "allow") ])
+          && at computer [ "windows"; "aumids" ]
+             = Some
+                 (obj
+                    [ ("Microsoft.Paint_8wekyb3d8bbwe!App", str "deny") ])
+          && (match at computer [ "windows"; "exes" ] with
+              | Some (J.Array [ first; second ]) ->
+                  at first [ "binaryName" ] = Some (str "chrome.exe")
+                  && at second [ "binaryName" ] = Some J.Null
+                  && at second [ "access" ] = Some (str "deny")
+              | _ -> false)
+      | Error _ -> false);
+   check "batch write rejects legacy profile tables atomically"
+     (let user =
+        obj
+          [
+            ( "profiles",
+              obj
+                [
+                  ( "team.prod",
+                    obj [ ("model", str "gpt-5.3-spark") ] );
+                ] );
+          ]
+      in
+      let service = svc ~user_config:user () in
+      let result =
+        R.batch_write service ~file_path:(Some "/home/test/config.toml")
+          ~expected_version:None
+          [
+            ("profiles.\"team.prod\".model", Some (str "gpt-5.5"), G.Replace);
+            ("items.sample@catalog.enabled", Some (J.Bool true), G.Replace);
+          ]
+      in
+      R.write_error_code result = Some "configValidationError"
+      && G.contains_substring (R.write_error_message result) "`profiles`"
+      && service.G.user_config = user);
+   check "managed update policy model write all cases"
+     (List.for_all
+        (fun (local, required) ->
+          let service =
+            svc
+              ~user_config:
+                (obj
+                   [
+                     ( "features",
+                       obj [ ("in_app_updates", J.Bool local) ] );
+                   ])
+              ~requirements:(req ~features:[ ("in_app_updates", required) ] ())
+              ()
+          in
+          let written =
+            R.batch_write service ~file_path:None ~expected_version:None
+              [
+                ("model", Some (str "gpt-new"), G.Upsert);
+                ("model_reasoning_effort", Some (str "medium"), G.Upsert);
+              ]
+          in
+          let persisted = service.G.user_config in
+          let denied =
+            R.value_write service ~file_path:None
+              ~key_path:"features.in_app_updates"
+              ~value:(Some (J.Bool (not required))) ~strategy:G.Replace
+              ~expected_version:None
+          in
+          (match written with
+           | Ok response -> response.G.status = "ok"
+           | Error _ -> false)
+          && at persisted [ "model" ] = Some (str "gpt-new")
+          && at persisted [ "model_reasoning_effort" ] = Some (str "medium")
+          && (match R.write_error_code denied with
+              | Some ("configRequirementReadonly" | "configValidationError") ->
+                  true
+              | _ -> false)
+          && service.G.user_config = persisted
+          && at (requirements_of service)
+               [ "featureRequirements"; "in_app_updates" ]
+             = Some (J.Bool required))
+        [ (false, true); (true, true); (false, false) ]));
+
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

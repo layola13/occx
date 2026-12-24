@@ -5449,3 +5449,61 @@ one unrelated sigterm check flaked once and passed on rerun);
   --build-dir ~/workspace/.tmp-cache/appserver-build-r23
   lib/appserver/codex_selftest.exe` from occx/ (independent
   build dir).
+
+### Completeness deepening round 25 (config RPC surface, experimental gate; appserver round24 dispatch)
+
+- Executable config-RPC + experimental-capability-gate semantics
+  in `codex_appserver_config_rpc_experimental_gate_semantics.ml`
+  for the 37 blocked `config_rpc.rs` + 11 blocked
+  `experimental_api.rs` entries, riding on the round-24
+  config-manager service: experimentalApi gate (method reasons
+  mock/experimentalMethod, thread/items/read,
+  thread/realtime/start, thread/memoryMode/set,
+  thread/settings/update, turn/settings/update; field reasons
+  thread/start.mockExperimentalField, thread/start.dynamicTools,
+  askForApproval.granular; absent fields and stable methods
+  allowed without the capability; error -32600, message
+  "<reason> requires experimentalApi capability", no data),
+  requirements projection (workspace announcements order/labels
+  with null defaults, independent fast/ultrafast speed policy
+  with supportsIndependentSpeedModes, network review domains,
+  effective allowLocal independent of allowRemoteControl,
+  remote-control + managed hooks command/mcp_tool shapes,
+  browser/computer-use requirements schema incl. extension
+  headers, origin policies and windows exes, in-app-updates
+  feature requirement, managed model policy/instructions with
+  additional instructions kept out of the effective config,
+  managed auth exposed/enforced/exact-readonly), config/read
+  projections (effective+layers+origins with session-flags
+  defaults, excludeOrigins, array-index origins, tools/web-search
+  nested vs legacy bool, apps defaults/links null-vs-empty and
+  plugin per-tool merge with plugin origins, desktop settings,
+  browser/computer-use user+project merge kept separate from
+  requirements, forced workspace id single/list, guardianv2
+  forced off under managed guardian-v1, otel tracestate merge
+  protecting only required fields, otel header redaction in
+  effective config, layers and session flags, project layers
+  for cwd and managed empty root markers selecting only the cwd
+  layer, system/managed layer overrides, relative-cwd fresh
+  read picking up external edits), and the write surface
+  (value/batch desktop and sandbox edits, browser/computer
+  round-trip with quoted keys and stale-entry removal, legacy
+  profile tables rejected atomically, version conflict,
+  pipelined read-after-write ordering, stale daemon-update
+  setting not blocking a model write, managed update-policy
+  model writes in all local/required combinations with explicit
+  conflicting feature writes denied).  Live app-server
+  subprocess/filesystem backends remain pending.  ococ overlap
+  (config document editing) registered only (no linking).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 0
+  backend/long-tail-note modules remain.
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,369 consistent / 2,050 blocked -> 1,417 consistent / 2,002
+  blocked (37 config_rpc + 11 experimental_api entries blocked
+  -> consistent, 0 real differences).
+- Selftest: 659 checks, 0 failures (32 new deepening25 pins);
+  build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
+  --build-dir ~/workspace/.tmp-cache/appserver-build-r24
+  lib/appserver/codex_selftest.exe` from occx/ (independent
+  build dir).
