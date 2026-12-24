@@ -7920,6 +7920,283 @@ let () =
      && not S.platform_verified && not F.platform_verified);
 
 
+  check "round16 upstream proxy env protocol target attribution"
+    (let module U = Codex_proxy_upstream_connector_semantics in
+     let env =
+       [ ("HTTPS_PROXY", "socks5://127.0.0.1:1080");
+         ("https_proxy", "http://proxy.test:8888");
+         ("HTTP_PROXY", "http://http-proxy.test:3128");
+         ("ALL_PROXY", "http://all-proxy.test:8080");
+         ("CODEX_TOOL_CALL_ATTRIBUTION_PROXY",
+          "http://proxy.test:8888") ]
+     in
+     let config, warnings =
+       U.proxy_config_from_env ~env
+         ~proxy_private_ips_via_upstream:false
+         ~tool_call_id:(Some "call-1")
+     in
+     let secure =
+       U.proxy_for_target config
+         { U.host = "example.com"; port = 443 } ~is_secure:true
+     in
+     let plain =
+       U.proxy_for_target config
+         { U.host = "example.com"; port = 80 } ~is_secure:false
+     in
+     let local_blocked =
+       U.proxy_for_target config
+         { U.host = "127.0.0.1"; port = 443 } ~is_secure:true
+     in
+     let private_cfg =
+       { config with U.proxy_private_ips_via_upstream = true }
+     in
+     let private_ok =
+       U.proxy_for_target private_cfg
+         { U.host = "10.0.0.5"; port = 443 } ~is_secure:true
+     in
+     let proxy, call_id, _ =
+       U.proxy_for_connect ~env ~proxy_private_ips_via_upstream:false
+         ~tool_call_id:(Some "call-1")
+         { U.host = "example.com"; port = 443 }
+     in
+     warnings
+     = [ "ignoring HTTPS_PROXY: non-http proxy protocol" ]
+     && Option.map U.proxy_address_to_string secure
+        = Some "http://proxy.test:8888"
+     && Option.map U.proxy_address_to_string plain
+        = Some "http://http-proxy.test:3128"
+     && local_blocked = None && private_ok = secure
+     && proxy = secure && call_id = Some "call-1"
+     && U.deepened_count = 26 && not U.platform_verified);
+  check "round16 upstream serve jwt route header logs"
+    (let module U = Codex_proxy_upstream_connector_semantics in
+     let env =
+       [ ("HTTP_PROXY", "http://proxy.test:8888");
+         ("CODEX_TOOL_CALL_ATTRIBUTION_PROXY",
+          "http://proxy.test:8888") ]
+     in
+     let client, _ =
+       U.upstream_client_from_env_proxy ~env
+         ~proxy_private_ips_via_upstream:false
+         ~tool_call_id:(Some "call-9")
+     in
+     let req =
+       { U.method_ = "GET"; uri = "http://example.com/";
+         headers = [ (U.tool_call_header, "stale") ];
+         extensions_proxy = None; extensions = [] }
+     in
+     let ops =
+       { U.request_context_of =
+           (fun _ ->
+             Some
+               { U.ctx_target = { U.host = "example.com"; port = 80 };
+                 ctx_protocol = U.Http });
+         connect = (fun _ -> Ok [ "conn-ext" ]);
+         jwt_install = (fun _ -> Error (403, "denied"));
+         serve_response = (fun _ -> Ok (200, "ok"));
+         elapsed_ms = (fun () -> 3) }
+     in
+     let outcome, sent, logs =
+       U.serve_with_jwt client ops req ~has_jwt:true
+     in
+     let outcome2, _, _ = U.serve client ops req in
+     let direct = U.upstream_client_direct () in
+     let connector = U.upstream_proxy_connector (Some "call-9") in
+     outcome = U.Jwt_denied (403, "denied")
+     && outcome2 = U.Served (200, "ok")
+     && List.assoc_opt U.tool_call_header sent.U.headers
+        = Some "call-9"
+     && Option.map U.proxy_address_to_string sent.U.extensions_proxy
+        = Some "http://proxy.test:8888"
+     && sent.U.extensions = [ "conn-ext" ]
+     && List.length logs = 2
+     && direct.U.proxy_config = U.default_proxy_config
+     && connector.U.custom_header
+        = Some (U.tool_call_header, "call-9"));
+  check "round16 tcp upstream dns authorization path"
+    (let module U = Codex_proxy_upstream_connector_semantics in
+     let proxy =
+       match U.tcp_upstream_proxy_of_string "proxy.test:3128" with
+       | Ok p -> p
+       | Error _ -> { U.endpoint = { U.host = "x"; port = 1 } }
+     in
+     let ops =
+       { U.allow_upstream_proxy = Ok true;
+         resolved_target_blocked = (fun _ _ -> Ok false);
+         permits_remote_tcp_dns = Ok true;
+         proxy_private_ips_via_upstream = false;
+         dial_connect = (fun _ -> Ok (200, Some "203.0.113.9", "stream")) }
+     in
+     U.tcp_upstream_proxy_of_string "proxy.test:0"
+     = Error "TCP upstream proxy port must be nonzero"
+     && U.tcp_upstream_connect proxy ops
+          { U.host = "example.com"; port = 443 }
+        = Ok "stream"
+     && U.tcp_upstream_connect proxy ops
+          { U.host = "proxy.test"; port = 3128 }
+        = Error "cannot tunnel back into the TCP upstream proxy"
+     && U.tcp_upstream_connect proxy ops
+          { U.host = "127.0.0.1"; port = 443 }
+        = Error "IP destination cannot use the TCP upstream proxy"
+     && U.tcp_upstream_connect proxy
+          { ops with U.permits_remote_tcp_dns = Ok false }
+          { U.host = "example.com"; port = 443 }
+        = Error "destination requires local address enforcement"
+     && U.lookup_name U.Windows_dns "example.com.."
+        = "example.com."
+     && U.lookup_name U.Macos_dns "example.com.." = "example.com.."
+     && U.system_dns_txt_lookup "example.com"
+        = Error
+            ( "Unsupported",
+              "the system address resolver does not support TXT \
+               lookups" )
+     && U.is_safe_for_authorization "/a/b%20c"
+     && not (U.is_safe_for_authorization "/a/%2e%2e/b")
+     && not (U.is_safe_for_authorization "/a;b")
+     && not (U.is_safe_for_authorization "/a/%zz"));
+  check "round16 provider definitions bindings dummy translate"
+    (let module P =
+       Codex_credential_provider_definition_semantics in
+     let counter = ref 0 in
+     let next_index () =
+       incr counter;
+       !counter
+     in
+     let gh_dummy =
+       P.provider_dummy_value ~next_index P.github_provider
+         "ghp_1234567890123456789012345678901234"
+     in
+     let oa_dummy =
+       P.provider_dummy_value ~next_index P.openai_provider
+         "sk-proj-short"
+     in
+     let cloud =
+       P.github_cloud_binding ~on_windows:false [] None
+     in
+     let enterprise =
+       P.github_enterprise_binding ~on_windows:false
+         [ ("GH_HOST", "ghe.example.com:8443") ] None
+     in
+     let openai_binding =
+       P.openai_host_binding ~on_windows:false
+         [ ("OPENAI_BASE_URL", "https://api.openai.com/v1") ] None
+     in
+     let basic =
+       P.github_translate_request_header
+         [ ( "authorization",
+             "Basic "
+             ^ Codex_credential_broker_policy.b64_encode_standard
+                 "user:ghp_real" ) ]
+         "ghp_real" "ghp_dummy"
+     in
+     String.length gh_dummy = 40
+     && P.starts_with ~prefix:"ghp_masked" gh_dummy
+     && String.length oa_dummy = 51
+     && P.starts_with ~prefix:"sk-proj-masked" oa_dummy
+     && (match cloud with
+         | Some b ->
+             P.binding_matches_host b "api.github.com" 443
+             && P.binding_matches_host b "tenant.ghe.com" 443
+             && not (P.binding_matches_host b "evilgithub.com" 443)
+         | None -> false)
+     && enterprise = Some (P.Exact_host "ghe.example.com")
+     && openai_binding = Some (P.Exact_host "api.openai.com")
+     && basic
+        = Some
+            ("Basic "
+            ^ Codex_credential_broker_policy.b64_encode_standard
+                "user:ghp_dummy")
+     && P.openai_translate_request_header
+          [ ("authorization", "Bearer sk-real") ] "sk-real"
+          "sk-dummy"
+        = Some "Bearer sk-dummy"
+     && P.credential_env_keys
+        = [ "GH_TOKEN"; "GITHUB_TOKEN"; "GH_ENTERPRISE_TOKEN";
+            "GITHUB_ENTERPRISE_TOKEN"; "OPENAI_API_KEY" ]
+     && P.credential_context_env_keys ~on_windows:false
+          [ "OPENAI_API_KEY" ]
+        = [ "OPENAI_BASE_URL" ]
+     && P.deepened_count = 47 && not P.platform_verified);
+  check "round16 destination replacement alias render"
+    (let module P =
+       Codex_credential_provider_definition_semantics in
+     let dest =
+       P.parse_destination "*.example.com:8443/api"
+     in
+     let loop =
+       P.parse_destination "http://127.0.0.1:8080/v1"
+     in
+     let file_route =
+       P.parse_file_route "https://api.example.com/v1"
+     in
+     let value_match_ranges text dummy =
+       let n = String.length text and m = String.length dummy in
+       let rec go i acc =
+         if i + m > n then List.rev acc
+         else if String.sub text i m = dummy then
+           go (i + 1) ((i, i + m) :: acc)
+         else go (i + 1) acc
+       in
+       go 0 []
+     in
+     let spans =
+       P.replacements_add P.empty_replacements
+         [ (0, 5); (3, 12) ] "X" None
+     in
+     let changed, output, _ =
+       P.replacements_render ~value_match_ranges spans
+         "0123456789ab"
+     in
+     let env, _aliases =
+       P.replace_child_env_dummies
+         ~credentials:[ "dummy-a"; "dummy-b" ]
+         ~value_match_ranges
+         [ ("TOKEN", "prefix dummy-a suffix") ]
+         [ ("dummy-a", "dummy-b") ]
+     in
+     (match dest with
+      | Ok d ->
+          P.destination_is_wildcard d
+          && P.destination_matches_host d "a.example.com" 8443
+          && not (P.destination_matches_host d "example.com" 8443)
+          && P.destination_requires_mitm d "a.example.com" 8443
+          && P.destination_matches_request d "a.example.com"
+               (Some
+                  { P.url_scheme = "https"; url_port = Some 8443;
+                    url_path = "/api/v1" })
+          && not
+               (P.destination_matches_request d "a.example.com"
+                  (Some
+                     { P.url_scheme = "https";
+                       url_port = Some 8443; url_path = "/apix" }))
+      | Error _ -> false)
+     && (match loop with
+         | Ok d ->
+             d.P.scheme = P.Http_scheme && d.P.port = 8080
+             && P.destination_requires_http_interception d
+                  "127.0.0.1" 8080
+         | Error _ -> false)
+     && Result.is_ok file_route
+     && P.parse_file_route "http://api.example.com/"
+        = Error "credential file routes require HTTPS"
+     && P.parse_destination "http://example.com/"
+        = Error
+            "credential destination must use HTTPS unless it \
+             targets loopback over HTTP"
+     && changed && output = "012X"
+     && P.replacements_masked
+          (P.replacements_add P.empty_replacements [ (1, 3) ] "X"
+             None)
+          "abcd"
+        = "a\000\000d"
+     && env = [ ("TOKEN", "prefix dummy-b suffix") ]
+     && List.length
+          (List.sort_uniq compare
+             (Codex_proxy_upstream_connector_semantics.deepened_bodies
+             @ P.deepened_bodies))
+        = 73);
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

@@ -4897,3 +4897,77 @@ existing occx modules.  Build: TMPDIR=~/workspace/.tmp-cache
 dune build -j2 --build-dir ~/workspace/.build-sandbox
 selftest exe green; selftest 340 checks, all pass (335 + 5
 new).  No push (integrator).
+
+## Completeness deepening round 16: upstream connector / provider definitions (2026-12-24)
+
+Census at 92726acc vs upstream 52baeae: remaining plan-only 0
+(round 4), exact-name network-proxy census 845/845 (round 6),
+runtime.rs deepened round 8, proxy.rs round 12, mitm.rs round
+13, standalone/main round 14, state/secret/context/file round
+15, but upstream.rs (383) + tcp_upstream.rs (133) +
+system_dns.rs (62) + authorization_path.rs (64) were only
+reached through plan projections / policy summaries, and the
+provider-definition cluster (providers.rs 215, providers/
+github.rs 171, providers/openai.rs 95, destination.rs 195,
+replacement.rs 155) only through provider-shape summaries.
+Deepened 73 bodies semantic 1:1 in two semantic-named modules
+each <= 2,000 lines: codex_proxy_upstream_connector_
+semantics.ml (upstream.rs 17: ToolCallAttribution call_id_for
+address+protocol-default-http equality, ProxyConfig from_env
+key order + attribution endpoint/call-id gates,
+proxy_for_protocol secure https>http>all / plain http>all,
+proxy_for_target non-public gate with private-IP upstream
+exception, read_proxy_env trim/empty/invalid/non-http warn-
+and-fall-through, proxy_for_connect secure selection +
+attribution zip, UpstreamClient direct/from_env/tls-store/
+macOS-unix constructors + new, serve -> serve_with_jwt None,
+serve_with_jwt context/authority <unknown>, route log lines,
+tool-call header strip + plain-HTTP attribution insert +
+proxy extension, connect/response elapsed logs, JWT denied
+response pass-through, OpaqueError vs "HTTP upstream request
+failed" context, upstream_proxy_connector optional + custom
+CONNECT header, build_http_connector layer stack order,
+build_unix_connector; tcp_upstream.rs 2: from_str nonzero
+port, connect disabled/self-tunnel/resolved-blocked/non-
+public/private-exception/localhost/remote-DNS gates in order,
+CONNECT request shape, peer-IP self-tunnel + missing-peer,
+non-2xx refusal wording, 10s timeout bound; system_dns.rs 4:
+ipv4/ipv6 family filter over OS lookup, TXT Unsupported
+wording, lookup_name Windows absolute-name vs macOS verbatim;
+authorization_path.rs 3: segment percent/dot/backslash/
+semicolon safety), codex_credential_provider_definition_
+semantics.ml (providers.rs 16: provider/source shapes,
+github-then-openai table, dispatch, host-binding bypass/
+matches_host/matches_hostname/requires_mitm/matches_request
+incl. ConfiguredHosts delegation + https/default-443 arms,
+context/binding/env key iterators, translate_standard =
+github, shaped_dummy_value marker+22/alphanumeric;
+providers/openai.rs 6 + github.rs 9: static tables verbatim,
+dummy prefix/min-len, translate Bearer-contains vs Basic
+base64 user/password + bearer/token scheme arms, request/
+insert authorization, openai host binding dedup exact/exact-
+hosts, github cloud pattern + enterprise hint validation/
+cloud exclusion/invalidation arms; destination.rs 11:
+scheme as_str/default port, parse_file_route size/HTTPS/
+authority/path-safety wording, parse trim/scheme/wildcard/
+userinfo-query-fragment/host/loopback-HTTP rules, wildcard
+hostname, bypass, matches, requires_mitm/http, matches_
+request scheme/port/safe-path/prefix-boundary; replacement.rs
+5: replace_child_env_dummies resolution, GeneratedAlias
+digest context ranges, Replacements add/masked NUL render
+longest-span-wins + alias recording). Host effects (env,
+connector/JWT/response serve, peer/upgrade, OS resolver,
+dummy randomness, value_match_ranges, alias store) enter as
+injected inputs at the upstream call boundary; live listener/
+TLS/stream execution, macOS unix connector and Windows
+lookup-name/env-case arms remain unverified on this Linux
+host (platform_verified = false); rama ProxyAddress/
+Protocol::is_http (http|https), url/Authority parsing and
+HeaderValue validity approximations registered in module
+headers. ococ overlap registered only: no ococ network proxy
+or credential broker; normalize_host/IP classification/
+trusted-host/base64/sha256 reused copy-style from existing
+occx modules. Build: TMPDIR=~/workspace/.tmp-cache dune
+build -j2 --build-dir ~/workspace/.build-sandbox selftest
+exe green; selftest 345 checks, all pass (340 + 5 new). No
+commit/push (integrator).

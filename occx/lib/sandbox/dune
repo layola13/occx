@@ -63,7 +63,9 @@
   codex_standalone_proxy_config_semantics
   codex_standalone_proxy_entry_semantics
   codex_proxy_state_secret_context_semantics
-  codex_credential_file_route_semantics)
+  codex_credential_file_route_semantics
+  codex_proxy_upstream_connector_semantics
+  codex_credential_provider_definition_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
