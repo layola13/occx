@@ -5150,3 +5150,78 @@ static 24, trait 1.  ococ overlap registered only
 (tui_input/tui_dialog/tui_message/mini shapes named in
 module headers); no replacement.  Only occx/lib/tui/
 files changed; not committed, not pushed.
+
+### Body-implementation round fourteen (tui line, 2026-12-24)
+
+Completeness deepening round thirteen: 332 more registered
+declarations moved to semantic 1:1 bodies -- whole
+non-test bodies of the remaining 4-declaration files and
+the main-path 3-declaration files (recap/analytics/
+empty-state decorative clusters deferred; the
+terminal_stderr residual is cfg(test)-only and stays
+registered, as do inline-test declarations); registry
+entries removed, residual 9,260 -> 8,928 of 25,710
+(12,060 name-present before + 4,722 body + 8,928
+residual).  New modules (semantic names, each <= 2000
+lines, 2,875 lines total):
+
+- codex_agent_center_overview_ownership_connector_surface
+  (agent_center dot_rows/mod, agents_overview actions/
+  errors/loading, thread ownership, connector mentions,
+  file-change approvals; 3 each).
+- codex_legacy_key_provider_replay_reconnect_surface
+  (input/legacy, provider/write, reasoning_replay,
+  reconnect/background, replay_filter, safety_recourse,
+  server_version_notice, sidebar image_actions; 3 each).
+- codex_worktree_cloudpreview_realtime_attachment_surface
+  (app_event 3, cloud_preview 3, realtime 4, statusline
+  policy 4, attachment_files 4, backend banner actions 3,
+  config_panel 4, file_search_popup 4).
+- codex_hooks_mentions_picker_tabs_statusline_surface
+  (hooks_browser_render 3, mentions filter 4, picker
+  rows/style 3+3, selection_tabs 4, status_line 3,
+  status_line_setup 4, view_stack 4).
+- codex_warnings_hooks_queue_provider_review_surface
+  (warnings 3, hooks 3, input_queue 4, provider_error 3,
+  review_popups 4, security_setup 4, side 4,
+  slash_command_args 4).
+- codex_title_statusline_clipboard_dot_daemon_surface
+  (status_surfaces 4, statusline resource 3,
+  clipboard_copy 3, clipboard_paste/windows 3,
+  command_output 4, daemon_startup 3, dot replies/
+  transport 4+4).
+- codex_migration_footer_hook_ide_jpeg_viewer_surface
+  (migration source 3, footer_hint 4, hook_cell 4,
+  ide_context 3, jpeg entropy 3, inline viewer 4,
+  markdown streaming 4, multi_agents_history 4).
+- codex_named_session_osc_gateway_oss_projectless_surface
+  (named_session_lookup 3, osc 3, gateway_login 3,
+  provider_setup 3, open_in_codex 3, oss_selection 3,
+  projectless 3, realtime_call 3).
+- codex_selection_lock_shimmer_skills_streaming_surface
+  (rendered_selection 4, session_lock/macos 3, shimmer 3,
+  skills_helpers 3, statusline discovery 3, streaming
+  mod/prose_preview/render 4+4+4).
+- codex_tableholdback_sleep_keyboard_groups_tooltip_surface
+  (table_holdback 3, system_sleep 3, keyboard_modes 3,
+  terminal_identity 3, computer_groups 4,
+  exploration_groups 3, tooltips 4, image background 3).
+- codex_transcript_search_yank_blocks_images_input_surface
+  (search_presentation 3, yank 3, text_blocks 4,
+  text_images 4, frame_rate_limiter 3, image_cells 3,
+  input_boundary 4, link_pointer 4).
+- codex_screen_size_monitor_windowskey_uitree_surface
+  (screen_size 3, size_monitor 3, windows_key_sequence 3,
+  ui_tree constraints 4/flex 4/output 3, unarchive 4).
+- codex_update_action_prompt_windows_sandbox_surface
+  (update_action 3, update_prompt 4, windows_sandbox 4).
+
+Host effects are explicit state records, hooks and
+ordered effect lists; guard order, wording, constants
+and state transitions follow upstream.  selftest +13
+body checks.  Remaining residual by kind: fn 8,497,
+const 169, struct 126, enum 42, mod 51, type 20,
+static 22, trait 1.  ococ overlap registered only
+(tui_input/tui_dialog/tui_message/mini shapes named in
+module headers); no replacement.  Only occx/lib/tui/
+files changed.

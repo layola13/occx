@@ -47,14 +47,6 @@ let entries = [
     detail = "fn long_url_tokens_remain_visible_in_a_narrow_verification_prompt()" };
   { source = "src/bottom_pane/user_verification_tests.rs:208"; kind = "fn"; name = "full_screen_pager_reaches_the_end_of_a_long_request";
     detail = "async fn full_screen_pager_reaches_the_end_of_a_long_request() -> std::io::Result<()>" };
-  { source = "src/bottom_pane/view_stack.rs:15"; kind = "struct"; name = "ViewStack";
-    detail = "pub(super) struct ViewStack<'a>(pub(super) &'a [Box<dyn BottomPaneView>]); fn dialog_area(view: &dyn BottomPaneView, are { Rect, width, height }" };
-  { source = "src/bottom_pane/view_stack.rs:17"; kind = "fn"; name = "dialog_area";
-    detail = "fn dialog_area(view: &dyn BottomPaneView, area: Rect) -> Rect" };
-  { source = "src/bottom_pane/view_stack.rs:73"; kind = "struct"; name = "CenteredView";
-    detail = "pub(crate) struct CenteredView<'a>(pub(crate) &'a dyn BottomPaneView); impl CenteredView<'_> { area, dialog_area }" };
-  { source = "src/bottom_pane/view_stack.rs:109"; kind = "struct"; name = "DialogOverlay";
-    detail = "pub(crate) struct DialogOverlay<'a> { backdrop, dialog }" };
   { source = "src/bottom_pane/view_stack_tests.rs:8"; kind = "struct"; name = "TestPane";
     detail = "struct TestPane { presentation }" };
   { source = "src/bottom_pane/view_stack_tests.rs:45"; kind = "fn"; name = "centered_dialog_retains_backdrop_and_routes_cursor";
@@ -69,12 +61,6 @@ let entries = [
     detail = "fn waveform_preserves_real_sample_order_width_and_channel_colors()" };
   { source = "src/bottom_pane/voice_strip_tests.rs:141"; kind = "fn"; name = "voice_controls_follow_configured_mute_binding_and_unbinding";
     detail = "fn voice_controls_follow_configured_mute_binding_and_unbinding()" };
-  { source = "src/bottom_pane/warnings.rs:8"; kind = "fn"; name = "show_warnings";
-    detail = "pub(crate) fn show_warnings( &mut self, entries: Vec<WarningEntry>, transcript: Arc<()>, daemon_restart_hint_at: Option<usize>, )" };
-  { source = "src/bottom_pane/warnings.rs:26"; kind = "fn"; name = "active_warning";
-    detail = "pub(crate) fn active_warning(&self) -> Option<&warnings_view::WarningsView>" };
-  { source = "src/bottom_pane/warnings.rs:32"; kind = "fn"; name = "warnings_active";
-    detail = "pub(crate) fn warnings_active(&self) -> bool" };
   { source = "src/bottom_pane/warnings_view.rs:68"; kind = "fn"; name = "set_keymap";
     detail = "pub(super) fn set_keymap(&mut self, keymap: &RuntimeKeymap)" };
   { source = "src/bottom_pane/warnings_view.rs:95"; kind = "fn"; name = "scroll_mouse";

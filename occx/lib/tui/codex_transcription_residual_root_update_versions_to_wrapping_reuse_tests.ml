@@ -65,14 +65,6 @@ let entries = [
     detail = "fn usable_content_width_returns_none_when_reserved_exhausts_width()" };
   { source = "src/width.rs:197"; kind = "fn"; name = "usable_content_width_u16_matches_usize_variant";
     detail = "fn usable_content_width_u16_matches_usize_variant()" };
-  { source = "src/windows_sandbox.rs:14"; kind = "struct"; name = "WindowsSandboxConfig";
-    detail = "pub(crate) struct WindowsSandboxConfig { mxc_selected, mode, requirements }" };
-  { source = "src/windows_sandbox.rs:23"; kind = "fn"; name = "from_responses";
-    detail = "pub(crate) fn from_responses( config: &ConfigReadResponse, requirements: ConfigRequirementsReadResponse, ) -> Self" };
-  { source = "src/windows_sandbox.rs:119"; kind = "fn"; name = "requires_elevated";
-    detail = "pub(crate) fn requires_elevated(&self) -> bool" };
-  { source = "src/windows_sandbox.rs:146"; kind = "fn"; name = "host_from_environments";
-    detail = "pub(crate) fn host_from_environments( environments: Option<&[codex_app_server_protocol::ThreadEnvironment]>, ) -> crate::app::WindowsSandboxHost" };
   { source = "src/windows_sandbox_tests.rs:8"; kind = "fn"; name = "windows_sandbox_server_policy_controls_setup_choices";
     detail = "fn windows_sandbox_server_policy_controls_setup_choices()" };
   { source = "src/workspace_messages.rs:5"; kind = "const"; name = "WORKSPACE_HEADLINE_REFRESH_INTERVAL";

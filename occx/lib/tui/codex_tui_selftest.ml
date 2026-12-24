@@ -3624,6 +3624,141 @@ let () =
      && S.consume_external_agent_config_import_completion
           (Some "i1") "i1"
         = (None, true));
+  check "body agent center overview ownership connector surface"
+    (let module A =
+       Codex_agent_center_overview_ownership_connector_surface in
+     A.app_read_batch_size = 100
+     && A.task_filters
+        = [ ("All", None); ("Needs you", Some "NeedsYou");
+            ("Working", Some "Working");
+            ("Ready", Some "Ready");
+            ("Inactive", Some "Finished") ]
+     && A.selectable_indices ~visible:[ 1 ] ~status_filter:0
+          ~dots:[ 9 ] ~more_available:true
+        = [ 9; 1; max_int ]
+     && A.fetch_installed_connector_mentions_fallback
+          ~code:(-32601) ~message:""
+     && A.pin_reconnect_message
+        = "Reconnect to this task before changing its pin.");
+  check "body legacy key provider replay reconnect surface"
+    (let module L =
+       Codex_legacy_key_provider_replay_reconnect_surface in
+     L.saving_view = "model_provider_saving"
+     && L.supports_server_plan ~version:(Some (0, 151, 0))
+          ~embedded:false
+     && not
+          (L.supports_server_plan ~version:(Some (0, 150, 9))
+             ~embedded:true)
+     && L.image_action_button_width = 21
+     && L.rewrite_permissions_updating_message
+        = "permissions are still updating");
+  check "body worktree cloudpreview realtime attachment surface"
+    (let module W =
+       Codex_worktree_cloudpreview_realtime_attachment_surface in
+     W.max_snapshot_bytes = 8_388_608
+     && W.calculate_required_height 0 = 3
+     && W.calculate_required_height 20 = 10
+     && W.attachment_dir = "attachments"
+     && W.usage_url = "https://chatgpt.com/settings/usage");
+  check "body hooks mentions picker tabs statusline surface"
+    (let module H =
+       Codex_hooks_mentions_picker_tabs_statusline_surface in
+     H.hooks_narrow_width = 72
+     && H.status_line_preview_item "ModelName" = "Model"
+     && H.tab_bar_height ~tabs:0 ~width:80 = 0
+     && H.dialog_area ~area_x:0 ~area_y:0 ~area_width:100
+          ~area_height:40 ~desired_height:10
+        = (14, 15, 72, 10));
+  check "body warnings hooks queue provider review surface"
+    (let module W =
+       Codex_warnings_hooks_queue_provider_review_surface in
+     W.active_warning_plan ~has_view:true
+          ~view_stack_empty:true ~questions_expanded:false
+     && W.side_chat_creation_state ~has_thread:true
+          ~has_turn_history:false
+        = "WaitingForMainMessage"
+     && W.has_switch
+          { W.pca_positionals = [];
+            W.pca_named =
+              [ { W.na_name = "force"; W.na_value = W.Switch } ] }
+          "force");
+  check "body title statusline clipboard dot daemon surface"
+    (let module T =
+       Codex_title_statusline_clipboard_dot_daemon_surface in
+     T.default_terminal_title_items
+     = [ "activity"; "thread-name"; "project-name" ]
+     && List.length T.terminal_title_spinner_frames = 10
+     && T.osc52_chunk_size = 252
+     && T.command_max_output_bytes = 4096
+     && T.reply_blocked_plan ~account_user_id:(Some "me")
+          ~viewer:"me" ~role:"user" ~deleted:false ~id:"x"
+        = Some "You can only reply to messages from your Dot.");
+  check "body migration footer hook ide jpeg viewer surface"
+    (let module M =
+       Codex_migration_footer_hook_ide_jpeg_viewer_surface in
+     M.hook_run_reveal_delay_ms = 300
+     && M.quiet_hook_min_visible_ms = 600
+     && M.scroll_keys ~offset:1 ~max_offset:2
+          ~up:(Some "k") ~down:(Some "j")
+        = Some "k/j"
+     && M.viewer_directory_name = ".codex-viewers"
+     && M.skip_ac_symbol_plan ~remaining:63 ~symbol:0
+        = `End_of_block);
+  check "body named session osc gateway oss projectless surface"
+    (let module N =
+       Codex_named_session_osc_gateway_oss_projectless_surface in
+     N.max_pending_documents = 32
+     && N.oss_move_left_keys = [ "Left"; "ctrl-h" ]
+     && N.voice_provider_url "https://x/backend-api/"
+        = "https://x/backend-api/codex"
+     && N.has_only_local_environments [ false; false ]);
+  check "body selection lock shimmer skills streaming surface"
+    (let module S =
+       Codex_selection_lock_shimmer_skills_streaming_surface in
+     S.shimmer_color_for_level 0.1 = "DIM"
+     && S.shimmer_color_for_level 0.9 = "BOLD"
+     && S.skill_display_name_plan ~interface_name:None
+          ~name:"plug:skill"
+        = "skill (plug)"
+     && S.max_concurrent_probes = 4
+     && S.oldest_queued_age [ 10 ] 25 = Some 15);
+  check "body tableholdback sleep keyboard groups tooltip surface"
+    (let module T =
+       Codex_tableholdback_sleep_keyboard_groups_tooltip_surface in
+     T.reset_keyboard_enhancement_ansi = "\027[<u"
+     && T.enable_modify_other_keys_ansi = "\027[>4;2m"
+     && T.inline_screen_for_plan ~primary:(Some "1;2")
+          ~secondary:(Some "1;95;0") ~display:None
+        = Some true
+     && T.image_recently_denied
+          ~denied_elapsed_secs:(Some 4));
+  check "body transcript search yank blocks images input surface"
+    (let module T =
+       Codex_transcript_search_yank_blocks_images_input_surface in
+     T.min_frame_interval_ns = 8_333_334
+     && T.checked_pixels 256 256 = Some (256, 256)
+     && T.checked_pixels 257 256 = None
+     && T.can_yank_lines ~y_singly_bound:false
+     && T.pointer_shape_code T.Link = 2);
+  check "body screen size monitor windowskey uitree surface"
+    (let module S =
+       Codex_screen_size_monitor_windowskey_uitree_surface in
+     S.size_check_interval_ms = 500
+     && S.mouse_check_interval_secs = 2
+     && S.windows_key_sequence_timeout_ms = 50
+     && S.spacing_limit (S.Grow 1) 10 = 9
+     && S.transcript_reflow_debounce_ms = 75);
+  check "body update action prompt windows sandbox surface"
+    (let module U =
+       Codex_update_action_prompt_windows_sandbox_surface in
+     U.update_command_args "PnpmGlobalLatest"
+     = ("pnpm", [ "add"; "-g"; "@openai/codex" ])
+     && U.update_action_from_install_context "Other" = None
+     && U.release_notes_url
+        = "https://github.com/openai/codex/releases/latest"
+     && U.windows_sandbox_host_from_environments
+          (Some [ "local"; "remote1" ])
+        = "Mixed");
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

@@ -93,12 +93,6 @@ let entries = [
     detail = "fn text_preserves_whitespace_and_rejects_late_or_oversized_reads()" };
   { source = "src/clipboard_paste/text_tests.rs:18"; kind = "fn"; name = "command_drains_large_output_and_bounds_waiting";
     detail = "async fn command_drains_large_output_and_bounds_waiting()" };
-  { source = "src/clipboard_paste/windows.rs:10"; kind = "const"; name = "BMP_HEADER";
-    detail = "const BMP_HEADER: usize = 14" };
-  { source = "src/clipboard_paste/windows.rs:11"; kind = "const"; name = "V5_HEADER";
-    detail = "const V5_HEADER: usize = 124" };
-  { source = "src/clipboard_paste/windows.rs:13"; kind = "fn"; name = "clipboard_image";
-    detail = "pub(super) fn clipboard_image() -> Option<Result<DynamicImage, PasteImageError>>" };
   { source = "src/clipboard_paste/windows_tests.rs:7"; kind = "fn"; name = "dibv5_preserves_pixels_and_respects_allocation_limits";
     detail = "fn dibv5_preserves_pixels_and_respects_allocation_limits()" };
   { source = "src/clipboard_paste/wsl_image_tests.rs:8"; kind = "fn"; name = "interrupted_reads_reap_the_provider";
@@ -387,12 +381,6 @@ let entries = [
     detail = "pub(crate) struct DirectoryTrustOptions<'a> { resumed_thread, cancel, defer_resume }" };
   { source = "src/onboarding/directory_trust.rs:38"; kind = "fn"; name = "check_directory_trust";
     detail = "pub(crate) async fn check_directory_trust( tui: &mut Tui, app_server: &AppServerSession, config: &Config, target: &AppServerTarget, cwd: &Path, options: DirectoryTrustOptions<'_>, mut startup_draft: Option<&mut StartupDr" };
-  { source = "src/onboarding/gateway_login.rs:28"; kind = "fn"; name = "authenticate_gateway";
-    detail = "pub(crate) async fn authenticate_gateway( tui: &mut Tui, server: &mut AppServerSession, config: &Config, ) -> Result<()>" };
-  { source = "src/onboarding/gateway_login.rs:107"; kind = "fn"; name = "start_gateway_oauth";
-    detail = "pub(super) fn start_gateway_oauth(&mut self, provider_id: String)" };
-  { source = "src/onboarding/gateway_login.rs:169"; kind = "fn"; name = "on_gateway_oauth_changed";
-    detail = "pub(super) fn on_gateway_oauth_changed( &mut self, notification: GatewayOAuthChangedNotification, )" };
   { source = "src/onboarding/gateway_tests.rs:33"; kind = "fn"; name = "select_a_saved_gateway_during_sign_in";
     detail = "async fn select_a_saved_gateway_during_sign_in() -> color_eyre::Result<()>" };
   { source = "src/onboarding/gateway_tests.rs:79"; kind = "fn"; name = "create_highlights_the_saved_gateway_until_explicitly_selected";
@@ -417,12 +405,6 @@ let entries = [
     detail = "async fn restricted_acceptance_and_cancellation_do_not_persist_trust()" };
   { source = "src/onboarding/onboarding_screen.rs:1224"; kind = "fn"; name = "trust_persistence_failure_keeps_trust_step_in_progress";
     detail = "async fn trust_persistence_failure_keeps_trust_step_in_progress()" };
-  { source = "src/onboarding/provider_setup.rs:23"; kind = "struct"; name = "ProviderInput";
-    detail = "pub(crate) struct ProviderInput(Arc<Mutex<TextArea>>); pub(crate) enum FieldDisplay { Focused, Unfocused, FocusedSecret, UnfocusedSecret }" };
-  { source = "src/onboarding/provider_setup.rs:25"; kind = "enum"; name = "FieldDisplay";
-    detail = "pub(crate) enum FieldDisplay { Focused, Unfocused, FocusedSecret, UnfocusedSecret }" };
-  { source = "src/onboarding/provider_setup.rs:135"; kind = "fn"; name = "spawn_provider_setup";
-    detail = "pub(super) fn spawn_provider_setup( &self, request_id: RequestId, retry: SignInState, request: impl Future<Output = Result<(), String>> + Send + 'static, )" };
   { source = "src/onboarding/trust_directory.rs:308"; kind = "fn"; name = "release_event_does_not_change_selection";
     detail = "fn release_event_does_not_change_selection()" };
   { source = "src/onboarding/trust_directory.rs:340"; kind = "fn"; name = "fragmented_terminal_response_cannot_grant_directory_trust";

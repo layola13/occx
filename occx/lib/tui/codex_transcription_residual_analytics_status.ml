@@ -373,12 +373,6 @@ let entries = [
     detail = "fn analytics_tools_handle_empty_days_and_independent_failures()" };
   { source = "src/analytics/tool_panel_tests.rs:78"; kind = "fn"; name = "analytics_tool_names_preserve_acronyms_and_distinct_namespaces";
     detail = "fn analytics_tool_names_preserve_acronyms_and_distinct_namespaces()" };
-  { source = "src/backend_banners/actions.rs:7"; kind = "const"; name = "USAGE_URL";
-    detail = "const USAGE_URL: &str = \"https://chatgpt.com/settings/usage\"" };
-  { source = "src/backend_banners/actions.rs:8"; kind = "const"; name = "WORKSPACE_USAGE_URL";
-    detail = "const WORKSPACE_USAGE_URL: &str = \"https://chatgpt.com/admin/usage-limits/workspace\"" };
-  { source = "src/backend_banners/actions.rs:10"; kind = "enum"; name = "BannerAction";
-    detail = "pub(super) enum BannerAction { OpenUrl, NotifyOwner, ResetUsage }" };
   { source = "src/pets/ambient.rs:528"; kind = "fn"; name = "notification_labels_match_codex_app_vocabulary";
     detail = "fn notification_labels_match_codex_app_vocabulary()" };
   { source = "src/pets/ambient.rs:536"; kind = "fn"; name = "active_pet_tracks_keep_playing_but_ready_settles_into_idle";
@@ -723,12 +717,6 @@ let entries = [
     detail = "pub(crate) struct StatuslineProvider { id, title, plugin_label, uri, plugin_id }" };
   { source = "src/statusline_provider/descriptor.rs:22"; kind = "fn"; name = "from_tool";
     detail = "pub(super) fn from_tool( server: &McpServerName, plugin_id: Option<&PluginId>, tool: &Tool, ) -> Option<Self>" };
-  { source = "src/statusline_provider/discovery.rs:20"; kind = "const"; name = "INVENTORY_HEAD_START";
-    detail = "const INVENTORY_HEAD_START: Duration = Duration::from_secs(2)" };
-  { source = "src/statusline_provider/discovery.rs:21"; kind = "const"; name = "MAX_CONCURRENT_PROBES";
-    detail = "const MAX_CONCURRENT_PROBES: usize = 4" };
-  { source = "src/statusline_provider/discovery.rs:33"; kind = "fn"; name = "refresh_statusline_providers";
-    detail = "pub(crate) fn refresh_statusline_providers( client: AppServerRequestHandle, known: Vec<McpServerName>, ) -> impl futures::Stream<Item = DiscoveryUpdate> + Unpin" };
   { source = "src/statusline_provider/discovery_tests.rs:26"; kind = "enum"; name = "Call";
     detail = "enum Call<'a> { Page, Global }" };
   { source = "src/statusline_provider/discovery_tests.rs:116"; kind = "fn"; name = "assert_uri";
