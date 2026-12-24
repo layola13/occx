@@ -52,6 +52,9 @@
   codex_appserver_processor_root_command_mcp_semantics
   codex_appserver_config_service_processor_semantics
   codex_appserver_lib_in_process_lifecycle_semantics
+  codex_appserver_turn_message_processor_semantics
+  codex_appserver_outgoing_message_semantics
+  codex_appserver_mcp_connection_rmcp_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

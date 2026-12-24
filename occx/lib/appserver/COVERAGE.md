@@ -4493,3 +4493,42 @@ wire semantics):
   build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`
   (independent build dir; shared build lock held by another line,
   /tmp tmpfs full).
+
+### Completeness deepening round 6 (turn/message/outgoing, mcp connection/rmcp)
+
+- 5 formerly generic-note Partial modules (10,137 upstream lines)
+  now have behavioral transcription:
+  `codex_appserver_turn_message_processor_semantics.ml`
+  (turn_processor, message_processor),
+  `codex_appserver_outgoing_message_semantics.ml`
+  (outgoing_message), and
+  `codex_appserver_mcp_connection_rmcp_semantics.ml`
+  (connection_manager, rmcp_client).  Remote-image and injected-
+  item validation, input-size/toolOutput gates, guardian/review/
+  settings/environment-override decision tables, steer error
+  mapping, realtime existing-call option order, interrupt
+  terminal-turn table; session state, obsolete-field rejection,
+  turn-admission classes and the full request routing table;
+  request-context registry, pending-callback ownership
+  (human-approval recipients, verification owner/auth snapshot),
+  replay/notification routing; MCP construction/reuse/retry/
+  deferred-startup decisions, catalog acceptance, tool filter and
+  call validation, reconnect backoff/state, discovery/initialize
+  capabilities, plugin provenance bounds, bearer credential
+  policy and make-client gates.  Live core, realtime, transport,
+  MCP connection/OAuth/executor backends remain pending.
+- Generic-note Partial modules: 10 (31,206 upstream lines) -> 5
+  (21,069 lines: thread_processor 7,333, protocol common 4,864,
+  bespoke_event_handling 4,139, v2/thread 2,598, v2/item 2,135).
+  All 300 inventory modules remain Partial.
+- Census verdicts: 589 -> 840 of 3,419 registered (201 consistent
+  via selftest pins, 639 blocked with concrete live-backend/
+  platform reasons, 0 real differences); 251 new this round
+  (36 consistent, 215 blocked) across connection-manager,
+  outgoing-message, rmcp-client, message-processor, turn-start/
+  steer/interrupt, thread-inject-items and thread/turn-settings
+  entries.  The remaining 2,579 census entries stay verdict-less.
+- Selftest: 333 checks, 0 failures (17 new deepening6 pins);
+  build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`
+  (independent build dir under ~/.cache; shared build lock held
+  by another line, /tmp tmpfs full).

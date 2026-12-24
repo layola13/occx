@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "589"
+   check_eq "census verdicts registered" "840"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 165 && V.blocked_count = 424
+     (V.consistent_count = 201 && V.blocked_count = 639
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -5567,6 +5567,443 @@ for line in sys.stdin:
          = Some
              "thread t1 is closing; retry thread/resume after the \
               thread is closed"));
+
+
+  (* deepening round 6 (overall round 5): turn/message processors,
+     outgoing message, mcp connection manager/rmcp client *)
+  (let module T =
+     Codex_appserver.Codex_appserver_turn_message_processor_semantics
+   in
+   let module O = Codex_appserver.Codex_appserver_outgoing_message_semantics in
+   let module M =
+     Codex_appserver.Codex_appserver_mcp_connection_rmcp_semantics
+   in
+   let err_msg = function
+     | Error e -> J.string_field "message" e
+     | Ok _ -> None
+   in
+   check_eq "deepening6 modules transcribed" "5"
+     (string_of_int
+        (List.length T.transcribed_modules
+        + List.length O.transcribed_modules
+        + List.length M.transcribed_modules));
+   check_eq "deepening6 upstream lines transcribed" "10137"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0 T.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 O.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 M.transcribed_modules));
+   check "turn image url and injected item validation"
+     (T.is_remote_image_url "HTTPS://example.com/a.png"
+      && not (T.is_remote_image_url "data:image/png;base64,AA")
+      && err_msg
+           (T.validate_user_input_image_urls
+              [ T.Text_input "hi"; T.Inline_image "http://x/y" ])
+         = Some T.remote_image_url_error
+      && T.validate_user_input_image_urls [ T.Local_image "/tmp/a.png" ]
+         = Ok ()
+      && err_msg
+           (T.validate_response_item_image_urls
+              [
+                T.Function_call_output_item
+                  (Some [ T.Inline_image "https://x/y" ]);
+              ])
+         = Some T.remote_image_url_error
+      && T.validate_response_item_image_urls [ T.Other_response_item ]
+         = Ok ()
+      && err_msg
+           (T.parse_injected_items
+              ~decode:(fun _ -> Error "bad shape")
+              [ J.Null ])
+         = Some "items[0] is not a valid response item: bad shape");
+   check "turn input limit and tool output gates"
+     (T.max_user_input_text_chars = 1048576
+      && (match T.validate_v2_input_limit [ T.Text_input "abc" ] with
+          | Ok () -> true
+          | Error _ -> false)
+      && J.string_field "message" (T.input_too_large_error 7)
+         = Some
+             "Input exceeds the maximum length of 1048576 characters."
+      && err_msg
+           (T.turn_start_tool_output_gate ~input_nonempty:true
+              (Some
+                 {
+                   T.name = "n";
+                   namespace = None;
+                   kind = None;
+                   output_is_text = true;
+                   output_text_chars = 1;
+                   retain = false;
+                 }))
+         = Some "`toolOutput` cannot be combined with nonempty `input`"
+      && err_msg
+           (T.turn_start_tool_output_gate ~input_nonempty:false
+              (Some
+                 {
+                   T.name = "n";
+                   namespace = None;
+                   kind = Some "delegation";
+                   output_is_text = false;
+                   output_text_chars = 0;
+                   retain = false;
+                 }))
+         = Some
+             "`toolOutput.output` must be a string when `toolOutput.kind` \
+              is `delegation` or `automation`");
+   check "guardian, review target and settings gates"
+     (T.guardian_review_gate ~listener_attached:true ~guardian_v3:true
+        ~has_root_evidence:true
+      = T.Guardian_rejected
+          (Codex_appserver.Codex_appserver_core_small_module_semantics
+           .invalid_request
+             "Guardian V3 recorded review does not support rootEvidence")
+      && T.guardian_review_gate ~listener_attached:false ~guardian_v3:false
+           ~has_root_evidence:false
+         = T.Guardian_connection_closed
+      && (match
+            T.review_request_from_target ~hint:(fun _ -> "hint")
+              (T.Base_branch "  ")
+          with
+          | Error e ->
+              J.string_field "message" e
+              = Some "branch must not be empty"
+          | Ok _ -> false)
+      && (match
+            T.review_request_from_target ~hint:(fun _ -> "hint")
+              (T.Commit (" abc ", Some "  "))
+          with
+          | Ok (T.Commit ("abc", None), "hint") -> true
+          | _ -> false)
+      && err_msg
+           (T.settings_combination_gate
+              {
+                T.method_name = "turn/start";
+                has_disabled_plugin_ids = false;
+                has_environment_override = false;
+                has_approval_policy = false;
+                has_approvals_reviewer = false;
+                has_sandbox_policy = true;
+                has_permissions = true;
+                has_model = false;
+                has_service_tier = false;
+                has_effort = false;
+                has_summary = false;
+                has_collaboration_mode = false;
+                has_personality = false;
+              })
+         = Some "`permissions` cannot be combined with `sandboxPolicy`");
+   check "environment override decision table"
+     (let explicit =
+        T.build_environment_override ~cwd:None ~workspace_roots:None
+          ~environment_requests:
+            (Some
+               [
+                 {
+                   T.environment_id = "remote";
+                   cwd = Some "/r";
+                   workspace_roots = [ "/r" ];
+                 };
+                 {
+                   T.environment_id = "local";
+                   cwd = Some "/l";
+                   workspace_roots = [ "/l" ];
+                 };
+               ])
+          ~thread_cwd:"/t" ~snapshot_cwd:"/s" ~snapshot_roots:None
+          ~default_requests:(fun _ _ -> [])
+      in
+      explicit.T.legacy_fallback_cwd = Some "/l"
+      && explicit.T.persisted_workspace_roots = None
+      && T.replace_path_and_deduplicate [ "/a"; "/b"; "/a" ] "/a" "/c"
+         = [ "/c"; "/b" ]);
+   check "steer and interrupt decision tables"
+     (J.string_field "message"
+        (T.steer_not_submitted_error T.Steer_review_turn)
+      = Some "cannot steer a review turn"
+      && J.string_field "message"
+           (T.steer_not_submitted_error
+              (T.Steer_expected_mismatch ("a", "b")))
+         = Some "expected active turn id `a` but found `b`"
+      && T.interrupt_terminal_turn_id ~forwarded_turn_id:(Some "delegate")
+           ~last_started_turn_id:(Some "outer")
+           ~summary_turn_ids:[ "outer" ] ~last_terminal_turn_id:None
+           "delegate"
+         = Some "outer"
+      && T.interrupt_terminal_turn_id ~forwarded_turn_id:None
+           ~last_started_turn_id:None ~summary_turn_ids:[]
+           ~last_terminal_turn_id:(Some "t1") "t1"
+         = None
+      && T.interrupt_decision ~listener_shutdown:false
+           ~shutdown_drain_present:false ~listener_matches:true
+           ~listener_active_turn_id:(Some "t1") ~turn_id:"t1"
+           ~terminal_turn_id:(Some "t1") ~awaiting_review_delegate:false
+           ~core_current_turn_id:(Some "t1") ~core_running:true
+           ~pending_interrupt_ids:[]
+         = T.Interrupt_submit);
+   check "realtime existing call option order"
+     (T.realtime_existing_call_unsupported
+        ~include_startup_context:(Some true) ~has_prompt:true
+        ~has_initial_items:true ~sideband_base_url:None ~call_id:None
+        ~has_model:true ~has_delegation_ack_filler:true
+      = Some "includeStartupContext"
+      && T.realtime_existing_call_unsupported ~include_startup_context:None
+           ~has_prompt:false ~has_initial_items:true
+           ~sideband_base_url:(Some "wss://x")
+           ~call_id:(Some "live_1") ~has_model:false
+           ~has_delegation_ack_filler:false
+         = None);
+   check "message processor session and dispatch gates"
+     (let session = T.connection_session_new "stdio" in
+      not (T.session_initialized session)
+      && err_msg
+           (T.dispatch_gate ~initialized:false ~experimental_reason:None
+              ~experimental_enabled:false)
+         = Some "Not initialized"
+      && (match
+            T.session_initialize session
+              {
+                T.experimental_api = false;
+                opt_out_methods = [ "account/gatewayOAuth/changed" ];
+                app_server_client_name = "codex-tui";
+                client_version = "1";
+                request_attestation = true;
+                client_mcp_extensions = [];
+              }
+          with
+          | Ok () -> true
+          | Error () -> false)
+      && T.session_client_name session = Some "codex-tui"
+      && err_msg (T.gateway_oauth_login_gate session)
+         = Some
+             "Gateway login requires account/gatewayOAuth/changed \
+              notifications"
+      && err_msg
+           (T.reject_removed_permission_profile ~method_name:"turn/start"
+              ~params:(J.Object [ ("permissionProfile", J.Null) ]))
+         = Some
+             "`permissionProfile` is no longer supported for `turn/start`; \
+              use `permissions` with a named profile id instead"
+      && T.turn_admission_class "TurnStart" = Some ("admit", true)
+      && T.turn_admission_class "ThreadStart" = Some ("admit", false)
+      && T.turn_admission_class "ModelList" = None
+      && T.processor_for_request "TurnSteer" = Some "turn"
+      && T.processor_for_request "ThreadPredictionRequest"
+         = Some "methodNotFound"
+      && List.length T.request_processor_table > 180);
+   check "outgoing context registry and cancellation scopes"
+     (let sender = O.sender_new () in
+      let context =
+        O.request_context_new ~connection_id:1 ~request_id:"7"
+          ~method_name:"thread/search" ~span_trace:None
+          ~parent_trace:(Some "parent")
+      in
+      not (O.register_request_context sender context)
+      && O.request_trace_context sender 1 "7" = Some "parent"
+      && O.search_cancellation_target sender ~streaming:true 1 "7" = None
+      && Option.is_some
+           (O.search_cancellation_target sender ~streaming:false 1 "7")
+      && O.cancel_thread_sample_request sender 1 "7" = false
+      && O.send_response sender ~connection_id:1 ~request_id:"7" = "main"
+      && O.request_context_count sender = 0);
+   check "outgoing human approval and verification ownership"
+     (let sender = O.sender_new () in
+      O.enable_human_approval_connection sender 2;
+      O.enable_verification_connection sender 3;
+      (match
+         O.send_request_to_connections sender
+           ~connection_ids:(Some [ 1; 2 ])
+           ~method_name:"item/commandExecution/requestApproval"
+           ~approval_kind:(Some "humanCommand") ~user_verification:false
+           ~thread_id:(Some "t1") ~send_fails:false
+       with
+       | O.Request_sent (0, Some [ 2 ]) -> true
+       | _ -> false)
+      && O.take_connection_callback sender 1 0 = None
+      && Option.is_some (O.take_connection_callback sender 2 0)
+      && (match
+            O.send_request_to_connections sender
+              ~connection_ids:(Some [ 1 ])
+              ~method_name:"item/commandExecution/requestApproval"
+              ~approval_kind:(Some "humanCommand")
+              ~user_verification:false ~thread_id:None ~send_fails:false
+          with
+          | O.Request_unsent 1 -> true
+          | _ -> false)
+      && (match
+            O.send_request_to_connections sender
+              ~connection_ids:(Some [ 1; 3 ])
+              ~method_name:"mcpServer/elicitation/request"
+              ~approval_kind:None ~user_verification:true
+              ~thread_id:(Some "t1") ~send_fails:false
+          with
+          | O.Request_sent (2, Some [ 3 ]) -> true
+          | _ -> false)
+      && O.pending_requests_for_thread sender "t1" = []);
+   check "outgoing pending order, cancel and notification plans"
+     (let sender = O.sender_new () in
+      let send thread =
+        O.send_request_to_connections sender ~connection_ids:None
+          ~method_name:"item/tool/requestUserInput" ~approval_kind:None
+          ~user_verification:false ~thread_id:(Some thread)
+          ~send_fails:false
+      in
+      ignore (send "t1");
+      ignore (send "t2");
+      ignore (send "t1");
+      List.map
+        (fun (r : O.server_request) -> r.O.id)
+        (O.pending_requests_for_thread sender "t1")
+      = [ 0; 2 ]
+      && O.cancel_requests_for_thread sender "t1" ~has_error:true = 2
+      && O.notify_client_error sender ~connection_id:9 ~id:1
+           ~receiver_alive:true
+         = O.Notified
+      && O.notification_plan ~connection_ids:[] ~method_name:"thread/closed"
+         = O.Notification_broadcast
+      && O.notification_plan ~connection_ids:[ 1; 2 ]
+           ~method_name:"item/mcpToolCall/progress"
+         = O.Notification_targeted ([ 1; 2 ], true)
+      && O.try_send_optional ~target_is_broadcast:false ~reserve_ok:true
+           ~capacity_after:0
+         = (false, false)
+      && O.notification_wait_outcome ~queued:true ~write_completed:true);
+   check "rmcp constants, backoff, discovery and initialize"
+     (M.reconnect_backoff_secs 1 = 1
+      && M.reconnect_backoff_secs 3 = 4
+      && M.reconnect_backoff_secs 99 = 30
+      && M.discovery_tags ~default_mode:"v20260728"
+           ~transport:"streamableHttp"
+         = [ ("protocol_flag_enabled", "true"); ("transport", "http") ]
+      && M.discovery_tags ~default_mode:"legacy" ~transport:"stdio"
+         = [ ("protocol_flag_enabled", "false"); ("transport", "stdio") ]
+      && M.startup_duration_ms_for ~succeeded:false ~duration_ms:9 "ready"
+         = None
+      && M.startup_is_authentication_required
+           (M.startup_outcome_of_error ~error:"Auth required: x"
+              ~http_status:None ~transient_http:false
+              ~authentication_required:false ~ema_source:false)
+      && M.server_info_identity ~configured_name:"srv" ~advertised:None
+         = ("srv", "")
+      && M.server_info_identity ~configured_name:"srv"
+           ~advertised:(Some ("real", "2"))
+         = ("real", "2")
+      && M.initialize_capabilities
+           ~extensions:
+             [
+               (M.mcp_network_policy_meta_capability, J.Object []);
+               ("example/ext", J.Object []);
+               ("bad/ext", J.String "x");
+             ]
+         = ([ M.mcp_network_policy_meta_capability ], [ "example/ext" ])
+      && M.strip_untrusted_connector_meta
+           [ ("connector_id", J.String "c"); ("keep", J.int 1) ]
+         = [ ("keep", J.int 1) ]);
+   check "rmcp provenance, credentials and server name"
+     (let tool =
+        {
+          M.name = "tool";
+          connector_id = Some "c1";
+          description = Some "Does things";
+          plugin_display_names = [];
+        }
+      in
+      M.add_plugin_provenance_to_tool tool [ "alpha"; "beta" ];
+      tool.M.description
+      = Some
+          "Does things. This tool is part of plugins `alpha`, `beta`."
+      && tool.M.plugin_display_names = [ "alpha"; "beta" ]
+      && (match
+            M.plugin_provenance_note
+              [ String.make 2000 'x' ]
+          with
+          | Some "This tool is part of 1 plugin." -> true
+          | _ -> false)
+      && M.resolve_bearer_token ~server_name:"srv"
+           ~env_var:(Some "TOKEN") ~executor_only:true ~env_value:None
+         = M.Bearer_error
+             "MCP server 'srv' requires executor-side environment \
+              credential resolution; update the executor to a version \
+              that supports it (host fallback is disabled)"
+      && M.resolve_bearer_token ~server_name:"srv" ~env_var:None
+           ~executor_only:true ~env_value:None
+         = M.Bearer_none
+      && M.validate_mcp_server_name "srv-1.example/x" = Ok ()
+      && (match M.validate_mcp_server_name "bad name" with
+          | Error _ -> true
+          | Ok () -> false));
+   check "mcp connection reuse, retry and catalog decisions"
+     (M.retry_due ~has_reconnect:false ~has_ema:false ~cancelled:false
+        ~retryable_failed:true ~retries:0 ~elapsed_secs:0
+      && not
+           (M.retry_due ~has_reconnect:false ~has_ema:false
+              ~cancelled:false ~retryable_failed:true ~retries:3
+              ~elapsed_secs:3)
+      && M.accepts_cached_tools ~is_codex_apps:false ~readiness:"catalog"
+           ~tools:[ (true, false) ] ~dormant:true
+      && not
+           (M.accepts_cached_tools ~is_codex_apps:false
+              ~readiness:"connection" ~tools:[] ~dormant:false)
+      && M.reusable_client_decision ~same_connection_config:true
+           ~startup_complete:true ~client_ok:true ~client_closed:false
+           ~identity_equal:true ~desired_credentials_known:true
+           ~live_credentials_present:true ~credentials_match:true
+         = false
+      && M.defer_startup_decision ~policy:"deferCachedServers"
+           ~can_defer_stdio:false ~has_previous:true
+           ~selected_plugin:false ~has_current_cached_catalog:true
+      && M.listed_catalog_source ~startup_complete:false ~has_cached:true
+           ~client_ok:false ~is_codex_apps:false
+         = "cached");
+   check "mcp tool filter, call validation and timeout"
+     (let filter =
+        {
+          M.enabled_tools = Some [ "a"; "b" ];
+          disabled_tools = [ "b" ];
+        }
+      in
+      M.filter_tool_names filter [ "a"; "b"; "c" ] = [ "a" ]
+      && M.tool_filter_allows
+           { M.enabled_tools = None; disabled_tools = [] } "anything"
+      && (match
+            M.resolve_tool_call_server ~server:"srv" ~tool:"a"
+              ~environment_id:(Some "env1") ~scoped_found:true
+              ~unscoped_found:false ~catalog_found:false
+              ~actual_environment:"env2" ~tool_allowed:true
+          with
+          | Error
+              "MCP server `srv` is running in environment `env2`, \
+               expected `env1`" ->
+              true
+          | _ -> false)
+      && M.effective_tool_timeout (Some 10) (Some 3) = Some 3
+      && M.call_tool_client_action ~wait_for_server:false
+           ~ready_client:false ~client_closed:false
+         = "notConnected"
+      && M.strip_host_owned_meta
+           [ ("openai/entitlementContext", J.int 1); ("keep", J.int 2) ]
+         = [ ("keep", J.int 2) ]);
+   check "mcp make client gates and reconnect state"
+     (M.make_client_gate ~server_name:"srv" ~executor_only:true
+        ~local_environment:true ~transport:"streamableHttp"
+        ~has_env_headers_or_helper:false ~has_hook:false
+        ~environment_remote:false ~has_auth_provider:false
+        ~authorized_transport:true ~auth_kind:"oauth"
+        ~has_oauth_config:false ~has_runtime_auth:false
+        ~has_ema_auth:false ~has_explicit_authorization:false
+      = M.Make_rejected
+          "executor-discovered MCP server 'srv' requires a remote HTTP \
+           transport without host environment headers or helpers"
+      && M.redirect_mode ~has_auth_provider:false ~has_hook:true
+           ~is_agent_plugin:true
+         = "disabled"
+      && (let state = M.reconnect_state_new () in
+          M.reconnect_decision state ~now:0 = M.Reconnect_start
+          && not
+               (M.reconnect_finish state ~now:10 ~succeeded:false
+                  ~error:(Some "boom"))
+          && M.reconnect_decision state ~now:10 = M.Reconnect_none
+          && M.reconnect_decision state ~now:11 = M.Reconnect_start
+          && M.reconnect_finish state ~now:11 ~succeeded:true ~error:None
+          && state.M.consecutive_failures = 0)));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
