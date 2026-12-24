@@ -11609,6 +11609,391 @@ let () =
          && not L.local_skill_trust_requires_host_skill_discovery
          && L.deepened_count = 50 && not L.platform_verified);
 
+
+  check "round31 guardian v2 approval gates cached low risk"
+    (let module A = Codex_guardian_v2_approval_classification_semantics in
+     let module V = Codex_guardian_v2_async_scorer_semantics in
+     let module S = Codex_guardian_session in
+     let module L = Codex_guardian_v2_lifecycle_decisions_semantics in
+     let module PS = Codex_guardian_reviewer_prompt_shadow_semantics in
+     let config =
+       match
+         V.guardian_v2_config_from_overrides
+           ~bundled_classifier_instructions:"bundled"
+           V.guardian_v2_config_toml_default
+       with
+       | Ok config ->
+           { config with
+             V.config_review_threshold = 0.5;
+             V.config_max_tool_call_lag = 2;
+             V.config_max_action_tokens = 10_000 }
+       | Error _ -> failwith "config"
+     in
+     let policy =
+       { S.guardian_model_policy_default with
+         S.shell = Some S.Review_adaptive }
+     in
+     let actions = V.action_state_new () in
+     let progress = V.score_progress_new None actions in
+     ignore
+       (V.score_progress_publish progress
+          { V.risk_scores = [ ("action_risk", 0.0) ];
+            V.risk_call_id = Some "call-1";
+            V.risk_action = None;
+            V.risk_sampled_at = Some 100.0 }
+          "auth1" 0);
+     let cache =
+       { A.cc_progress = progress;
+         A.cc_subscribe = (fun () -> ());
+         A.cc_changed = (fun () -> false);
+         A.cc_is_active = (fun () -> true) }
+     in
+     let counters = ref [] in
+     let metrics =
+       { L.counter =
+           (fun name _ tags -> counters := (name, tags) :: !counters);
+         L.histogram = (fun _ _ _ -> ());
+         L.histogram_with_boundaries = (fun _ _ _ _ -> ()) }
+     in
+     let authorization =
+       { A.sa_identity = "auth1";
+         A.sa_permissions = "perms";
+         A.sa_local_user_message_revision = 3;
+         A.sa_local_retained_context_complete = true;
+         A.sa_review_context_revision = 4;
+         A.sa_root = None;
+         A.sa_root_review_context_revision = None }
+     in
+     let thread_ok = ref true in
+     let host =
+       { A.ah_upgrade_manager = (fun () -> Some "manager");
+         A.ah_get_thread =
+           (fun _ -> if !thread_ok then Ok "thread" else Error "gone");
+         A.ah_get_turn_config =
+           (fun () -> Some { A.ac_guardian_model_provider_present = false });
+         A.ah_explicit_classifier_model = (fun _ -> Ok None);
+         A.ah_thread_store_config = (fun () -> Some config);
+         A.ah_resolve_config = (fun _ -> Error "unused");
+         A.ah_with_classifier_defaults = (fun config _ -> Ok config);
+         A.ah_policy_loader_resolve = (fun _ -> policy);
+         A.ah_policy_for_model = (fun _ _ -> policy);
+         A.ah_constrain_config_requirements = (fun policy _ -> policy);
+         A.ah_constrain_live_requirements = (fun policy _ -> policy);
+         A.ah_conversation_for_review = (fun _ -> Some cache);
+         A.ah_history_context_mode = (fun () -> V.Mode_legacy);
+         A.ah_sampler_present = (fun () -> true);
+         A.ah_select_parent_compaction = (fun _ _ -> Ok ());
+         A.ah_is_current_sampling_model = (fun _ -> true);
+         A.ah_score_authorization_current = (fun _ -> Ok authorization);
+         A.ah_now_seconds = (fun () -> 101.0);
+         A.ah_debug = (fun _ -> ()) }
+     in
+     let input =
+       { A.ai_approval_id = "approval-1";
+         A.ai_thread_id = "thread-1";
+         A.ai_full_access = false;
+         A.ai_require_guardian = false;
+         A.ai_approvals_reviewer = V.Reviewer_auto_review;
+         A.ai_approval_policy = A.Approval_on_request;
+         A.ai_sampling_model = "model";
+         A.ai_sampling_model_slug = "model-slug";
+         A.ai_category = S.Scope_shell;
+         A.ai_require_fresh_review = false;
+         A.ai_serving_assessment = None;
+         A.ai_tool_call_id = None;
+         A.ai_action =
+           PS.Json_object [ ("tool", PS.Json_string "exec_command") ];
+         A.ai_permissions = Some "perms";
+         A.ai_metrics = Some metrics;
+         A.ai_synchronous_reviewer = (fun _ _ -> Some "approved") }
+     in
+     let low = A.guardian_approval_reviewer_decide host input in
+     let full =
+       A.decide_request host { input with A.ai_full_access = true }
+         { A.ac_guardian_model_provider_present = false }
+     in
+     let ask =
+       A.decide_request host
+         { input with A.ai_approvals_reviewer = V.Reviewer_user }
+         { A.ac_guardian_model_provider_present = false }
+     in
+     let serving =
+       A.decide_request host
+         { input with A.ai_serving_assessment = Some false }
+         { A.ac_guardian_model_provider_present = false }
+     in
+     thread_ok := false;
+     let missing = A.guardian_approval_reviewer_decide host input in
+     low = Some A.Decision_allow
+     && full = A.Decision_allow
+     && ask = A.Decision_ask_user
+     && serving = A.Decision_allow
+     && missing = None
+     && List.mem
+          ("codex.guardian_v2.adaptive_review", [])
+          !counters
+     && List.mem
+          ( L.fast_decision_metric,
+            [ ("decision", "approved"); ("reason", "low_risk") ] )
+          !counters
+     && A.deepened_count = 50 && not A.platform_verified);
+
+  check "round31 guardian v2 cached verdict arms action fits"
+    (let module A = Codex_guardian_v2_approval_classification_semantics in
+     let module V = Codex_guardian_v2_async_scorer_semantics in
+     let module S = Codex_guardian_session in
+     let module P = Codex_guardian_reviewer_pool_reporting_semantics in
+     let module PS = Codex_guardian_reviewer_prompt_shadow_semantics in
+     let config =
+       match
+         V.guardian_v2_config_from_overrides
+           ~bundled_classifier_instructions:"bundled"
+           V.guardian_v2_config_toml_default
+       with
+       | Ok config ->
+           { config with
+             V.config_review_threshold = 0.5;
+             V.config_max_tool_call_lag = 2;
+             V.config_max_action_tokens = 10_000 }
+       | Error _ -> failwith "config"
+     in
+     let policy =
+       { S.guardian_model_policy_default with
+         S.shell = Some S.Review_adaptive }
+     in
+     let authorization =
+       { A.sa_identity = "auth1";
+         A.sa_permissions = "perms";
+         A.sa_local_user_message_revision = 1;
+         A.sa_local_retained_context_complete = true;
+         A.sa_review_context_revision = 1;
+         A.sa_root = None;
+         A.sa_root_review_context_revision = None }
+     in
+     let host =
+       { A.ah_upgrade_manager = (fun () -> Some "manager");
+         A.ah_get_thread = (fun _ -> Ok "thread");
+         A.ah_get_turn_config =
+           (fun () -> Some { A.ac_guardian_model_provider_present = false });
+         A.ah_explicit_classifier_model = (fun _ -> Ok None);
+         A.ah_thread_store_config = (fun () -> Some config);
+         A.ah_resolve_config = (fun _ -> Error "unused");
+         A.ah_with_classifier_defaults = (fun config _ -> Ok config);
+         A.ah_policy_loader_resolve = (fun _ -> policy);
+         A.ah_policy_for_model = (fun _ _ -> policy);
+         A.ah_constrain_config_requirements = (fun policy _ -> policy);
+         A.ah_constrain_live_requirements = (fun policy _ -> policy);
+         A.ah_conversation_for_review = (fun _ -> None);
+         A.ah_history_context_mode = (fun () -> V.Mode_legacy);
+         A.ah_sampler_present = (fun () -> true);
+         A.ah_select_parent_compaction = (fun _ _ -> Ok ());
+         A.ah_is_current_sampling_model = (fun _ -> true);
+         A.ah_score_authorization_current = (fun _ -> Ok authorization);
+         A.ah_now_seconds = (fun () -> 101.0);
+         A.ah_debug = (fun _ -> ()) }
+     in
+     let input =
+       { A.ai_approval_id = "approval-1";
+         A.ai_thread_id = "thread-1";
+         A.ai_full_access = false;
+         A.ai_require_guardian = false;
+         A.ai_approvals_reviewer = V.Reviewer_auto_review;
+         A.ai_approval_policy = A.Approval_on_request;
+         A.ai_sampling_model = "model";
+         A.ai_sampling_model_slug = "model-slug";
+         A.ai_category = S.Scope_shell;
+         A.ai_require_fresh_review = false;
+         A.ai_serving_assessment = None;
+         A.ai_tool_call_id = None;
+         A.ai_action =
+           PS.Json_object [ ("tool", PS.Json_string "exec_command") ];
+         A.ai_permissions = Some "perms";
+         A.ai_metrics = None;
+         A.ai_synchronous_reviewer = (fun _ _ -> None) }
+     in
+     let verdict risk latest =
+       let actions = V.action_state_new () in
+       actions.V.actions_latest_tool_call <- latest;
+       let progress = V.score_progress_new None actions in
+       ignore
+         (V.score_progress_publish progress
+            { V.risk_scores = [ ("action_risk", risk) ];
+              V.risk_call_id = None;
+              V.risk_action = None;
+              V.risk_sampled_at = Some 100.0 }
+            "auth1" 0);
+       let cache =
+         { A.cc_progress = progress;
+           A.cc_subscribe = (fun () -> ());
+           A.cc_changed = (fun () -> false);
+           A.cc_is_active = (fun () -> true) }
+       in
+       A.cached_evidence host input config policy (Some cache) None
+     in
+     verdict 1.0 0 = Error P.Reason_elevated_risk
+     && verdict Float.nan 0 = Error P.Reason_invalid_score
+     && verdict 0.0 10 = Error P.Reason_stale_score
+     && A.cached_evidence host input config policy None None
+        = Error P.Reason_missing_score
+     && A.action_fits
+          (PS.Json_object
+             [ ("tool", PS.Json_string "mcp_tool_call");
+               ("tool_description", PS.Json_string (String.make 500 'x')) ])
+          20
+     && not
+          (A.action_fits
+             (PS.Json_object
+                [ ("tool", PS.Json_string "exec_command");
+                  ("tool_description", PS.Json_string (String.make 500 'x')) ])
+             20));
+
+  check "round31 guardian v2 classification run superseded"
+    (let module A = Codex_guardian_v2_approval_classification_semantics in
+     let module V = Codex_guardian_v2_async_scorer_semantics in
+     let module L = Codex_guardian_v2_lifecycle_decisions_semantics in
+     let module CP = Codex_guardian_context_preparation in
+     let config =
+       match
+         V.guardian_v2_config_from_overrides
+           ~bundled_classifier_instructions:"bundled"
+           V.guardian_v2_config_toml_default
+       with
+       | Ok config ->
+           { config with
+             V.config_max_tool_call_lag = 2;
+             V.config_persist_scores = true }
+       | Error _ -> failwith "config"
+     in
+     let counters = ref [] in
+     let metrics =
+       { L.counter =
+           (fun name _ tags -> counters := (name, tags) :: !counters);
+         L.histogram = (fun _ _ _ -> ());
+         L.histogram_with_boundaries = (fun _ _ _ _ -> ()) }
+     in
+     let events = ref [] in
+     let now = ref 1_000 in
+     let host =
+       { A.ch_now_ms = (fun () -> now := !now + 10; !now);
+         A.ch_trusted_tool_context = (fun () -> None);
+         A.ch_guardian_root_snapshot = (fun () -> Ok None);
+         A.ch_previous_reviews_for_budgeting =
+           (fun reviews _ -> Ok reviews);
+         A.ch_render_evidence_fragment = (fun body -> Some body);
+         A.ch_retained_context = (fun () -> None);
+         A.ch_retained_message_view = (fun retained -> retained);
+         A.ch_collect_verified_answers = (fun _ -> []);
+         A.ch_collect_with_retained = (fun _ _ -> Ok "evidence");
+         A.ch_drop_history = (fun () -> events := "drop_history" :: !events);
+         A.ch_drop_node_repl_images = (fun () -> ());
+         A.ch_guardian_policy_model = (fun model -> Ok model);
+         A.ch_model_messages = (fun _ -> "messages");
+         A.ch_resolve_guardian_policy = (fun _ -> "policy");
+         A.ch_new_uuid = (fun () -> "uuid-1");
+         A.ch_reservation_prepare =
+           (fun _ _ ->
+             Some { A.pr_input = [ "input" ]; A.pr_run = (fun () -> ()) });
+         A.ch_decisions_start = (fun _ -> "task");
+         A.ch_spawn = (fun run -> run ());
+         A.ch_await_score = (fun () -> Some (Ok "low"));
+         A.ch_authorization_is_current = (fun _ -> Ok true);
+         A.ch_append_rollout =
+           (fun _ -> events := "persist" :: !events; Ok ());
+         A.ch_emit_warning =
+           (fun _ _ message -> events := ("warn:" ^ message) :: !events);
+         A.ch_probe_log = (fun _ -> ());
+         A.ch_classification_warn = (fun _ -> ());
+         A.ch_info = (fun _ -> ());
+         A.ch_warn = (fun _ -> ());
+         A.ch_track_analytics =
+           (fun fields ->
+             events :=
+               ("analytics:"
+                ^ Option.value (List.assoc_opt "outcome" fields) ~default:"")
+               :: !events);
+         A.ch_now_unix_millis = (fun () -> 123_456);
+         A.ch_decisions_drop = (fun _ -> ());
+         A.ch_decisions_finish = (fun _ -> Ok (Ok "low", 5)) }
+     in
+     let version =
+       { CP.root_runtime_id = None;
+         CP.user_message_revision = 1;
+         CP.retained_context_complete = true }
+     in
+     let authorization =
+       { A.sa_identity = "auth1";
+         A.sa_permissions = "perms";
+         A.sa_local_user_message_revision = 1;
+         A.sa_local_retained_context_complete = true;
+         A.sa_review_context_revision = 1;
+         A.sa_root = None;
+         A.sa_root_review_context_revision = None }
+     in
+     let make_input progress =
+       { A.ci_reservation_id = "reservation";
+         A.ci_probe_comparison = None;
+         A.ci_classification_started_ms = 1_000;
+         A.ci_decisions_sampler_present = false;
+         A.ci_guardian_config = config;
+         A.ci_conversation =
+           { A.cc_progress = progress;
+             A.cc_subscribe = (fun () -> ());
+             A.cc_changed = (fun () -> false);
+             A.cc_is_active = (fun () -> true) };
+         A.ci_parent_model_slug = Some "model";
+         A.ci_metrics = Some metrics;
+         A.ci_analytics_present = true;
+         A.ci_sampled_at = 100.0;
+         A.ci_tool_call_index = 1;
+         A.ci_thread_id = "thread-1";
+         A.ci_turn_id = "turn-1";
+         A.ci_root_turn_id = None;
+         A.ci_cyber_access_program = None;
+         A.ci_parent_response_id = None;
+         A.ci_guardian_model_provider_present = false;
+         A.ci_guardian_policy_config_present = true;
+         A.ci_guardian_extra_policy = None;
+         A.ci_ephemeral = false;
+         A.ci_decisions_comparison_enabled = false;
+         A.ci_context_mode = V.Mode_legacy;
+         A.ci_parent_compaction = None;
+         A.ci_max_input_tokens = 10_000;
+         A.ci_call_id = "call-1";
+         A.ci_mcp_tool_present = false;
+         A.ci_planned_action = "{\"tool\":\"exec_command\"}";
+         A.ci_sync_reviews = [];
+         A.ci_authorization_version = version;
+         A.ci_review_context_revision = 1;
+         A.ci_local_trusted_skill_paths = [];
+         A.ci_node_repl_images = [];
+         A.ci_root_snapshot = None;
+         A.ci_score_authorization = authorization;
+         A.ci_context_ids = [] }
+     in
+     let progress = V.score_progress_new None (V.action_state_new ()) in
+     A.classification_run host (make_input progress);
+     let scored =
+       match progress.V.progress_score with
+       | Some score ->
+           List.assoc_opt "action_risk" score.V.risk_scores = Some 0.0
+           && score.V.risk_call_id = Some "call-1"
+       | None -> false
+     in
+     let stale_actions = V.action_state_new () in
+     stale_actions.V.actions_latest_tool_call <- 10;
+     let stale_progress = V.score_progress_new None stale_actions in
+     A.classification_run host (make_input stale_progress);
+     scored
+     && List.mem "persist" !events
+     && List.mem "analytics:success" !events
+     && stale_progress.V.progress_score = None
+     && stale_actions.V.actions_latest_failed_tool_call = 0
+     && List.exists
+          (fun (name, tags) ->
+            name = L.classification_metric
+            && List.assoc_opt "outcome" tags = Some "superseded")
+          !counters);
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

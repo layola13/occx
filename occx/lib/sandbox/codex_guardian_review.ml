@@ -131,7 +131,17 @@ let guardian_scope_of_action ~mcp_scope = function
   | Action_request_permissions -> Scope_permissions
 
 (* GuardianReviewReason: why a synchronous review runs. *)
-type guardian_review_reason = Reason_policy | Reason_fresh_required
+type guardian_review_reason =
+  | Reason_policy
+  | Reason_fresh_required
+  | Reason_missing_score
+  | Reason_stale_score
+  | Reason_invalid_score
+  | Reason_incompatible_compaction
+  | Reason_elevated_risk
+  | Reason_scoring_failure
+  | Reason_authorization_changed
+  | Reason_unknown (* serde other *)
 
 (* ---- assessment.rs ---- *)
 

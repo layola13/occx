@@ -5901,3 +5901,80 @@ checks, all pass (384 + 3 new).  Remaining guardian-v2:
 approval, classification, conversation, observation, sampler
 family; next sweep candidates those files, then core guardian.
 No commit/push (integrator).
+
+## Completeness deepening round 31: guardian-v2 approval/classification (2026-12-25)
+
+Census at 5d73a4f3 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 30 left approval, classification,
+conversation, observation and the sampler family; deepened both
+whole files semantic 1:1, 50 bodies in
+codex_guardian_v2_approval_classification_semantics.ml (1,356
+lines, semantic name, <= 2,000): approval.rs 26 (decide
+dead-manager/missing-thread/missing-config deferral arms;
+decide_request full-access and user/policy ask gates,
+explicit-classifier lookup always awaited, base store-or-resolve,
+review-scope model, guardian-config LazyCell forced on deref,
+loader-vs-policy_for_model initial policy, explicit-provider
+disable_scoring + config-requirements constrain under sampling
+slug, live-requirements harden, mode out_of_scope/disabled/
+adaptive gates + adaptive counter, reason selection fresh >
+policy > serving (false allows) > cached (success allows,
+pending kept) > scoring_failure, async-approval
+subscribe-before-check wait loop, route metric
+serving/async_fallback/required_sync, synchronous dispatch with
+async race suppressed for serving assessments; cached_evidence
+missing-cache readiness, inspect-current sampling-model gate,
+action_for_review MCP description drop + pretty+1 <= tokens*4
+fit, history/live-policy/inspect order, readiness, oversized,
+non-legacy compaction sampler/compaction gates, initial-CUA
+js/browser_js node-repl exactly-one gate with silent Policy
+live arm, permissions/authorization arms, second live-policy +
+inspect, score-age histogram, second oversized, retained-
+completeness Policy arm, lag histogram, verdict arm order
+unscored-failure/missing/lag+fallback-counter/unscored/
+authorization/tool-ordering/live-adaptive-silent-Policy/
+low-risk context zip/elevated/NaN-invalid), classification.rs
+24 (pending-score construction, biased metadata race with
+post-metadata expiry recheck, superseded record-only early exit,
+root-snapshot fail-closed, local-then-root trusted skills,
+root authorization rewrite, PlannedAction Command section +
+elastic/fixed budgeting, four-coordinate review-fragment filter
++ truncation extend, PreviousReviews-gated retained/answers/
+context-input collection, context-build fail-closed + warning
+wording, review-model provider/policy-config/parent gate,
+model-messages/policy/extra instructions render, uuid sampling
+request, conversation request, prepare classifier-turn/
+decisions-start-or-skipped/spawn order, biased score race with
+closed-channel superseded, responses-duration stop point,
+decisions skipped superseded/preparation_failed, high/low/
+invalid output parse, SecurityRiskScore build, active/current
+currency gate with root-evidence error arm, publish
+strictly-newer + info fields + risk metric + persist-unless-
+ephemeral warn, fail-closed-on-error final record + duration/
+outcome/analytics, tail truncations-on-success, superseded
+decisions drop, accepted-only baseline, failure warning,
+decisions finish vs unavailable comparison counter).
+Production deviation fixed: codex_guardian_review
+guardian_review_reason carried only Policy/FreshRequired;
+completed to the full 10-arm upstream taxonomy incl. serde-other
+Unknown (pool-reporting copy already matched).  Host effects
+(thread manager/stores, catalog, policy loader/requirements,
+conversation backend/watch, history, sampler presence,
+authorization snapshot, metrics/tracing/analytics/warnings,
+reservation prepare, spawn, decisions sampler, rollout append,
+clocks, uuid) enter as injected callbacks invoked in upstream
+order; no platform arms, platform_verified = false.
+Approximations in module header (synchronous async boundary
+with biased expiry-first select and post-metadata recheck,
+pending async approval as thunk returning None, integer-ms
+durations, float sampled_at, opaque ModelInfo/Config/
+requirements/permissions/evidence projections, authorization
+equality by host identity).  ococ overlap registered only: no
+ococ guardian-v2 approval/classification code.  Remaining
+guardian-v2: conversation, observation, sampler family; next
+sweep candidates those files, then core guardian.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox-r31-134307 dune build -j1
+--build-dir ~/workspace/.build-sandbox-r31-134307 selftest exe
+green; selftest 390 checks, all pass (387 + 3 new).  No
+commit/push (integrator).
