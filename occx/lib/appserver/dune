@@ -46,6 +46,9 @@
   codex_appserver_search_attachment_goal_sample_semantics
   codex_appserver_mcp_catalog_tool_semantics
   codex_appserver_transport_thread_data_semantics
+  codex_appserver_thread_runtime_queue_catalog_semantics
+  codex_appserver_mcp_binding_catalog_elicitation_semantics
+  codex_appserver_protocol_event_mcp_config_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

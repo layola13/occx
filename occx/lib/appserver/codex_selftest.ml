@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "261"
+   check_eq "census verdicts registered" "427"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 79 && V.blocked_count = 182
+     (V.consistent_count = 138 && V.blocked_count = 289
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -4279,6 +4279,607 @@ for line in sys.stdin:
              ~content_index:1 ~client_id:(Some "c")
          in
          J.find "clientId" json = None)));
+
+
+  (* deepening round 4: thread runtime/queue/catalog/process,
+     mcp binding/catalog/elicitation, protocol event/mcp/config *)
+  (let module T =
+     Codex_appserver.Codex_appserver_thread_runtime_queue_catalog_semantics
+   in
+   let module B =
+     Codex_appserver.Codex_appserver_mcp_binding_catalog_elicitation_semantics
+   in
+   let module P =
+     Codex_appserver.Codex_appserver_protocol_event_mcp_config_semantics
+   in
+   let err_msg = function
+     | Error e -> J.string_field "message" e
+     | Ok _ -> None
+   in
+   check_eq "deepening4 modules transcribed" "14"
+     (string_of_int
+        (List.length T.transcribed_modules
+        + List.length B.transcribed_modules
+        + List.length P.transcribed_modules));
+   check_eq "deepening4 upstream lines transcribed" "12436"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0 T.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 B.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 P.transcribed_modules));
+   check "thread watch status machine and notifications"
+     (let state = T.thread_watch_new () in
+      T.watch_loaded_status state "missing" = T.Not_loaded
+      && T.watch_upsert state ~emit_notification:false "t1" = None
+      && T.watch_loaded_status state "t1" = T.Idle
+      && T.watch_note_turn_started state "t1" = Some ("t1", T.Active [])
+      && state.T.running_turn_count = 1
+      && T.watch_note_turn_started state "t1" = None
+      && state.T.running_turn_count = 1
+      && (ignore (T.watch_note_pending_request state "t1" T.Permission_guard);
+          ignore (T.watch_note_pending_request state "t1" T.User_input_guard);
+          T.watch_loaded_status state "t1"
+          = T.Active [ "waitingOnApproval"; "waitingOnUserInput" ])
+      && (ignore (T.watch_note_guard_released state "t1" T.Permission_guard);
+          T.watch_loaded_status state "t1" = T.Active [ "waitingOnUserInput" ])
+      && (ignore (T.watch_clear_active state "t1");
+          T.watch_loaded_status state "t1" = T.Idle
+          && state.T.running_turn_count = 0)
+      && (ignore (T.watch_note_system_error state "t1");
+          T.watch_loaded_status state "t1" = T.System_error)
+      && (ignore (T.watch_note_turn_started state "t1");
+          T.watch_loaded_status state "t1" = T.Active [])
+      && (ignore (T.watch_note_thread_shutdown state "t1");
+          T.watch_loaded_status state "t1" = T.Not_loaded
+          && T.watch_loaded_statuses state [ "t1"; "missing" ]
+             = [ ("t1", T.Not_loaded) ])
+      && T.resolve_thread_status T.Idle ~has_in_progress_turn:true
+         = T.Active []
+      && T.resolve_thread_status T.System_error ~has_in_progress_turn:true
+         = T.System_error
+      && T.resolve_thread_status T.Idle ~has_in_progress_turn:false = T.Idle
+      && T.watch_remove state "t1" = None
+      && T.watch_loaded_status state "t1" = T.Not_loaded);
+   check "thread state subscriptions, settings, turn summaries"
+     (let manager = T.thread_state_manager_new () in
+      T.manager_connection_initialized manager 2 ~request_attestation:true;
+      T.manager_connection_initialized manager 1 ~request_attestation:true;
+      T.manager_try_add_connection manager "t1" 2
+      && T.manager_try_add_connection manager "t1" 1
+      && not (T.manager_try_add_connection manager "t1" 99)
+      && T.manager_first_attestation_connection manager "t1" = Some 1
+      && T.manager_has_subscribers manager "t1"
+      && T.subscription_state_of [ []; [] ] = T.Observed
+      && T.subscription_state_of [ [ "t1" ] ] = T.Owned
+      && T.subscription_state_of [] = T.Unsubscribed
+      && T.subscription_owners ~retention:`Inherit_from_ancestors
+           ~thread_id:"child" ~ancestors:[ "a"; "b" ]
+           ~ancestor_owned:(fun a -> a = "b")
+         = [ "b" ]
+      && T.manager_unsubscribe manager "t1" 1
+      && not (T.manager_unsubscribe manager "t1" 1)
+      && T.manager_remove_connection manager 2 = [ "t1" ]
+      && (let state = T.listener_state_default () in
+          let settings = J.Object [ ("model", J.String "m") ] in
+          T.listener_note_thread_settings state settings
+          && not (T.listener_note_thread_settings state settings)
+          && T.listener_set state = (false, 1)
+          && T.listener_set state = (true, 2)
+          && (T.listener_track_event state ~event_turn_id:"turn1"
+                (`Turn_started ("delegate", Some 7));
+              state.T.forwarded_turn_id = Some "delegate"
+              && T.observe_turn_started_parent state "delegate" = Some "turn1")
+          && (T.listener_track_event state ~event_turn_id:"turn1"
+                (`Agent_message_completed (Some "finalAnswer", true));
+              (T.listener_take_turn_summary state "turn1")
+                .T.has_last_agent_message)
+          && (T.listener_track_event state ~event_turn_id:"turn1" `Turn_complete;
+              state.T.last_terminal_turn_id = Some "turn1")
+          && T.listener_clear state
+          && state.T.last_started_turn_id = None)
+      && T.completed_agent_message_retention ~history_mode:"paginated"
+           ~has_rollout_path:true
+         = "keepLatestText"
+      && T.completed_agent_message_retention ~history_mode:"paginated"
+           ~has_rollout_path:false
+         = "keepAll"
+      && T.finish_prompt_decide ~withdrawn_ready:true ~receiver_ready:true
+         = `Withdrawn_none
+      && T.remove_unowned_listener_allowed ~generation_matches:true
+           ~entry_matches:true ~subscriber_state:T.Observed
+           ~listener_shutdown:true ~subscriptions_empty:false
+         = false);
+   check "request serialization fifo, shared reads, discard closed"
+     (let queues = T.serialization_queues_new () in
+      let key, access =
+        T.serialization_from_scope ~connection_id:3 (`Global_shared_read "cfg")
+      in
+      key = T.Global "cfg" && access = T.Shared_read
+      && T.serialization_from_scope ~connection_id:3 (`Thread "t")
+         = (T.Thread_key "t", T.Exclusive)
+      && T.serialization_enqueue queues key
+           { T.access = T.Shared_read; gate_closed = Some false; label = "r1" }
+         = `Spawn_drain
+      && T.serialization_enqueue queues key
+           { T.access = T.Shared_read; gate_closed = Some false; label = "r2" }
+         = `Notify_existing
+      && T.serialization_enqueue queues key
+           { T.access = T.Exclusive; gate_closed = Some true; label = "w" }
+         = `Notify_existing
+      && T.serialization_enqueue queues key
+           { T.access = T.Shared_read; gate_closed = None; label = "r3" }
+         = `Notify_existing
+      && (match T.serialization_drain_batch queues key with
+          | `Shared_batch batch ->
+              List.map (fun r -> r.T.label) batch = [ "r1"; "r2" ]
+          | _ -> false)
+      && T.serialization_join_shared queues key = []
+      && T.serialization_discard_closed queues = 1
+      && (match T.serialization_drain_batch queues key with
+          | `Shared_batch batch ->
+              List.map (fun r -> r.T.label) batch = [ "r3" ]
+          | _ -> false)
+      && T.serialization_drain_batch queues key = `Queue_removed);
+   check "thread queue pagination, gates and error mapping"
+     (T.queue_list_page ~cursor:(Some "25") ~limit:(Some 500) ~item_count:0
+      = Ok (25, 100, 0)
+      && err_msg
+           (T.queue_list_page ~cursor:(Some "x") ~limit:None ~item_count:0)
+         = Some "invalid queue pagination cursor: invalid digit found in string"
+      && T.queue_list_next_cursor ~offset:25 ~limit:100 ~fetched:101
+         = Some "125"
+      && T.queue_list_next_cursor ~offset:0 ~limit:25 ~fetched:25 = None
+      && err_msg
+           (T.queue_direct_input_allowed ~loaded:false ~can_accept:true
+              ~source_is_thread_spawn:true)
+         = Some T.direct_input_to_unloaded_subagent_error
+      && err_msg
+           (T.queue_direct_input_allowed ~loaded:true ~can_accept:false
+              ~source_is_thread_spawn:true)
+         = Some T.direct_input_to_multi_agent_v2_subagent_error
+      && T.queue_direct_input_allowed ~loaded:true ~can_accept:true
+           ~source_is_thread_spawn:true
+         = Ok ()
+      && err_msg (T.queue_start_outcome `Not_idle)
+         = Some "thread already has an active or pending turn"
+      && J.string_field "message"
+           (match T.queue_start_outcome `Server_draining with
+            | Error e -> e
+            | Ok _ -> J.Null)
+         = Some "Server is draining; retry after reconnecting"
+      && T.queue_resolve_attachment_path ~cwd:"/work" ~path:"img.png"
+         = Ok "/work/img.png"
+      && err_msg (T.queue_resolve_attachment_path ~cwd:"rel" ~path:"img.png")
+         = Some
+             "local queued attachment path cannot be resolved against the \
+              thread working directory"
+      && J.string_field "message" (T.queue_error (`Input_too_large 1048577))
+         = Some "Input exceeds the maximum length of 1048576 characters."
+      && J.string_field "message"
+           (T.queue_require_thread_error (`Archived "t9"))
+         = Some
+             "session t9 is archived. Run `codex unarchive t9` to unarchive \
+              it first.");
+   check "catalog pagination, hooks visibility, skills gates"
+     (T.catalog_page ~noun:"models" ~total:30 ~limit:(Some 0) ~cursor:None
+      = Ok (0, 1, Some "1")
+      && T.catalog_page ~noun:"models" ~total:30 ~limit:None
+           ~cursor:(Some "30")
+         = Ok (30, 30, None)
+      && err_msg
+           (T.catalog_page ~noun:"feature flags" ~total:3 ~limit:None
+              ~cursor:(Some "4"))
+         = Some "cursor 4 exceeds total feature flags 3"
+      && err_msg
+           (T.catalog_page ~noun:"models" ~total:3 ~limit:None
+              ~cursor:(Some "x"))
+         = Some "invalid cursor: x"
+      && T.catalog_page ~noun:"models" ~total:0 ~limit:None ~cursor:None
+         = Ok (0, 0, None)
+      && (let hooks =
+            [
+              { T.hook_key = "builtin"; hook_builtin = true;
+                hook_plugin_id = Some "p"; hook_trust_status = "trusted";
+                hook_source_path = "/p/hooks.json" };
+              { T.hook_key = "pending"; hook_builtin = false;
+                hook_plugin_id = Some "p"; hook_trust_status = "untrusted";
+                hook_source_path = "/pending/hooks.json" };
+              { T.hook_key = "kept"; hook_builtin = false;
+                hook_plugin_id = Some "p"; hook_trust_status = "untrusted";
+                hook_source_path = "/other/hooks.json" };
+              { T.hook_key = "trusted"; hook_builtin = false;
+                hook_plugin_id = Some "p"; hook_trust_status = "trusted";
+                hook_source_path = "/pending/hooks.json" };
+            ]
+          in
+          List.map (fun h -> h.T.hook_key)
+            (T.hooks_visible
+               ~pending_root:(fun _ -> Some "/pending") hooks)
+          = [ "kept"; "trusted" ])
+      && T.skill_enabled ~disabled_paths:[ "/a/SKILL.md" ] "/b/SKILL.md"
+      && not (T.skill_enabled ~disabled_paths:[ "/a/SKILL.md" ] "/a/SKILL.md")
+      && T.experimental_stage_api (`Experimental ("n", "d", "a"))
+         = ("beta", Some "n", Some "d", Some "a")
+      && err_msg (T.hooks_list_gate ~thread_id:(Some "t") ~cwds:[ "/x" ])
+         = Some "specify either threadId or cwds"
+      && err_msg (T.skills_config_write_edit ~path:None ~name:(Some "  "))
+         = Some "skills/config/write requires exactly one of path or name"
+      && T.skills_config_write_edit ~path:None ~name:(Some "s")
+         = Ok (`By_name "s"));
+   check "process exec validation, env, output cap"
+     (let base =
+        {
+          T.command = [ "ls" ];
+          process_handle = "h";
+          tty = false;
+          stream_stdin = false;
+          stream_stdout_stderr = false;
+          has_size = false;
+          output_bytes_cap = None;
+          timeout_ms = None;
+        }
+      in
+      err_msg (T.process_spawn_validate ~local_configured:false base)
+      = Some "local environment is not configured"
+      && err_msg
+           (T.process_spawn_validate ~local_configured:true
+              { base with command = [] })
+         = Some "command must not be empty"
+      && err_msg
+           (T.process_spawn_validate ~local_configured:true
+              { base with has_size = true })
+         = Some "process/spawn size requires tty: true"
+      && err_msg
+           (T.process_spawn_validate ~local_configured:true
+              { base with timeout_ms = Some (Some (-1)) })
+         = Some "process/spawn timeoutMs must be non-negative, got -1"
+      && T.process_expiration (Some None) = `Cancellation
+      && T.process_expiration None = `Default_timeout
+      && T.process_output_cap None = Some 1048576
+      && T.process_effective_streams { base with tty = true } = (true, true)
+      && T.process_spawn_kind base = `Pipe_no_stdin
+      && T.process_env ~base:[ ("A", "1"); ("B", "2") ]
+           ~overrides:[ ("A", None); ("C", Some "3"); ("SECRET", Some "x") ]
+           ~is_non_inheritable:(fun n -> n = "SECRET")
+         = [ ("C", "3"); ("B", "2") ]
+      && J.string_field "message" (T.no_active_process_error "h1")
+         = Some "no active process for process handle \"h1\""
+      && err_msg (T.terminal_size_from_protocol ~rows:0 ~cols:80)
+         = Some "process size rows and cols must be greater than 0"
+      && T.process_exit_code ~timed_out:true ~exit:(Some 3) = 124
+      && T.process_exit_code ~timed_out:false ~exit:None = -1
+      && (let capture = T.output_capture_new () in
+          T.output_capture_chunk capture ~cap:(Some 4) ~stream_output:true
+            "abcdef"
+          = `Delta ("abcd", true)
+          && T.output_capture_chunk capture ~cap:(Some 4)
+               ~stream_output:true "more"
+             = `Dropped_after_cap
+          && not
+               (T.output_incomplete ~drain_timed_out:true ~cap:(Some 4)
+                  ~observed:4)
+          && T.output_incomplete ~drain_timed_out:true ~cap:(Some 9)
+               ~observed:4));
+   check "mcp catalog precedence, veto, ema, materialization"
+     (let registration ~name ~source ~precedence ~enabled =
+        {
+          B.reg_key =
+            B.registration_key source
+              ~credential_policy:B.Host_fallback_allowed
+              ~environment_id:"local" ~name;
+          reg_source = source;
+          reg_environment_id = "local";
+          reg_is_local_environment = true;
+          reg_enabled = enabled;
+          reg_disabled_reason = None;
+          reg_auth = "oauth";
+          reg_precedence = precedence;
+          reg_credential_policy = B.Host_fallback_allowed;
+          reg_has_request_auth_provider = false;
+          reg_has_request_hook = false;
+          reg_transport_id = "stdio";
+        }
+      in
+      let attribution id =
+        { B.plugin_id = id; display_name = id; agent_plugin = false;
+          host_root = None }
+      in
+      let plugin =
+        registration ~name:"srv"
+          ~source:(B.Plugin_source (attribution "p1"))
+          ~precedence:(`Plugin 0) ~enabled:true
+      in
+      let selected =
+        registration ~name:"srv"
+          ~source:(B.Selected_plugin_source (attribution "p2"))
+          ~precedence:(`Selected_plugin 0) ~enabled:true
+      in
+      let config =
+        registration ~name:"srv" ~source:B.Config_source
+          ~precedence:`Config ~enabled:true
+      in
+      let catalog =
+        B.catalog_build ~exposure:B.Legacy ~disabled_names:[]
+          ~ema_allowed:(fun _ -> false)
+          [ B.Register plugin; B.Register selected; B.Register config ]
+      in
+      (match B.catalog_server catalog (B.unscoped_key "srv") with
+       | Some winner -> winner.B.reg_source = B.Config_source
+       | None -> false)
+      && B.catalog_resolve_server_key catalog ~name:"srv"
+           ~environment_id:(Some "remote")
+         = B.scoped_key "remote" "srv"
+      && B.selected_plugin_credential_policy
+           ~source_environment_id:"remote" ~is_http:true
+         = B.Executor_only
+      && B.selected_plugin_credential_policy
+           ~source_environment_id:"local" ~is_http:true
+         = B.Host_fallback_allowed
+      && (let disabled_plugin =
+            registration ~name:"vetoed"
+              ~source:(B.Plugin_source (attribution "p3"))
+              ~precedence:(`Plugin 0) ~enabled:false
+          in
+          let overlay =
+            registration ~name:"vetoed" ~source:B.Config_source
+              ~precedence:`Config ~enabled:true
+          in
+          let catalog =
+            B.catalog_build ~exposure:B.Legacy ~disabled_names:[]
+              ~ema_allowed:(fun _ -> false)
+              [ B.Register disabled_plugin; B.Register overlay ]
+          in
+          (* config wins the same build, so the disabled plugin
+             does not veto it; a disabled winner does persist *)
+          (match B.catalog_server catalog (B.unscoped_key "vetoed") with
+           | Some winner -> winner.B.reg_enabled
+           | None -> false)
+          && (let first =
+                B.catalog_build ~exposure:B.Legacy ~disabled_names:[]
+                  ~ema_allowed:(fun _ -> false)
+                  [ B.Register
+                      (registration ~name:"vetoed"
+                         ~source:(B.Plugin_source (attribution "p3"))
+                         ~precedence:(`Plugin 0) ~enabled:false) ]
+              in
+              List.mem "vetoed" first.B.disabled_server_names
+              && (let second =
+                    B.catalog_build ~exposure:B.Legacy
+                      ~disabled_names:first.B.disabled_server_names
+                      ~ema_allowed:(fun _ -> false)
+                      [ B.Register
+                          (registration ~name:"vetoed"
+                             ~source:(B.Extension_source ("hosted", false))
+                             ~precedence:(`Extension 0) ~enabled:true) ]
+                  in
+                  match B.catalog_server second (B.unscoped_key "vetoed") with
+                  | Some winner -> not winner.B.reg_enabled
+                  | None -> false)))
+      && B.materialized_registration_decide ~known:false
+           ~has_credentials:false ~transport_changed:false
+         = `Panic_missing_registration
+      && B.materialized_registration_decide ~known:true
+           ~has_credentials:true ~transport_changed:true
+         = `Disable
+      && B.authority_allows ~authority:`Unavailable ~source:B.Config_source
+           ~matches_requirement:true ~plugin_allowed:true
+         = false
+      && B.restricted_plugin_allowed ~servers_empty:true
+           ~any_plugin_has_mcp_servers:false ~requirement_matches:true
+         = false);
+   check "mcp binding admission, timeout, result body"
+     (B.prepare_call_admitted ~has_source:true ~has_tool:true
+        ~model_visible:true ~has_client:true ~has_permission_source:true
+      && not
+           (B.prepare_call_admitted ~has_source:true ~has_tool:true
+              ~model_visible:false ~has_client:true
+              ~has_permission_source:true)
+      && B.binding_resource_route ~has_client:true ~skips_templates:true
+           ~templates:true
+         = `Empty_templates
+      && B.effective_tool_timeout ~server:(Some 30) ~requested:(Some 10)
+         = Some 10
+      && B.tool_call_timeout_shape ~effective:(Some 30)
+           ~requested:None ~remaining:12
+         = `Per_request (12, 30)
+      && B.tool_call_timeout_shape ~effective:(Some 30)
+           ~requested:(Some 30) ~remaining:0
+         = `Timeout_error 30
+      && B.permits_result_body ~is_host_owned_apps:true
+           ~is_streamable_http:true ~has_bearer_env:false
+           ~has_headers_helper:false ~session_auth:"chatgpt"
+           ~server_auth:"chatgpt"
+           ~header_names:[ "Originator"; "x-openai-product-sku" ]
+           ~source_matches:true
+      && not
+           (B.permits_result_body ~is_host_owned_apps:true
+              ~is_streamable_http:true ~has_bearer_env:false
+              ~has_headers_helper:false ~session_auth:"chatgpt"
+              ~server_auth:"chatgpt" ~header_names:[ "authorization" ]
+              ~source_matches:true)
+      && B.tool_is_model_visible None
+      && not
+           (B.tool_is_model_visible
+              (Some
+                 (J.Object
+                    [
+                      ( "ui",
+                        J.Object
+                          [ ("visibility", J.Array [ J.String "app" ]) ] );
+                    ])))
+      && B.tool_is_model_visible
+           (Some
+              (J.Object
+                 [
+                   ( "ui",
+                     J.Object
+                       [
+                         ( "visibility",
+                           J.Array [ J.String "app"; J.String "model" ] );
+                       ] );
+                 ])));
+   check "elicitation policy, routing, strict review, router"
+     (B.elicitation_policy ~request_kind:"form"
+        ~meta:
+          (Some
+             (J.Object [ ("openai/preserveOnSteer", J.Bool true) ]))
+        ~approval_kind:None ~scoped_environment:false
+        ~is_host_owned_apps:true
+      = "keepTurnOpenOnSteer"
+      && B.elicitation_policy ~request_kind:"form"
+           ~meta:
+             (Some
+                (J.Object [ ("openai/preserveOnSteer", J.Bool true) ]))
+           ~approval_kind:(Some "mcp_tool_call") ~scoped_environment:false
+           ~is_host_owned_apps:true
+         = "blockToolResults"
+      && B.elicitation_is_rejected_by_policy `Never
+      && B.elicitation_is_rejected_by_policy (`Granular false)
+      && not (B.elicitation_is_rejected_by_policy `On_request)
+      && B.can_auto_accept_elicitation ~kind:"mcpForm"
+           ~properties_empty:true
+      && not
+           (B.can_auto_accept_elicitation ~kind:"openaiForm"
+              ~properties_empty:true)
+      && B.strict_review_response_accepted ~action:"accept"
+           ~content:(Some (J.Object [])) ~reviewer_meta:(Some "auto_review")
+      && not
+           (B.strict_review_response_accepted ~action:"accept"
+              ~content:(Some (J.Object [ ("x", J.int 1) ]))
+              ~reviewer_meta:(Some "auto_review"))
+      && J.string_field "action" (B.strict_auto_review_decline ())
+         = Some "decline"
+      && B.elicitation_route ~kind:"form" ~user_verification_enabled:false
+           ~approval_kind:(Some "tool_suggestion") ~has_authority:true
+           ~has_permission_profile:true ~strict_meta:`Absent
+           ~granular_allows:true ~has_reviewer:true ~auto_approved:false
+           ~can_auto_accept:false ~surface_full_access:false
+           ~policy_rejected:false
+         = `Decline
+      && B.elicitation_route ~kind:"userVerification"
+           ~user_verification_enabled:false ~approval_kind:None
+           ~has_authority:true ~has_permission_profile:true
+           ~strict_meta:`Absent ~granular_allows:true ~has_reviewer:true
+           ~auto_approved:true ~can_auto_accept:false
+           ~surface_full_access:false ~policy_rejected:false
+         = `Cancel_approval_unavailable
+      && (let router = B.elicitation_router_new () in
+          Hashtbl.replace router.B.pending ("srv", "id1") true;
+          Hashtbl.replace router.B.pending ("srv", "id2") false;
+          B.router_close router = [ ("srv", "id1") ]
+          && Hashtbl.mem router.B.pending ("srv", "id2")
+          && (B.router_delivery_finished router;
+              router.B.phase = `Closed))
+      && B.public_elicitation_request_id 7 = "codex-mcp-elicitation-7");
+   check "mcp mod names, urls, trusted origins, auto approval"
+     (B.sanitize_responses_api_tool_name "a-b.c/d" = "a_b_c_d"
+      && B.sanitize_responses_api_tool_name "" = "_"
+      && B.qualified_mcp_tool_name_prefix "My Server" = "mcp__My_Server__"
+      && B.codex_apps_mcp_url_for_base_url "https://chatgpt.com/"
+         = "https://chatgpt.com/backend-api/ps/mcp"
+      && B.codex_apps_mcp_url_for_base_url "https://example.com/api/codex"
+         = "https://example.com/api/codex/ps/mcp"
+      && B.codex_apps_mcp_url_for_base_url "https://example.com"
+         = "https://example.com/api/codex/ps/mcp"
+      && B.is_trusted_chatgpt_mcp_server
+           ~transport_url:(Some "https://chatgpt.com/backend-api/ps/mcp")
+           ~chatgpt_base_url:"https://chatgpt.com"
+      && not
+           (B.is_trusted_chatgpt_mcp_server
+              ~transport_url:(Some "https://evil.example/mcp")
+              ~chatgpt_base_url:"https://chatgpt.com")
+      && B.is_trusted_chatgpt_mcp_server
+           ~transport_url:(Some "https://x.chatgpt-staging.com/mcp")
+           ~chatgpt_base_url:"https://x.chatgpt-staging.com/backend-api"
+      && B.effective_server_decide ~name:"srv" ~apps_enabled:true
+           ~auth_uses_codex_backend:true
+           ~has_request_auth_provider:false ~auth:"chatgpt"
+           ~trusted_chatgpt:false
+         = Some "oauth"
+      && B.effective_server_decide ~name:"codex_apps" ~apps_enabled:false
+           ~auth_uses_codex_backend:true
+           ~has_request_auth_provider:false ~auth:"chatgpt"
+           ~trusted_chatgpt:true
+         = None
+      && B.permission_prompt_auto_approved
+           ~tool_approval_mode:(Some "approve") ~approval_policy:"onRequest"
+           ~permission_profile:`Managed_restricted
+      && B.permission_prompt_auto_approved ~tool_approval_mode:None
+           ~approval_policy:"never" ~permission_profile:`Disabled
+      && not
+           (B.permission_prompt_auto_approved ~tool_approval_mode:None
+              ~approval_policy:"never"
+              ~permission_profile:`Managed_restricted)
+      && B.server_permissions_kind ~enabled:true ~in_catalog:true
+           ~is_host_owned_apps:false ~has_environment_sandbox:false
+           ~is_local_environment:false ~is_selected_plugin:false
+         = None
+      && B.snapshot_auth_status ~current:"oauth" ~is_ema_configured:false
+           ~authentication_failed:true
+         = "notLoggedIn"
+      && B.snapshot_auth_status ~current:"bearerToken"
+           ~is_ema_configured:false ~authentication_failed:true
+         = "bearerToken");
+   check "protocol event mapping projections"
+     ((P.event_projection (`Collab_resume_begin)).P.notification
+      = "item/started"
+      && (P.event_projection (`Collab_resume_end "errored")).P.status
+         = Some "failed"
+      && (P.event_projection (`Collab_spawn_end ("completed", false))).P.status
+         = Some "failed"
+      && (P.event_projection (`Collab_waiting_end [ "completed"; "notFound" ]))
+           .P.status
+         = Some "failed"
+      && (P.event_projection (`Dynamic_tool_call_response false)).P.turn_id_source
+         = "event"
+      && (P.event_projection `Mcp_tool_call_progress).P.turn_id_source
+         = "event"
+      && (P.event_projection `Reasoning_content_delta).P.notification
+         = "item/reasoning/summaryTextDelta"
+      && P.item_started_agent_message_blanked ~is_agent_message:true
+           ~has_content_format:true
+      && P.exec_output_delta_lossy "a\255b" = "a\239\191\189b"
+      && P.collab_prompt_model_effort `Spawn = (true, true, true));
+   check "protocol v2 mcp and config wire shapes"
+     (P.resource_read_target_link_id (J.Object [ ("linkId", J.Null) ])
+      = Ok None
+      && (match P.resource_read_target_link_id (J.Object []) with
+          | Error _ -> true
+          | Ok _ -> false)
+      && P.elicitation_action_of_rmcp "somethingElse" = "cancel"
+      && P.elicitation_primitive_kind
+           (J.Object
+              [ ("type", J.String "string");
+                ("enum", J.Array [ J.String "a" ]) ])
+         = Some "enum"
+      && P.elicitation_primitive_kind
+           (J.Object [ ("type", J.String "integer") ])
+         = Some "number"
+      && P.elicitation_enum_kind
+           (J.Object
+              [ ("type", J.String "array");
+                ( "items",
+                  J.Object
+                    [ ("oneOf", J.Array []) ] ) ])
+         = Some "titledMultiSelect"
+      && P.elicitation_integer_number_json (J.Number "3.0") = J.Number "3"
+      && P.elicitation_integer_number_json (J.Number "3.5") = J.Number "3.5"
+      && P.config_layer_precedence (`User (Some "prof")) = 21
+      && P.config_layer_compare `Packaged_defaults `Legacy_managed_toml_from_mdm
+         < 0
+      && P.forced_workspace_ids (J.String "ws") = Ok [ "ws" ]
+      && P.requirements_allow_local (J.Object [])
+      && not (P.requirements_allow_local (J.Object [ ("allowLocal", J.Bool false) ]))
+      && P.default_enabled_field (J.Object []) "enabled"
+      && P.hook_additional_context_limit_decide ~is_mcp_tool:true (Some 0)
+         = `Warn_use 10000
+      && P.hook_additional_context_limit_decide ~is_mcp_tool:false (Some 0)
+         = `Use 0
+      && P.request_header_debug ~name:"x" ~value:"secret"
+         = "RequestHeader { name: \"x\", value: \"[REDACTED]\" }"
+      && P.unicode_scalar_count "a\195\169\240\159\152\128" = 3
+      && P.config_additional_keys
+           (J.Object [ ("model", J.String "m"); ("custom", J.int 1) ])
+         = [ "custom" ]));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

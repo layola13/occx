@@ -78,15 +78,23 @@ lines) transcribed in
 `codex_appserver_mcp_catalog_tool_semantics.ml` +
 `codex_appserver_transport_thread_data_semantics.ml`;
 generic-note modules 50 (62,862 lines) -> 32 (54,214 lines).
+Deepening round 4 (thread runtime/queue/catalog/process, mcp
+binding/catalog/elicitation/mod/tool-catalog, protocol
+event-mapping/v2-mcp/v2-config): 14 more generic-note modules
+(12,436 lines) transcribed in
+`codex_appserver_thread_runtime_queue_catalog_semantics.ml` +
+`codex_appserver_mcp_binding_catalog_elicitation_semantics.ml` +
+`codex_appserver_protocol_event_mcp_config_semantics.ml`;
+generic-note modules 32 (54,214 lines) -> 18 (41,778 lines).
 
 - 300 inventory modules stay Partial (deep/live backends pending
   per COVERAGE.md); the 48 module-census modules are registered
   with public-item surface only.
 - The 3,419 tests registered here have assertion class only;
-  deepening rounds 2-3 registered 261 verdicts in
-  `codex_appserver_census_verdict_registry.ml` (79 consistent via
-  selftest pins, 182 blocked with concrete live-backend/platform
-  reasons, 0 real differences).  The remaining 3,158 entries
+  deepening rounds 2-4 registered 427 verdicts in
+  `codex_appserver_census_verdict_registry.ml` (138 consistent via
+  selftest pins, 289 blocked with concrete live-backend/platform
+  reasons, 0 real differences).  The remaining 2,992 entries
   have no verdict yet.
 - Non-`.rs` upstream assets (fixtures/goldens/schemas) are out of
   this census; schema goldens remain tracked in DIFFERENTIAL-SCAN.

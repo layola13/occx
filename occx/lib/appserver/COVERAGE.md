@@ -4406,3 +4406,41 @@ wire semantics):
   remaining 3,158 census entries stay verdict-less.
 - Selftest: 288 checks, 0 failures (15 new deepening3 pins);
   build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`.
+
+### Completeness deepening round 4 (thread runtime/mcp binding/protocol)
+
+- 14 formerly generic-note Partial modules (12,436 upstream lines)
+  now have behavioral transcription:
+  `codex_appserver_thread_runtime_queue_catalog_semantics.ml`
+  (thread_status, thread_state, request_serialization,
+  thread_queue_processor, catalog_processor,
+  process_exec_processor),
+  `codex_appserver_mcp_binding_catalog_elicitation_semantics.ml`
+  (codex-mcp binding, catalog, elicitation, mcp/mod,
+  connection_manager/tool_catalog), and
+  `codex_appserver_protocol_event_mcp_config_semantics.ml`
+  (protocol event_mapping, v2/mcp, v2/config).  Thread watch
+  status/notification machine, subscription ownership/inheritance,
+  serialization FIFO + shared-read batching + discard-closed,
+  queue pagination/gates/error mapping, catalog pagination and
+  hooks/skills visibility, process spawn validation/env/output-cap,
+  MCP registration precedence/veto/EMA/materialization, binding
+  admission/timeout/result-body rules, elicitation policy/routing/
+  strict-review/router close, tool-name sanitization, trusted
+  ChatGPT origins, Apps URL shaping, event-to-notification
+  projections and v2 mcp/config serde wire rules (renames,
+  defaults, skip-when-none, untagged discrimination); live core/
+  sqlite/process/MCP-connection/watcher backends remain pending.
+- Generic-note Partial modules: 32 (54,214 lines) -> 18 (41,778
+  lines).  All 300 inventory modules remain Partial.
+- Census verdicts: 261 -> 427 of 3,419 registered (138 consistent
+  via selftest pins, 289 blocked with concrete live-backend/
+  platform reasons, 0 real differences); 166 new this round
+  (59 consistent, 107 blocked) across thread-status/state,
+  request-serialization, thread-queue, process-exec, skills/hooks
+  list, mcp binding/catalog/elicitation/mod, event-mapping,
+  v2/config and mcp-server-elicitation entries.  The remaining
+  2,992 census entries stay verdict-less.
+- Selftest: 302 checks, 0 failures (14 new deepening4 pins);
+  build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`
+  (independent build dir; shared build lock held by another line).
