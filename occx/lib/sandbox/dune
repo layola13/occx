@@ -34,7 +34,9 @@
   codex_tree_sitter_cst_binding
   codex_sandbox_surface_census codex_proxy_config_dial_policy
   codex_windows_setup_diagnostics codex_execpolicy_check_command
-  codex_permission_profile_launch codex_debug_sandbox_command)
+  codex_permission_profile_launch codex_debug_sandbox_command
+  codex_sandbox_residual_registry codex_sandbox_core_residual
+  codex_proxy_windows_residual)
  (libraries unix threads)
  (foreign_stubs
   (language c)

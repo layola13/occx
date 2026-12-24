@@ -4034,3 +4034,43 @@ Root supply awaiting flip (integrator, not done here):
 2. arg0 directory suffix (455) stays cli/root.
 3. Managed-network context production (verdicts 27/105)
    stays network-proxy/core.
+
+## Completeness round (2026-12-24, user redirect: transcription first)
+
+Scope: the nine census crates (linux-sandbox, sandboxing,
+execpolicy, execpolicy-rules, network-proxy,
+windows-sandbox-rs, windows-sandbox-service, mxc-sandbox,
+bwrap): 369 files / 120,693 upstream lines registered
+(semantic-transcribed 95, platform-golden 108, live-host 22,
+integrator-wiring 14, test-golden 130).
+Residual exact-name census at fd59c882: 519 non-test fn
+surfaces absent by exact name from sandbox .ml, now all
+registered once in codex_sandbox_residual_registry.ml
+(pure-residual 32, live-host-residual 226,
+platform-residual 261; by crate windows-sandbox-rs 236,
+network-proxy 223, linux-sandbox 19, sandboxing 18,
+windows-sandbox-service 9, execpolicy 6, mxc-sandbox 5,
+execpolicy-rules 3). Most already had renamed semantic
+transcriptions; the registry closes accounting so no
+surface is unregistered.
+New transcription this round (+1,722 lines .ml, each new
+file <= 2,000, semantic names): codex_sandbox_residual_
+registry.ml (569, full residual registry),
+codex_sandbox_core_residual.ml (468, linux-sandbox/
+sandboxing/execpolicy/execpolicy-rules/mxc/service exact-
+name semantics), codex_proxy_windows_residual.ml (685,
+network-proxy runtime/credential/http/socks/mitm-hook/
+policy + windows setup/acl/wfp/cap/token decision-state
+semantics). Live-host and platform bodies are transcribed
+as state/plan/wording; execution on a live host or
+Windows/macOS/MXC remains the registered remaining class,
+not claimed executed. Build: dune build (separate
+build-dir, concurrent lock on default) occx/lib/sandbox/
+codex_sandbox.cma passes. No commit/push/relay.
+Post-round exact-name recheck (registry file excluded):
+remaining 245, all in network-proxy (75) and
+windows-sandbox-rs (170) live/platform execution bodies;
+linux-sandbox/sandboxing/execpolicy/execpolicy-rules/
+mxc-sandbox/windows-sandbox-service/bwrap exact-name
+residual is zero. The 245 remain registered in the
+residual registry under live-host/platform classes.
