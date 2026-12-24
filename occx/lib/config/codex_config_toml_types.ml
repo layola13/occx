@@ -622,6 +622,23 @@ let opt_enum root key of_string expected =
 
 let ( let* ) = Result.bind
 
+(* Serde derive deserializes present fields in document order
+   (round 28): the typed decoders below pre-check every known
+   field in entry order with the same wording their extraction
+   uses, so the first ill-typed field in the document reports
+   first; missing-required and post-deserialize semantic checks
+   (TryFrom, validate) stay in the extraction tail.  Unknown
+   keys are ignored, matching serde without deny_unknown_fields
+   (schemars-only deny upstream). *)
+let check_entries_in_document_order entries check_one =
+  List.fold_left
+    (fun acc (k, v) ->
+      let* () = acc in
+      check_one k v)
+    (Ok ()) entries
+
+let ignore_decoded r = match r with Ok _ -> Ok () | Error _ as e -> e
+
 type config_toml = {
   model : string option;
   review_model : string option;
@@ -803,7 +820,204 @@ let string_map_of_value path = function
 let decode_mcp_server name raw =
   let path = [ "mcp_servers"; name ] in
   match raw with
-  | T.Table _ ->
+  | T.Table entries ->
+      (* RawMcpServerConfig present fields in document order;
+         tool_timeout_sec's option_duration_secs conversion runs
+         at its field position, while startup_timeout_sec is a
+         plain f64 whose Duration conversion is TryFrom tail. *)
+      let duration_error f =
+        if f < 0.0 then
+          Some
+            "cannot convert float seconds to Duration: value is negative"
+        else if
+          Float.is_nan f || f = Float.infinity
+          || f > 1.8446744073709552e19
+        then
+          Some
+            "cannot convert float seconds to Duration: value is either \
+             too big or NaN"
+        else None
+      in
+      let enum_check key variants v =
+        match v with
+        | T.String s ->
+            if List.mem s variants then Ok ()
+            else unknown_variant (path @ [ key ]) s variants
+        | _ -> invalid_unit_variant (path @ [ key ])
+      in
+      let oauth_check v =
+        match v with
+        | T.Table oauth_entries ->
+            let opath = path @ [ "oauth" ] in
+            check_entries_in_document_order oauth_entries (fun k v ->
+                let one = T.Table [ (k, v) ] in
+                match k with
+                | "client_id" | "client_secret" | "callback_url"
+                | "authorization_server_issuer" ->
+                    ignore_decoded (opt_string_at opath one k)
+                | "callback_port" ->
+                    ignore_decoded
+                      (opt_int_at ~expected:"u16" opath one k)
+                | "token_endpoint_auth_method" -> (
+                    match v with
+                    | T.String s ->
+                        if
+                          List.mem s
+                            [
+                              "client_secret_basic"; "client_secret_post";
+                            ]
+                        then Ok ()
+                        else
+                          unknown_variant (opath @ [ k ]) s
+                            [
+                              "client_secret_basic"; "client_secret_post";
+                            ]
+                    | _ -> invalid_unit_variant (opath @ [ k ]))
+                | _ -> Ok ())
+        | v ->
+            invalid_type (path @ [ "oauth" ]) v
+              "struct McpServerOAuthConfig"
+      in
+      let tools_check v =
+        match v with
+        | T.Table tools ->
+            check_entries_in_document_order tools (fun tool cfg ->
+                let tpath = path @ [ "tools"; tool ] in
+                match cfg with
+                | T.Table tool_entries ->
+                    check_entries_in_document_order tool_entries
+                      (fun k v ->
+                        match k with
+                        | "approval_mode" -> (
+                            match v with
+                            | T.String s -> (
+                                match app_tool_approval_of_string s with
+                                | Some _ -> Ok ()
+                                | None ->
+                                    unknown_variant (tpath @ [ k ]) s
+                                      [
+                                        "auto"; "prompt"; "writes";
+                                        "approve";
+                                      ])
+                            | _ -> invalid_unit_variant (tpath @ [ k ]))
+                        | "output_token_limit" -> (
+                            match v with
+                            | T.Integer i ->
+                                if i <= 0L then
+                                  err (tpath @ [ k ])
+                                    (Printf.sprintf
+                                       "invalid value: integer `%Ld`, \
+                                        expected a nonzero usize"
+                                       i)
+                                else Ok ()
+                            | _ ->
+                                invalid_type (tpath @ [ k ]) v
+                                  "a nonzero usize")
+                        | _ -> Ok ())
+                | v ->
+                    invalid_type tpath v "struct McpServerToolConfig")
+        | v -> invalid_type (path @ [ "tools" ]) v "a map"
+      in
+      let* () =
+        check_entries_in_document_order entries (fun k v ->
+            let one = T.Table [ (k, v) ] in
+            match k with
+            | "command" | "url" | "cwd" | "bearer_token_env_var"
+            | "bearer_token" | "http_headers_helper" | "oauth_resource"
+            | "name" | "environment_id" ->
+                ignore_decoded (opt_string_at path one k)
+            | "args" | "enabled_tools" | "disabled_tools" | "scopes"
+            | "http_headers_helper_env_vars" ->
+                ignore_decoded (opt_string_list_at path one k)
+            | "enabled" | "required" | "supports_parallel_tool_calls" ->
+                ignore_decoded (opt_bool_at path one k)
+            | "env" | "http_headers" | "env_http_headers" ->
+                ignore_decoded
+                  (string_map_of_value (path @ [ k ]) v)
+            | "env_vars" -> (
+                match v with
+                | T.Array xs ->
+                    let rec go = function
+                      | [] -> Ok ()
+                      | T.String _ :: rest -> go rest
+                      | T.Table e :: rest -> (
+                          match
+                            ( List.assoc_opt "name" e,
+                              List.assoc_opt "source" e,
+                              List.for_all
+                                (fun (ek, _) ->
+                                  ek = "name" || ek = "source")
+                                e )
+                          with
+                          | ( Some (T.String _),
+                              (None | Some (T.String _)),
+                              true ) ->
+                              go rest
+                          | _ ->
+                              err (path @ [ k ])
+                                "data did not match any variant of \
+                                 untagged enum McpServerEnvVar")
+                      | _ :: _ ->
+                          err (path @ [ k ])
+                            "data did not match any variant of untagged \
+                             enum McpServerEnvVar"
+                    in
+                    go xs
+                | v -> invalid_type (path @ [ k ]) v "a sequence")
+            | "startup_timeout_sec" -> (
+                match v with
+                | T.Integer _ | T.Float _ -> Ok ()
+                | v -> invalid_type (path @ [ k ]) v "f64")
+            | "tool_timeout_sec" -> (
+                match v with
+                | T.Integer i -> (
+                    match duration_error (Int64.to_float i) with
+                    | Some msg -> err (path @ [ k ]) msg
+                    | None -> Ok ())
+                | T.Float f -> (
+                    match duration_error f with
+                    | Some msg -> err (path @ [ k ]) msg
+                    | None -> Ok ())
+                | v -> invalid_type (path @ [ k ]) v "f64")
+            | "startup_timeout_ms" ->
+                ignore_decoded (opt_int_at ~expected:"u64" path one k)
+            | "default_tools_approval_mode" ->
+                enum_check k [ "auto"; "prompt"; "writes"; "approve" ] v
+            | "auth" -> enum_check k [ "oauth"; "chatgpt"; "ema_auth" ] v
+            | "startup_readiness" ->
+                enum_check k [ "connection"; "catalog" ] v
+            | "omit_tools_from" -> (
+                match v with
+                | T.Array xs ->
+                    let rec go = function
+                      | [] -> Ok ()
+                      | T.String s :: rest ->
+                          if
+                            List.mem s
+                              [ "code_mode"; "deferred"; "direct" ]
+                          then go rest
+                          else
+                            unknown_variant (path @ [ k ]) s
+                              [ "code_mode"; "deferred"; "direct" ]
+                      | _ :: _ -> invalid_unit_variant (path @ [ k ])
+                    in
+                    go xs
+                | v -> invalid_type (path @ [ k ]) v "a sequence")
+            | "tool_input_schema_max_bytes" -> (
+                match v with
+                | T.Integer i ->
+                    if i <= 0L then
+                      err (path @ [ k ])
+                        (Printf.sprintf
+                           "invalid value: integer `%Ld`, expected a \
+                            nonzero usize"
+                           i)
+                    else Ok ()
+                | v -> invalid_type (path @ [ k ]) v "a nonzero usize")
+            | "oauth" -> oauth_check v
+            | "tools" -> tools_check v
+            | _ -> Ok ())
+      in
       let* command = opt_string_at path raw "command" in
       let* args = opt_string_list_at path raw "args" in
       let* url = opt_string_at path raw "url" in
@@ -1181,7 +1395,213 @@ let decode_mcp_server name raw =
 let decode_model_provider id raw =
   let path = [ "model_providers"; id ] in
   match raw with
-  | T.Table _ ->
+  | T.Table entries ->
+      (* ModelProviderInfo present fields in document order;
+         wire_api's custom Deserialize (chat removal guidance)
+         runs at its field position, provider validate() stays
+         in decode_model_providers' tail.  Sub-tables check
+         their own present fields in document order, with
+         missing-required (command, gateway OAuth settings) at
+         the end of their map. *)
+      let nonzero_u64_check cpath k v =
+        match v with
+        | T.Integer i ->
+            if i <= 0L then
+              err (cpath @ [ k ])
+                (Printf.sprintf
+                   "invalid value: integer `%Ld`, expected a nonzero u64"
+                   i)
+            else Ok ()
+        | v -> invalid_type (cpath @ [ k ]) v "a nonzero u64"
+      in
+      let credential_export_check cpath v =
+        match v with
+        | T.Table cfg_entries ->
+            let* () =
+              check_entries_in_document_order cfg_entries (fun k v ->
+                  let one = T.Table [ (k, v) ] in
+                  match k with
+                  | "command" ->
+                      ignore_decoded (opt_string_at cpath one k)
+                  | "args" ->
+                      ignore_decoded (opt_string_list_at cpath one k)
+                  | "timeout_ms" -> nonzero_u64_check cpath k v
+                  | _ -> Ok ())
+            in
+            if List.mem_assoc "command" cfg_entries then Ok ()
+            else err cpath "missing field `command`"
+        | v ->
+            invalid_type cpath v "struct CredentialExportConfig"
+      in
+      let auth_check v =
+        match v with
+        | T.Table auth_entries ->
+            let apath = path @ [ "auth" ] in
+            let* () =
+              check_entries_in_document_order auth_entries (fun k v ->
+                  let one = T.Table [ (k, v) ] in
+                  match k with
+                  | "command" ->
+                      ignore_decoded (opt_string_at apath one k)
+                  | "args" ->
+                      ignore_decoded (opt_string_list_at apath one k)
+                  | "timeout_ms" -> nonzero_u64_check apath k v
+                  | "refresh_interval_ms" ->
+                      ignore_decoded
+                        (opt_int_at ~expected:"u64" apath one k)
+                  | "cwd" -> (
+                      match v with
+                      | T.String _ -> Ok ()
+                      | v -> invalid_type (apath @ [ k ]) v "path string")
+                  | _ -> Ok ())
+            in
+            if List.mem_assoc "command" auth_entries then Ok ()
+            else err apath "missing field `command`"
+        | v ->
+            invalid_type (path @ [ "auth" ]) v
+              "struct ModelProviderAuthInfo"
+      in
+      let aws_check v =
+        match v with
+        | T.Table aws_entries ->
+            let wpath = path @ [ "aws" ] in
+            check_entries_in_document_order aws_entries (fun k v ->
+                let one = T.Table [ (k, v) ] in
+                match k with
+                | "profile" | "region" ->
+                    ignore_decoded (opt_string_at wpath one k)
+                | "credential_export" | "auth_refresh" ->
+                    credential_export_check (wpath @ [ k ]) v
+                | _ -> Ok ())
+        | v ->
+            invalid_type (path @ [ "aws" ]) v
+              "struct ModelProviderAwsAuthInfo"
+      in
+      let gateway_oauth_check v =
+        match v with
+        | T.Table gw_entries ->
+            let gpath = path @ [ "gateway_oauth" ] in
+            if List.mem_assoc "credential_export" gw_entries then
+              credential_export_check
+                (gpath @ [ "credential_export" ])
+                (List.assoc "credential_export" gw_entries)
+            else
+              let fields =
+                [
+                  "authorization_url";
+                  "device_authorization_url";
+                  "token_url";
+                  "client_id";
+                  "resource";
+                  "scopes";
+                  "redirect_port";
+                  "credentials_store";
+                  "delivery";
+                  "openai_delivery";
+                ]
+              in
+              let* () =
+                check_entries_in_document_order gw_entries (fun k v ->
+                    let one = T.Table [ (k, v) ] in
+                    if not (List.mem k fields) then
+                      err gpath
+                        (Printf.sprintf
+                           "unknown field `%s`, expected one of %s" k
+                           (String.concat ", "
+                              (List.map (Printf.sprintf "`%s`") fields)))
+                    else
+                      match k with
+                      | "authorization_url" | "token_url" | "client_id"
+                      | "device_authorization_url" | "resource" ->
+                          ignore_decoded (opt_string_at gpath one k)
+                      | "scopes" ->
+                          ignore_decoded
+                            (opt_string_list_at gpath one k)
+                      | "redirect_port" ->
+                          ignore_decoded
+                            (opt_int_at ~expected:"u16" gpath one k)
+                      | _ -> Ok ())
+              in
+              (match
+                 List.find_opt
+                   (fun key -> not (List.mem_assoc key gw_entries))
+                   [ "authorization_url"; "token_url"; "client_id" ]
+               with
+              | Some key ->
+                  err gpath (Printf.sprintf "missing field `%s`" key)
+              | None -> Ok ())
+        | v ->
+            invalid_type (path @ [ "gateway_oauth" ]) v
+              "enum GatewayOAuthConfig"
+      in
+      let capabilities_check v =
+        match v with
+        | T.Table caps_entries ->
+            let cpath = path @ [ "capabilities" ] in
+            check_entries_in_document_order caps_entries (fun k v ->
+                let one = T.Table [ (k, v) ] in
+                match k with
+                | "cyber_access_programs" | "external_web_access" ->
+                    ignore_decoded (opt_bool_at cpath one k)
+                | "remote_compaction" -> (
+                    match v with
+                    | T.String s ->
+                        if List.mem s [ "unsupported"; "v2" ] then Ok ()
+                        else
+                          unknown_variant (cpath @ [ k ]) s
+                            [ "unsupported"; "v2" ]
+                    | _ -> invalid_unit_variant (cpath @ [ k ]))
+                | _ -> Ok ())
+        | v ->
+            invalid_type (path @ [ "capabilities" ]) v
+              "struct ModelProviderCapabilities"
+      in
+      let* () =
+        check_entries_in_document_order entries (fun k v ->
+            let one = T.Table [ (k, v) ] in
+            match k with
+            | "name" | "base_url" | "env_key" | "env_key_instructions"
+            | "model_catalog_url" | "usage_url"
+            | "experimental_bearer_token" | "project_id" | "location" ->
+                ignore_decoded (opt_string_at path one k)
+            | "wire_api" -> (
+                let spelling =
+                  match v with
+                  | T.String s -> Some s
+                  | T.Datetime (s, _) -> Some s
+                  | _ -> None
+                in
+                match spelling with
+                | Some "responses" -> Ok ()
+                | Some "chat" ->
+                    err (path @ [ k ])
+                      "`wire_api = \"chat\"` is no longer supported.\n\
+                       How to fix: set `wire_api = \"responses\"` in \
+                       your provider config.\n\
+                       More info: \
+                       https://github.com/openai/codex/discussions/7782"
+                | Some other ->
+                    unknown_variant (path @ [ k ]) other [ "responses" ]
+                | None -> invalid_type (path @ [ k ]) v "a string")
+            | "request_max_retries" | "stream_max_retries"
+            | "stream_idle_timeout_ms" | "websocket_connect_timeout_ms"
+              ->
+                ignore_decoded (opt_int_at ~expected:"u64" path one k)
+            | "query_params" | "http_headers" | "env_http_headers" ->
+                ignore_decoded (string_map_of_value (path @ [ k ]) v)
+            | "credential_file" -> (
+                match v with
+                | T.String _ -> Ok ()
+                | v -> invalid_type (path @ [ k ]) v "path string")
+            | "requires_openai_auth" | "supports_websockets"
+            | "supports_standalone_web_search" ->
+                ignore_decoded (opt_bool_at path one k)
+            | "auth" -> auth_check v
+            | "aws" -> aws_check v
+            | "gateway_oauth" -> gateway_oauth_check v
+            | "capabilities" -> capabilities_check v
+            | _ -> Ok ())
+      in
       let* name = opt_string_at path raw "name" in
       let* base_url = opt_string_at path raw "base_url" in
       let* env_key = opt_string_at path raw "env_key" in
@@ -1601,7 +2021,20 @@ let decode_model_providers root =
 let decode_sandbox_workspace_write root =
   match T.get "sandbox_workspace_write" root with
   | None -> Ok None
-  | Some (T.Table _ as t) ->
+  | Some (T.Table entries as t) ->
+      let* () =
+        check_entries_in_document_order entries (fun k v ->
+            let one = T.Table [ (k, v) ] in
+            match k with
+            | "writable_roots" ->
+                ignore_decoded
+                  (opt_path_list_at [ "sandbox_workspace_write" ] one k)
+            | "network_access" | "exclude_tmpdir_env_var"
+            | "exclude_slash_tmp" ->
+                ignore_decoded
+                  (opt_bool_at [ "sandbox_workspace_write" ] one k)
+            | _ -> Ok ())
+      in
       let* writable_roots = opt_path_list_at [ "sandbox_workspace_write" ] t "writable_roots" in
       let* network_access = opt_bool_at [ "sandbox_workspace_write" ] t "network_access" in
       let* exclude_tmpdir_env_var =
@@ -1626,7 +2059,23 @@ let decode_sandbox_workspace_write root =
 let decode_history root =
   match T.get "history" root with
   | None -> Ok None
-  | Some (T.Table _ as t) ->
+  | Some (T.Table entries as t) ->
+      let* () =
+        check_entries_in_document_order entries (fun k v ->
+            let one = T.Table [ (k, v) ] in
+            match k with
+            | "persistence" -> (
+                match v with
+                | T.String ("save-all" | "none") -> Ok ()
+                | T.String s ->
+                    unknown_variant [ "history"; k ] s
+                      [ "save-all"; "none" ]
+                | _ -> invalid_unit_variant [ "history"; k ])
+            | "max_bytes" ->
+                ignore_decoded
+                  (opt_int_at ~expected:"usize" [ "history" ] one k)
+            | _ -> Ok ())
+      in
       let* persistence =
         match T.get "persistence" t with
         | None -> Ok Save_all
@@ -2144,13 +2593,66 @@ let decode_features root =
             in
             go rest
       in
-      go fs
+      (* FeaturesToml.entries is #[serde(flatten)]: direct
+         fields (tool_registry + structured keys) deserialize
+         in document order first, the flattened bool toggles
+         are buffered and checked after, in document order
+         among themselves (round 28) *)
+      let is_direct k =
+        k = "tool_registry" || List.mem_assoc k structured
+      in
+      let* _ = go (List.filter (fun (k, _) -> is_direct k) fs) in
+      let* _ = go (List.filter (fun (k, _) -> not (is_direct k)) fs) in
+      Ok fs
   | Some v -> invalid_type [ "features" ] v "struct FeaturesToml"
 
 let decode_shell_environment_policy root =
   match T.get "shell_environment_policy" root with
   | None -> Ok empty_shell_environment_policy
-  | Some (T.Table _ as t) ->
+  | Some (T.Table entries as t) ->
+      (* ShellEnvironmentPolicyTomlRaw present fields in
+         document order, filters values included (the filter
+         enum deserializes with the raw struct); the custom
+         mix/duplicate-case validation stays in the tail *)
+      let* () =
+        check_entries_in_document_order entries (fun k v ->
+            let one = T.Table [ (k, v) ] in
+            let prefix = [ "shell_environment_policy" ] in
+            match k with
+            | "inherit" -> (
+                match v with
+                | T.String ("core" | "all" | "none") -> Ok ()
+                | T.String s ->
+                    unknown_variant (prefix @ [ k ]) s
+                      [ "core"; "all"; "none" ]
+                | _ -> invalid_unit_variant (prefix @ [ k ]))
+            | "ignore_default_excludes" | "experimental_use_profile" ->
+                ignore_decoded (opt_bool_at prefix one k)
+            | "exclude" | "include_only" ->
+                ignore_decoded (opt_string_list_at prefix one k)
+            | "set" ->
+                ignore_decoded (string_map_of_value (prefix @ [ k ]) v)
+            | "filters" -> (
+                match v with
+                | T.Table filter_entries ->
+                    check_entries_in_document_order filter_entries
+                      (fun pattern value ->
+                        match value with
+                        | T.String ("include" | "exclude") -> Ok ()
+                        | T.String s ->
+                            unknown_variant
+                              (prefix @ [ k; pattern ])
+                              s [ "include"; "exclude" ]
+                        | T.Datetime (s, _) ->
+                            unknown_variant
+                              (prefix @ [ k; pattern ])
+                              s [ "include"; "exclude" ]
+                        | value ->
+                            invalid_type (prefix @ [ k; pattern ]) value
+                              "a string")
+                | v -> invalid_type (prefix @ [ k ]) v "a map")
+            | _ -> Ok ())
+      in
       let* inherit_ =
         match T.get "inherit" t with
         | None -> Ok None
@@ -2306,6 +2808,8 @@ type field_check =
   | FAgentsRoles of
       (string * field_check) list * (string * field_check) list
   | FApps of (string * field_check) list * (string * field_check) list
+  | FPlugins of (string * field_check) list * (string * field_check) list
+  | FTableFlattenKeys of string * string list * (string * field_check) list
 
 let parent_path path =
   match List.rev path with _ :: rest -> List.rev rest | [] -> []
@@ -2467,6 +2971,18 @@ let rec check_value path check value =
   | FTable (_name, fields), T.Table entries ->
       check_table_fields path fields entries
   | FTable (name, _), v -> invalid_type path v ("struct " ^ name)
+  | FTableFlattenKeys (_name, flatten_keys, fields), T.Table entries ->
+      (* a #[serde(flatten)] sub-struct's fields are buffered:
+         direct fields check in document order first, then the
+         flattened keys in document order among themselves *)
+      let is_flatten (k, _) = List.mem k flatten_keys in
+      let* () =
+        check_table_fields path fields
+          (List.filter (fun e -> not (is_flatten e)) entries)
+      in
+      check_table_fields path fields (List.filter is_flatten entries)
+  | FTableFlattenKeys (name, _, _), v ->
+      invalid_type path v ("struct " ^ name)
   | FRequiredTable (_name, required, fields), T.Table entries -> (
       match check_table_fields path fields entries with
       | Error _ as e -> e
@@ -2495,7 +3011,13 @@ let rec check_value path check value =
          in document order (max_threads + canonical is a
          duplicate field, reported before the second value is
          type-checked, as serde's generated visitor does). *)
-      let rec go seen = function
+      (* flatten buffering (round 28): known direct fields
+         check in document order first however roles interleave,
+         then roles in document order among themselves *)
+      let is_direct (k, _) =
+        List.mem_assoc (canonical_field_name known k) known
+      in
+      let rec go_direct seen = function
         | [] -> Ok ()
         | (k, v) :: rest -> (
             let canonical = canonical_field_name known k in
@@ -2508,35 +3030,64 @@ let rec check_value path check value =
                   (* serde alias max_threads reports the canonical
                      field name in the error path (oracle-probed) *)
                   match check_value (path @ [ canonical ]) check v with
-                  | Ok () -> go (canonical :: seen) rest
+                  | Ok () -> go_direct (canonical :: seen) rest
                   | Error _ as e -> e)
-            | None -> (
-                match v with
-                | T.Table inner -> (
-                    match
-                      check_table_fields_flat path role_fields inner
-                    with
-                    | Ok () -> go seen rest
-                    | Error _ as e -> e)
-                | _ -> invalid_type path v "struct AgentRoleToml"))
+            | None -> go_direct seen rest)
       in
-      go [] entries
+      let* () =
+        go_direct [] (List.filter is_direct entries)
+      in
+      check_map_values path
+        (List.filter (fun e -> not (is_direct e)) entries)
+        (fun _k v ->
+          match v with
+          | T.Table inner ->
+              check_table_fields_flat path role_fields inner
+          | _ -> invalid_type path v "struct AgentRoleToml")
   | FAgentsRoles _, v -> invalid_type path v "struct AgentsToml"
   | FApps (default_fields, app_fields), T.Table entries ->
       (* AppsConfigToml: _default is a named AppsDefaultConfig
          field (full error path); per-app entries are flatten
-         (errors stop at [apps]).  Unknown _default keys are
-         ignored, matching serde without deny_unknown_fields. *)
-      check_map_values path entries (fun k v ->
-          if k = "_default" then
-            check_value (path @ [ k ])
+         (errors stop at [apps]) and buffered after _default
+         however the document interleaves them (round 28).
+         Unknown _default keys are ignored, matching serde
+         without deny_unknown_fields. *)
+      let* () =
+        match List.assoc_opt "_default" entries with
+        | None -> Ok ()
+        | Some v ->
+            check_value (path @ [ "_default" ])
               (FTable ("AppsDefaultConfig", default_fields))
               v
-          else
-            match v with
-            | T.Table inner -> check_table_fields_flat path app_fields inner
-            | _ -> invalid_type path v "struct AppConfig")
+      in
+      check_map_values path
+        (List.filter (fun (k, _) -> k <> "_default") entries)
+        (fun _k v ->
+          match v with
+          | T.Table inner -> check_table_fields_flat path app_fields inner
+          | _ -> invalid_type path v "struct AppConfig")
   | FApps _, v -> invalid_type path v "a map"
+  | FPlugins (default_fields, plugin_fields), T.Table entries ->
+      (* PluginsConfigToml: _default is a named
+         PluginsDefaultConfig field (full error path, only
+         `enabled`); per-plugin entries are flatten (errors
+         stop at [plugins]) and buffered after _default *)
+      let* () =
+        match List.assoc_opt "_default" entries with
+        | None -> Ok ()
+        | Some v ->
+            check_value (path @ [ "_default" ])
+              (FTable ("PluginsDefaultConfig", default_fields))
+              v
+      in
+      check_map_values path
+        (List.filter (fun (k, _) -> k <> "_default") entries)
+        (fun _k v ->
+          match v with
+          | T.Table inner ->
+              check_table_fields_flat path plugin_fields inner
+          | _ -> invalid_type path v "struct PluginConfig")
+  | FPlugins _, v -> invalid_type path v "a map"
   | FArrayOfTable name, T.Array xs ->
       let rec go = function
         | [] -> Ok ()
@@ -2724,11 +3275,15 @@ let rec check_value path check value =
   | FHooks, T.Table entries ->
       (* HooksToml.events is #[serde(flatten)] HookEventsToml:
          event groups sit directly under [hooks], unknown keys are
-         ignored, and flatten-buffered errors report [hooks] *)
+         ignored, and flatten-buffered errors report [hooks].
+         The direct `state` field checks before the buffered
+         events however the document interleaves them. *)
       let events = hook_event_names in
-      check_map_values path entries (fun k v ->
-          if k = "state" then
-            check_value (path @ [ k ])
+      let* () =
+        match List.assoc_opt "state" entries with
+        | None -> Ok ()
+        | Some v ->
+            check_value (path @ [ "state" ])
               (FMapOf
                  ( "HookStateToml",
                    [
@@ -2737,8 +3292,9 @@ let rec check_value path check value =
                      ("trusted_content_hash", FString);
                    ] ))
               v
-          else if List.mem k events then
-            check_hook_event_groups path v
+      in
+      check_map_values path entries (fun k v ->
+          if List.mem k events then check_hook_event_groups path v
           else Ok ())
   | FHooks, v -> invalid_type path v "struct HooksToml"
   | FTableDeny (_name, required, fields), T.Table entries -> (
@@ -2949,6 +3505,13 @@ and check_value_flat path check value =
   match (check, value) with
   | FTable (_name, fields), T.Table entries ->
       check_table_fields_flat path fields entries
+  | FTableFlattenKeys (_name, flatten_keys, fields), T.Table entries ->
+      let is_flatten (k, _) = List.mem k flatten_keys in
+      let* () =
+        check_table_fields_flat path fields
+          (List.filter (fun e -> not (is_flatten e)) entries)
+      in
+      check_table_fields_flat path fields (List.filter is_flatten entries)
   | FMapOf (_name, fields), T.Table entries ->
       check_map_values path entries (fun _k v ->
           match v with
@@ -3509,10 +4072,19 @@ and check_permission_profile path entries =
       if k = "filesystem" then
         match v with
         | T.Table inner ->
-            check_map_values path inner (fun fk fv ->
-                if fk = "glob_scan_max_depth" then
-                  check_value path (FInt "usize") fv
-                else fs_permission fk fv)
+            (* FilesystemPermissionsToml.entries is flatten:
+               the direct glob_scan_max_depth checks before the
+               buffered permission entries *)
+            let* () =
+              match List.assoc_opt "glob_scan_max_depth" inner with
+              | None -> Ok ()
+              | Some fv -> check_value path (FInt "usize") fv
+            in
+            check_map_values path
+              (List.filter
+                 (fun (fk, _) -> fk <> "glob_scan_max_depth")
+                 inner)
+              fs_permission
         | _ -> invalid_type path v "struct FilesystemPermissionsToml"
       else
         match List.assoc_opt k fields with
@@ -3728,7 +4300,11 @@ let remaining_field_checks : (string * field_check) list =
         ( "RolloutTraceToml",
           [ ("max_payload_bytes", FInt "usize"); ("max_bytes", FInt "u64") ]
         ) );
-    ("tui", FTable ("Tui", tui_fields));
+    ( "tui",
+      FTableFlattenKeys
+        ( "Tui",
+          [ "notifications"; "notification_method"; "notification_condition" ],
+          tui_fields ) );
     ("model_catalog_json", FPath);
     ("apps_mcp_product_sku", FString);
     ( "responses",
@@ -3889,8 +4465,8 @@ let remaining_field_checks : (string * field_check) list =
           ] ) );
     ("hooks", FHooks);
     ( "plugins",
-      FFlattenMapOf
-        ( "PluginConfig",
+      FPlugins
+        ( [ ("enabled", FBool) ],
           [
             ("enabled", FBool);
             ("remote_plugin_id", FString);

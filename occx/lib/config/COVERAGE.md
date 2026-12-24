@@ -6807,3 +6807,72 @@ valid/decode_ok boolean helpers remain where the exact value is
 already pinned by sibling assertions; async transport / OAuth
 session manager / production-loader timing stay with their
 owning tracks.
+
+## Completeness deepening round 28 (2026-12-25)
+
+Registry unchanged: 640/640 (upstream 147, requirements 160,
+loader 92, misc 135, cloud 59, model-provider 47); one new
+config_test check name, remaining unregistered 0, blocked 0.
+No new file.
+
+Cluster: config.toml decode error order (round 27's long-tail
+item).  87 exact pins deepened in one new check, mostly swapped
+pairs of ill-typed fields pinning the first error (path +
+message).
+
+Production fixes from the deepened pins:
+- Typed decoders checked present fields in hardcoded field
+  order: decode_mcp_server (incl. oauth and per-tool tables),
+  decode_model_provider (incl. auth / aws / credential_export /
+  gateway_oauth / capabilities), decode_sandbox_workspace_write,
+  decode_history and decode_shell_environment_policy now
+  pre-check present fields in document order with the same
+  wording; missing-required and semantic tails (TryFrom,
+  provider validate, shell mix/duplicate-case) stay last.
+- Custom Deserialize conversions fire at their field position:
+  tool_timeout_sec's option_duration_secs duration error and
+  wire_api's chat-removal guidance / unknown variant beat
+  ill-typed fields after them and lose to ill-typed fields
+  before them (startup_timeout_sec stays plain f64, its
+  conversion is TryFrom tail).  Shell filter enum values
+  likewise error at the filters position, before the custom
+  mix-with-legacy and duplicate-case tail checks.
+- #[serde(flatten)] carriers are buffered after direct fields
+  however the document interleaves them, in document order
+  among themselves: FeaturesToml bool toggles after
+  tool_registry/structured keys, AgentsToml roles after known
+  scalar fields, AppsConfigToml per-app entries after
+  _default, HooksToml events after state, Tui notification
+  settings after direct tui fields, and
+  FilesystemPermissionsToml permission entries after
+  glob_scan_max_depth.
+- PluginsConfigToml _default was checked as a PluginConfig
+  entry at the flatten path; it is the direct
+  PluginsDefaultConfig field (only `enabled`, full
+  plugins._default path, unknown keys ignored), checked
+  before the buffered per-plugin entries.
+
+ococ overlap registration (registration only, no linking):
+serde document-order / flatten-buffering error precedence in
+config.toml decode has no verified ococ counterpart beyond
+topic-only overlaps registered in earlier rounds; no reuse was
+available this round.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 242, upstream 147
+(146 consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.  Long tail,
+honestly: untagged-enum variant selection (gateway_oauth,
+mcp identity) still reports the chosen variant's errors in
+document order rather than did-not-match-any-variant;
+gateway_oauth delivery/credentials_store and other
+unchecked sub-fields stay unchecked in this decoder;
+BTreeMap-valued fields other than application domains have
+no post-deserialize semantic pass to order;
+Windows-convention deny_read resolution stays with the
+supplied-facts modules; HOME="" is treated as no home;
+valid/decode_ok boolean helpers remain where the exact value
+is already pinned by sibling assertions; async transport /
+OAuth session manager / production-loader timing stay with
+their owning tracks.

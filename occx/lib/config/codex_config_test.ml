@@ -4217,5 +4217,486 @@ code_mode = { enabled = true }
         = Some
             ( [ "apps" ], "invalid type: string \"yes\", expected a boolean" ));
 
+  (* round 28: config.toml decode error order -- typed decoders
+     (mcp server / model provider / sandbox / history / shell
+     env) check present fields in document order, custom
+     Deserialize conversions (tool_timeout duration, wire_api,
+     shell filter enum) fire at their field position, and
+     #[serde(flatten)] carriers (features toggles, agents roles,
+     apps/plugins entries, hooks events, tui notifications,
+     filesystem permission entries) are buffered after the
+     direct fields however the document interleaves them.
+     Swapped ill-typed pairs pin the first error exactly. *)
+  check "round28 decode document-order + flatten buffering"
+    (let err src =
+       match T.parse src with
+       | Error e -> Some ([ "parse" ], e.T.message)
+       | Ok v -> (
+           match Ty.decode v with
+           | Ok _ -> None
+           | Error e -> Some (e.Ty.path, e.Ty.message))
+     in
+     let chat_msg =
+       "`wire_api = \"chat\"` is no longer supported.\n\
+        How to fix: set `wire_api = \"responses\"` in your provider \
+        config.\n\
+        More info: https://github.com/openai/codex/discussions/7782"
+     in
+     List.for_all
+       (fun (src, expected) -> err src = expected)
+       [
+         (* mcp server document order *)
+         ( "[mcp_servers.x]\nurl = 1\ncommand = 2\n",
+           Some
+             ( [ "mcp_servers"; "x"; "url" ],
+               "invalid type: integer `1`, expected a string" ) );
+         ( "[mcp_servers.x]\ncommand = 2\nurl = 1\n",
+           Some
+             ( [ "mcp_servers"; "x"; "command" ],
+               "invalid type: integer `2`, expected a string" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\nenabled = \"x\"\n\
+            args = \"y\"\n",
+           Some
+             ( [ "mcp_servers"; "x"; "enabled" ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\nargs = \"y\"\n\
+            enabled = \"x\"\n",
+           Some
+             ( [ "mcp_servers"; "x"; "args" ],
+               "invalid type: string \"y\", expected a sequence" ) );
+         ( "[mcp_servers.x]\ntool_timeout_sec = -1.0\ncommand = 1\n",
+           Some
+             ( [ "mcp_servers"; "x"; "tool_timeout_sec" ],
+               "cannot convert float seconds to Duration: value is \
+                negative" ) );
+         ( "[mcp_servers.x]\ncommand = 1\ntool_timeout_sec = -1.0\n",
+           Some
+             ( [ "mcp_servers"; "x"; "command" ],
+               "invalid type: integer `1`, expected a string" ) );
+         ( "[mcp_servers.x]\nstartup_timeout_sec = \"x\"\nenabled = \"y\"\n",
+           Some
+             ( [ "mcp_servers"; "x"; "startup_timeout_sec" ],
+               "invalid type: string \"x\", expected f64" ) );
+         ( "[mcp_servers.x]\nenabled = \"y\"\nstartup_timeout_sec = \"x\"\n",
+           Some
+             ( [ "mcp_servers"; "x"; "enabled" ],
+               "invalid type: string \"y\", expected a boolean" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+            [mcp_servers.x.oauth]\ncallback_port = 70000\nclient_id = 1\n",
+           Some
+             ( [ "mcp_servers"; "x"; "oauth"; "callback_port" ],
+               "invalid value: integer `70000`, expected u16" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+            [mcp_servers.x.oauth]\nclient_id = 1\ncallback_port = 70000\n",
+           Some
+             ( [ "mcp_servers"; "x"; "oauth"; "client_id" ],
+               "invalid type: integer `1`, expected a string" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+            [mcp_servers.x.tools.t]\noutput_token_limit = 0\n\
+            approval_mode = \"bogus\"\n",
+           Some
+             ( [ "mcp_servers"; "x"; "tools"; "t"; "output_token_limit" ],
+               "invalid value: integer `0`, expected a nonzero usize" )
+         );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+            [mcp_servers.x.tools.t]\napproval_mode = \"bogus\"\n\
+            output_token_limit = 0\n",
+           Some
+             ( [ "mcp_servers"; "x"; "tools"; "t"; "approval_mode" ],
+               "unknown variant `bogus`, expected one of `auto`, \
+                `prompt`, `writes`, `approve`" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\nenv_vars = [1]\n\
+            enabled = \"x\"\n",
+           Some
+             ( [ "mcp_servers"; "x"; "env_vars" ],
+               "data did not match any variant of untagged enum \
+                McpServerEnvVar" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\nenabled = \"x\"\n\
+            env_vars = [1]\n",
+           Some
+             ( [ "mcp_servers"; "x"; "enabled" ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+            omit_tools_from = [\"bogus\"]\nscopes = \"x\"\n",
+           Some
+             ( [ "mcp_servers"; "x"; "omit_tools_from" ],
+               "unknown variant `bogus`, expected one of `code_mode`, \
+                `deferred`, `direct`" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\nscopes = \"x\"\n\
+            omit_tools_from = [\"bogus\"]\n",
+           Some
+             ( [ "mcp_servers"; "x"; "scopes" ],
+               "invalid type: string \"x\", expected a sequence" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\nauth = \"bogus\"\n\
+            startup_readiness = \"bogus2\"\n",
+           Some
+             ( [ "mcp_servers"; "x"; "auth" ],
+               "unknown variant `bogus`, expected one of `oauth`, \
+                `chatgpt`, `ema_auth`" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+            startup_readiness = \"bogus2\"\nauth = \"bogus\"\n",
+           Some
+             ( [ "mcp_servers"; "x"; "startup_readiness" ],
+               "unknown variant `bogus2`, expected `connection` or \
+                `catalog`" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+            tool_input_schema_max_bytes = 0\nname = 1\n",
+           Some
+             ( [ "mcp_servers"; "x"; "tool_input_schema_max_bytes" ],
+               "invalid value: integer `0`, expected a nonzero usize" )
+         );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\nname = 1\n\
+            tool_input_schema_max_bytes = 0\n",
+           Some
+             ( [ "mcp_servers"; "x"; "name" ],
+               "invalid type: integer `1`, expected a string" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+            http_headers = { a = 1 }\nenv = { b = 2 }\n",
+           Some
+             ( [ "mcp_servers"; "x"; "http_headers"; "a" ],
+               "invalid type: integer `1`, expected a string" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\nenv = { b = 2 }\n\
+            http_headers = { a = 1 }\n",
+           Some
+             ( [ "mcp_servers"; "x"; "env"; "b" ],
+               "invalid type: integer `2`, expected a string" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\nbogus = 1\n\
+            enabled = \"x\"\n",
+           Some
+             ( [ "mcp_servers"; "x"; "enabled" ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+            startup_timeout_ms = -1\nrequired = \"x\"\n",
+           Some
+             ( [ "mcp_servers"; "x"; "startup_timeout_ms" ],
+               "invalid value: integer `-1`, expected u64" ) );
+         ( "[mcp_servers.x]\ncommand = \"/bin/true\"\nrequired = \"x\"\n\
+            startup_timeout_ms = -1\n",
+           Some
+             ( [ "mcp_servers"; "x"; "required" ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         ( "[mcp_servers.x]\noauth = 5\nenabled = \"x\"\n",
+           Some
+             ( [ "mcp_servers"; "x"; "oauth" ],
+               "invalid type: integer `5`, expected struct \
+                McpServerOAuthConfig" ) );
+         ( "[mcp_servers.x]\nenabled = \"x\"\noauth = 5\n",
+           Some
+             ( [ "mcp_servers"; "x"; "enabled" ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         (* model provider document order *)
+         ( "[model_providers.p]\nbase_url = 1\nname = 2\n",
+           Some
+             ( [ "model_providers"; "p"; "base_url" ],
+               "invalid type: integer `1`, expected a string" ) );
+         ( "[model_providers.p]\nname = 2\nbase_url = 1\n",
+           Some
+             ( [ "model_providers"; "p"; "name" ],
+               "invalid type: integer `2`, expected a string" ) );
+         ( "[model_providers.p]\nwire_api = \"chat\"\nbase_url = 1\n",
+           Some ([ "model_providers"; "p"; "wire_api" ], chat_msg) );
+         ( "[model_providers.p]\nbase_url = 1\nwire_api = \"chat\"\n",
+           Some
+             ( [ "model_providers"; "p"; "base_url" ],
+               "invalid type: integer `1`, expected a string" ) );
+         ( "[model_providers.p]\nwire_api = \"bogus\"\n\
+            request_max_retries = -1\n",
+           Some
+             ( [ "model_providers"; "p"; "wire_api" ],
+               "unknown variant `bogus`, expected `responses`" ) );
+         ( "[model_providers.p]\nrequest_max_retries = -1\n\
+            wire_api = \"bogus\"\n",
+           Some
+             ( [ "model_providers"; "p"; "request_max_retries" ],
+               "invalid value: integer `-1`, expected u64" ) );
+         ( "[model_providers.p.auth]\nargs = \"x\"\ntimeout_ms = 0\n",
+           Some
+             ( [ "model_providers"; "p"; "auth"; "args" ],
+               "invalid type: string \"x\", expected a sequence" ) );
+         ( "[model_providers.p.auth]\ntimeout_ms = 0\nargs = \"x\"\n",
+           Some
+             ( [ "model_providers"; "p"; "auth"; "timeout_ms" ],
+               "invalid value: integer `0`, expected a nonzero u64" ) );
+         ( "[model_providers.p.aws]\nregion = 1\nprofile = 2\n",
+           Some
+             ( [ "model_providers"; "p"; "aws"; "region" ],
+               "invalid type: integer `1`, expected a string" ) );
+         ( "[model_providers.p.aws]\nprofile = 2\nregion = 1\n",
+           Some
+             ( [ "model_providers"; "p"; "aws"; "profile" ],
+               "invalid type: integer `2`, expected a string" ) );
+         ( "[model_providers.p.aws.credential_export]\ntimeout_ms = 0\n\
+            args = \"x\"\n",
+           Some
+             ( [
+                 "model_providers"; "p"; "aws"; "credential_export";
+                 "timeout_ms";
+               ],
+               "invalid value: integer `0`, expected a nonzero u64" ) );
+         ( "[model_providers.p.aws.credential_export]\nargs = \"x\"\n\
+            timeout_ms = 0\n",
+           Some
+             ( [
+                 "model_providers"; "p"; "aws"; "credential_export";
+                 "args";
+               ],
+               "invalid type: string \"x\", expected a sequence" ) );
+         ( "[model_providers.p.gateway_oauth]\nscopes = \"x\"\nbogus = 1\n",
+           Some
+             ( [ "model_providers"; "p"; "gateway_oauth"; "scopes" ],
+               "invalid type: string \"x\", expected a sequence" ) );
+         ( "[model_providers.p.gateway_oauth]\nbogus = 1\nscopes = \"x\"\n",
+           Some
+             ( [ "model_providers"; "p"; "gateway_oauth" ],
+               "unknown field `bogus`, expected one of \
+                `authorization_url`, `device_authorization_url`, \
+                `token_url`, `client_id`, `resource`, `scopes`, \
+                `redirect_port`, `credentials_store`, `delivery`, \
+                `openai_delivery`" ) );
+         ( "[model_providers.p.gateway_oauth]\nredirect_port = 70000\n\
+            authorization_url = 1\n",
+           Some
+             ( [ "model_providers"; "p"; "gateway_oauth"; "redirect_port" ],
+               "invalid value: integer `70000`, expected u16" ) );
+         ( "[model_providers.p.gateway_oauth]\nauthorization_url = 1\n\
+            redirect_port = 70000\n",
+           Some
+             ( [
+                 "model_providers"; "p"; "gateway_oauth";
+                 "authorization_url";
+               ],
+               "invalid type: integer `1`, expected a string" ) );
+         ( "[model_providers.p.capabilities]\n\
+            remote_compaction = \"bogus\"\ncyber_access_programs = \"x\"\n",
+           Some
+             ( [ "model_providers"; "p"; "capabilities"; "remote_compaction" ],
+               "unknown variant `bogus`, expected `unsupported` or `v2`" )
+         );
+         ( "[model_providers.p.capabilities]\n\
+            cyber_access_programs = \"x\"\nremote_compaction = \"bogus\"\n",
+           Some
+             ( [
+                 "model_providers"; "p"; "capabilities";
+                 "cyber_access_programs";
+               ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         ( "[model_providers.p]\ncredential_file = 1\n\
+            requires_openai_auth = \"x\"\n",
+           Some
+             ( [ "model_providers"; "p"; "credential_file" ],
+               "invalid type: integer `1`, expected path string" ) );
+         ( "[model_providers.p]\nrequires_openai_auth = \"x\"\n\
+            credential_file = 1\n",
+           Some
+             ( [ "model_providers"; "p"; "requires_openai_auth" ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         ( "[model_providers.p]\nquery_params = { a = 1 }\n\
+            http_headers = { b = 2 }\n",
+           Some
+             ( [ "model_providers"; "p"; "query_params"; "a" ],
+               "invalid type: integer `1`, expected a string" ) );
+         ( "[model_providers.p]\nhttp_headers = { b = 2 }\n\
+            query_params = { a = 1 }\n",
+           Some
+             ( [ "model_providers"; "p"; "http_headers"; "b" ],
+               "invalid type: integer `2`, expected a string" ) );
+         ( "[model_providers.p]\nauth = 5\nname = 1\n",
+           Some
+             ( [ "model_providers"; "p"; "auth" ],
+               "invalid type: integer `5`, expected struct \
+                ModelProviderAuthInfo" ) );
+         ( "[model_providers.p]\nname = 1\nauth = 5\n",
+           Some
+             ( [ "model_providers"; "p"; "name" ],
+               "invalid type: integer `1`, expected a string" ) );
+         (* sandbox / history / shell document order *)
+         ( "[sandbox_workspace_write]\nnetwork_access = \"x\"\n\
+            writable_roots = [1]\n",
+           Some
+             ( [ "sandbox_workspace_write"; "network_access" ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         ( "[sandbox_workspace_write]\nwritable_roots = [1]\n\
+            network_access = \"x\"\n",
+           Some
+             ( [ "sandbox_workspace_write"; "writable_roots" ],
+               "invalid type: integer `1`, expected path string" ) );
+         ( "[history]\nmax_bytes = -1\npersistence = \"bogus\"\n",
+           Some
+             ( [ "history"; "max_bytes" ],
+               "invalid value: integer `-1`, expected usize" ) );
+         ( "[history]\npersistence = \"bogus\"\nmax_bytes = -1\n",
+           Some
+             ( [ "history"; "persistence" ],
+               "unknown variant `bogus`, expected `save-all` or `none`" )
+         );
+         ( "[shell_environment_policy]\nexclude = \"x\"\n\
+            inherit = \"bogus\"\n",
+           Some
+             ( [ "shell_environment_policy"; "exclude" ],
+               "invalid type: string \"x\", expected a sequence" ) );
+         ( "[shell_environment_policy]\ninherit = \"bogus\"\n\
+            exclude = \"x\"\n",
+           Some
+             ( [ "shell_environment_policy"; "inherit" ],
+               "unknown variant `bogus`, expected one of `core`, `all`, \
+                `none`" ) );
+         ( "[shell_environment_policy]\nexclude = []\n\
+            [shell_environment_policy.filters]\nA = \"bogus\"\n",
+           Some
+             ( [ "shell_environment_policy"; "filters"; "A" ],
+               "unknown variant `bogus`, expected `include` or `exclude`" )
+         );
+         ( "[shell_environment_policy.filters]\nA = \"bogus\"\n\
+            a = \"include\"\n",
+           Some
+             ( [ "shell_environment_policy"; "filters"; "A" ],
+               "unknown variant `bogus`, expected `include` or `exclude`" )
+         );
+         ( "[shell_environment_policy]\nset = { A = 1 }\n\
+            ignore_default_excludes = \"x\"\n",
+           Some
+             ( [ "shell_environment_policy"; "set"; "A" ],
+               "invalid type: integer `1`, expected a string" ) );
+         ( "[shell_environment_policy]\nignore_default_excludes = \"x\"\n\
+            set = { A = 1 }\n",
+           Some
+             ( [ "shell_environment_policy"; "ignore_default_excludes" ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         ( "[shell_environment_policy]\nfilters = { A = 1 }\n\
+            experimental_use_profile = \"x\"\n",
+           Some
+             ( [ "shell_environment_policy"; "filters"; "A" ],
+               "invalid type: integer `1`, expected a string" ) );
+         ( "[shell_environment_policy]\nexperimental_use_profile = \"x\"\n\
+            filters = { A = 1 }\n",
+           Some
+             ( [ "shell_environment_policy"; "experimental_use_profile" ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         (* flatten buffering: features *)
+         ( "[features]\nunknown_toggle = \"x\"\n[features.code_mode]\n\
+            enabled = \"y\"\n",
+           Some
+             ( [ "features"; "code_mode" ],
+               "data did not match any variant of untagged enum \
+                FeatureToml" ) );
+         ( "[features]\ncode_mode = { enabled = \"y\" }\n\
+            unknown_toggle = \"x\"\n",
+           Some
+             ( [ "features"; "code_mode" ],
+               "data did not match any variant of untagged enum \
+                FeatureToml" ) );
+         ( "[features]\nunknown_toggle = \"x\"\n\
+            [features.tool_registry]\nerror_on_tool_collisions = \"y\"\n",
+           Some
+             ( [ "features"; "tool_registry"; "error_on_tool_collisions" ],
+               "invalid type: string \"y\", expected a boolean" ) );
+         ( "[features]\nb_toggle = \"x\"\na_toggle = 1\n",
+           Some
+             ( [ "features"; "b_toggle" ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         ( "[features.code_mode]\nenabled = \"y\"\n\
+            [features.tool_registry]\nerror_on_tool_collisions = \"z\"\n",
+           Some
+             ( [ "features"; "code_mode" ],
+               "data did not match any variant of untagged enum \
+                FeatureToml" ) );
+         ( "[features.tool_registry]\nerror_on_tool_collisions = \"z\"\n\
+            [features.code_mode]\nenabled = \"y\"\n",
+           Some
+             ( [ "features"; "tool_registry"; "error_on_tool_collisions" ],
+               "invalid type: string \"z\", expected a boolean" ) );
+         (* flatten buffering: agents roles *)
+         ( "[agents]\nresearcher = { description = 1 }\nmax_depth = \"x\"\n",
+           Some
+             ( [ "agents"; "max_depth" ],
+               "invalid type: string \"x\", expected i32" ) );
+         ( "[agents]\nmax_depth = \"x\"\nresearcher = { description = 1 }\n",
+           Some
+             ( [ "agents"; "max_depth" ],
+               "invalid type: string \"x\", expected i32" ) );
+         ( "[agents]\nb_role = { description = 1 }\n\
+            a_role = { description = 2 }\n",
+           Some
+             ( [ "agents" ],
+               "invalid type: integer `1`, expected a string" ) );
+         (* flatten buffering: apps / plugins _default *)
+         ( "[apps]\nx = { enabled = \"yes\" }\n\
+            _default = { enabled = \"no\" }\n",
+           Some
+             ( [ "apps"; "_default"; "enabled" ],
+               "invalid type: string \"no\", expected a boolean" ) );
+         ( "[apps]\n_default = { enabled = \"no\" }\n\
+            x = { enabled = \"yes\" }\n",
+           Some
+             ( [ "apps"; "_default"; "enabled" ],
+               "invalid type: string \"no\", expected a boolean" ) );
+         ( "[apps]\nb_app = { enabled = \"x\" }\na_app = { enabled = 1 }\n",
+           Some
+             ( [ "apps" ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         ( "[plugins]\nx = { enabled = \"yes\" }\n\
+            _default = { enabled = \"no\" }\n",
+           Some
+             ( [ "plugins"; "_default"; "enabled" ],
+               "invalid type: string \"no\", expected a boolean" ) );
+         ( "[plugins]\n_default = { enabled = \"no\" }\n\
+            x = { enabled = \"yes\" }\n",
+           Some
+             ( [ "plugins"; "_default"; "enabled" ],
+               "invalid type: string \"no\", expected a boolean" ) );
+         ( "[plugins]\n_default = { remote_plugin_id = 1, enabled = true }\n\
+            x = { enabled = true }\n",
+           None );
+         ( "[plugins]\nb_plugin = { enabled = \"x\" }\n\
+            a_plugin = { enabled = 1 }\n",
+           Some
+             ( [ "plugins" ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         (* flatten buffering: hooks state vs events *)
+         ( "[hooks]\n\
+            PreToolUse = [{ hooks = [{ type = \"command\", command = \"c\", \
+            timeout = -1 }] }]\n[hooks.state.x]\nenabled = \"y\"\n",
+           Some
+             ( [ "hooks"; "state"; "x"; "enabled" ],
+               "invalid type: string \"y\", expected a boolean" ) );
+         ( "[hooks]\nstate = { x = { enabled = \"y\" } }\n\
+            PreToolUse = [{ hooks = [{ type = \"command\", command = \"c\", \
+            timeout = -1 }] }]\n",
+           Some
+             ( [ "hooks"; "state"; "x"; "enabled" ],
+               "invalid type: string \"y\", expected a boolean" ) );
+         (* flatten buffering: tui notifications *)
+         ( "[tui]\nnotifications = 5\nanimations = \"x\"\n",
+           Some
+             ( [ "tui"; "animations" ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         ( "[tui]\nanimations = \"x\"\nnotifications = 5\n",
+           Some
+             ( [ "tui"; "animations" ],
+               "invalid type: string \"x\", expected a boolean" ) );
+         ( "[tui]\nnotification_method = \"bogus\"\nnotifications = 5\n\
+            animations = true\n",
+           Some
+             ( [ "tui" ],
+               "unknown variant `bogus`, expected one of `auto`, `osc9`, \
+                `osc777`, `bel`" ) );
+         ( "[tui]\nnotifications = 5\nnotification_method = \"bogus\"\n",
+           Some
+             ( [ "tui" ],
+               "data did not match any variant of untagged enum \
+                Notifications" ) );
+         (* flatten buffering: filesystem glob depth *)
+         ( "[permissions.p.filesystem]\n\"/tmp\" = \"bogus\"\n\
+            glob_scan_max_depth = -1\n",
+           Some
+             ( [ "permissions" ],
+               "invalid value: integer `-1`, expected usize" ) );
+         ( "[permissions.p.filesystem]\nglob_scan_max_depth = -1\n\
+            \"/tmp\" = \"bogus\"\n",
+           Some
+             ( [ "permissions" ],
+               "invalid value: integer `-1`, expected usize" ) );
+       ]);
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
