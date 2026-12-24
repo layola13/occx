@@ -3938,3 +3938,54 @@ Reuse: no ococ code carried verbatim; failure
 messages are upstream semantics copied 1:1, no link
 to ocaml_opencode_lib.  Secret-shaped wording in
 messages is flag names only, no fixture values.
+
+## Completeness deepening round 4: live-test failure channels (2026-12-24)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow failure-channel surface of the
+424 live tests (doctor 18 + integration 270 + exec
+136), previously only arm/idiom sequences from round
+2.  Independently re-extracted from upstream 52baeae
+bodies (string/comment/raw-string aware; extraction
+reconciles round 2 exactly per case and in aggregate:
+arms 496 eq + 463 holds + 15 ne + 36 snapshot,
+idioms expect 215, expect_err 1, unwrap 53, is_err
+9, is_ok 4, panic 10): [?] propagation 2,147 (412
+[.await?]) in 313 cases (max 61), no unit case uses
+[?], 56 Result cases delegate to helpers/tail
+expressions (42 integration + 14 exec, 0 doctor),
+early [return] 47 in 38 cases, and 522 verbatim
+failure messages in 166 cases in body order (expect
+173, assert custom 156, context 122, assert_eq
+custom 33, anyhow 12, bail 10, panic 10, unreachable
+3, with_context 2, expect_err 1, assert_ne custom 0;
+36 extra format arguments, 170 messages with inline
+captures, exactly 3 embedding a newline, none empty
+or non-ASCII).  Corrections pinned, not hidden: 42
+of round 2's 215 expect idioms are wiremock
+call-count expectations in 26 cases (incl. one
+.expect(catalog_fetches) variable count), so true
+expect messages are 173, reconciled per case via
+lf_nonliteral_expect; .context 122 = 121 literals +
+1 format! literal, .with_context 3 = 2 format!
+literals + 1 dynamic stderr passthrough in
+queue_rejects_local_daemon_that_does_not_support_
+queueing.  Zero census in the 424 bodies:
+should_panic, todo!, unimplemented!, debug_assert!
+family, assert_matches!, unwrap_or_else, ok_or,
+.err() (unwrap_or 4, unwrap_or_default 5, map_err
+6, ok_or_else 5, .ok() 2 in prose).  Deepened in
+codex_cli_live_test_failure_channels (1,687 lines,
+typed channel variants, wired into
+codex_cli_selftest: 693 checks, 0 failures; dune
+build -j 2).  Goldens pin exact set equality against
+the round-2 registry, per-case idiom/arm
+reconciliation (wiremock share named), [?] absence
+on unit cases, and every aggregate.  Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim; failure
+messages are upstream semantics copied 1:1, no link
+to ocaml_opencode_lib.  Secret-shaped wording in
+messages is flag names only, no fixture values.
