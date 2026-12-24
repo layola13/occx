@@ -36,6 +36,11 @@ and slash_outcome = Codex_session_state.slash_outcome =
 type turn_context = Codex_session_state.turn_context = {
   emit_delta : string -> unit;
   emit_cell : Codex_history_cell.cell -> unit;
+  emit_exec :
+    command:string -> output:string -> exit_code:int -> unit;
+  emit_patch : summary:string -> unit;
+  emit_mcp_tool_call :
+    server:string -> tool:string -> output:string -> unit;
   request_approval :
     Codex_approval.request -> Codex_approval.decision;
   request_user_input :
@@ -84,6 +89,7 @@ type options = Codex_session_state.options = {
   current_theme : string option;
   first_run : bool;
   tooltip : string option;
+  usage_notice : Codex_usage_notice.notice option;
 }
 
 let default_options = Codex_session_state.default_options
@@ -94,202 +100,13 @@ let sign_in_lines = Codex_session_state.sign_in_lines
 let trust_lines = Codex_session_state.trust_lines
 let worked_line = Codex_session_state.worked_line
 
-(* Approval sub-loop; program status blocked:permission
-   while waiting (entry 14). *)
-let request_approval session req =
-  session.approval_active <- true;
-  let chat = session.app.chat in
-  session.app <-
-    { session.app with
-      chat =
-        { chat with
-          approval = Codex_approval.enqueue chat.approval req } };
-  set_program_status session
-    (Codex_terminal_title_status.Blocked
-       Codex_terminal_title_status.Permission);
-  notify_user session "Approval requested";
-  let rec loop () =
-    paint session;
-    match
-      Codex_terminal.read_event_timeout session.reader ~timeout_ms:250
-    with
-    | None -> loop ()
-    | Some Codex_terminal.Resize ->
-        refresh_size session;
-        loop ()
-    | Some (Codex_terminal.Key ev) -> (
-        let chat = session.app.chat in
-        match Codex_approval.handle_key chat.approval ev with
-        | Codex_approval.Decided (_req, decision, approval) ->
-            session.app <-
-              { session.app with chat = { chat with approval } };
-            decision
-        | Codex_approval.Moved approval ->
-            session.app <-
-              { session.app with chat = { chat with approval } };
-            loop ()
-        | Codex_approval.Ignored _ -> loop ())
-    | Some _ -> loop ()
-  in
-  let decision = loop () in
-  session.approval_active <- false;
-  set_program_status session Codex_terminal_title_status.Working;
-  paint session;
-  decision
-
-(* Elicitation sub-loop (entry 7): bottom-pane question
-   form replacing the composer while the turn worker
-   blocks; esc interrupts the turn. *)
-let request_user_input session request =
-  session.elicitation_active <- true;
-  set_program_status session
-    (Codex_terminal_title_status.Blocked
-       Codex_terminal_title_status.Permission);
-  let state = ref (Codex_elicitation_surface.create request) in
-  let rec loop () =
-    let lines =
-      Codex_elicitation_surface.lines ~width:session.width !state
-    in
-    let screen =
-      Codex_render.screen_of_app ~width:session.width
-        ~height:session.height
-        ~version:session.options.version
-        ~cwd_display:session.options.cwd_display
-        ~model_label:session.options.model_label
-        ~bottom_override:lines ~hide_warnings:true
-        ?warning_label:(warning_label session) session.app
-    in
-    paint_screen session screen;
-    match
-      Codex_terminal.read_event_timeout session.reader ~timeout_ms:250
-    with
-    | None -> loop ()
-    | Some Codex_terminal.Resize ->
-        refresh_size session;
-        loop ()
-    | Some (Codex_terminal.Key ev) -> (
-        match Codex_elicitation_surface.handle_key !state ev with
-        | Codex_elicitation_surface.Continue next ->
-            state := next;
-            loop ()
-        | Codex_elicitation_surface.Submit answers -> Some answers
-        | Codex_elicitation_surface.Cancel ->
-            session.interrupt_requested <- true;
-            None)
-    | Some _ -> loop ()
-  in
-  let answers = loop () in
-  session.elicitation_active <- false;
-  (match answers with
-   | Some answers ->
-       commit_cell session
-         (Codex_history_cell.Session_info
-            { text =
-                Codex_elicitation_surface.answered_cell_text
-                  request answers })
-   | None -> ());
-  set_program_status session Codex_terminal_title_status.Working;
-  paint session;
-  answers
-
-(* MCP elicitation supply (entry 7): same form, esc is a
-   cancel outcome rather than a turn interrupt. *)
-let request_elicitation session req =
-  notify_user session
-    ("Input requested by " ^ req.Codex_elicitation_surface.elicitation_server);
-  let was_interrupted = session.interrupt_requested in
-  let answers =
-    request_user_input session
-      (Codex_elicitation_surface.request_of_elicitation req)
-  in
-  session.interrupt_requested <- was_interrupted;
-  match answers with
-  | Some answers ->
-      Codex_elicitation_surface.Elicitation_accept answers
-  | None -> Codex_elicitation_surface.Elicitation_cancel
-let set_composer_text session text =
-  let chat = session.app.chat in
-  session.app <-
-    { session.app with
-      chat =
-        { chat with
-          composer =
-            Codex_composer.sync_popup
-              { chat.composer with
-                editor = Codex_textarea.of_text text } } }
-
-(* Forward reference: full input handler defined below,
-   used during turns for slash dispatch + picker keys
-   (entry 253: /permissions during a turn). *)
-let turn_input_handler :
-    (session -> Codex_terminal.input_event -> [ `Continue | `Quit ])
-    ref =
-  ref (fun _ _ -> `Continue)
-
-(* Drain input during a blocking turn: Esc/Ctrl-C
-   interrupt, typing edits the queued-message draft,
-   Tab/Enter queues it for drain after the turn. Slash
-   commands dispatch immediately and picker/surface keys
-   route to the full handler. *)
-let poll_input session =
-  let rec drain () =
-    match
-      Codex_terminal.read_event_timeout session.reader ~timeout_ms:0
-    with
-    | None -> ()
-    | Some Codex_terminal.Resize ->
-        refresh_size session;
-        paint session;
-        drain ()
-    | Some (Codex_terminal.Key ev) ->
-        let open Codex_key in
-        if session.picker <> None || session.surface <> None then
-          ignore (!turn_input_handler session (Codex_terminal.Key ev))
-        else if ev = plain Esc || ev = with_ctrl (Char 'c') then
-          session.interrupt_requested <- true
-        else if ev.code = Tab || ev.code = Enter then (
-          let draft =
-            String.trim
-              (Codex_composer.text session.app.chat.composer)
-          in
-          if
-            ev.code = Enter && String.length draft > 1
-            && draft.[0] = '/'
-          then
-            ignore
-              (!turn_input_handler session (Codex_terminal.Key ev))
-          else if draft <> "" then (
-            session.queued_messages <-
-              session.queued_messages @ [ draft ];
-            set_composer_text session "";
-            paint session))
-        else if ev.code = Backspace then (
-          let draft = Codex_composer.text session.app.chat.composer in
-          if draft <> "" then
-            set_composer_text session
-              (String.sub draft 0 (String.length draft - 1));
-          paint session)
-        else
-          (match ev.code with
-           | Char c
-             when ev.modifiers = no_mods
-                  || ev.modifiers = shift ->
-               set_composer_text session
-                 (Codex_composer.text session.app.chat.composer
-                  ^ String.make 1 c);
-               paint session
-           | Text t when ev.modifiers = no_mods ->
-               set_composer_text session
-                 (Codex_composer.text session.app.chat.composer
-                  ^ t);
-               paint session
-           | _ -> ());
-        drain ()
-    | Some _ -> drain ()
-  in
-  drain ();
-  session.spinner_frame <- session.spinner_frame + 1;
-  set_title session true
+let request_approval = Codex_blocking_prompts.request_approval
+let request_user_input = Codex_blocking_prompts.request_user_input
+let request_elicitation =
+  Codex_blocking_prompts.request_elicitation
+let set_composer_text = Codex_blocking_prompts.set_composer_text
+let turn_input_handler = Codex_blocking_prompts.turn_input_handler
+let poll_input = Codex_blocking_prompts.poll_input
 let turn_context session =
   {
     emit_delta =
@@ -303,6 +120,28 @@ let turn_context session =
     emit_cell =
       (fun cell ->
         commit_cell session cell;
+        paint session);
+    emit_exec =
+      (fun ~command ~output ~exit_code ->
+        commit_cell session
+          (Codex_history_cell.Exec
+             { command;
+               output;
+               status =
+                 (if exit_code = 0 then
+                    Codex_history_cell.Completed exit_code
+                  else Codex_history_cell.Failed exit_code) });
+        paint session);
+    emit_patch =
+      (fun ~summary ->
+        commit_cell session
+          (Codex_history_cell.Patch { summary });
+        paint session);
+    emit_mcp_tool_call =
+      (fun ~server ~tool ~output ->
+        commit_cell session
+          (Codex_history_cell.Mcp_tool_call
+             { server; tool; output });
         paint session);
     request_approval = request_approval session;
     request_user_input = request_user_input session;
@@ -574,6 +413,10 @@ let rec run_turn session prompt =
      | _ -> ()));
   session.interrupt_requested <- false;
   session.last_turn_text <- "";
+  remove_turn_tip session;
+  session.turn_tips <-
+    Codex_tooltip_pool.turn_started session.turn_tips
+      ~now:(Unix.gettimeofday ());
   session.turn_started <- Some (Unix.gettimeofday ());
   set_program_status session Codex_terminal_title_status.Working;
   set_title session true;
@@ -625,8 +468,32 @@ let rec run_turn session prompt =
   session.app <- { session.app with chat };
   (match outcome with
    | Ok () ->
-       if not session.interrupt_requested then
-         commit_worked session elapsed
+       if not session.interrupt_requested then (
+         (* completion turn tip (entry 43): after the
+            agent message, before the Worked separator
+            (oracle tip3turns frame) *)
+         if Codex_session_supply.tooltips_enabled () then (
+           session.turn_tips <-
+             Codex_tooltip_pool.turn_completed session.turn_tips
+               ~has_final_answer:
+                 (String.trim session.last_turn_text <> "");
+           let state, tip =
+             Codex_tooltip_pool.current_tip session.turn_tips
+               ~now:(Unix.gettimeofday ())
+               ~content_width:(max 0 (session.width - 4))
+               ~rand:tip_rand
+           in
+           session.turn_tips <- state;
+           match tip with
+           | Some (Codex_tooltip_pool.Completion_tip, rendered) ->
+               let text =
+                 "  \xe2\x94\x94 Tip: " ^ rendered
+               in
+               session.turn_tip_text <- Some text;
+               commit_cell session
+                 (Codex_history_cell.Session_info { text })
+           | _ -> ());
+         commit_worked session elapsed)
    | Error msg ->
        if not session.interrupt_requested then
          commit_cell session
@@ -1620,7 +1487,7 @@ let copy_last_response session =
     ~commit_notice:(commit_notice session)
     ~paint:(fun () -> paint session) ~write:(write session)
 
-let handle_input session event =
+let rec handle_input session event =
   match event with
   | Codex_terminal.Resize ->
       refresh_size session;
@@ -1637,7 +1504,73 @@ let handle_input session event =
       `Continue
   | Codex_terminal.Key ev -> (
       let open Codex_key in
-      if
+      if ev = with_ctrl (Char 'z') then (
+        (* suspend (tui/job_control.rs SUSPEND_KEY,
+           intercepted in the event stream before app
+           routing): restore terminal modes, stop the
+           process, re-enter + repaint on resume.
+           Oracle PTY ctrlz: blank normal screen while
+           suspended. *)
+        (match session.tty_state with
+         | Some tty -> Codex_terminal.restore tty
+         | None -> ());
+        session.tty_state <- None;
+        Sys.set_signal Sys.sigtstp Sys.Signal_default;
+        (* kill(0, SIGTSTP): the whole foreground job,
+           upstream suspend_process; then park up to
+           2s for SIGCONT (an orphaned process group
+           discards the stop, oracle blank-then-repaint
+           in the PTY harness) *)
+        let resumed = ref false in
+        Sys.set_signal Sys.sigcont
+          (Sys.Signal_handle (fun _ -> resumed := true));
+        Unix.kill 0 Sys.sigtstp;
+        let deadline = Unix.gettimeofday () +. 2.0 in
+        while
+          (not !resumed) && Unix.gettimeofday () < deadline
+        do
+          Thread.delay 0.01
+        done;
+        Sys.set_signal Sys.sigcont Sys.Signal_default;
+        session.tty_state <-
+          Some
+            (Codex_terminal.enter session.fd_in session.fd_out);
+        refresh_size session;
+        paint session;
+        `Continue)
+      else if session.leader_pending then (
+        (* leader chord completion (entry 254): p opens
+           presets, esc cancels, unknown completions
+           fall through as ordinary keys in the main
+           view and are swallowed by overlays (oracle
+           leaderp/leaderunknown/leaderoverlay) *)
+        session.leader_pending <- false;
+        match ev.code with
+        | Esc ->
+            paint session;
+            `Continue
+        | Char 'p'
+          when session.surface = None && session.picker = None
+               && session.copy_mode = None ->
+            (match
+               Codex_dispatch_surfaces.panel_of_command "presets"
+             with
+             | Some panel ->
+                 session.surface <- Some (Panel_surface panel)
+             | None -> ());
+            paint session;
+            `Continue
+        | _ when session.surface <> None || session.picker <> None ->
+            paint session;
+            `Continue
+        | _ ->
+            (* fall through: re-dispatch as a normal key *)
+            handle_input session (Codex_terminal.Key ev))
+      else if ev = with_ctrl (Char 'x') then (
+        session.leader_pending <- true;
+        paint session;
+        `Continue)
+      else if
         not (Codex_selection_surface.is_empty session.selection)
       then (
         if ev.code = Esc then
@@ -1934,8 +1867,12 @@ let handle_input session event =
           (* blossom replay click inside the stage;
              otherwise start a rendered selection *)
           match blossom_overlay session with
-          | Some (x, y, lines)
-            when m.column - 1 >= x
+          | Some (x, y, stage_width, lines, _opacity)
+            when m.button = 0
+                 (* left Down, no modifiers (SGR button
+                    bits 4/8/16 = shift/alt/ctrl) *)
+                 && m.column - 1 >= x
+                 && m.column - 1 < x + stage_width
                  && m.row - 1 >= y
                  && m.row - 1 < y + List.length lines
                  && Codex_composer.is_empty

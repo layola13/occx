@@ -1392,9 +1392,20 @@ let transcript_styled_lines_with_spans ~width ~version
         []
     | _ -> lead cell
   in
+  let is_turn_tip = function
+    | Codex_history_cell.Session_info { text } ->
+        String.length text > 11
+        && String.sub text 0 11 = "  \xe2\x94\x94 Tip: "
+    | _ -> false
+  in
   let cell_rows =
     visible_cells
     |> List.mapi (fun pos (i, cell) ->
+           let next_is_tip =
+             match List.nth_opt visible_cells (pos + 1) with
+             | Some (_, next) -> is_turn_tip next
+             | None -> false
+           in
            ( i,
              lead_after
                (if pos = 0 then None
@@ -1402,7 +1413,8 @@ let transcript_styled_lines_with_spans ~width ~version
                   Option.map snd
                     (List.nth_opt visible_cells (pos - 1)))
                cell
-             @ cell_lines cell @ [ pair_of_plain "" ] ))
+             @ cell_lines cell
+             @ (if next_is_tip then [] else [ pair_of_plain "" ]) ))
   in
   let cells = List.concat_map snd cell_rows in
   let spans =
@@ -1502,7 +1514,7 @@ let screen_of_app ~width ~height ~version ~cwd_display ~model_label
   let frame =
     match blossom with
     | None -> frame
-    | Some (bx, by, blines) ->
+    | Some (bx, by, _stage_width, blines, opacity) ->
         List.mapi
           (fun row (plain, styled) ->
             let j = row - by in
@@ -1536,7 +1548,13 @@ let screen_of_app ~width ~height ~version ~cwd_display ~model_label
                             String.sub ink i (stop - i)
                           in
                           runs stop
-                            ((if is_space then span text
+                            ((if is_space || opacity >= 0.5 then
+                                (* replay at full opacity:
+                                   plain ink at the unknown
+                                   colour level (oracle
+                                   blossom10 mid esc frame);
+                                   settled/fading ink dims *)
+                                span text
                               else span ~style:dim_style text)
                              :: acc)
                       in

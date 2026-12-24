@@ -1081,4 +1081,102 @@ let () =
      Codex_copy_mode_surface.targets_of_cells cells
      |> List.map (fun t -> t.Codex_copy_mode_surface.label)
      = [ "blockquote"; "whole response" ]);
+  check "blossom replay opacity and phase"
+    (Codex_blossom_render.replay_opacity 0.0
+     = Codex_blossom_render.static_opacity
+     && Codex_blossom_render.replay_opacity 1.0 = 1.0
+     && Codex_blossom_render.replay_opacity 7.55 < 0.5
+     && Codex_blossom_render.replay_opacity 8.0
+        = Codex_blossom_render.static_opacity
+     && Codex_blossom_render.replay_phase 0.0 = 0.5
+     && Codex_blossom_render.replay_active 7.5
+     && not (Codex_blossom_render.replay_active 7.7));
+  check "tooltip pool placeholders"
+    (List.length Codex_tooltip_pool.templates = 59
+     && Codex_tooltip_pool.render_template
+          "Press {key:global.copy} to copy."
+        = Some "Press `` ctrl+o `` to copy."
+     && Codex_tooltip_pool.render_template
+          "Use {key:global.open_agents}."
+        = None
+     && Codex_tooltip_pool.render_template
+          "Leader is {key:global.leader}."
+        = Some "Leader is `` ctrl+x ``."
+     && Codex_tooltip_pool.render_template
+          "Presets {key:chat.open_presets}."
+        = Some "Presets `` ctrl+x p ``.");
+  check "turn tip frequency"
+    (let open Codex_tooltip_pool in
+     let state = empty_turn_tips in
+     let state = turn_started state ~now:0.0 in
+     let state = turn_completed state ~has_final_answer:true in
+     let state, tip =
+       current_tip state ~now:1.0 ~content_width:76
+         ~rand:(fun _ -> 0)
+     in
+     tip = None
+     && (let state = turn_started state ~now:2.0 in
+         let state =
+           turn_completed state ~has_final_answer:true
+         in
+         let state = turn_started state ~now:3.0 in
+         let state =
+           turn_completed state ~has_final_answer:true
+         in
+         let _state, tip =
+           current_tip state ~now:4.0 ~content_width:76
+             ~rand:(fun _ -> 0)
+         in
+         match tip with
+         | Some (Completion_tip, _) -> true
+         | _ -> false)
+     && (let state = turn_started empty_turn_tips ~now:0.0 in
+         let _state, tip =
+           current_tip state ~now:31.0 ~content_width:76
+             ~rand:(fun _ -> 0)
+         in
+         match tip with
+         | Some (Working_tip, _) -> true
+         | _ -> false));
+  check "table selection payload and rectangle"
+    (let lines =
+       [ "   Name     Value";
+         "  \xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81  \xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81";
+         "   alpha    1";
+         "  \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80  \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80";
+         "   beta     22" ]
+     in
+     let state =
+       Codex_selection_surface.drag
+         (Codex_selection_surface.press ~row:2 ~col:3)
+         ~row:4 ~col:16
+     in
+     Codex_selection_surface.selected_text state lines
+     = "|  |  |\n|---|---|\n| alpha | 1 |\n| beta | 22 |"
+     && Codex_selection_surface.table_highlight_span state lines 2
+        = Some (3, 14)
+     && Codex_selection_surface.table_highlight_span state lines 3
+        = Some (2, 19)
+     && Codex_selection_surface.table_highlight_span state lines 4
+        = Some (2, 14)
+     && (let single =
+           Codex_selection_surface.drag
+             (Codex_selection_surface.press ~row:2 ~col:3)
+             ~row:2 ~col:6
+         in
+         Codex_selection_surface.selected_text single lines
+         = "alpha"));
+  check "elicitation json supply"
+    (match
+       Codex_elicitation_surface.request_of_args_json
+         "{\"questions\":[{\"id\":\"color\",\"header\":\"Color\",\"question\":\"Which?\",\"isOther\":true,\"options\":[{\"label\":\"Red\",\"description\":\"Warm\"}]}],\"isBlocking\":true}"
+     with
+     | Some req ->
+         req.request_is_blocking
+         && (List.hd req.request_questions).question_id = "color"
+         && Codex_elicitation_surface.answers_to_json
+              [ { answer_id = "color";
+                  answer_values = [ "Red" ] } ]
+            = "{\"answers\":{\"color\":{\"answers\":[\"Red\"]}}}"
+     | None -> false);
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks

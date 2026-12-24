@@ -38,6 +38,15 @@ and slash_outcome = Codex_local_dispatch.slash_outcome =
 type turn_context = {
   emit_delta : string -> unit;
   emit_cell : Codex_history_cell.cell -> unit;
+  emit_exec :
+    command:string -> output:string -> exit_code:int -> unit;
+    (* exec tool cell supply (entry 157/146): the root
+       turn runner calls this per exec_command result
+       instead of dropping the tool cell *)
+  emit_patch : summary:string -> unit;
+    (* apply_patch tool cell supply (entry 157) *)
+  emit_mcp_tool_call :
+    server:string -> tool:string -> output:string -> unit;
   request_approval :
     Codex_approval.request -> Codex_approval.decision;
   request_user_input :
@@ -102,6 +111,8 @@ type options = {
     (* first-run getting-started guidance cell *)
   tooltip : string option;
     (* startup tooltip text supplied by the integrator *)
+  usage_notice : Codex_usage_notice.notice option;
+    (* rate-limit quota notice supply (entry 150) *)
 }
 let default_options =
   {
@@ -121,6 +132,7 @@ let default_options =
     current_theme = None;
     first_run = false;
     tooltip = None;
+    usage_notice = None;
   }
 
 (* Local slash handling (dispatch module); unhandled
@@ -229,6 +241,12 @@ type session = {
   mutable tty_state : Codex_terminal.tty option;
   mutable resume_rows : Codex_picker_surfaces.resume_entry list;
   mutable last_turn_text : string;
+  mutable turn_tips : Codex_tooltip_pool.turn_tip_state;
+  mutable turn_tip_text : string option;
+    (* committed completion-tip cell text, removed on
+       the next turn (upstream tip is not history) *)
+  mutable leader_pending : bool;
+    (* ctrl-x leader chord awaiting completion *)
 }
 let write session s = Codex_terminal.write_all session.fd_out s
 let title_base session =
@@ -358,10 +376,16 @@ let warning_label session =
          (if List.length visible = 1 then "" else "s"))
 
 (* Blossom overlay: settled pose above the composer on
-   the startup transcript; replay phase after a click. *)
+   the startup transcript; replay phase/opacity after
+   a click. Reduced motion (animations=false) hides
+   the stage entirely (render_first_screen). Returns
+   (x, y, stage_width, lines, opacity). *)
 let blossom_overlay session =
   if
     (not session.blossom_eligible)
+    || not
+         (Codex_dispatch_surfaces.toggle_of session.dispatch
+            "animations")
     || session.surface <> None || session.picker <> None
     || session.app.overlay <> Codex_app.No_overlay
     || Codex_chatwidget.is_task_running session.app.chat
@@ -376,19 +400,23 @@ let blossom_overlay session =
     with
     | None -> None
     | Some (x, y, w, h) ->
-        let phase =
+        let phase, opacity =
           match session.blossom_replay_start with
-          | None -> Codex_blossom_render.settled_phase
+          | None ->
+              ( Codex_blossom_render.settled_phase,
+                Codex_blossom_render.static_opacity )
           | Some started ->
               let elapsed = Unix.gettimeofday () -. started in
-              (3.6 +. elapsed)
-              /. Codex_blossom_render.loop_seconds
+              ( Codex_blossom_render.replay_phase elapsed,
+                Codex_blossom_render.replay_opacity elapsed )
         in
         Some
           ( x,
             y,
+            w,
             Codex_blossom_render.stage_lines ~columns:w ~rows:h
-              ~phase )
+              ~phase,
+            opacity )
 let paint_screen session screen =
   session.last_plain_lines <- screen.Codex_render.screen_lines;
   let screen =
@@ -399,6 +427,7 @@ let paint_screen session screen =
           List.mapi
             (fun row styled ->
               Codex_selection_surface.highlight_row
+                ~plain_lines:screen.screen_lines
                 session.selection ~row
                 ~plain:
                   (Option.value
@@ -408,6 +437,56 @@ let paint_screen session screen =
             screen.screen_styled_lines }
   in
   write session (Codex_render.paint_screen screen)
+
+(* Turn tips (entry 43/55): working tip after 30s,
+   completion tip every 3rd completed turn (max 2),
+   gated by tui.show_tooltips and an empty composer
+   with no modal/popup (app/turn_tips.rs). *)
+let tip_rand bound = if bound <= 0 then 0 else Random.int bound
+
+let working_tip_line session =
+  if
+    (not (Codex_session_supply.tooltips_enabled ()))
+    || session.surface <> None || session.picker <> None
+    || session.app.chat.composer.popup <> None
+    || not (Codex_composer.is_empty session.app.chat.composer)
+    || session.queued_messages <> []
+  then None
+  else
+    let state, tip =
+      Codex_tooltip_pool.current_tip session.turn_tips
+        ~now:(Unix.gettimeofday ())
+        ~content_width:(max 0 (session.width - 4))
+        ~rand:tip_rand
+    in
+    session.turn_tips <- state;
+    match tip with
+    | Some (Codex_tooltip_pool.Working_tip, rendered) ->
+        Some
+          ("  \xe2\x94\x94 Tip: "
+           ^ Codex_markdown.inline_plain rendered)
+    | _ -> None
+
+let remove_turn_tip session =
+  match session.turn_tip_text with
+  | None -> ()
+  | Some text ->
+      session.turn_tip_text <- None;
+      let chat = session.app.chat in
+      session.app <-
+        { session.app with
+          chat =
+            { chat with
+              transcript =
+                { chat.transcript with
+                  committed =
+                    List.filter
+                      (fun cell ->
+                        cell
+                        <> Codex_history_cell.Session_info
+                             { text })
+                      chat.transcript.committed } } }
+
 let paint session =
   match session.surface with
   | Some (Keymap_surface { tab; filter; selected }) ->
@@ -480,7 +559,29 @@ let paint session =
                        ^ toast;
                        "" ],
                      false )
-                 else ([], false)
+                 else
+                   (match session.options.usage_notice with
+                    | Some notice -> (
+                        match
+                          Codex_usage_notice.gated_line
+                            ~width:session.width
+                            ~now:(Unix.gettimeofday ())
+                            ~modal_or_popup:
+                              (session.surface <> None
+                               || session.picker <> None
+                               || session.app.chat.composer.popup
+                                  <> None)
+                            ~following:(session.scroll_back = 0)
+                            ~active_interaction:
+                              (not
+                                 (Codex_selection_surface.is_empty
+                                    session.selection)
+                               || session.copy_mode <> None)
+                            ~backtrack:session.browsing notice
+                        with
+                        | Some line -> ([ "  " ^ line; "" ], false)
+                        | None -> ([], false))
+                    | None -> ([], false))
              | Some started ->
                  (* motion.rs: reduced motion drops the
                     activity glyph and the shimmer, and no
@@ -519,7 +620,12 @@ let paint session =
                             (fun m -> "  \xe2\x86\xb3 " ^ m) msgs
                        @ [ "    shift+\xe2\x86\x90 edit last queued message" ]
                  in
-                 (working :: queued @ [ ""; "" ], false))
+                 let tip =
+                   match working_tip_line session with
+                   | Some line -> [ line ]
+                   | None -> []
+                 in
+                 (working :: tip @ queued @ [ ""; "" ], false))
       in
       let model_label =
         if session.dispatch.plan_mode then
@@ -540,7 +646,10 @@ let paint session =
           ~default:session.options.cwd_display
       in
       let footer_override =
-        if
+        if session.leader_pending then
+          (* leader chord hint (oracle leaderp frame) *)
+          [ "  ^x then \xc2\xb7 p presets \xc2\xb7 esc cancel" ]
+        else if
           not
             (Codex_selection_surface.is_empty session.selection)
         then

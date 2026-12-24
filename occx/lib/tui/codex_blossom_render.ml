@@ -21,6 +21,47 @@ let settled_phase = 0.5
 let static_opacity = 0.18
 let loop_seconds = 7.2
 let spin_duration_s = 10.8
+let static_fade_s = 0.4
+let frame_interval_ms = 50
+
+(* sequence.rs progress/static_opacity: smootherstep
+   fade between the static pose and full opacity. *)
+let progress elapsed duration =
+  let t = min 1.0 (elapsed /. duration) in
+  t *. t *. t *. (t *. (t *. 6.0 -. 15.0) +. 10.0)
+
+let fade_opacity ~elapsed ~from =
+  static_opacity
+  +. ((from -. static_opacity)
+      *. (1.0 -. progress elapsed static_fade_s))
+
+(* Replay clock (empty_state_animation.rs handle_mouse +
+   render_in): a click restarts at the settled pose
+   (spin_elapsed 3.6s, opacity static), fades in over
+   400ms, spins at full opacity until spin_elapsed
+   reaches 10.8s (7.2s after the click), then fades
+   back to the static opacity over 400ms. Oracle PTY
+   tui10 blossom10: settled/click/fade-end ink dim,
+   mid-replay ink plain (opacity >= 0.5, unknown
+   colour level). *)
+let replay_spin_s = spin_duration_s -. (settled_phase *. loop_seconds)
+let replay_total_s = replay_spin_s +. static_fade_s
+
+let replay_phase elapsed =
+  (settled_phase *. loop_seconds +. min elapsed replay_spin_s)
+  /. loop_seconds
+
+let replay_opacity elapsed =
+  if elapsed < static_fade_s then
+    static_opacity
+    +. ((1.0 -. static_opacity)
+        *. progress elapsed static_fade_s)
+  else if elapsed < replay_spin_s then 1.0
+  else if elapsed < replay_total_s then
+    fade_opacity ~elapsed:(elapsed -. replay_spin_s) ~from:1.0
+  else static_opacity
+
+let replay_active elapsed = elapsed < replay_total_s
 
 let smooth v =
   let t = max 0.0 (min 1.0 v) in

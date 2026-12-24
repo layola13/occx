@@ -294,7 +294,10 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
       approval_active = false;
       tty_state = None;
       resume_rows = options.resume_sessions;
-      last_turn_text = "" }
+      last_turn_text = "";
+      turn_tips = Codex_tooltip_pool.empty_turn_tips;
+      turn_tip_text = None;
+      leader_pending = false }
   in
   List.iter
     (fun entry ->
@@ -313,6 +316,7 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
          (Codex_history_cell.Session_info
             { text = "  Tip: " ^ tip })
    | None -> ());
+  Random.self_init ();
   Codex_terminal.install_resize_handler ();
   let tty = Codex_terminal.enter fd_in fd_out in
   session.tty_state <- Some tty;
@@ -368,7 +372,12 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
          | `Continue -> (
              match
                Codex_terminal.read_event_timeout session.reader
-                 ~timeout_ms:250
+                 ~timeout_ms:
+                   (* blossom replay frames at the upstream
+                      50ms FRAME_INTERVAL; idle poll 250ms *)
+                   (if session.blossom_replay_start <> None then
+                      Codex_blossom_render.frame_interval_ms
+                    else 250)
              with
              | None ->
                  (match session.test_notification_at with
@@ -392,7 +401,8 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
                     paint session));
                  (match session.blossom_replay_start with
                   | Some started
-                    when Unix.gettimeofday () -. started < 7.6 ->
+                    when Codex_blossom_render.replay_active
+                           (Unix.gettimeofday () -. started) ->
                       paint session
                   | Some _ ->
                       session.blossom_replay_start <- None;

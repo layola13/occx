@@ -128,6 +128,17 @@ let accent_style =
 let session_info_line l =
   let dim_span t = span ~style:(dim default_style) t in
   if
+    String.length l > 11
+    && String.sub l 0 11 = "  \xe2\x94\x94 Tip: "
+  then
+    (* turn tip: dim prefix, bold Tip:, markdown body
+       with code spans (oracle tip3turns esc frame) *)
+    dim_span "  \xe2\x94\x94 "
+    :: span ~style:(bold default_style) "Tip:"
+    :: span " "
+    :: Codex_markdown.parse_inline
+         (String.sub l 11 (String.length l - 11))
+  else if
     String.length l > 4
     && String.sub l 0 4 = "\xe2\x80\xa2 "
   then

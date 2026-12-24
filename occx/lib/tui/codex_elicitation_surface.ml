@@ -300,3 +300,260 @@ let answered_cell_text request answers =
     (Printf.sprintf "\xe2\x80\xa2 Questions %d/%d answered" answered
        total
      :: rows)
+
+(* ---- integrator supply helpers (entry 7) ----
+   The tools runtime receives request_user_input
+   arguments as JSON and must return the answers as
+   JSON function_call_output; these converters keep
+   that wiring one call on the root side. *)
+
+type json =
+  | JNull
+  | JBool of bool
+  | JNum of float
+  | JStr of string
+  | JArr of json list
+  | JObj of (string * json) list
+
+let parse_json text =
+  let n = String.length text in
+  let pos = ref 0 in
+  let skip () =
+    while
+      !pos < n
+      && (text.[!pos] = ' ' || text.[!pos] = '\n'
+          || text.[!pos] = '\t' || text.[!pos] = '\r')
+    do
+      incr pos
+    done
+  in
+  let rec value () =
+    skip ();
+    if !pos >= n then None
+    else
+      match text.[!pos] with
+      | '{' ->
+          incr pos;
+          let rec fields acc =
+            skip ();
+            if !pos < n && text.[!pos] = '}' then (
+              incr pos;
+              Some (JObj (List.rev acc)))
+            else
+              match value () with
+              | Some (JStr key) ->
+                  skip ();
+                  if !pos < n && text.[!pos] = ':' then (
+                    incr pos;
+                    match value () with
+                    | Some v ->
+                        skip ();
+                        if !pos < n && text.[!pos] = ',' then
+                          incr pos;
+                        fields ((key, v) :: acc)
+                    | None -> None)
+                  else None
+              | _ -> None
+          in
+          fields []
+      | '[' ->
+          incr pos;
+          let rec items acc =
+            skip ();
+            if !pos < n && text.[!pos] = ']' then (
+              incr pos;
+              Some (JArr (List.rev acc)))
+            else
+              match value () with
+              | Some v ->
+                  skip ();
+                  if !pos < n && text.[!pos] = ',' then incr pos;
+                  items (v :: acc)
+              | None -> None
+          in
+          items []
+      | '"' -> (
+          incr pos;
+          let buf = Buffer.create 32 in
+          let rec chars () =
+            if !pos >= n then None
+            else
+              match text.[!pos] with
+              | '"' ->
+                  incr pos;
+                  Some (JStr (Buffer.contents buf))
+              | '\\' when !pos + 1 < n ->
+                  let esc = text.[!pos + 1] in
+                  pos := !pos + 2;
+                  (match esc with
+                   | 'n' -> Buffer.add_char buf '\n'
+                   | 't' -> Buffer.add_char buf '\t'
+                   | 'r' -> Buffer.add_char buf '\r'
+                   | 'b' -> Buffer.add_char buf '\b'
+                   | 'f' -> Buffer.add_char buf '\012'
+                   | 'u' when !pos + 4 <= n ->
+                       let hex =
+                         String.sub text !pos 4
+                       in
+                       pos := !pos + 4;
+                       (match int_of_string_opt ("0x" ^ hex) with
+                        | Some cp when cp < 0x80 ->
+                            Buffer.add_char buf (Char.chr cp)
+                        | Some cp ->
+                            (* UTF-8 encode (BMP; surrogate
+                               pairs pass through as two
+                               codepoints, registered) *)
+                            if cp < 0x800 then (
+                              Buffer.add_char buf
+                                (Char.chr (0xc0 lor (cp lsr 6)));
+                              Buffer.add_char buf
+                                (Char.chr
+                                   (0x80 lor (cp land 0x3f))))
+                            else (
+                              Buffer.add_char buf
+                                (Char.chr (0xe0 lor (cp lsr 12)));
+                              Buffer.add_char buf
+                                (Char.chr
+                                   (0x80
+                                    lor ((cp lsr 6) land 0x3f)));
+                              Buffer.add_char buf
+                                (Char.chr
+                                   (0x80 lor (cp land 0x3f))))
+                        | None -> ())
+                   | c -> Buffer.add_char buf c);
+                  chars ()
+              | c ->
+                  Buffer.add_char buf c;
+                  incr pos;
+                  chars ()
+          in
+          chars ())
+      | 't' when !pos + 4 <= n && String.sub text !pos 4 = "true" ->
+          pos := !pos + 4;
+          Some (JBool true)
+      | 'f'
+        when !pos + 5 <= n && String.sub text !pos 5 = "false" ->
+          pos := !pos + 5;
+          Some (JBool false)
+      | 'n' when !pos + 4 <= n && String.sub text !pos 4 = "null" ->
+          pos := !pos + 4;
+          Some JNull
+      | _ ->
+          let start = !pos in
+          while
+            !pos < n
+            && (let c = text.[!pos] in
+                (c >= '0' && c <= '9') || c = '-' || c = '+'
+                || c = '.' || c = 'e' || c = 'E')
+          do
+            incr pos
+          done;
+          if !pos = start then None
+          else
+            Option.map
+              (fun f -> JNum f)
+              (float_of_string_opt
+                 (String.sub text start (!pos - start)))
+  in
+  value ()
+
+let json_field obj name =
+  match obj with
+  | JObj fields -> List.assoc_opt name fields
+  | _ -> None
+
+let json_string obj name =
+  match json_field obj name with
+  | Some (JStr s) -> s
+  | _ -> ""
+
+let json_bool obj name =
+  match json_field obj name with
+  | Some (JBool b) -> b
+  | _ -> false
+
+(* request_user_input tool arguments:
+   {"questions":[{id,header,question,isOther,options:
+   [{label,description}]}],"isBlocking":bool} *)
+let request_of_args_json text =
+  match parse_json text with
+  | Some ((JObj _) as obj) -> (
+      match json_field obj "questions" with
+      | Some (JArr questions) ->
+          Some
+            { request_questions =
+                List.map
+                  (fun q ->
+                    { question_id = json_string q "id";
+                      question_header = json_string q "header";
+                      question_text = json_string q "question";
+                      question_is_other = json_bool q "isOther";
+                      question_is_secret =
+                        json_bool q "isSecret";
+                      question_options =
+                        (match json_field q "options" with
+                         | Some (JArr options) ->
+                             List.map
+                               (fun o ->
+                                 { option_label =
+                                     json_string o "label";
+                                   option_description =
+                                     json_string o "description" })
+                               options
+                         | _ -> []) })
+                  questions;
+              request_is_blocking = json_bool obj "isBlocking" }
+      | _ -> None)
+  | _ -> None
+
+let json_escape text =
+  let buf = Buffer.create (String.length text + 8) in
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | c when Char.code c < 0x20 ->
+          Buffer.add_string buf
+            (Printf.sprintf "\\u%04x" (Char.code c))
+      | c -> Buffer.add_char buf c)
+    text;
+  Buffer.contents buf
+
+(* RequestUserInputResponse function_call_output:
+   {"answers":{"<id>":{"answers":[...]}}} *)
+let answers_to_json answers =
+  let entries =
+    List.map
+      (fun answer ->
+        Printf.sprintf "\"%s\":{\"answers\":[%s]}"
+          (json_escape answer.answer_id)
+          (String.concat ","
+             (List.map
+                (fun v -> "\"" ^ json_escape v ^ "\"")
+                answer.answer_values)))
+      answers
+  in
+  "{\"answers\":{" ^ String.concat "," entries ^ "}}"
+
+(* MCP elicitation outcome JSON:
+   {"action":"accept","content":{...}} /
+   {"action":"decline"} / {"action":"cancel"} *)
+let outcome_to_json = function
+  | Elicitation_accept answers ->
+      let entries =
+        List.map
+          (fun answer ->
+            Printf.sprintf "\"%s\":\"%s\""
+              (json_escape answer.answer_id)
+              (json_escape
+                 (String.concat ", " answer.answer_values)))
+          answers
+      in
+      "{\"action\":\"accept\",\"content\":{"
+      ^ String.concat "," entries ^ "}}"
+  | Elicitation_decline -> "{\"action\":\"decline\"}"
+  | Elicitation_cancel -> "{\"action\":\"cancel\"}"

@@ -1423,3 +1423,135 @@ blossom/tooltip/phases (43,53,55,74-76,98,100), panic
 usage (146,147,150), file-change approval (157),
 config internal residuals (238,240,241), internal
 routing (254,256,257,258,264,266).
+
+## Fix round ten (2026-12-24, T7) PTY pass eleven
+
+Only `occx/lib/tui/` touched; no commit/push/relay.
+PTY acceptance vs oracle 0.164.0-alpha.9, isolated
+homes ~/workspace/occx-scan-home/tui10/ (mock Responses
+127.0.0.1:18720, fake env key, no real login; evidence/
+oracle10*/occx10* text+esc frames, scenarios blossom10
+(settled/click/mid/late/fade/done at 120x40, plus
+animations=false homes), tip3turns (show_tooltips on),
+leaderp/leaderoverlay/leaderunknown/leaderbracket,
+tablemouse (drag alpha->beta across the grid), ctrlz,
+main11/turn11 regression, exec10/planask11/
+filechange11 root-supply probes). Selftest 206 checks
+ok; dune build occx/lib/tui/codex_tui_selftest.exe and
+occx/bin/main.exe pass with --build-dir
+~/workspace/occx-scan-home/tui10/build.
+
+Verdict changes: consistent 104 -> 115, version-drift
+2, true-diff 26 -> 15, blocked-live 137 (total 269;
+net -11 true-diff).
+Flipped to consistent (11): 43 empty-state/turn tip
+(settled blossom identical; completion tip after the
+3rd turn at the oracle position agent -> "  └ Tip: ..."
+-> blank -> Worked, dim prefix + bold Tip: + markdown
+code spans; working tip 30s rule selftested), 53
+blossom replay click (stage-bounded, no-modifier left
+Down, empty composer; replay ink plain at full
+opacity, dim settled/fade-end, 50ms frame interval;
+settled and done frames byte-identical), 55 tooltip
+pool + key placeholder (57 templates + 2 experimental
+announcements transcribed 1:1, {key:context.action}
+resolves via catalog primary labels, unbound tips
+skipped, desktop-app preferred tip gated on
+DISPLAY/WAYLAND + non-WSL; startup tip hidden in
+fullscreen both sides; announcement cache is
+network-prewarmed and stays empty offline), 74
+blossom SDF morph, 75 studio lighting palette, 76
+sequence fade timing (400ms fade in/out, 7.2s replay
+spin from the settled pose), 78 markdown copy table
+grid cell hit (padding hits resolve by grid column
+boundaries), 79 table rectangle render (drag
+alpha->beta highlight spans match oracle esc:
+alpha 3..14, separator full grid, beta 2..14;
+payload "|  |  | / |---|---| / | alpha | 1 | /
+| beta | 22 |" selftested), 98 braille morph phases,
+100 braille colour averaging (frame() averaging 1:1;
+paint discards RGB at the unknown colour level like
+the oracle, dim below 0.5 opacity), 254 input key
+route overlay chord (ctrl-x leader: footer "^x then
+· p presets · esc cancel", p opens presets, esc
+cancels, unknown completions fall through typed in
+the main view and are swallowed by overlays --
+leaderoverlay frame identical to oracle).
+No regressions: main11 startup/slash and turn11
+frames identical (normalised clock/duration);
+animations=false hides the blossom both sides.
+
+Measured same but entry kept true-diff (partial /
+root-supply, not flipped): 7 elicitation (tui supply
+extended again: request_of_args_json parses the tool
+arguments, answers_to_json/outcome_to_json serialize
+the function_call_output; root tools runtime still
+does not call request_user_input/request_elicitation,
+planask11 turn completes without the form), 46 panic
+(ctrl-z suspend now measured: restore, kill(0,
+SIGTSTP), park for SIGCONT, blank normal screen then
+repaint -- occx ctrlz frame blank like oracle; panic
+frame itself still unmeasured), 80 markdown copy
+table fragment merge (unwrapped grid done; wrapped
+cell fragments across visual rows not merged),
+146/147 activity group join/complete, 150 composer
+usage hint gate (codex_usage_notice line builder +
+composer_hints gate + options.usage_notice supply;
+no rate-limit data offline to PTY-measure), 157
+file-change approval (exec10: oracle commits "• Ran
+echo hello-exec" cell, occx root emits none;
+turn_context.emit_exec/emit_patch/emit_mcp_tool_call
+supply added; filechange11 oracle also commits no
+patch cell), 238/240/241 config rebuild/adopt/
+guardian internal, 256/257/258/264/266 internal
+routing residuals (startup cyber default, protected
+modal, thread read errors, replay skip, request
+resolution -- app-server/root data).
+
+New findings registered this round:
+- Replay opacity is observable in esc frames: settled
+  and fade-end ink dim, mid-replay ink plain (unknown
+  colour level, opacity >= 0.5); click-immediate
+  capture is still dim during the 400ms fade-in.
+- Startup tooltip is hidden in the fullscreen owned
+  screen even with show_tooltips=true (oracle
+  tip-home frame has no Tip line); the visible tip
+  surface is the turn tip (completion every 3 starts,
+  max 2; working after 30s).
+- Oracle alpha tooltip pool differs from 52baeae
+  (turn tip "You can resume a previous conversation
+  by running codex resume" is not in the source
+  pool); occx follows source, skew registered.
+- Leader hint lists only "p presets" in the oracle
+  (other leader defaults workspace/alpha-gated);
+  ctrl-x [ falls through as typed text.
+- Ctrl-Z in an orphaned process group: the stop
+  signal is discarded, oracle blanks for ~2s
+  (palette handoff + park) then repaints; occx parks
+  2s for SIGCONT and matches the blank frame.
+- Table drag highlight pads the first cell row one
+  column past its last fragment and the separator
+  row one column past the grid; occx matches the
+  cell rows, separator trailing pad is one column
+  short (plain line has no trailing space).
+
+Root supply pending flips (integrator, outside tui;
+tui supply side done and registered):
+1. Wire tools-runtime request_user_input and MCP
+   elicitation handlers to turn_context.request_user_input
+   / request_elicitation (request_of_args_json +
+   answers_to_json at the boundary); flips 7.
+2. Exec/tool cells: root turn runner must call
+   ctx.emit_exec/emit_patch (or emit_cell) and feed
+   function_call_output back; flips 157 class and
+   activity 146/147.
+3. options.usage_notice rate-limit supply flips 150;
+   explicit options supply still wins over tui
+   derivation (warnings/resume/theme/skills/tooltip);
+   session registry/thread switch + exit token usage
+   + goal tokens remain root data.
+Remaining true clusters: elicitation root wiring (7),
+panic frame (46), markdown copy table fragment merge
+(80), activity/usage (146,147,150), file-change
+approval (157), config internal residuals
+(238,240,241), internal routing (256,257,258,264,266).

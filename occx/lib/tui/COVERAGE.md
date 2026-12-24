@@ -3892,3 +3892,68 @@ Unchanged from round eight, plus: update prompt picker
 selection <-> lib/tui_notty.ml OSC emission. No
 replacement performed; differential convergence first
 per standing instruction.
+
+## Differential fix round ten (2026-12-24, T7)
+
+Only `occx/lib/tui/` touched; no commit/push/relay.
+PTY pass eleven vs oracle (evidence
+~/workspace/occx-scan-home/tui10/): consistent
+104 -> 115, version-drift 2, true-diff 26 -> 15,
+blocked-live 137 (flips 43,53,55,74,75,76,78,79,98,
+100,254; full record in DIFFERENTIAL_SCAN_VERDICTS.md
+fix round ten). Selftest 206 checks ok; dune build
+occx/lib/tui/codex_tui_selftest.exe and
+occx/bin/main.exe pass with --build-dir
+~/workspace/occx-scan-home/tui10/build.
+
+New modules (semantic names, each <= 2000 lines):
+- codex_tooltip_pool (338): 57 tooltip templates +
+  2 experimental announcements, {key:...} placeholder
+  resolution via catalog primary labels, desktop-app
+  preferred tip gate, turn-tip frequency state
+  machine (working 30s, completion every 3/max 2).
+- codex_usage_notice (78): quota notice line builder
+  + composer-hints gate, options.usage_notice supply.
+Changed: codex_blossom_render (sequence fade/replay
+phase+opacity, 50ms frame interval), codex_render
+(blossom opacity ink, turn-tip trailing-blank
+suppression), codex_session_state (blossom overlay
+width+opacity, reduced-motion hide, turn-tip state,
+leader footer, usage notice above composer,
+turn_context emit_exec/emit_patch/emit_mcp_tool_call
+supply), codex_interactive_session (ctrl-z suspend
+restore/kill(0,SIGTSTP)/SIGCONT park, ctrl-x leader
+chord routing, completion turn tip commit/remove),
+codex_selection_surface (markdown table grid
+detection, cell hit, rectangle highlight, markdown
+table payload), codex_elicitation_surface (JSON
+parse of request_user_input args, answers/outcome
+JSON serializers), codex_history_render (turn-tip
+line styling), codex_session_entry (50ms replay
+poll, Random seed), dune (3 modules incl. codex_blocking_prompts split
+out of codex_interactive_session for the line cap),
+selftest (+5 checks).
+
+Root supply checklist (integrator): wire
+request_user_input/MCP elicitation to
+turn_context.request_user_input/request_elicitation
+(request_of_args_json/answers_to_json boundary,
+flips 7); call ctx.emit_exec/emit_patch +
+function_call_output feedback (157, 146/147);
+options.usage_notice rate-limit data (150);
+explicit options supply still wins over tui
+derivation; session registry/thread switch + exit
+token usage + goal tokens. Until then those frames
+differ by supply, not by tui surface.
+
+### ococ overlap candidates (registered only)
+
+Unchanged from round nine, plus: tooltip pool/turn
+tips <-> lib/tui_dialog.ml option list shape (no
+pool counterpart); table grid selection <->
+lib/tui_input mouse selection shape; leader chord
+routing <-> lib/tui_keybind.ml chord handling;
+suspend/resume <-> lib/tui_notty.ml terminal
+restore shape. No replacement performed;
+differential convergence first per standing
+instruction.
