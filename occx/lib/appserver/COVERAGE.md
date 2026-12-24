@@ -4532,3 +4532,37 @@ wire semantics):
   build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`
   (independent build dir under ~/.cache; shared build lock held
   by another line, /tmp tmpfs full).
+
+### Completeness deepening round 7 (protocol v2/item, v2/thread, bespoke)
+
+- 3 formerly generic-note Partial modules (8,872 upstream lines)
+  now have behavioral transcription:
+  `codex_appserver_protocol_v2_item_semantics.ml` (v2/item),
+  `codex_appserver_protocol_v2_thread_semantics.ml` (v2/thread),
+  and `codex_appserver_bespoke_event_handling_semantics.ml`
+  (bespoke_event_handling).  Approval decisions failing closed,
+  ThreadItemPayload variants/fields and core->v2 conversion
+  decisions, guardian review shapes, status enums, dynamic-tool
+  result discrimination and user-input defaults; thread
+  lifecycle params/response wire shapes, experimental markers,
+  double-option/skip-when-false/required-nullable rules, status/
+  sort enums and paging shapes; core EventMsg dispatch
+  classification, guardian command synthesis, realtime payload
+  routing, approval/elicitation/permissions response mapping and
+  turn completion assembly.  Live core, thread store/sqlite,
+  watch manager and transport backends remain pending.
+- Generic-note Partial modules: 5 (21,069 upstream lines) -> 2
+  (12,197 lines: thread_processor 7,333, protocol common 4,864).
+  All 300 inventory modules remain Partial.
+- Census verdicts: 840 -> 1,019 of 3,419 registered (240
+  consistent via selftest pins, 779 blocked with concrete
+  live-backend/platform reasons, 0 real differences); 179 new
+  this round (39 consistent, 140 blocked) across bespoke
+  handling, v2 item/thread wire, thread resume/fork/delete/
+  unsubscribe/read/revert/list, request-permissions and
+  dynamic-tools entries.  The remaining 2,400 census entries
+  stay verdict-less.
+- Selftest: 346 checks, 0 failures (13 new deepening7 pins);
+  build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`
+  (independent build dir under ~/.cache, TMPDIR under ~/.cache;
+  /tmp tmpfs full).

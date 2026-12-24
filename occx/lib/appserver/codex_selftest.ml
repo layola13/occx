@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "840"
+   check_eq "census verdicts registered" "1019"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 201 && V.blocked_count = 639
+     (V.consistent_count = 240 && V.blocked_count = 779
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -6004,6 +6004,259 @@ for line in sys.stdin:
           && M.reconnect_decision state ~now:11 = M.Reconnect_start
           && M.reconnect_finish state ~now:11 ~succeeded:true ~error:None
           && state.M.consecutive_failures = 0)));
+
+  (* deepening round 7 (overall round 6): protocol v2/item,
+     v2/thread, bespoke event handling *)
+  (let module I =
+     Codex_appserver.Codex_appserver_protocol_v2_item_semantics
+   in
+   let module T =
+     Codex_appserver.Codex_appserver_protocol_v2_thread_semantics
+   in
+   let module B =
+     Codex_appserver.Codex_appserver_bespoke_event_handling_semantics
+   in
+   check_eq "deepening7 modules transcribed" "3"
+     (string_of_int
+        (List.length I.transcribed_modules
+        + List.length T.transcribed_modules
+        + List.length B.transcribed_modules));
+   check_eq "deepening7 upstream lines transcribed" "8872"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0 I.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 T.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 B.transcribed_modules));
+   check "item approval decisions fail closed"
+     (I.command_decision_of_core_review "Approved" = Some "accept"
+      && I.command_decision_of_core_review "ApprovedMcpPolicyAmendment"
+         = Some "decline"
+      && I.command_decision_of_core_review "TimedOut" = Some "decline"
+      && I.command_decision_of_core_review "Abort" = Some "cancel"
+      && I.command_decision_to_wire "decline" None = J.String "decline"
+      && I.file_change_approval_decision_variants
+         = [ "accept"; "acceptForSession"; "decline"; "cancel" ]);
+   check "item command action and envelope rules"
+     (I.join_cwd "/work" "src/main.rs" = "/work/src/main.rs"
+      && I.join_cwd "/work" "/abs/x" = "/abs/x"
+      && I.completed_at_ms_of_event 0 = None
+      && I.completed_at_ms_of_event 42 = Some 42
+      && (let d =
+            I.image_saved_path_decision ~saved_path:(Some "rel/img.png")
+              ~saved_path_uri:None ~is_native:true
+          in
+          d.I.saved_path = None
+          && d.I.saved_path_display = Some "rel/img.png")
+      && (let d =
+            I.image_saved_path_decision ~saved_path:(Some "/abs/img.png")
+              ~saved_path_uri:None ~is_native:true
+          in
+          d.I.saved_path = Some "/abs/img.png"));
+   check "item payload variants and core conversion"
+     (List.length I.thread_item_payload_variants = 19
+      && I.thread_item_payload_fields "contextCompaction" = Some [ "id" ]
+      && I.payload_id_source "webSearch" = Some "innerItem"
+      && I.payload_id_source "plan" = Some "id"
+      && (match I.core_item_conversion "CommandExecution" with
+          | Some c -> c.I.variant = "commandExecution"
+          | None -> false)
+      && (match I.core_item_conversion "FileChange" with
+          | Some c -> c.I.variant = "fileChange"
+          | None -> false)
+      && I.aggregated_output_of_core (Some "") = None
+      && I.file_change_status_of_core None = "inProgress"
+      && not (I.mcp_app_context_present None)
+      && I.guardian_approval_review_status_variants
+         = [ "inProgress"; "approved"; "denied"; "timedOut"; "aborted" ]
+      && I.collab_agent_state_message "running" (Some "x") = None
+      && I.collab_agent_state_message "errored" (Some "boom")
+         = Some "boom");
+   check "item dynamic tool result discrimination"
+     (I.dynamic_tool_result_classify ~success:true
+        ~content_items:(Some (J.Array [])) ~structured_content:None
+        ~error_message:None
+      = I.Result_content_items
+      && I.dynamic_tool_result_classify ~success:false
+           ~content_items:None ~structured_content:None
+           ~error_message:(Some "no")
+         = I.Result_error
+      && (match
+            I.dynamic_tool_result_classify ~success:true
+              ~content_items:None ~structured_content:None
+              ~error_message:(Some "no")
+          with
+          | I.Result_rejected msg ->
+              msg = "a dynamic tool error requires success: false"
+          | _ -> false)
+      && (match
+            I.dynamic_tool_result_classify_json
+              (J.Object
+                 [
+                   ("success", J.Bool true);
+                   ("contentItems", J.Array []);
+                   ("structuredContent", J.Object []);
+                 ])
+          with
+          | I.Result_rejected _ -> true
+          | _ -> false)
+      && I.user_input_is_blocking_of_wire None
+      && I.dynamic_tool_call_params_fields
+         = [
+             "supportedResultFormat"; "threadId"; "turnId"; "callId";
+             "namespace"; "tool"; "arguments";
+           ]
+      && I.strip_experimental_fields
+           [ ("additionalPermissions", J.Object []); ("kind", J.String "command") ]
+         = [ ("additionalPermissions", J.Null); ("kind", J.String "command") ]);
+   check "thread params experimental and double option"
+     (List.assoc_opt "approvalPolicy" T.thread_start_params_experimental
+      = Some "nested"
+      && List.assoc_opt "approvalPolicy" T.thread_resume_params_experimental
+         = Some "nested"
+      && List.assoc_opt "approvalPolicy" T.thread_fork_params_experimental
+         = Some "nested"
+      && T.double_option_of_json (J.Object []) "serviceTier" = T.Absent
+      && T.double_option_of_json
+           (J.Object [ ("serviceTier", J.Null) ]) "serviceTier"
+         = T.Clear
+      && T.path_of_wire (Some "") = None
+      && T.bool_field_wire ~field:"excludeTurns" false = None
+      && T.bool_field_wire ~field:"excludeTurns" true = Some (J.Bool true)
+      && T.instruction_source_path_uris
+           ~to_uri:(fun s -> if s = "bad" then None else Some s)
+           [ "ok"; "bad"; "ok2" ]
+         = [ "ok"; "ok2" ]);
+   check "thread list, status and paging shapes"
+     (T.cwd_filter_of_json (J.String "/a") = Some (T.Cwd_one "/a")
+      && T.cwd_filter_of_json (J.Array [ J.String "/a"; J.String "/b" ])
+         = Some (T.Cwd_many [ "/a"; "/b" ])
+      && List.mem "vscode" T.thread_source_kind_variants
+      && List.mem "sectionId" T.thread_list_params_fields
+      && List.mem "useStateDbOnly" T.thread_list_params_fields
+      && T.thread_status_variants
+         = [
+             ("notLoaded", []); ("idle", []); ("systemError", []);
+             ("active", [ "activeFlags" ]);
+           ]
+      && T.items_list_cursor_of_json (J.String "opaque")
+         = Some (T.Cursor_opaque "opaque")
+      && T.items_list_cursor_of_json
+           (J.Object
+              [ ("type", J.String "item"); ("itemId", J.String "i1") ])
+         = Some (T.Cursor_anchor_item "i1")
+      && T.thread_item_times_of_entry ~item_started:(Some 1)
+           ~item_completed:None ~entry_started:(Some 2)
+           ~entry_completed:(Some 3) ~output_deferred:false
+           ~turn_id:"t" ~item_id:"i"
+         = Ok (Some 1, Some 3)
+      && (match
+            T.thread_item_times_of_entry ~item_started:None
+              ~item_completed:None ~entry_started:None
+              ~entry_completed:None ~output_deferred:true ~turn_id:"t"
+              ~item_id:"i"
+          with
+          | Error msg ->
+              msg = "output for item i in turn t is deferred"
+          | Ok _ -> false)
+      && T.required_nullable_of_json (J.Object []) "sectionId"
+         = Error "missing field `sectionId`"
+      && T.required_nullable_of_json
+           (J.Object [ ("sectionId", J.Null) ]) "sectionId"
+         = Ok None
+      && T.thread_memory_mode_as_str "enabled" = Some "enabled");
+   check "bespoke dispatch classification"
+     (B.dispatch_of_event "TurnDiff" = B.Notify "TurnDiffUpdated"
+      && B.dispatch_of_event "PlanUpdate" = B.Notify "TurnPlanUpdated"
+      && B.dispatch_of_event "ExecCommandBegin" = B.Deprecated_noop
+      && B.dispatch_of_event "ViewImageToolCall" = B.Noop
+      && B.dispatch_of_event "ThreadGoalUpdated"
+         = B.Notify_global "ThreadGoalUpdated"
+      && B.dispatch_of_event "SomethingElse" = B.Noop
+      && B.finishes_latest_turn ~event:"TurnComplete"
+           ~last_started_turn_id:(Some "new") ~event_turn_id:"old"
+         = false
+      && B.finishes_latest_turn ~event:"TurnAborted"
+           ~last_started_turn_id:None ~event_turn_id:"t"
+      && B.turn_started_defaults
+         = [
+             ("items", "[]"); ("itemsView", "notLoaded");
+             ("status", "inProgress");
+           ]);
+   check "bespoke guardian synthesis"
+     (B.assessment_turn_id ~assessment_turn_id:"" ~event_turn_id:"ev"
+      = "ev"
+      && B.guardian_completion_status "Aborted" = Some "declined"
+      && B.guardian_completion_status "TimedOut" = Some "failed"
+      && B.guardian_completion_status "Approved" = None
+      && B.strict_review_required ~status:"InProgress"
+           ~review_reason:(Some "ElevatedRisk")
+      && not
+           (B.strict_review_required ~status:"Approved"
+              ~review_reason:(Some "ElevatedRisk"))
+      && B.guardian_start_decision ~assessment_starts_command:true
+           ~has_pending_command:true ~already_in_progress:false
+      && not
+           (B.guardian_start_decision ~assessment_starts_command:true
+              ~has_pending_command:true ~already_in_progress:true)
+      && not (B.guardian_complete_decision ~in_progress_started_at_ms:None)
+      && B.item_started_should_emit ~item_kind:"CommandExecution"
+           ~already_in_progress:true
+         = false
+      && B.dynamic_tool_request_of_item_start "DynamicToolCall"
+         = Some "structuredContent"
+      && B.completed_watch_removal ("SubAgentActivity", "Interrupted")
+         = Some "agentThreadId");
+   check "bespoke turn completion and errors"
+     (B.turn_complete_outcome ~has_last_error:true = ("failed", false)
+      && B.turn_complete_outcome ~has_last_error:false
+         = ("completed", true)
+      && B.turn_completed_items_view ~has_last_agent_message:true
+         = "summary"
+      && B.token_count_notifications ~has_info:true ~has_rate_limits:true
+         = [ "ThreadTokenUsageUpdated"; "AccountRateLimitsUpdated" ]
+      && B.token_count_notifications ~has_info:false
+           ~has_rate_limits:true
+         = [ "AccountRateLimitsUpdated" ]
+      && B.record_last_error_decision ~summary_present:true
+      && not (B.error_notification_decision ~affects_turn_status:false)
+      && B.pending_interrupts_answered
+           ~pending:[ ("t1", "r1"); ("t2", "r2") ] ~event_turn_id:"t1"
+         = [ "r1" ]);
+   check "bespoke approval and elicitation responses"
+     (B.file_change_review_decision "acceptForSession"
+      = Some "approvedForSession"
+      && B.file_change_op_of_decision "abort" = "CancelPatchApproval"
+      && B.command_review_decision "decline"
+         = Some "denied:rejected by user"
+      && B.elicitation_action_of_result B.Client_turn_transition_error
+         = "cancel"
+      && B.elicitation_action_of_result B.Client_other_error = "decline"
+      && B.elicitation_is_mcp_tool_approval ~request_kind:"Form"
+           ~meta_approval_kind:(Some "mcp_tool_call")
+      && B.stamp_cancellation_reason ~mcp_tool_approval:true
+           ~interrupted:true ~action:"cancel"
+      && B.user_input_answers_decision B.Client_turn_transition_error
+         = `Abandon
+      && B.user_input_answers_decision B.Client_other_error
+         = `Empty_answers);
+   check "bespoke permissions response decisions"
+     (B.permissions_decision_of_result B.Client_turn_transition_error
+        ~scope:"turn" ~strict_auto_review:None ~localize_ok:true
+      = B.Permissions_abandon
+      && B.permissions_decision_of_result B.Client_ok ~scope:"session"
+           ~strict_auto_review:(Some true) ~localize_ok:true
+         = B.Permissions_empty_grant
+      && B.permissions_decision_of_result B.Client_ok ~scope:"session"
+           ~strict_auto_review:(Some false) ~localize_ok:true
+         = B.Permissions_grant ("session", false)
+      && B.permissions_decision_of_result B.Client_ok ~scope:"turn"
+           ~strict_auto_review:(Some true) ~localize_ok:true
+         = B.Permissions_grant ("turn", true)
+      && B.permissions_decision_of_result B.Client_ok ~scope:"turn"
+           ~strict_auto_review:None ~localize_ok:false
+         = B.Permissions_invalid_paths
+      && B.exec_approval_params_blanked ~has_network_context:true
+      && B.network_closed_channel_abandon ~channel_closed:true
+           ~still_pending:false));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

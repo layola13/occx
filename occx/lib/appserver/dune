@@ -55,6 +55,9 @@
   codex_appserver_turn_message_processor_semantics
   codex_appserver_outgoing_message_semantics
   codex_appserver_mcp_connection_rmcp_semantics
+  codex_appserver_protocol_v2_item_semantics
+  codex_appserver_protocol_v2_thread_semantics
+  codex_appserver_bespoke_event_handling_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

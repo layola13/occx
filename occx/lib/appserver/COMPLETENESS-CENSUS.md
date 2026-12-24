@@ -97,15 +97,24 @@ thread_processor, protocol common, bespoke_event_handling,
 v2/thread, message_processor, v2/item, rmcp_client,
 outgoing_message, turn_processor, connection_manager).
 
+Deepening round 7 (protocol v2/item, v2/thread,
+bespoke_event_handling): 3 more generic-note modules (8,872
+lines) transcribed in
+`codex_appserver_protocol_v2_item_semantics.ml` +
+`codex_appserver_protocol_v2_thread_semantics.ml` +
+`codex_appserver_bespoke_event_handling_semantics.ml`;
+generic-note modules 5 (21,069 lines) -> 2 (12,197 lines:
+thread_processor, protocol common).
+
 - 300 inventory modules stay Partial (deep/live backends pending
   per COVERAGE.md); the 48 module-census modules are registered
   with public-item surface only.
 - The 3,419 tests registered here have assertion class only;
-  deepening rounds 2-5 registered 589 verdicts in
-  `codex_appserver_census_verdict_registry.ml` (165 consistent via
-  selftest pins, 424 blocked with concrete live-backend/platform
-  reasons, 0 real differences; round 5 added 162: 27 consistent,
-  135 blocked).  The remaining 2,830 entries
+  deepening rounds 2-7 registered 1,019 verdicts in
+  `codex_appserver_census_verdict_registry.ml` (240 consistent via
+  selftest pins, 779 blocked with concrete live-backend/platform
+  reasons, 0 real differences; round 7 added 179: 39 consistent,
+  140 blocked).  The remaining 2,400 entries
   have no verdict yet.
 - Non-`.rs` upstream assets (fixtures/goldens/schemas) are out of
   this census; schema goldens remain tracked in DIFFERENTIAL-SCAN.
