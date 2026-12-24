@@ -671,7 +671,13 @@ let request_of_args_json text =
                                options
                          | _ -> []) })
                   questions;
-              request_is_blocking = json_bool obj "isBlocking" }
+              (* legacy missing isBlocking defaults to
+                 true (request_user_input.rs Wire
+                 deserialize unwrap_or(true)) *)
+              request_is_blocking =
+                (match json_field obj "isBlocking" with
+                 | Some (JBool blocking) -> blocking
+                 | _ -> true) }
       | _ -> None)
   | _ -> None
 

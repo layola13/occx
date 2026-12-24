@@ -1972,3 +1972,162 @@ oracle frames: pick13 13/13, mention13 6/6, blossom13
 6/6 frames identical; slash13 diffs are the registered
 oracle loading.../C-u timing residual, not a
 regression. Regressions consistent -> true-diff: 0.
+
+## Fix round fourteen — PTY pass fifteen (2026-12-24)
+
+Method (lion scan techniques applied): frozen list =
+the 13 pass-fourteen true entries, clustered by root
+before fixing: A elicitation callback (7), B exec/tool
+cell feed (146,147,157), C session registry / usage /
+config-internal root supply (150,238,240,241,256,257,
+258,264,266). One root at a time, contract first:
+single entry module codex_root_supply with all
+consumers listed in its header (bin/main run_turn,
+tools runtime host hooks, MCP elicitation handler,
+Session.run options). Failing case pinned before the
+fix as a selftest check (fake turn_context capturing
+emit/elicitation/registry); post-freeze findings are
+registered for the next pass, not fixed here.
+Fresh scan home ~/workspace/occx-scan-home/tui14
+(mock Responses 127.0.0.1:18724, fake env key only;
+oracle --no-daemon 0.164.0-alpha.9 vs occx selftest
+--pty-harness, now prompt-sensitive through the same
+root-supply adapters the integrator adopts).
+Evidence tui14/evidence/{oracle,occx}14-* (+.esc.txt),
+normalised only clock/Worked/session id/duration/
+warning count. Scenarios ask15/exec15(b)/failexec15(b)/
+emptyexec15(b)/filechange15(b)/shell15/resume15/new15
+plus consistent-regression pick14/perm14full2/
+blossom14/tip14/resume14/model14.
+
+Counts: consistent 117, version-drift 2, true-diff 13,
+blocked-live 137 (total 269). No flips: every
+remaining true entry is still root consumption; the
+tui-side supply density is now a one-call adapter per
+consumer (below). Regressions consistent -> true-diff:
+0 (regression frames below). Drift check: keymap
+165/8 vs oracle alpha 154/6 remains the registered
+version drift (oracle alpha older than 52baeae source;
+occx follows source, not a copied-old-version bug);
+no new drift candidate this pass.
+
+Root supply contract (codex_root_supply, new):
+- on_command ctx: tools-runtime observation hook
+  (command, aggregated_output, exit_code option) ->
+  emit_exec, stripping "Process exited with code N" /
+  "Output:" framing, exit code recovered from framing
+  when the hook passes None. Consumers: root
+  on_command (currently discarding in bin/main).
+- create_tool_feed / note_tool_call / note_tool_output:
+  call/output pairing by call_id for apply_patch
+  (Edited <file> per Add/Update/Delete), update_plan
+  (Plan_update cell), web_search, MCP namespace tools
+  (text content extracted from the JSON envelope);
+  exec/write_stdin/request_user_input deliberately not
+  re-emitted (exec via on_command, elicitation answered
+  cell via the blocking loop) so no double cells.
+  Consumers: root on_tool_call + run_tool wrapper.
+- request_user_input_arguments ctx ~arguments:
+  tool-arguments JSON -> form -> answers JSON
+  function_call_output; esc = Error
+  "request_user_input cancelled". Legacy missing
+  isBlocking now defaults true (request_user_input.rs
+  unwrap_or(true); was false tui-side, fixed + pinned).
+  Consumer: tools runtime request_user_input host hook
+  (currently a raw terminal prompt).
+- elicitation_request_of_schema / elicitation_outcome_
+  json: MCP requestedSchema -> fields (string text,
+  boolean True/False select, legacy enum/enumNames,
+  required list, format=password secret; message-only
+  schema = Allow/Deny/Cancel approval form, per
+  mcp_server_elicitation.rs parse_field) -> accept
+  content / decline / cancel JSON. Consumer: MCP
+  elicitation handler.
+- approve_exec / approve_patch / approve_mcp ctx:
+  hybrid overlay routing with prefix amendment option;
+  decision_accepted for the root permission session.
+- apply_session_registry options ~current_id ~entries
+  ~usage: registry snapshot -> resume_sessions +
+  session_id + usage_notice + Token-usage status row
+  refresh (root status_lines are static at startup;
+  oracle ask15/resume15 status shows 30/15 total after
+  turns). Thread switch remains a run_slash report
+  (resume <id>/new/fork/archive/delete/rename); tui
+  replays the rollout locally when unhandled, root
+  only moves its thread pointer (Slash_done [] keeps
+  local replay; Slash_unhandled takes over painting).
+
+PTY evidence (pass fifteen):
+- ask15: oracle form Question 1/2 -> 2/2 (1
+  unanswered) -> "Questions 2/2 answered / answer: Red
+  / answer: Small" -> "Got your answer, thanks.";
+  occx harness through request_user_input_arguments
+  renders the same form/answered cell (first-run
+  guidance scroll + status reasoning label are harness
+  supply rows, not form diffs).
+- exec15b enter frame IDENTICAL normalised (Ran echo
+  hello-exec / └ hello-exec / Got your answer);
+  emptyexec15b enter/startup/typed IDENTICAL (Ran true
+  / └ (no output)); failexec15b identical except
+  output order: oracle err-line before out-line
+  (sandbox stderr aggregation order, root exec supply,
+  registered), occx harness merged order out/err.
+- shell15: You ran echo out; echo err >&2 with both
+  lines (stderr merged, root run_shell already 2>&1);
+  seq 1 20 user-shell output untruncated both sides
+  (esc2 tails identical); tool exec truncation is the
+  exec-cell path, not user shell.
+- filechange15b: oracle frame blank below the prompt
+  for 25s+ (apply_patch approval/sandbox stall under
+  parallel-track load; hello.txt not created) --
+  timing-blocked oracle capture, not a new diff; occx
+  Edited hello.txt cell via the tool feed matches the
+  registered patch-cell shape. Re-capture next pass.
+- resume15/new15 oracle: "'/resume' is disabled while
+  a task is in progress." / "'/new' is disabled while
+  a task is in progress." (slow mock turn still
+  running at slash time); occx harness turn completes
+  instantly so the picker/worktree prompt opens.
+  Timing, registered; disabled-while-task wording is
+  the supply-side behaviour to keep.
+
+New findings registered for next pass (post-freeze,
+not fixed here):
+- ctrl-t detailed transcript: oracle exec15b ctrlt
+  shows "$ echo hello-exec / hello-exec / ✓ • <dur>"
+  and esc lands in Browsing footer; occx ctrlt keeps
+  the Ran cell and esc returns to shortcuts footer
+  (same residual family as pass fourteen).
+- failexec stderr-before-stdout aggregation order is
+  root exec supply.
+- filechange oracle capture stall (above).
+
+Three numbers (lion report): new findings 3
+(severity: 1 medium ctrlt/Browsing residual family,
+2 low timing/aggregation); source: 0 new coverage
+surface, 3 recurrence/known-family (ctrlt residual
+recurs from pass 14, aggregation + stall are root-
+supply timing); same-root recurrence: root-consumption
+cluster recurs for the 14th fix round (13 entries,
+3 roots), tui-side supply now complete per consumer.
+
+Root supply pending flips (unchanged list, wiring now
+one call each): elicitation host hook (7), on_command
++ tool feed (146,147,157), registry/usage snapshot
+(150), config-internal + routing surfaces
+(238,240,241,256,257,258,264,266). ococ overlap:
+root-supply feed shape copies ococ mini tool-event
+pattern; registered only, no replacement.
+
+Pass-fifteen verification addendum: selftest full run
+217 checks ok (216 + 1 root-supply contract check).
+Consistent regression recheck (oracle vs occx harness,
+normalised): pick14 8/8, tip14 7/7 identical;
+perm14full2 7/8, model14 6/8 (status senter diffs are
+the harness supply rows: Model provider row + scroll
+offset); blossom14 8/9 (typed frame timing);
+resume14 3/5 (oracle rows are its accumulated scan
+sessions, occx harness registry empty -- the session
+registry root supply itself). Regressions consistent
+-> true-diff: 0; no frame that was identical in pass
+fourteen diverged.

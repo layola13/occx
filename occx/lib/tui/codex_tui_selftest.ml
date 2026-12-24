@@ -39,9 +39,66 @@ let pty_harness () =
   let callbacks =
     { (Codex_interactive_session.default_callbacks options) with
       run_turn =
-        (fun _prompt ctx ->
-          ctx.emit_delta "Hello from mock. Second line here.";
-          Ok ());
+        (fun prompt ctx ->
+          (* prompt-sensitive mock mirroring the scan
+             mock provider, routed through the root
+             supply adapters so PTY frames exercise the
+             same wiring the integrator adopts *)
+          let contains needle =
+            let n = String.length prompt
+            and m = String.length needle in
+            let rec go i =
+              i + m <= n
+              && (String.sub prompt i m = needle || go (i + 1))
+            in
+            go 0
+          in
+          if contains "ask please" then
+            match
+              Codex_root_supply.request_user_input_arguments ctx
+                ~arguments:
+                  {|{"questions":[{"id":"color","header":"Color","question":"Which color do you prefer?","isOther":true,"options":[{"label":"Red","description":"Warm choice"},{"label":"Blue","description":"Cool choice"}]},{"id":"size","header":"Size","question":"What size?","isOther":false,"options":[{"label":"Small","description":""},{"label":"Large","description":""}]}],"isBlocking":true}|}
+            with
+            | Ok _ ->
+                ctx.emit_delta "Got your answer, thanks.";
+                Ok ()
+            | Error msg -> Error msg
+          else if contains "longexec please" then (
+            Codex_root_supply.on_command ctx "seq 1 20"
+              (String.concat "\n"
+                 (List.init 20 (fun i -> string_of_int (i + 1))))
+              (Some 0);
+            ctx.emit_delta "Got your answer, thanks.";
+            Ok ())
+          else if contains "failexec please" then (
+            Codex_root_supply.on_command ctx
+              "echo out-line; echo err-line >&2; exit 3"
+              "out-line\nerr-line" (Some 3);
+            ctx.emit_delta "Got your answer, thanks.";
+            Ok ())
+          else if contains "emptyexec please" then (
+            Codex_root_supply.on_command ctx "true" "" (Some 0);
+            ctx.emit_delta "Got your answer, thanks.";
+            Ok ())
+          else if contains "exec please" then (
+            Codex_root_supply.on_command ctx "echo hello-exec"
+              "hello-exec" (Some 0);
+            ctx.emit_delta "Got your answer, thanks.";
+            Ok ())
+          else if contains "filechange please" then (
+            let feed = Codex_root_supply.create_tool_feed ctx in
+            Codex_root_supply.note_tool_call feed ~call_id:"call_1"
+              ~namespace:None ~name:"apply_patch"
+              ~arguments:
+                {|{"input":"*** Begin Patch\n*** Add File: hello.txt\n+hello file\n*** End Patch"}|}
+              ~custom_input:None;
+            Codex_root_supply.note_tool_output feed
+              ~call_id:"call_1" ~output:"Success";
+            ctx.emit_delta "Got your answer, thanks.";
+            Ok ())
+          else (
+            ctx.emit_delta "Hello from mock. Second line here.";
+            Ok ()));
       run_shell =
         (fun cmd ->
           let tmp = Filename.temp_file "occx-shell" ".out" in
@@ -1512,4 +1569,142 @@ let () =
                    = prefix)
               lines
      | _ -> false);
+  (* --- root supply adapters (fix round fourteen) --- *)
+  check "root supply exec feed + tool pairing + registry"
+    (let emitted = ref [] in
+     let ctx : Codex_interactive_session.turn_context =
+       { emit_delta = (fun _ -> ());
+         emit_cell =
+           (fun cell ->
+             emitted :=
+               Codex_history_cell.kind_name cell :: !emitted);
+         emit_exec =
+           (fun ~command ~output ~exit_code ->
+             emitted :=
+               Printf.sprintf "exec:%s:%s:%d" command output
+                 exit_code
+               :: !emitted);
+         emit_patch =
+           (fun ~summary -> emitted := ("patch:" ^ summary) :: !emitted);
+         emit_mcp_tool_call =
+           (fun ~server ~tool ~output ->
+             emitted :=
+               Printf.sprintf "mcp:%s/%s:%s" server tool output
+               :: !emitted);
+         request_approval =
+           (fun _ -> Codex_approval.Command Codex_approval.Accept);
+         request_user_input =
+           (fun request ->
+             Some
+               (List.map
+                  (fun q ->
+                    { Codex_elicitation_surface.answer_id =
+                        q.Codex_elicitation_surface.question_id;
+                      answer_values = [ "Red" ] })
+                  request.Codex_elicitation_surface
+                    .request_questions));
+         request_elicitation =
+           (fun _ ->
+             Codex_elicitation_surface.Elicitation_accept
+               [ { Codex_elicitation_surface.answer_id = "name";
+                   answer_values = [ "ada" ] } ]);
+         poll_input = (fun () -> ());
+         interrupted = (fun () -> false) }
+     in
+     Codex_root_supply.on_command ctx "echo hi"
+       "Process exited with code 3\nOutput:\nhi\nerr" None;
+     let feed = Codex_root_supply.create_tool_feed ctx in
+     Codex_root_supply.note_tool_call feed ~call_id:"c1"
+       ~namespace:None ~name:"apply_patch"
+       ~arguments:{|{"input":"*** Add File: a.txt\n*** Update File: b.txt"}|}
+       ~custom_input:None;
+     Codex_root_supply.note_tool_output feed ~call_id:"c1"
+       ~output:"ok";
+     Codex_root_supply.note_tool_call feed ~call_id:"c2"
+       ~namespace:(Some "srv") ~name:"lookup" ~arguments:"{}"
+       ~custom_input:None;
+     Codex_root_supply.note_tool_output feed ~call_id:"c2"
+       ~output:{|{"content":[{"type":"text","text":"found"}]}|};
+     Codex_root_supply.note_tool_call feed ~call_id:"c3"
+       ~namespace:None ~name:"exec_command"
+       ~arguments:{|{"cmd":"echo hi"}|} ~custom_input:None;
+     Codex_root_supply.note_tool_output feed ~call_id:"c3"
+       ~output:"hi";
+     let answers =
+       Codex_root_supply.request_user_input_arguments ctx
+         ~arguments:
+           {|{"questions":[{"id":"color","header":"Color","question":"Which?","options":[{"label":"Red","description":""}]}]}|}
+     in
+     let elicitation =
+       Codex_root_supply.elicitation_outcome_json ctx
+         ~server:"srv" ~message:"Name?"
+         ~schema_json:
+           {|{"type":"object","properties":{"name":{"type":"string","title":"Name"},"flag":{"type":"boolean"},"pick":{"type":"string","enum":["a","b"],"enumNames":["A","B"]}},"required":["name"]}|}
+     in
+     let schema_fields =
+       match
+         Codex_root_supply.elicitation_request_of_schema
+           ~server:"srv" ~message:"Name?"
+           ~schema_json:
+             {|{"properties":{"flag":{"type":"boolean"},"pick":{"enum":["a"],"enumNames":["A"]}},"required":["pick"]}|}
+       with
+       | Some req ->
+           List.map
+             (fun f ->
+               ( f.Codex_elicitation_surface.field_name,
+                 f.Codex_elicitation_surface.field_required,
+                 List.map
+                   (fun o ->
+                     o.Codex_elicitation_surface.option_label)
+                   f.Codex_elicitation_surface.field_options ))
+             req.Codex_elicitation_surface.elicitation_fields
+       | None -> []
+     in
+     let options =
+       Codex_root_supply.apply_session_registry
+         { Codex_interactive_session.default_options with
+           status_lines =
+             [ "  Session:             old";
+               "  Token usage:         0 total  (0 input + 0 output)" ] }
+         ~current_id:(Some "thread-1")
+         ~entries:
+           [ { Codex_root_supply.registry_id = "thread-1";
+               registry_title = "say hi";
+               registry_cwd = "/work";
+               registry_archived = false;
+               registry_updated_age = "1m ago";
+               registry_created_age = "2m ago";
+               registry_path = "/home/sessions/r.jsonl" } ]
+         ~usage:
+           (Some
+              { Codex_root_supply.usage_label = "5h";
+                usage_used_percent = 90;
+                usage_resets_at = None;
+                usage_turn_only = false;
+                usage_total_tokens = 30L;
+                usage_input_tokens = 20L;
+                usage_output_tokens = 10L })
+     in
+     List.rev !emitted
+     = [ "exec:echo hi:hi\nerr:3"; "patch:Edited a.txt";
+         "patch:Edited b.txt"; "mcp:srv/lookup:found" ]
+     && answers
+        = Ok {|{"answers":{"color":{"answers":["Red"]}}}|}
+     && elicitation
+        = {|{"action":"accept","content":{"name":"ada"}}|}
+     && schema_fields
+        = [ ("flag", false, [ "True"; "False" ]);
+            ("pick", true, [ "A" ]) ]
+     && options.session_id = Some "thread-1"
+     && List.length options.resume_sessions = 1
+     && (match options.usage_notice with
+         | Some notice -> notice.used_percent = 90
+         | None -> false)
+     && List.mem
+          "  Token usage:         30 total  (20 input + 10 output)"
+          options.status_lines
+     && Codex_root_supply.decision_accepted
+          (Codex_root_supply.approve_exec ctx
+             ~thread_id:"thread-1" ~command:"echo hi"
+             ~reason:None ~prefix:[ "echo" ]));
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

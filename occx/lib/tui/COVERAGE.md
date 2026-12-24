@@ -4074,3 +4074,20 @@ standing instruction.
 - codex_picker_surfaces: resume footer archive/esc
   clear conditionals.
 - codex_tui_selftest: +4 checks.
+
+### Fix round fourteen (pass fifteen)
+
+- codex_root_supply (new, 542 lines): single-entry
+  root consumption contract -- on_command exec feed,
+  tool call/output pairing feed (patch/plan/search/
+  MCP, no double exec/elicitation cells),
+  request_user_input_arguments + MCP schema
+  elicitation adapters, approval routing, session
+  registry/usage snapshot -> options. Consumers and
+  exact wiring in the module header.
+- codex_elicitation_surface: legacy missing
+  isBlocking defaults true (upstream unwrap_or(true)).
+- codex_tui_selftest: +1 check (217 total) pinning
+  the root-supply contract with a fake turn_context;
+  --pty-harness prompt-sensitive through the adapters
+  (ask/exec/failexec/emptyexec/filechange).
