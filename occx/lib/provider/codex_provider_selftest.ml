@@ -11391,6 +11391,385 @@ let () =
          && add_invalid && attach && environments && file_preview
          && catalog && realtime && correlation && malformed);
 
+  (* --- round 23: cloud-config bundle execution本体 --- *)
+  let module C = P.Codex_provider_cloud_config_execution_semantics in
+  let module E = P.Codex_provider_backend_local_execution_semantics in
+  let module T = P.Codex_transport in
+  let bundle_body =
+    {|{"config_toml":{"enterprise_managed":[{"id":"c1","name":"cfg","contents":"model = \"x\"\n"}]},"requirements_toml":{"enterprise_managed":[{"id":"r1","name":"req","contents":"[features]\nfast_mode = true\n"}]}}|}
+  in
+  let home =
+    let dir =
+      Filename.temp_file "occx-r23" "" |> fun f ->
+      Sys.remove f;
+      f
+    in
+    Unix.mkdir dir 0o700;
+    dir
+  in
+  let auth =
+    {
+      C.chatgpt_uses_codex_backend = true;
+      chatgpt_plan = Some C.Plan_business;
+      chatgpt_user_id = Some "user-1";
+      chatgpt_account_id = Some "acct-1";
+      chatgpt_is_fedramp = false;
+      chatgpt_auth_provider = E.unauthenticated_auth;
+    }
+  in
+  let manager_of auth_ref recovery =
+    {
+      C.manager_auth = (fun () -> !auth_ref);
+      manager_begin_recovery = (fun () -> recovery);
+    }
+  in
+  check "r23 cloud-config cache/policy/startup"
+    (let sends = ref 0 in
+     let urls = ref [] in
+     let send (request : T.http_request) =
+       incr sends;
+       urls := request.url :: !urls;
+       Ok
+         {
+           T.status = 200;
+           headers = [ ("content-type", "application/json") ];
+           body = bundle_body;
+         }
+     in
+     let auth_ref = ref (Some auth) in
+     let manager =
+       manager_of auth_ref ((fun () -> false), fun () -> Ok ())
+     in
+     let client =
+       C.backend_bundle_client_new ~send (Some "https://chatgpt.com/backend-api/")
+     in
+     ignore (C.take_recorded_metrics ());
+     let service =
+       C.service_new_chatgpt ~sleep:(fun _ -> ()) manager client home
+     in
+     let first = C.service_get_latest service in
+     let fetched =
+       match first with
+       | Ok (Some bundle) ->
+           List.length bundle.C.bundle_config = 1
+           && List.length bundle.C.bundle_requirements = 1
+           && !sends = 1
+           && List.exists
+                (fun url ->
+                  let n = String.length url in
+                  n >= 19
+                  && String.sub url (n - 19) 19 = "/wham/config/bundle")
+                !urls
+       | _ -> false
+     in
+     let cache_file = Filename.concat home C.cache_filename in
+     let cached = Sys.file_exists cache_file in
+     (* second service: cache hit, send must not run *)
+     let sends2 = ref 0 in
+     let send2 _ =
+       incr sends2;
+       Error (E.send_error E.Send_connect "down")
+     in
+     let service2 =
+       C.service_new_chatgpt ~sleep:(fun _ -> ()) manager
+         (C.backend_bundle_client_new ~send:send2
+            (Some "https://chatgpt.com/backend-api/"))
+         home
+     in
+     let hit =
+       match C.service_get_latest service2 with
+       | Ok (Some _) -> !sends2 = 0
+       | _ -> false
+     in
+     (* identity mismatch and tamper both miss *)
+     let cache = C.cache_new home in
+     let mismatch =
+       C.cache_load cache ~chatgpt_user_id:(Some "other")
+         ~account_id:(Some "acct-1")
+       = Error C.Cache_identity_mismatch
+     in
+     let oc = open_out_gen [ Open_append ] 0o600 cache_file in
+     output_string oc "x";
+     close_out oc;
+     let tampered =
+       match
+         C.cache_load cache ~chatgpt_user_id:(Some "user-1")
+           ~account_id:(Some "acct-1")
+       with
+       | Error (C.Cache_parse_failed _) -> true
+       | _ -> false
+     in
+     (* policy cell: observe/publish/binding/commit *)
+     let policy = C.policy_new () in
+     let bundle =
+       {
+         C.bundle_config =
+           [
+             {
+               C.fragment_id = "c1";
+               fragment_name = "cfg";
+               fragment_contents = "model = \"x\"\n";
+             };
+           ];
+         bundle_requirements = [];
+       }
+     in
+     let revision = C.policy_observe_remote_bundle policy bundle in
+     let snapshot =
+       C.policy_publish_snapshot policy
+         {
+           C.snapshot_config_server = None;
+           snapshot_bundle = Ok (Some bundle);
+           snapshot_binding = None;
+         }
+     in
+     let current =
+       match snapshot.C.snapshot_binding with
+       | Some binding -> C.binding_read binding = C.Binding_current
+       | None -> false
+     in
+     let changed =
+       { bundle with C.bundle_config = [] }
+     in
+     ignore (C.policy_observe_remote_bundle policy changed);
+     let stale =
+       match snapshot.C.snapshot_binding with
+       | Some binding -> C.binding_read binding = C.Binding_suspended
+       | None -> false
+     in
+     let commit_dropped =
+       match revision with
+       | Some revision ->
+           let ran = ref false in
+           C.revision_commit_if_current revision (fun () ->
+               ran := true;
+               Ok ())
+           = Ok ()
+           && not !ran
+       | None -> false
+     in
+     let metrics = C.take_recorded_metrics () in
+     let metric_names = List.map (fun m -> m.C.metric_name) metrics in
+     C.registry_count = 76 && fetched && cached && hit && mismatch
+     && tampered && current && stale && commit_dropped
+     && List.mem C.fetch_attempt_metric metric_names
+     && List.mem C.fetch_final_metric metric_names
+     && List.mem C.load_metric metric_names);
+  check "r23 cloud-config retry/recovery/refresh"
+    (let attempts = ref 0 in
+     let send _ =
+       incr attempts;
+       if !attempts < 3 then
+         Ok
+           {
+             T.status = 500;
+             headers = [ ("content-type", "application/json") ];
+             body = "{}";
+           }
+       else
+         Ok
+           {
+             T.status = 200;
+             headers = [ ("content-type", "application/json") ];
+             body = bundle_body;
+           }
+     in
+     let auth_ref = ref (Some auth) in
+     let manager =
+       manager_of auth_ref ((fun () -> false), fun () -> Ok ())
+     in
+     let home2 = Filename.concat home "retry" in
+     let service =
+       C.service_new_chatgpt ~sleep:(fun _ -> ()) manager
+         (C.backend_bundle_client_new ~send
+            (Some "https://chatgpt.com/backend-api/"))
+         home2
+     in
+     let retried =
+       match C.service_get_latest service with
+       | Ok (Some _) -> !attempts = 3
+       | _ -> false
+     in
+     (* unauthorized recovery inside the attempt *)
+     let attempts2 = ref 0 in
+     let send2 _ =
+       incr attempts2;
+       if !attempts2 = 1 then
+         Ok
+           {
+             T.status = 401;
+             headers = [ ("content-type", "application/json") ];
+             body = "{}";
+           }
+       else
+         Ok
+           {
+             T.status = 200;
+             headers = [ ("content-type", "application/json") ];
+             body = bundle_body;
+           }
+     in
+     let recovered = ref false in
+     let manager2 =
+       manager_of auth_ref
+         ( (fun () -> true),
+           fun () ->
+             recovered := true;
+             Ok () )
+     in
+     let service2 =
+       C.service_new_chatgpt ~sleep:(fun _ -> ()) manager2
+         (C.backend_bundle_client_new ~send:send2
+            (Some "https://chatgpt.com/backend-api/"))
+         (Filename.concat home "recover")
+     in
+     let recovery =
+       match C.service_get_latest service2 with
+       | Ok (Some _) -> !recovered && !attempts2 = 2
+       | _ -> false
+     in
+     (* ineligible plan: no fetch, Ok None *)
+     let ineligible =
+       {
+         auth with
+         C.chatgpt_plan = Some C.Plan_plus;
+       }
+     in
+     let auth_ref3 = ref (Some ineligible) in
+     let service3 =
+       C.service_new_chatgpt ~sleep:(fun _ -> ())
+         (manager_of auth_ref3 ((fun () -> false), fun () -> Ok ()))
+         (C.backend_bundle_client_new ~send:send2
+            (Some "https://chatgpt.com/backend-api/"))
+         (Filename.concat home "ineligible")
+     in
+     let skipped = C.service_get_latest service3 = Ok None in
+     (* invalid bundle validation wording *)
+     let invalid =
+       C.validate_bundle
+         {
+           C.bundle_config =
+             [
+               {
+                 C.fragment_id = "x";
+                 fragment_name = "x";
+                 fragment_contents = "[unclosed\n";
+               };
+             ];
+           bundle_requirements = [];
+         }
+         ~base_dir:home
+       |> function
+       | Error error ->
+           error.C.error_code = C.Load_invalid_bundle
+           && error.C.error_message
+              = "invalid cloud config bundle: invalid TOML"
+       | Ok () -> false
+     in
+     retried && recovery && skipped && invalid
+     && C.backoff_seconds ~jitter:(fun () -> 1.0) 1 = 0.2
+     && C.backoff_seconds ~jitter:(fun () -> 1.0) 3 = 0.8);
+  check "r23 cloud-config config-server/loader/login"
+    (let module G = P.Codex_gateway_discovery in
+     let urls = ref [] in
+     let send (request : T.http_request) =
+       urls := request.url :: !urls;
+       Ok
+         {
+           T.status = 200;
+           headers = [ ("content-type", "application/json") ];
+           body = bundle_body;
+         }
+     in
+     let resolved =
+       { G.cs_base_url = "https://config.example.com"; cs_oauth = None }
+     in
+     let anonymous =
+       match
+         C.anonymous_config_server_bundle_loader ~resolved
+           ~codex_home:(Filename.concat home "anon") ~oauth:None ~send ()
+       with
+       | Ok loader -> (
+           match loader.C.loader_get () with
+           | Ok (Some _) ->
+               List.exists
+                 (fun url ->
+                   url = "https://config.example.com/codex/config/bundle")
+                 !urls
+           | _ -> false)
+       | Error _ -> false
+     in
+     (* failure loader: first read error, later read installs *)
+     let config = resolved in
+     let installs = ref 0 in
+     let loader =
+       C.config_server_loader_after_failure ~config
+         ~create_service:(fun () ->
+           incr installs;
+           match
+             C.config_server_service ~send resolved
+               ~codex_home:(Filename.concat home "retry-loader")
+               ~oauth:None ()
+           with
+           | Ok service ->
+               Ok
+                 ( service,
+                   {
+                     G.res_outbound_proxy_policy = "default";
+                     res_system_proxy_fallback = false;
+                     res_configured = config;
+                     res_resolved = resolved;
+                   } )
+           | Error error -> Error error)
+         (C.load_error_new C.Load_internal None "discovery failed")
+     in
+     let first_error =
+       match loader.C.loader_get () with
+       | Error error -> error.C.error_message = "discovery failed"
+       | Ok _ -> false
+     in
+     let second_ok =
+       match loader.C.loader_get () with
+       | Ok (Some _) -> !installs = 1
+       | _ -> false
+     in
+     loader.C.loader_stop_refresh ();
+     let messages =
+       C.config_server_sign_in_message "https://example.com/login"
+       = "To sign in to the config server, open https://example.com/login"
+       && C.config_server_device_code_message
+            ~verification_uri:"https://example.com/device"
+            ~user_code:"ABCD"
+          = "To sign in to the config server, open \
+             https://example.com/device and enter code ABCD."
+     in
+     let device_gate =
+       match
+         C.sign_in ~has_device_authorization_url:false
+           ~attempt_login:(fun _ -> Ok ())
+           ~attempt_login_with_device_code:(fun ~present:_ ~browser_fallback:_
+                                              _ -> Ok ())
+           (C.Login_device_code
+              { present = (fun _ -> ()); browser_fallback = None })
+       with
+       | Error error ->
+           error.C.io_message
+           = "Device sign-in requires \
+              config_server.oauth.device_authorization_url"
+       | Ok () -> false
+     in
+     let saved_ineligible =
+       let loader =
+         C.saved_account_config_bundle_loader ~send
+           { auth with C.chatgpt_plan = Some C.Plan_free }
+           ~base_url:(Some "https://chatgpt.com/backend-api/") ()
+       in
+       loader.C.loader_get () = Ok None
+     in
+     anonymous && first_error && second_ok && messages && device_gate
+     && saved_ineligible);
+
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

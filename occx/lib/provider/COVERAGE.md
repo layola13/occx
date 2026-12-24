@@ -5832,3 +5832,78 @@ payloads are preserved whole.  Overlap registered only:
 decision ladders/URLs/wording from
 Codex_provider_backend_local_root_semantics, send seam from
 Codex_transport; nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 23: cloud-config bundle execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-];
+every provider .ml is in the dune module list (selftest is the
+executable module).  Semantic deepening: one new module
+(semantic name, 1,984 lines <=2000:
+codex_provider_cloud_config_execution_semantics) transcribes
+the executing layer rounds 8/11 left as decision plans over
+supplied state — cloud-config/src/{backend,bundle_loader,cache,
+chatgpt,config_server,config_source,metrics,service,
+validation}.rs plus the config-crate policy cell and
+async-utils backoff: signed disk cache本体 (identity gate,
+read/parse/signature/version/identity/expiry ladder in upstream
+order, HMAC over the re-serialized payload with stored
+timestamp spellings preserved, staged temp-file prepare in the
+destination directory, publish-if-current rename under the
+revision guard, log-load-status levels); policy cell本体
+(observe suspends a changed bundle before validation/caching,
+unchanged keeps revision, overflow retires, publish pairs
+snapshot with binding, binding current/stale/suspended,
+commit-if-current, invalidated wait); service本体 (once-cell
+latest snapshot published through the policy, startup
+cache-then-fetch under the 20s timeout with verbatim timeout
+wording, five-attempt retry with unauthorized recovery inside
+each attempt, policy/fatal/unauthorized arms, validate-then-
+cache, fetch/load metric emission order and bundle-shape tags,
+background refresh thread at 15min with the 5s startup-timeout
+recovery interval and refresh-timeout publish, publish-refresh
+merge rule, load_for_login deferred cache publish); ChatGPT
+source本体 (business/education/enterprise/sci plan eligibility,
+identity, recovery classification unavailable/missing-auth/
+transient/permanent/policy) over the round-22 backend Client;
+config-server source本体 (validated base URL, cache-namespace
+digest over bundle URL + credential id, anonymous identity,
+OAuth credentials/reject ladder gated to first 401, auth error
+classification with login-required wording) and loaders
+(discovery-failure loader surfacing the startup error once then
+retrying on later reads, anonymous loader refusing a protected
+login, loader lifetime aborting the refresh thread, saved-
+account one-shot read, without-cache direct fetch, sign-in /
+device-code messages and device-url gate).  76 registry
+entries.  Missing remains 0: no registry entry was removed or
+renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider-r23
+(provider selftest target) passes; codex_provider_selftest
+603 ok lines, all self-checks passed (3 new: startup fetch to
+the wham bundle URL + cache write + second-service cache hit
+with no send + identity mismatch + tampered-cache parse failure
++ policy observe/publish/current/suspended/commit-dropped +
+metric names; 500-retry to success in 3 attempts, 401 recovery
+inside the attempt, ineligible-plan skip, invalid-TOML wording,
+backoff ladder; anonymous config-server loader URL, failure
+loader first-error then install, sign-in/device messages and
+gate, saved-account ineligible).  Remaining shallow surface:
+0 registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; HTTP sends ride the registered sqrequest seam through
+the backend client with the send injectable, the OAuth session
+manager / login attempt are the login layer's records handed
+down, bundle validation composition (compose_requirements +
+validate_model_providers) is the config track's injected arm
+over the fragment TOML shape check and verbatim invalid-bundle
+wordings here, and metrics/logs go to injectable sinks standing
+in for the global OTel counter and tracing.  Overlap registered
+only: decision ladders/URLs/metric shapes from
+Codex_provider_cloud_config_bundle_root_semantics and
+Codex_statsig_cloud_config_webrtc (cache sign/verify reused
+from the latter), backend Client本体/send seam from
+Codex_provider_backend_local_execution_semantics, discovery
+resolution from Codex_gateway_discovery, runtime-auth-denial
+classification from Codex_api_error; nothing replaced.  ococ
+overlap unchanged.
