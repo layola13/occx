@@ -565,24 +565,41 @@ let validate_gcp_credential_file p =
       Error "provider credential_file must be an absolute path"
   | _ -> Ok ()
 
-(* http-client validate_endpoint_url: https (or http loopback)
-   required. Full host policy is in Codex_http_client. *)
+(* http-client validate_endpoint_url, delegated to the
+   Codex_http_client transcription (https or loopback http,
+   no userinfo/fragment; wording verbatim, URL never echoed). *)
 let validate_endpoint_url_basic url field =
-  let lower = String.lowercase_ascii url in
-  let starts prefix =
-    String.length lower >= String.length prefix
-    && String.sub lower 0 (String.length prefix) = prefix
+  match Codex_http_client.validate_endpoint_url url field with
+  | Ok _ -> Ok ()
+  | Error e -> Error e
+
+(* Url::origin: scheme + host + effective port (default port
+   for the scheme when none is spelled). *)
+let endpoint_origin (url : Codex_http_client.url_parts) =
+  let port =
+    match url.port with
+    | Some _ as p -> p
+    | None -> (
+        match url.scheme with
+        | "https" -> Some 443
+        | "http" -> Some 80
+        | _ -> None)
   in
-  if starts "https://" then Ok ()
-  else if
-    starts "http://localhost" || starts "http://127.0.0.1"
-    || starts "http://[::1]"
-  then Ok ()
-  else
-    Error
-      (Printf.sprintf
-         "provider %s must use https (http is only allowed for loopback)"
-         field)
+  (url.scheme, url.host, port)
+
+(* GatewayOAuthDelivery::secondary_header *)
+let gateway_secondary_header delivery =
+  match delivery with
+  | Header { name; scheme } -> (
+      match custom_header name with
+      | Error e -> Error e
+      | Ok lower ->
+          if is_token scheme then Ok lower
+          else
+            Error "needs an HTTP authentication scheme such as Bearer")
+  | Cookie { name } ->
+      if is_token name then Ok "cookie"
+      else Error "needs a valid cookie name, such as gateway_session"
 
 let validate_gateway_oauth cfg p =
   if p.aws <> None || is_amazon_bedrock p then
@@ -591,15 +608,31 @@ let validate_gateway_oauth cfg p =
     match p.base_url with
     | None -> Error "gateway_oauth requires base_url"
     | Some base_url -> (
-        match validate_endpoint_url_basic base_url "base_url" with
+        match Codex_http_client.validate_endpoint_url base_url "base_url" with
         | Error e -> Error e
-        | Ok () -> (
-            let inner =
+        | Ok gateway -> (
+            let ( let* ) = Result.bind in
+            let* () =
               match cfg with
               | Gateway_export { credential_export; _ } ->
-                  validate_credential_export "gateway_oauth.credential_export"
-                    credential_export
+                  validate_credential_export
+                    "gateway_oauth.credential_export" credential_export
               | Gateway_oauth s ->
+                  let* () =
+                    validate_endpoint_url_basic s.gw_authorization_url
+                      "gateway_oauth.authorization_url"
+                  in
+                  let* () =
+                    match s.gw_device_authorization_url with
+                    | Some url ->
+                        validate_endpoint_url_basic url
+                          "gateway_oauth.device_authorization_url"
+                    | None -> Ok ()
+                  in
+                  let* () =
+                    validate_endpoint_url_basic s.gw_token_url
+                      "gateway_oauth.token_url"
+                  in
                   if
                     String.trim s.gw_client_id = ""
                     || s.gw_redirect_port = Some 0
@@ -607,31 +640,65 @@ let validate_gateway_oauth cfg p =
                     Error
                       "gateway_oauth requires a nonempty client_id and a \
                        nonzero redirect_port"
-                  else
-                    match
-                      validate_endpoint_url_basic s.gw_authorization_url
-                        "gateway_oauth.authorization_url"
-                    with
-                    | Error e -> Error e
-                    | Ok () ->
-                        validate_endpoint_url_basic s.gw_token_url
-                          "gateway_oauth.token_url"
+                  else Ok ()
             in
-            match inner with
-            | Error e -> Error e
-            | Ok () ->
-                let delivery = gateway_config_delivery cfg in
-                if
-                  gateway_delivery_is_authorization_bearer delivery
-                  && is_gcp p
-                then
+            let* () =
+              if gateway_requires_gateway_origin cfg then
+                let check field = function
+                  | None -> Ok ()
+                  | Some target -> (
+                      match
+                        Codex_http_client.validate_endpoint_url target field
+                      with
+                      | Error e -> Error e
+                      | Ok url ->
+                          if endpoint_origin url = endpoint_origin gateway
+                          then Ok ()
+                          else
+                            Error
+                              (Printf.sprintf
+                                 "Codex would send gateway credentials to \
+                                  another origin. Set %s to a URL with the \
+                                  same scheme, host, and port as base_url, \
+                                  or remove %s."
+                                 field field))
+                in
+                let* () = check "model_catalog_url" p.model_catalog_url in
+                check "usage_url" p.usage_url
+              else Ok ()
+            in
+            let delivery = gateway_config_delivery cfg in
+            let bearer = gateway_delivery_is_authorization_bearer delivery in
+            let* openai_header =
+              match gateway_config_openai_delivery cfg with
+              | None -> Ok None
+              | Some (Openai_header { name }) -> (
+                  match custom_header name with
+                  | Ok lower -> Ok (Some lower)
+                  | Error reason ->
+                      Error
+                        (Printf.sprintf "gateway_oauth.openai_delivery %s"
+                           reason))
+            in
+            let* () =
+              if openai_header <> None
+                 && not (p.requires_openai_auth && bearer)
+              then
+                Error
+                  "gateway_oauth.openai_delivery requires \
+                   requires_openai_auth = true and gateway delivery in \
+                   Authorization."
+              else Ok ()
+            in
+            let* gateway_header =
+              if bearer then
+                if is_gcp p then
                   Error
                     "Google Cloud uses the Authorization header for its \
                      own token. Remove gateway_oauth to use the built-in \
                      Google Cloud provider"
                 else if
-                  gateway_delivery_is_authorization_bearer delivery
-                  && gateway_config_openai_delivery cfg = None
+                  openai_header = None
                   && (p.requires_openai_auth || p.env_key <> None
                      || p.experimental_bearer_token <> None
                      || has_command_auth p)
@@ -642,7 +709,33 @@ let validate_gateway_oauth cfg p =
                      in the Authorization header. Set \
                      gateway_oauth.delivery to a different header or \
                      cookie that your gateway accepts for its token."
-                else Ok ()))
+                else Ok "authorization"
+              else
+                match gateway_secondary_header delivery with
+                | Ok header -> Ok header
+                | Error reason ->
+                    Error
+                      (Printf.sprintf "gateway_oauth.delivery %s" reason)
+            in
+            let configured =
+              (match p.http_headers with Some hs -> hs | None -> [])
+              @ (match p.env_http_headers with Some hs -> hs | None -> [])
+            in
+            match
+              List.find_opt
+                (fun (name, _) ->
+                  let lower = String.lowercase_ascii name in
+                  lower = gateway_header || Some lower = openai_header)
+                configured
+            with
+            | Some (name, _) ->
+                Error
+                  (Printf.sprintf
+                     "The %s header is also set in http_headers or \
+                      env_http_headers. Remove the duplicate header or \
+                      choose a different gateway delivery."
+                     name)
+            | None -> Ok ()))
 
 let validate p =
   let ( let* ) = Result.bind in

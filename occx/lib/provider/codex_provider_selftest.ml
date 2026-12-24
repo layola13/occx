@@ -440,7 +440,7 @@ let () =
      P.Codex_bedrock.sigv4_sign
        ~keys:
          {
-           P.Codex_bedrock.access_key_id = "AKIDEXAMPLE";
+           P.Codex_bedrock.access_key_id = "SYNTHETICKEYID";
            secret_access_key =
              "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
            session_token = None;
@@ -2750,6 +2750,541 @@ let () =
               ]
             ~rollouts:S.empty_feedback_rollouts
             ~limits:S.default_archive_limits));
+
+  (* --- unit-test surface scan: upstream assertion semantics
+     pinned in occx form (provider line). Synthetic tokens only. --- *)
+  let contains = P.Codex_encoding_utilities.contains_substring in
+  let b64 = P.Codex_encoding_utilities.base64url_encode in
+  let fake_jwt payload =
+    b64 {|{"alg":"none","typ":"JWT"}|} ^ "." ^ b64 payload ^ "." ^ b64 "sig"
+  in
+  let plan_case raw =
+    let jwt =
+      fake_jwt
+        (Printf.sprintf
+           {|{"email":"user@example.com","https://api.openai.com/auth":{"chatgpt_plan_type":"%s"}}|}
+           raw)
+    in
+    match P.Codex_auth.parse_chatgpt_jwt_claims jwt with
+    | Ok info ->
+        ( P.Codex_auth.id_token_plan_display info,
+          P.Codex_auth.id_token_plan_raw info,
+          P.Codex_auth.id_token_is_workspace_account info,
+          info.email )
+    | Error _ -> (None, None, false, None)
+  in
+  check "unit token plan display/raw/workspace table"
+    (plan_case "pro" = (Some "Pro (More)", Some "pro", false, Some "user@example.com")
+     && plan_case "go" = (Some "Go", Some "go", false, Some "user@example.com")
+     && (match plan_case "hc" with
+         | Some "Enterprise", _, true, _ -> true
+         | _ -> false)
+     && plan_case "ent26" = (Some "Enterprise", Some "ent26", true, Some "user@example.com")
+     && plan_case "self_serve_business_usage_based"
+        = (Some "Self Serve Business Usage Based",
+           Some "self_serve_business_usage_based", true, Some "user@example.com")
+     && plan_case "enterprise_cbp_usage_based"
+        = (Some "Enterprise CBP Usage Based", Some "enterprise_cbp_usage_based",
+           true, Some "user@example.com")
+     && plan_case "enterprise_cbp_automation"
+        = (Some "Enterprise (Automation)", Some "enterprise_cbp_automation",
+           true, Some "user@example.com")
+     && plan_case "self_serve_business_prolite"
+        = (Some "Self Serve Business ProLite", Some "self_serve_business_prolite",
+           true, Some "user@example.com")
+     && (match plan_case "business" with _, _, true, _ -> true | _ -> false)
+     && (match plan_case "prolite" with _, _, false, _ -> true | _ -> false));
+  check "unit token missing fields fedramp exp malformed"
+    ((match P.Codex_auth.parse_chatgpt_jwt_claims (fake_jwt {|{"sub":"123"}|}) with
+      | Ok info ->
+          info.email = None
+          && P.Codex_auth.id_token_plan_display info = None
+          && not info.chatgpt_account_is_fedramp
+      | Error _ -> false)
+     && (match
+           P.Codex_auth.parse_chatgpt_jwt_claims
+             (fake_jwt
+                {|{"https://api.openai.com/auth":{"chatgpt_account_id":"account-fed","chatgpt_account_is_fedramp":true}}|})
+         with
+         | Ok info ->
+             info.chatgpt_account_id = Some "account-fed"
+             && info.chatgpt_account_is_fedramp
+         | Error _ -> false)
+     && P.Codex_auth.parse_jwt_expiration (fake_jwt {|{"exp":1700000000}|})
+        = Ok (Some 1700000000L)
+     && P.Codex_auth.parse_jwt_expiration (fake_jwt {|{"sub":"123"}|}) = Ok None
+     && P.Codex_auth.parse_jwt_expiration "not-a-jwt"
+        = Error "invalid ID token format");
+  check "unit legacy token record no inferred provenance roundtrip"
+    (let legacy =
+       J.obj
+         [
+           ("id_token", J.str (fake_jwt {|{"iss":"https://untrusted.example"}|}));
+           ("access_token", J.str "account-access");
+           ("refresh_token", J.str "account-refresh");
+           ("account_id", J.str "workspace");
+         ]
+     in
+     match P.Codex_auth.token_data_of_json legacy with
+     | Ok tokens ->
+         tokens.oauth_provenance = None
+         && P.Codex_auth.token_data_to_json tokens = legacy
+         && (match
+               P.Codex_auth.token_data_of_json
+                 (P.Codex_auth.token_data_to_json
+                    {
+                      tokens with
+                      oauth_provenance =
+                        Some
+                          {
+                            P.Codex_auth.issuer = "https://idp.example";
+                            client_id = "codex-client";
+                          };
+                      login_owner_id = Some "completed-login";
+                    })
+             with
+             | Ok rt ->
+                 rt.login_owner_id = Some "completed-login"
+                 && rt.oauth_provenance <> None
+             | Error _ -> false)
+     | Error _ -> false);
+  check "unit access token prefix classification"
+    (P.Codex_auth_modes.classify_codex_access_token "at-example"
+     = P.Codex_auth_modes.Personal_access_token "at-example"
+     && P.Codex_auth_modes.classify_codex_access_token "header.payload.signature"
+        = P.Codex_auth_modes.Agent_identity_jwt "header.payload.signature");
+  check "unit retry delay parser forms"
+    (let d = P.Codex_api_error.try_parse_retry_delay in
+     d "Please try again in 28ms. Visit x" = Some 0.028
+     && d "Please try again in 1.898s. Visit x" = Some 1.898
+     && d "Rate limit exceeded. Try again in 35 seconds." = Some 35.0
+     && d "try again in .5s" = None
+     && d "try again in soon; try again in 5s" = Some 5.0
+     && d "try again in\n5s" = Some 5.0
+     && d "no delay here" = None);
+  check "unit ollama responses version cutoff and host root"
+    (let module L = P.Codex_local_providers_websocket in
+     let v a b c = { L.sv_major = a; sv_minor = b; sv_patch = c; sv_pre = [] } in
+     L.ollama_supports_responses (v 0 0 0)
+     && not (L.ollama_supports_responses (v 0 13 3))
+     && L.ollama_supports_responses (v 0 13 4)
+     && L.ollama_supports_responses (v 0 14 0)
+     && L.ollama_base_url_to_host_root "http://localhost:11434/v1"
+        = "http://localhost:11434"
+     && L.ollama_base_url_to_host_root "http://localhost:11434/"
+        = "http://localhost:11434");
+  check "unit secrets bearer redaction and false positives"
+    (let r = P.Codex_backend.redact_secrets in
+     r "Bearer abcdefghijklmnop" = "Bearer [REDACTED_SECRET]"
+     && r "Bearer abcdefghijklmnop; echo done"
+        = "Bearer [REDACTED_SECRET]; echo done"
+     && r "authorization: bEaReR\tabcdefghijklmnop"
+        = "authorization: Bearer [REDACTED_SECRET]"
+     && r "Bearer   abcdefghijklmnop" = "Bearer [REDACTED_SECRET]"
+     && r "Bearer short good news" = "Bearer short good news"
+     && r "NotABearer abcdefghijklmnop" = "NotABearer abcdefghijklmnop"
+     && r "Bearerabcdefghijklmnop" = "Bearerabcdefghijklmnop"
+     && r "Bearer\nabcdefghijklmnop" = "Bearer\nabcdefghijklmnop"
+     && r "api_key=abcdefgh12345678" = "api_key=[REDACTED_SECRET]"
+     && r "token: 'abcdefgh1234'" = "token: '[REDACTED_SECRET]'"
+     && r "password=short" = "password=short");
+  check "unit websocket auth args and capability policy"
+    (let module L = P.Codex_local_providers_websocket in
+     let args mode =
+       {
+         L.wsa_mode = mode;
+         wsa_token_file = None;
+         wsa_token_sha256 = None;
+         wsa_shared_secret_file = None;
+         wsa_issuer = None;
+         wsa_audience = None;
+         wsa_max_clock_skew_seconds = None;
+       }
+     in
+     (match L.ws_auth_try_into_settings (args (Some L.Ws_capability_token)) with
+      | Error e -> contains e "--ws-token-file" && contains e "--ws-token-sha256"
+      | Ok _ -> false)
+     && (match
+           L.ws_auth_try_into_settings
+             {
+               (args (Some L.Ws_capability_token)) with
+               wsa_token_file = Some "/tmp/token";
+               wsa_token_sha256 = Some (String.make 64 'a' |> fun s ->
+                 String.sub (s ^ s) 0 64);
+             }
+         with
+         | Error e -> contains e "mutually exclusive"
+         | Ok _ -> false)
+     && (match
+           L.ws_auth_try_into_settings
+             {
+               (args (Some L.Ws_capability_token)) with
+               wsa_token_sha256 = Some "not-a-sha256";
+             }
+         with
+         | Error e -> contains e "64-character hex"
+         | Ok _ -> false)
+     && (match
+           L.ws_auth_try_into_settings
+             {
+               (args (Some L.Ws_signed_bearer_token)) with
+               wsa_shared_secret_file = Some "/tmp/secret";
+               wsa_issuer = Some " issuer ";
+               wsa_audience = Some "   ";
+             }
+         with
+         | Ok (Some (L.Ws_config_signed_bearer { issuer; audience; max_clock_skew_seconds; _ })) ->
+             issuer = Some "issuer" && audience = None
+             && max_clock_skew_seconds = 30L
+         | _ -> false)
+     && (match L.ws_auth_validate_signed_bearer_secret ~path:"/tmp/secret" "too-short" with
+         | Error ("InvalidInput", e) -> contains e "must be at least 32 bytes"
+         | _ -> false)
+     && (let policy =
+           { L.wsap_mode = Some (L.Ws_mode_capability (P.Codex_encoding_utilities.sha256 "synthetic-token")) }
+         in
+         L.ws_auth_authorize_upgrade ~now:0L
+           [ ("authorization", "Bearer synthetic-token") ] policy = Ok ()
+         && (match
+               L.ws_auth_authorize_upgrade ~now:0L
+                 [ ("authorization", "Bearer wrong-token") ] policy
+             with
+             | Error e -> e.wsae_status = 401
+             | Ok () -> false)
+         && L.ws_auth_is_unauthenticated_non_loopback ~bind_ip:"0.0.0.0"
+              { L.wsap_mode = None }
+         && not
+              (L.ws_auth_is_unauthenticated_non_loopback ~bind_ip:"127.0.0.1"
+                 { L.wsap_mode = None })
+         && not (L.ws_auth_is_unauthenticated_non_loopback ~bind_ip:"0.0.0.0" policy)));
+  check "unit provider info builtins base urls backend routes actor"
+    (let module I = P.Codex_provider_info in
+     let builtins = I.built_in_model_providers ~version:"0.0.0-test" None in
+     List.mem_assoc I.amazon_bedrock_provider_id builtins
+     && List.mem_assoc I.amazon_bedrock_runtime_provider_id builtins
+     && List.mem_assoc I.openai_provider_id builtins
+     && (I.to_api_provider I.default
+           ~auth_mode:(Some P.Codex_auth.Personal_access_token)).base_url
+        = I.chatgpt_codex_base_url
+     && (I.to_api_provider I.default ~auth_mode:(Some P.Codex_auth.Headers)).base_url
+        = I.chatgpt_codex_base_url
+     && I.supports_codex_backend_routes
+          { I.default with name = I.openai_provider_name }
+     && not
+          (I.supports_codex_backend_routes
+             {
+               I.default with
+               name = I.openai_provider_name;
+               base_url = Some "https://api.openai.com/v1";
+             })
+     && I.uses_openai_actor_authorization
+          {
+            I.default with
+            http_headers = Some [ (I.openai_actor_authorization_header, "actor") ];
+          }
+     && not
+          (I.uses_openai_actor_authorization
+             {
+               I.default with
+               requires_openai_auth = true;
+               http_headers = Some [ (I.openai_actor_authorization_header, "actor") ];
+             })
+     && I.supports_cyber_access_programs I.default ~provider_id:"openai"
+     && not (I.supports_cyber_access_programs I.default ~provider_id:"custom")
+     && I.provider_auth_refresh_interval_ms
+          {
+            I.auth_command = "cmd";
+            auth_args = [];
+            auth_timeout_ms = None;
+            auth_refresh_interval_ms = Some 0L;
+            auth_cwd = None;
+          }
+        = None);
+  check "unit gateway oauth validate origin delivery usage"
+    (let module I = P.Codex_provider_info in
+     let settings delivery =
+       I.Gateway_oauth
+         {
+           I.gw_authorization_url = "https://gateway.example.test/authorize";
+           gw_device_authorization_url = None;
+           gw_token_url = "https://gateway.example.test/token";
+           gw_client_id = "codex";
+           gw_resource = None;
+           gw_scopes = [];
+           gw_redirect_port = None;
+           gw_credentials_store = I.File;
+           gw_delivery = delivery;
+           gw_openai_delivery = None;
+         }
+     in
+     let provider delivery =
+       {
+         I.default with
+         name = "Gateway";
+         base_url = Some "https://gateway.example.test/v1";
+         gateway_oauth = Some (settings delivery);
+       }
+     in
+     let header = I.Header { name = "x-gateway-auth"; scheme = "Bearer" } in
+     I.validate (provider header) = Ok ()
+     && I.validate (provider (I.Cookie { name = "gateway_session" })) = Ok ()
+     && (match
+           I.validate
+             {
+               (provider header) with
+               gateway_oauth =
+                 Some
+                   (match settings header with
+                    | I.Gateway_oauth s ->
+                        I.Gateway_oauth
+                          {
+                            s with
+                            gw_device_authorization_url =
+                              Some "http://login.example.test/devicecode";
+                          }
+                    | c -> c);
+             }
+         with
+         | Error _ -> true
+         | Ok () -> false)
+     && (match
+           I.validate
+             {
+               (provider header) with
+               http_headers = Some [ ("X-Gateway-Auth", "static") ];
+             }
+         with
+         | Error _ -> true
+         | Ok () -> false)
+     && (match I.validate (provider (I.Header { name = "HOST"; scheme = "Bearer" })) with
+         | Error _ -> true
+         | Ok () -> false)
+     && contains I.gateway_oauth_expecting "choose one gateway credential source"
+     && (let bearer = provider I.default_gateway_delivery in
+         (match
+            I.validate
+              {
+                bearer with
+                model_catalog_url =
+                  Some "https://gateway.example.test:8443/catalog";
+              }
+          with
+          | Error e -> contains e "same scheme, host, and port as base_url"
+          | Ok () -> false)
+         && I.validate
+              {
+                bearer with
+                model_catalog_url =
+                  Some "https://gateway.example.test:443/custom/catalog";
+              }
+            = Ok ()
+         && I.validate
+              {
+                (provider header) with
+                model_catalog_url =
+                  Some "https://gateway.example.test:8443/catalog";
+              }
+            = Ok ()
+         && (match I.validate { bearer with requires_openai_auth = true } with
+             | Error e -> contains e "gateway_oauth.delivery"
+             | Ok () -> false)
+         && I.validate { (provider header) with env_key = Some "PROVIDER_API_KEY" }
+            = Ok ()
+         && I.validate
+              { bearer with usage_url = Some "https://gateway.example.test/v1/usage/me" }
+            = Ok ()
+         && (match
+               I.validate
+                 { bearer with usage_url = Some "https://usage.example.test/v1/usage/me" }
+             with
+             | Error e -> contains e "Set usage_url"
+             | Ok () -> false)
+         && (match
+               I.validate
+                 {
+                   (provider header) with
+                   usage_url = Some "http://usage.example.test/insecure";
+                 }
+             with
+             | Error e -> contains e "usage_url must use HTTPS"
+             | Ok () -> false))
+     && (match
+           I.validate
+             {
+               (I.create_openai_provider ~version:"0.0.0-test" None) with
+               base_url = Some "https://gateway.example.test/v1";
+               usage_url = Some "https://gateway.example.test/v1/usage/me";
+             }
+         with
+         | Error e -> contains e "requires a custom provider"
+         | Ok () -> false));
+  check "unit models namespaced suffix and bundled roundtrip"
+    (let module G = P.Codex_gateway_discovery in
+     let module M = P.Codex_models in
+     match M.bundled_models () with
+     | Error _ -> false
+     | Ok models ->
+         let slug_of = function Some (m : M.model_info) -> Some m.slug | None -> None in
+         let custom =
+           {
+             (G.model_info_from_slug_bundled "gpt-image") with
+             supports_image_detail_original = true;
+           }
+         in
+         slug_of (G.find_model_from_candidates "custom/gpt-image" [ custom ])
+         = Some "gpt-image"
+         && slug_of
+              (G.find_model_from_candidates "openai-codex/gpt-image" [ custom ])
+            = Some "gpt-image"
+         && G.find_model_from_candidates "ns1/ns2/gpt-image" [ custom ] = None
+         && List.for_all
+              (fun (m : M.model_info) ->
+                match M.model_info_of_json (M.model_info_to_json m) with
+                | Ok m2 -> m2.slug = m.slug
+                | Error _ -> false)
+              models
+         && (let visible = M.visible_models models in
+             List.for_all (fun (m : M.model_info) -> m.visibility = M.List) visible));
+  check "unit sse failed classification table"
+    (let parse body =
+       P.Codex_sse.parse_sse_text ("data: " ^ body ^ "\n\n")
+     in
+     let failed code message =
+       Printf.sprintf
+         {|{"type":"response.failed","response":{"error":{"code":"%s","message":"%s"}}}|}
+         code message
+     in
+     parse (failed "insufficient_quota" "no quota")
+     = [ Error P.Codex_api_error.Quota_exceeded ]
+     && parse (failed "context_length_exceeded" "too long\\nmore")
+        = [ Error P.Codex_api_error.Context_window_exceeded ]
+     && (match parse (failed "cyber_policy" "") with
+         | [ Error (P.Codex_api_error.Cyber_policy { message }) ] -> message <> ""
+         | _ -> false)
+     && (match parse {|{"type":"response.failed","response":{}}|} with
+         | [ Error _ ] -> true
+         | _ -> false)
+     && (match
+           parse
+             {|{"type":"response.reasoning_summary_text.done","item_id":"rs_1","text":"summary","summary_index":0}|}
+         with
+         | [ Ok (P.Codex_sse.Reasoning_summary_done { text = "summary"; _ }) ] -> true
+         | _ -> false)
+     && (match
+           parse
+             {|{"type":"response.custom_tool_call_input.delta","item_id":"ctc_1","call_id":"call_1","delta":"{}"}|}
+         with
+         | [ Ok (P.Codex_sse.Tool_call_input_delta { delta = "{}"; _ }) ] -> true
+         | _ -> false));
+  check "unit api bridge quota rate workspace cloudflare"
+    (let module E = P.Codex_api_error in
+     let map status headers body =
+       E.map_transport_http ~status ~headers ~body ()
+     in
+     (match map 429 [] {|{"error":{"type":"insufficient_quota","code":"api_key_spend_limit_exceeded"}}|} with
+      | E.Err_spend_limit_exceeded E.Api_key_scope, _ -> true
+      | _ -> false)
+     && (match map 429 [] {|{"error":{"type":"rate_limit_error","code":"slow_down"}}|} with
+         | E.Err_retry_limit { status = 429; _ }, _ -> true
+         | _ -> false)
+     && (match
+           map 403 [ ("x-request-id", "req-403") ]
+             {|{"detail":{"code":"invalid_workspace_selected"}}|}
+         with
+         | E.Err_workspace_access_denied r, _ ->
+             contains (E.unexpected_response_to_string r) "req-403"
+         | _ -> false)
+     && (match map 403 [] "" with
+         | E.Err_workspace_access_denied _, _ -> false
+         | _ -> true)
+     && (match
+           E.map_transport_http ~url:"http://example.com/blocked" ~status:403
+             ~headers:[ ("cf-ray", "ray-id") ]
+             ~body:"<html><body>Cloudflare error: Sorry, you have been blocked</body></html>"
+             ()
+         with
+         | E.Err_unexpected_status r, _ ->
+             r.user_message
+             = Some
+                 "Access blocked by Cloudflare. This usually happens when \
+                  connecting from a restricted region (status 403 Forbidden)"
+         | _ -> false)
+     && (match E.map_api_error (E.Server_overloaded { retry_after_seconds = None }) with
+         | E.Err_server_overloaded, None -> true
+         | _ -> false));
+
+  check "unit proxy no_proxy pac direct unsupported table"
+    (let module PP = P.Codex_platform_proxy in
+     let origin = { PP.scheme = "https"; host = "auth.openai.com"; port = 443 } in
+     PP.no_proxy_matches_origin "auth.openai.com" origin
+     && not (PP.no_proxy_matches_origin "openai.com" origin)
+     && PP.no_proxy_matches_origin ".openai.com" origin
+     && PP.no_proxy_matches_origin "*.openai.com" origin
+     && PP.no_proxy_matches_origin "auth.openai.com:443" origin
+     && not (PP.no_proxy_matches_origin "auth.openai.com:8443" origin)
+     && PP.parse_proxy_list "HTTPS proxy.internal:8443" "https"
+        = PP.Pl_proxy "https://proxy.internal:8443"
+     && PP.parse_proxy_list "DIRECT; PROXY proxy.internal:8080" "https"
+        = PP.Pl_direct
+     && PP.parse_proxy_list "SOCKS proxy.internal:1080" "https"
+        = PP.Pl_unsupported_scheme);
+  check "unit aws retryable classification and sigv4 session token"
+    (let module B = P.Codex_bedrock in
+     B.aws_auth_error_is_retryable (B.Credentials_error "boom")
+     && not (B.aws_auth_error_is_retryable (B.Invalid_url "x"))
+     && (match
+           B.sigv4_sign
+             ~keys:
+               {
+                 B.access_key_id = "SYNTHETICKEYID";
+                 secret_access_key = "synthetic-secret";
+                 session_token = Some "synthetic-session";
+               }
+             ~region:"us-east-1" ~service:"bedrock" ~meth:"POST"
+             ~url:"https://bedrock-runtime.us-east-1.amazonaws.com/model/x/invoke"
+             ~headers:[ ("content-type", "application/json") ] ~body:"{}"
+             ~amz_date:"20260101T000000Z" ~date_stamp:"20260101"
+         with
+         | Ok headers ->
+             List.exists
+               (fun (k, v) ->
+                 String.lowercase_ascii k = "x-amz-security-token"
+                 && v = "synthetic-session")
+               headers
+             && List.exists
+                  (fun (k, _) -> String.lowercase_ascii k = "authorization")
+                  headers
+         | Error _ -> false));
+  check "unit agent identity registration urls and retryable status"
+    (let module A = P.Codex_agent_identity in
+     A.agent_registration_url "https://auth.openai.com/api/accounts"
+     = "https://auth.openai.com/api/accounts/v1/agent/register"
+     && A.is_retryable_registration_status 429
+     && A.is_retryable_registration_status 503
+     && not (A.is_retryable_registration_status 400)
+     && not (A.is_retryable_registration_status 401));
+  check "unit provider merge custom and retry caps"
+    (let module I = P.Codex_provider_info in
+     let builtins = I.built_in_model_providers ~version:"0.0.0-test" None in
+     (match
+        I.merge_configured_model_providers
+          ~is_allowed_chatgpt_host:(fun _ -> false) builtins
+          [ ("custom", { I.default with name = "Custom" }) ]
+      with
+      | Ok providers -> List.mem_assoc "custom" providers
+      | Error _ -> false)
+     && I.request_max_retries { I.default with request_max_retries = Some 1000L }
+        = 100L
+     && I.stream_max_retries { I.default with stream_max_retries = Some 1000L }
+        = 100L
+     && I.request_max_retries I.default = 4L
+     && I.stream_max_retries I.default = 5L
+     && I.websocket_connect_timeout_ms I.default = 15000L);
+  check "unit unauthenticated and bearer auth headers"
+    (P.Codex_provider_runtime.unauthenticated_auth_headers = []
+     && P.Codex_provider_runtime.bearer_auth_headers
+          (P.Codex_provider_runtime.bearer_auth_provider_new "synthetic")
+        = [ ("authorization", "Bearer synthetic") ]);
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;

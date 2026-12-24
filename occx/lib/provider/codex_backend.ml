@@ -238,6 +238,14 @@ type secrets_backend_kind = Local_backend
 let is_alnum c =
   (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 
+(* Regex \b: previous byte is not a word byte [A-Za-z0-9_]. *)
+let word_boundary_before input i =
+  i = 0 || not (is_alnum input.[i - 1] || input.[i - 1] = '_')
+
+let word_boundary_after input i =
+  i >= String.length input
+  || not (is_alnum input.[i] || input.[i] = '_')
+
 let redact_bearer_tokens input =
   let lower = String.lowercase_ascii input in
   let buf = Buffer.create (String.length input) in
@@ -245,7 +253,8 @@ let redact_bearer_tokens input =
   let rec go i =
     if i >= n then Buffer.contents buf
     else if
-      i + 6 <= n && String.sub lower i 6 = "bearer"
+      word_boundary_before input i
+      && i + 6 <= n && String.sub lower i 6 = "bearer"
       && i + 6 < n && (input.[i + 6] = ' ' || input.[i + 6] = '\t')
     then begin
       let j = ref (i + 6) in
@@ -310,7 +319,10 @@ let redact_aws_access_key_ids input =
   let n = String.length input in
   let rec go i =
     if i >= n then Buffer.contents buf
-    else if i + 20 <= n && String.sub input i 4 = "AKIA" then begin
+    else if
+      word_boundary_before input i && i + 20 <= n
+      && String.sub input i 4 = "AKIA" && word_boundary_after input (i + 20)
+    then begin
       let ok = ref true in
       for k = i + 4 to i + 19 do
         let c = input.[k] in
@@ -333,9 +345,77 @@ let redact_aws_access_key_ids input =
   in
   go 0
 
+
+(* SECRET_ASSIGNMENT_REGEX: keyword (api key / token / secret /
+   password) at a word boundary, separator, optional quote and
+   8+ non-space value bytes; keyword/separator/quote preserved. *)
+let redact_secret_assignments input =
+  let lower = String.lowercase_ascii input in
+  let n = String.length input in
+  let keywords = [ "api_key"; "api-key"; "apikey"; "token"; "secret"; "password" ] in
+  let is_ws c =
+    c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\012'
+  in
+  let buf = Buffer.create n in
+  let rec go i =
+    if i >= n then Buffer.contents buf
+    else
+      let keyword =
+        if word_boundary_before input i then
+          List.find_opt
+            (fun kw ->
+              let m = String.length kw in
+              i + m <= n && String.sub lower i m = kw
+              && word_boundary_after input (i + m))
+            keywords
+        else None
+      in
+      match keyword with
+      | None ->
+          Buffer.add_char buf input.[i];
+          go (i + 1)
+      | Some kw ->
+          let j = ref (i + String.length kw) in
+          while !j < n && is_ws input.[!j] do
+            incr j
+          done;
+          if !j < n && (input.[!j] = ':' || input.[!j] = '=') then begin
+            incr j;
+            while !j < n && is_ws input.[!j] do
+              incr j
+            done;
+            let quote_end =
+              if !j < n && (input.[!j] = '"' || input.[!j] = '\'')
+              then !j + 1
+              else !j
+            in
+            let k = ref quote_end in
+            while
+              !k < n && not (is_ws input.[!k])
+              && input.[!k] <> '"' && input.[!k] <> '\''
+            do
+              incr k
+            done;
+            if !k - quote_end >= 8 then begin
+              Buffer.add_substring buf input i (quote_end - i);
+              Buffer.add_string buf "[REDACTED_SECRET]";
+              go !k
+            end
+            else begin
+              Buffer.add_char buf input.[i];
+              go (i + 1)
+            end
+          end
+          else begin
+            Buffer.add_char buf input.[i];
+            go (i + 1)
+          end
+  in
+  go 0
+
 let redact_secrets input =
   input |> redact_bearer_tokens |> redact_openai_keys
-  |> redact_aws_access_key_ids
+  |> redact_aws_access_key_ids |> redact_secret_assignments
 
 (* Local encrypted secrets backend: Codex_secrets_local + Codex_age. *)
 

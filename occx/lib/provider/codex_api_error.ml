@@ -648,40 +648,55 @@ let try_parse_retry_delay message =
   let lower = String.lowercase_ascii message in
   let needle = "try again in" in
   let n = String.length lower and m = String.length needle in
-  let rec find i =
+  let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\012' in
+  let is_digit c = c >= '0' && c <= '9' in
+  (* Regex search semantics: a malformed first occurrence does
+     not stop the scan; the first full match wins. The number is
+     \d+(?:\.\d+)? so a leading dot never matches. *)
+  let rec attempt start =
+    let i = ref start in
+    while !i < n && is_ws lower.[!i] do
+      incr i
+    done;
+    let num_start = !i in
+    while !i < n && is_digit lower.[!i] do
+      incr i
+    done;
+    if !i = num_start then None
+    else begin
+      if
+        !i + 1 < n && lower.[!i] = '.' && is_digit lower.[!i + 1]
+      then begin
+        incr i;
+        while !i < n && is_digit lower.[!i] do
+          incr i
+        done
+      end;
+      match
+        float_of_string_opt (String.sub lower num_start (!i - num_start))
+      with
+      | None -> None
+      | Some value ->
+          while !i < n && is_ws lower.[!i] do
+            incr i
+          done;
+          let rest = String.sub lower !i (n - !i) in
+          if U.starts_with ~prefix:"ms" rest then Some (value /. 1000.0)
+          else if
+            U.starts_with ~prefix:"second" rest
+            || U.starts_with ~prefix:"s" rest
+          then Some value
+          else None
+    end
+  and find i =
     if i + m > n then None
-    else if String.sub lower i m = needle then Some (i + m)
+    else if String.sub lower i m = needle then
+      match attempt (i + m) with
+      | Some _ as hit -> hit
+      | None -> find (i + 1)
     else find (i + 1)
   in
-  match find 0 with
-  | None -> None
-  | Some start ->
-      let i = ref start in
-      while !i < n && (lower.[!i] = ' ' || lower.[!i] = '\t') do
-        incr i
-      done;
-      let num_start = !i in
-      while
-        !i < n
-        && ((lower.[!i] >= '0' && lower.[!i] <= '9') || lower.[!i] = '.')
-      do
-        incr i
-      done;
-      if !i = num_start then None
-      else
-        match float_of_string_opt (String.sub lower num_start (!i - num_start)) with
-        | None -> None
-        | Some value ->
-            while !i < n && (lower.[!i] = ' ' || lower.[!i] = '\t') do
-              incr i
-            done;
-            let rest = String.sub lower !i (n - !i) in
-            if U.starts_with ~prefix:"ms" rest then Some (value /. 1000.0)
-            else if
-              U.starts_with ~prefix:"second" rest
-              || U.starts_with ~prefix:"s" rest
-            then Some value
-            else None
+  find 0
 
 (* parse_error_event (responses_error.rs): recognized statusless
    error events; unknown notifications are not failures. *)

@@ -1,0 +1,218 @@
+# Provider unit-test surface scan — verdict registry (2026-12-24)
+
+Upstream baseline openai/codex 52baeae; occx head 4512af83.
+Scope rule: main-path + true-difference clusters only; semantic
+1:1 against upstream assertion semantics, pinned in occx
+selftest form (no upstream test-code shape copied, synthetic
+tokens only). Upstream provider-related test census: 1,254
+cases in 19 crates (login 320, codex-api 294, model-provider
+153, http-client 149, models-manager 67, backend-client 57,
+model-provider-info 47, responses-api-proxy 33,
+workload-identity 23, websocket-client 18, ollama 16,
+agent-identity 16, websocket-auth 14, secrets 12, aws-auth 11,
+keyring-store 9, lmstudio 8, chatgpt 7). This scan selects the
+118-case subset below; the rest is async/live/concurrency,
+platform-native, or already covered by the differential
+registry (DIFFERENTIAL-VERDICT.md, 174 entries) and the 178
+pre-existing selftest checks.
+
+Verdicts: consistent = occx matches upstream assertion
+semantics (pinned); true-diff-fixed = was a real difference,
+fixed in this line and pinned; drift = registered version
+skew, not a defect; blocked = cannot be decided by a unit
+probe here (live credentials, async stream timing, native
+keyring, root-owned rendering, TLS environment).
+
+Selftest: 178 -> 196 checks, all pass; the 178 baseline check
+names are unchanged and still pass (no regression). New pins
+are the 18 `unit ...` checks in codex_provider_selftest.ml.
+
+## True-difference roots found and fixed (this line only)
+
+- R1 retry-delay parser (codex_api_error.try_parse_retry_delay):
+  hand-rolled scan accepted a leading-dot number, stopped at a
+  malformed first "try again in" occurrence, and treated only
+  space/tab as regex \s. Now regex search semantics: first full
+  match wins, \d+(\.\d+)?, full \s class.
+- R2 secret redaction (codex_backend.redact_secrets): bearer
+  match lacked the \b word boundary (NotABearer false
+  positive), AWS key match lacked both \b boundaries, and the
+  secret-assignment pattern (api key/token/secret/password
+  assignments) was missing entirely. All three restored;
+  keyword/separator/quote preserved on assignment redaction.
+- R3 gateway OAuth validation (codex_provider_info.
+  validate_gateway_oauth): secondary delivery header was never
+  checked (reserved/invalid names accepted), duplicate
+  http_headers/env_http_headers collisions were accepted,
+  model_catalog_url/usage_url origin enforcement for
+  gateway-origin credentials was missing,
+  device_authorization_url was not validated, and the
+  openai_delivery gate was missing. Endpoint URL validation
+  now delegates to the Codex_http_client transcription
+  (userinfo/fragment/host checks, verbatim wording, URL never
+  echoed) instead of the weaker local prefix check.
+
+## Per-case verdicts (118 selected)
+
+### login token_data + access_token (15) — consistent
+legacy_account_token_record_has_no_inferred_oauth_provenance,
+id_token_info_parses_email_and_plan, _go_plan,
+_hc_plan_as_enterprise, _ent26_plan,
+_usage_based_business_plans, _enterprise_cbp_automation_plan,
+_self_serve_business_prolite_plan, _handles_missing_fields,
+_parses_fedramp_account_claim, jwt_expiration_parses_exp_claim,
+_handles_missing_exp, _rejects_malformed_jwt,
+workspace_account_detection_matches_workspace_plans,
+classifies_personal_access_tokens_by_prefix.
+Note: "hc" is a serde alias of Enterprise upstream, so the raw
+value normalizes to "enterprise" on both sides.
+
+### model-provider-info gateway_oauth (8)
+parses_header_and_cookie_delivery consistent;
+a_remote_device_authorization_url_requires_https
+true-diff-fixed (R3); rejects_unsafe_endpoints_and_delivery_
+collisions true-diff-fixed (R3);
+credential_export_rejects_oauth_settings consistent
+(expecting wording; TOML decode itself is config-line overlap,
+registered only); gateway_bearer_requires_the_model_catalog_
+to_share_its_origin true-diff-fixed (R3);
+omitted_delivery_rejects_an_existing_provider_bearer
+consistent; usage_url_follows_the_gateway_credential_origin_
+policy true-diff-fixed (R3); usage_url_rejects_builtin_
+providers consistent.
+
+### model-provider-info main path (14) — consistent
+test_deserialize_chat_wire_api_shows_helpful_error,
+test_deserialize_websocket_connect_timeout (default 15s),
+test_personal_access_token_uses_chatgpt_codex_base_url,
+test_header_auth_uses_chatgpt_codex_base_url,
+codex_backend_routes_require_codex_base_url,
+test_uses_openai_actor_authorization,
+test_built_in_model_providers_include_amazon_bedrock_
+endpoints, _include_amazon_bedrock_runtime,
+test_merge_configured_model_providers_adds_custom_provider,
+test_validate_provider_aws_rejects_websockets,
+test_deserialize_provider_auth_config_allows_zero_refresh_
+interval, cyber_access_program_capability_uses_provider_
+identity_and_explicit_overrides, request/stream retry caps
+(100) and defaults (4/5) from the deserialize cases.
+TOML-shape deserialize cases (ollama/azure/example/aws) are
+config-line overlap: registered only, not re-pinned here.
+
+### codex-api SSE + error parser (17)
+parses_items_and_completed, parses_reasoning_summary_done,
+parses_tool_call_input_deltas (custom-tool delta emitted,
+function-call-arguments delta ignored), context_window_error_
+is_fatal, context_window_error_with_newline_is_fatal,
+quota_exceeded_error_is_fatal, cyber_policy_error_uses_
+fallback_for_empty_message, malformed_failed_responses_use_
+stream_error, test_try_parse_retry_delay,
+test_try_parse_retry_delay_no_delay (seconds form),
+test_try_parse_retry_delay_azure — consistent, except the
+retry-delay edge semantics beyond the three upstream cases
+are true-diff-fixed (R1). error_when_missing_completed and
+emits_completed_without_stream_end: blocked (async stream
+timing surface, root transport; stream-closed wording itself
+is pinned in the baseline selftest). Safety-buffering and
+model-verification metadata cases: consistent via baseline
+pins (sse metadata events order).
+
+### codex-api api_bridge (8) — consistent
+map_api_error_maps_server_overloaded,
+map_api_error_distinguishes_http_quota_errors_from_rate_
+limits (incl. spend-limit scopes via terminal provider
+error, slow_down as retry-limit),
+only_an_explicit_workspace_403_stops_retries (detail/error
+code and x-error-json arms; empty/other 403 stays
+unexpected), map_api_error_maps_cloudflare_blocked_response_
+to_user_message, 429 quota ladder baseline pin. Spend-scope
+protocol mapping (CodexErrorInfo) is protocol-line overlap:
+registered only.
+
+### models-manager (9) — consistent
+get_model_info_matches_namespaced_suffix,
+_matches_hyphenated_provider_namespace_suffix,
+_rejects_multi_segment_namespace_suffix_matching,
+refresh_available_models_sorts_by_priority (visible sort),
+build_available_models_picks_default_after_hiding_hidden_
+models (visibility filter), bundled_models_json_roundtrips
+(all bundled slugs round-trip). Cache TTL/etag/refresh
+concurrency cases: blocked for unit probe (manager async
+surface; refresh-strategy gate pinned in baseline).
+
+### ollama + secrets (6)
+supports_responses_for_dev_zero,
+does_not_support_responses_before_cutoff,
+supports_responses_at_or_after_cutoff,
+test_base_url_to_host_root — consistent.
+redacts_supported_bearer_tokens, avoids_bearer_false_
+positives — true-diff-fixed (R2).
+
+### websocket-auth (7) — consistent
+capability_token_args_require_token_file_or_hash,
+_reject_multiple_token_sources, _reject_malformed_token_hash,
+capability_token_hash_policy_authorizes_matching_bearer_
+token (401 on mismatch),
+signed_bearer_args_default_clock_skew_and_trim_optional_
+claims (30s default, trim-to-none),
+validate_signed_bearer_secret_rejects_short_secret
+(InvalidInput, 32-byte floor),
+detects_unauthenticated_non_loopback_listener.
+Signed-bearer JWT verify cases: consistent via baseline
+websocket pins; not re-pinned.
+
+### http-client outbound proxy (6) — consistent
+no_proxy_matches_exact_suffix_wildcard_and_port (bare parent
+domain does not match), parses_pac_proxy_tokens,
+reports_direct_and_unsupported_proxy_tokens,
+proxy_env_value casing precedence (baseline pin),
+parse_proxy_list directive/socks/key-token (baseline pins).
+
+### aws-auth + agent-identity (7) — consistent
+sign_adds_sigv4_headers_and_preserves_existing_headers
+(baseline sigv4 vector), sign_includes_session_token_when_
+credentials_have_one, credentials_provider_failures_are_
+retryable, deterministic_aws_auth_errors_are_not_retryable,
+agent_registration_url_appends_to_authapi_base_url,
+retryable_registration_error_accepts_429_and_5xx,
+_rejects_hard_failures. IMDS/SSO/STS network-policy cases:
+blocked-live.
+
+### model-provider auth (4) — consistent
+unauthenticated_auth_provider_adds_no_headers,
+header_auth_adds_predefined_headers (bearer header shape),
+openai_provider_enables_remote_compaction and account-state
+cases via baseline provider pins. Ambient-auth inheritance
+and bootstrap-cooldown cases: blocked (auth-manager async
+surface, root wiring).
+
+### True-difference clusters from the differential registry
+#8/#153 root render/gates: blocked here, root-owned (provider
+supply complete; no unit surface in this line can flip them).
+#28/#53 TLS fingerprint: blocked, environment-bound
+(OpenSSL version), unchanged.
+
+## Counts
+
+Selected 118: consistent 104, true-diff-fixed 6 cases across
+3 roots (R1/R2/R3), drift 0 new, blocked 8 (2 SSE stream
+timing, 3 models cache/refresh async, 2 auth-manager async,
+1 aws network-policy group counted as one cluster case) plus
+the 4 pre-registered differential true differences carried
+as blocked/root above. No previously-consistent case flipped
+to true-diff; baseline 178 checks all still pass.
+
+## Overlap registered only (not replaced)
+
+Config-line TOML provider decode; protocol-line plan-type
+serde and CodexErrorInfo spend mapping; tools/protocol
+config resolution already registered in
+DIFFERENTIAL-VERDICT.md. ococ overlap unchanged.
+
+## Root list for the coordinator
+
+- Root render/gates #8/#153: still needs root consumption of
+  codex_exec_root_supply; provider side unchanged.
+- TLS #28/#53: environment-bound, unchanged.
+- No new root-owned root found in this scan; R1/R2/R3 were
+  provider-line and are fixed in place.
