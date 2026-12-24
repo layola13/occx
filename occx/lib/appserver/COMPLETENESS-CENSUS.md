@@ -116,14 +116,12 @@ Deepening round 8 (thread_processor, protocol common): the last
 modules 2 (12,197 lines) -> 0.
 
 - The 3,419 tests registered here have assertion class only;
-  deepening rounds 2-16 registered 2,917 verdicts in
-  `codex_appserver_census_verdict_registry.ml` (1,057 consistent via
-  selftest pins, 1,860 blocked with concrete live-backend/platform
-  reasons, 0 real differences; round 16 added 156: 51 consistent,
-  105 blocked, clearing turn-cost, windows-sandbox, project,
-  remote-control, analytics, logging, code-mode-host,
-  thread-resume-account, application-network and in-process
-  entries).  The remaining 502 entries have no verdict yet.
+  deepening rounds 2-17 registered 3,076 verdicts in
+  `codex_appserver_census_verdict_registry.ml` (1,127 consistent via
+  selftest pins, 1,949 blocked with concrete live-backend/platform
+  reasons, 0 real differences; round 17 added 159: 70 consistent,
+  89 blocked, clearing every guardian entry).  The remaining 343
+  entries have no verdict yet.
 Deepening round 9 (remote-control transport, protocol v2 wire):
 12 backend/long-tail-note Partial modules (5,616 lines)
 transcribed in
@@ -195,3 +193,13 @@ modules (2,916 lines) transcribed in
 `codex_appserver_remote_control_bootstrap_semantics.ml`;
 generic-note modules stay 0, all 300 inventory modules stay
 Partial, 48 backend/long-tail-note modules (4,921 lines) remain.
+
+Deepening round 17 (guardian review policy, daemon/startup/
+protocol): 21 backend/long-tail-note Partial modules (1,359
+lines) transcribed in
+`codex_appserver_daemon_startup_protocol_semantics.ml`, plus
+guardian policy/scope/threshold/authorization semantics in
+`codex_appserver_guardian_review_policy_semantics.ml` (14
+upstream guardian modules, 1,197 lines); generic-note modules
+stay 0, all 300 inventory modules stay Partial, 27
+backend/long-tail-note modules (3,562 lines) remain.

@@ -74,6 +74,8 @@
   codex_appserver_catalog_filesystem_request_semantics
   codex_appserver_turn_cost_sandbox_project_semantics
   codex_appserver_remote_control_bootstrap_semantics
+  codex_appserver_guardian_review_policy_semantics
+  codex_appserver_daemon_startup_protocol_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

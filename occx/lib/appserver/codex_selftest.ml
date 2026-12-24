@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "2917"
+   check_eq "census verdicts registered" "3076"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1057 && V.blocked_count = 1860
+     (V.consistent_count = 1127 && V.blocked_count = 1949
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -9029,6 +9029,386 @@ for line in sys.stdin:
           ~enable_codex_api_key_env:false
         = `Reuse_policy_manager
      && not B.embedded_configure_bootstrap_api_key_env));
+
+  (* deepening round 17: guardian review policy and
+     daemon/startup/protocol Partial modules; census verdicts
+     clear every guardian entry *)
+  (let module G =
+     Codex_appserver.Codex_appserver_guardian_review_policy_semantics
+   in
+   let module D =
+     Codex_appserver
+     .Codex_appserver_daemon_startup_protocol_semantics
+   in
+   check_eq "deepening17 modules transcribed" "35"
+     (string_of_int
+        (List.length G.transcribed_modules
+        + List.length D.transcribed_modules));
+   check_eq "deepening17 upstream lines transcribed" "2556"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0
+           G.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0
+            D.transcribed_modules));
+   check "guardian review mode and unscored defaults"
+     (G.review_mode_default = G.Disabled
+     && G.review_mode_of_wire "adaptive" = G.Adaptive
+     && G.review_mode_of_wire "future_mode" = G.Unknown_mode
+     && G.unscored_action_default = G.Invalidate_score
+     && G.unscored_action_of_wire "age_score" = G.Age_score
+     && G.unscored_action_of_wire "future" = G.Invalidate_score
+     && G.unscored_score_effect G.Ignore = `Keep_score
+     && G.unscored_score_effect G.Invalidate_score = `Drop_score);
+   check "guardian policy scopes scoring and hardening"
+     (let policy =
+        {
+          G.empty_policy with
+          G.computer_use = Some G.Adaptive;
+          G.other_tools = G.Adaptive;
+        }
+      in
+      G.review_mode_of policy G.Computer_use = G.Adaptive
+      && G.review_mode_of policy G.Shell = G.Disabled
+      && G.review_mode_of policy G.Native_tool = G.Synchronous
+      && G.scoring_enabled policy
+      && G.allows_initial_cua_call policy
+      &&
+      let hardened = G.disable_scoring policy in
+      hardened.G.computer_use = Some G.Synchronous
+      && hardened.G.other_tools = G.Synchronous
+      && not (G.scoring_enabled hardened));
+   check "guardian scope classification"
+     (G.scope_for_mcp_connector ~node_repl_backed:true
+      = G.Computer_use
+     && G.scope_for_mcp_connector ~node_repl_backed:false = G.Mcp
+     && G.scope_for_tool ~name:"exec_command" ~namespace:None
+          ~is_default_namespace:true ~node_repl_backed:false
+        = Some G.Shell
+     && G.scope_for_tool ~name:"apply_patch" ~namespace:None
+          ~is_default_namespace:true ~node_repl_backed:false
+        = Some G.File_changes
+     && G.scope_for_tool ~name:"mcp__srv__tool" ~namespace:None
+          ~is_default_namespace:true ~node_repl_backed:false
+        = Some G.Mcp
+     && G.scope_for_tool ~name:"request_permissions"
+          ~namespace:(Some "permissions")
+          ~is_default_namespace:false ~node_repl_backed:false
+        = Some G.Permissions
+     && G.scope_for_tool ~name:"spawn_agent" ~namespace:None
+          ~is_default_namespace:true ~node_repl_backed:false
+        = None
+     && G.scope_for_multi_agent_tool ~name:"spawn_agent"
+          ~namespace:None ~configured_namespace:None
+          ~is_default_namespace:true
+        = Some G.Native_tool
+     && G.scope_for_approval_action `Network_access = G.Network);
+   check "guardian legacy loader and catalog precedence"
+     (let legacy =
+        G.legacy_default_policy ~computer_use_only:true
+          ~sandboxed_exec_commands:true
+      in
+      legacy.G.computer_use = Some G.Adaptive
+      && legacy.G.shell = Some G.Synchronous
+      && legacy.G.unscored = G.Ignore
+      && legacy.G.initial_cua_call = Some true
+      && legacy.G.sandboxed_exec_commands = Some false
+      &&
+      let all =
+        G.legacy_default_policy ~computer_use_only:false
+          ~sandboxed_exec_commands:true
+      in
+      all.G.shell = Some G.Adaptive && all.G.unscored = G.Age_score
+      && all.G.sandboxed_exec_commands = Some true
+      &&
+      let resolved =
+        G.resolve_policy ~catalog:None ~legacy_default:legacy
+          ~scoring_disabled:true
+          ~node_repl_auto_review_required:true
+          ~disables_all_scoring:false ~auto_review_required:false
+      in
+      resolved.G.computer_use = Some G.Synchronous
+      &&
+      let catalog =
+        G.resolve_policy ~catalog:(Some legacy)
+          ~legacy_default:all ~scoring_disabled:true
+          ~node_repl_auto_review_required:false
+          ~disables_all_scoring:false ~auto_review_required:false
+      in
+      catalog.G.computer_use = Some G.Adaptive);
+   check "guardian managed constraints and required model"
+     (let legacy =
+        G.legacy_default_policy ~computer_use_only:true
+          ~sandboxed_exec_commands:false
+      in
+      let required =
+        G.constrain_policy ~disables_all_scoring:false
+          ~auto_review_required:true legacy
+      in
+      required.G.computer_use = Some G.Adaptive
+      && required.G.shell = Some G.Synchronous
+      && required.G.other_tools = G.Synchronous
+      &&
+      let disabled =
+        G.constrain_policy ~disables_all_scoring:true
+          ~auto_review_required:false legacy
+      in
+      disabled.G.computer_use = Some G.Synchronous
+      && G.computer_use_review_required ~catalog:None
+           ~node_repl_auto_review_required:true
+      && not
+           (G.computer_use_review_required
+              ~catalog:(Some G.empty_policy)
+              ~node_repl_auto_review_required:true));
+   check "guardian adaptive score threshold and allowance"
+     (G.action_decision ~mode:G.Adaptive
+        ~score_basis_points:(Some 100) ~threshold_basis_points:7500
+        ~authorization_current:true
+        ~initial_allowance_available:false
+      = `Allow_with_current_low_score
+     && G.action_decision ~mode:G.Adaptive
+          ~score_basis_points:(Some 7500)
+          ~threshold_basis_points:7500 ~authorization_current:true
+          ~initial_allowance_available:true
+        = `Synchronous_review
+     && G.action_decision ~mode:G.Adaptive
+          ~score_basis_points:(Some 100)
+          ~threshold_basis_points:7500 ~authorization_current:false
+          ~initial_allowance_available:true
+        = `Synchronous_review
+     && G.action_decision ~mode:G.Adaptive ~score_basis_points:None
+          ~threshold_basis_points:7500 ~authorization_current:false
+          ~initial_allowance_available:true
+        = `Allow_initial_cua_call
+     && G.action_decision ~mode:G.Unknown_mode
+          ~score_basis_points:(Some 0) ~threshold_basis_points:7500
+          ~authorization_current:true
+          ~initial_allowance_available:true
+        = `Synchronous_review
+     && G.action_decision ~mode:G.Disabled ~score_basis_points:None
+          ~threshold_basis_points:7500 ~authorization_current:false
+          ~initial_allowance_available:false
+        = `No_guardian_review
+     && not
+          (G.initial_allowance_after ~allowance:true
+             ~scope:G.Computer_use ~synchronous_call:true)
+     && G.user_approval_skips_async ~reviewer_is_user:true
+     && G.full_access_effective ~has_full_access:true
+          ~require_guardian:true ~encrypted_mcp_call:false
+     && not
+          (G.full_access_effective ~has_full_access:true
+             ~require_guardian:true ~encrypted_mcp_call:true));
+   check "guardian authorization currency and sync forcing"
+     (let auth =
+        {
+          G.permissions = "p";
+          G.settings = "s";
+          G.environments = [ "local" ];
+          G.local_version = 1;
+          G.review_context_revision = 2;
+          G.root_version = Some 3;
+          G.root_review_context_revision = Some 4;
+          G.model_slug = Some "m";
+          G.retained_context_complete = true;
+        }
+      in
+      G.authorization_is_current auth auth
+      && not
+           (G.authorization_is_current auth
+              { auth with G.local_version = 2 })
+      &&
+      let assessment =
+        { G.requires_review = false; G.authorization = auth }
+      in
+      not
+        (G.serving_requires_synchronous ~assessment
+           ~permissions:(Some "p") ~current_authorization:auth
+           ~mcp_owner_permissions:(Some "p"))
+      && G.serving_requires_synchronous ~assessment
+           ~permissions:(Some "other") ~current_authorization:auth
+           ~mcp_owner_permissions:None
+      && G.serving_requires_synchronous ~assessment
+           ~permissions:(Some "p") ~current_authorization:auth
+           ~mcp_owner_permissions:(Some "other")
+      && G.require_guardian ~requested:false
+           ~model_requires_review:true ~user_reviewer_forbidden:false
+      && G.require_synchronous_review ~requested:false
+           ~hook_rewrote_input:true ~attached_reviewer_present:false
+      && G.final_decision ~cancelled:true (Some `Allow)
+         = Some `Abort
+      && G.final_decision ~cancelled:false None = None
+      && not G.routing_cookie_serialized);
+   check "guardian reviewer and policy text resolution"
+     (G.resolve_reviewer ~requested:`User ~model_required:true
+        ~requested_allowed:true ~requirements_value:`User
+        ~result_allowed:(fun _ -> true)
+      = Ok `Auto_review
+     && G.resolve_reviewer ~requested:`User ~model_required:false
+          ~requested_allowed:false ~requirements_value:`Auto_review
+          ~result_allowed:(fun _ -> true)
+        = Ok `Auto_review
+     && (match
+           G.resolve_reviewer ~requested:`User ~model_required:false
+             ~requested_allowed:true ~requirements_value:`User
+             ~result_allowed:(fun _ -> false)
+         with
+        | Error _ -> true
+        | Ok _ -> false)
+     && G.resolve_policy_text ~requirements_policy:(Some " req ")
+          ~fallback_policy:(Some "fallback")
+          ~requirements_extra:(Some " extra ")
+        = (Some "req", Some "extra")
+     && G.resolve_policy_text ~requirements_policy:None
+          ~fallback_policy:(Some " fallback ")
+          ~requirements_extra:(Some "  ")
+        = (Some "fallback", None)
+     && G.requires_trusted_template ~managed_policy_present:false
+          ~extra_policy:(Some " x ")
+     && not
+          (G.allows_guardian_threshold
+             ~origin_is_explicit_config:true ~catalog_pinned:false
+             ~trusted_template_required:true ~managed_fallback:false)
+     && G.fallback_layer_projection `Omitted = None
+     && G.fallback_layer_projection (`Table (Some "p"))
+        = Some (`Table (Some "p"))
+     && G.snapshot_rejects_older ~published_revision:5
+          ~incoming_revision:4);
+   check "guardian v2 config history and analytics shapes"
+     (G.async_classifier_mode_effective G.Snapshot = G.Conversation
+     && G.async_history_projection_cap ~token_limit:1000
+          ~reported_usage:500
+        = 20500
+     && G.checkpoint_debug ~item_count:3
+        = "GuardianHistoryCheckpoint { items: 3 }"
+     && not
+          (G.guardian_history_checkpoint_present
+             ~trusted_guardian_reviewer:true
+             ~history_has_checkpoint:true)
+     && G.guardian_root_history_version ~uses_v2_runtime:false
+          ~thread_id:"t" ~reset_version:1
+        = None
+     && G.guardian_fork_history_order ~has_world_state:true
+          ~has_reference_context:false
+        = [ "compacted"; "world_state"; "token_count" ]
+     && G.transcript_format_wire G.Line = "line"
+     && not G.guardian_v2_event_carries_prompt
+     && G.guardian_policy_fragment_role = "developer");
+   check "tracing span and codex home metrics decisions"
+     (D.transport_name `Unix_socket = "unix_socket"
+     && D.transport_name `In_process = "in-process"
+     && D.span_client_info ~initialize:(Some "init")
+          ~session:(Some "session")
+        = Some "init"
+     && D.initialize_info_admitted ~method_name:"initialize"
+          ~params_present:true ~params_parse:true
+     && not
+          (D.initialize_info_admitted ~method_name:"thread/start"
+             ~params_present:true ~params_parse:true)
+     && D.parent_context_source ~has_traceparent:true
+          ~carrier_valid:false ~env_present:true
+        = `Ignored_invalid_carrier
+     && D.parent_context_source ~has_traceparent:false
+          ~carrier_valid:false ~env_present:true
+        = `Env_context
+     && D.codex_home_root_action `Not_found = `Skip_zero
+     && D.codex_home_root_action `Cancelled = `Abort_no_samples
+     && D.codex_home_entry_action ~is_dir:false ~is_file:true
+        = `Add_length
+     && D.codex_home_compression_tag ~feature_enabled:true = "true"
+     && List.length D.codex_home_size_boundaries = 7);
+   check "daemon recovery snapshot and continuation gates"
+     (D.daemon_recovery_handoff ~read_ok:false
+        ~remove_result:`Removed
+      = `Restore_empty
+     && D.daemon_recovery_handoff ~read_ok:true
+          ~remove_result:(`Other "denied")
+        = `Fail_startup
+     && D.daemon_snapshot_candidate ~ephemeral:false
+          ~has_parent:false ~non_root_agent:false
+          ~pending_unload:false ~loaded:true ~persist_ok:true
+     && not
+          (D.daemon_snapshot_candidate ~ephemeral:true
+             ~has_parent:false ~non_root_agent:false
+             ~pending_unload:false ~loaded:true ~persist_ok:true)
+     && D.daemon_continuation_admitted ~thread_parses:true
+          ~loaded:true ~has_rollout_path:true ~history_reads:true
+          ~last_started_is_saved:true ~terminal_since_start:false
+          ~has_previous_context:true
+          ~single_local_from_thread_environment:true
+          ~environment_matches_saved:true
+          ~permission_profile_unchanged:true
+     && not
+          (D.daemon_continuation_admitted ~thread_parses:true
+             ~loaded:true ~has_rollout_path:true ~history_reads:true
+             ~last_started_is_saved:true ~terminal_since_start:true
+             ~has_previous_context:true
+             ~single_local_from_thread_environment:true
+             ~environment_matches_saved:true
+             ~permission_profile_unchanged:true)
+     && D.daemon_continuation_outcome `Started = `Warn_resuming
+     && D.daemon_continuation_outcome `Steered = `Unreachable);
+   check "external auth image url and daemon limit decisions"
+     (D.external_auth_refresh_timeout_secs = 10
+     && D.external_auth_error (`Failed_code 401)
+        = "auth refresh request failed: code=401"
+     && D.external_auth_error `Invalid_response
+        = "invalid auth refresh response"
+     && D.is_remote_image_url "HTTPS://example.com/x.png"
+     && not (D.is_remote_image_url "data:image/png;base64,AA==")
+     && not (D.is_remote_image_url "file:///tmp/x.png")
+     && D.nofile_target ~soft:1024 ~hard:1048576 = 4096
+     && D.nofile_target ~soft:8192 ~hard:1048576 = 8192
+     && not (D.nofile_needs_raise ~soft:4096 ~hard:4096));
+   check "startup notify request error and goal decisions"
+     (D.startup_db_error_message ~database_path:"/db"
+        ~detail:"corrupt"
+      = "failed to initialize sqlite local db at /db: corrupt"
+     && D.startup_warning_thread_id = None
+     && D.notification_media_rewritten `Item_completed
+     && not (D.notification_media_rewritten `Other)
+     && not (D.notification_content_retained `Input_image)
+     && D.notification_content_retained `Local_image
+     && not
+          (D.notification_mcp_item_retained ~item_type:(Some "text")
+             ~has_resource_blob:true)
+     && D.notify_capture_args [ "out"; "payload" ]
+        = Ok ("out", "payload")
+     && D.notify_capture_args [ "out" ]
+        = Error "expected payload as final argument"
+     && D.notify_capture_temp_path "out" = "out.tmp"
+     && D.environment_selection_error (`Invalid_request "bad env")
+        = (-32600, "bad env")
+     && fst (D.environment_selection_error (`Other "boom")) = -32603
+     && D.fork_goal_inheritance ~goal_present:true
+          ~objective_valid:false
+        = `Skip_invalid_objective
+     && D.goal_update_route ~loaded:false = `Rollout_append
+     && D.goal_update_error (`Not_found "t1")
+        = "thread not found: t1");
+   check "protocol v2 application use-config diagnostics memory review"
+     (D.application_domain_allowed ~enabled:true
+        ~permission:(Some `Allow)
+     && not
+          (D.application_domain_allowed ~enabled:true
+             ~permission:(Some `Deny))
+     && D.use_config_policy ~entry:None ~default:(Some `Deny)
+        = Some `Deny
+     && D.server_diagnostics_params_fields = []
+     && D.memory_summary_present ~enabled:true
+          ~summary:(Some "  ")
+        = None
+     && D.memory_summary_present ~enabled:false
+          ~summary:(Some "summary")
+        = None
+     && D.memory_status_ready ~consolidated:20
+          ~min_consolidated:None
+     && not
+          (D.memory_status_ready ~consolidated:19
+             ~min_consolidated:None)
+     && D.review_delivery_admitted None
+     && not (D.review_delivery_admitted (Some `Other))
+     && D.review_target_wire (`Base_branch "main") = "baseBranch"
+     && not (D.review_target_valid (`Custom "  "))
+     && D.review_target_valid `Uncommitted_changes));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

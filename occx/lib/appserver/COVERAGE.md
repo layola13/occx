@@ -5041,3 +5041,47 @@ wire semantics):
   build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
   --build-dir ~/workspace/.build-appserver
   occx/lib/appserver/codex_selftest.exe` (independent build dir).
+
+### Completeness deepening round 17 (guardian review policy, daemon/startup/protocol)
+
+- 21 formerly backend/long-tail-note Partial modules (1,359
+  upstream lines) now have behavioral transcription in
+  `codex_appserver_daemon_startup_protocol_semantics.ml`
+  (app_server_tracing, codex_home_metrics, daemon_thread_recovery,
+  external_auth, image_url, managed_daemon, notification_media,
+  startup_error, startup_warnings, bin/notify_capture,
+  daemon_continuation, daemon_snapshot, request_errors,
+  thread_fork_goal, thread_goal_user_context, protocol v2
+  application / browser_use_config / computer_use_config /
+  diagnostics / memory / review), plus guardian semantics in
+  `codex_appserver_guardian_review_policy_semantics.ml` (14
+  upstream guardian modules, 1,197 lines: model policy
+  modes/scopes, legacy loader, managed constraints, adaptive
+  threshold/authorization decisions, reviewer/policy-text
+  resolution, checkpoint lifetimes, transcript/analytics
+  shapes): span shape/client-info precedence/trace parent
+  source, codex-home metric buckets and scan abort rules,
+  daemon snapshot/handoff/continuation admission, external-auth
+  timeout and token-free error mapping, remote image URL gate,
+  nofile limit target, notification media retention table,
+  startup error/warning shapes, notify-capture arg/temp/rename
+  rules, environment-selection error mapping, fork-goal and
+  goal-provenance routes, and the six protocol v2 wire shapes.
+  Live daemon processes, sqlite stores, otel export, client auth
+  round-trip, classifier/reviewer model sessions, websocket
+  warmup and compaction/resume plumbing remain pending.  ococ
+  overlap registered only (no linking).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 21 of them
+  moved to deepening-round-17 behavioral notes; 27
+  backend/long-tail-note modules (3,562 upstream lines) remain.
+- Census verdicts: 2,917 -> 3,076 of 3,419 registered (1,127
+  consistent via selftest pins, 1,949 blocked with concrete
+  live-backend/platform reasons, 0 real differences); 159 new
+  this round (70 consistent, 89 blocked), clearing every
+  guardian census entry.  The remaining 343 census entries stay
+  verdict-less.
+- Selftest: 486 checks, 0 failures (16 new deepening17 pins);
+  build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
+  --build-dir ~/workspace/.build-appserver
+  occx/lib/appserver/codex_selftest.exe` (independent build dir).
