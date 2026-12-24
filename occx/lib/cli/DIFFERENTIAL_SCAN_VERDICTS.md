@@ -1560,3 +1560,105 @@ panic is oracle drift, do not implement); apply_patch argv0
 two-line usage exit 2 (unchanged); tools/sandbox execpolicy
 parse-error starlark wording (unchanged); unarchive fresh-
 home daemon-start hang vs occx immediate error (appserver).
+
+## Fix round 11 (2026-12-24, T3 cli) + pass-12 acceptance prep
+
+Baseline: pass-11 cli 402 registered (一致 204, 版本漂移 101,
+真不同 43, blocked-live 54), head 9d95a25a.  Probes: isolated
+CODEX_HOME under ~/workspace/occx-scan-home/cli11, stdin closed,
+dead proxy 127.0.0.1:18301, oracle vs occx main.exe at head for
+the acceptance matrix (~110 argv across integration/exec
+surfaces); cli selftest for the new arms (473 checks, 0
+failures; /tmp/occx-build-cli, selftest target only -- /tmp
+tmpfs was full from parallel tracks, bin/main not rebuilt).
+
+Pass-12 acceptance measured (no flips): integration/exec
+surfaces byte-exact as in round 10 plus mcp list/get/remove/
+login/logout not-found, plugin add/remove selector errors,
+features enable/disable known+unknown, login --with-api-key /
+--with-access-token empty stdin, execpolicy check empty rules,
+sandbox permission-profile unknown, queue/archive/delete/
+resume/fork not-found, remote-control pair/stop (modulo home
+path), debug clear-memories (modulo home path), unarchive
+not-found now byte-exact on a fresh home (round-10 hang not
+reproduced; integration cluster stays 真不同 for the turn/
+catalog surfaces).  Doctor binary still subset (JSON 3473B vs
+oracle 14249B, 21 checks; --summary 1286B vs 2528B) -- assembly
+supply unchanged, bin adoption still root.  debug prompt-input
+still stub (root/provider), features list / debug models
+catalogs source-newer drift, exec turn auth-preempted
+(root/provider), login --device-auth not wired (provider),
+mcp add --url not wired (config write-back; oracle prints
+added + hint, bearer variant added only, oauth-client-id adds
+callback line + hint).
+
+Cli-side fixes this round (deep-scan guard matrix):
+
+- mcp add/remove name validation (mcp_cmd.rs
+  validate_server_name, already transcribed in Logic but never
+  called by the driver): invalid names bail "invalid server
+  name 'X' (use letters, numbers, '-', '_', ':', '@', '/',
+  '.')" before transport/write/lookup.  get/login/logout do
+  not validate upstream and stay not-found.
+- mcp add output shape: the login-hint line only follows a
+  streamable-HTTP add with unknown login support; stdio adds
+  print just "Added global MCP server 'X'." and a
+  --bearer-token-env-var add prints no hint.  Driver
+  normalises the effect stdout (plugin-list [] precedent);
+  root effect may drop its unconditional hint.
+- plugin marketplace add source guards (core-plugins
+  marketplace_add/source.rs parse_marketplace_source + sparse
+  + local manifest validation): empty source, invalid format
+  (incl. a/b/c), --ref/--sparse on local sources, local
+  resolve failure (os error wording), local file, and local
+  dir without a supported manifest (4 manifest paths) all
+  bail cli-side; valid git/shorthand/local-with-manifest
+  sources delegate Not_cli_owned to the install effect.
+  Previously every add hit the bin stub.
+- clap requires-url shape: mcp add --bearer-token-env-var /
+  --oauth-client-id / --oauth-resource / registration with a
+  stdio command present now renders clap's singular
+  "the following required argument was not provided: url"
+  with root usage (group satisfied by command, member
+  requirement missing); --oauth-client-secret missing order
+  is --oauth-client-id before <COMMAND|--url <URL>>
+  (group-form displays sort after plain gathered displays).
+
+New findings registered this round (7; 5 fixed same round,
+2 drift):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| mcp-add-remove-name-validation | 一致 | integration-tests | bad name add/remove bail byte-exact vs oracle; get/login/logout unvalidated |
+| mcp-add-stdio-hint-shape | 一致 | integration-tests | stdio add prints added line only; bearer url add no hint (root effect for url arm) |
+| marketplace-add-source-guards | 一致 | integration-tests | empty/invalid/ref/sparse/resolve/manifest arms byte-exact vs oracle |
+| mcp-requires-url-singular | 一致 | clap-error | bearer/oauth/resource/registration + stdio command: singular url + root usage |
+| mcp-oauth-secret-missing-order | 一致 | clap-error | client-id before transport group in missing list |
+| exec-stdin-notice-wording | 版本漂移 | exec-tests | oracle "Reading additional input from stdin..."; source/occx "...Close stdin to start the turn." |
+| exec-resume-stdin-context | 版本漂移 | exec-tests | oracle exec resume <id> hi prints no stdin notice pre-trust; source resolve_prompt_with_stdin_context does |
+
+Counts: cli true 43 -> 43 net (+0 new true, no flips),
+registered 402 -> 409 (一致 209, 版本漂移 103, 真不同 43,
+blocked-live 54).  Remaining true clusters unchanged:
+integration suites (12) + exec tests (7) turn surfaces,
+doctor binary assembly adoption (3 + dns), standalone/root
+wiring (6), sandbox launch (2), startup identity/oauth (2),
+miniz/serde goldens (2), broken-pipe / arg0 / legacy-keys /
+execpolicy parse wording (tools/root/sandbox).  Registry .ml
+tables not synced this round (verdict md is the record, as in
+rounds 1-10).
+
+Root supply needed (coordinator): bin doctor effect adopt
+Doctor_assembly.outcome_of_matches_supplied (unchanged,
+oracle 21-check JSON re-measured) -- flips
+doctor-human-report/doctor-json-report/env-proxy-both-cases;
+mcp add --url write-back (config) with hint only when no
+bearer env var, callback line when oauth-client-id present
+(driver normalises stdio/bearer shapes meanwhile); plugin
+marketplace add install effect for valid sources (guards now
+cli-side); exec auth_ready should not pre-empt the turn
+(unchanged); debug prompt-input prompt-construction effect
+(unchanged); login --device-auth flow (provider); sandbox
+execvp "(os error N)" suffix (sandbox); apply_patch argv0
+usage (unchanged); execpolicy parse-error starlark wording
+(unchanged).

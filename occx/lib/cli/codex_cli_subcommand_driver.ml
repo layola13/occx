@@ -944,16 +944,54 @@ let run_mcp (effects : effects) (m : Clap.matches) =
         | Ok out -> ran ~stdout:out 0
         | Error msg -> anyhow_error msg)
   | [ "codex"; "mcp"; "add" ] -> (
-      match effects.mcp_add m with
-      | Ok out -> ran ~stdout:out 0
-      | Error msg -> anyhow_error msg)
-  | [ "codex"; "mcp"; "remove" ] ->
+      (* run_add validates the name before transport/write
+         (mcp_cmd.rs); the login-hint line only follows a
+         streamable-HTTP add whose login support is unknown --
+         a stdio add prints just the added line, and a bearer
+         token env var makes support unsupported (no hint).
+         Normalise the effect stdout to that shape. *)
+      match Logic.validate_mcp_server_name name with
+      | Error msg -> anyhow_error msg
+      | Ok () -> (
+          match effects.mcp_add m with
+          | Ok out ->
+              let added = Logic.mcp_added_message name ^ "\n" in
+              let hint =
+                Printf.sprintf
+                  "MCP server may or may not require login. Run `codex \
+                   mcp login %s` to login.\n"
+                  name
+              in
+              let strip_suffix s suffix =
+                let ls = String.length s and lf = String.length suffix in
+                if ls >= lf && String.sub s (ls - lf) lf = suffix then
+                  String.sub s 0 (ls - lf)
+                else s
+              in
+              let stdout =
+                if
+                  String.length out >= String.length added
+                  && String.sub out 0 (String.length added) = added
+                then
+                  if Clap.get_one m "url" = None then added
+                  else if Clap.get_one m "bearer_token_env_var" <> None
+                  then strip_suffix out hint
+                  else out
+                else out
+              in
+              ran ~stdout 0
+          | Error msg -> anyhow_error msg))
+  | [ "codex"; "mcp"; "remove" ] -> (
+      (* run_remove validates the name before the lookup. *)
+      match Logic.validate_mcp_server_name name with
+      | Error msg -> anyhow_error msg
+      | Ok () ->
       if not known then
         ran ~stdout:(Printf.sprintf "No MCP server named '%s' found.\n" name) 0
       else (
         match effects.mcp_remove ~name with
         | Ok _ -> ran ~stdout:(Logic.mcp_removed_message name ^ "\n") 0
-        | Error msg -> anyhow_error msg)
+        | Error msg -> anyhow_error msg))
   | [ "codex"; "mcp"; "login" ] ->
       if not known then
         anyhow_error (Printf.sprintf "No MCP server named '%s' found." name)
@@ -998,6 +1036,143 @@ let run_plugin (effects : effects) (m : Clap.matches) =
                else out)
             0
       | Error msg -> anyhow_error msg)
+  | [ "codex"; "plugin"; "marketplace"; "add" ] -> (
+      (* parse_marketplace_source + sparse/local validation
+         (core-plugins marketplace_add/source.rs): source
+         classification and its error arms are cli-owned; a
+         valid git or local source delegates to the install
+         effect (config track). *)
+      let raw =
+        Option.value (Clap.get_positional m "source") ~default:""
+      in
+      let source = String.trim raw in
+      let starts prefix s =
+        let lp = String.length prefix in
+        String.length s >= lp && String.sub s 0 lp = prefix
+      in
+      let looks_local s =
+        starts "/" s || starts "./" s || starts "../" s || starts "~/" s
+        || s = "." || s = ".."
+        || (String.length s >= 3
+            && ((s.[0] >= 'a' && s.[0] <= 'z')
+                || (s.[0] >= 'A' && s.[0] <= 'Z'))
+            && s.[1] = ':' && (s.[2] = '\\' || s.[2] = '/'))
+        || starts "\\\\" s
+      in
+      let is_ssh s =
+        starts "ssh://" s
+        || (starts "git@" s && String.contains s ':')
+      in
+      let split_ref s =
+        match String.rindex_opt s '#' with
+        | Some i ->
+            ( String.sub s 0 i,
+              let r =
+                String.trim
+                  (String.sub s (i + 1) (String.length s - i - 1))
+              in
+              if r = "" then None else Some r )
+        | None ->
+            if
+              (not (looks_local s))
+              && (let rec has_scheme i =
+                    i + 2 < String.length s
+                    && ((s.[i] = ':' && s.[i + 1] = '/' && s.[i + 2] = '/')
+                        || has_scheme (i + 1))
+                  in
+                  not (has_scheme 0))
+              && not (is_ssh s)
+            then
+              match String.rindex_opt s '@' with
+              | Some i ->
+                  ( String.sub s 0 i,
+                    let r =
+                      String.trim
+                        (String.sub s (i + 1) (String.length s - i - 1))
+                    in
+                    if r = "" then None else Some r )
+              | None -> (s, None)
+            else (s, None)
+      in
+      if source = "" then
+        anyhow_error "marketplace source must not be empty"
+      else
+        let base, parsed_ref = split_ref source in
+        let ref_name =
+          match Clap.get_one m "ref_name" with
+          | Some _ as r -> r
+          | None -> parsed_ref
+        in
+        let sparse = Clap.get_all m "sparse_paths" <> [] in
+        if looks_local base then
+          if ref_name <> None then
+            anyhow_error
+              "--ref is only supported for git marketplace sources"
+          else
+            let expanded =
+              if starts "~/" base then
+                match Sys.getenv_opt "HOME" with
+                | Some home ->
+                    home ^ String.sub base 1 (String.length base - 1)
+                | None -> base
+              else base
+            in
+            match Unix.realpath expanded with
+            | exception Unix.Unix_error (err, _, _) ->
+                anyhow_error
+                  (Printf.sprintf
+                     "failed to resolve local marketplace source path: %s"
+                     (os_error_display err))
+            | path -> (
+                match (Unix.stat path).Unix.st_kind with
+                | Unix.S_REG ->
+                    anyhow_error
+                      "local marketplace source must be a directory, not \
+                       a file"
+                | _ ->
+                    if sparse then
+                      anyhow_error
+                        "--sparse is only supported for git marketplace \
+                         sources"
+                    else if
+                      List.exists
+                        (fun rel ->
+                          Sys.file_exists (path ^ "/" ^ rel)
+                          && not (Sys.is_directory (path ^ "/" ^ rel)))
+                        [
+                          ".agents/plugins/marketplace.json";
+                          ".agents/plugins/api_marketplace.json";
+                          ".claude-plugin/marketplace.json";
+                          ".cursor-plugin/marketplace.json";
+                        ]
+                    then Not_cli_owned
+                    else
+                      anyhow_error
+                        (Printf.sprintf
+                           "invalid marketplace file `%s`: marketplace \
+                            root does not contain a supported manifest"
+                           path))
+        else if
+          is_ssh base || starts "http://" base || starts "https://" base
+        then Not_cli_owned
+        else
+          let segment_ok seg =
+            seg <> ""
+            && String.for_all
+                 (fun c ->
+                   (c >= 'a' && c <= 'z')
+                   || (c >= 'A' && c <= 'Z')
+                   || (c >= '0' && c <= '9')
+                   || c = '-' || c = '_' || c = '.')
+                 seg
+          in
+          match String.split_on_char '/' base with
+          | [ owner; repo ] when segment_ok owner && segment_ok repo ->
+              Not_cli_owned
+          | _ ->
+              anyhow_error
+                "invalid marketplace source format; expected owner/repo, \
+                 a git URL, or a local marketplace path")
   | [ "codex"; "plugin"; "marketplace"; "list" ] ->
       if effects.marketplace_names () = [] then
         if Clap.get_flag m "json" then

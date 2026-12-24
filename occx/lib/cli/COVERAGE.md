@@ -3650,3 +3650,31 @@ the oracle where it has the surface and against source
 sandbox empty command), per CONTRACT section 7 (drift
 registered, spec not rolled back).  ococ overlap remains
 registered only, nothing replaced.
+
+## Differential fix round 11 (2026-12-24, T3 cli)
+
+Pass-12 acceptance prep + cli-side guard fixes.  Full evidence
+and verdict deltas in DIFFERENTIAL_SCAN_VERDICTS.md (fix
+round 11 section): cli true differences 43 -> 43 net
+(5 new 一致 findings fixed same round, 2 new 版本漂移
+findings; registered 409).  Selftest 473 checks, 0 failures
+(/tmp/occx-build-cli selftest target; bin not rebuilt, /tmp
+tmpfs full from parallel tracks).
+
+Modules touched: codex_cli_subcommand_driver (mcp add/remove
+name validation wired to Logic.validate_mcp_server_name, mcp
+add login-hint output normalisation, plugin marketplace add
+source classification + local manifest guards delegating
+valid sources), codex_clap (requires-member-of-satisfied-
+group singular root-usage error, group-form missing displays
+sort after plain), codex_cli_selftest (round-11 checks).
+
+Reuse: no ococ code carried verbatim this round; fixes are
+transcriptions of upstream mcp_cmd.rs validate_server_name /
+login-support hint arms, core-plugins marketplace_add
+source.rs parse_marketplace_source and clap requires/group
+error shapes, verified byte-wise against the oracle and
+source 52baeae per CONTRACT section 7 (exec stdin notice /
+resume stdin context registered as drift, spec not rolled
+back).  ococ overlap remains registered only, nothing
+replaced.

@@ -1873,6 +1873,66 @@ let () =
          o.stdout = "{\"models\":[{\"slug\":\"a b\"}]}\n"
      | Not_cli_owned -> false);
 
+  (* fix round 11: mcp add/remove name validation + add-output
+     hint shape, marketplace add source guards, clap
+     requires-url singular/group ordering *)
+  expect_error "mcp bearer requires url singular"
+    [ "mcp"; "add"; "x"; "--bearer-token-env-var"; "TOK"; "--"; "/bin/true" ]
+    "error: the following required argument was not provided: url\n\n\
+     Usage: codex [OPTIONS] [PROMPT]";
+  expect_error "mcp oauth secret missing order"
+    [ "mcp"; "add"; "x"; "--oauth-client-secret"; "s" ]
+    "--oauth-client-id <CLIENT_ID>\n  <COMMAND|--url <URL>>";
+  check "driver round11 mcp/marketplace arms"
+    (let run argv =
+       Subcommand_driver.run Subcommand_driver.default_effects ~os:"linux"
+         (expect_parsed "round11 parse" argv) in
+     let is_error argv needle =
+       match run argv with
+       | Subcommand_driver.Ran o ->
+           o.exit_code = 1 && contains o.stderr needle
+       | Not_cli_owned -> false in
+     is_error [ "mcp"; "add"; "bad name!"; "--"; "/bin/true" ]
+       "invalid server name 'bad name!'"
+     && is_error [ "mcp"; "remove"; "bad name!" ] "invalid server name"
+     && is_error [ "plugin"; "marketplace"; "add"; "" ]
+          "marketplace source must not be empty"
+     && is_error [ "plugin"; "marketplace"; "add"; "nope" ]
+          "invalid marketplace source format"
+     && is_error [ "plugin"; "marketplace"; "add"; "a/b/c" ]
+          "invalid marketplace source format"
+     && is_error
+          [ "plugin"; "marketplace"; "add"; "--ref"; "main";
+            "./nope-occx-dir" ]
+          "--ref is only supported for git marketplace sources"
+     && is_error [ "plugin"; "marketplace"; "add"; "./nope-occx-dir" ]
+          "failed to resolve local marketplace source path: No such file"
+     && is_error [ "plugin"; "marketplace"; "add"; "/tmp" ]
+          "marketplace root does not contain a supported manifest"
+     && is_error
+          [ "plugin"; "marketplace"; "add"; "--sparse"; "x"; "/tmp" ]
+          "--sparse is only supported for git marketplace sources"
+     && (match run [ "plugin"; "marketplace"; "add"; "owner/repo" ] with
+         | Not_cli_owned -> true
+         | Ran _ -> false));
+  check "mcp add stdio output has no login hint"
+    (let effects =
+       { Subcommand_driver.default_effects with
+         Subcommand_driver.mcp_add =
+           (fun _ ->
+             Ok
+               "Added global MCP server 'x'.\n\
+                MCP server may or may not require login. Run `codex mcp \
+                login x` to login.\n") } in
+     match
+       Subcommand_driver.run effects ~os:"linux"
+         (expect_parsed "mcp add stdio parse"
+            [ "mcp"; "add"; "x"; "--"; "/bin/true" ])
+     with
+     | Subcommand_driver.Ran o ->
+         o.stdout = "Added global MCP server 'x'.\n"
+     | Not_cli_owned -> false);
+
   check "git-credential capability/store/ineligible"
     (let run stdin argv =
        let effects =

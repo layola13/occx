@@ -2815,6 +2815,47 @@ let parse root argv =
             else None)
           cmd.arg_groups
       in
+      (* A lone missing requirement that is a member of a
+         required group already satisfied by another member
+         (mcp add --bearer-token-env-var TOK -- cmd requires
+         url, group met by command) is clap's singular form
+         naming the arg id with the root usage. *)
+      let missing_ids =
+        List.filter (fun r -> not (requirement_met r)) ordered_required
+      in
+      (match missing_ids with
+      | [ r ]
+        when missing_pos = [] && missing_unless = []
+             && missing_groups = []
+             && List.exists
+                  (fun (_, members, required, _) ->
+                    required && List.mem r members
+                    && List.exists
+                         (fun m -> m <> r && member_present m)
+                         members)
+                  cmd.arg_groups ->
+          raise_err
+            (Error
+               (Printf.sprintf
+                  "error: the following required argument was not \
+                   provided: %s\n\nUsage: codex [OPTIONS] [PROMPT]\n       \
+                   codex [OPTIONS] <COMMAND> [ARGS]\n\nFor more \
+                   information, try '--help'.\n"
+                  r))
+      | _ -> ());
+      (* Group-form displays sort after plain missing displays
+         within the gathered set (mcp add --oauth-client-secret
+         s: --oauth-client-id before <COMMAND|--url <URL>>). *)
+      let is_group_display d =
+        List.exists
+          (fun (_, members, required, _) ->
+            required && group_display members = d)
+          cmd.arg_groups
+      in
+      let missing_ordered =
+        List.filter (fun d -> not (is_group_display d)) missing_ordered
+        @ List.filter is_group_display missing_ordered
+      in
       let missing_displays =
         dedup_displays
           (missing_ordered @ missing_groups
