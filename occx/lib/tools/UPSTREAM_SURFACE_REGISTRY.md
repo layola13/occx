@@ -274,3 +274,18 @@ recount 0 of 856 test-context fns, core/tools 0 of
 686; test layer complete across the 18 owning
 crates.  ococ overlap registered only, no
 replacement.  Selftest 1,486/1,486 (+4).
+
+Deepening round 18 (2026-12-25): next shallow layer
+opened with remaining named surface at 0.  Masked
+non-fn item census (struct/enum/trait/const/static/
+type/union/macro_rules, any indent) over the 18
+owning crates finds 2,065 occurrences, 209 absent
+(struct 122, const 72, enum 8, type 5, static 2;
+trait/union/macro_rules 0 absent); all but two are
+test/bin/test-support items, the exceptions being
+rmcp-client production private InitializeMode and
+ReadySession.  Round 18 bodies all 209 as item
+scenarios in three modules, 271 ordered members with
+upstream header/member text verbatim.  Absent after:
+0 of 2,065.  ococ overlap registered only, no
+replacement.  Selftest 1,490/1,490 (+4).

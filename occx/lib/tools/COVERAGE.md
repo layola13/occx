@@ -1,5 +1,42 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 18 (2026-12-25, tools
+line): remaining named surface is 0, so the next
+shallow layer opened -- non-fn items (struct/enum/
+trait/const/static/type/union/macro_rules) at any
+indent.  Masked census over the 18 owning crates
+(registry/selftest/named-surface text excluded;
+CamelCase, acronym-aware snake_case and lower-case
+tokens checked) finds 2,065 occurrences, 209 absent
+from body text (struct 122, const 72, enum 8, type 5,
+static 2; trait/union/macro_rules 0 absent).  All but
+two are test/bin/test-support items earlier non-test
+type rounds excluded; the exceptions are rmcp-client
+production private InitializeMode and ReadySession.
+This round bodies all 209 semantic 1:1 as item
+scenarios (kind, source, visibility, attributes,
+declaration header and ordered members -- struct
+fields / enum variants with field attributes inline
+-- upstream text verbatim, whitespace outside string
+literals collapsed; const/static/type headers carry
+full type and initializer/alias; host effects via
+run's check callback; 271 members total):
+- codex_core_tools_test_item_semantics.ml (493):
+  core/tools 33, core/unified_exec 2, tools 3,
+  shell-command 3, git-utils 6, ext/goal 2,
+  file-watcher 1, exec-server-protocol 1; 51 items,
+  70 members.
+- codex_mcp_code_mode_test_item_semantics.ml (374):
+  codex-mcp 20, code-mode-host 7, code-mode-runtime
+  10; 37 items, 62 members.
+- codex_rmcp_client_test_item_semantics.ml (1,007):
+  rmcp-client 121 (incl. test-server bins and the two
+  production private items), 139 members.
+Recount after this round: non-fn item absent 0 of
+2,065 across all 18 owning crates.  ococ overlap:
+ococ has no test-item surface; registered only, no
+replacement.  Selftest +4 checks (1,490/1,490).
+
 Completeness deepening round 17 (2026-12-25, tools
 line): test layer closed.  Independent masked fn
 census (registry/selftest/named-surface text

@@ -13115,6 +13115,47 @@ let () =
           (fun (s : Test17_multi.scenario) -> s.is_test)
           Test17_multi.all_scenarios)
 
+(* ---- round 18 non-fn test-item semantics ---- *)
+module Item18_core = Codex_tools.Codex_core_tools_test_item_semantics
+module Item18_mcp = Codex_tools.Codex_mcp_code_mode_test_item_semantics
+module Item18_rmcp = Codex_tools.Codex_rmcp_client_test_item_semantics
+
+let () =
+  check "item18 bodied occurrences total 209"
+    (Item18_core.bodied_occurrences + Item18_mcp.bodied_occurrences
+     + Item18_rmcp.bodied_occurrences = 209
+     && List.length Item18_core.all_items = 51
+     && List.length Item18_mcp.all_items = 37
+     && List.length Item18_rmcp.all_items = 121);
+  check "item18 members and kinds total"
+    (Item18_core.total_members + Item18_mcp.total_members
+     + Item18_rmcp.total_members = 271
+     && Item18_core.count_kind Item18_core.Struct Item18_core.all_items
+        + Item18_mcp.count_kind Item18_mcp.Struct Item18_mcp.all_items
+        + Item18_rmcp.count_kind Item18_rmcp.Struct Item18_rmcp.all_items
+        = 122
+     && Item18_rmcp.count_kind Item18_rmcp.Const Item18_rmcp.all_items = 59
+     && Item18_core.count_kind Item18_core.Enum Item18_core.all_items = 4);
+  check "item18 production rmcp items verbatim"
+    (let mode = Item18_rmcp.RmcpClientSrcRmcpClient.initialize_mode () in
+     let ready = Item18_rmcp.RmcpClientSrcRmcpClient.ready_session () in
+     mode.kind = Item18_rmcp.Enum
+     && mode.members = [ "Normal"; "ExpiredReplyRecovery(Option<Instant>)" ]
+     && mode.attributes = [ "#[derive(Clone, Copy)]" ]
+     && ready.kind = Item18_rmcp.Struct
+     && Item18_rmcp.has_member ready "session_expired: CancellationToken"
+     && Item18_rmcp.run ~check:(fun (i : Item18_rmcp.item) -> i.name = "ReadySession") ready);
+  check "item18 const and duplicate names distinct by source"
+    (let c = Item18_core.CoreSrcToolsUserMessagingTests.long_message_bytes () in
+     c.kind = Item18_core.Const
+     && c.header = "const LONG_MESSAGE_BYTES: usize = 4_000;"
+     && List.length (Item18_rmcp.find "EchoArgs" Item18_rmcp.all_items) = 3
+     && List.for_all
+          (fun (i : Item18_rmcp.item) -> i.name <> "" && i.source <> "" && i.header <> "")
+          Item18_rmcp.all_items
+     && List.exists Item18_core.is_unit_struct Item18_core.all_items
+     && List.exists Item18_core.is_tuple_struct Item18_core.all_items)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
