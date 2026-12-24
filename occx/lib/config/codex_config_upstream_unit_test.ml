@@ -749,7 +749,15 @@ let () =
          "[profiles.work.features.tool_registry]\n\
           turn_metadata_includes_tool_info = true\n";
        ]
-    && strict_error "[features.tool_registry]\nunknown = true\n" <> None);
+    && (match strict_error "[features.tool_registry]\nunknown = true\n" with
+        | Some e ->
+            e.D.message
+            = "unknown configuration field \
+               `features.tool_registry.unknown`"
+            && e.D.path = "/tmp/config.toml"
+            && e.D.range.D.start = { D.line = 2; column = 1 }
+            && e.D.range.D.end_ = { D.line = 2; column = 7 }
+        | None -> false));
   check "strict_config_rejects_unknown_profile_feature_key"
     (match strict_error "\n[profiles.work.features]\nfoo = true" with
      | Some e ->
@@ -1154,10 +1162,16 @@ let () =
        String.sub signing (String.length prefix)
          (String.length signing - String.length prefix)
      in
-     not (decode_ok (mitm_config unversioned))
+     (match decode_result (mitm_config unversioned) with
+      | Error e ->
+          e
+          = "permissions: scoped MITM actions require \
+             network.mitm.version = 2"
+      | Ok _ -> false)
      && decode_ok (mitm_config signing)
-     && contains unversioned "[hooks."
-     && contains signing "version = 2");
+     && unversioned
+        = String.sub signing (String.length "version = 2\n")
+            (String.length signing - String.length "version = 2\n"));
   check "profile_and_managed_requirements_reject_misspelled_mitm_matchers"
     (decode_ok (mitm_config signing)
      && Result.is_ok
@@ -1172,8 +1186,16 @@ let () =
      && List.for_all
           (fun (key, value) ->
             let input = mitm_config signing ^ key ^ " = " ^ value ^ "\n" in
-            decode_err_contains input
-              (Printf.sprintf "unknown field `%s`" key)
+            (match decode_result input with
+             | Error e ->
+                 e
+                 = Printf.sprintf
+                     "permissions: unknown field `%s`, expected one of \
+                      `schemes`, `ports`, `host`, `methods`, \
+                      `path_prefixes`, `query`, `headers`, `body`, \
+                      `action`"
+                     key
+             | Ok _ -> false)
             &&
             match
               Req.compose_requirements ~hostname:None
@@ -1186,8 +1208,11 @@ let () =
                 ]
             with
             | Error e ->
-                contains (Req.composition_error_to_string e)
-                  (Printf.sprintf "unknown field `%s`" key)
+                Req.composition_error_to_string e
+                = Printf.sprintf
+                    "failed to parse requirements layer <unspecified>: \
+                     unknown field `%s`"
+                    key
             | Ok _ -> false)
           [
             ("header", "{ x-tenant = [\"allowed\"] }");
@@ -1211,7 +1236,13 @@ let () =
               (!i + String.length needle)
               (String.length signing - !i - String.length needle))
      in
-     decode_err_contains src "unknown field `unknown_placeholder`");
+     (match decode_result src with
+      | Error e ->
+          e
+          = "permissions: unknown field `unknown_placeholder`, \
+             expected one of `placeholder`, `name`, `secret_env_var`, \
+             `secret_file`, `prefix`"
+      | Ok _ -> false));
   check "rejects_multiple_signing_actions_and_unknown_signing_parameters"
     (not
        (decode_ok
@@ -1698,8 +1729,11 @@ let () =
              let serialized =
                T.to_string (Mcp.mcp_server_to_toml_value cfg)
              in
-             contains serialized
-               (Printf.sprintf "omit_tools_from = [%s]" rendered)
+             serialized
+             = Printf.sprintf
+                 "command = \"echo\"\nenvironment_id = \
+                  \"local\"\nomit_tools_from = [%s]\n"
+                 rendered
              &&
              (match mcp_result serialized with
               | Ok round_tripped ->
@@ -1734,8 +1768,11 @@ let () =
                 }
          &&
          let serialized = T.to_string (Mcp.mcp_server_to_toml_value cfg) in
-         contains serialized "default_tools_approval_mode = \"approve\""
-         && contains serialized "output_token_limit = 30000"
+         serialized
+         = "command = \"echo\"\nenvironment_id = \"local\"\n\
+            default_tools_approval_mode = \"approve\"\n\n[tools]\n\n\
+            [tools.search]\napproval_mode = \"prompt\"\n\
+            output_token_limit = 30000\n"
          &&
          (match Mcp.decode_mcp_server "s" (Mcp.mcp_server_to_toml_value cfg) with
           | Ok round_tripped ->
@@ -1748,11 +1785,20 @@ let () =
   check "deserialize_rejects_nonpositive_mcp_tool_output_limits"
     (List.for_all
        (fun limit ->
-         mcp_err_contains
-           (Printf.sprintf
-              "command = \"echo\"\n[tools.search]\noutput_token_limit = %d\n"
-              limit)
-           "output_token_limit")
+         match
+           mcp_result
+             (Printf.sprintf
+                "command = \"echo\"\n[tools.search]\noutput_token_limit \
+                 = %d\n"
+                limit)
+         with
+         | Error e ->
+             e
+             = Printf.sprintf
+                 "invalid value: integer `%d`, expected \
+                  output_token_limit to be a positive integer"
+                 limit
+         | Ok _ -> false)
        [ 0; -1 ]);
   
   check "serialize_round_trips_server_config_with_parallel_tool_calls"
@@ -1766,7 +1812,10 @@ let () =
          && cfg.Mcp.tool_timeout_sec = Some 2.0
          &&
          let serialized = T.to_string (Mcp.mcp_server_to_toml_value cfg) in
-         contains serialized "supports_parallel_tool_calls = true"
+         serialized
+         = "command = \"echo\"\nsupports_parallel_tool_calls = \
+            true\ntool_timeout_sec = 2.0\nenvironment_id = \
+            \"local\"\n"
          &&
          (match Mcp.decode_mcp_server "s" (parse serialized) with
          | Ok round_tripped ->
@@ -2324,11 +2373,19 @@ let () =
          write_file (home ^ "/work.config.toml") "model = \"gpt-work-v2\"\n";
          match load_in home ~profile:"work" () with
          | Error e ->
-             contains e "--profile `work` cannot be used"
-             && contains e "/config.toml" && contains e "/work.config.toml"
-             && contains e conflict
-             && contains e
-                  "https://developers.openai.com/codex/config-advanced#profiles"
+             (* exact upstream wording; identical for the
+                [profiles.work] table and the profile = selector *)
+             ignore conflict;
+             e
+             = Printf.sprintf
+                 "--profile `work` cannot be used while %s/config.toml \
+                  contains legacy `profile = \"work\"` or \
+                  `[profiles.work]` config; move those settings into \
+                  %s/work.config.toml and remove the legacy profile \
+                  selector/table. See \
+                  https://developers.openai.com/codex/config-advanced#profiles \
+                  for more information."
+                 home home
          | Ok _ -> false)
        [
          ("model = \"gpt-main\"\n[profiles.work]\nmodel = \"gpt-work\"\n",
@@ -2349,8 +2406,14 @@ let () =
      write_file (home ^ "/config.toml") contents;
      match load_in home ~cwd:home () with
      | Error e ->
-         contains e
-           (home ^ "/config.toml:2:12: unclosed array, expected `]`")
+         e
+         = Printf.sprintf
+             "Error: failed to load bootstrap configuration\n\nCaused \
+              by:\n    0: %s/config.toml:2:12: unclosed array, expected \
+              `]`\n    1: TOML parse error at line 2, column 12\n         \
+              |\n       2 | invalid = [\n         |            ^\n       \
+              unclosed array, expected `]`\n       "
+             home
          &&
          (match T.parse contents with
          | Error parse_error ->
@@ -2370,9 +2433,14 @@ let () =
        "model = \"gpt-4\"\ninvalid = [";
      match load_in home ~cwd:home () with
      | Error e ->
-         contains e
-           (home
-           ^ "/managed_config.toml:2:12: unclosed array, expected `]`")
+         e
+         = Printf.sprintf
+             "Error: failed to load bootstrap configuration\n\nCaused \
+              by:\n    0: %s/managed_config.toml:2:12: unclosed array, \
+              expected `]`\n    1: TOML parse error at line 2, column \
+              12\n         |\n       2 | invalid = [\n         |            \
+              ^\n       unclosed array, expected `]`\n       "
+             home
          &&
          (match T.parse "model = \"gpt-4\"\ninvalid = [" with
          | Error parse_error ->
@@ -2424,13 +2492,13 @@ let () =
          | Ok loaded ->
              T.get_path [ "features"; "multi_agent" ] loaded.L.effective
              = Some (T.Boolean false)
-             && List.exists
-                  (fun w ->
-                    contains w
+             && loaded.L.warnings
+                = if warn then
+                    [
                       "`[features].multi_agent` is deprecated. It still \
-                       controls the V1 fallback.")
-                  loaded.L.warnings
-                = warn
+                       controls the V1 fallback.";
+                    ]
+                  else []
          | Error _ -> false)
        [
          ("", "", [ ("features.multi_agent", T.Boolean false) ], false);
@@ -2460,12 +2528,27 @@ let () =
     (B.config_error_from_ignored_toml_fields B.Generic_string_int_map_target
        ~path:"/tmp/config.toml" ~contents:"[tui]\nplugin_key = 1\n"
      = None
-    && B.config_error_from_ignored_toml_fields B.Config_toml_target
-         ~path:"/tmp/config.toml" ~contents:"[tui]\nplugin_key = 1\n"
-       <> None
-    && B.config_error_from_ignored_toml_fields B.Generic_string_int_map_target
-         ~path:"/tmp/config.toml" ~contents:"[tui]\nplugin_key = \"x\"\n"
-       <> None);
+    && (match
+          B.config_error_from_ignored_toml_fields B.Config_toml_target
+            ~path:"/tmp/config.toml" ~contents:"[tui]\nplugin_key = 1\n"
+        with
+        | Some e ->
+            e.D.path = "/tmp/config.toml"
+            && e.D.message = "unknown configuration field `tui.plugin_key`"
+            && e.D.range.D.start = { D.line = 2; column = 1 }
+            && e.D.range.D.end_ = { D.line = 2; column = 10 }
+        | None -> false)
+    && (match
+          B.config_error_from_ignored_toml_fields
+            B.Generic_string_int_map_target ~path:"/tmp/config.toml"
+            ~contents:"[tui]\nplugin_key = \"x\"\n"
+        with
+        | Some e ->
+            e.D.path = "/tmp/config.toml"
+            && e.D.message = "invalid type: string \"x\", expected i32"
+            && e.D.range.D.start = { D.line = 2; column = 14 }
+            && e.D.range.D.end_ = { D.line = 2; column = 16 }
+        | None -> false));
   check "wrapped_config_toml_still_rejects_unknown_feature_key"
     (match
        B.config_error_from_ignored_toml_fields B.Boxed_config_toml_target

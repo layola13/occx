@@ -5890,3 +5890,71 @@ async transport / OAuth session manager / production-loader
 timing stay with their owning tracks (decision semantics pinned
 through injected surfaces); root consumption of some surfaces
 stays cli/root.
+
+## Completeness deepening round 15 (2026-12-25)
+
+Registry unchanged: 640/640 (upstream 147, requirements 160,
+loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  No new file needed.
+
+49 shallow pins deepened from contains/is_ok/is_error/<>None to
+exact upstream assertion semantics: upstream 13 (tool_registry
+unknown exact diagnostic + range; scoped-MITM rollback exact
+version error; misspelled matcher exact decode expected-fields
+list + exact composed layer error per key; unknown_placeholder
+exact expected-fields; omit_tools_from / approval-mode /
+parallel-tool-calls exact whole serialized TOML; nonpositive
+output_token_limit exact per limit; profile-v2 legacy conflict
+exact full message for both table and selector forms; invalid
+user/managed TOML exact bootstrap error incl. TOML snippet;
+multi_agent exact warnings list; generic-vs-config_toml ignored
+fields exact diagnostics + ranges), misc 11 (in_app_browser
+import exact validate + composed errors per wrong type; custom
+aws exact path + message; MCP hook input and hooks-file unknown
+field exact; formatting-char keybinding exact per binding;
+f25/f0 exact unknown-key; >2 strokes and invalid second stroke
+exact; insert_newline decode error exactly action-prefixed
+normalize error; constrained allow-any/add-validator exact Ok
+plus probe-without-setting and exact ConstraintErrors),
+loader 10 (session MCP helper exact grant error; session
+relative path verbatim; credentials-profile reserved exact full
+guidance; project MITM change/inheritance exact per profile;
+strip-hook exact; forged upstream_url exact; home-relative raw
+verbatim; enterprise diag exact message + range; strict cloud
+exact fragment + message; bundle loader exact), requirements
+7 (matcher regex expression exact; MCP/plugin regex exact full
+errors; hooks managed_dir and windows_managed_dir exact composed
+conflicts; provider auth missing command exact; deny_read exact
+resolved paths with .. normalized), cloud 4 (fragment conflict
+exact redacted record; discovery metadata-unavailable and
+client-id exact error records; explicit OAuth exact session +
+exact discovery_failed; invalid requirements exact redacted
+message per failure class across 8 contents, cache preserved),
+model-provider 4 (unsafe base/token URL exact endpoint errors
+per URL with no secret echo; reserved/invalid delivery header
+and header/cookie collision exact; credential_export exact
+choose-one; catalog origin and omitted-delivery header conflict
+exact).  The cloud test file no longer needs its contains
+helper at all.
+
+Production fix from the deepened pins:
+- MCP tool output_token_limit error carried a run of literal
+  spaces from a broken string continuation ("expected
+  <spaces>output_token_limit"); it now reads "expected
+  output_token_limit to be a positive integer".
+
+ococ overlap registration (registration only, no linking): the
+deepened surfaces (endpoint/delivery policy, discovery errors,
+MITM project guards, keymap errors, composed conflicts) have no
+verified ococ counterpart beyond topic-only overlaps registered
+in earlier rounds; no reuse was available this round.
+
+Build + tests green (TMPDIR in workspace, dune build -j 2,
+separate build dir): config_test 241, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160, loader
+92/92, misc 135/135, cloud 59/59, model-provider 47/47.
+Remaining: 0 unregistered, 0 blocked.  Long tail, honestly:
+async transport / OAuth session manager / production-loader
+timing stay with their owning tracks (decision semantics pinned
+through injected surfaces); root consumption of some surfaces
+stays cli/root.

@@ -1136,7 +1136,8 @@ let () =
                   Typed.Regex expression;
                 ];
             }) ->
-         contains expression "mcp"
+         expression
+         = "^https://[A-Za-z0-9-]+\\.mcp\\.internal\\.example\\.com(?::443)?(?:/.*)?$"
      | _ -> false);
   check "invalid_mcp_server_requirement_regex_reports_the_server_name_and_source"
     (match
@@ -1146,10 +1147,9 @@ let () =
              url = { match = 'regex', expression = '[' }\n")
      with
     | Error e ->
-        contains e
-          "invalid requirement for MCP server `broken_rule` (set by \
-           <unspecified>):"
-        && contains e "invalid regex `[`"
+        e
+        = "invalid requirement for MCP server `broken_rule` (set by \
+           <unspecified>): invalid regex `[`"
     | Ok () -> false);
   check "deserialize_plugin_mcp_server_requirements"
     (let contents =
@@ -1225,10 +1225,10 @@ let () =
              url = { match = 'regex', expression = '[' }\n")
      with
      | Error e ->
-         contains e
-           "invalid requirement for MCP server `sample@test/broken_rule` \
-            (set by <unspecified>):"
-         && contains e "invalid regex `[`"
+         e
+         = "invalid requirement for MCP server \
+            `sample@test/broken_rule` (set by <unspecified>): invalid \
+            regex `[`"
      | Ok () -> false);
 
   check "deserialize_exec_policy_requirements"
@@ -2594,9 +2594,16 @@ let () =
                  ]
            | _ -> false)
       | _ -> false)
-     && composed_err_contains err_layers "hooks.managed_dir"
-     && composed_err_contains err_layers "req_high"
-     && composed_err_contains err_layers "req_low");
+     && (match compose err_layers with
+         | Error e ->
+             Req.composition_error_to_string e
+             = "failed to compose requirements field \
+                `hooks.managed_dir` between enterprise-managed \
+                requirements Layer req_high (req_high) and \
+                enterprise-managed requirements Layer req_low \
+                (req_low): `/managed/high` conflicts \
+                with `/managed/low`"
+         | Ok _ -> false));
   check "active_windows_managed_dir_conflicts_fail_closed"
     (match
        Req.compose_requirements ~hostname:None
@@ -2609,10 +2616,12 @@ let () =
          ]
      with
     | Error e ->
-        let message = Req.composition_error_to_string e in
-        contains message "hooks.windows_managed_dir"
-        && contains message "High (req_high)"
-        && contains message "Low (req_low)"
+        Req.composition_error_to_string e
+        = "failed to compose requirements field \
+           `hooks.windows_managed_dir` between enterprise-managed \
+           requirements High (req_high) and enterprise-managed \
+           requirements Low (req_low): `C:\\managed\\high` conflicts \
+           with `C:\\managed\\low`"
     | Ok _ -> false);
 
 
@@ -3219,7 +3228,7 @@ let () =
          ]
      with
      | Error (Req.Composed_parse_error { message }) ->
-         contains message "missing field `command`"
+         message = "missing field `command`"
      | _ -> false);
 
   check "composition_strategy_applies_to_non_cloud_layers"
@@ -4000,9 +4009,15 @@ let () =
                 req.Req.raw
             with
             | Some (T.Array [ T.String first; T.String second ]) ->
-                contains first "/sensitive"
-                && contains second "/shared/secret.txt"
-                && not (contains second "..")
+                (* exact resolution against the requirements parent,
+                   .. normalized away *)
+                (match Req.field_source req "permissions" with
+                 | Req.System_requirements_toml { file } ->
+                     first = Filename.dirname file ^ "/sensitive"
+                     && second
+                        = Filename.dirname (Filename.dirname file)
+                          ^ "/shared/secret.txt"
+                 | _ -> false)
             | _ -> false)
         | None -> false)
     | Error _ -> false);

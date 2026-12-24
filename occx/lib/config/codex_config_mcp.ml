@@ -336,7 +336,8 @@ let decode_tools raw =
             | Some (T.Integer i) when i <= 0L ->
                 Error
                   (Printf.sprintf
-                     "invalid value: integer `%Ld`, expected                       output_token_limit to be a positive integer"
+                     "invalid value: integer `%Ld`, expected output_token_limit to be a \
+                      positive integer"
                      i)
             | output_token_limit_value ->
                 let output_token_limit =

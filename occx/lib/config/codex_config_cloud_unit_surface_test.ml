@@ -17,11 +17,6 @@ let check name ok =
   Hashtbl.replace results name ok;
   if not ok then Printf.printf "FAIL %s\n%!" name
 
-let contains hay needle =
-  let n = String.length hay and m = String.length needle in
-  let rec go i = i + m <= n && (String.sub hay i m = needle || go (i + 1)) in
-  m = 0 || go 0
-
 let counter = ref 0
 
 let temp_home () =
@@ -329,9 +324,17 @@ let () =
              ]
          with
          | Error e ->
-             e.C.code = C.Invalid_bundle
-             && contains e.C.message "fragment-0"
-             && not (contains e.C.message "private-policy.example")
+             (* exact redacted record: layer identity only, the
+                private review domain never leaks *)
+             e
+             = {
+                 C.code = C.Invalid_bundle;
+                 message =
+                   "invalid cloud config bundle: invalid requirements \
+                    in enterprise-managed requirements 0 (fragment-0)";
+                 status_code = None;
+                 login_required = false;
+               }
          | Ok () -> false)
        [ "experimental_network"; "network_proxy" ]);
   check "cloud_fragments_combine_before_provider_validation"
@@ -423,7 +426,14 @@ let () =
         C.resolve_discovered_oauth_typed ~overrides:(Some configured)
           ~metadata:None
       with
-     | Error e -> contains e.C.message "authorization_url and token_url"
+     | Error e ->
+         e
+         = {
+             C.kind = C.Discovery_other;
+             message =
+               "OAuth metadata unavailable; publish discovery metadata \
+                or set authorization_url and token_url";
+           }
      | Ok _ -> false)
      &&
      let discovered =
@@ -436,9 +446,14 @@ let () =
              ~metadata:(Some discovered)
          with
          | Error e ->
-             e.C.kind = C.Discovery_invalid_input
-             && contains e.C.message "gateway.auth.client_id"
-             && contains e.C.message "config_server.oauth.client_id"
+             e
+             = {
+                 C.kind = C.Discovery_invalid_input;
+                 message =
+                   "OAuth discovery requires a client ID. Set \
+                    gateway.auth.client_id or \
+                    config_server.oauth.client_id in requirements.toml.";
+               }
          | Ok _ -> false)
        [ None; Some (overrides ~scopes:[ "read" ] ()) ]
      &&
@@ -543,10 +558,12 @@ let () =
      let allowed_requests = ref 0 in
      let blocked_requests = ref 0 in
      (match resolve ~allowed:true allowed_requests with
-     | Ok resolution -> C.explicit_oauth resolution.C.resolved <> None
+     | Ok resolution ->
+         C.explicit_oauth resolution.C.resolved = Some (session "codex")
      | Error _ -> false)
      && !allowed_requests = 1
-     && Result.is_error (resolve ~allowed:false blocked_requests)
+     && resolve ~allowed:false blocked_requests
+        = Error C.discovery_failed
      && !blocked_requests = 0)
 
 (* ---------- cloud-config config_server_tests (6) ---------- *)
@@ -947,7 +964,7 @@ let () =
     (let home = temp_home () in
      seed_cache home test_bundle;
      List.for_all
-       (fun contents ->
+       (fun (contents, message) ->
          let service, _, _, _, _ =
            eligible_service home
              [ Ok (bundle_with_requirements contents) ]
@@ -959,8 +976,15 @@ let () =
                ~trigger:"refresh"
            with
            | Error e ->
-               e.C.code = C.Invalid_bundle
-               && not (contains e.C.message "secret")
+               (* exact redacted message per failure class; no
+                  submitted contents ever leak *)
+               e
+               = {
+                   C.code = C.Invalid_bundle;
+                   message;
+                   status_code = None;
+                   login_required = false;
+                 }
            | Ok _ -> false
          in
          rejected
@@ -969,17 +993,31 @@ let () =
          | Ok payload -> payload.bundle = test_bundle
          | Error _ -> false)
        [
-         "allowed_approval_policies = ['secret-policy']";
-         "[model_providers.openai]\nname = 'Reserved'";
-         "[model_providers.secret-provider]\nname = '   '";
-         "[model_providers.gateway]\nbase_url = \
-          'https://gateway.example/v1'";
-         "[model_providers.amazon-bedrock]\nname = 'Managed Bedrock'";
-         "[model_providers.amazon-bedrock-runtime]\nname = 'Managed \
-          Bedrock Runtime'";
-         "[model_providers.amazon-bedrock]\nrequest_max_retries = 3";
-         "[model_providers.gateway]\nname = \
-          'Gateway'\n[model_providers.gateway.auth]\ntimeout_ms = 10000";
+         ( "allowed_approval_policies = ['secret-policy']",
+           "invalid cloud config bundle: invalid requirements in \
+            enterprise-managed requirements Base requirements (req_1)"
+         );
+         ( "[model_providers.openai]\nname = 'Reserved'",
+           "invalid cloud config bundle: invalid requirements" );
+         ( "[model_providers.secret-provider]\nname = '   '",
+           "invalid cloud config bundle: invalid requirements" );
+         ( "[model_providers.gateway]\nbase_url = \
+            'https://gateway.example/v1'",
+           "invalid cloud config bundle: invalid requirements" );
+         ( "[model_providers.amazon-bedrock]\nname = 'Managed Bedrock'",
+           "invalid cloud config bundle: invalid model provider \
+            configuration" );
+         ( "[model_providers.amazon-bedrock-runtime]\nname = 'Managed \
+            Bedrock Runtime'",
+           "invalid cloud config bundle: invalid model provider \
+            configuration" );
+         ( "[model_providers.amazon-bedrock]\nrequest_max_retries = 3",
+           "invalid cloud config bundle: invalid model provider \
+            configuration" );
+         ( "[model_providers.gateway]\nname = \
+            'Gateway'\n[model_providers.gateway.auth]\ntimeout_ms = \
+            10000",
+           "invalid cloud config bundle: invalid requirements" );
        ]);
   check "get_bundle_ignores_invalid_cache_and_refetches"
     (let home = temp_home () in

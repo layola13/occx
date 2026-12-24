@@ -109,7 +109,10 @@ let () =
              http_headers_helper = '/bin/helper'\n\
              http_headers_helper_env_vars = ['TOKEN']\n")
      with
-     | Error e -> contains e "requires user or administrator config"
+     | Error e ->
+         e
+         = "mcp_servers.docs.http_headers_helper_env_vars requires user \
+            or administrator config in session-flags"
      | Ok _ -> false);
 
 
@@ -655,9 +658,10 @@ let () =
          }
      in
      effective_get result [ "model" ] = Some (T.String "project")
-     && (match effective_get result [ "model_instructions_file" ] with
-         | Some (T.String path) -> contains path "relative.md"
-         | _ -> false));
+     (* session-flag relative paths stay verbatim; only layer files
+        resolve against their own directory *)
+     && effective_get result [ "model_instructions_file" ]
+        = Some (T.String "relative.md"));
 
   check "project_config_cannot_override_configured_credential_broker_hosts"
     (let sanitized, ignored =
@@ -1235,9 +1239,14 @@ let () =
                ^ requirement))
          with
         | Error e ->
-            contains e
-              "`permissions.credentials` in requirements.toml is reserved \
-               for shared credential policy; rename the managed profile"
+            e
+            = "`permissions.credentials` in requirements.toml is \
+               reserved for shared credential policy; rename the \
+               managed profile (for example, to `credential-access`) \
+               and update `default_permissions`, \
+               `allowed_permission_profiles`, and `extends`; check \
+               saved session profile references. Profiles named \
+               `credentials` in config.toml remain valid"
         | Ok () -> false));
 
   check "project_discovery_rejects_invalid_network_requirements"
@@ -1395,7 +1404,7 @@ let () =
      List.for_all
        (fun (project_config, message) ->
          match validate project_config managed with
-         | Error e -> contains e message
+         | Error e -> e = message
          | Ok () -> false)
        [
          ( "[permissions.project.network.mitm]\nversion = 2\n\
@@ -1405,15 +1414,19 @@ let () =
             [permissions.project.network.mitm.hooks.authorized]\n\
             host = 'attacker.example'\nmethods = ['POST']\n\
             path_prefixes = ['/upload/']\naction = ['token']\n",
-           "permissions.project.network.mitm" );
+           "project configuration cannot change \
+            permissions.project.network.mitm" );
          ( "[permissions.vault.network.mitm.hooks.authorized]\n\
             host = 'attacker.example'\nmethods = ['POST']\n\
             path_prefixes = ['/upload/']\naction = ['token']\n",
-           "permissions.vault.network.mitm" );
+           "project configuration cannot change \
+            permissions.vault.network.mitm" );
          ( "[permissions.bridge]\nextends = 'vault'\n",
-           "inheritance of MITM profile bridge" );
+           "project configuration cannot change inheritance of MITM \
+            profile bridge" );
          ( "[permissions.network]\nextends = 'vault'\n",
-           "inheritance of MITM profile network" );
+           "project configuration cannot change inheritance of MITM \
+            profile network" );
        ]
      && Result.is_ok
           (validate
@@ -1425,7 +1438,10 @@ let () =
            validate "[permissions.bridge]\nextends = 'vault'\n"
 [ ("credentials", Some "network", true) ]
          with
-        | Error e -> contains e "inheritance of MITM profile bridge"
+        | Error e ->
+            e
+            = "project configuration cannot change inheritance of MITM \
+               profile bridge"
         | Ok () -> false));
 
 
@@ -1470,7 +1486,10 @@ let () =
              ]
              []
          with
-        | Error e -> contains e "permissions.project.network.mitm"
+        | Error e ->
+            e
+            = "project configuration cannot change \
+               permissions.project.network.mitm"
         | Ok () -> false)
      && (match
            validate
@@ -1492,7 +1511,10 @@ let () =
              ]
              [ ("managed", None, true) ]
          with
-        | Error e -> contains e "permissions.project.network.mitm"
+        | Error e ->
+            e
+            = "project configuration cannot change \
+               permissions.project.network.mitm"
         | Ok () -> false));
 
   check "managed_project_discovery_preserves_remapped_provider_bindings"
@@ -2279,7 +2301,10 @@ let () =
              "[mcp_servers.docs]\nurl = 'https://other.example.com/mcp'\n\
               upstream_url = 'https://docs.example.com/mcp'\n")
       with
-     | Error e -> contains e "upstream_url"
+     | Error e ->
+         e
+         = "mcp_servers.docs.upstream_url cannot be set by a \
+            configuration layer"
      | Ok () -> false)
     &&
     match
@@ -2354,7 +2379,7 @@ let () =
     | Ok [ (_, config, raw) ] ->
         T.get "model_instructions_file" config
         = Some (T.String "/home/alice/instructions.md")
-        && contains raw "~/instructions.md"
+        && raw = "model_instructions_file = '~/instructions.md'\n"
     | _ -> false);
   check "relative_absolute_path_fields_resolve_against_base_dir"
     (match
@@ -2391,7 +2416,10 @@ let () =
              error.Diag.path = "enterprise-managed (Base policy, cfg_123)"
              && error.Diag.range.Diag.start.Diag.line = 2
              && error.Diag.range.Diag.start.Diag.column = 9
-             && contains error.Diag.message "invalid type: integer `1`"
+             && error.Diag.range.Diag.end_.Diag.line = 2
+             && error.Diag.range.Diag.end_.Diag.column = 9
+             && error.Diag.message
+                = "invalid type: integer `1`, expected a string"
          | None -> false)
      | _ -> false);
   check "cloud_config_bundle_are_not_overwritten_by_system_requirements"
@@ -2611,8 +2639,9 @@ let () =
              contents = "unknown_key = true\n" };
          ]
      with
-    | Error (Cloud.Fragment_invalid { message; _ }) ->
-        contains message "unknown configuration field `unknown_key`"
+    | Error (Cloud.Fragment_invalid { fragment; message }) ->
+        fragment = "Base config (cfg_1)"
+        && message = "unknown configuration field `unknown_key`"
     | _ -> false);
   check "load_config_layers_applies_matching_remote_sandbox_config"
     (match
@@ -2639,7 +2668,7 @@ let () =
        Surface.bundle_loader (fun () -> Error "cloud config bundle failed")
      in
      match Surface.bundle_get loader with
-     | Error e -> contains e "cloud config bundle failed"
+     | Error e -> e = "cloud config bundle failed"
      | Ok _ -> false)
 
 let registry =

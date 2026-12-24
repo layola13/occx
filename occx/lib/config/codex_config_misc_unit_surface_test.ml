@@ -704,7 +704,10 @@ let () =
          in
          (match Typed.validate_requirements_toml (parse contents) with
          | Error e ->
-             contains e "allow_external_browser_settings_import"
+             e
+             = "invalid type for \
+                `in_app_browser.allow_external_browser_settings_import`, \
+                expected a boolean"
          | Ok () -> false)
          &&
          match
@@ -725,8 +728,11 @@ let () =
              ]
          with
          | Error e ->
-             contains (Req.composition_error_to_string e)
-               "allow_external_browser_settings_import"
+             Req.composition_error_to_string e
+             = "failed to parse requirements layer enterprise-managed \
+                requirements Invalid (invalid): invalid type for \
+                `in_app_browser.allow_external_browser_settings_import`, \
+                expected a boolean"
          | Ok _ -> false)
        [ "'false'"; "1"; "[]"; "{}" ])
 
@@ -956,9 +962,10 @@ let () =
              [model_providers.custom.aws]\nregion = 'us-west-2'\n")
      with
      | Error e ->
-         contains e.Ty.message
-           "provider aws is only supported for `amazon-bedrock` or \
-            `amazon-bedrock-runtime`"
+         e.Ty.path = [ "model_providers" ]
+         && e.Ty.message
+            = "model_providers.custom: provider aws is only supported \
+               for `amazon-bedrock` or `amazon-bedrock-runtime`"
      | Ok _ -> false)
 
 (* ---------- guardian ---------- *)
@@ -1259,7 +1266,7 @@ let () =
                    ] );
              ]
          with
-         | Error e -> contains e "MCP hook input must be representable as TOML"
+         | Error e -> e = "MCP hook input must be representable as TOML"
          | Ok _ -> false)
        [
          Hooks.Json_object [ ("optional", Hooks.Json_null) ];
@@ -1297,7 +1304,7 @@ let () =
                ] );
          ]
      with
-     | Error e -> contains e "unknown field `SessionStart`"
+     | Error e -> e = "unknown field `SessionStart`"
      | Ok _ -> false);
 
   check "hook_events_deserialize_from_toml_arrays_of_tables"
@@ -1859,7 +1866,18 @@ let () =
                  (parse
                     (Printf.sprintf "[list]\nmove_down = '%s'\n" binding))
              with
-             | Error e -> contains e "unknown key"
+             | Error e ->
+                 (* formatting chars: short unknown-key form, keyed by
+                    the exact binding that carried the character *)
+                 e
+                 = Printf.sprintf
+                     "list.move_down: unknown key `%s` in keybinding \
+                      `%s`."
+                     ch
+                     (if binding = ch then ch
+                      else if String.starts_with ~prefix:"ctrl-x " binding
+                      then ch
+                      else binding)
              | Ok _ -> false)
            [ ch; "ctrl-" ^ ch; "ctrl-x " ^ ch ])
        [ "\u{200b}"; "\u{202e}"; "\u{2066}"; "\u{feff}"; "\u{e0001}" ]
@@ -1915,8 +1933,19 @@ let () =
     && Tui.normalize_keybinding_spec "f24" = Ok "f24"
     && Tui.normalize_keybinding_spec "F1" = Ok "f1"
     && Tui.normalize_keybinding_spec "f12" = Ok "f12"
-    && Result.is_error (Tui.normalize_keybinding_spec "f25")
-    && Result.is_error (Tui.normalize_keybinding_spec "f0"));
+    && List.for_all
+         (fun spec ->
+           Tui.normalize_keybinding_spec spec
+           = Error
+               (Printf.sprintf
+                  "unknown key `%s` in keybinding `%s`. Use a printable \
+                   character (for example `a`), function keys \
+                   (`f1`-`f24`), or one of: enter, tab, backspace, esc, \
+                   delete, arrows, home/end, page-up/page-down, space, \
+                   minus.\nSee the Codex keymap documentation for \
+                   supported actions and examples."
+                  spec spec))
+         [ "f25"; "f0" ]);
   check "command_modifier_aliases_normalize_to_super"
     (List.for_all
        (fun spec ->
@@ -1945,13 +1974,19 @@ let () =
            ],
            [] ));
   check "rejects_chords_longer_than_two_strokes"
-    (match Tui.normalize_keybinding_spec "ctrl-x ctrl-s ctrl-t" with
-     | Error e -> contains e "at most 2 strokes"
-     | Ok _ -> false);
+    (Tui.normalize_keybinding_spec "ctrl-x ctrl-s ctrl-t"
+     = Error
+         "invalid keybinding `ctrl-x ctrl-s ctrl-t`: key chords may \
+          contain at most 2 strokes (for example `ctrl-x ctrl-s`).");
   check "rejects_an_invalid_second_chord_stroke"
-    (match Tui.normalize_keybinding_spec "ctrl-x ctrl-unknown" with
-     | Error e -> contains e "unknown key"
-     | Ok _ -> false);
+    (Tui.normalize_keybinding_spec "ctrl-x ctrl-unknown"
+     = Error
+         "unknown key `unknown` in keybinding `ctrl-unknown`. Use a \
+          printable character (for example `a`), function keys \
+          (`f1`-`f24`), or one of: enter, tab, backspace, esc, delete, \
+          arrows, home/end, page-up/page-down, space, minus.\nSee the \
+          Codex keymap documentation for supported actions and \
+          examples.");
   check "preserves_keybinding_validation_errors_when_deserializing_toml"
     (List.for_all
        (fun invalid ->
@@ -1963,10 +1998,10 @@ let () =
                     ("[editor]\ninsert_newline = " ^ bindings ^ "\n"))
              with
              | Error e ->
-                 contains e "insert_newline"
-                 &&
+                 (* decode error is exactly the action path prefixed
+                    onto the normalize error, nothing wrapped around *)
                  (match Tui.normalize_keybinding_spec invalid with
-                  | Error message -> contains e message
+                  | Error message -> e = "editor.insert_newline: " ^ message
                   | Ok _ -> false)
              | Ok _ -> false)
            [ "'" ^ invalid ^ "'"; "['ctrl-j', '" ^ invalid ^ "']" ])
@@ -1978,10 +2013,11 @@ let () =
   check "constrained_allow_any_accepts_any_value"
     (let c = Req.constrained_allow_any 5 in
      Req.constrained_get c = 5
-     && Result.is_ok (Req.constrained_set c (-10))
+     && Req.constrained_set c (-10) = Ok ()
      && Req.constrained_get c = -10
-     && Result.is_ok (Req.constrained_can_set c 42)
-     && Result.is_ok (Req.constrained_set c 42)
+     && Req.constrained_can_set c 42 = Ok ()
+     && Req.constrained_get c = -10
+     && Req.constrained_set c 42 = Ok ()
      && Req.constrained_get c = 42);
   check "constrained_allow_any_default_uses_default_value"
     (Req.constrained_get (Req.constrained_allow_any 0) = 0);
@@ -2023,8 +2059,7 @@ let () =
                   }))
      with
     | Ok c ->
-        Result.is_ok
-          (Req.constrained_add_validator c (fun v ->
+        Req.constrained_add_validator c (fun v ->
                if v < 10 then Ok ()
                else
                  Error
@@ -2034,9 +2069,28 @@ let () =
                         candidate = string_of_int v;
                         allowed = "below 10";
                         requirement_source = Req.Unknown;
-                      })))
-        && Result.is_ok (Req.constrained_can_set c 7)
-        && Result.is_error (Req.constrained_can_set c 20)
+                      }))
+        = Ok ()
+        && Req.constrained_can_set c 7 = Ok ()
+        && Req.constrained_get c = 5
+        && Req.constrained_can_set c 20
+           = Error
+               (Req.Invalid_value
+                  {
+                    field_name = "<unknown>";
+                    candidate = "20";
+                    allowed = "below 10";
+                    requirement_source = Req.Unknown;
+                  })
+        && Req.constrained_can_set c (-1)
+           = Error
+               (Req.Invalid_value
+                  {
+                    field_name = "<unknown>";
+                    candidate = "-1";
+                    allowed = "positive values";
+                    requirement_source = Req.Unknown;
+                  })
     | Error _ -> false);
   check "constrained_new_rejects_invalid_initial_value"
     (Req.constrained_new 0 (fun v ->

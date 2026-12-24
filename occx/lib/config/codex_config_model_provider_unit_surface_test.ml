@@ -98,20 +98,24 @@ let () =
      in
      List.for_all
        (fun url ->
-         Result.is_error (P.validate { valid with base_url = Some url })
+         (* exact endpoint-policy errors; the unsafe URL (which may
+            carry a secret) is never echoed *)
+         P.validate { valid with base_url = Some url }
+         = Error
+             "base_url must use HTTPS (or loopback HTTP), without \
+              userinfo or a fragment"
          &&
          match valid.P.gateway_oauth with
-         | Some (P.Oauth settings) -> (
-             match
-               P.validate
-                 {
-                   valid with
-                   gateway_oauth =
-                     Some (P.Oauth { settings with token_url = url });
-                 }
-             with
-             | Error e -> not (contains e url)
-             | Ok () -> false)
+         | Some (P.Oauth settings) ->
+             P.validate
+               {
+                 valid with
+                 gateway_oauth =
+                   Some (P.Oauth { settings with token_url = url });
+               }
+             = Error
+                 "gateway_oauth.token_url must use HTTPS (or loopback \
+                  HTTP), without userinfo or a fragment"
          | _ -> false)
        [
          "http://remote.example.test";
@@ -121,34 +125,47 @@ let () =
        ]
      && List.for_all
           (fun name ->
-            Result.is_error
-              (P.validate
-                 (gateway_provider
-                    (Printf.sprintf
-                       "delivery = { kind = 'header', name = '%s' }" name))))
+            P.validate
+              (gateway_provider
+                 (Printf.sprintf
+                    "delivery = { kind = 'header', name = '%s' }" name))
+            = Error
+                "gateway_oauth.delivery uses a reserved header. Choose \
+                 a custom header accepted by your gateway")
           [
             "HOST";
             "x-openai-actor-authorization";
             "content-length";
             "sec-websocket-key";
-            "bad name";
           ]
-     && Result.is_error
-          (P.validate
-             {
-               valid with
-               http_headers = Some [ ("X-Gateway-Auth", "static") ];
-             })
+     && P.validate
+          (gateway_provider
+             "delivery = { kind = 'header', name = 'bad name' }")
+        = Error
+            "gateway_oauth.delivery needs a valid HTTP header name, \
+             such as X-Gateway-Auth"
+     && P.validate
+          {
+            valid with
+            http_headers = Some [ ("X-Gateway-Auth", "static") ];
+          }
+        = Error
+            "The X-Gateway-Auth header is also set in http_headers or \
+             env_http_headers. Remove the duplicate header or choose a \
+             different gateway delivery."
      &&
      let cookie =
        gateway_provider "delivery = { kind = 'cookie', name = 'gateway' }"
      in
-     Result.is_error
-       (P.validate
-          {
-            cookie with
-            env_http_headers = Some [ ("COOKIE", "COOKIE_ENV") ];
-          }));
+     P.validate
+       {
+         cookie with
+         env_http_headers = Some [ ("COOKIE", "COOKIE_ENV") ];
+       }
+     = Error
+         "The COOKIE header is also set in http_headers or \
+          env_http_headers. Remove the duplicate header or choose a \
+          different gateway delivery.");
   check "credential_export_rejects_oauth_settings"
     (List.for_all
        (fun oauth ->
@@ -157,7 +174,11 @@ let () =
              ("[gateway_oauth]\ncredential_export = { command = \
                'export-token' }\n" ^ oauth)
          with
-         | Error e -> contains e "choose one gateway credential source"
+         | Error e ->
+             e
+             = "choose one gateway credential source: \
+                credential_export or OAuth settings \
+                (authorization_url, token_url, and client_id)"
          | Ok _ -> false)
        [
          "client_id = 'codex'";
@@ -169,9 +190,11 @@ let () =
   check "gateway_bearer_requires_the_model_catalog_to_share_its_origin"
     (let other = "https://gateway.example.test:8443/catalog" in
      let info = gateway_provider "" in
-     (match P.validate { info with model_catalog_url = Some other } with
-     | Error e -> contains e "same scheme, host, and port as base_url"
-     | Ok () -> false)
+     (P.validate { info with model_catalog_url = Some other }
+      = Error
+          "Codex would send gateway credentials to another origin. \
+           Set model_catalog_url to a URL with the same scheme, host, \
+           and port as base_url, or remove model_catalog_url.")
      && P.validate
           {
             info with
@@ -189,13 +212,17 @@ let () =
     (let info = gateway_provider "" in
      P.validate info = Ok ()
      &&
-     (match P.validate { info with requires_openai_auth = true } with
-     | Error e -> contains e "gateway_oauth.delivery"
-     | Ok () -> false)
-     &&
-     (match P.validate { info with env_key = Some "PROVIDER_API_KEY" } with
-     | Error e -> contains e "gateway_oauth.delivery"
-     | Ok () -> false)
+     (let conflict =
+           Error
+             "Header conflict. Codex is configured to send both the \
+              model provider credential and the gateway token in the \
+              Authorization header. Set gateway_oauth.delivery to a \
+              different header or cookie that your gateway accepts for \
+              its token."
+         in
+         P.validate { info with requires_openai_auth = true } = conflict
+         && P.validate { info with env_key = Some "PROVIDER_API_KEY" }
+            = conflict)
      &&
      let explicit =
        gateway_provider
