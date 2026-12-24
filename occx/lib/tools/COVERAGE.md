@@ -1,5 +1,35 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 5 (2026-12-24, tools line):
+codex-mcp runtime + connection-manager registry-only
+shallow pins deepened to semantic 1:1 bodies, 103
+occurrences, remaining registry-only in scope 224
+(327 - 103):
+- codex_mcp_connection_set_semantics.ml (1,698):
+  connection_manager 17, tool_catalog 13 (stable
+  revisions, capture/rebind binding, prepare call/app
+  hook, apps refresh), startup 5 (failure reason +
+  init-error display verbatim), resources 4, status 3,
+  network_policy 1 (once-captured policy snapshot),
+  required 1, client_tool_catalog block_catalog_reads,
+  connection_pool wait_for_shutdown/server_lease.
+- codex_mcp_runtime_semantics.ml (908): runtime 52
+  (resource origins, EMA revoke/quiesce, retry-failed-
+  HTTP publish, auth matching, app-hook admission /
+  apps-refresh capture, latest_* call attribution with
+  post-dispatch revision recheck, event-stream opener/
+  forwarding, headers-helper gating, McpRuntimeContext
+  environment/HTTP-client resolution, emit_duration),
+  runtime/status 2, event_stream cancellation sender,
+  openai-docs source attribution wrapper.
+Root-owned async/host effects are parameters; decision
+sequence and error wording are upstream-verbatim.
+Note: resource_client auth_cache_key_for_server /
+event_stream_opener / forward_event_server_removals_to
+remain registry-only occurrences (same names bodied
+here for McpRuntime).  Selftest +8 checks
+(1,402/1,402).
+
 Completeness deepening round 4 (2026-12-24, tools line):
 core/tools + unified_exec + apply-patch/shell/tools tail
 registry-only shallow pins deepened to semantic 1:1

@@ -94,3 +94,15 @@ occurrences now have semantic bodies (core/tools 75,
 core/unified_exec 25, apply-patch 4, shell-command 1,
 tools 1); registry-only remaining: 327 of the original
 641 (113 round 2 + 95 round 3 + 106 round 4 deepened).
+
+Deepening round 5 (2026-12-24): 103 further registry-only
+occurrences now have semantic bodies (codex-mcp runtime
+54, connection-manager family 44, client_tool_catalog /
+connection_pool / event_stream / openai_docs 5);
+registry-only remaining: 224 of the original 641
+(113 round 2 + 95 round 3 + 106 round 4 + 103 round 5
+deepened).  Three remaining occurrences share names with
+round-5 McpRuntime bodies (resource_client
+auth_cache_key_for_server, event_stream_opener,
+forward_event_server_removals_to) and still count as
+registry-only by occurrence.

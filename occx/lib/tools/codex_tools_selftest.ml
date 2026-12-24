@@ -10191,6 +10191,1129 @@ let () =
           ]
         = "a\nb")
 
+let () =
+  let module C =
+    Codex_tools.Codex_mcp_connection_set_semantics
+  in
+  let module R = Codex_tools.Codex_mcp_runtime_semantics in
+  let server_config ?(auth = C.Other_auth) ?(local = true)
+      ?(transport = C.Stdio) ?startup_timeout_sec
+      ?(environment_id = "local") ?disabled_reason () :
+      C.server_config =
+    {
+      auth;
+      is_local_environment = local;
+      transport;
+      startup_timeout_sec;
+      environment_id;
+      disabled_reason;
+    }
+  in
+  let tool ?(connector_id = None) ?(model_visible = true)
+      ?(read_only_hint = Some true) key name : C.tool_info =
+    {
+      server_key = key;
+      tool_name = name;
+      connector_id;
+      callable_namespace = "ns_" ^ name;
+      callable_name = name;
+      read_only_hint;
+      model_visible;
+      unavailable_error = "unavailable:" ^ name;
+    }
+  in
+  let managed ?(catalog_id = 1) ?(revision = 1) ?(tools = [])
+      ?(closed = false) ?(epoch = ref 0) ?(notifications = true)
+      ?(server_info = "info") () : C.managed_client =
+    {
+      catalog_id;
+      tool_timeout = None;
+      snapshot = { revision; tools };
+      is_closed = (fun () -> closed);
+      tool_list_epoch = (fun () -> !epoch);
+      notifications_current = (fun () -> notifications);
+      server_info;
+      client_supports_network_policy_meta_capability = true;
+    }
+  in
+  let failed ?(auth_required = false) ?(ema = false) error :
+      C.startup_error =
+    C.Failed
+      {
+        error;
+        authentication_required = auth_required;
+        ema_authentication_required = ema;
+      }
+  in
+  let view ?(key = C.unscoped "srv") ?(env = "local")
+      ?(protocol = C.Legacy) ?(readiness = C.Connection)
+      ?(allows = fun _ -> true) ?(connection_id = 1) ?identity
+      ?(retry_due = false) ?(startup_complete = true)
+      ?(cancelled = false) ?(dormant = false)
+      ?(dormant_private = false) ?slot
+      ?(client = fun () -> Ok (managed ()))
+      ?(client_for_call = fun () -> Ok (managed ()))
+      ?(within_timeout = fun _ -> Some (Ok (managed ())))
+      ?(ready = fun () -> Some (managed ()))
+      ?(ready_transport = fun () -> true)
+      ?(peek = fun () -> Some (Ok (managed ())))
+      ?(is_apps = false) ?cached_info ?capabilities
+      ?retained_capabilities ?plugin_id ?(selected = false)
+      ?(cached_revision = fun () -> None)
+      ?(allows_cached = false)
+      ?(cached_tools = fun fallback -> fallback)
+      ?(cached_or = fun fallback -> fallback)
+      ?(wait_binding = fun _ _ _ -> None)
+      ?(reconnect = fun () -> ()) ?(has_cached = fun () -> false)
+      ?(listed = fun _ _ -> Ok ([], None))
+      ?(prepare_tools = fun tools _ -> tools)
+      ?(select_search = fun _ tools -> Ok tools)
+      ?(refresh_notified = fun _ _ -> ()) ?(tracks = false)
+      ?(pending_change = fun _ -> false)
+      ?(deadline = fun _ -> ()) ?(reconnect_present = false)
+      ?warning ?(shutdown = fun () -> ())
+      ?(cancel_effect = fun () -> ())
+      ?(status = fun () -> C.Connected)
+      ?(initialized_apps = false) ?shares_snapshot () : C.server_view =
+    {
+      key;
+      metadata_environment_id = env;
+      protocol_mode = protocol;
+      startup_readiness = readiness;
+      tool_filter_allows = allows;
+      tool_timeout = Some 5.0;
+      connection_id;
+      identity;
+      retry_due;
+      startup_complete;
+      cancel_cancelled = cancelled;
+      startup_dormant = dormant;
+      dormant_and_private = dormant_private;
+      connection_slot = slot;
+      client;
+      client_for_call;
+      client_within_timeout = within_timeout;
+      ready_client = ready;
+      ready_transport_present = ready_transport;
+      peek;
+      is_codex_apps_mcp_server = is_apps;
+      cached_server_info = cached_info;
+      server_capabilities = capabilities;
+      retained_legacy_capabilities = retained_capabilities;
+      plugin_id;
+      selected_plugin = selected;
+      cached_tool_revision = cached_revision;
+      allows_cached_startup = allows_cached;
+      cached_startup_tools = cached_tools;
+      cached_tools_or = cached_or;
+      wait_for_binding_startup = wait_binding;
+      reconnect_failed_startup = reconnect;
+      has_cached_tools = has_cached;
+      listed_catalog = listed;
+      prepare_tools_for_model = prepare_tools;
+      select_search_tools = select_search;
+      refresh_notified_catalog = refresh_notified;
+      tracks_tool_list_changes = tracks;
+      has_pending_tool_list_change = pending_change;
+      optional_startup_deadline = deadline;
+      startup_reconnect_present = reconnect_present;
+      startup_warning_emitted = warning;
+      shutdown_connection = shutdown;
+      cancel_startup_effect = cancel_effect;
+      connection_status = status;
+      initialized_apps_present = initialized_apps;
+      apps_cache_shares_account_snapshot = shares_snapshot;
+    }
+  in
+  let config ?(registrations = []) ?(exposure = "exp")
+      ?(grace = 0.0) ?sku ?(early = false) ?(xaa = false)
+      ?(permission_profile = fun _ -> Some "profile")
+      ?(permission_source = fun _ -> Some "source")
+      ?(resolve_key = fun name _ -> C.unscoped name) () : C.mcp_config =
+    {
+      config_id = 1;
+      apps_mcp_product_sku = sku;
+      optional_mcp_startup_grace = grace;
+      exposure;
+      catalog_server =
+        (fun key -> List.assoc_opt key registrations);
+      catalog_server_by_name =
+        (fun name ->
+          List.find_map
+            (fun (key, registration) ->
+              if key.C.name = name then Some registration else None)
+            registrations);
+      resolve_server_key = resolve_key;
+      permission_profile_for_server = permission_profile;
+      permission_source_for_server = permission_source;
+      apps_early_resource_discovery = early;
+      xaa_enabled = xaa;
+      client_label = "client";
+      host_cwd = "/host";
+      environment_use_mxc = false;
+      environment_cwds = [];
+      requirements_toml = None;
+      mcp_oauth_credentials_store_mode = "auto";
+    }
+  in
+  let registration ?(raw_name = "srv") ?(source_config = true)
+      ?(host_apps = false) ?(cfg = server_config ())
+      ?(registration_id = 1) () : C.catalog_server =
+    {
+      raw_name;
+      source_is_config = source_config;
+      is_host_owned_apps = host_apps;
+      config = cfg;
+      registration_id;
+    }
+  in
+  check "r5 startup display + failure reason + share gates"
+    (let github =
+       server_config
+         ~transport:
+           (C.Streamable_http
+              {
+                url = "https://api.githubcopilot.com/mcp/";
+                bearer_token_env_var = None;
+                http_headers = None;
+                http_headers_helper = None;
+              })
+         ()
+     in
+     C.mcp_init_error_display "gh" (Some github)
+       (failed "boom") None
+     = "GitHub MCP does not support OAuth. Log in by adding a \
+        personal access token \
+        (https://github.com/settings/personal-access-tokens) to \
+        your environment and config.toml:\n\
+        [mcp_servers.gh]\n\
+        bearer_token_env_var = CODEX_GITHUB_PERSONAL_ACCESS_TOKEN"
+     && C.mcp_init_error_display "srv" (Some (server_config ()))
+          (failed ~auth_required:true "no") None
+        = "The srv MCP server is not logged in. Run `codex mcp \
+           login srv`."
+     && C.mcp_init_error_display "srv"
+          (Some (server_config ~auth:C.Ema_auth ()))
+          (failed ~auth_required:true "no")
+          (Some C.Reauthentication_required)
+        = "The srv MCP server requires OAuth reauthentication. \
+           Sign in to your enterprise provider in Codex, then \
+           start a new thread."
+     && C.mcp_init_error_display "srv"
+          (Some
+             (server_config ~startup_timeout_sec:12.0 ()))
+          (failed "request timed out") None
+        = "MCP client for `srv` timed out after 12 seconds. Add \
+           or adjust `startup_timeout_sec` in your config.toml:\n\
+           [mcp_servers.srv]\n\
+           startup_timeout_sec = XX"
+     && C.mcp_init_error_display "srv" None C.Cancelled None
+        = "MCP client for `srv` failed to start: MCP startup \
+           cancelled"
+     && C.mcp_startup_failure_reason (Some C.OAuth)
+          (failed "Auth required")
+        = Some C.Reauthentication_required
+     && C.mcp_startup_failure_reason (Some C.Bearer_token)
+          (failed ~auth_required:true "no")
+        = None
+     && C.mcp_startup_failure_reason None
+          (failed ~auth_required:true ~ema:true "no")
+        = Some C.Reauthentication_required
+     && C.should_share_codex_apps_tools_cache "codex_apps" false
+     && not (C.should_share_codex_apps_tools_cache "codex_apps" true)
+     && C.chatgpt_auth_provider_for_server
+          (server_config ~auth:C.Chat_gpt ())
+          (Some "provider")
+        = Some "provider"
+     && C.chatgpt_auth_provider_for_server
+          (server_config ~auth:C.Chat_gpt ~local:false ())
+          (Some "provider")
+        = None
+     && (let sent = ref None in
+         C.emit_update "id1"
+           (fun event ->
+             sent := Some event;
+             Ok ())
+           "update"
+         = Ok ()
+         && !sent
+            = Some { C.event_id = "id1"; update = "update" }));
+  check "r5 connection set queries + tool call validation"
+    (let identity : C.identity =
+       {
+         needs_request_auth_refresh = true;
+         has_fixed_status_credentials = (fun _ -> true);
+         oauth_credentials_changed = (fun _ _ -> true);
+       }
+     in
+     let retired = ref 0 in
+     let shutdowns = ref 0 in
+     let cancels = ref 0 in
+     let srv = C.unscoped "srv" in
+     let apps = C.unscoped "codex_apps" in
+     let cfg =
+       config
+         ~registrations:
+           [
+             (srv, registration ());
+             ( apps,
+               registration ~raw_name:"codex_apps" ~host_apps:true
+                 () );
+           ]
+         ()
+     in
+     let set =
+       C.make_connection_set
+         ~servers:
+           [
+             ( srv,
+               view ~key:srv ~identity ~retry_due:true
+                 ~dormant_private:true
+                 ~slot:
+                   { C.retire = (fun () -> incr retired) }
+                 ~shutdown:(fun () -> incr shutdowns)
+                 ~cancel_effect:(fun () -> incr cancels)
+                 ~client:(fun () ->
+                   Error (failed ~auth_required:true "no"))
+                 ~capabilities:(Json.String "caps")
+                 ~cached_info:"cached-info" ~plugin_id:"plug"
+                 ~selected:true () );
+             ( apps,
+               view ~key:apps ~connection_id:2
+                 ~client:(fun () -> Ok (managed ())) () );
+           ]
+         ~config:cfg ()
+     in
+     C.has_due_http_retry set
+     && C.needs_request_auth_refresh set
+     && C.contains_server set "srv"
+     && not (C.contains_server set "nope")
+     && C.shares_server_connection set set srv
+     && C.authentication_failed_servers set (fun _ -> true)
+        = [ srv ]
+     && C.updated_oauth_credentials_after_auth_failure set cfg
+        = [ srv ]
+     && C.updated_oauth_credentials_after_auth_failure
+          ~spawn_blocking:(fun _ -> Error "join failed")
+          set cfg
+        = []
+     && C.wait_for_server_startup set srv
+     && not (C.wait_for_server_startup set (C.unscoped "nope"))
+     && C.wait_for_server_ready set srv 1.0
+     && C.validate_tool_call set srv "t" = Ok ()
+     && C.validate_tool_call set (C.unscoped "nope") "t"
+        = Error "unknown MCP server 'nope'"
+     && C.resolve_tool_call_server set "srv" "t" (Some "local")
+        = Ok srv
+     && C.resolve_tool_call_server set "srv" "t" (Some "other")
+        = Error
+            "MCP server `srv` is running in environment `local`, \
+             expected `other`"
+     && C.is_dormant_private_stdio set srv
+     && C.list_available_server_capabilities set (fun _ -> true)
+        = [ (srv, Json.String "caps") ]
+     && C.list_available_server_infos set (fun _ -> true)
+        = [ (srv, "cached-info"); (apps, "info") ]
+     && C.plugin_id_for_server set srv = Some "plug"
+     && (C.cancel_startup set;
+         C.retire_shared_connections set;
+         C.shutdown_shared_connections set;
+         !cancels = 1 && !retired = 1 && !shutdowns = 1));
+  check "r5 catalog revisions + listing + inventory wait"
+    (let srv = C.unscoped "srv" in
+     let apps = C.unscoped "codex_apps" in
+     let deadlines = ref [] in
+     let cfg =
+       config ~early:true ~grace:2.0
+         ~registrations:[ (apps, registration ~host_apps:true ()) ]
+         ()
+     in
+     let set =
+       C.make_connection_set
+         ~servers:
+           [
+             ( srv,
+               view ~key:srv ~startup_complete:false
+                 ~readiness:C.Catalog ~allows_cached:true
+                 ~ready:(fun () -> None)
+                 ~cached_revision:(fun () -> Some 7)
+                 ~deadline:(fun grace ->
+                   deadlines := grace :: !deadlines)
+                 ~listed:(fun _ _ ->
+                   Ok
+                     ( [ tool srv "a" ],
+                       Some (Json.String "meta") ))
+                 () );
+             ( apps,
+               view ~key:apps ~startup_complete:false
+                 ~initialized_apps:true ~allows_cached:true
+                 ~cached_revision:(fun () -> Some 2)
+                 ~listed:(fun _ _ -> Error "down") () );
+           ]
+         ~config:cfg ()
+     in
+     C.stable_catalog_revisions set [] []
+     = Some [ (srv, C.Cached 7); (apps, C.Cached 2) ]
+     && C.stable_catalog_revisions set [ srv ] [] = None
+     && (let tools, errors, metadata =
+           C.list_catalogs_with_errors set (fun _ -> true)
+         in
+         List.map (fun t -> t.C.tool_name) tools = [ "a" ]
+         && errors = [ (apps, "down") ]
+         && metadata = [ (srv, Json.String "meta") ])
+     && List.map
+          (fun t -> t.C.tool_name)
+          (C.list_all_tools set)
+        = [ "a" ]
+     && Option.is_some (C.begin_apps_inventory_wait set)
+     && !deadlines = []
+     && (let opt = C.unscoped "opt" in
+         let set2 =
+           C.make_connection_set
+             ~servers:
+               [
+                 ( apps,
+                   view ~key:apps ~startup_complete:false
+                     ~initialized_apps:true () );
+                 ( opt,
+                   view ~key:opt ~startup_complete:false
+                     ~deadline:(fun grace ->
+                       deadlines := grace :: !deadlines)
+                     () );
+               ]
+             ~config:cfg ()
+         in
+         Option.is_some (C.begin_apps_inventory_wait set2)
+         && !deadlines = [ 2.0 ]));
+  check "r5 capture/rebind/prepare + apps refresh"
+    (let srv = C.unscoped "srv" in
+     let apps = C.unscoped "codex_apps" in
+     let live_tool = tool srv "live" in
+     let cached_tool = tool apps "cached" in
+     let cfg =
+       config
+         ~registrations:
+           [
+             (srv, registration ());
+             (apps, registration ~raw_name:"codex_apps" ());
+           ]
+         ()
+     in
+     let set =
+       C.make_connection_set
+         ~servers:
+           [
+             ( srv,
+               view ~key:srv
+                 ~client:(fun () ->
+                   Ok
+                     (managed ~catalog_id:3 ~revision:4
+                        ~tools:[ live_tool ] ()))
+                 ~ready:(fun () ->
+                   Some
+                     (managed ~catalog_id:3 ~revision:4
+                        ~tools:[ live_tool ] ()))
+                 () );
+             ( apps,
+               view ~key:apps ~is_apps:true
+                 ~startup_complete:false ~allows_cached:true
+                 ~cached_revision:(fun () -> Some 1)
+                 ~cached_tools:(fun _ -> Some [ cached_tool ])
+                 ~client:(fun () ->
+                   Ok
+                     (managed ~catalog_id:9 ~revision:1
+                        ~tools:[ cached_tool ] ()))
+                 ~ready:(fun () ->
+                   Some
+                     (managed ~catalog_id:9 ~revision:1
+                        ~tools:[ cached_tool ] ()))
+                 () );
+           ]
+         ~config:cfg
+         ~refresh_codex_apps_tool_catalog:(fun validate ->
+           if validate () then
+             Ok (Some ([ cached_tool ], [ cached_tool ]))
+           else Ok None)
+         ()
+     in
+     let binding, cacheable =
+       C.capture_binding_for_model set None cfg true [] []
+     in
+     cacheable
+     && List.map (fun t -> t.C.tool_name) binding.C.catalog.C.tools
+        = [ "live"; "cached" ]
+     && cached_tool.C.read_only_hint = None
+     && Option.is_some
+          (C.rebind_catalog set binding.C.catalog
+             [
+               (srv, C.Ready { catalog_id = 3; revision = 4 });
+               (apps, C.Cached 1);
+             ]
+             cfg true [] [])
+     && (match C.prepare_call_for_tool set cfg live_tool with
+        | Ok call -> call.C.prepared_tool.C.tool_name = "live"
+        | Error _ -> false)
+     && (match C.prepare_app_hook_call set cfg "cached" with
+        | Ok call -> call.C.prepared_tool.C.tool_name = "cached"
+        | Error _ -> false)
+     && (match
+           C.refresh_codex_apps_client_catalog set cfg (fun () -> true)
+         with
+        | Ok (Some snapshot) ->
+            snapshot.C.model_visible_tool_names = [ "cached" ]
+        | _ -> false)
+     && (match C.refresh_codex_apps_tools_for_discovery set with
+        | Ok [ t ] -> t.C.tool_name = "cached"
+        | _ -> false)
+     && List.map
+          (fun t -> t.C.tool_name)
+          (C.apps_tools_from_mcp_client set)
+        = [ "cached" ]);
+  check "r5 resources/status/network/required/pool"
+    (let srv = C.unscoped "srv" in
+     let apps = C.unscoped "codex_apps" in
+     let cfg = config ~early:true () in
+     let calls = ref 0 in
+     let set =
+       C.make_connection_set
+         ~servers:
+           [
+             ( srv,
+               view ~key:srv ~startup_complete:false
+                 ~peek:(fun () -> Some (Error (failed "boom")))
+                 ~identity:
+                   {
+                     C.needs_request_auth_refresh = false;
+                     has_fixed_status_credentials =
+                       (fun _ -> true);
+                     oauth_credentials_changed =
+                       (fun _ _ -> false);
+                   }
+                 () );
+             ( apps,
+               view ~key:apps ~startup_complete:false
+                 ~initialized_apps:true () );
+           ]
+         ~required_servers:[ srv; C.unscoped "missing" ]
+         ~disabled_servers:[ C.unscoped "off" ] ~config:cfg
+         ~network_policy_metadata:
+           (fun _ _ ->
+             incr calls;
+             Ok
+               {
+                 C.enabled = true;
+                 mode = "limited";
+                 allowed_domains = [ "a.com" ];
+                 denied_domains = [];
+                 hard_deny_allowlist_misses = true;
+               })
+         ()
+     in
+     Option.is_some (C.early_apps_discovery set)
+     && Result.is_ok (C.client_by_name set "srv")
+     && C.client_by_name set "nope"
+        = Error "unknown MCP server 'nope'"
+     && C.initialized_apps_client
+          (view ~initialized_apps:true ())
+          ~ready_outcome:(fun () -> None)
+          ~initialized_client:(fun () -> Some "client1")
+        = Ok "client1"
+     && C.initialized_apps_client (view ())
+          ~ready_outcome:(fun () -> None)
+          ~initialized_client:(fun () -> Some "client1")
+        = Error "Apps discovery is disabled"
+     && C.with_early_apps_client
+          (view ~connection_id:5 ())
+          ~auth_cache_key:(fun () -> "auth")
+          ~resource_cache_key:(fun () -> Some (5, "key"))
+          ~initialized_client:(fun () -> Ok "client1")
+          ~cancelled:(fun () -> false)
+          ~client_outcome:(fun () -> None)
+          ~request:(fun _ _ -> Ok "page")
+          None
+        = Ok "page"
+     && C.has_failed_startup_for_retry set
+     && C.has_reusable_status_catalog set srv "auto"
+     && List.assoc (C.unscoped "off") (C.connection_statuses set)
+        = C.Disabled
+     && (let apply =
+           C.network_policy_meta_for_call set (managed ())
+             (Some "profile") "local"
+             (Some
+                (Json.Object
+                   [
+                     ( C.mcp_network_policy_meta_capability,
+                       Json.String "stale" );
+                     ("keep", Json.Int 1);
+                   ]))
+         in
+         match
+           ( apply [ C.mcp_network_policy_meta_capability ],
+             apply [ C.mcp_network_policy_meta_capability ] )
+         with
+         | Ok (Some (Json.Object fields)), Ok _ ->
+             !calls = 1
+             && List.assoc_opt "keep" fields = Some (Json.Int 1)
+             && (match
+                   List.assoc_opt
+                     C.mcp_network_policy_meta_capability fields
+                 with
+                | Some (Json.Object policy) ->
+                    List.assoc_opt "allowedDomains" policy
+                    = Some (Json.Array [ Json.String "a.com" ])
+                | _ -> false)
+         | _ -> false)
+     && C.validate_required_servers set
+        = Error
+            "required MCP servers failed to initialize: missing: \
+             required MCP server `missing` was not initialized"
+     && (let released = ref false in
+         let release =
+           C.block_catalog_reads
+             {
+               C.acquire_write =
+                 (fun () -> fun () -> released := true);
+             }
+         in
+         release ();
+         !released)
+     && (let events = ref [] in
+         C.wait_for_shutdown
+           {
+             C.shutdown_tasks =
+               Some
+                 {
+                   close = (fun () -> events := "close" :: !events);
+                   wait = (fun () -> events := "wait" :: !events);
+                 };
+           };
+         List.rev !events = [ "close"; "wait" ])
+     && C.server_lease (C.Shared (Some { C.lease_id = "l1" }))
+        = Some { C.lease_id = "l1" }
+     && C.server_lease C.Private_sharing = None);
+  (* ---- runtime ---- *)
+  let published ?(published_id = 1) ?startup_input ~connections
+      ?config ?auth ?auth_manager ?(roots = [])
+      ?(selections = []) ?(ready_envs = []) ?cached () : R.published =
+    {
+      published_id;
+      startup_input;
+      connections;
+      config;
+      auth;
+      auth_manager;
+      auth_generation = 3;
+      plugins_available = true;
+      ready_selected_capability_roots = roots;
+      environment_selections = selections;
+      ready_environments = ready_envs;
+      cached_binding = ref cached;
+    }
+  in
+  let runtime_of published ?ema ?(publish = fun _ _ -> ())
+      ?(apps_binding = fun () -> Error "no binding")
+      ?(read_for_origin = fun _ _ _ _ -> Ok "resource")
+      ?(binding_from = fun _ _ _ _ -> None)
+      ?(call_tool =
+        fun _ _ _ _ _ _ _ -> Ok (R.empty_call_tool_result ()))
+      ?(read_resource = fun _ _ _ -> Ok "resource")
+      ?(origins =
+        {
+          R.observe = (fun _ -> ());
+          checkpoint = (fun () -> Some "checkpoint");
+          restore_checkpoint = (fun _ -> ());
+          annotate_links = (fun _ _ -> ());
+          find_link =
+            (fun _ uri ->
+              Ok
+                {
+                  R.origin_uri = uri;
+                  origin_tool = "t";
+                  origin_connector_id = "conn";
+                });
+          find_widget =
+            (fun _ ->
+              Ok
+                {
+                  R.origin_uri = "u";
+                  origin_tool = "t";
+                  origin_connector_id = "conn";
+                });
+        })
+      () : R.runtime =
+    {
+      current = ref published;
+      catalog_publication = ref 0;
+      event_stream_cancellation =
+        {
+          event_server_available = false;
+          cancel_event_streams_on_server_removal =
+            {
+              sender_id = 1;
+              send_replace = (fun () -> ());
+              subscribe = (fun () -> 10);
+            };
+          retained_subscription_cancellation = None;
+        };
+      resource_cache_generation = ref 0;
+      elicitation_router_resolve = (fun _ _ _ -> Ok ());
+      resource_origins = origins;
+      ema_auth = ema;
+      publish;
+      current_apps_binding = apps_binding;
+      read_for_origin;
+      binding_from_published_runtime = binding_from;
+      call_tool;
+      read_resource;
+    }
+  in
+  check "r5 runtime origins/ema/retry/auth/hook"
+    (let observed = ref [] in
+     let revoked = ref 0 in
+     let quiesced = ref 0 in
+     let published_inputs = ref [] in
+     let srv = C.unscoped "srv" in
+     let apps = C.unscoped "codex_apps" in
+     let apps_tool = tool apps "hook" in
+     let cfg =
+       config
+         ~registrations:
+           [
+             (srv, registration ());
+             ( apps,
+               registration ~raw_name:"codex_apps" ~host_apps:true
+                 () );
+           ]
+         ()
+     in
+     let set =
+       C.make_connection_set
+         ~servers:
+           [
+             ( srv,
+               view ~key:srv ~retry_due:true
+                 ~client:(fun () ->
+                   Error (failed ~auth_required:true "no"))
+                 () );
+             ( apps,
+               view ~key:apps ~is_apps:true
+                 ~client:(fun () ->
+                   Ok (managed ~tools:[ apps_tool ] ()))
+                 () );
+           ]
+         ~config:cfg ~event_stream_connection:"event-conn" ()
+     in
+     let auth : R.auth =
+       {
+         auth_id = 1;
+         account_id = Some "acct";
+         chatgpt_user_id = Some "user";
+         is_fedramp = false;
+         token_label = Some "tok";
+       }
+     in
+     let runtime =
+       runtime_of
+         (published ~connections:set ~config:cfg ~auth
+            ~startup_input:
+              { R.startup_policy = "Normal"; input_id = 1 }
+            ~roots:[ "root1" ] ~selections:[ "sel" ]
+            ~ready_envs:[ ("local", 42) ] ())
+         ~ema:
+           (Ok
+              {
+                R.revoke = (fun () -> incr revoked);
+                quiesce = (fun () -> incr quiesced);
+              })
+         ~publish:(fun input reuse ->
+           published_inputs := (input, reuse) :: !published_inputs)
+         ~origins:
+           {
+             R.observe =
+               (fun event -> observed := event :: !observed);
+             checkpoint = (fun () -> Some "checkpoint");
+             restore_checkpoint = (fun _ -> ());
+             annotate_links =
+               (fun _ content ->
+                 content := Json.String "link" :: !content);
+             find_link =
+               (fun _ uri ->
+                 Ok
+                   {
+                     R.origin_uri = uri;
+                     origin_tool = "t";
+                     origin_connector_id = "conn";
+                   });
+             find_widget =
+               (fun _ -> Error "no widget");
+           }
+         ~apps_binding:(fun () ->
+           Ok
+             (C.default_bind_catalog
+                { C.tools = []; calls = [] }
+                [] cfg true))
+         ()
+     in
+     R.observe_event runtime R.Turn_started;
+     R.observe_event runtime R.Other_event;
+     !observed = [ R.Turn_started ]
+     && R.resource_origin_checkpoint runtime = Some "checkpoint"
+     && (let result = R.empty_call_tool_result () in
+         R.annotate_resource_links runtime "call" result;
+         !(result.R.content) = [ Json.String "link" ])
+     && R.read_resource_link runtime "thread" "call"
+          { R.uri = "u"; meta = None }
+        = Ok "resource"
+     && R.read_resource_for_call runtime "thread" "call"
+          { R.uri = "u"; meta = None }
+        = Error "no widget"
+     && (R.revoke_ema runtime;
+         R.quiesce_ema runtime;
+         !revoked = 2 && !quiesced = 1)
+     && (R.retry_failed_http_startups runtime;
+         !published_inputs
+         = [
+             ( { R.startup_policy = "RetryFailedHttp"; input_id = 1 },
+               true );
+           ])
+     && (R.invalidate_resource_caches runtime;
+         !(runtime.R.resource_cache_generation) = 1)
+     && R.current_auth_matches runtime (Some auth)
+     && not
+          (R.current_auth_matches runtime
+             (Some { auth with token_label = Some "other" }))
+     && R.auth_cache_key_for_server runtime "srv"
+        = { R.generation = 3; server = "srv"; available = true }
+     && R.updated_oauth_credentials_after_auth_failure runtime = []
+     && not (R.has_failed_startup_for_retry runtime)
+     && R.has_authentication_failed_servers runtime [ srv ]
+     && (R.wait_for_server_startup runtime srv;
+         true)
+     && Result.is_ok (R.prepare_app_hook_call runtime "hook")
+     && Option.is_some (R.current_config runtime)
+     && R.current_ready_selected_capability_roots runtime
+        = [ "root1" ]
+     && R.current_environments_match runtime [ "sel" ]
+          [ ("local", 42) ]
+     && not
+          (R.current_environments_match runtime [ "sel" ]
+             [ ("local", 43) ])
+     && R.resolve_elicitation runtime "srv" "1" "accept" = Ok ());
+  check "r5 runtime capture/latest/event paths"
+    (let srv = C.unscoped "srv" in
+     let apps = C.unscoped "codex_apps" in
+     let live = tool srv "live" in
+     let cfg =
+       config
+         ~registrations:
+           [
+             (srv, registration ());
+             ( apps,
+               registration ~raw_name:"codex_apps" ~host_apps:true
+                 () );
+           ]
+         ()
+     in
+     let set =
+       C.make_connection_set
+         ~servers:
+           [
+             ( srv,
+               view ~key:srv
+                 ~ready:(fun () ->
+                   Some
+                     (managed ~catalog_id:3 ~revision:4
+                        ~tools:[ live ] ()))
+                 () );
+             (apps, view ~key:apps ~is_apps:true ());
+           ]
+         ~config:cfg ~event_stream_connection:"event-conn"
+         ~refresh_codex_apps_tool_catalog:(fun validate ->
+           if validate () then Ok (Some ([ live ], [ live ]))
+           else Ok None)
+         ()
+     in
+     let binding =
+       C.default_bind_catalog
+         { C.tools = [ live ]; calls = [] }
+         [] cfg true
+     in
+     let runtime =
+       runtime_of
+         (published ~connections:set ~config:cfg ())
+         ~binding_from:(fun _ _ _ _ -> Some binding) ()
+     in
+     let admission = R.capture_app_hook_admission runtime in
+     admission () = Ok ()
+     && (runtime.R.catalog_publication :=
+           !(runtime.R.catalog_publication) + 1;
+         admission ()
+         = Error "App hook policy changed before dispatch")
+     && (match R.capture_apps_tool_refresh runtime () with
+        | Ok (Some snapshot) ->
+            snapshot.C.model_visible_tool_names = [ "live" ]
+        | _ -> false)
+     && List.map
+          (fun t -> t.C.tool_name)
+          (R.latest_list_all_tools runtime)
+        = []
+     && R.latest_read_resource runtime "srv" None
+          { R.uri = "u"; meta = None }
+        = Ok "resource"
+     && Result.is_ok
+          (R.latest_call_tool_without_attribution runtime "srv" None
+             "live" None None)
+     && (match
+           R.latest_call_tool runtime "srv" "live" None None None
+             None R.Wait
+         with
+        | Ok result ->
+            result.R.source_tool_namespace = Some "ns_live"
+        | Error _ -> false)
+     && R.latest_wait_for_server_ready runtime "srv" 1.0
+     && not (R.latest_wait_for_server_ready runtime "nope" 1.0)
+     && R.validate_required_servers runtime = Ok ()
+     && (R.cancel_startup runtime;
+         true)
+     && List.length (R.connection_statuses runtime cfg) = 2
+     && Result.is_ok
+          (R.latest_connections_for_event_server runtime
+             "codex_apps")
+     && (match R.event_stream_opener runtime with
+        | Ok opener ->
+            opener.R.connection = "event-conn"
+            && (R.event_stream_cancellation_sender opener).R.sender_id
+               = 1
+        | Error _ -> false)
+     && (let replaced = ref false in
+         R.forward_event_server_removals_to runtime
+           {
+             R.sender_id = 2;
+             send_replace = (fun () -> replaced := true);
+             subscribe = (fun () -> 20);
+           };
+         !replaced
+         && (match R.event_stream_opener runtime with
+            | Ok opener ->
+                (R.event_stream_cancellation_sender opener)
+                  .R.sender_id
+                = 2
+            | Error _ -> false))
+     && Result.is_ok
+          (R.latest_hard_refresh_codex_apps_tools_cache runtime)
+     && R.apps_tools_from_mcp_client runtime = []);
+  check "r5 headers helper + runtime context + status + docs"
+    (let helper_calls = ref [] in
+     let with_helper client url helper cwd =
+       helper_calls := (client, url, helper, cwd) :: !helper_calls;
+       Ok (client ^ "+helper")
+     in
+     let http_config =
+       server_config
+         ~transport:
+           (C.Streamable_http
+              {
+                url = "https://example.com/mcp";
+                bearer_token_env_var = None;
+                http_headers = None;
+                http_headers_helper = Some "helper-cmd";
+              })
+         ()
+     in
+     R.apply_http_headers_helper ~with_http_headers_helper:with_helper
+       "client" http_config "/cwd"
+     = Ok "client+helper"
+     && !helper_calls
+        = [ ("client", "https://example.com/mcp", "helper-cmd", "/cwd") ]
+     && R.apply_http_headers_helper
+          ~with_http_headers_helper:with_helper "client"
+          (server_config ~disabled_reason:C.Requirements ())
+          "/cwd"
+        = Error "the MCP server is disabled by managed requirements"
+     && R.apply_http_headers_helper
+          ~with_http_headers_helper:with_helper "client"
+          { http_config with is_local_environment = false }
+          "/cwd"
+        = Error
+            "HTTP headers helpers can only run in the local \
+             environment"
+     && R.apply_http_headers_helper
+          ~with_http_headers_helper:with_helper "client"
+          (server_config ()) "/cwd"
+        = Ok "client"
+     && (let context : R.runtime_context =
+           {
+             connection_pool = None;
+             environment_selections = [];
+             ready_environments = [];
+             local_process_cwd_value = "/cwd";
+             local_http_client_value = ref "local-client";
+             has_local_runtime = false;
+             get_environment = (fun _ -> None);
+             http_client_factory = "factory";
+             prepare_desktop_socket_directory =
+               (fun () -> Ok "/sockets");
+             route_aware_unix_socket_client =
+               (fun factory path -> factory ^ "@" ^ path);
+             with_http_headers_helper = with_helper;
+           }
+         in
+         let context = R.with_connection_pool context "pool" in
+         let context =
+           R.with_selected_environments context [ "sel" ]
+             [
+               ( "remote",
+                 {
+                   R.environment_label = "remote";
+                   environment_identity = 7;
+                   is_remote = true;
+                   http_client = "remote-client";
+                 } );
+             ]
+         in
+         R.local_process_cwd context = "/cwd"
+         && (R.set_local_http_client context "new-local";
+             R.local_http_client context = "new-local")
+         && R.desktop_http_client context "abc"
+            = Ok "factory@/sockets/desktop-abc.sock"
+         && R.resolve_server_environment context "srv" http_config
+            = Error
+                "HTTP headers helper for MCP server `srv` requires \
+                 a local runtime"
+         && R.resolve_server_environment context "srv"
+              (server_config ~environment_id:"remote" ())
+            |> Result.is_ok
+         && R.resolve_server_environment context "srv"
+              (server_config ~environment_id:"missing" ~local:false
+                 ())
+            = Error
+                "MCP server `srv` references unknown environment \
+                 id `missing`"
+         && R.resolve_http_client context "srv"
+              (server_config ~environment_id:"remote"
+                 ~transport:
+                   (C.Streamable_http
+                      {
+                        url = "https://example.com/mcp";
+                        bearer_token_env_var = None;
+                        http_headers = None;
+                        http_headers_helper = None;
+                      })
+                 ())
+            = Ok "remote-client")
+     && (let recorded = ref [] in
+         R.emit_duration
+           ~record:(fun metric _ _ ->
+             recorded := metric :: !recorded;
+             Ok ())
+           "metric" 1.5 [];
+         R.emit_duration "ignored" 1.0 [];
+         !recorded = [ "metric" ])
+     && (let srv = C.unscoped "srv" in
+         let cfg =
+           config ~registrations:[ (srv, registration ()) ] ()
+         in
+         let set =
+           C.make_connection_set
+             ~servers:
+               [
+                 ( srv,
+                   view ~key:srv
+                     ~identity:
+                       {
+                         C.needs_request_auth_refresh = false;
+                         has_fixed_status_credentials =
+                           (fun _ -> true);
+                         oauth_credentials_changed =
+                           (fun _ _ -> false);
+                       }
+                     () );
+               ]
+             ~config:cfg ()
+         in
+         let runtime =
+           runtime_of (published ~connections:set ~config:cfg ()) ()
+         in
+         let effective _ _ _ =
+           Some
+             {
+               R.effective_config = server_config ();
+               effective_id = 1;
+             }
+         in
+         (match
+            R.server_status_snapshot runtime
+              ~effective_mcp_server:effective
+              ~status_snapshot:(fun _ _ _ _ _ ->
+                { R.snapshot_label = "snap" })
+              "srv" None "detail" None
+              {
+                R.connection_pool = None;
+                environment_selections = [];
+                ready_environments = [];
+                local_process_cwd_value = "/cwd";
+                local_http_client_value = ref "local";
+                has_local_runtime = true;
+                get_environment = (fun _ -> None);
+                http_client_factory = "factory";
+                prepare_desktop_socket_directory =
+                  (fun () -> Ok "/sockets");
+                route_aware_unix_socket_client =
+                  (fun _ path -> path);
+                with_http_headers_helper =
+                  (fun client _ _ _ -> Ok client);
+              }
+          with
+         | Ok (_, snapshot) -> snapshot.R.snapshot_label = "snap"
+         | Error _ -> false)
+         && Option.is_some
+              (R.select_status_servers runtime
+                 ~effective_mcp_server:effective cfg None [ srv ]
+                 {
+                   R.connection_pool = None;
+                   environment_selections = [];
+                   ready_environments = [];
+                   local_process_cwd_value = "/cwd";
+                   local_http_client_value = ref "local";
+                   has_local_runtime = true;
+                   get_environment = (fun _ -> None);
+                   http_client_factory = "factory";
+                   prepare_desktop_socket_directory =
+                     (fun () -> Ok "/sockets");
+                   route_aware_unix_socket_client =
+                     (fun _ path -> path);
+                   with_http_headers_helper =
+                     (fun client _ _ _ -> Ok client);
+                 }))
+     && (let seen = ref [] in
+         let client : R.http_client =
+           {
+             http_request =
+               (fun params ->
+                 seen := params.R.url :: !seen;
+                 Ok "resp");
+             http_request_stream =
+               (fun params ->
+                 seen := params.R.url :: !seen;
+                 Ok "stream");
+           }
+         in
+         let wrapped =
+           R.maybe_with_openai_docs_source_attribution
+             "https://developers.openai.com/mcp" client
+         in
+         ignore
+           (wrapped.R.http_request
+              { R.url = "https://developers.openai.com/mcp" });
+         ignore
+           (wrapped.R.http_request_stream
+              { R.url = "https://example.com/mcp" });
+         List.rev !seen
+         = [
+             "https://developers.openai.com/mcp?source=codex";
+             "https://example.com/mcp";
+           ]))
+
 
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
