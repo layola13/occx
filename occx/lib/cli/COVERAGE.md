@@ -5233,3 +5233,77 @@ overlap found to register (ococ has no codex
 unit-test surface); attribute data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
+
+## Completeness deepening round 26: live-test helper-body async/time surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Round 10 transcribed
+the async/time/concurrency surface of the 424 live case
+bodies and rounds 20/22/24 the helper definitions,
+imports and attributes, but no round extracted the
+bodies of the 141 helper fns the cases drive -- the
+scenario helpers where the daemon/worktree/queue
+polling loops, select! relays and timeout budgets
+actually live.  Independently re-extracted from
+upstream 52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent; the fn census reconciles
+exactly 565 = 424 cases + 141 helpers, the row set
+equals the round-20 Helper_fn set on file/name/line,
+and the same extractor over case bodies reproduces
+round 10 exactly -- Await 930/235, spawn 11/8, timeout
+52, sleep 18, Instant::now 12, select! 3, channel
+create 2 / recv 6, abort 3): 331 entries in 57 helpers,
+84 purely synchronous with no clock/concurrency peer.
+All 55 async helpers await (integration 39, exec 14,
+doctor 1, support 1, matching round 20); exactly 2
+sync helpers carry entries, both clock-only (support
+wait_for_exit thread-sleep poll, doctor command
+assert_cmd .timeout).  Domains integration 272/39,
+exec 38/14, support 17/2, doctor 4/2; max 96 in
+worktree_start_and_fork.  Await_point 191/55 (80
+?-propagated, 59 heads: timeout 25 -- every
+Timeout_call awaited -- mount 24, send 20, received_
+requests 11; 2 var awaits, 1 block), Async_block
+17/11 (move 2, both tokio::spawn bodies), Spawn_task
+2 both tokio::spawn (zero thread spawn/spawn_blocking
+in helpers), Abort_task 1, Join_macro 1 try_join!,
+Select_macro 7/5 all tokio::select! (case bodies
+carry only 3 -- the relay loops live in helpers),
+Channel_create 3 all tokio::sync::mpsc::unbounded_
+channel, Channel_send 23/7 (only 3 mpsc sends, exactly
+the never-awaited ones; 20 awaited writer/websocket/
+relay sends, chained:writer_sender 11), Channel_recv
+13/5 (stdout 9; 5 awaited, 7 select! arms, 1 try_recv).
+Duration_ctor 33/16 (from_secs:30 9, :10 6, :45 4, 1
+conditional if:90/45), Timeout_call 25/16 (qualified
+17, bare 8, const:TEST_TIMEOUT 2) plus Timeout_at_call
+2 (bare timeout_at(var:deadline) in check_sigterm_
+cleanup, a form no case body uses) and Timeout_config
+1, Sleep_call 6/6 (tokio millis 5 vs sole std::thread
+::sleep 50 in support), Instant_now 4/3 (sole tokio::
+time::Instant::now deadline) with Elapsed_check 1,
+Wall_clock_now 1 (chrono::Utc::now; zero SystemTime
+in helpers).  Zero census: Thread_join, Mutex_create,
+Yield_now, Block_on, Pending_future, Time_advance,
+JoinSet, spawn_local, futures::, sleep_until, interval
+-- helpers never drive a runtime.  Deepened in
+codex_cli_live_test_helper_async_time_surface (879
+lines, typed kind/domain variants, wired into
+codex_cli_selftest; dune not run this round per
+instruction -- standalone ocamlc typecheck against the
+round-20 registry plus its 25 goldens run clean, 0
+failures; selftest total expected 1,230 + 25 = 1,255
+checks).  Goldens pin every aggregate, the exact
+round-20 row-set equality, per-domain splits, the
+timeout/send/recv await identities, overlaps and
+detail shapes.  No production deviation found this
+round.  Remaining untranscribed cli surface: none
+known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper async/time data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.  New-write
+share: 100%.
