@@ -1,30 +1,14 @@
-(* Binary protocol entry points (T2 protocol, differential
-   fix round 2). The dominant true-difference cluster in
-   pass 1/2 is binary wiring: transcribed protocol semantics
-   that bin/main never drives (rollout envelope without
-   ordinal/world_state/turn_context/token_usage_record,
-   no state sqlite, generate-ts/json-schema stubs, thread
-   list without readStates, login status stub wording).
-   This module is the direct-call surface the integrator
-   root wires to: every function here executes the already
-   transcribed semantics end to end (file IO, sqlite plans,
-   event ordering, serialization) so root code supplies
-   only configuration values, never re-derived protocol
-   rules. No new semantics are invented: ordering follows
-   the oracle exec rollout (0.164.0-alpha.9 capture:
-   session_meta, task_started, initial response items,
-   world_state, turn_context, thread_settings_applied,
-   turn items with item_completed, token_usage_record,
-   token_count, task_complete; ordinals 0..n in paginated
-   mode) and upstream 52baeae recorder/state_db/export
-   bodies transcribed in the sibling modules.
-
-   Reuse (iron rule): Codex_rollout recorder/ordinal,
-   Codex_rollout_filesystem writer lock, Codex_state_db
-   init_all/exec engine, Codex_state_runtime_record_stores
-   read-state plans + renderer, Codex_permissions_
-   filesystem_facts host probes, Codex_rollout_thread_list
-   page shape. ococ has no codex binary-entry surface. *)
+(* Binary protocol entry points (T2 protocol, fix round
+   2+): direct-call surface root wires to; every function
+   executes transcribed semantics end to end (file IO,
+   sqlite plans, event ordering, serialization) so root
+   supplies only configuration values. Ordering follows
+   the oracle exec rollout (session_meta, task_started,
+   initial items, world_state, turn_context,
+   thread_settings_applied, turn items, token usage,
+   token_count, task_complete) and upstream 52baeae.
+   Reuse: sibling protocol modules copy-style; ococ has
+   no codex binary-entry surface. *)
 
 module J = Codex_json
 module Proto = Codex_protocol_types
@@ -821,53 +805,15 @@ let synthesize_turn_inputs recorder inputs =
           | _ -> [ (item, metadata, completed) ])
         inputs.turn_items
     in
-    (* Fix round 8 turn_context absent-field defaults: core
-       always persists approvals_reviewer (config default
-       "user"), disabled_plugin_ids (the captured plugin
-       selection, [] when none) and collaboration_mode
-       (default mode carrying the turn model/effort); root
-       supplies none of them, so the persisted turn_context
-       differed in shape from oracle/source on every turn.
-       A legacy sandbox_policy-only context also gains its
-       normalized permission_profile (decoder rule). Only
-       absent fields are filled; model/config-owned fields
-       (multi_agent_version, realtime_active, summary,
+    (* Turn_context absent-field defaults (fix round 8,
+       summary placeholder + token_count cross-fill fix
+       round 12): Codex_turn_record_defaults owns the
+       persisted-shape defaults; live fields (permission
+       profile, multi_agent_version, realtime_active,
        effort, comp_hash) are never invented. *)
     let turn_context =
       Option.map
-        (fun (context : Proto.turn_context_item) ->
-          let permission_profile =
-            match
-              ( context.Proto.permission_profile,
-                context.Proto.legacy_sandbox_policy )
-            with
-            | Some _ as profile, _ -> profile
-            | None, Some legacy ->
-                Some
-                  (Proto.permission_profile_of_legacy_sandbox_policy
-                     ~cwd:context.Proto.cwd legacy)
-            | None, None -> None
-          in
-          { context with
-            Proto.approvals_reviewer =
-              (match context.Proto.approvals_reviewer with
-               | Some _ as supplied -> supplied
-               | None -> Some Cfg.Reviewer_user);
-            disabled_plugin_ids =
-              (match context.Proto.disabled_plugin_ids with
-               | Some _ as supplied -> supplied
-               | None -> Some []);
-            collaboration_mode =
-              (match context.Proto.collaboration_mode with
-               | Some _ as supplied -> supplied
-               | None ->
-                   Some
-                     { Cfg.mode = Cfg.Mode_default;
-                       settings =
-                         { Cfg.model = context.Proto.model;
-                           reasoning_effort = context.Proto.effort;
-                           developer_instructions = None } });
-            permission_profile })
+        Codex_turn_record_defaults.fill_turn_context_defaults
         inputs.turn_context
     in
     let thread_settings_applied =
@@ -909,11 +855,31 @@ let synthesize_turn_inputs recorder inputs =
                          | None -> Some event.Proto.turn_id) } })
         inputs.turn_started
     in
+    let context_window_of_started =
+      Option.bind turn_started (fun e -> e.Proto.model_context_window)
+    in
+    let context_window_of_token_count =
+      match inputs.token_count with
+      | Some (Some info, _) -> info.Proto.model_context_window
+      | _ -> None
+    in
+    let turn_started =
+      Option.map
+        (Codex_turn_record_defaults.fill_task_started_context_window
+           ~model_context_window:context_window_of_token_count)
+        turn_started
+    in
+    let token_count =
+      Codex_turn_record_defaults.fill_token_count_defaults
+        ~model_context_window:context_window_of_started
+        inputs.token_count
+    in
     { inputs with
       turn_started;
       initial_response_items = initial;
       turn_context;
       thread_settings_applied;
+      token_count;
       turn_items = prompt_items @ turn_items }
 
 let record_turn recorder inputs =
@@ -1300,16 +1266,24 @@ let internal_json_schema_tree_entry () =
    the written file count. *)
 let generated_ts_header = "// GENERATED CODE! DO NOT MODIFY BY HAND!\n\n"
 
+(* Rust Path::components (fix round 12): repeated
+   separators and inner "." components are normalized
+   away, a leading "./" yields a CurDir component and
+   ".." a ParentDir component, both non-Normal and
+   rejected upstream; absolute paths likewise. *)
 let validated_export_path path =
   let components = String.split_on_char '/' path in
+  let leading_curdir =
+    match components with "." :: _ -> true | _ -> false
+  in
+  let normals =
+    List.filter (fun c -> c <> "" && c <> ".") components
+  in
   if
-    path = ""
-    || List.exists
-         (fun component ->
-           component = "" || component = "." || component = "..")
-         components
+    path = "" || path.[0] = '/' || leading_curdir
+    || normals = [] || List.mem ".." normals
   then Error ("invalid precomputed export path: " ^ path)
-  else Ok path
+  else Ok (String.concat "/" normals)
 
 let write_precomputed_export ~out_dir (path, contents) =
   match validated_export_path path with
@@ -1401,6 +1375,19 @@ let generate_ts_entry ~out_dir ~experimental ~generate_indices
            let prettier_result =
              match prettier with
              | Some prettier_bin when written <> [] ->
+                 if
+                   not
+                     (Sys.file_exists prettier_bin
+                      && (try
+                            Unix.access prettier_bin [ Unix.X_OK ];
+                            true
+                          with Unix.Unix_error _ -> false))
+                 then
+                   Error
+                     (Printf.sprintf
+                        "Failed to invoke Prettier at %s: No such                          file or directory (os error 2)"
+                        prettier_bin)
+                 else
                  let command =
                    String.concat " "
                      (shell_quote prettier_bin

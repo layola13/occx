@@ -1577,7 +1577,9 @@ let () =
               String.length id = 40 && String.sub id 0 4 = "msg_"
           | None -> false)
          && J.opt_string second "id" = Some "msg_keep"
-         && J.find "id" third = None
+         && (match J.opt_string third "id" with
+             | Some id -> String.sub id 0 4 = "fco_"
+             | None -> false)
      | _ -> false);
   check "request tools assembly entry"
     (let module Assembly = Codex_protocol.Codex_request_input_assembly in
@@ -1653,6 +1655,68 @@ let () =
      && render 2.2250738585072014e-308 = "2.2250738585072014e-308"
      && render (-0.0) = "-0.0"
      && render 123456789.123456789 = "123456789.12345679");
+  check "turn record defaults entry"
+    (let module D = Codex_protocol.Codex_turn_record_defaults in
+     let context =
+       { Proto.turn_id = Some "t"; root_turn_id = Some "t";
+         direct_only_tool_namespaces = None;
+         disabled_plugin_ids = None; cwd = "/tmp/work";
+         approval_policy = Cfg.Never; approvals_reviewer = None;
+         permission_profile = None; legacy_sandbox_policy = None;
+         active_permission_profile = None; model = "gpt-mock";
+         comp_hash = None; collaboration_mode = None;
+         multi_agent_version = None; realtime_active = None;
+         cyber_access_program = None; effort = None;
+         summary = None }
+     in
+     let filled = D.fill_turn_context_defaults context in
+     filled.Proto.summary = Some Cfg.Summary_none
+     && filled.Proto.approvals_reviewer = Some Cfg.Reviewer_user
+     && filled.Proto.disabled_plugin_ids = Some []
+     && (D.fill_turn_context_defaults
+           { context with Proto.summary = Some Cfg.Summary_auto })
+          .Proto.summary
+        = Some Cfg.Summary_auto
+     && (match
+           D.fill_token_count_defaults
+             ~model_context_window:(Some 258400L)
+             (Some
+                ( Some
+                    { Proto.total_token_usage =
+                        Proto.token_usage_default;
+                      last_token_usage = Proto.token_usage_default;
+                      last_usage_includes_reasoning = None;
+                      model_context_window = None },
+                  Some
+                    { D.default_rate_limit_snapshot_entry with
+                      Proto.limit_id = None } ))
+         with
+         | Some (Some info, Some snapshot) ->
+             info.Proto.model_context_window = Some 258400L
+             && snapshot.Proto.limit_id = Some "codex"
+         | _ -> false)
+     && D.default_rate_limit_snapshot_entry.Proto.limit_id
+        = Some "codex");
+  check "generate export path + prettier invoke entry"
+    (Entry.validated_export_path "v2//./Thread.ts"
+     = Ok "v2/Thread.ts"
+     && Entry.validated_export_path "./Thread.ts"
+        = Error "invalid precomputed export path: ./Thread.ts"
+     && Entry.validated_export_path "v2/../Thread.ts"
+        = Error "invalid precomputed export path: v2/../Thread.ts"
+     && Entry.validated_export_path "/Thread.ts"
+        = Error "invalid precomputed export path: /Thread.ts"
+     && (match
+           Entry.generate_ts_default_entry
+             ~out_dir:(Filename.concat tmp "gen-prettier-missing")
+             ~experimental:false
+             ~prettier:(Some "/nonexistent/prettier-bin")
+         with
+         | Error message ->
+             String.length message > 26
+             && String.sub message 0 26
+                = "Failed to invoke Prettier "
+         | Ok _ -> false));
   check "generate dispatch entry"
     (Entry.generate_dispatch_entry ~kind:"generate-bogus"
        ~out_dir:(Filename.concat tmp "gen-bogus")

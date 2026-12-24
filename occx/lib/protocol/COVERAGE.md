@@ -4888,3 +4888,20 @@ coordinator-maintained.
 | codex_legacy_encoding_detection (iconv child) | lib/sqrequest.ml + sqrequest/ (HTTP/TLS) | no direct overlap; subprocess-engine pattern shared with sqrequest-adjacent code only |
 | codex_output_truncation_utils | lib/tool_output.ml | truncation mechanics; codex marker wording/budgets differ, verify before reuse |
 | codex_pattern_ecma / regexp_pydantic_interpreter | lib/fuzzy.ml, lib/fuzzy_accents.ml | weak overlap (matching tables); ECMA/pydantic semantics are codex-side, likely no swap |
+
+## Fix round 12 (T2 protocol, pass 13 probe at ae71e179)
+- Mock exec oracle vs occx: request input 4=4 (ids absent occx),
+  tools 13 vs 12 flattened (request_user_input absent, goals
+  namespace drift), rollout 14 vs 10 (initial dev/env,
+  world_state, thread_settings_applied absent), generate-ts
+  748 oracle vs 810 occx (source-newer archive types).
+- Supply fixes: request id stamping for all 14 ResponseItem
+  id_prefix variants; Codex_turn_record_defaults (turn_context
+  summary Some(None) placeholder, token_count/task_started
+  model_context_window cross-fill, rate-limit limit_id default
+  + default snapshot entry); generate validated-path Rust
+  Path::components semantics + prettier invoke-failure wording.
+- Verdicts 355 -> 360: consistent 253, drift 20, true 77
+  (+2 new pass13 findings #355/#359, no cluster flip),
+  blocked 10. Root consumption still pending for
+  assemble/record/generate entries.

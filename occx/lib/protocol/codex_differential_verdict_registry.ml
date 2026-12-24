@@ -63,10 +63,10 @@ let verdict_registry : verdict_entry list =
     v 1 "approvals wire types" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 26/32 fn 4/6; batch probe no contrary evidence";
     v 2 "permission profiles + intersection" "codex_differential_scan_registry" True_diff 10 "fix round10: project-roots glob prefix codex-project-roots:// verbatim (was :project_roots/, new #354), materialize/share-target/grants exact; Windows/glob enforcement + consumption remain";
     v 3 "config types" "codex_differential_scan_registry" True_diff 15 "pass12 probe: config/read 109 keys, origins 6 = oracle origins; values vs oracle unprobed";
-    v 4 "models + openai models" "codex_differential_scan_registry" True_diff 20 "pass12 mock exec input 4 = oracle 4 but message ids absent, tools 6 vs 9; fix round11 assemble_request_entry one-call supply (id stamping + request_user_input tools assembly, dedup/disabled exact, selfcheck), provider/root consumption pending; originator drift #343, namespace drift #353";
-    v 5 "items" "codex_differential_scan_registry" True_diff 14 "pass12: rollout prompt kinds/provenance + completion verified; request input ids absent (assemble_request_entry supply), initial items absent in rollout (record_turn_with_initial_entry supply fix round11, root consumption)";
+    v 4 "models + openai models" "codex_differential_scan_registry" True_diff 20 "pass13 mock exec input 4 = oracle 4 but message ids absent, tools 12 vs oracle 13 flattened (request_user_input only, goals drift #344); assemble_request_entry supply + fix round12 id prefixes for all ResponseItem variants, provider/root consumption pending; originator drift #343, namespace drift #353";
+    v 5 "items" "codex_differential_scan_registry" True_diff 14 "pass13: rollout 10 vs oracle 14, initial dev/env + world_state + thread_settings absent (record_turn_with_initial_entry supply, root consumption); summary placeholder + token_count cross-fill fix round12";
     v 6 "history compaction + retained context" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 10/34 fn 27/61; batch probe no contrary evidence";
-    v 7 "rollout JSONL envelope" "codex_differential_scan_registry" True_diff 6 "pass12 rollout 10 vs oracle 14; initial/world/settings live inputs root-owned, record_turn_with_initial_entry one-call supply fix round11 (sequence selfcheck: meta/task_started/initial/world/prompt/completion/complete)";
+    v 7 "rollout JSONL envelope" "codex_differential_scan_registry" True_diff 6 "pass13 rollout 10 vs oracle 14; initial/world/settings live inputs root-owned, record_turn_with_initial_entry supply, turn_context summary=none + model_context_window cross-fill synthesized fix round12";
     v 8 "rollout listing/search/session index" "codex_differential_scan_registry" True_diff 5 "pass12: threads title/preview/first_user_message = say hello; thread/list data [] vs oracle 1 (appserver consumption, filesystem list supply fix round7)";
     v 9 "rollout compression (zstd frames)" "codex_differential_scan_registry" True_diff 28 "explicit modelled/injected delta: libzstd via zstd 0.13.3/zstd-safe 7.2.4; encoder byte-identity not claimed";
     v 10 "state sqlite schema + migrations" "codex_differential_scan_registry" Consistent 0 "pass4 probe: binary creates 6 state dbs, state_5 migrations 64, thread_history 11 (oracle 61/8 = drift #44)";
@@ -394,7 +394,7 @@ let verdict_registry : verdict_entry list =
     v 332 "memories_for_version selection" "fix_round_1_new_findings" Consistent 0 "new finding fix round1: v1/v2 decision + cover-existing-v2 rule added";
     v 333 "legacy feedback logs wrapper" "fix_round_1_new_findings" Consistent 0 "new finding fix round1: no-path/empty/missing-file empty-bytes decision added";
     v 334 "binary protocol entry root wiring" "fix_round_2_new_findings" True_diff 5 "pass12 recorder defaults verified; fix round11 assemble_request_entry + record_turn_with_initial_entry + generate_dispatch_entry one-call supply added, root/appserver/provider consumption pending";
-    v 335 "generate export tree data embedding" "fix_round_2_new_findings" True_diff 5 "pass12 generate counts still off (810/1059, 333/498); full stable/experimental trees + default entries supplied, consumption appserver/root";
+    v 335 "generate export tree data embedding" "fix_round_2_new_findings" True_diff 5 "pass13 generate-ts 810 vs oracle 748 (source-newer types in archive, stable tree 851); dispatch/default entries + validated-path/prettier-invoke exact fix round12, consumption appserver/root";
     v 336 "state projection threads row after exec" "fix_round_3_new_findings" Consistent 0 "new finding pass4: threads empty/thread-list data [] after exec; fix round3 recorder reconciles rollout into state db on create/turn/close (selfcheck), root already calls recorder, binary rebuild pending";
     v 337 "bytes_to_string_smart encoding detection" "fix_round_3_new_findings" True_diff 10 "fix round4: WHATWG single-byte indexes + windows-1252 punctuation coercion + error-to-lossy fallback verbatim, multibyte via iconv child, detector modelled (BOM/validity/script scoring); upstream exec_output tests + GBK/Shift_JIS selfcheck pass; chardetng trained-table byte identity not claimed";
     v 338 "thread_history projection turns/items" "fix_round_3_new_findings" Consistent 0 "pass8 probe: thread_history 1 turn / 2 items (userMessage, agentMessage) = oracle; item_completed synthesis verified in binary";
@@ -414,12 +414,17 @@ let verdict_registry : verdict_entry list =
     v 352 "token_usage_record model key" "fix_round_9_new_findings" Version_drift 0 "new finding pass9: occx token_usage_record model key follows source TokenUsageRecord.model (skip if none), oracle 0.164 predates it";
     v 353 "request_user_input namespace shape" "fix_round_9_new_findings" Version_drift 0 "new finding fix round9: source wraps request_user_input in message_user namespace, oracle 0.164 sends flat function; spec supply follows source";
     v 354 "project-roots glob pattern prefix" "fix_round_10_new_findings" Consistent 0 "new finding fix round10 deep scan: occx prefix was :project_roots/ (auxiliary) and :workspace_roots/ (census) vs source codex-project-roots://, so upstream deny globs never materialized/intersected; fixed verbatim, selfcheck vector; sandbox track carries its own materialize copy with the stale spelling, registered for that line";
+    v 355 "token_count rate_limits + context window" "fix_round_12_new_findings" True_diff 5 "new finding pass13 probe: occx token_count rate_limits null + info.model_context_window null vs oracle snapshot {limit_id codex, rest null} + 258400; fix round12 cross-fill from task_started + limit_id default + default_rate_limit_snapshot_entry supply, root snapshot/window values pending";
+    v 356 "turn_context summary placeholder" "fix_round_12_new_findings" Consistent 0 "new finding pass13 probe: occx turn_context summary absent vs oracle none; source context_item_with_mode always writes Some(None) legacy placeholder, synthesized in Codex_turn_record_defaults fix round12, selfcheck";
+    v 357 "request input id prefixes all variants" "fix_round_12_new_findings" Consistent 0 "new finding fix round12: stamp_request_input_ids_entry covered message only vs models.rs id_prefix for 14 variants (at/amsg/rs/lsh/fc/tsc/fco/ctc/ctco/tso/ws/ig/cmp); extended verbatim, selfcheck fco_ vector";
+    v 358 "generate export path + prettier invoke" "fix_round_12_new_findings" Consistent 0 "new finding fix round12: validated_export_path rejected inner ./ and // that Rust Path::components normalizes, prettier spawn failure lacked upstream Failed to invoke Prettier context; both exact, selfcheck";
+    v 359 "task_complete time_to_first_token_ms" "fix_round_12_new_findings" True_diff 5 "new finding pass13 probe: oracle task_complete time_to_first_token_ms present vs occx absent (root supplies None); protocol type/serialization exact, first-token timing provider/root-owned";
   ]
 
-let verdict_registry_count = List.length verdict_registry (* 355: 326 scan + fix-round new findings; pass12 acceptance fix round11 *)
-let consistent_count = 250 (* 247 + flips #18/#86/#206 fix round11 *)
+let verdict_registry_count = List.length verdict_registry (* 360: 326 scan + fix-round new findings; pass13 fix round12 *)
+let consistent_count = 253 (* 250 + new consistent #356/#357/#358 fix round12 *)
 let version_drift_count = 20 (* 18 + 2 new drift #352/#353 *)
-let true_diff_count = 75 (* 78 -3 flips #18/#86/#206 fix round11 *)
+let true_diff_count = 77 (* 75 + new true #355/#359 pass13 probe, no cluster flip; density down #4/#5/#7/#335 *)
 let blocked_live_count = 10
 
 let true_diffs_by_density =
