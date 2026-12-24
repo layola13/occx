@@ -6603,3 +6603,68 @@ memories surface); nothing reused.
 
 Remaining shallow pins: 152 (rollout 0, state 152,
 app-server-protocol 0).
+
+## Round 24 (2026-12-25) — state threads + projects
+
+Converted 41 shallow pins to executable semantic pins,
+completing runtime/threads.rs (31) and
+runtime/projects_tests.rs (10). New production body
+`codex_state_threads_projects_runtime.ml` (1,125 lines):
+executable StateRuntime handle (updated/recency timestamp
+high-water marks restored from stored maxima, allocation via
+the workers plan arithmetic) running the earlier rounds' exact
+SQL plans verbatim against the real state SQLite database --
+get/mark-paginated/preview/spawn edges (children/descendants,
+status filters), list_threads/by_parent/by_relation with
+section/project/cwd/source/provider/included-ids filters and
+keyset anchors (section-position included), exact-title and
+thread-id listings, upsert (creation/observed memory mode,
+one-way paginated history, git/originator COALESCE, preview
+preserve, recency-preserving conflict arm) and
+insert-if-absent with spawn-edge-from-source, touches
+(updated/recency monotonic, allocated recency), token usage
+guard, git-info update/clear, apply_rollout_items (existing-row
+fold base, prefer-existing git, override/mtime updated_at,
+session_meta memory-mode restore), mark archived/unarchived,
+delete orchestration, and the full projects surface
+(thread_has_project, set_thread_project, list with
+position/recency cursors incl. nulls and roots hydration,
+get/by-idempotency-key, create with idempotency replay and
+unknown-thread rejection, update preserving omitted fields,
+move with no-op timestamp, delete clearing assignments).
+EXPLAIN QUERY PLAN helpers expose the exact list statements so
+the upstream index assertions (section recency/position,
+included-ids primary-key, cwd/visible/interactive/archive
+indexes, spawn parent index, project recency covering index)
+run against the real schema. Pins:
+`codex_state_threads_projects_surface_semantics.ml` (1,930
+lines, 41), named by upstream test fns. Modelled deltas: async
+is its synchronous body (concurrent writers sequential, each
+statement atomic in SQLite), a closed diagnostic-logs pool is
+a handle flag failing delete before any state is touched,
+generated UUIDs are fixed stable ids except where upstream
+mints, and the system sqlite3 (3.45.1) words the tie-sort plan
+TEMP B-TREE FOR RIGHT PART OF ORDER BY where upstream's
+bundled SQLite says LAST TERM (same plan, pin accepts either).
+Selfcheck 1518 -> 1560, all passing (built and run with
+TMPDIR=~/workspace/.tmp-cache, dune -j 2, own build dir
+_build-protocol-r24).
+
+Production deviations found by the pins and fixed in the
+production bodies (not the pins):
+
+- The runtime threads/projects surface had no executable body:
+  only SQL plans (workers/record-stores) and Db.upsert_thread,
+  whose conflict arm diverges from runtime upsert (preserves
+  title/name, overwrites recency and history_mode). The new
+  runtime executes the upstream plans verbatim; Db.upsert_thread
+  remains the projection writer for reconcile/backfill.
+- EXPLAIN QUERY PLAN through the sqlite3-CLI engine returned
+  the CLI's tree formatting, not rows: run_explain now sets
+  .explain off so detail rows arrive in quote mode.
+
+ococ overlap registered only (ococ has no codex state
+threads/projects surface); nothing reused.
+
+Remaining shallow pins: 111 (rollout 0, state 111,
+app-server-protocol 0).
