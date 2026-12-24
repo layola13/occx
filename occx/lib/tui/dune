@@ -234,6 +234,14 @@
   codex_resume_picker_row_render
   codex_bottom_pane_view_stack
   codex_bottom_pane_render_dispatch
+  codex_highlight_theme_surface
+  codex_stream_controller_core
+  codex_wrapping_url_surface
+  codex_diff_render_surface
+  codex_list_selection_surface
+  codex_markdown_table_render
+  codex_markdown_event_parser
+  codex_markdown_render_writer
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests

@@ -4340,3 +4340,64 @@ bottom_pane/list_selection_view.rs 117. ococ overlap
 registered only (tui_input/tui_dialog/mini shapes named
 in module headers); no replacement. Only occx/lib/tui/
 files changed; not committed, not pushed.
+
+### Body-implementation round five (tui line, 2026-12-24)
+
+Completeness deepening round four: chat_composer /
+resume_picker / textarea non-test bodies were already
+complete (residual there is inline tests only), so this
+round whole-file body-implements the next largest
+non-test clusters: 354 more registered declarations
+moved to semantic 1:1 bodies (no test-form copying;
+cfg(test) question_math_ranges and TEST_THEME statics
+plus inline-test modules stay registered); registry
+entries removed, residual 12,465 -> 12,111 of 25,710
+(12,060 name-present before + 1,539 body + 12,111
+residual). New modules (semantic names, each <= 2000
+lines, 8,288 lines total):
+
+- codex_markdown_render_writer + codex_markdown_event_parser
+  + codex_markdown_table_render (markdown_render.rs
+  non-test body, 99: styles from theme scopes, writer
+  event handlers, list/task markers, link label/target
+  policy, table metrics/width allocation/shrink
+  priority, row/separator/pipe rendering, spillover
+  detection).
+- codex_list_selection_surface
+  (bottom_pane/list_selection_view.rs, 65: side layout
+  geometry, toggle prefixes, tabs/search filtering,
+  disabled skipping, key handling, footer reserve,
+  desired-height/render plan).
+- codex_wrapping_url_surface (wrapping.rs, 55:
+  grapheme projection placeholders, URL detection,
+  mixed-URL packing, adaptive/standard wrap with source
+  ranges).
+- codex_diff_render_surface (diff_render.rs, 51:
+  palette constants, background resolution, summary/
+  preview blocks, hunk walking, hard wrap, gutter/sign/
+  content styles).
+- codex_highlight_theme_surface (render/highlight.rs,
+  44: singletons, theme name resolution/validation
+  wording, alpha decoding, scope backgrounds,
+  guardrails 512KiB/10k lines/4KiB, bash token cap).
+- codex_stream_controller_core (streaming/controller.rs,
+  40: StreamCore stable/tail partitioning, holdback
+  tail budget, resize/mode recompute, agent/plan
+  controllers and plan display lines).
+
+Host effects are explicit state records, hooks and
+ordered effect lists; guard order, wording, constants
+and state transitions follow upstream. selftest +8 body
+checks, 281 checks ok. Remaining residual by kind:
+fn 10,679, const 570, struct 530, enum 196, mod 54,
+type 38, static 39, trait 5. Largest remaining
+clusters: bottom_pane/chat_composer.rs 237,
+app/tests.rs 208, chatwidget/tests/status_and_layout.rs
+203, chatwidget/tests/slash_commands.rs 176,
+history_cell/tests.rs 132, keymap.rs 124,
+ui_tree_tests.rs 120, markdown_render_tests.rs 118,
+resume_picker.rs 108, bottom_pane/textarea.rs 106,
+app_server_session.rs 104 (mostly inline tests now).
+ococ overlap registered only (tui_input/tui_dialog/
+tui_message/mini shapes named in module headers); no
+replacement. Only occx/lib/tui/ files changed.

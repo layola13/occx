@@ -2660,6 +2660,85 @@ let () =
                (fun (_, row) -> row = Disp.Row_composer)
                rows
          | _ -> false));
+  check "body highlight theme surface"
+    (let module H = Codex_highlight_theme_surface in
+     H.convert_syntect_color { H.r = 1; g = 0; b = 0; a = 0 }
+     = Some H.Red
+     && H.convert_syntect_color { H.r = 9; g = 9; b = 9; a = 1 }
+        = None
+     && H.exceeds_highlight_limits (512 * 1024 + 1) 1
+     && List.length H.builtin_theme_names = 32);
+  check "body stream controller core"
+    (let module S = Codex_stream_controller_core in
+     let controller =
+       S.stream_controller_new (Some 80) "/work" S.Rich None
+     in
+     ignore (S.push controller "hello\nwor");
+     S.current_tail_lines controller = [ "wor" ]
+     && S.queued_lines controller = 1
+     && (match S.on_commit_tick controller with
+         | Some cell, true -> cell.S.cell_lines = [ "hello" ]
+         | _ -> false));
+  check "body wrapping url surface"
+    (let module W = Codex_wrapping_url_surface in
+     W.text_contains_url_like "see https://example.com/a-b now"
+     && W.text_has_mixed_url_and_non_url_tokens
+          "see https://example.com/a-b now"
+     && not (W.text_contains_url_like "src/main.rs here")
+     && W.wrap_ranges_trim "aa bb cc" (W.options_new 5)
+        = [ (0, 5); (6, 8) ]);
+  check "body diff render surface"
+    (let module D = Codex_diff_render_surface in
+     D.calculate_add_remove_from_diff
+       "@@ -1,2 +1,2 @@\n-a\n+b\n c\n"
+     = (1, 1)
+     && D.line_number_width 100 = 3
+     && (match
+           D.push_wrapped_diff_line_with_style_context 1 D.Insert
+             "x" 20 1
+             { D.theme = D.Dark; color_level = D.Ansi16;
+               diff_backgrounds = { D.add = None; del = None } }
+         with
+         | [ _ ] -> true
+         | _ -> false));
+  check "body list selection surface"
+    (let module L = Codex_list_selection_surface in
+     L.popup_content_width 44 = 40
+     && L.side_by_side_layout_widths 100 (L.Fixed 30) 10
+        = Some (68, 30)
+     && L.side_by_side_layout_widths 60 (L.Fixed 30) 10 = None);
+  check "body list selection navigation"
+    (let module L = Codex_list_selection_surface in
+     let item name =
+       { (L.selection_item_default name) with
+         L.search_value = Some name }
+     in
+     let view =
+       L.list_selection_view_new
+         { L.selection_view_params_default with
+           L.items = [ item "alpha"; item "beta" ];
+           is_searchable = true }
+         L.list_keymap_default
+     in
+     L.set_search_query view "bet";
+     L.selected_index view = Some 1);
+  check "body markdown table render"
+    (let module T = Codex_markdown_table_render in
+     T.alignments_to_pipe_delimiter
+       [ T.Align_left; T.Align_center; T.Align_right ]
+     = "|:---|:---:|---:|"
+     && T.looks_like_html_content "<div>x</div>"
+     && T.looks_like_html_label_line "HTML block:");
+  check "body markdown render writer"
+    (let module M = Codex_markdown_render_writer in
+     let lines =
+       M.render_markdown_lines_with_width_and_cwd
+         "# Title\n\n- one\n- [x] done\n" (Some 40) None
+     in
+     List.exists
+       (fun line ->
+         M.line_text line.Codex_markdown_table_render.hl_line = "# Title")
+       lines);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
