@@ -359,6 +359,35 @@ Verdicts: 一致 449 -> 454, 真不同 27 -> 29 (new residual
 645/646; no existing flips), 版本漂移 14, blocked-live
 149, total 639 -> 646.
 
+Fix round 13 / pass 14 (see COVERAGE.md "Differential fix
+round 13"): root daemon four-arm dispatch accepted live
+(598 flips: bootstrap/update/enable/disable/version/stop/
+restart fresh-home stdout/stderr/rc/file sets match oracle);
+resolved-config defaults landed in-partition (645 flips:
+catalog default model, implicit :read-only/:workspace by
+project trust_level, sandbox param clears active profile,
+permissions/default_permissions named-profile resolution
+with verbatim loader errors, params.config overrides for
+model/provider/approval/reviewer/sandbox_mode/effort;
+model slug itself is catalog drift gpt-6.3-astra vs oracle
+gpt-6.1-sol); queue idle auto-dequeue/start through the
+shared turn executor + settings named-profile resolution
+(646 stays 真不同 only for timeline/items exact rollout
+ordinal, core supply); schema experimental nested types
+retained (647: TS identical 620 -> 638/748, oracle-only
+31 -> 6, JSON files identical 233/318 unchanged, flat v2
+bundle identical definitions 541 -> 559); new findings
+648/649 fixed same round (unmaterialized read includeTurns
++ turns/list -32601, ThreadSettings snapshot declaration
+order + environments, clientUserMessageId is userMessage
+clientId only, Turn.clientTurnId null).  Selftest 206 ->
+211 checks, 0 failures; bin rebuilt and re-probed
+(daemon arms, defaults, queue/settings/read gates, schema
+generation).  ococ overlap register-only.
+Verdicts: 一致 454 -> 459 (flips 598/645, new 647-649
+fixed same round), 真不同 29 -> 27, 版本漂移 14,
+blocked-live 149, total 646 -> 649.
+
 ## True differences, density-sorted (clusters, not 96 independent bugs)
 
 1. **Thread/turn execution core unwired in bin** (entries 12,13,16-18,40,41,
@@ -1048,7 +1077,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 595 | rollout line inventory core lines | file-compare | 真不同 | E1-rollout 5行 vs oracle 14行,turn_context/response_item为core线 |
 | 596 | account read userId source new | jsonrpc-bytes | 版本漂移 | E2-v2/account.rs user_id字段源码新 |
 | 597 | thread archive trailing notifications async | notification-order | 一致 | E1-oracle archive窗内tokenUsage/status尾随,occx同步 | pass6验收
-| 598 | daemon bootstrap update remote arms root dispatch | state-compare | 真不同 | E1-driver四臂selftest过,bin未分发bootstrap/update/enable/disable |
+| 598 | daemon bootstrap update remote arms root dispatch | state-compare | 一致 | E1-pass13 root分发后四臂+version/stop/restart fresh-home输出/文件集与oracle一致 | pass13验收 |
 | 599 | system skills source new samples | file-compare | 版本漂移 | E1-occx7 skills vs oracle5,create-statusline/match-settings为源码新 |
 | 600 | config batch typed validation | jsonrpc-bytes | 一致 | E1-model整数batchWrite错误字节一致 |
 | 601 | dynamic tools internal tuple decode | jsonrpc-bytes | 一致 | E1-thread/start dynamicTools function形接受 |
@@ -1095,5 +1124,8 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 642 | daemon identity blake3 native-int digest speed | state-compare | 一致 | E1-empty digest+incremental equivalence selftest,daemon start pid publication no longer hash-stalled |
 | 643 | thread ephemeral gates queue section settings timeline items read | jsonrpc-bytes | 一致 | E1-oracle ephemeral script SAME responses+selftest goal/queue/section/turns/read/items/settings |
 | 644 | schema round12 approvals flatten deny login gitinfo optional | file-compare | 一致 | E1-bin generate JSON identical 232->233/318,TS 617->620/748,targeted defects fixed |
-| 645 | thread start resolved defaults model profile sandbox | jsonrpc-bytes | 真不同 | E1-fresh-home oracle gpt-6.1-sol+:read-only vs occx empty+workspaceWrite,root/config supply |
-| 646 | queue autostart timeline ordinal settings profile resolution | notification-order | 真不同 | E1-oracle queue/add idle auto-dequeue+turn,timeline rollout ordinal,core/config supply |
+| 645 | thread start resolved defaults model profile sandbox | jsonrpc-bytes | 一致 | E1-fresh-home defaults/permissions/sandbox/config overrides形状序一致,model名catalog漂移 | pass13验收 |
+| 646 | queue autostart timeline ordinal settings profile resolution | notification-order | 真不同 | E1-queue autostart+settings named profile已修,timeline rollout ordinal exactness仍core供给 |
+| 647 | schema experimental nested types retained | file-compare | 一致 | E1-bin generate TS identical 620->638/748,ora-only 31->6,bundle nested definitions补齐 | pass13验收 |
+| 648 | unmaterialized read includeTurns turns list gate | jsonrpc-bytes | 一致 | E1-fresh-home oracle/occx -32601 list_turns is not supported yet | pass13验收 |
+| 649 | settings snapshot order named profile clientTurnId | notification-order | 一致 | E1-settings快照声明序+environments,named profile错误措辞,queue/turn clientTurnId null | pass13验收 |

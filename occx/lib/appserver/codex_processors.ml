@@ -62,6 +62,12 @@ type context = {
   event_streams : (string, string) Hashtbl.t;
   compaction_states :
     (string, Permissions_history.Processors_semantics.compaction_state) Hashtbl.t;
+  (* Queue auto-start / queue/start turn runner supplied by
+     codex_server (turn execution + notification fan-out);
+     None in bare processor tests, where queued input stays
+     queued (entry 646). *)
+  mutable start_queued_turn :
+    (Store.thread -> J.t -> string -> J.t * R.message list) option;
 }
 
 let create_context ~store ~codex_home ~cwd ~cli_version
@@ -87,6 +93,7 @@ let create_context ~store ~codex_home ~cwd ~cli_version
     pty_sizes = Hashtbl.create 4;
     event_streams = Hashtbl.create 4;
     compaction_states = Hashtbl.create 4;
+    start_queued_turn = None;
   }
 
 let respond id result = R.Response { id; result }
@@ -103,6 +110,14 @@ let int_field params key =
   | _ -> None
 
 let bool_field params key = J.bool_field key params
+
+let user_config_json ctx =
+  match
+    Codex_appserver_config_origins.load_user_layer
+      ~codex_home:ctx.codex_home
+  with
+  | Some layer -> layer.Codex_appserver_config_origins.value
+  | None -> J.Object []
 
 let thread_of ctx params =
   match str_field params "threadId" with
@@ -1273,7 +1288,31 @@ let dispatch ctx id wire raw_params =
               ~sandbox_policy:
                 (match str_field params "sandbox" with
                 | Some mode -> Store.sandbox_policy_of_mode mode
-                | None -> thread.Store.sandbox_policy)
+                | None -> (
+                    match str_field params "permissions" with
+                    | Some profile -> (
+                        match
+                          Store.resolve_permission_profile
+                            (user_config_json ctx) profile
+                        with
+                        | Ok (sandbox, _) -> sandbox
+                        | Error _ -> thread.Store.sandbox_policy)
+                    | None -> thread.Store.sandbox_policy))
+              ~active_permission_profile:
+                (match str_field params "sandbox" with
+                | Some _ -> J.Null
+                | None -> (
+                    match str_field params "permissions" with
+                    | Some profile -> (
+                        match
+                          Store.resolve_permission_profile
+                            (user_config_json ctx) profile
+                        with
+                        | Ok (_, active) -> active
+                        | Error _ ->
+                            thread.Store.active_permission_profile)
+                    | None -> thread.Store.active_permission_profile))
+              ?reasoning_effort:thread.Store.reasoning_effort
               ~history_mode:thread.Store.history_mode
               ?originator:thread.Store.originator ()
           in
@@ -1360,8 +1399,10 @@ let dispatch ctx id wire raw_params =
                     ( "approvalsReviewer",
                       J.String fork.Store.approvals_reviewer );
                     ("sandbox", fork.Store.sandbox_policy);
-                    ("activePermissionProfile", J.Null);
-                    ("reasoningEffort", J.Null);
+                    ( "activePermissionProfile",
+                      fork.Store.active_permission_profile );
+                    ( "reasoningEffort",
+                      J.opt_string fork.Store.reasoning_effort );
                     ("multiAgentMode", J.String "explicitRequestOnly");
                   ]))
           (* thread/started follows the response unless the fork
@@ -1889,13 +1930,38 @@ let dispatch ctx id wire raw_params =
                       in
                       thread.Store.queue <-
                         thread.Store.queue @ [ item ];
-                      ok id
-                        (J.Object
-                           [
-                             ( "queuedSubmission",
-                               submission_json item );
-                           ])
-                      @ queue_changed thread
+                      let response =
+                        ok id
+                          (J.Object
+                             [
+                               ( "queuedSubmission",
+                                 submission_json item );
+                             ])
+                        @ queue_changed thread
+                      in
+                      (* queue/add on an idle thread auto-dequeues
+                         and starts a turn (thread_queue_processor
+                         maybe_start_queued_turn): queue/changed
+                         again for the dequeue, then the turn
+                         fan-out from the server runner *)
+                      if
+                        thread.Store.active_turn_id = None
+                        && ctx.start_queued_turn <> None
+                      then begin
+                        thread.Store.queue <-
+                          List.filter
+                            (fun (q : Store.queued) ->
+                              q.Store.queue_id <> item.Store.queue_id)
+                            thread.Store.queue;
+                        response @ queue_changed thread
+                        @ (match ctx.start_queued_turn with
+                          | Some run ->
+                              snd
+                                (run thread item.Store.input
+                                   item.Store.client_user_message_id)
+                          | None -> [])
+                      end
+                      else response
                   | "thread/queue/list" -> (
                       let offset =
                         match str_field params "cursor" with
@@ -2039,39 +2105,49 @@ let dispatch ctx id wire raw_params =
                           invalid id "no queued input to start"
                       | item :: rest ->
                           thread.Store.queue <- rest;
-                          let turn =
-                            Store.start_turn ctx.store thread
-                              item.Store.input
-                          in
-                          ok id
-                            (J.Object
-                               [
-                                 ( "turn",
-                                   Store.turn_json
-                                     ~view:Store.Not_loaded
-                                     ~started_at_override:None turn
-                                 );
-                               ])
-                          @ queue_changed thread
-                          @ ctx.notify "thread/status/changed"
-                              (J.Object
-                                 [
-                                   ( "threadId",
-                                     J.String thread.Store.id );
-                                   ( "status",
-                                     Store.thread_status_json thread
-                                   );
-                                 ])
-                          @ ctx.notify "turn/started"
-                              (J.Object
-                                 [
-                                   ( "threadId",
-                                     J.String thread.Store.id );
-                                   ( "turn",
-                                     Store.turn_json
-                                       ~view:Store.Not_loaded turn
-                                   );
-                                 ]))))))
+                          (match ctx.start_queued_turn with
+                          | Some run ->
+                              let turn_json, messages =
+                                run thread item.Store.input
+                                  item.Store.client_user_message_id
+                              in
+                              ok id
+                                (J.Object [ ("turn", turn_json) ])
+                              @ queue_changed thread @ messages
+                          | None ->
+                              let turn =
+                                Store.start_turn ctx.store thread
+                                  item.Store.input
+                              in
+                              ok id
+                                (J.Object
+                                   [
+                                     ( "turn",
+                                       Store.turn_json
+                                         ~view:Store.Not_loaded
+                                         ~started_at_override:None
+                                         turn );
+                                   ])
+                              @ queue_changed thread
+                              @ ctx.notify "thread/status/changed"
+                                  (J.Object
+                                     [
+                                       ( "threadId",
+                                         J.String thread.Store.id );
+                                       ( "status",
+                                         Store.thread_status_json
+                                           thread );
+                                     ])
+                              @ ctx.notify "turn/started"
+                                  (J.Object
+                                     [
+                                       ( "threadId",
+                                         J.String thread.Store.id );
+                                       ( "turn",
+                                         Store.turn_json
+                                           ~view:Store.Not_loaded
+                                           turn );
+                                     ])))))))
   | "thread/metadata/update" -> (
       (* thread_metadata_update_response_inner order: id parse,
          project existence, at-least-one-field (explicit nulls
@@ -2297,6 +2373,29 @@ let dispatch ctx id wire raw_params =
                   then
                     invalid id
                       "`permissions` cannot be combined with `sandboxPolicy`"
+                  else if
+                    match str_field params "permissions" with
+                    | Some profile -> (
+                        match
+                          Store.resolve_permission_profile
+                            (user_config_json ctx) profile
+                        with
+                        | Error _ -> true
+                        | Ok _ -> false)
+                    | None -> false
+                  then
+                    invalid id
+                      (match str_field params "permissions" with
+                      | Some profile -> (
+                          match
+                            Store.resolve_permission_profile
+                              (user_config_json ctx) profile
+                          with
+                          | Error message ->
+                              "failed to load configuration: "
+                              ^ message
+                          | Ok _ -> "")
+                      | None -> "")
                   else
                     let override_fields =
                       [
@@ -2327,24 +2426,29 @@ let dispatch ctx id wire raw_params =
                       | None -> ());
                       (match present "sandboxPolicy" with
                       | Some policy ->
-                          thread.Store.sandbox_policy <- policy
+                          thread.Store.sandbox_policy <- policy;
+                          thread.Store.active_permission_profile <-
+                            J.Null
                       | None -> ());
                       (match str_field params "cwd" with
                       | Some cwd -> thread.Store.cwd <- cwd
                       | None -> ());
                       (match str_field params "permissions" with
-                      | Some ":read-only" ->
-                          thread.Store.sandbox_policy <-
-                            Store.sandbox_policy_of_mode "read-only"
-                      | Some ":workspace" ->
-                          thread.Store.sandbox_policy <-
-                            Store.sandbox_policy_of_mode
-                              "workspace-write"
-                      | Some ":danger-full-access" ->
-                          thread.Store.sandbox_policy <-
-                            Store.sandbox_policy_of_mode
-                              "danger-full-access"
-                      | _ -> ());
+                      | Some profile -> (
+                          match
+                            Store.resolve_permission_profile
+                              (user_config_json ctx) profile
+                          with
+                          | Ok (sandbox, active) ->
+                              thread.Store.sandbox_policy <- sandbox;
+                              thread.Store.active_permission_profile <-
+                                active
+                          | Error _ -> ())
+                      | None -> ());
+                      (match str_field params "effort" with
+                      | Some effort ->
+                          thread.Store.reasoning_effort <- Some effort
+                      | None -> ());
                       let previous =
                         match thread.Store.settings with
                         | Some (J.Object fields) -> fields
@@ -2390,47 +2494,41 @@ let dispatch ctx id wire raw_params =
                               ]
                       in
                       let active_profile =
-                        match str_field params "permissions" with
-                        | Some profile ->
-                            J.Object
-                              [
-                                ("id", J.String profile);
-                                ("extends", J.Null);
-                              ]
-                        | None ->
-                            prev_or "activePermissionProfile" J.Null
+                        thread.Store.active_permission_profile
                       in
                       let settings =
                         J.Object
                           [
-                            ( "activePermissionProfile",
-                              active_profile );
+                            ( "disabledPluginIds",
+                              prev_or "disabledPluginIds" (J.Array []) );
+                            ("cwd", J.String thread.Store.cwd);
+                            ( "environments",
+                              prev_or "environments" J.Null );
                             ( "approvalPolicy",
                               thread.Store.approval_policy );
                             ( "approvalsReviewer",
                               J.String
                                 thread.Store.approvals_reviewer );
-                            ("collaborationMode", collaboration);
-                            ("cwd", J.String thread.Store.cwd);
-                            ( "disabledPluginIds",
-                              prev_or "disabledPluginIds" (J.Array []) );
-                            ("effort", effort);
+                            ( "sandboxPolicy",
+                              thread.Store.sandbox_policy );
+                            ( "activePermissionProfile",
+                              active_profile );
                             ( "model",
                               J.String
                                 (Option.value thread.Store.model
                                    ~default:"") );
                             ( "modelProvider",
                               J.String thread.Store.model_provider );
+                            ( "serviceTier",
+                              prev_or "serviceTier" J.Null );
+                            ("effort", effort);
+                            ("summary", prev_or "summary" J.Null);
+                            ("collaborationMode", collaboration);
                             ( "multiAgentMode",
                               prev_or "multiAgentMode"
                                 (J.String "explicitRequestOnly") );
                             ( "personality",
                               prev_or "personality" J.Null );
-                            ( "sandboxPolicy",
-                              thread.Store.sandbox_policy );
-                            ( "serviceTier",
-                              prev_or "serviceTier" J.Null );
-                            ("summary", prev_or "summary" J.Null);
                           ]
                       in
                       empty id
@@ -2719,6 +2817,20 @@ let dispatch ctx id wire raw_params =
           in
           if include_turns && thread.Store.ephemeral then
             invalid id "ephemeral threads do not support includeTurns"
+          else if
+            include_turns
+            && (match thread.Store.rollout_path with
+               | Some path -> not (Sys.file_exists path)
+               | None -> true)
+          then
+            (* unmaterialized thread: list_turns over the store
+               is unsupported until the first turn persists
+               (oracle fresh-home probe, fix round 13) *)
+            [
+              respond_error id
+                (R.method_not_found
+                   "list_turns is not supported yet");
+            ]
           else
           (if include_turns && thread.Store.history_mode = "paginated"
            then
@@ -2772,6 +2884,16 @@ let dispatch ctx id wire raw_params =
           if thread.Store.ephemeral then
             invalid id
               "ephemeral threads do not support thread/turns/list"
+          else if
+            match thread.Store.rollout_path with
+            | Some path -> not (Sys.file_exists path)
+            | None -> true
+          then
+            [
+              respond_error id
+                (R.method_not_found
+                   "list_turns is not supported yet");
+            ]
           else
           let view =
             match str_field params "itemsView" with

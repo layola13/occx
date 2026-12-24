@@ -1337,12 +1337,12 @@ for line in sys.stdin:
     (contains7 "thread start would implicitly trust the project"
        (feed session7
           (Printf.sprintf
-             {|{"id":705,"method":"thread/start","params":{"cwd":%S,"disableImplicitProjectTrust":true}}|}
+             {|{"id":705,"method":"thread/start","params":{"cwd":%S,"sandbox":"workspace-write","disableImplicitProjectTrust":true}}|}
              git_dir)));
   let start_lines =
     feed session7
       (Printf.sprintf
-         {|{"id":706,"method":"thread/start","params":{"cwd":%S}}|}
+         {|{"id":706,"method":"thread/start","params":{"cwd":%S,"sandbox":"workspace-write"}}|}
          git_dir)
   in
   check "thread start implicit trust persists"
@@ -2177,7 +2177,12 @@ for line in sys.stdin:
          && J.string_field "message" e
             = Some "thread/items/list is not supported yet"));
   check "queue submission shape update delete"
-    (let added =
+    (ignore
+       (result11 209
+          (Printf.sprintf
+             {|{"id":209,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"busy"}]}}|}
+             tid11));
+     let added =
        result11 210
          (Printf.sprintf
             {|{"id":210,"method":"thread/queue/add","params":{"threadId":"%s","input":[{"type":"text","text":"hi"}],"clientUserMessageId":"cm-1"}}|}
@@ -2301,6 +2306,129 @@ for line in sys.stdin:
      && disable_again.exit_code = 0
      && contains10 "\"status\":\"alreadyDisabled\""
           disable_again.stdout);
+
+  (* differential fix round 13: resolved defaults, named
+     profile gates, queue auto-start, unmaterialized
+     read/turns gates *)
+  let home13 = Filename.concat test_home "round13" in
+  (try Unix.mkdir home13 0o755 with Unix.Unix_error _ -> ());
+  let session13 =
+    S.create_session { test_config with codex_home = home13 }
+  in
+  ignore
+    (feed session13
+       {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+  ignore (feed session13 {|{"method":"initialized"}|});
+  let ask13 id line =
+    feed session13 line
+    |> List.map parse_exn
+    |> List.find_opt (fun m ->
+           J.find "id" m = Some (J.Number (string_of_int id)))
+    |> Option.value ~default:J.Null
+  in
+  let result13 id line =
+    Option.value (J.find "result" (ask13 id line)) ~default:J.Null
+  in
+  let error13 id line =
+    Option.value (J.find "error" (ask13 id line)) ~default:J.Null
+  in
+  let started13 = result13 10 {|{"id":10,"method":"thread/start","params":{}}|} in
+  let tid13 =
+    match J.find "thread" started13 with
+    | Some thread ->
+        Option.value (J.string_field "id" thread) ~default:""
+    | None -> ""
+  in
+  check "resolved defaults catalog model read-only profile"
+    (J.string_field "model" started13 = Some "gpt-6.3-astra"
+     && (match J.find "sandbox" started13 with
+        | Some sandbox ->
+            J.string_field "type" sandbox = Some "readOnly"
+        | None -> false)
+     && (match J.find "activePermissionProfile" started13 with
+        | Some profile ->
+            J.string_field "id" profile = Some ":read-only"
+            && J.find "extends" profile = Some J.Null
+        | None -> false));
+  check "thread start permissions sandbox config overrides"
+    (let by_profile =
+       result13 11
+         {|{"id":11,"method":"thread/start","params":{"permissions":":workspace"}}|}
+     in
+     let by_sandbox =
+       result13 12
+         {|{"id":12,"method":"thread/start","params":{"sandbox":"workspace-write"}}|}
+     in
+     let by_config =
+       result13 13
+         {|{"id":13,"method":"thread/start","params":{"config":{"model":"gpt-5.5","sandbox_mode":"danger-full-access","approval_policy":"never","model_reasoning_effort":"high"}}}|}
+     in
+     (match J.find "activePermissionProfile" by_profile with
+      | Some profile -> J.string_field "id" profile = Some ":workspace"
+      | None -> false)
+     && J.find "activePermissionProfile" by_sandbox = Some J.Null
+     && J.string_field "model" by_config = Some "gpt-5.5"
+     && J.string_field "approvalPolicy" by_config = Some "never"
+     && J.string_field "reasoningEffort" by_config = Some "high"
+     && (match J.find "sandbox" by_config with
+        | Some sandbox ->
+            J.string_field "type" sandbox = Some "dangerFullAccess"
+        | None -> false));
+  check "named profile missing table wording start and settings"
+    (J.string_field "message"
+       (error13 14
+          {|{"id":14,"method":"thread/start","params":{"permissions":"mine"}}|})
+     = Some
+         "failed to load configuration: default_permissions requires a `[permissions]` table"
+     && J.string_field "message"
+          (error13 15
+             (Printf.sprintf
+                {|{"id":15,"method":"thread/settings/update","params":{"threadId":"%s","permissions":"mine"}}|}
+                tid13))
+        = Some
+            "failed to load configuration: default_permissions requires a `[permissions]` table");
+  check "unmaterialized read includeTurns turns list unsupported"
+    (let e1 =
+       error13 16
+         (Printf.sprintf
+            {|{"id":16,"method":"thread/read","params":{"threadId":"%s","includeTurns":true}}|}
+            tid13)
+     in
+     let e2 =
+       error13 17
+         (Printf.sprintf
+            {|{"id":17,"method":"thread/turns/list","params":{"threadId":"%s"}}|}
+            tid13)
+     in
+     J.find "code" e1 = Some (J.Number "-32601")
+     && J.string_field "message" e1
+        = Some "list_turns is not supported yet"
+     && J.find "code" e2 = Some (J.Number "-32601")
+     && J.string_field "message" e2
+        = Some "list_turns is not supported yet");
+  check "queue add idle auto-dequeues and starts turn"
+    (let lines =
+       feed session13
+         (Printf.sprintf
+            {|{"id":18,"method":"thread/queue/add","params":{"threadId":"%s","input":[{"type":"text","text":"hi queue"}],"clientUserMessageId":"c1"}}|}
+            tid13)
+     in
+     let methods =
+       List.filter_map
+         (fun line -> J.string_field "method" (parse_exn line))
+         lines
+     in
+     let listed =
+       result13 19
+         (Printf.sprintf
+            {|{"id":19,"method":"thread/queue/list","params":{"threadId":"%s"}}|}
+            tid13)
+     in
+     List.mem "turn/started" methods
+     && List.length
+          (List.filter (fun m -> m = "thread/queue/changed") methods)
+        = 2
+     && J.find "data" listed = Some (J.Array []));
 
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

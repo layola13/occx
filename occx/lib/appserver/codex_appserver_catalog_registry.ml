@@ -513,3 +513,24 @@ let bundled_model_catalog : J.t list =
   match J.parse bundled_model_catalog_json with
   | Ok (J.Array models) -> models
   | _ -> []
+
+(* models-manager default_model_from_available: first
+   is_default preset, else first available; presets are
+   priority-ordered with the first picker-visible marked
+   default (mark_default_by_picker_visibility). *)
+let default_model_of_catalog catalog =
+  let pick models =
+    List.find_map (fun model -> J.string_field "model" model) models
+  in
+  match
+    pick
+      (List.filter
+         (fun model -> J.bool_field "isDefault" model = Some true)
+         catalog)
+  with
+  | Some _ as found -> found
+  | None ->
+      pick
+        (List.filter
+           (fun model -> J.bool_field "hidden" model <> Some true)
+           catalog)

@@ -95,6 +95,11 @@ type thread = {
   mutable approval_policy : J.t;
   mutable approvals_reviewer : string;
   mutable sandbox_policy : J.t;
+  (* ActivePermissionProfile {id, extends} or Null when the
+     sandbox came from a legacy sandbox_mode / sandbox param
+     (config_snapshot.active_permission_profile upstream) *)
+  mutable active_permission_profile : J.t;
+  mutable reasoning_effort : string option;
   history_mode : string; (* "paginated" | "legacy" *)
   originator : string option;
   mutable loaded : bool;
@@ -333,11 +338,116 @@ let sandbox_policy_of_mode = function
 
 let default_sandbox_policy = sandbox_policy_of_mode "workspace-write"
 
+(* Built-in permission profiles (protocol models.rs
+   BUILT_IN_PERMISSION_PROFILE_* + core config/permissions.rs
+   builtin_permission_profile / default_builtin_permission_
+   profile_name): :read-only / :workspace /
+   :danger-full-access map onto the legacy sandbox policies;
+   a named profile resolves through [permissions.<name>]
+   extends ancestry (config permissions_toml.rs
+   resolve_profile error wording verbatim, loader prefix
+   "failed to load configuration: " added by callers). *)
+let active_profile_json id extends =
+  J.Object
+    [ ("id", J.String id); ("extends", J.opt_string extends) ]
+
+let sandbox_of_builtin_profile = function
+  | ":read-only" -> Some (sandbox_policy_of_mode "read-only")
+  | ":workspace" -> Some (sandbox_policy_of_mode "workspace-write")
+  | ":danger-full-access" ->
+      Some (sandbox_policy_of_mode "danger-full-access")
+  | _ -> None
+
+let resolve_permission_profile config profile_id =
+  match sandbox_of_builtin_profile profile_id with
+  | Some sandbox ->
+      Ok (sandbox, active_profile_json profile_id None)
+  | None ->
+      if
+        String.length profile_id > 0 && profile_id.[0] = ':'
+      then
+        Error
+          (Printf.sprintf
+             "default_permissions refers to unknown built-in \
+              profile `%s`"
+             profile_id)
+      else
+        match J.find "permissions" config with
+        | Some (J.Object entries) -> (
+            let rec ancestry seen name child =
+              if List.mem name seen then
+                Error
+                  (Printf.sprintf
+                     "permissions profile inheritance cycle \
+                      detected: %s"
+                     (String.concat " -> "
+                        (List.rev (name :: seen))))
+              else
+                match List.assoc_opt name entries with
+                | Some profile ->
+                    let extends =
+                      J.string_field "extends" profile
+                    in
+                    (match extends with
+                    | None -> Ok (name, profile)
+                    | Some parent -> (
+                        match sandbox_of_builtin_profile parent with
+                        | Some _ -> Ok (parent, profile)
+                        | None ->
+                            if
+                              String.length parent > 0
+                              && parent.[0] = ':'
+                            then
+                              Error
+                                (Printf.sprintf
+                                   "permissions profile `%s` \
+                                    cannot extend unsupported \
+                                    built-in profile `%s`"
+                                   name parent)
+                            else
+                              ancestry (name :: seen) parent
+                                (Some name)))
+                | None -> (
+                    match child with
+                    | None ->
+                        Error
+                          (Printf.sprintf
+                             "default_permissions refers to \
+                              undefined profile `%s`"
+                             name)
+                    | Some child_name ->
+                        Error
+                          (Printf.sprintf
+                             "permissions profile `%s` extends \
+                              undefined profile `%s`"
+                             child_name name))
+            in
+            match ancestry [] profile_id None with
+            | Error _ as e -> e
+            | Ok (root, _profile) ->
+                let sandbox =
+                  Option.value (sandbox_of_builtin_profile root)
+                    ~default:(sandbox_policy_of_mode "read-only")
+                in
+                let extends =
+                  match List.assoc_opt profile_id entries with
+                  | Some profile ->
+                      J.string_field "extends" profile
+                  | None -> None
+                in
+                Ok
+                  ( sandbox,
+                    active_profile_json profile_id extends ))
+        | _ ->
+            Error
+              "default_permissions requires a `[permissions]` table"
+
 let create_thread store ~model ~model_provider ~cwd ~ephemeral
     ?forked_from_id ?parent_thread_id
     ?(approval_policy = J.String "on-request")
-    ?(approvals_reviewer = "user") ?sandbox_policy ?history_mode
-    ?originator () =
+    ?(approvals_reviewer = "user") ?sandbox_policy
+    ?(active_permission_profile = J.Null) ?reasoning_effort
+    ?history_mode ?originator () =
   let id = fresh_id store "thread" in
   let now = now_seconds () in
   add_thread store
@@ -371,6 +481,8 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       approvals_reviewer;
       sandbox_policy =
         Option.value sandbox_policy ~default:default_sandbox_policy;
+      active_permission_profile;
+      reasoning_effort;
       (* thread_start_task: history_mode.or(paginated when not
          ephemeral and the store supports paginated lists) *)
       history_mode =
@@ -1481,6 +1593,8 @@ let thread_of_rollout_lines lines : (thread, string) result =
               approval_policy = J.String "on-request";
               approvals_reviewer = "user";
               sandbox_policy = default_sandbox_policy;
+              active_permission_profile = J.Null;
+              reasoning_effort = None;
               history_mode =
                 Option.value (J.string_field "history_mode" payload)
                   ~default:"legacy";
@@ -1731,6 +1845,18 @@ let thread_of_rollout_lines lines : (thread, string) result =
                       | Some provider ->
                           thread.model_provider <- provider
                       | None -> ());
+                      (match
+                         J.string_field "reasoning_effort" settings
+                       with
+                      | Some effort ->
+                          thread.reasoning_effort <- Some effort
+                      | None -> ());
+                      (match
+                         J.find "active_permission_profile" settings
+                       with
+                      | Some (J.Object _ as profile) ->
+                          thread.active_permission_profile <- profile
+                      | _ -> ());
                       (* owned settings snapshot: cwd + roots
                          restore together; a snapshot without
                          roots does not resurrect session_meta

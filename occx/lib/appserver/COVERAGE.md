@@ -3950,3 +3950,97 @@ wire semantics):
   abort core path (80), rollout core lines + exact
   timeline/items ordinal ownership (40/595/646);
   sqrequest companion beside binary.
+
+## Differential fix round 13 (T8) / pass 14 acceptance
+
+- Daemon dispatch residual (598 flips 真不同 -> 一致):
+  root-wired bootstrap/update/enable-remote-control/
+  disable-remote-control dispatch accepted live; fresh-home
+  oracle vs occx bin for bootstrap/update/enable/disable/
+  version/stop/restart match stdout/stderr/rc and daemon
+  file sets (bootstrap/restart no-local-package error,
+  update unsupported, enable/disable settings shapes,
+  version connect ENOENT, stop notRunning).  Daemon deep
+  cluster (32/416/417/420/421/424-427/432/437/439) stays
+  真不同 for update-loop worker / restart-if-running /
+  telemetry machinery live execution, not dispatch.
+- Resolved-config defaults (645 flips 真不同 -> 一致):
+  thread/start now resolves in-partition -- catalog default
+  model (models-manager default_model_from_available over
+  the bundled catalog; slug gpt-6.3-astra vs oracle alpha
+  gpt-6.1-sol is catalog drift), implicit built-in profile
+  :workspace only with an explicit project trust_level
+  (trusted/untrusted) else :read-only
+  (default_builtin_permission_profile_name), legacy
+  sandbox param / sandbox_mode clears
+  activePermissionProfile, permissions /
+  default_permissions select built-in or named
+  [permissions.<name>] extends ancestry with verbatim
+  loader errors ("failed to load configuration:
+  default_permissions requires a `[permissions]` table",
+  undefined profile/parent, unknown built-in, cycle),
+  params.config overrides (model/model_provider/
+  approval_policy/approvals_reviewer/sandbox_mode/
+  default_permissions/model_reasoning_effort) over the
+  config.toml user layer over integrator defaults.
+  activePermissionProfile + reasoningEffort persist on the
+  thread (start/resume/fork tails, settings update,
+  rollout thread_settings_applied restore).  Implicit
+  project trust now only persists when the resolved
+  sandbox can write (fresh git cwd default read-only
+  trusts nothing, matching oracle).
+- Thread inner (646 stays 真不同 for timeline ordinal
+  only; new 648/649 fixed): queue/add on an idle thread
+  auto-dequeues and starts a turn through the shared
+  execute_turn fan-out (response, queue/changed x2,
+  status active, turn/started, userMessage clientId =
+  clientUserMessageId; Turn.clientTurnId stays null on
+  turn/start and queue paths), queue/start uses the same
+  runner; settings/update resolves named profiles with
+  the loader error wording and emits the ThreadSettings
+  snapshot in declaration order incl. environments;
+  unmaterialized thread/read includeTurns and
+  thread/turns/list return -32601 "list_turns is not
+  supported yet" (ephemeral wordings unchanged).
+  Timeline/items exact rollout ordinal remains core
+  supply (646).
+- Schema bundle/TS (new 647 fixed; 36/37/319/321/329/593
+  stay 真不同 for bundle definition-set + source-new
+  drift): generation now exports the closure of ALL
+  methods and then removes only experimental method
+  payload types + EXPERIMENTAL_CLIENT_METHOD_DEPENDENCY_
+  TYPES, per export.rs -- nested types of experimental
+  methods (QueuedSubmission, Project, ServerDiagnostics*,
+  ThreadTimelineEntry, ...) are retained in TS and in
+  bundle definitions.  Bin-generated vs oracle alpha.9:
+  JSON files identical 233/318 (unchanged), TS identical
+  620 -> 638/748, oracle-only TS 31 -> 6 (renamed/drift
+  types), occx TS 810 -> 875 (source-new closure), flat
+  v2 bundle identical definitions 541 -> 559.
+- Selftest: 206 -> 211 checks, 0 failures (resolved
+  defaults, permissions/sandbox/config overrides, named
+  profile wording start+settings, unmaterialized gates,
+  queue auto-start; implicit-trust checks now use an
+  explicit writable sandbox, queue shape check activates
+  the thread first).  Bin main.exe rebuilt in the
+  independent build dir; daemon arms, JSON-RPC defaults/
+  queue/settings/read script and schema generation
+  re-probed against oracle.  ococ overlap register-only;
+  no replacement performed.
+- Verdicts: 一致 454 -> 459 (flips 598/645, new 647-649
+  fixed same round), 真不同 29 -> 27, 版本漂移 14,
+  blocked-live 149, total 646 -> 649.
+
+### Root-supply pending flips (coordinator, round 13 update)
+
+- Daemon pid-update-loop worker + update download/install
+  loop (32) and deep daemon machinery live paths
+  (416/417/420/421/424-427/432/437/439); core goal
+  continuation (539), multi-agent live spawn graph attach
+  (541), resume permit/recovery/shared recheck
+  (535/536/538), bespoke abort core path (80), rollout
+  core lines + exact timeline/items ordinal ownership
+  (40/595/646); schema bundle definition-set/source-new
+  drift (36/37/319/321/329/593); sqrequest companion
+  beside binary.  Resolved-config defaults (645) and
+  daemon four-arm dispatch (598) no longer pending.

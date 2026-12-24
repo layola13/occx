@@ -366,8 +366,8 @@ let thread_response_tail session (thread : thread_state) =
     ("approvalPolicy", thread.Store.approval_policy);
     ("approvalsReviewer", J.String thread.Store.approvals_reviewer);
     ("sandbox", thread.Store.sandbox_policy);
-    ("activePermissionProfile", J.Null);
-    ("reasoningEffort", J.Null);
+    ("activePermissionProfile", thread.Store.active_permission_profile);
+    ("reasoningEffort", J.opt_string thread.Store.reasoning_effort);
   ]
 
 (* UserInput::Text serializes text_elements (snake_case wire,
@@ -580,6 +580,166 @@ let config_override_error raw =
         fields
   | _ -> None
 
+
+(* Resolved-config defaults for thread/start (fix round 13,
+   entry 645): upstream loads the full config per thread
+   (core config/mod.rs) -- model falls back to the catalog
+   default (models-manager get_default_model), the implicit
+   built-in permission profile is :workspace only for a
+   project with an explicit trust_level (trusted or
+   untrusted) and :read-only otherwise
+   (default_builtin_permission_profile_name), a legacy
+   sandbox_mode / sandbox param clears the active profile,
+   and default_permissions / permissions select a named or
+   built-in profile.  Precedence: explicit params >
+   params.config overrides > config.toml user layer >
+   integrator session defaults > built-in/catalog/trust. *)
+let user_config_json session =
+  match
+    Codex_appserver_config_origins.load_user_layer
+      ~codex_home:session.config.codex_home
+  with
+  | Some layer -> layer.Codex_appserver_config_origins.value
+  | None -> J.Object []
+
+let project_trust_level config cwd =
+  let lookup path =
+    match J.find "projects" config with
+    | Some projects -> (
+        match J.find path projects with
+        | Some entry -> J.string_field "trust_level" entry
+        | None -> None)
+    | None -> None
+  in
+  match lookup cwd with
+  | Some _ as found -> found
+  | None -> (
+      match git_root_of cwd with
+      | Some root -> lookup root
+      | None -> None)
+
+type resolved_thread_defaults = {
+  model : string option;
+  model_provider : string;
+  approval_policy : J.t;
+  approvals_reviewer : string;
+  sandbox_policy : J.t;
+  active_permission_profile : J.t;
+  reasoning_effort : string option;
+}
+
+let resolve_thread_defaults session raw cwd =
+  let user = user_config_json session in
+  let overrides =
+    match J.find "config" raw with
+    | Some (J.Object _ as config) -> config
+    | _ -> J.Object []
+  in
+  let pick key =
+    match J.string_field key overrides with
+    | Some _ as found -> found
+    | None -> J.string_field key user
+  in
+  let catalog =
+    if session.config.model_catalog = [] then
+      Codex_appserver_catalog_registry.bundled_model_catalog
+    else session.config.model_catalog
+  in
+  let model =
+    match J.string_field "model" raw with
+    | Some _ as found -> found
+    | None -> (
+        match pick "model" with
+        | Some _ as found -> found
+        | None -> (
+            match session.config.default_model with
+            | Some _ as found -> found
+            | None ->
+                Codex_appserver_catalog_registry
+                .default_model_of_catalog catalog))
+  in
+  let model_provider =
+    match J.string_field "modelProvider" raw with
+    | Some provider -> provider
+    | None ->
+        Option.value (pick "model_provider")
+          ~default:session.config.default_model_provider
+  in
+  let approval_policy =
+    match J.find "approvalPolicy" raw with
+    | Some (J.String _ as policy) -> policy
+    | Some (J.Object _ as policy) -> policy
+    | _ -> (
+        match pick "approval_policy" with
+        | Some policy -> J.String policy
+        | None -> J.String session.config.approval_policy)
+  in
+  let approvals_reviewer =
+    match J.string_field "approvalsReviewer" raw with
+    | Some reviewer -> reviewer
+    | None ->
+        Option.value (pick "approvals_reviewer")
+          ~default:session.config.approvals_reviewer
+  in
+  let reasoning_effort =
+    match J.string_field "model_reasoning_effort" overrides with
+    | Some _ as found -> found
+    | None -> J.string_field "model_reasoning_effort" user
+  in
+  (* merged config view for named-profile resolution:
+     params.config [permissions] wins over the user layer *)
+  let profile_config =
+    match J.find "permissions" overrides with
+    | Some _ ->
+        J.Object
+          [ ("permissions", Option.get (J.find "permissions" overrides)) ]
+    | None -> user
+  in
+  let sandbox_result =
+    match J.string_field "sandbox" raw with
+    | Some mode -> Ok (Store.sandbox_policy_of_mode mode, J.Null)
+    | None -> (
+        match J.string_field "permissions" raw with
+        | Some profile ->
+            Store.resolve_permission_profile profile_config profile
+        | None -> (
+            match pick "default_permissions" with
+            | Some profile ->
+                Store.resolve_permission_profile profile_config profile
+            | None -> (
+                match pick "sandbox_mode" with
+                | Some mode ->
+                    Ok (Store.sandbox_policy_of_mode mode, J.Null)
+                | None ->
+                    if
+                      session.config.sandbox_policy
+                      <> Store.default_sandbox_policy
+                    then
+                      Ok (session.config.sandbox_policy, J.Null)
+                    else
+                      let profile =
+                        match project_trust_level user cwd with
+                        | Some ("trusted" | "untrusted") ->
+                            ":workspace"
+                        | _ -> ":read-only"
+                      in
+                      Store.resolve_permission_profile user profile)))
+  in
+  match sandbox_result with
+  | Error message ->
+      Error ("failed to load configuration: " ^ message)
+  | Ok (sandbox_policy, active_permission_profile) ->
+      Ok
+        {
+          model;
+          model_provider;
+          approval_policy;
+          approvals_reviewer;
+          sandbox_policy;
+          active_permission_profile;
+          reasoning_effort;
+        }
+
 let handle_thread_start session id params =
   let p = P.thread_start_params_of_json params in
   let raw = match params with Some json -> json | None -> J.Object [] in
@@ -665,15 +825,19 @@ let handle_thread_start session id params =
       match J.string_field "sandbox" raw with
       | Some mode -> mode
       | None -> (
-          match session.config.sandbox_policy with
-          | J.Object fields -> (
-              match List.assoc_opt "type" fields with
-              | Some (J.String "workspaceWrite") -> "workspace-write"
-              | Some (J.String "dangerFullAccess") ->
-                  "danger-full-access"
-              | Some (J.String "readOnly") -> "read-only"
-              | _ -> "workspace-write")
-          | _ -> "workspace-write")
+          (* resolved default is :read-only unless the project
+             carries a trust_level or config selects a writable
+             profile/mode (entry 645) *)
+          match
+            resolve_thread_defaults session raw
+              (Option.value p.P.cwd ~default:session.config.cwd)
+          with
+          | Ok defaults -> (
+              match J.string_field "type" defaults.sandbox_policy with
+              | Some "workspaceWrite" -> "workspace-write"
+              | Some "dangerFullAccess" -> "danger-full-access"
+              | _ -> "read-only")
+          | Error _ -> "read-only")
     in
     (match cwd with
     | Some cwd when not isolated && sandbox_mode <> "read-only" -> (
@@ -698,7 +862,13 @@ let handle_thread_start session id params =
       match p.P.cwd with
       | Some cwd
         when J.bool_field "disableImplicitProjectTrust" raw <> Some true
-             && J.string_field "sandbox" raw <> Some "read-only" -> (
+             && (match
+                   resolve_thread_defaults session raw cwd
+                 with
+                | Ok defaults ->
+                    J.string_field "type" defaults.sandbox_policy
+                    <> Some "readOnly"
+                | Error _ -> false) -> (
           match git_root_of cwd with
           | Some root
             when not
@@ -721,33 +891,20 @@ let handle_thread_start session id params =
           | _ -> ())
       | _ -> ()
     in
-    let approval_policy =
-      match J.find "approvalPolicy" raw with
-      | Some (J.String _ as policy) -> policy
-      | Some (J.Object _ as policy) -> policy
-      | _ -> J.String session.config.approval_policy
-    in
-    let approvals_reviewer =
-      Option.value (J.string_field "approvalsReviewer" raw)
-        ~default:session.config.approvals_reviewer
-    in
-    let sandbox_policy =
-      match J.string_field "sandbox" raw with
-      | Some mode -> Store.sandbox_policy_of_mode mode
-      | None -> session.config.sandbox_policy
-    in
+    let cwd = Option.value p.P.cwd ~default:session.config.cwd in
+    match resolve_thread_defaults session raw cwd with
+    | Error message -> [ respond_error id (R.invalid_request message) ]
+    | Ok defaults ->
     let thread =
-      Store.create_thread session.store
-        ~model:
-          (match p.P.model with
-          | Some _ as m -> m
-          | None -> session.config.default_model)
-        ~model_provider:
-          (Option.value p.P.model_provider
-             ~default:session.config.default_model_provider)
-        ~cwd:(Option.value p.P.cwd ~default:session.config.cwd)
+      Store.create_thread session.store ~model:defaults.model
+        ~model_provider:defaults.model_provider ~cwd
         ~ephemeral:(Option.value p.P.ephemeral ~default:false)
-        ~approval_policy ~approvals_reviewer ~sandbox_policy
+        ~approval_policy:defaults.approval_policy
+        ~approvals_reviewer:defaults.approvals_reviewer
+        ~sandbox_policy:defaults.sandbox_policy
+        ~active_permission_profile:
+          defaults.active_permission_profile
+        ?reasoning_effort:defaults.reasoning_effort
         ?history_mode:(J.string_field "historyMode" raw)
         ?originator:(originator_of_session session)
         ()
@@ -881,17 +1038,35 @@ let handle_thread_resume session id params =
                         policy
                     | _ -> J.String session.config.approval_policy
                   in
-                  let sandbox_policy =
-                    match J.string_field "sandbox" raw with
-                    | Some mode -> Store.sandbox_policy_of_mode mode
-                    | None -> session.config.sandbox_policy
+                  let defaults =
+                    match
+                      resolve_thread_defaults session raw
+                        (Option.value p.P.cwd
+                           ~default:session.config.cwd)
+                    with
+                    | Ok defaults -> defaults
+                    | Error _ ->
+                        {
+                          model = session.config.default_model;
+                          model_provider =
+                            session.config.default_model_provider;
+                          approval_policy;
+                          approvals_reviewer =
+                            session.config.approvals_reviewer;
+                          sandbox_policy =
+                            Store.sandbox_policy_of_mode "read-only";
+                          active_permission_profile =
+                            Store.active_profile_json ":read-only"
+                              None;
+                          reasoning_effort = None;
+                        }
                   in
                   let thread =
                     Store.create_thread session.store
                       ~model:
                         (match p.P.model with
                         | Some _ as model -> model
-                        | None -> session.config.default_model)
+                        | None -> defaults.model)
                       ~model_provider:
                         (Option.value
                            (J.string_field "modelProvider" raw)
@@ -905,7 +1080,10 @@ let handle_thread_resume session id params =
                         (Option.value
                            (J.string_field "approvalsReviewer" raw)
                            ~default:session.config.approvals_reviewer)
-                      ~sandbox_policy
+                      ~sandbox_policy:defaults.sandbox_policy
+                      ~active_permission_profile:
+                        defaults.active_permission_profile
+                      ?reasoning_effort:defaults.reasoning_effort
                       ?originator:(originator_of_session session)
                       ()
                   in
@@ -1200,11 +1378,24 @@ let handle_thread_resume session id params =
             | Some reviewer ->
                 thread.Store.approvals_reviewer <- reviewer
             | None -> ());
-            match J.string_field "sandbox" raw with
+            (match J.string_field "sandbox" raw with
             | Some mode ->
                 thread.Store.sandbox_policy <-
-                  Store.sandbox_policy_of_mode mode
-            | None -> ()
+                  Store.sandbox_policy_of_mode mode;
+                thread.Store.active_permission_profile <- J.Null
+            | None -> (
+                match J.string_field "permissions" raw with
+                | Some profile -> (
+                    match
+                      Store.resolve_permission_profile
+                        (user_config_json session) profile
+                    with
+                    | Ok (sandbox, active) ->
+                        thread.Store.sandbox_policy <- sandbox;
+                        thread.Store.active_permission_profile <-
+                          active
+                    | Error _ -> ())
+                | None -> ()))
           end;
           thread.Store.loaded <- true;
           let include_turns = not p.P.exclude_turns in
@@ -1406,37 +1597,20 @@ let thread_not_found id thread_id =
    turn/started + user item, for turn/steer|interrupt.
    The finished turn is persisted to rollout and marked unread
    before turn/completed is emitted. *)
-let handle_turn_start session id params =
-  match P.turn_start_params_of_json params with
-  | Error err ->
-      [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
-  | Ok p -> (
-      match loaded_thread session p.P.thread_id with
-      | None -> thread_not_found id p.P.thread_id
-      | Some thread ->
-          let input_json =
-            match params with
-            | Some json -> (
-                match J.find "input" json with
-                | Some input -> input
-                | None -> J.Array [])
-            | None -> J.Array []
-          in
+(* Shared turn execution for turn/start and queue auto-start /
+   queue/start (entry 646): returns the turn, pre-response
+   model warnings, and the post-response fan-out. *)
+let execute_turn session thread input_json client_turn_id
+    root_turn_id =
           if thread.Store.preview = "" then
             thread.Store.preview <- Store.preview_of_input input_json;
-          let client_turn_id =
-            match params with
-            | Some json -> J.string_field "clientUserMessageId" json
-            | None -> None
-          in
-          let root_turn_id =
-            match params with
-            | Some json -> J.string_field "rootTurnId" json
-            | None -> None
-          in
           let turn =
-            Store.start_turn session.store thread ?client_turn_id
-              ?root_turn_id input_json
+            (* clientUserMessageId is the userMessage clientId
+               only; Turn.clientTurnId stays None on turn/start
+               and queue paths (turn_processor /
+               thread_queue_processor client_turn_id: None) *)
+            Store.start_turn session.store thread ?root_turn_id
+              input_json
           in
           let user_item =
             J.Object
@@ -1479,7 +1653,7 @@ let handle_turn_start session id params =
                   server_notification session "warning"
                     (J.Object
                        [
-                         ("threadId", J.String p.P.thread_id);
+                         ("threadId", J.String thread.Store.id);
                          ( "message",
                            J.String
                              (Printf.sprintf
@@ -1490,27 +1664,18 @@ let handle_turn_start session id params =
                                 slug) );
                        ])
           in
-          let response =
-            respond id
-              (J.Object
-                 [
-                   ( "turn",
-                     Store.turn_json ~view:Store.Not_loaded
-                       ~started_at_override:None turn );
-                 ])
-          in
           let started =
             thread_status_changed session thread
             @ server_notification session "turn/started"
                 (J.Object
                    [
-                     ("threadId", J.String p.P.thread_id);
+                     ("threadId", J.String thread.Store.id);
                      ( "turn",
                        Store.turn_json ~view:Store.Not_loaded turn );
                    ])
-            @ item_event session p.P.thread_id turn.Store.id
+            @ item_event session thread.Store.id turn.Store.id
                 "item/started" user_item
-            @ item_event session p.P.thread_id turn.Store.id
+            @ item_event session thread.Store.id turn.Store.id
                 "item/completed" user_item
           in
           let result =
@@ -1527,9 +1692,9 @@ let handle_turn_start session id params =
             List.concat_map
               (fun item ->
                 turn.Store.items <- turn.Store.items @ [ item ];
-                item_event session p.P.thread_id turn.Store.id
+                item_event session thread.Store.id turn.Store.id
                   "item/started" item
-                @ item_event session p.P.thread_id turn.Store.id
+                @ item_event session thread.Store.id turn.Store.id
                     "item/completed" item)
               result.Store.items
           in
@@ -1606,7 +1771,7 @@ let handle_turn_start session id params =
                      [
                        ("error", turn_error);
                        ("willRetry", J.Bool false);
-                       ("threadId", J.String p.P.thread_id);
+                       ("threadId", J.String thread.Store.id);
                        ("turnId", J.String turn.Store.id);
                      ])
                 @ trailing_messages
@@ -1614,7 +1779,7 @@ let handle_turn_start session id params =
                 @ server_notification session "turn/completed"
                     (J.Object
                        [
-                         ("threadId", J.String p.P.thread_id);
+                         ("threadId", J.String thread.Store.id);
                          ("turn", Store.turn_completed_json turn);
                        ])
             | None, Some text ->
@@ -1647,7 +1812,7 @@ let handle_turn_start session id params =
                   if result.Store.deltas = [] then [ text ]
                   else result.Store.deltas
                 in
-                item_event session p.P.thread_id turn.Store.id
+                item_event session thread.Store.id turn.Store.id
                   "item/started" started_item
                 @ List.concat_map
                     (fun delta ->
@@ -1655,13 +1820,13 @@ let handle_turn_start session id params =
                         "item/agentMessage/delta"
                         (J.Object
                            [
-                             ("threadId", J.String p.P.thread_id);
+                             ("threadId", J.String thread.Store.id);
                              ("turnId", J.String turn.Store.id);
                              ("itemId", J.String item_id);
                              ("delta", J.String delta);
                            ]))
                     deltas
-                @ item_event session p.P.thread_id turn.Store.id
+                @ item_event session thread.Store.id turn.Store.id
                     "item/completed" item
                 @ trailing_messages
                 @ (match thread.Store.goal with
@@ -1670,30 +1835,73 @@ let handle_turn_start session id params =
                         "thread/goal/updated"
                         (J.Object
                            [
-                             ("threadId", J.String p.P.thread_id);
+                             ("threadId", J.String thread.Store.id);
                              ("turnId", J.String turn.Store.id);
                              ( "goal",
-                               Store.goal_json p.P.thread_id goal );
+                               Store.goal_json thread.Store.id goal );
                            ])
                   | _ -> [])
                 @ server_notification session "thread/readState/changed"
                     (J.Object
                        [
-                         ("threadId", J.String p.P.thread_id);
+                         ("threadId", J.String thread.Store.id);
                          ("readState", Store.read_state_json thread);
                        ])
                 @ thread_status_changed session thread
                 @ server_notification session "turn/completed"
                     (J.Object
                        [
-                         ("threadId", J.String p.P.thread_id);
+                         ("threadId", J.String thread.Store.id);
                          ("turn", Store.turn_completed_json turn);
                        ])
             | None, None -> []
           in
-          model_warnings @ [ response ] @ started @ hook_messages
-          @ item_messages
-          @ completion)
+          ( turn,
+            model_warnings,
+            started @ hook_messages @ item_messages @ completion )
+
+let handle_turn_start session id params =
+  match P.turn_start_params_of_json params with
+  | Error err ->
+      [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
+  | Ok p -> (
+      match loaded_thread session p.P.thread_id with
+      | None -> thread_not_found id p.P.thread_id
+      | Some thread ->
+          let input_json =
+            match params with
+            | Some json -> (
+                match J.find "input" json with
+                | Some input -> input
+                | None -> J.Array [])
+            | None -> J.Array []
+          in
+          let client_turn_id =
+            match params with
+            | Some json -> J.string_field "clientUserMessageId" json
+            | None -> None
+          in
+          let root_turn_id =
+            match params with
+            | Some json -> J.string_field "rootTurnId" json
+            | None -> None
+          in
+          let turn, model_warnings, rest =
+            execute_turn session thread input_json client_turn_id
+              root_turn_id
+          in
+          model_warnings
+          @ [
+              respond id
+                (J.Object
+                   [
+                     ( "turn",
+                       Store.turn_json ~view:Store.Not_loaded
+                         ~started_at_override:None turn );
+                   ]);
+            ]
+          @ rest)
+
 
 let handle_turn_steer session id params =
   match P.turn_steer_params_of_json params with
@@ -1970,6 +2178,16 @@ let processors_context session =
           ~mcp_registry:session.mcp_registry
           ?originator:(originator_of_session session) ()
       in
+      ctx.Processors.start_queued_turn <-
+        Some
+          (fun thread input client_user_message_id ->
+            let turn, warnings, rest =
+              execute_turn session thread input
+                (Some client_user_message_id) None
+            in
+            ( Store.turn_json ~view:Store.Not_loaded
+                ~started_at_override:None turn,
+              warnings @ rest ));
       session.processors <- Some ctx;
       ctx
 
@@ -2241,8 +2459,26 @@ let make_session (options : entry_options) : (session, string) result =
         user_agent = options.user_agent;
         cli_version = options.cli_version;
         cwd = options.cwd;
-        default_model = options.default_model;
-        default_model_provider = options.default_model_provider;
+        default_model =
+          (match options.default_model with
+          | Some _ as found -> found
+          | None -> (
+              match J.string_field "model" user_config with
+              | Some _ as found -> found
+              | None ->
+                  Codex_appserver_catalog_registry
+                  .default_model_of_catalog
+                    (if options.model_catalog = [] then
+                       Codex_appserver_catalog_registry
+                       .bundled_model_catalog
+                     else options.model_catalog)));
+        default_model_provider =
+          (if options.default_model_provider <> "openai" then
+             options.default_model_provider
+           else
+             Option.value
+               (J.string_field "model_provider" user_config)
+               ~default:options.default_model_provider);
         resolved_config = options.resolved_config;
         model_catalog = options.model_catalog;
         approval_policy;

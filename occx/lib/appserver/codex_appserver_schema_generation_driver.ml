@@ -2735,6 +2735,47 @@ let payload_type_names ~experimental =
       end)
     (List.rev !names)
 
+(* export.rs EXPERIMENTAL_CLIENT_METHOD_DEPENDENCY_TYPES +
+   experimental_method_types: when experimental_api is off,
+   generation still exports the closure of ALL methods
+   (ClientRequest::export_all_to / bundle built before
+   filtering) and then removes only the experimental method
+   payload type files/definitions plus these dependency
+   types; nested types of experimental methods (e.g.
+   QueuedSubmission, Project) remain (fix round 13). *)
+let experimental_dependency_types =
+  [
+    "AwsCredentialType"; "BedrockAwsProfile";
+    "BedrockEnvironmentCredential"; "EnvironmentShellInfo";
+    "EnvironmentStatusKind"; "FeedbackModelRequestShare";
+    "GuardianAssessmentOutcome"; "GuardianRootEvidenceMessage";
+    "GuardianRootEvidence"; "RemoteControlClient";
+    "RemoteControlClientsListOrder"; "ThreadBackgroundTerminal";
+    "ThreadGuardianAssessment"; "ThreadSearchOccurrence";
+    "ThreadSearchTextRange"; "TurnSettingsUpdateStatus";
+    "UserVerificationBiometricType"; "UserVerificationProof";
+    "UserVerificationCancellationReason";
+    "UserVerificationErrorDetails";
+    "UserVerificationFailureReason";
+    "UserVerificationInvalidRequestReason";
+    "UserVerificationRpcError";
+    "UserVerificationUnavailableReason";
+  ]
+
+let experimental_method_type_names =
+  let bare qualified = snd (split_qualified qualified) in
+  List.concat_map
+    (fun (r : Methods.client_request) ->
+      if r.experimental = None then []
+      else [ bare r.params_type; bare r.response_type ])
+    Methods.client_requests
+  @ List.concat_map
+      (fun (r : Methods.server_request) ->
+        if r.experimental = None then []
+        else [ bare r.params_type; bare r.response_type ])
+      Methods.server_requests
+  @ experimental_dependency_types
+
 let json_schema_files ~experimental : generated_file list =
   let files = ref [] in
   let push relative_path schema =
@@ -2903,6 +2944,7 @@ let json_schema_files ~experimental : generated_file list =
   add_schema None "ServerRequest" false server_request_schema;
   add_schema None "ClientNotification" false client_notification_schema;
   add_schema None "ServerNotification" false server_notification_schema;
+  let file_payloads = payload_type_names ~experimental in
   List.iter
     (fun (namespace, name) ->
       match schema_for_name name with
@@ -2916,18 +2958,20 @@ let json_schema_files ~experimental : generated_file list =
             else if namespace = "v2" then Some "v2"
             else Some ""
           in
+          let write_file = List.mem (namespace, name) file_payloads in
           (match dir with
           | Some "" ->
-              push (name ^ ".json") schema;
+              if write_file then push (name ^ ".json") schema;
               add_schema None name false schema
           | Some "v1" ->
-              push ("v1/" ^ name ^ ".json") schema;
+              if write_file then push ("v1/" ^ name ^ ".json") schema;
               add_schema None name true schema
           | Some dir ->
-              push (dir ^ "/" ^ name ^ ".json") schema;
+              if write_file then
+                push (dir ^ "/" ^ name ^ ".json") schema;
               add_schema (Some dir) name false schema
           | None -> ()))
-    (payload_type_names ~experimental);
+    (payload_type_names ~experimental:true);
   let schemas = List.rev !schemas in
   (* namespaced type registry for root ref rewriting *)
   let namespaced_types = Hashtbl.create 1024 in
@@ -3113,6 +3157,16 @@ let json_schema_files ~experimental : generated_file list =
         | None -> insert_root logical_name value
       end)
     schemas;
+  if not experimental then begin
+    let remove definitions =
+      List.filter
+        (fun (name, _) ->
+          not (List.mem name experimental_method_type_names))
+        definitions
+    in
+    root_definitions := remove !root_definitions;
+    v2_definitions := remove !v2_definitions
+  end;
   let bundle_definitions =
     !root_definitions @ [ ("v2", J.Object !v2_definitions) ]
   in
@@ -4412,7 +4466,7 @@ let ts_namespace_of_name ~payload_namespace name =
 (* export set: closure from payload + envelope roots *)
 let ts_all_type_names ~experimental =
   let roots =
-    payload_type_names ~experimental
+    payload_type_names ~experimental:true
     |> List.map (fun (namespace, name) ->
            ((if namespace = "v2" then "v2" else ""), name))
   in
@@ -4433,14 +4487,13 @@ let ts_all_type_names ~experimental =
   (* envelope arm payloads are roots too *)
   List.iter
     (fun (r : Methods.client_request) ->
-      if experimental || r.experimental = None then
-        queue :=
-          ( (if String.length r.params_type > 4
-               && String.sub r.params_type 0 4 = "v2::"
-             then "v2"
-             else ""),
-            bare_name r.params_type )
-          :: !queue)
+      queue :=
+        ( (if String.length r.params_type > 4
+             && String.sub r.params_type 0 4 = "v2::"
+           then "v2"
+           else ""),
+          bare_name r.params_type )
+        :: !queue)
     Methods.client_requests;
   List.iter
     (fun (r : Methods.server_request) ->
@@ -4448,14 +4501,13 @@ let ts_all_type_names ~experimental =
     Methods.server_requests;
   List.iter
     (fun (n : Methods.server_notification) ->
-      if experimental || n.experimental = None then
-        queue :=
-          ( (if String.length n.payload_type > 4
-               && String.sub n.payload_type 0 4 = "v2::"
-             then "v2"
-             else ""),
-            bare_name n.payload_type )
-          :: !queue)
+      queue :=
+        ( (if String.length n.payload_type > 4
+             && String.sub n.payload_type 0 4 = "v2::"
+           then "v2"
+           else ""),
+          bare_name n.payload_type )
+        :: !queue)
     Methods.server_notifications;
   while !queue <> [] do
     let payload_namespace, name = List.hd !queue in
@@ -4471,7 +4523,13 @@ let ts_all_type_names ~experimental =
         (ts_referenced_names name)
     end
   done;
-  List.rev !result
+  let result = List.rev !result in
+  if experimental then result
+  else
+    List.filter
+      (fun (_, name) ->
+        not (List.mem name experimental_method_type_names))
+      result
 
 let ts_imports ~namespace ~self_name ~known body =
   (* doc comments mention type names that are not references;
