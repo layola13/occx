@@ -3147,6 +3147,12 @@ let () =
   check "app server common surface pin count"
     (Codex_protocol.Codex_app_server_common_surface_semantics.check_count
      = 63);
+  List.iter
+    (fun (name, ok) -> check ("thread history surface: " ^ name) ok)
+    Codex_protocol.Codex_thread_history_surface_semantics.checks;
+  check "thread history surface pin count"
+    (Codex_protocol.Codex_thread_history_surface_semantics.check_count
+     = 57);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

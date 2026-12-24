@@ -172,8 +172,61 @@ let agent_message_source_text item =
          | _ -> None)
   |> String.concat ""
 
+(* ImageGenerationItem serde skips: savedPath/savedPathDisplay
+   when None, inputImages/imageMetadata when empty,
+   imagegenRequestId always (serde skip). *)
+let normalize_image_generation_payload payload =
+  payload
+  |> (fun j -> remove_field j "imagegenRequestId")
+  |> (fun j ->
+       match J.find "savedPath" j with
+       | None | Some J.Null -> remove_field j "savedPath"
+       | Some _ -> j)
+  |> (fun j ->
+       match J.find "savedPathDisplay" j with
+       | None | Some J.Null -> remove_field j "savedPathDisplay"
+       | Some _ -> j)
+  |> (fun j ->
+       match J.find "inputImages" j with
+       | None | Some (J.Array []) -> remove_field j "inputImages"
+       | Some _ -> j)
+  |> fun j ->
+  match J.find "imageMetadata" j with
+  | None | Some (J.Object []) -> remove_field j "imageMetadata"
+  | Some _ -> j
+
+(* ThreadItemPayload::image_view: LegacyAppPathString::
+   with_file_reference over the PathUri + owner environment. *)
+let image_view_payload id path environment_id =
+  let label, link =
+    match Codex_path_uri.path_uri_parse path with
+    | Ok uri ->
+        let label, link =
+          Codex_path_uri.legacy_app_path_string_with_file_reference uri
+            environment_id
+        in
+        ( Codex_path_uri.legacy_app_path_string_into_string label,
+          Option.map Codex_path_uri.environment_path_uri_to_string link )
+    | Error _ -> (path, None)
+  in
+  J.obj
+    [ ("type", J.some (J.String "imageView"));
+      ("id", J.some (J.String id));
+      ("path", J.some (J.String label));
+      ( "pathUri",
+        J.some
+          (match link with None -> J.Null | Some uri -> J.String uri) ) ]
+
 let thread_item_payload_of_turn_item item =
-  let ty = str_field item "type" in
+  let ty =
+    match str_field item "type" with
+    | "" -> (
+        match J.opt_string item "kind" with
+        | Some ("image_gen.generation" | "clock.sleep" | "web.search") ->
+            "Extension"
+        | _ -> "")
+    | ty -> ty
+  in
   let base = camelize_json item in
   let base =
     set_field base "type"
@@ -238,6 +291,23 @@ let thread_item_payload_of_turn_item item =
          | None -> J.Null
          | Some ms -> J.int64 ms)
   | "CollabAgentToolCall" ->
+      let base =
+        base |> (fun j -> remove_field j "receiverAgents")
+        |> (fun j ->
+             set_field j "tool"
+               (J.String (camelize (str_field item "tool"))))
+        |> (fun j ->
+             set_field j "status"
+               (J.String (camelize (str_field item "status"))))
+        |> (fun j ->
+             set_field j "prompt"
+               (opt_json (J.find "prompt" item)))
+        |> (fun j ->
+             set_field j "model" (opt_json (J.find "model" item)))
+        |> fun j ->
+        set_field j "reasoningEffort"
+          (opt_json (J.find "reasoning_effort" item))
+      in
       let states =
         match J.find "agents_states" item with
         | Some (J.Object pairs) ->
@@ -265,8 +335,63 @@ let thread_item_payload_of_turn_item item =
             | Some s -> B.patch_apply_status_of_core s
             | None -> "inProgress"))
   | "McpToolCall" ->
+      (* From<CoreTurnItem>: connector/link/app fields fold into
+         appContext, mcpAppResourceUri skips when None, result
+         drops is_error. *)
+      let app_context =
+        match J.opt_string item "connector_id" with
+        | None -> J.Null
+        | Some connector_id ->
+            J.obj
+              [ ("connectorId", J.some (J.String connector_id));
+                ("linkId", J.some (opt_json (J.find "link_id" item)));
+                ( "resourceUri",
+                  J.some
+                    (opt_json (J.find "mcp_app_resource_uri" item)) );
+                ("appName", J.some (opt_json (J.find "app_name" item)));
+                ( "actionName",
+                  J.some (opt_json (J.find "action_name" item)) ) ]
+      in
+      let result =
+        match J.find "result" item with
+        | None | Some J.Null -> J.Null
+        | Some result ->
+            J.obj
+              [ ("content", J.some (opt_json (J.find "content" result)));
+                ( "structuredContent",
+                  J.some
+                    (opt_json (J.find "structured_content" result)) );
+                ("meta", J.some (opt_json (J.find "meta" result))) ]
+      in
       base
       |> (fun j -> remove_field j "duration")
+      |> (fun j -> remove_field j "connectorId")
+      |> (fun j -> remove_field j "linkId")
+      |> (fun j -> remove_field j "appName")
+      |> (fun j -> remove_field j "actionName")
+      |> (fun j ->
+           set_field j "status"
+             (J.String (camelize (str_field item "status"))))
+      |> (fun j -> set_field j "appContext" app_context)
+      |> (fun j ->
+           match J.find "mcp_app_resource_uri" item with
+           | None | Some J.Null -> remove_field j "mcpAppResourceUri"
+           | Some _ -> j)
+      |> (fun j ->
+           set_field j "environmentId"
+             (opt_json (J.find "environment_id" item)))
+      |> (fun j ->
+           set_field j "mcpAppUi"
+             (match J.find "mcp_app_ui" item with
+              | None | Some J.Null -> J.Null
+              | Some ui -> camelize_json ui))
+      |> (fun j ->
+           set_field j "pluginId" (opt_json (J.find "plugin_id" item)))
+      |> (fun j ->
+           set_field j "readOnlyHint"
+             (opt_json (J.find "read_only_hint" item)))
+      |> (fun j -> set_field j "result" result)
+      |> (fun j -> set_field j "error" (opt_json (J.find "error" item)))
       |> fun j ->
       set_field j "durationMs"
         (match duration_ms_opt item "duration" with
@@ -291,15 +416,31 @@ let thread_item_payload_of_turn_item item =
                    | Ok ev -> Some ev
                    | Error _ -> None))))
   | "ImageGeneration" ->
-      (* result becomes GeneratedImageRef::Inline *)
+      (* GeneratedImageRef is flattened untagged: Inline is the
+         bare result field; savedPath/savedPathDisplay/
+         inputImages/imageMetadata skip when absent/empty and
+         imagegenRequestId is serde(skip). *)
       base
-      |> (fun j -> remove_field j "result")
+      |> (fun j -> remove_field j "imagegenRequestId")
+      |> (fun j ->
+           match J.find "savedPath" j with
+           | None | Some J.Null -> remove_field j "savedPath"
+           | Some _ -> j)
+      |> (fun j ->
+           match J.find "savedPathDisplay" j with
+           | None | Some J.Null -> remove_field j "savedPathDisplay"
+           | Some _ -> j)
+      |> (fun j ->
+           match J.find "inputImages" j with
+           | None | Some (J.Array []) -> remove_field j "inputImages"
+           | Some _ -> j)
       |> fun j ->
-      set_field j "image"
-        (J.obj
-           [ ("type", J.some (J.String "inline"));
-             ( "result",
-               J.some (J.String (str_field item "result")) ) ])
+      (match J.find "imageMetadata" j with
+       | None | Some (J.Object []) -> remove_field j "imageMetadata"
+       | Some _ -> j)
+  | "ImageView" ->
+      image_view_payload (str_field item "id") (str_field item "path")
+        (J.opt_string item "environment_id")
   | "Extension" -> (
       (* ExtensionItem::{ImageGeneration,Sleep,WebSearch}
          unwrap to the inner payload. The canonical wire form is
@@ -318,8 +459,13 @@ let thread_item_payload_of_turn_item item =
                 | "web.search" -> "webSearch"
                 | other -> raise (Unsupported_item_event other)
               in
-              base |> (fun j -> remove_field j "kind")
-              |> fun j -> set_field j "type" (J.String payload_type)
+              let payload =
+                base |> (fun j -> remove_field j "kind")
+                |> fun j -> set_field j "type" (J.String payload_type)
+              in
+              if payload_type = "imageGeneration" then
+                normalize_image_generation_payload payload
+              else payload
           | None -> base))
   | _ -> base
 

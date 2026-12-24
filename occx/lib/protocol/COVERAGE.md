@@ -5864,3 +5864,55 @@ surface); nothing reused.
 
 Remaining shallow pins: 651 (rollout 167, state 243,
 app-server-protocol 241).
+
+## Completeness deepening round 14: thread-history surface
+## (2026-12-24)
+
+Shallow pins deepened: all 57 Registered_semantics cases of
+app-server-protocol protocol/thread_history_tests.rs are now
+executable semantic 1:1 pins in
+codex_thread_history_surface_semantics (1,263 lines), run by
+codex_protocol_selfcheck (1006 -> 1064 checks incl. pin count,
+dune -j 2, independent build dir; the pre-existing
+compress-rollout check fails under the round TMPDIR and passes
+without it, all other checks green either way), and flipped to
+Already_pinned in codex_app_server_protocol_unit_test_registry
+(app-server-protocol Registered_semantics 241 -> 184; total
+Registered_semantics 651 -> 594). Modelled deltas pin their
+observable surface as in prior rounds: core events fed as
+snake_case wire JSON, rollout items as {type,payload}
+envelopes, turns/items as flat camelCase v2 wire, UUIDv7 id
+generators injected deterministically, legacy-event
+derivations fed as the wire events they produce, canonical
+JSON equality, absent-vs-null asserted where upstream serde
+skips.
+
+Production-body deviations the pins exposed, fixed 1:1:
+UserInput image/audio references flatten on the wire
+({type:image,url|fileId,detail}, {type:audio,url|fileId})
+instead of nesting under image/audio, and
+has_complete_audio_order recognises the untagged
+AudioReference file form {file_id}; agent-message legacy
+replay treats moderation:null as absent (was minting an empty
+item id), camelizes fileEnvironment/questions, and drops the
+serde(skip) intelligentUi field; kind-tagged ExtensionItem
+envelopes (no type field) materialize in the builder and in
+ThreadItemPayload conversion; ImageGeneration flattens the
+untagged GeneratedImageRef (fileId|result), skips
+savedPath/savedPathDisplay/inputImages/imageMetadata when
+absent/empty and imagegenRequestId always, and passes
+image_metadata through un-camelized; McpToolCall omits
+mcpAppResourceUri when None (builder and canonical
+conversion, which also folds connector/link/app fields into
+appContext and drops result is_error); canonical
+CollabAgentToolCall drops receiverAgents, camelizes
+tool/status and emits prompt/model/reasoningEffort nulls;
+ImageView goes through LegacyAppPathString::
+with_file_reference (native label or [remote] prefix plus
+env:// pathUri owner) in both the builder legacy arm and the
+canonical conversion; TurnError codexErrorInfo unit variants
+camelize. ococ overlap registered only (ococ has no codex
+thread-history surface); nothing reused.
+
+Remaining shallow pins: 594 (rollout 167, state 243,
+app-server-protocol 184).

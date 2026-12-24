@@ -673,7 +673,8 @@ let turn_error_of_error_event error =
       ( "codexErrorInfo",
         J.some
           (match J.find "codex_error_info" error with
-           | None -> J.Null
+           | None | Some J.Null -> J.Null
+           | Some (J.String variant) -> J.String (M.camelize variant)
            | Some info -> M.camelize_json info) );
       ("additionalDetails", J.some J.Null);
       ( "misalignment",

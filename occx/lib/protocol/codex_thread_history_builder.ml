@@ -808,8 +808,9 @@ let has_complete_audio_order payload =
     && (match opt_json_list payload "audio_references" with
         | None -> true
         | Some references ->
+            (* AudioReference is untagged: File is {file_id}. *)
             List.for_all
-              (fun reference -> str_field reference "type" = "file")
+              (fun reference -> J.find "file_id" reference <> None)
               references)
 let user_input_text payload =
   J.obj
@@ -820,19 +821,27 @@ let user_input_text payload =
           (J.Array
              (List.map M.camelize_json
                 (J.array_or payload "text_elements"))) ) ]
-let user_input_image image detail =
+(* UserInput::Image/Audio flatten their untagged reference:
+   {type:image,url|fileId,detail} / {type:audio,url|fileId}. *)
+let user_input_image reference detail =
   J.obj
-    [ ("type", J.some (J.String "image"));
-      ("image", J.some image);
-      ("detail", J.some (opt_json detail)) ]
-let image_reference_inline url =
-  J.obj
-    [ ("type", J.some (J.String "inline"));
-      ("url", J.some (J.String url)) ]
+    ([ ("type", J.some (J.String "image")) ]
+    @ reference
+    @ [ ("detail", J.some (opt_json detail)) ])
+let image_reference_inline url = [ ("url", J.some (J.String url)) ]
 let image_reference_file file_id =
+  [ ("fileId", J.some (J.String file_id)) ]
+let user_input_audio_url url =
   J.obj
-    [ ("type", J.some (J.String "file"));
-      ("fileId", J.some (J.String file_id)) ]
+    [ ("type", J.some (J.String "audio"));
+      ("url", J.some (J.String url)) ]
+let user_input_audio_reference reference =
+  match J.opt_string reference "file_id" with
+  | Some file_id ->
+      J.obj
+        [ ("type", J.some (J.String "audio"));
+          ("fileId", J.some (J.String file_id)) ]
+  | None -> user_input_audio_url (str_field reference "audio_url")
 let build_user_inputs payload =
   let content = ref [] in
   let push item = content := !content @ [ item ] in
@@ -925,15 +934,7 @@ let build_user_inputs payload =
             | None -> ()
             | Some url ->
                 incr inline_index;
-                push
-                  (J.obj
-                     [ ("type", J.some (J.String "audio"));
-                       ( "audio",
-                         J.some
-                           (J.obj
-                              [ ("type", J.some (J.String "inline"));
-                                ("audioUrl", J.some (J.String url)) ])
-                       ) ]))
+                push (user_input_audio_url url))
         | "file" -> (
             match
               Option.bind (opt_json_list payload "audio_references")
@@ -942,10 +943,7 @@ let build_user_inputs payload =
             | None -> ()
             | Some audio ->
                 incr file_index;
-                push
-                  (J.obj
-                     [ ("type", J.some (J.String "audio"));
-                       ("audio", J.some (M.camelize_json audio)) ]))
+                push (user_input_audio_reference audio))
         | _ -> ())
       (J.string_list payload "audio_order")
   end
@@ -953,26 +951,12 @@ let build_user_inputs payload =
     (match opt_json_list payload "audio_references" with
      | Some references ->
          List.iter
-           (fun audio ->
-             push
-               (J.obj
-                  [ ("type", J.some (J.String "audio"));
-                    ("audio", J.some (M.camelize_json audio)) ]))
+           (fun audio -> push (user_input_audio_reference audio))
            references
      | None -> (
          match opt_string_list payload "audio" with
          | Some urls ->
-             List.iter
-               (fun url ->
-                 push
-                   (J.obj
-                      [ ("type", J.some (J.String "audio"));
-                        ( "audio",
-                          J.some
-                            (J.obj
-                               [ ("type", J.some (J.String "inline"));
-                                 ("url", J.some (J.String url)) ]) ) ]))
-               urls
+             List.iter (fun url -> push (user_input_audio_url url)) urls
          | None -> ()));
   List.iter
     (fun path ->
@@ -1016,7 +1000,11 @@ let handle_agent_message builder payload =
   if str_field payload "message" = "" then ()
   else begin
     let legacy_id = next_item_id builder in
-    let moderation = J.find "moderation" payload in
+    let moderation =
+      match J.find "moderation" payload with
+      | None | Some J.Null -> None
+      | Some decision -> Some decision
+    in
     let id =
       match moderation with
       | Some decision -> str_field decision "item_id"
@@ -1052,10 +1040,17 @@ let handle_agent_message builder payload =
                 | None | Some J.Null -> J.Null
                 | Some citation -> M.camelize_json citation) );
            ("delivery", J.some (opt_json (J.find "delivery" payload)));
-           ("questions", J.some (opt_json (J.find "questions" payload)));
+           ( "questions",
+             J.some
+               (match J.find "questions" payload with
+                | None | Some J.Null -> J.Null
+                | Some questions -> M.camelize_json questions) );
            ( "fileEnvironment",
-             J.some (opt_json (J.find "file_environment" payload)) );
-           ("intelligentUi", J.some J.Null) ])
+             J.some
+               (match J.find "file_environment" payload with
+                | None | Some J.Null -> J.Null
+                | Some environment -> M.camelize_json environment) )
+         ])
   end
 let append_to_last_reasoning builder field text =
   (* If the last item is a reasoning item, add the new text to the
@@ -1137,7 +1132,17 @@ let upsert_review_mode_item builder turn_id item =
       end;
       upsert_item_in_turn_id builder turn_id item
 let handle_materialized_item_lifecycle builder turn_id item =
-  let ty = str_field item "type" in
+  let ty =
+    match str_field item "type" with
+    | "" -> (
+        (* ExtensionItem canonical wire is the flattened
+           kind-tagged envelope, with no type field. *)
+        match J.opt_string item "kind" with
+        | Some ("image_gen.generation" | "clock.sleep" | "web.search") ->
+            "Extension"
+        | _ -> "")
+    | ty -> ty
+  in
   let is_review_mode_item =
     ty = "EnteredReviewMode" || ty = "ExitedReviewMode"
   in
@@ -1326,7 +1331,9 @@ let mcp_tool_call_item payload status result error duration_ms =
            | Some arguments -> arguments) );
       ("appContext", J.some app_context);
       ( "mcpAppResourceUri",
-        J.some (opt_json (J.find "mcp_app_resource_uri" payload)) );
+        match J.find "mcp_app_resource_uri" payload with
+        | None | Some J.Null -> None
+        | Some uri -> Some uri );
       ("mcpAppUi", J.some (opt_json (J.find "mcp_app_ui" payload)));
       ("pluginId", J.some (opt_json (J.find "plugin_id" payload)));
       ( "readOnlyHint",
@@ -1372,44 +1379,51 @@ let handle_mcp_tool_call_end builder payload =
     (mcp_tool_call_item payload status result error duration_ms)
 let handle_view_image_tool_call builder payload =
   upsert_item_in_current_turn builder
-    (J.obj
-       [ ("type", J.some (J.String "imageView"));
-         ("id", J.some (J.String (str_field payload "call_id")));
-         ("path", J.some (J.String (str_field payload "path")));
-         ( "environmentId",
-           J.some (opt_json (J.find "environment_id" payload)) ) ])
-let image_generation_item payload status revised_prompt image
+    (M.image_view_payload (str_field payload "call_id")
+       (str_field payload "path")
+       (J.opt_string payload "environment_id"))
+(* GeneratedImageRef is flattened untagged on the item wire
+   (fileId | result); savedPath/inputImages/imageMetadata skip
+   when absent/empty, savedPathDisplay only appears through
+   ThreadItem::new foreign-path handling, and
+   imagegenRequestId is serde(skip). *)
+let image_generation_item payload status revised_prompt reference
     transparent_background failure saved_path saved_path_uri input_images
     generation_id image_metadata =
   J.obj
-    [ ("type", J.some (J.String "imageGeneration"));
-      ("id", J.some (J.String (str_field payload "call_id")));
-      ("status", J.some (J.String status));
-      ("revisedPrompt", J.some revised_prompt);
-      ("image", J.some image);
-      ("transparentBackground", J.some transparent_background);
-      ("failure", J.some failure);
-      ("savedPath", J.some saved_path);
-      ("savedPathDisplay", J.some J.Null);
-      ("savedPathUri", J.some saved_path_uri);
-      ("inputImages", J.some input_images);
-      ("imagegenRequestId", J.some J.Null);
-      ("generationId", J.some generation_id);
-      ("imageMetadata", J.some image_metadata) ]
+    ([ ("type", J.some (J.String "imageGeneration"));
+       ("id", J.some (J.String (str_field payload "call_id")));
+       ("status", J.some (J.String status));
+       ("revisedPrompt", J.some revised_prompt) ]
+    @ reference
+    @ [ ("transparentBackground", J.some transparent_background);
+        ("failure", J.some failure);
+        ( "savedPath",
+          match saved_path with J.Null -> None | path -> Some path );
+        ("savedPathUri", J.some saved_path_uri);
+        ( "inputImages",
+          match input_images with
+          | J.Array [] -> None
+          | images -> Some images );
+        ("generationId", J.some generation_id);
+        ( "imageMetadata",
+          match image_metadata with
+          | J.Object [] -> None
+          | metadata -> Some metadata ) ])
 let handle_image_generation_begin builder payload =
   upsert_item_in_current_turn builder
     (image_generation_item payload "" J.Null
-       (J.obj
-          [ ("type", J.some (J.String "inline"));
-            ("result", J.some (J.String "")) ])
+       [ ("result", J.some (J.String "")) ]
        J.Null J.Null J.Null J.Null (J.Array []) J.Null (J.Object []))
 let handle_image_generation_end builder payload =
   upsert_item_in_current_turn builder
     (image_generation_item payload (str_field payload "status")
        (opt_json (J.find "revised_prompt" payload))
-       (match J.find "image" payload with
-        | Some image -> M.camelize_json image
-        | None -> J.Null)
+       (match J.find "fileId" payload with
+        | Some file_id -> [ ("fileId", J.some file_id) ]
+        | None ->
+            [ ( "result",
+                J.some (opt_json (J.find "result" payload)) ) ])
        (opt_json (J.find "transparent_background" payload))
        (opt_json (J.find "failure" payload))
        (opt_json (J.find "saved_path" payload))
@@ -1418,7 +1432,7 @@ let handle_image_generation_end builder payload =
           (List.map M.camelize_json (J.array_or payload "input_images")))
        (opt_json (J.find "generation_id" payload))
        (match J.find "image_metadata" payload with
-        | Some metadata -> M.camelize_json metadata
+        | Some metadata -> metadata
         | None -> J.Object []))
 (* Collab handlers share Codex_app_server_event_mapping.collab_item;
    prompt/model/reasoningEffort presence follows each upstream arm. *)
