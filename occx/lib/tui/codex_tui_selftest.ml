@@ -3980,6 +3980,23 @@ let () =
   check "body chatwidget slash picker session checks"
     (let module P = Codex_chatwidget_slash_picker_session_checks in
      List.length P.all_scenarios = 88);
+  check "body chatwidget test helpers checks"
+    (let module H = Codex_chatwidget_test_helpers_checks in
+     List.length H.all_scenarios = 101
+     && String.length H.completion_footer_pattern > 100
+     && List.length (H.test_config ()).H.steps >= 5);
+  check "body chatwidget popups model checks"
+    (let module P = Codex_chatwidget_popups_model_checks in
+     List.length P.all_scenarios = 51);
+  check "body chatwidget settings panel checks"
+    (let module S = Codex_chatwidget_settings_panel_checks in
+     List.length S.all_scenarios = 51);
+  check "body chatwidget composer submission checks"
+    (let module C = Codex_chatwidget_composer_submission_checks in
+     List.length C.all_scenarios = 91);
+  check "body chatwidget permissions checks"
+    (let module P = Codex_chatwidget_permissions_checks in
+     List.length P.all_scenarios = 56);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

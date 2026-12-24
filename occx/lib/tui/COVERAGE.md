@@ -5488,3 +5488,45 @@ static 17, trait 0 -- all inline-test declarations.
 ococ overlap registered only (mini/tui_input/tui_dialog
 shapes named in module headers); no replacement.  Only
 occx/lib/tui/ files changed.
+
+### Body-implementation round twenty (tui line, 2026-12-25)
+
+Completeness deepening round nineteen: 351 more registered
+declarations moved to semantic 1:1 bodies -- whole
+inline-test files, transcribed as ordered setup/act/check/
+snapshot step scenarios over the already-transcribed
+chatwidget/composer/permission bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow upstream);
+registry entries removed, residual 7,452 -> 7,101 of
+25,710 (12,060 name-present before + 6,549 body + 7,101
+residual), still entirely inline-test declarations.  New
+modules (semantic names, each <= 2000 lines, 6,868 lines
+total):
+
+- codex_chatwidget_test_helpers_checks
+  (chatwidget/tests/helpers.rs 102: fn 101 scenarios --
+  test config/project paths, chatwidget constructors,
+  event/history draining, snapshot normalization and
+  assertion helpers -- plus static COMPLETION_FOOTER
+  pattern).
+- codex_chatwidget_popups_model_checks
+  (chatwidget/tests/popups_and_settings.rs declarations
+  1-51: model/reasoning/service-tier popups).
+- codex_chatwidget_settings_panel_checks
+  (popups_and_settings.rs declarations 52-102:
+  settings/keymap/config panels).
+- codex_chatwidget_composer_submission_checks
+  (chatwidget/tests/composer_submission.rs 91: submit/
+  queue/steer, paste and mention payloads, history recall).
+- codex_chatwidget_permissions_checks
+  (chatwidget/tests/permissions.rs 56: approval/permissions
+  popups, sandbox/network policy, guardian review).
+
+Host effects are explicit ordered steps; guard order,
+wording, constants and asserted outcomes follow upstream.
+selftest +5 body checks, 415 checks ok.  Remaining
+residual by kind: fn 6,849, const 99, struct 54, enum 27, mod 48, type 8,
+static 16, trait 0 -- all inline-test declarations.
+ococ overlap registered only (mini/tui_input/tui_dialog
+shapes named in module headers); no replacement.  Only
+occx/lib/tui/ files changed.
