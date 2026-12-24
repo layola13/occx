@@ -880,51 +880,49 @@ let decode_mcp_identity _server_name value =
   | None -> err "missing field `identity`"
   | Some identity -> (
       let keys = List.map fst (entries_of identity) in
+      (* RawMcpServerIdentity is untagged, tried in declaration
+         order: Exact(McpServerIdentity) first -- itself untagged
+         Command{command: String} then Url{url: String}, neither
+         deny_unknown_fields, so a string command/url wins over
+         every sibling (unknown keys, the other key in any shape,
+         even a well-formed matcher table) and command wins over
+         url -- then the deny-unknown command matcher, then the
+         deny-unknown url value matcher.  A matcher table with any
+         sibling key therefore matches no variant. *)
       match (get "command" identity, get "url" identity) with
-      | Some (T.String command), None ->
-          if keys = [ "command" ] then Ok (Legacy_command command)
-          else (match List.find_opt (fun k -> k <> "command" && k <> "url") keys with
-           | Some k -> err "unknown field `%s` in mcp identity" k
-           | None -> err "unknown field in mcp identity")
-      | None, Some (T.String url) ->
-          if keys = [ "url" ] then Ok (Legacy_url url)
-          else (match List.find_opt (fun k -> k <> "command" && k <> "url") keys with
-           | Some k -> err "unknown field `%s` in mcp identity" k
-           | None -> err "unknown field in mcp identity")
-      | Some (T.Table _ as matcher), None ->
-          if keys <> [ "command" ] then (match List.find_opt (fun k -> k <> "command" && k <> "url") keys with
-           | Some k -> err "unknown field `%s` in mcp identity" k
-           | None -> err "unknown field in mcp identity")
-          else
-            let* () =
-              validate_unknown_fields ~context:"identity.command"
-                [ "executable"; "args" ] matcher
-            in
-            (match (get "executable" matcher, get "args" matcher) with
-            | Some (T.String executable), Some (T.Array items) ->
-                let rec go index acc = function
-                  | [] -> Ok (List.rev acc)
-                  | item :: rest -> (
-                      match
-                        decode_value_matcher "identity.command.args" item
-                      with
-                      | Ok m -> go (index + 1) (m :: acc) rest
-                      | Error reason ->
-                          err "invalid argument matcher at index %d: %s"
-                            index reason)
-                in
-                let* args = go 0 [] items in
-                Ok (Matcher_command { executable; args })
-            | _ ->
-                err
-                  "identity.command matcher requires executable and args")
-      | None, Some (T.Table _ as matcher) ->
-          if keys <> [ "url" ] then (match List.find_opt (fun k -> k <> "command" && k <> "url") keys with
-           | Some k -> err "unknown field `%s` in mcp identity" k
-           | None -> err "unknown field in mcp identity")
-          else
-            let* m = decode_value_matcher "identity.url" matcher in
-            Ok (Matcher_url m)
+      | Some (T.String command), _ -> Ok (Legacy_command command)
+      | _, Some (T.String url) -> Ok (Legacy_url url)
+      | Some (T.Table _ as matcher), None when keys = [ "command" ] ->
+          let* () =
+            validate_unknown_fields ~context:"identity.command"
+              [ "executable"; "args" ] matcher
+          in
+          (match (get "executable" matcher, get "args" matcher) with
+          | Some (T.String executable), Some (T.Array items) ->
+              let rec go index acc = function
+                | [] -> Ok (List.rev acc)
+                | item :: rest -> (
+                    match
+                      decode_value_matcher "identity.command.args" item
+                    with
+                    | Ok m -> go (index + 1) (m :: acc) rest
+                    | Error reason ->
+                        err "invalid argument matcher at index %d: %s"
+                          index reason)
+              in
+              let* args = go 0 [] items in
+              Ok (Matcher_command { executable; args })
+          | _ ->
+              err "identity.command matcher requires executable and args")
+      | None, Some (T.Table _ as matcher) when keys = [ "url" ] ->
+          let* m = decode_value_matcher "identity.url" matcher in
+          Ok (Matcher_url m)
+      | Some (T.Table _), _ ->
+          let extra = List.find (fun k -> k <> "command") keys in
+          err "unknown field `%s` in mcp identity" extra
+      | _, Some (T.Table _) ->
+          let extra = List.find (fun k -> k <> "url") keys in
+          err "unknown field `%s` in mcp identity" extra
       | _ -> err "mcp identity requires exactly one of command or url")
 
 let mcp_identity_matches identity ~command ~args ~url =

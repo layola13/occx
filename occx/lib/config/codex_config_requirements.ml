@@ -4537,9 +4537,10 @@ let validate_mcp_server_requirement context value =
   | None -> err "missing field `identity` in %s" context
   | Some identity ->
       let* () = require_table (context ^ ".identity") identity in
+      let keys = List.map fst (entries_of identity) in
       (match (get "command" identity, get "url" identity) with
       | Some (T.String _), _ | _, Some (T.String _) -> Ok ()
-      | Some (T.Table _ as matcher), _ ->
+      | Some (T.Table _ as matcher), None when keys = [ "command" ] ->
           let mcontext = context ^ ".identity.command" in
           let* () =
             validate_fields_in_document_order
@@ -4565,8 +4566,20 @@ let validate_mcp_server_requirement context value =
               ]
           in
           validate_missing_fields mcontext matcher [ "executable"; "args" ]
-      | _, Some (T.Table _ as matcher) ->
+      | None, Some (T.Table _ as matcher) when keys = [ "url" ] ->
           validate_mcp_value_matcher (context ^ ".identity.url") matcher
+      | Some (T.Table _), _ ->
+          (* The command-matcher identity is deny_unknown_fields:
+             any sibling key (url table, unknown) makes every
+             untagged variant fail.  Exact string identities above
+             already matched, so no variant remains. *)
+          let extra =
+            List.find (fun k -> k <> "command") keys
+          in
+          err "unknown field `%s` in %s.identity" extra context
+      | _, Some (T.Table _) ->
+          let extra = List.find (fun k -> k <> "url") keys in
+          err "unknown field `%s` in %s.identity" extra context
       | _ ->
           err "%s.identity requires exactly one of command or url" context)
 

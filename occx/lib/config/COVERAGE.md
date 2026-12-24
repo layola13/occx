@@ -6946,3 +6946,72 @@ home; valid/decode_ok boolean helpers remain where the exact
 value is already pinned by sibling assertions; async
 transport / OAuth session manager / production-loader timing
 stay with their owning tracks.
+
+## Completeness deepening round 30 (2026-12-25)
+
+Registry re-verified mechanically and independently: upstream
+config + cloud-config + model-provider-info + config-schema
+carry 637 #[test]/#[tokio::test] fns plus 3 test_case-only fns
+(otel_requirements_project_exact_values_and_lock_only_managed_map_entries,
+single_or_empty_web_search_allowlist,
+removed_settings_have_migration_hints) = 640, and the six
+unit-surface files register exactly those 640 names once each
+(upstream 147, requirements 160, loader 92, misc 135, cloud
+59, model-provider 47); remaining unregistered 0, blocked 0.
+One new config_test check name.  No new file.
+
+Cluster: McpServerRequirement identity untagged exactness
+(round 29's long-tail item; protocol mcp_policy.rs).  86 exact
+pins deepened in one new check (20 typed-decode exact values /
+variant precedence, 42 typed-decode no-variant rejections, 10
+requirements-validator accept-set pins, 14 validator
+field-wording rejections).
+
+Production fixes from the deepened pins:
+- Typed decode (decode_mcp_identity) required the identity
+  table to carry exactly one key, so a legacy string identity
+  with any sibling (unknown key, the other key in any shape,
+  even a well-formed matcher table) was rejected, and
+  command+url strings errored instead of resolving.  It now
+  follows the untagged order: Exact first (Command{command:
+  String} then Url{url: String}, neither deny_unknown_fields,
+  so command wins over url and either string wins over every
+  sibling), then the deny-unknown command matcher, then the
+  deny-unknown url value matcher.
+- Requirements validator (validate_mcp_server_requirement,
+  shared by mcp_servers and plugins.*.mcp_servers) accepted a
+  matcher table with sibling keys (unknown key, the other
+  matcher table, an ill-typed command beside a url matcher)
+  because it dispatched on whichever of command/url was a
+  table and ignored the rest.  Matcher identities now require
+  the single key; a sibling reports unknown field at the
+  identity path, keeping the validator's field-level wording
+  and the same accept set as upstream deserialize.  Exact
+  string identities with siblings stay accepted, and a regex
+  expression stays a plain string at deserialize time.
+
+ococ overlap registration (registration only, no linking):
+mcp identity/matcher untagged semantics have no verified ococ
+counterpart beyond topic-only overlaps registered in earlier
+rounds; no reuse was available this round.
+
+Build + tests green (TMPDIR in workspace, dune build -j 2 +
+dune runtest -j 2 occx/lib/config): config_test 244, upstream
+147 (146 consistent / 1 drift / 0 blocked), requirements
+160/160, loader 92/92, misc 135/135, cloud 59/59,
+model-provider 47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: the typed decoder and requirements
+validator keep their field-level wording for a no-variant
+identity instead of serde's bare did-not-match-any-variant
+message (accept set is exact); typed regex-matcher decode
+still rejects an uncompilable expression at decode time where
+upstream rejects it in loader-side validation naming the
+server (validate_mcp_requirements wraps it with the same
+server/source wording, reason text differs); BTreeMap-valued
+fields other than application domains have no
+post-deserialize semantic pass to order; Windows-convention
+deny_read resolution stays with the supplied-facts modules;
+HOME="" is treated as no home; valid/decode_ok boolean
+helpers remain where the exact value is already pinned by
+sibling assertions; async transport / OAuth session manager /
+production-loader timing stay with their owning tracks.

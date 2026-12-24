@@ -4955,5 +4955,256 @@ all "inv" (fun src -> err src = gateway_err)
              credential_export = {command = 'get', bogus = 1}\n";
           ]);
 
+  (* round 30: McpServerRequirement identity untagged exactness
+     (protocol mcp_policy.rs, round 29's long-tail item).
+     RawMcpServerIdentity is untagged, tried in order: Exact
+     (itself untagged Command{command: String} then
+     Url{url: String}, neither deny_unknown_fields), then the
+     deny-unknown command matcher, then the deny-unknown url
+     value matcher.  So a string command/url wins over every
+     sibling -- unknown keys, the other key ill-typed, even a
+     well-formed matcher table -- and command wins over url;
+     a matcher table with any sibling matches no variant.
+     Sibling fields beside [identity] are ignored (no
+     deny_unknown_fields on RawMcpServerRequirement); without
+     [identity] it is the missing-field error.  The requirements
+     validator keeps its field-level wording with the same
+     accept set; a regex expression is only a string at
+     deserialize time. *)
+  check "round30 mcp identity untagged exactness"
+    (let module Typed =
+       Codex_config.Codex_config_requirements_typed_surface
+     in
+     let ident src =
+       match T.parse src with
+       | Ok v -> Typed.decode_mcp_identity "s" v
+       | Error e -> Error ("parse: " ^ e.T.message)
+     in
+     let req src =
+       match T.parse src with
+       | Ok v -> Req.validate_requirements_toml v
+       | Error e -> Error ("parse: " ^ e.T.message)
+     in
+     let exactly_one = "mcp identity requires exactly one of command or url" in
+     (* typed decode: exact values and variant precedence (20) *)
+     List.for_all
+       (fun (src, expected) -> ident src = Ok expected)
+       [
+         ("[identity]\ncommand = 'company-cli'\n", Typed.Legacy_command "company-cli");
+         ("[identity]\nurl = 'https://example.com/mcp'\n", Typed.Legacy_url "https://example.com/mcp");
+         ( "[identity]\ncommand = 'c'\nurl = 'https://u'\n",
+           Typed.Legacy_command "c" );
+         ( "[identity]\nurl = 'https://u'\ncommand = 'c'\n",
+           Typed.Legacy_command "c" );
+         ( "[identity]\ncommand = 'c'\nunknown = 1\n",
+           Typed.Legacy_command "c" );
+         ( "[identity]\nunknown = 1\nurl = 'https://u'\n",
+           Typed.Legacy_url "https://u" );
+         ( "[identity]\ncommand = 'c'\n\
+            url = { match = 'prefix', value = 'https://u/' }\n",
+           Typed.Legacy_command "c" );
+         ( "[identity]\nurl = 'https://u'\n\
+            command = { executable = 'e', args = [] }\n",
+           Typed.Legacy_url "https://u" );
+         ("[identity]\nurl = 'https://u'\ncommand = 7\n", Typed.Legacy_url "https://u");
+         ("[identity]\ncommand = 'c'\nurl = 7\n", Typed.Legacy_command "c");
+         ("[identity]\ncommand = ''\n", Typed.Legacy_command "");
+         ("[identity]\nurl = ''\n", Typed.Legacy_url "");
+         ( "[identity]\ncommand = { executable = 'e', args = [\
+            { match = 'exact', value = 'mcp' }, \
+            { match = 'prefix', value = '--' }] }\n",
+           Typed.Matcher_command
+             {
+               executable = "e";
+               args = [ Typed.Exact "mcp"; Typed.Prefix "--" ];
+             } );
+         ( "[identity]\ncommand = { executable = 'e', args = [] }\n",
+           Typed.Matcher_command { executable = "e"; args = [] } );
+         ( "[identity]\ncommand = { executable = '', args = [\
+            { match = 'exact', value = '' }] }\n",
+           Typed.Matcher_command
+             { executable = ""; args = [ Typed.Exact "" ] } );
+         ( "[identity]\nurl = { match = 'exact', value = 'https://u' }\n",
+           Typed.Matcher_url (Typed.Exact "https://u") );
+         ( "[identity]\nurl = { match = 'prefix', value = 'https://u/' }\n",
+           Typed.Matcher_url (Typed.Prefix "https://u/") );
+         ( "[identity]\nurl = { match = 'regex', expression = 'https://.*' }\n",
+           Typed.Matcher_url (Typed.Regex "https://.*") );
+         ( "unrelated = { x = 1 }\n[identity]\ncommand = 'c'\n",
+           Typed.Legacy_command "c" );
+         ( "identity = { command = 'c' }\nunrelated = 'ignored'\n",
+           Typed.Legacy_command "c" );
+       ]
+     (* typed decode: no variant matches (42) *)
+     && List.for_all
+          (fun (src, message) -> ident src = Error message)
+          [
+            ("", "missing field `identity`");
+            ("command = 'c'\n", "missing field `identity`");
+            ( "url = { match = 'prefix', value = 'https://u/' }\n",
+              "missing field `identity`" );
+            ("unrelated = 'ignored'\n", "missing field `identity`");
+            ("identity = 7\n", exactly_one);
+            ("identity = 'x'\n", exactly_one);
+            ("identity = []\n", exactly_one);
+            ("identity = true\n", exactly_one);
+            ("[identity]\n", exactly_one);
+            ("[identity]\nunknown = 1\n", exactly_one);
+            ("[identity]\ncommand = 7\n", exactly_one);
+            ("[identity]\nurl = 7\n", exactly_one);
+            ("[identity]\ncommand = 7\nurl = true\n", exactly_one);
+            ("[identity]\ncommand = []\n", exactly_one);
+            ("[identity]\nurl = []\n", exactly_one);
+            ( "[identity]\nunknown = 'v'\n\
+               command = { executable = 'e', args = [] }\n",
+              "unknown field `unknown` in mcp identity" );
+            ( "[identity]\ncommand = { executable = 'e', args = [] }\n\
+               unknown = 'v'\n",
+              "unknown field `unknown` in mcp identity" );
+            ( "[identity]\ncommand = { executable = 'e', args = [] }\n\
+               url = { match = 'exact', value = 'https://u' }\n",
+              "unknown field `url` in mcp identity" );
+            ( "[identity]\nurl = { match = 'exact', value = 'https://u' }\n\
+               unknown = 'v'\n",
+              "unknown field `unknown` in mcp identity" );
+            ( "[identity]\ncommand = 7\n\
+               url = { match = 'exact', value = 'https://u' }\n",
+              "unknown field `command` in mcp identity" );
+            ( "[identity]\nurl = { match = 'exact', value = 'https://u' }\n\
+               command = { executable = 'e', args = [] }\n",
+              "unknown field `url` in mcp identity" );
+            ( "[identity]\ncommand = { executable = 'e', args = [] }\n\
+               url = 7\n",
+              "unknown field `url` in mcp identity" );
+            ( "[identity]\ncommand = { executable = 'e', args = [], \
+               unknown = 'v' }\n",
+              "unknown field `unknown` in identity.command" );
+            ( "[identity]\ncommand = { args = [] }\n",
+              "identity.command matcher requires executable and args" );
+            ( "[identity]\ncommand = { executable = 'e' }\n",
+              "identity.command matcher requires executable and args" );
+            ( "[identity]\ncommand = { executable = 7, args = [] }\n",
+              "identity.command matcher requires executable and args" );
+            ( "[identity]\ncommand = { executable = 'e', args = 'x' }\n",
+              "identity.command matcher requires executable and args" );
+            ( "[identity]\ncommand = { executable = 'e', args = [7] }\n",
+              "invalid argument matcher at index 0: invalid type for \
+               matcher in identity.command.args" );
+            ( "[identity]\ncommand = { executable = 'e', args = [\
+               { match = 'bogus', value = 'x' }] }\n",
+              "invalid argument matcher at index 0: invalid matcher in \
+               identity.command.args" );
+            ( "[identity]\ncommand = { executable = 'e', args = [\
+               { match = 'exact' }] }\n",
+              "invalid argument matcher at index 0: invalid exact \
+               matcher in identity.command.args" );
+            ( "[identity]\ncommand = { executable = 'e', args = [\
+               { value = 'x' }] }\n",
+              "invalid argument matcher at index 0: invalid matcher in \
+               identity.command.args" );
+            ( "[identity]\ncommand = { executable = 'e', args = [\
+               { match = 'exact', value = 7 }] }\n",
+              "invalid argument matcher at index 0: invalid exact \
+               matcher in identity.command.args" );
+            ( "[identity]\ncommand = { executable = 'e', args = [\
+               { match = 'exact', value = 'x', bogus = 1 }] }\n",
+              "invalid argument matcher at index 0: invalid exact \
+               matcher in identity.command.args" );
+            ( "[identity]\nurl = { match = 'bogus', value = 'x' }\n",
+              "invalid matcher in identity.url" );
+            ( "[identity]\nurl = { value = 'x' }\n",
+              "invalid matcher in identity.url" );
+            ( "[identity]\nurl = { match = 'exact' }\n",
+              "invalid exact matcher in identity.url" );
+            ( "[identity]\nurl = { match = 'exact', value = 7 }\n",
+              "invalid exact matcher in identity.url" );
+            ( "[identity]\nurl = { match = 'exact', value = 'x', \
+               bogus = 1 }\n",
+              "invalid exact matcher in identity.url" );
+            ( "[identity]\nurl = { match = 'regex' }\n",
+              "invalid regex matcher in identity.url" );
+            ( "[identity]\nurl = { match = 'regex', expression = 7 }\n",
+              "invalid regex matcher in identity.url" );
+            ( "[identity]\nurl = { match = 'exact', expression = 'x' }\n",
+              "invalid exact matcher in identity.url" );
+            ( "[identity]\nurl = { match = 'regex', value = 'x' }\n",
+              "invalid regex matcher in identity.url" );
+          ]
+     (* requirements validator: same accept set (10) *)
+     && List.for_all (fun src -> req src = Ok ())
+          [
+            "[mcp_servers.docs.identity]\ncommand = 'c'\n\
+             url = 'https://u'\nextra = 1\n";
+            "[mcp_servers.docs.identity]\nurl = 'https://u'\n\
+             command = { executable = 'e', args = [] }\n";
+            "[mcp_servers.docs.identity]\ncommand = 'c'\n\
+             url = { match = 'prefix', value = 'https://u/' }\n";
+            "[mcp_servers.docs.identity]\n\
+             command = { executable = 'e', args = [] }\n";
+            "[mcp_servers.docs.identity]\n\
+             url = { match = 'prefix', value = 'https://u/' }\n";
+            "[mcp_servers.docs.identity]\n\
+             url = { match = 'regex', expression = '[' }\n";
+            "[mcp_servers.docs]\ndescription = 'ignored'\n\
+             [mcp_servers.docs.identity]\ncommand = 'c'\n";
+            "[plugins.'sample@test'.mcp_servers.sample.identity]\n\
+             command = { executable = 'e', args = [] }\n";
+            "[plugins.'sample@test'.mcp_servers.sample.identity]\n\
+             url = 'https://u'\nunknown = 1\n";
+            "[mcp_servers.docs.identity]\ncommand = { executable = 'e', \
+             args = [{ match = 'regex', expression = '[' }] }\n";
+          ]
+     (* requirements validator: field-level wording (14) *)
+     && List.for_all
+          (fun (src, message) -> req src = Error message)
+          [
+            ( "[mcp_servers.docs]\ndescription = 'x'\n",
+              "missing field `identity` in mcp_servers.docs" );
+            ( "[mcp_servers.docs]\nidentity = 7\n",
+              "invalid type for `mcp_servers.docs.identity`, expected a \
+               table" );
+            ( "[mcp_servers.docs.identity]\n",
+              "mcp_servers.docs.identity requires exactly one of command \
+               or url" );
+            ( "[mcp_servers.docs.identity]\ncommand = 7\nurl = 7\n",
+              "mcp_servers.docs.identity requires exactly one of command \
+               or url" );
+            ( "[mcp_servers.docs.identity]\nunknown = 'v'\n\
+               command = { executable = 'e', args = [] }\n",
+              "unknown field `unknown` in mcp_servers.docs.identity" );
+            ( "[mcp_servers.docs.identity]\n\
+               command = { executable = 'e', args = [] }\n\
+               url = { match = 'exact', value = 'https://u' }\n",
+              "unknown field `url` in mcp_servers.docs.identity" );
+            ( "[mcp_servers.docs.identity]\n\
+               url = { match = 'exact', value = 'https://u' }\n\
+               unknown = 'v'\n",
+              "unknown field `unknown` in mcp_servers.docs.identity" );
+            ( "[mcp_servers.docs.identity]\ncommand = 7\n\
+               url = { match = 'exact', value = 'https://u' }\n",
+              "unknown field `command` in mcp_servers.docs.identity" );
+            ( "[mcp_servers.docs.identity.command]\nexecutable = 'e'\n",
+              "missing field `args` in \
+               mcp_servers.docs.identity.command" );
+            ( "[mcp_servers.docs.identity]\ncommand = { executable = 'e', \
+               args = [], bogus = 1 }\n",
+              "unknown field `bogus` in \
+               mcp_servers.docs.identity.command" );
+            ( "[mcp_servers.docs.identity]\n\
+               url = { match = 'bogus', value = 'x' }\n",
+              "unknown variant `bogus` for \
+               `mcp_servers.docs.identity.url.match`, expected one of \
+               `exact`, `prefix`, `regex`" );
+            ( "[mcp_servers.docs.identity]\nurl = { match = 'exact' }\n",
+              "missing field `value` in mcp_servers.docs.identity.url \
+               (exact matcher)" );
+            ( "[plugins.'sample@test'.mcp_servers.sample.identity]\n\
+               unknown = 'v'\ncommand = { executable = 'e', args = [] }\n",
+              "unknown field `unknown` in \
+               plugins.sample@test.mcp_servers.sample.identity" );
+            ( "[mcp_servers]\ndocs = 7\n",
+              "invalid type for `mcp_servers.docs`, expected a table" );
+          ]);
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
