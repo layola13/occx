@@ -2076,6 +2076,41 @@ type request_permissions_response = {
   rpr_strict_auto_review : bool;
 }
 
+(* RequestPermissionsResponse serde shape (request_permissions.rs):
+   scope defaults to turn, strict_auto_review defaults to false
+   and is skipped when false; permissions is required. *)
+let request_permissions_response_to_json r =
+  J.obj
+    [
+      ( "permissions",
+        J.some (request_permission_profile_to_json r.rpr_permissions) );
+      ( "scope",
+        J.some (J.String (permission_grant_scope_to_string r.rpr_scope)) );
+      ( "strict_auto_review",
+        if r.rpr_strict_auto_review then J.some (J.Bool true) else None );
+    ]
+
+let request_permissions_response_of_json j =
+  match J.find "permissions" j with
+  | None -> Error "request_permissions_response.permissions: missing"
+  | Some permissions -> (
+      match request_permission_profile_of_json permissions with
+      | Error e -> Error e
+      | Ok rpr_permissions ->
+          Ok
+            {
+              rpr_permissions;
+              rpr_scope =
+                (match
+                   Option.bind (J.opt_string j "scope")
+                     permission_grant_scope_of_string
+                 with
+                 | Some scope -> scope
+                 | None -> Grant_turn);
+              rpr_strict_auto_review =
+                J.bool_or j "strict_auto_review" false;
+            })
+
 type request_user_input_question_option = {
   ruiqo_label : string;
   ruiqo_description : string;

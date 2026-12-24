@@ -7376,3 +7376,110 @@ default /tmp tmpfs was full, so the run used
 TMPDIR=~/workspace/.tmp-cache/run-protocol30).  Full protocol
 selfcheck run (not a subset): 1,861 ok, 0 FAIL, "all
 self-checks passed" (+15 over round 29's 1,846).
+
+## Round 31 — field-name layer (2026-12-25)
+
+Census layer: field names, the layer sized roughly in round 29
+(245 absent occurrences / 193 unique, with fn-parameter false
+positives) and registered again in round 30.  Method: upstream
+codex 52baeae, owned crates protocol / history / rollout / state
+/ app-server-protocol / prompts + the named utils subcrates;
+non-test .rs (not tests/, *_tests.rs, tests.rs; #[cfg(test)]
+items stripped).  A field is a named struct field or enum
+struct-variant field only — fn parameters, patterns, tuple
+fields and macro templates are excluded, which is the
+false-positive removal round 29 asked for.  Totals: 5,978
+fields (5,046 struct, 932 variant; 4,453 pub, reconciling with
+round 28's 4,456 pub field lines), 1,996 unique names, 1,669
+field-bearing owners (1,334 brace structs + 526 brace enums;
+the 3 macro-generated enums ClientRequest / ClientResponse /
+ClientResponsePayload carry no named fields of their own, their
+params structs are counted).  Explicit serde renames 161,
+flatten 47, skip 25; rename rules camelCase 2,765, snake_case
+125, kebab-case 3, lowercase 2, none 3,083.  Absent at round
+start (5d73a4f3; exact name nowhere as an identifier in
+occx/lib/protocol code, strings and comments do not count):
+928 occurrences, 696 unique names, 415 owners
+(app-server-protocol 696, protocol 124, history 50, rollout
+33, state 22, prompts 3).  The count is larger than round 29's
+rough 245 because that sizing counted quoted wire strings and
+comment mentions as presence; absent is still an upper bound,
+most bodies exist under prefixed record fields or as JSON
+keys.  Every absent occurrence now has an exact-name home (one
+submodule per owning type/variant; OCaml keywords inherit /
+method take a trailing underscore):
+
+- `codex_field_name_surface.ml` (1,122 lines, 6 pins, 232
+  core-crate fields): serde_derive RenameRule::apply_to_field
+  transcribed 1:1 (camelCase via PascalCase with first letter
+  lowered, so v2_ready -> v2Ready; kebab/lowercase/Pascal/
+  screaming arms), one submodule per owner with each absent
+  field bound under its exact name to a descriptor (owner,
+  variant, wire name, rename rule or explicit rename, upstream
+  type text, visibility, ordinal, skip/flatten/default); pins
+  check all descriptors against the rename engine plus the
+  production codecs below.
+- `codex_field_name_app_server_config_surface.ml` (1,103
+  lines, 1 pin, 321): v2 config/plugin/apps/browser-use/
+  computer-use config field homes.
+- `codex_field_name_app_server_wire_surface.ml` (1,551 lines,
+  1 pin, 375): remaining app-server params/response field
+  homes.
+- `codex_field_name_census.ml` (1,038 lines, 3 pins):
+  per-crate census, layer totals, 928-entry absent registry
+  with crate/file/owner/variant/name/wire/home, registry /
+  descriptor agreement.
+
+Wire audit: of 4,737 serde-derived non-skip non-flatten
+fields, 58 wire names occurred nowhere as a quoted string in
+occx (protocol 8, app-server-protocol 50).  Triage:
+HookPromptXml @hook_run_id / $text are quick-xml attribute/text
+names whose XML body already matched exactly
+(serialize/parse_hook_prompt_fragment).  The app-server 50 are
+newer params/response types (account sessions, bedrock
+discovery, diagnostics, memory status, thread queue/guardian
+review/sample/timeline, remote-control clients, fs unique
+directory, project move, v1 getAuthStatus includeToken, ...)
+carried by the generic envelope — params stay opaque JSON, so
+wire is preserved — and by the generated schema; they now also
+have typed field descriptors above.  The remaining protocol
+gaps were real missing production codecs, fixed:
+
+- WebSearchToolConfig / WebSearchLocation had merge bodies but
+  no serde codec; `web_search_tool_config_to_json/of_json` and
+  the location pair in codex_config_types.ml now emit explicit
+  nulls (no skip_serializing_if upstream), decode missing keys
+  as None, and reject an unknown context_size.
+- Chunk (orig_index / deleted_lines / inserted_lines) had no
+  type at all; typed with JSON codec in
+  codex_protocol_types.ml.
+- RequestPermissionsResponse had a record but no codec;
+  `request_permissions_response_to_json/of_json` in
+  codex_event_payloads.ml now implement scope default turn,
+  strict_auto_review default false and skipped when false,
+  permissions required.
+- TokenUsage.codex_rollout_budget_units is
+  #[serde(default, skip_serializing)]: decode dropped it and
+  the record has no slot (adding one would break record
+  literals in other lines, out of scope this round);
+  `token_usage_codex_rollout_budget_units_of_json` preserves
+  the decoded JSON number exactly, and serialization still
+  omits it.  Registered as the one modelled delta of the
+  round.
+
+ococ overlap registered only; nothing reused (ococ has no
+codex field wire surface).
+
+Remaining: absent field-name surface 0 (928/928 homed);
+absent pub/private/variant name 0; shallow pins 0.  Next
+layers not yet censused: per-struct field-type tables (this
+round's descriptors carry type text for the absent cluster
+only), per-type derive sets, and cfg-arm body differences
+(77 platform cfgs).
+
+Selftest round 31: `TMPDIR=~/workspace/.tmp-cache/protocol31/run
+dune build -j1 --build-dir ~/workspace/.tmp-cache/protocol31/build
+occx/lib/protocol/codex_protocol_selfcheck.exe` clean; full
+protocol selfcheck run (not a subset): 1,876 ok, 0 FAIL, "all
+self-checks passed" (+15 over round 30's 1,861; the waiting-type
+cases made the run slow, no compress flake this run).

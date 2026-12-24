@@ -200,7 +200,11 @@
   codex_private_fn_app_prompts_utils_surface
   codex_private_fn_census
   codex_variant_name_surface
-  codex_variant_wire_census))
+  codex_variant_wire_census
+  codex_field_name_surface
+  codex_field_name_app_server_config_surface
+  codex_field_name_app_server_wire_surface
+  codex_field_name_census))
 
 (executable
  (name codex_protocol_selfcheck)

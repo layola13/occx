@@ -3388,6 +3388,30 @@ let () =
     Codex_protocol.Codex_variant_wire_census.checks;
   check "variant wire census pin count"
     (Codex_protocol.Codex_variant_wire_census.check_count = 3);
+  List.iter
+    (fun (name, ok) -> check ("field name surface: " ^ name) ok)
+    Codex_protocol.Codex_field_name_surface.checks;
+  check "field name surface pin count"
+    (Codex_protocol.Codex_field_name_surface.check_count = 6);
+  List.iter
+    (fun (name, ok) ->
+      check ("field name app server config surface: " ^ name) ok)
+    Codex_protocol.Codex_field_name_app_server_config_surface.checks;
+  check "field name app server config surface pin count"
+    (Codex_protocol.Codex_field_name_app_server_config_surface.check_count
+     = 1);
+  List.iter
+    (fun (name, ok) ->
+      check ("field name app server wire surface: " ^ name) ok)
+    Codex_protocol.Codex_field_name_app_server_wire_surface.checks;
+  check "field name app server wire surface pin count"
+    (Codex_protocol.Codex_field_name_app_server_wire_surface.check_count
+     = 1);
+  List.iter
+    (fun (name, ok) -> check ("field name census: " ^ name) ok)
+    Codex_protocol.Codex_field_name_census.checks;
+  check "field name census pin count"
+    (Codex_protocol.Codex_field_name_census.check_count = 3);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

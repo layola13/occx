@@ -75,6 +75,59 @@ let token_usage_of_json j =
     total_tokens = J.int64_or j "total_tokens" 0L;
   }
 
+(* codex_rollout_budget_units is #[serde(default, skip_serializing)]
+   upstream: it decodes from provider usage but never serializes
+   back, and the occx record carries no slot for it (adding one
+   would break record literals in other lines).  This extractor
+   preserves the decoded value exactly as a JSON number. *)
+let token_usage_codex_rollout_budget_units_of_json j =
+  match J.find "codex_rollout_budget_units" j with
+  | Some (J.Number _ as n) -> Some n
+  | _ -> None
+
+(* Chunk (protocol.rs): one unified-diff chunk; orig_index is the
+   1-based line index of the first line in the original file. *)
+type chunk = {
+  chunk_orig_index : int;
+  chunk_deleted_lines : string list;
+  chunk_inserted_lines : string list;
+}
+
+let chunk_to_json c =
+  J.obj
+    [
+      ("orig_index", J.some (J.int c.chunk_orig_index));
+      ( "deleted_lines",
+        J.some (J.Array (List.map (fun s -> J.String s) c.chunk_deleted_lines)) );
+      ( "inserted_lines",
+        J.some
+          (J.Array (List.map (fun s -> J.String s) c.chunk_inserted_lines)) );
+    ]
+
+let chunk_of_json j =
+  let string_list key =
+    match J.find key j with
+    | Some (J.Array xs) ->
+        Ok
+          (List.filter_map
+             (function J.String s -> Some s | _ -> None)
+             xs)
+    | _ -> Error ("chunk." ^ key ^ ": expected array of strings")
+  in
+  match (J.opt_int64 j "orig_index", string_list "deleted_lines") with
+  | None, _ -> Error "chunk.orig_index: expected unsigned integer"
+  | _, Error e -> Error e
+  | Some orig_index, Ok chunk_deleted_lines -> (
+      match string_list "inserted_lines" with
+      | Error e -> Error e
+      | Ok chunk_inserted_lines ->
+          Ok
+            {
+              chunk_orig_index = Int64.to_int orig_index;
+              chunk_deleted_lines;
+              chunk_inserted_lines;
+            })
+
 let token_usage_is_zero u = u.total_tokens = 0L
 let token_usage_cached_input u = max u.cached_input_tokens 0L
 

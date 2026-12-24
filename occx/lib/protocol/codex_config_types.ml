@@ -549,6 +549,80 @@ let web_search_tool_config_merge base overlay =
        | None, Some other_location -> Some other_location
        | None, None -> None) }
 
+(* WebSearchLocation / WebSearchToolConfig serde shape
+   (config_types.rs): no skip_serializing_if anywhere, so absent
+   options serialize as explicit nulls; missing keys decode as
+   None (Option fields), an unknown context_size is an error. *)
+let web_search_location_to_json location =
+  let opt_string = function None -> J.Null | Some s -> J.String s in
+  J.obj
+    [
+      ("country", J.some (opt_string location.wsl_country));
+      ("region", J.some (opt_string location.wsl_region));
+      ("city", J.some (opt_string location.wsl_city));
+      ("timezone", J.some (opt_string location.wsl_timezone));
+    ]
+
+let web_search_location_of_json j =
+  {
+    wsl_country = J.opt_string j "country";
+    wsl_region = J.opt_string j "region";
+    wsl_city = J.opt_string j "city";
+    wsl_timezone = J.opt_string j "timezone";
+  }
+
+let web_search_tool_config_to_json config =
+  J.obj
+    [
+      ( "context_size",
+        J.some
+          (match config.wstc_context_size with
+           | None -> J.Null
+           | Some size -> J.String (web_search_context_size_to_string size)) );
+      ( "allowed_domains",
+        J.some
+          (match config.wstc_allowed_domains with
+           | None -> J.Null
+           | Some domains ->
+               J.Array (List.map (fun d -> J.String d) domains)) );
+      ( "location",
+        J.some
+          (match config.wstc_location with
+           | None -> J.Null
+           | Some location -> web_search_location_to_json location) );
+    ]
+
+let web_search_tool_config_of_json j =
+  let context_size =
+    match J.find "context_size" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.String s) -> (
+        match web_search_context_size_of_string s with
+        | Ok size -> Ok (Some size)
+        | Error e -> Error e)
+    | Some _ -> Error "context_size: expected string or null"
+  in
+  match context_size with
+  | Error e -> Error e
+  | Ok wstc_context_size ->
+      Ok
+        {
+          wstc_context_size;
+          wstc_allowed_domains =
+            (match J.find "allowed_domains" j with
+             | Some (J.Array domains) ->
+                 Some
+                   (List.filter_map
+                      (function J.String s -> Some s | _ -> None)
+                      domains)
+             | _ -> None);
+          wstc_location =
+            (match J.find "location" j with
+             | Some (J.Object _ as location) ->
+                 Some (web_search_location_of_json location)
+             | _ -> None);
+        }
+
 (* ModeKind TUI visibility: both kinds are visible, in
    Default-then-Plan order. *)
 let tui_visible_collaboration_modes = [ Mode_default; Mode_plan ]
