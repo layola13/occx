@@ -4987,3 +4987,59 @@ unit-test surface); fixture/helper definition data
 is upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.  Constant values and fixture
 payloads deliberately not copied.
+
+## Completeness deepening round 22: live-test import surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the live/dependency surface.  Rounds 2 and
+4-10, 14-16 and 20 pinned the 424 live cases (doctor
+18 + integration 270 + exec 136) by outcome, failure
+channel, stimulus, expected output, exit status,
+filesystem fixture, JSON, process lifecycle, network,
+environment, configuration and fixture/helper
+definitions, but the use declarations every case and
+helper stands on were never transcribed.
+Independently re-extracted from upstream 52baeae over
+all 67 live-test .rs files (63 registry + 4 support;
+string/comment/raw-string aware; an independent
+line-anchored grep census reconciles exactly): 967
+use declarations in 64 files, 968 imported leaves --
+one leaf per declaration, fully spelled, every
+declaration single-line.  External_root 835, Std_root
+130 (all std, zero core/alloc), Super_root 2; zero
+census crate::, self::, extern crate and pub use.
+45 distinct roots (std 130, wiremock 104,
+codex_app_server_protocol 84, core_test_support 77,
+anyhow 68, tokio 67, serde_json 53,
+pretty_assertions 46), 341 distinct spelled paths
+(pretty_assertions::assert_eq 45, anyhow::Result 34,
+tempfile::TempDir 33).  Braced group exactly 1
+(base64::{Engine, engine::general_purpose::STANDARD},
+fn-parented in daemon_startup, sole 2-leaf decl),
+glob 4, alias 24 (9 trait imports aliased to _).
+Top-level 881, fn-parented 86 in 17 enclosing fns
+(integration 46, exec 40; doctor and support import
+only at top level); no mod/impl/trait-parented use.
+Domains integration 608/38 files, exec 284/22,
+doctor 40/2, support 35/2; heaviest file
+event_processor_with_json_output.rs 85.  3 files
+import nothing: arg0_dispatch.rs (sole registry file
+with no use) and support wiring exec/tests/all.rs +
+exec/tests/suite/mod.rs.  Cfg-gated 21 (cfg(unix) 11,
+macos 6, not(windows) 2, linux 1, not(unix) 1).
+Deepened in codex_cli_live_test_import_surface
+(1,445 lines, typed kind/domain variants, wired into
+codex_cli_selftest: 1,095 checks, 0 failures; dune
+build -j 2, isolated build dir + TMPDIR=
+~/workspace/.tmp-cache).  Goldens pin every
+aggregate, the 64 = 62 registry + 2 support file
+relation, root/detail heavies, parenting, cfg and
+shape/flag agreement.  Remaining untranscribed cli
+surface: none known; live replay of the 424 stays
+with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); import data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.

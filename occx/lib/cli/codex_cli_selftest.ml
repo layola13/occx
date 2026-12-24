@@ -3246,5 +3246,10 @@ let () =
       check ("unit test fixture surface: " ^ name) ok)
     (Unit_test_fixture_surface
      .unit_fixture_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check ("live test import surface: " ^ name) ok)
+    (Live_test_import_surface
+     .live_import_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
