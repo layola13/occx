@@ -317,6 +317,7 @@ let session_action ~home action ~target ~message =
 (* ---- doctor / debug models / startup config ---- *)
 
 let doctor_outcome (m : Clap.matches) =
+  let load_started = Unix.gettimeofday () in
   match load_config_result m with
   | Error err ->
       let report =
@@ -373,6 +374,10 @@ let doctor_outcome (m : Clap.matches) =
                    if enabled then Some key else None)
                  (feature_rows config);
              approval_policy = approval_label;
+             config_load_ms =
+               max 0 (int_of_float ((Unix.gettimeofday () -. load_started) *. 1000.0));
+             linux_sandbox_helper =
+               Some (Filename.concat (Filename.dirname Sys.executable_name) "codex-linux-sandbox");
            }
            m)
 
@@ -497,7 +502,7 @@ let make_effects (m : Clap.matches) : Driver.effects =
             mcp_get_output config ~name ~json));
     mcp_add =
       (fun add_matches ->
-        with_config (fun loaded _config ->
+        with_config (fun loaded config ->
             let name =
               Option.value (Clap.get_positional add_matches "name")
                 ~default:""
@@ -508,8 +513,12 @@ let make_effects (m : Clap.matches) : Driver.effects =
                 if env_raw <> [] then
                   Error Toml_edit.mcp_add_env_with_url_error
                 else
-                  (match
-                     Toml_edit.add_mcp_server_url_oauth
+                  (match Toml_edit.mcp_add_callback_url_of_config config ~server_url:url
+                       ~oauth_client_id:(Clap.get_one add_matches "oauth_client_id") with
+                  | Error e -> Error ("Error: " ^ e)
+                  | Ok callback_url -> (
+                      match
+                        Toml_edit.add_mcp_server_url_oauth
                        ~codex_home:loaded.home ~name ~url
                        ~bearer_token_env_var:
                          (Clap.get_one add_matches
@@ -521,20 +530,16 @@ let make_effects (m : Clap.matches) : Driver.effects =
                             "oauth_client_secret")
                        ~oauth_resource:
                          (Clap.get_one add_matches "oauth_resource")
-                       ~callback_url:None ~store_disabled:false
+                       ~callback_url
+                       ~store_disabled:
+                         (Codex_integration.Config_mcp_text.mcp_store_disabled_of_config config)
                        ~support:Toml_edit.Login_unknown
-                   with
-                  | Ok outcome ->
-                      Ok
-                        (outcome.oauth_message ^ "\n"
-                        ^ (match outcome.oauth_callback_line with
-                           | Some line -> line ^ "\n"
-                           | None -> "")
-                        ^
-                        match outcome.oauth_login_hint with
-                        | Some hint -> hint ^ "\n"
-                        | None -> "")
-                  | Error e -> Error e)
+                      with
+                      | Ok outcome ->
+                          Ok (outcome.oauth_message ^ "\n"
+                            ^ Option.value ~default:"" (Option.map (fun l -> l ^ "\n") outcome.oauth_callback_line)
+                            ^ Option.value ~default:"" (Option.map (fun h -> h ^ "\n") outcome.oauth_login_hint))
+                      | Error e -> Error e))
             | None -> (
                 match Clap.get_positionals add_matches "command" with
                 | [] -> Error Toml_edit.mcp_add_command_required_error
