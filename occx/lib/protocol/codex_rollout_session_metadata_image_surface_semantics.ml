@@ -589,7 +589,8 @@ let metadata_checks =
       (* lease boundary: an expired lease claims again *)
       ignore
         (State.backfill_sessions_with_lease ~codex_home:home
-           ~default_provider:"test-provider" ~lease_seconds:0);
+           ~sqlite_home:home ~default_provider:"test-provider"
+           ~lease_seconds:0);
       let first_absent =
         match State.get_thread ~codex_home:home (uuid 1) with
         | Ok None -> true

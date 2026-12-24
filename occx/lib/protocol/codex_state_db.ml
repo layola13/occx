@@ -36,7 +36,8 @@ let memories_db_filename = "memories_1.sqlite"
 let memories_v2_db_filename = "memories_v2_1.sqlite"
 let queue_db_filename = "queue_1.sqlite"
 let thread_history_db_filename = "thread_history_1.sqlite"
-let rollout_images_db_filename = "rollout_images_1.sqlite"
+let rollout_images_db_filename = "images_1.sqlite"
+let rollout_images_directory = "rollout-images"
 let default_busy_timeout_secs = 5
 let min_sqlite_version_number = 3_054_000
 let sqlite_home_env = "CODEX_SQLITE_HOME"
@@ -75,7 +76,15 @@ let sqlite_home ~codex_home =
   | _ -> codex_home
 
 let db_path ~codex_home kind =
-  Filename.concat (sqlite_home ~codex_home) (db_filename kind)
+  match kind with
+  | Db_rollout_images ->
+      (* sqlite/rollout_images.rs: the image database follows
+         the rollouts in codex home, even when SQLite home is
+         elsewhere: <home>/rollout-images/images_1.sqlite *)
+      Filename.concat
+        (Filename.concat codex_home rollout_images_directory)
+        rollout_images_db_filename
+  | _ -> Filename.concat (sqlite_home ~codex_home) (db_filename kind)
 
 (* ---- engine (ococ sqlite_store.ml pattern) ---- *)
 let hex_encode s =
@@ -1505,51 +1514,136 @@ let file_mtime_ms path =
    tolerant), fold, updated/recency from file mtime, upsert. An
    existing row pointing at a different rollout path is left alone
    (filesystem repair must not steal SQLite's selected rollout). *)
-let reconcile_rollout ~codex_home ?(default_provider = "openai") rollout_path =
-  match init_db ~codex_home Db_state with
+let reconcile_rollout ~codex_home ?sqlite_home
+    ?(default_provider = "openai") ?archived_only ?name_index_home
+    rollout_path =
+  let sqlite_home = Option.value sqlite_home ~default:codex_home in
+  match init_db ~codex_home:sqlite_home Db_state with
   | Error e -> Error e
   | Ok db -> (
-      match Codex_rollout_filesystem.read_rollout_lines rollout_path with
+      match
+        extract_metadata_from_rollout_outcome ~rollout_path
+          ~default_provider ()
+      with
       | Error e -> Error e
-      | Ok lines -> (
-          match R.load_stored_items_of_lines lines with
-          | Error e -> Error e
-          | Ok (parsed, _thread_id, _parse_errors) ->
-              let items = List.map (fun (l : R.rollout_line) -> l.item) parsed in
-              if items = [] then
-                Error (Printf.sprintf "empty session file: %s" rollout_path)
-              else
-                (match
-                   metadata_from_items ~rollout_path ~default_provider items
-                 with
-                 | None ->
-                     Error
-                       (Printf.sprintf
-                          "rollout missing metadata builder: %s" rollout_path)
-                 | Some t ->
-                     let t =
-                       match file_mtime_ms rollout_path with
-                       | Some ms ->
-                           {
-                             t with
-                             updated_at = Int64.div ms 1000L;
-                             updated_at_ms = ms;
-                             recency_at = Int64.div ms 1000L;
-                             recency_at_ms = ms;
-                           }
-                       | None -> t
-                     in
-                     (match
-                        query db [ "rollout_path" ]
-                          ("FROM threads WHERE id=" ^ sql_text t.id)
+      | Ok outcome ->
+          let metadata = outcome.outcome_metadata in
+          let memory_mode =
+            Option.value outcome.outcome_memory_mode ~default:"enabled"
+          in
+          let metadata =
+            { metadata with cwd = normalize_cwd_for_state_db metadata.cwd }
+          in
+          (* existing row probe (get_thread_row is defined
+             with the read surface below): the fields the
+             prefer-existing rules consult *)
+          let existing =
+            match
+              query db
+                [
+                  "rollout_path";
+                  "title";
+                  "first_user_message";
+                  "history_mode";
+                  "git_sha";
+                  "git_branch";
+                  "git_origin_url";
+                ]
+                ("FROM threads WHERE id=" ^ sql_text metadata.id)
+            with
+            | Ok
+                ([
+                   rollout_path;
+                   title;
+                   first_user_message;
+                   history_mode;
+                   git_sha;
+                   git_branch;
+                   git_origin_url;
+                 ]
+                 :: _) ->
+                Some
+                  {
+                    metadata with
+                    rollout_path =
+                      Option.value rollout_path ~default:"";
+                    title = Option.value title ~default:"";
+                    first_user_message;
+                    history_mode =
+                      (match history_mode with
+                       | Some mode when mode <> "" -> mode
+                       | _ -> "legacy");
+                    git_sha;
+                    git_branch;
+                    git_origin_url;
+                  }
+            | _ -> None
+          in
+          (* Filesystem repair may seed a missing row, but must
+             not change an existing row's selected rollout path
+             (revert leaves several immutable rollouts). *)
+          if
+            match existing with
+            | Some existing -> existing.rollout_path <> rollout_path
+            | None -> false
+          then Ok ()
+          else
+            (* Paginated metadata updates are SQLite-only: seed
+               memory_mode from the rollout only for a missing
+               row or a legacy rollout. *)
+            let restore_memory_mode =
+              existing = None || metadata.history_mode = "legacy"
+            in
+            let metadata =
+              match existing with
+              | Some existing ->
+                  metadata
+                  |> (fun m -> prefer_existing_git_info m existing)
+                  |> fun m -> prefer_existing_explicit_title m existing
+              | None -> (
+                  match name_index_home with
+                  | Some home -> (
+                      (* Seed the saved name when title search
+                         repairs a missing row. *)
+                      match
+                        Codex_rollout_filesystem.find_thread_names_by_ids
+                          home [ metadata.id ]
                       with
-                      | Ok ([ Some existing ] :: _)
-                        when existing <> rollout_path
-                             && Codex_rollout_filesystem.plain_rollout_path existing
-                                <> Codex_rollout_filesystem.plain_rollout_path
-                                     rollout_path ->
-                          Ok ()
-                      | _ -> upsert_thread db t))))
+                      | [ (_, name) ] when name <> "" ->
+                          { metadata with name = Some name }
+                      | _ -> metadata)
+                  | None -> metadata)
+            in
+            let metadata =
+              match archived_only with
+              | Some true when metadata.archived_at = None ->
+                  {
+                    metadata with
+                    archived_at = Some metadata.updated_at;
+                    archived = true;
+                  }
+              | Some true -> { metadata with archived = true }
+              | Some false ->
+                  { metadata with archived_at = None; archived = false }
+              | None -> metadata
+            in
+            (match upsert_thread db metadata with
+             | Error e -> Error e
+             | Ok () ->
+                 if restore_memory_mode then
+                   (* set_thread_memory_mode's UPDATE, inlined:
+                      its definition sits with the runtime
+                      surface below *)
+                   match
+                     exec_sql_ok db
+                       (Printf.sprintf
+                          "UPDATE threads SET memory_mode=%s WHERE \
+                           id=%s;"
+                          (sql_text memory_mode) (sql_text metadata.id))
+                   with
+                   | Ok _ -> Ok ()
+                   | Error e -> Error e
+                 else Ok ()))
 
 (* Incremental write path (state_db.rs apply_rollout_items): fold the
    new items onto the existing row (or a fresh builder seed from the
@@ -1827,8 +1921,7 @@ let thread_goal_status_to_string = function
   | Goal_complete -> "complete"
 
 (* sqlite/rollout_images.rs *)
-let image_db_path ~codex_home =
-  Filename.concat (sqlite_home ~codex_home) rollout_images_db_filename
+let image_db_path ~codex_home = db_path ~codex_home Db_rollout_images
 
 let has_thread_images ~codex_home thread_id =
   match
@@ -2440,9 +2533,13 @@ let hydrate_rollout_images ~codex_home ~owner items =
                                   error :=
                                     Some
                                       "invalid rollout image reference")
-                       | Error e ->
-                           if replay then incr invalid_replay
-                           else error := Some e)))
+                       | Error _ ->
+                           (* images.rs restore_fields: a store
+                              load failure other than invalid data
+                              marks the digest unavailable, it does
+                              not fail the load *)
+                           unavailable_digests :=
+                             r.Fs.ref_digest :: !unavailable_digests)))
         (Fs.rollout_item_image_slots item))
     items;
   match !error with
@@ -4260,17 +4357,17 @@ let backfill_watermark_for_path codex_home path =
   in
   String.map (fun c -> if c = '\\' then '/' else c) rel
 
-let backfill_sessions_with_lease ~codex_home ~default_provider
+let backfill_sessions_with_lease ~codex_home ~sqlite_home ~default_provider
     ~lease_seconds =
-  match get_backfill_state ~codex_home with
+  match get_backfill_state ~codex_home:sqlite_home with
   | Error _ -> (0, 0, 0)
   | Ok state when state.backfill_status = "complete" -> (0, 0, 0)
   | Ok _ -> (
-      match try_claim_backfill ~codex_home ~lease_seconds with
+      match try_claim_backfill ~codex_home:sqlite_home ~lease_seconds with
       | Ok false | Error _ -> (0, 0, 0)
       | Ok true ->
           let state =
-            match get_backfill_state ~codex_home with
+            match get_backfill_state ~codex_home:sqlite_home with
             | Ok s -> s
             | Error _ ->
                 {
@@ -4281,7 +4378,7 @@ let backfill_sessions_with_lease ~codex_home ~default_provider
                 }
           in
           if state.backfill_status <> "running" then
-            ignore (mark_backfill_running ~codex_home);
+            ignore (mark_backfill_running ~codex_home:sqlite_home);
           let entries =
             List.concat_map
               (fun archived ->
@@ -4334,7 +4431,7 @@ let backfill_sessions_with_lease ~codex_home ~default_provider
                             ~default:"enabled"
                         in
                         let existing =
-                          match get_thread ~codex_home metadata.id with
+                          match get_thread ~codex_home:sqlite_home metadata.id with
                           | Ok v -> v
                           | Error _ -> None
                         in
@@ -4365,7 +4462,7 @@ let backfill_sessions_with_lease ~codex_home ~default_provider
                             }
                           else metadata
                         in
-                        (match init_db ~codex_home Db_state with
+                        (match init_db ~codex_home:sqlite_home Db_state with
                          | Error _ -> incr failed
                          | Ok db -> (
                              match upsert_thread db metadata with
@@ -4373,7 +4470,7 @@ let backfill_sessions_with_lease ~codex_home ~default_provider
                              | Ok () ->
                                  if restore_memory_mode then
                                    match
-                                     set_thread_memory_mode ~codex_home
+                                     set_thread_memory_mode ~codex_home:sqlite_home
                                        metadata.id memory_mode
                                    with
                                    | Ok _ -> incr upserted
@@ -4383,7 +4480,7 @@ let backfill_sessions_with_lease ~codex_home ~default_provider
                 (match List.rev batch with
                  | (watermark, _, _) :: _ -> (
                      match
-                       checkpoint_backfill ~codex_home ~watermark
+                       checkpoint_backfill ~codex_home:sqlite_home ~watermark
                      with
                      | Ok () -> last_watermark := Some watermark
                      | Error _ -> ())
@@ -4392,12 +4489,13 @@ let backfill_sessions_with_lease ~codex_home ~default_provider
           in
           batches entries;
           ignore
-            (mark_backfill_complete ~codex_home
+            (mark_backfill_complete ~codex_home:sqlite_home
                ~last_watermark:!last_watermark);
           (!scanned, !upserted, !failed))
 
 let backfill_sessions ~codex_home ~default_provider =
-  backfill_sessions_with_lease ~codex_home ~default_provider
+  backfill_sessions_with_lease ~codex_home ~sqlite_home:codex_home
+    ~default_provider
     ~lease_seconds:backfill_lease_seconds
 
 (* ---- thread spawn edges / sections / projects / read state ---- *)

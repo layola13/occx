@@ -969,17 +969,60 @@ let session_meta_from_head_line path line =
                | R.Item_inter_agent_communication _ ->
                    before_header ()
                | _ ->
-                   (* rollout_image_references(item) non-empty: a
-                      typed image slot carrying the reference
-                      prefix (image_envelope.rs) *)
-                   let rec contains i =
-                     let needle = "@codex-rollout-image:" in
-                     i + String.length needle <= String.length line
-                     && (String.sub line i (String.length needle)
-                         = needle
-                         || contains (i + 1))
+                   (* decode_rollout_line discards untrusted
+                      in-payload references; only envelope
+                      [images] entries restore typed references
+                      (image_envelope.rs decode), so a reference
+                      before the header exists exactly when a
+                      valid envelope entry points at a string
+                      slot in the record. *)
+                   let valid_digest d =
+                     String.length d = 64
+                     && String.for_all
+                          (fun c ->
+                            (c >= '0' && c <= '9')
+                            || (c >= 'a' && c <= 'f'))
+                          d
                    in
-                   if contains 0 then before_header () else Ok None)))
+                   let resolve pointer =
+                     match String.split_on_char '/' pointer with
+                     | "" :: segments ->
+                         List.fold_left
+                           (fun acc segment ->
+                             match acc with
+                             | Some (J.Object fields) ->
+                                 List.assoc_opt segment fields
+                             | Some (J.Array xs) -> (
+                                 match int_of_string_opt segment with
+                                 | Some i
+                                   when i >= 0 && i < List.length xs ->
+                                     Some (List.nth xs i)
+                                 | _ -> None)
+                             | _ -> None)
+                           (Some value) segments
+                     | _ -> None
+                   in
+                   let has_reference =
+                     match J.find "images" value with
+                     | Some (J.Array entries) ->
+                         List.exists
+                           (fun entry ->
+                             match
+                               ( J.opt_string entry "pointer",
+                                 J.opt_string entry "digest",
+                                 J.opt_string entry "prefix" )
+                             with
+                             | Some pointer, Some digest, Some _ ->
+                                 valid_digest digest
+                                 && (match resolve pointer with
+                                     | Some (J.String _) -> true
+                                     | _ -> false)
+                             | _ -> false)
+                           entries
+                     | _ -> false
+                   in
+                   if has_reference then before_header ()
+                   else Ok None)))
 
 let read_session_meta_line_result path =
   match read_decoded_rollout_bytes path with

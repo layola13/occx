@@ -373,13 +373,48 @@ type rollout_line = {
   item : rollout_item;
 }
 
+(* ordinal is u64 upstream, carried wrapping in int64
+   (-1 = u64::MAX); parse/render unsigned so the overflow
+   boundary round-trips instead of rejecting the line. *)
+let ordinal_of_string text =
+  let n = String.length text in
+  let digits =
+    n > 0
+    && String.for_all (fun c -> c >= '0' && c <= '9') text
+  in
+  if not digits then None
+  else if n > 20 || (n = 20 && text > "18446744073709551615") then None
+  else
+    Some
+      (String.fold_left
+         (fun acc c ->
+           Int64.add (Int64.mul acc 10L)
+             (Int64.of_int (Char.code c - Char.code '0')))
+         0L text)
+
+let ordinal_to_string ordinal =
+  if ordinal >= 0L then Int64.to_string ordinal
+  else
+    let rec digits value acc =
+      if value = 0L then acc
+      else
+        digits
+          (Int64.unsigned_div value 10L)
+          (Char.chr
+             (Char.code '0' + Int64.to_int (Int64.unsigned_rem value 10L))
+           :: acc)
+    in
+    String.of_seq (List.to_seq (digits ordinal []))
+
+let ordinal_to_json ordinal = J.Number (ordinal_to_string ordinal)
+
 let rollout_line_to_json line =
   match rollout_item_to_json line.item with
   | J.Object item_fields ->
       J.Object
         (( "timestamp", J.String line.timestamp )
          :: (match line.ordinal with
-             | Some o -> [ ("ordinal", J.int64 o) ]
+             | Some o -> [ ("ordinal", ordinal_to_json o) ]
              | None -> [])
          @ (match line.images with Some img -> [ ("images", img) ] | None -> [])
          @ item_fields)
@@ -400,10 +435,11 @@ let decode_rollout_line = function
           let ordinal =
             match get "ordinal" with
             | None | Some J.Null -> Ok None
-            | Some v -> (
-                match J.as_int64 v with
-                | Some n when n >= 0L -> Ok (Some n)
-                | _ -> Error "ordinal: expected u64")
+            | Some (J.Number text) -> (
+                match ordinal_of_string text with
+                | Some n -> Ok (Some n)
+                | None -> Error "ordinal: expected u64")
+            | Some _ -> Error "ordinal: expected u64"
           in
           match ordinal with
           | Error e -> Error e
@@ -525,7 +561,7 @@ let ordinal_advance = function
   | Legacy -> Legacy
   | Paginated None -> Paginated None
   | Paginated (Some o) ->
-      Paginated (if o = Int64.max_int then None else Some (Int64.succ o))
+      Paginated (if o = -1L then None else Some (Int64.succ o))
 
 (* ---------- file IO ---------- *)
 let mkdir_p dir =
@@ -820,32 +856,67 @@ let append_rollout_item ~path ~ordinal item =
 let ordinal_state_for_rollout path =
   if not (Sys.file_exists path) then Ok Legacy
   else
-    let lines, _ = read_rollout_lines path in
-    match lines with
-    | [] -> Ok Legacy
-    | first :: _ -> (
-        match first.item with
-        | Item_session_meta line ->
-            if line.meta.history_mode = Proto.History_legacy then Ok Legacy
-            else
-              (match List.rev lines with
-               | last :: _ -> (
-                   match last.ordinal with
-                   | Some o ->
-                       Ok
-                         (Paginated
-                            (if o = Int64.max_int then None else Some (Int64.succ o)))
-                   | None ->
+    (* ordinal.rs read_history_metadata: the first non-empty
+       record must parse and be session metadata; an empty
+       rollout is legacy. *)
+    let raw_lines = read_lines path in
+    match List.find_opt (fun line -> String.trim line <> "") raw_lines with
+    | None -> Ok Legacy
+    | Some first_line -> (
+        match parse_rollout_line first_line with
+        | Error e ->
+            Error
+              (Printf.sprintf
+                 "failed to parse first rollout record at %s: %s" path e)
+        | Ok first -> (
+            match first.item with
+            | Item_session_meta line ->
+                if line.meta.history_mode = Proto.History_legacy then
+                  Ok Legacy
+                else
+                  let lines, _ = read_rollout_lines path in
+                  (match List.rev lines with
+                   | [] ->
                        Error
                          (Printf.sprintf
-                            "final paginated rollout record at %s is missing an ordinal"
-                            path))
-               | [] ->
-                   Error
-                     (Printf.sprintf "rollout at %s contains no valid records" path))
-        | _ ->
-            Error
-              (Printf.sprintf "rollout at %s does not start with session metadata" path))
+                            "rollout at %s contains no valid records" path)
+                   | last :: _ -> (
+                       match last.ordinal with
+                       | None ->
+                           Error
+                             (Printf.sprintf
+                                "final paginated rollout record at %s is \
+                                 missing an ordinal"
+                                path)
+                       | Some ordinal -> (
+                           (* Child records start at
+                              subagent_history_start_ordinal; a
+                              shorter durable prefix is incomplete. *)
+                           match line.meta.subagent_history_start_ordinal with
+                           | Some start
+                             when start > 0L
+                                  && Int64.unsigned_compare ordinal
+                                       (Int64.pred start)
+                                     < 0 ->
+                               Error
+                                 (Printf.sprintf
+                                    "paginated subagent rollout at %s is \
+                                     incomplete: expected inherited \
+                                     prefix through ordinal %s, found \
+                                     final durable ordinal %s"
+                                    path
+                                    (ordinal_to_string (Int64.pred start))
+                                    (ordinal_to_string ordinal))
+                           | _ ->
+                               Ok
+                                 (Paginated
+                                    (if ordinal = -1L then None
+                                     else Some (Int64.succ ordinal))))))
+            | _ ->
+                Error
+                  (Printf.sprintf
+                     "rollout at %s does not start with session metadata"
+                     path)))
 
 (* append_rollout_item_to_path (recorder.rs) *)
 let append_rollout_item_to_path path item =

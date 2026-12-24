@@ -171,7 +171,10 @@
   codex_rollout_thread_listing_surface_semantics
   codex_rollout_search_lock_reference_surface_semantics
   codex_state_goals_logs_queue_surface_semantics
-  codex_rollout_compression_metrics_surface_semantics))
+  codex_rollout_compression_metrics_surface_semantics
+  codex_rollout_recorder
+  codex_rollout_recorder_surface_semantics
+  codex_rollout_state_db_surface_semantics))
 
 (executable
  (name codex_protocol_selfcheck)

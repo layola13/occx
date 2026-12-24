@@ -208,13 +208,33 @@ let get_threads_in_root root page_size cursor sort_key config =
   if not (Fs.file_exists root) then List_core.threads_page_empty
   else begin
     let filters = List_core.summary_filters_of_config config in
+    (* list.rs: flat (archived) layout keeps preview-less
+       threads; nested requires a preview *)
+    let preview_filter =
+      match config.List_core.tlc_layout with
+      | List_core.Flat -> List_core.Include_empty
+      | List_core.Nested_by_date -> List_core.Require_preview
+    in
+    let iter_candidates scanned visitor =
+      match config.List_core.tlc_layout with
+      | List_core.Nested_by_date -> walk_rollout_files root scanned visitor
+      | List_core.Flat ->
+          let stop = ref false in
+          List.iter
+            (fun (ts, id, path) ->
+              if not !stop then begin
+                incr scanned;
+                if not (visitor ts id path !scanned) then stop := true
+              end)
+            (collect_rollout_day_files root)
+    in
     match sort_key with
     | List_core.Created_at ->
         let items = ref [] in
         let scanned = ref 0 in
         let more_matches = ref false in
         let anchor_state = List_core.anchor_state_new cursor in
-        walk_rollout_files root scanned (fun ts id path scanned_now ->
+        iter_candidates scanned (fun ts id path scanned_now ->
             if
               scanned_now >= List_core.max_scan_files
               && List.length !items >= page_size
@@ -232,7 +252,7 @@ let get_threads_in_root root page_size cursor sort_key config =
               (match
                  build_thread_item_from_path path filters
                    (file_modified_rfc3339 path)
-                   List_core.Require_preview
+                   preview_filter
                with
                | Some item -> items := item :: !items
                | None -> ());
@@ -242,7 +262,7 @@ let get_threads_in_root root page_size cursor sort_key config =
     | List_core.Updated_at | List_core.Recency_at ->
         let candidates = ref [] in
         let scanned = ref 0 in
-        walk_rollout_files root scanned (fun _ts id path _scanned_now ->
+        iter_candidates scanned (fun _ts id path _scanned_now ->
             let updated_at =
               match file_modified_rfc3339 path with
               | Some text -> List_core.parse_rfc3339 text
@@ -282,7 +302,7 @@ let get_threads_in_root root page_size cursor sort_key config =
                   build_thread_item_from_path
                     candidate.List_core.cand_path filters
                     (Some (List_core.format_rfc3339 ts))
-                    List_core.Require_preview
+                    preview_filter
                 with
                 | Some item -> items := item :: !items
                 | None -> ()
@@ -484,20 +504,70 @@ let read_session_meta_id path =
   | Some payload -> J.opt_string payload "id"
   | None -> None
 
+(* repair_moved_archive (state_db.rs): archiving moves the
+   selected file; reverting keeps the thread id but changes
+   the filename, so only the exact archived sibling of the
+   selected active rollout may supersede it, and only once
+   the active representation is gone. *)
+let repair_moved_archive ~sqlite_home selected archived =
+  let active = Fs.plain_rollout_path selected.State.rollout_path in
+  let home = Filename.dirname (Filename.dirname archived) in
+  let name = Filename.basename active in
+  let is_prefix prefix path =
+    let lp = String.length prefix in
+    String.length path > lp && String.sub path 0 lp = prefix
+  in
+  if
+    (not (is_prefix (Filename.concat home R.sessions_subdir ^ "/") active))
+    || Fs.plain_rollout_path archived
+       <> Filename.concat
+            (Filename.concat home R.archived_sessions_subdir)
+            name
+    || (match R.parse_rollout_file_name (Filename.basename archived) with
+        | Some parsed -> parsed.R.thread_id <> selected.State.id
+        | None -> true)
+  then ()
+  else
+    let coordinator = Codex_rollout_writer_lock.coordinator_new home in
+    match
+      Codex_rollout_writer_lock.try_acquire_for_repair coordinator
+        selected.State.id
+    with
+    | Error _ -> ()
+    | Ok guard ->
+        let proceed =
+          (not (Fs.file_exists active))
+          && (not (Fs.file_exists (Fs.compressed_rollout_path active)))
+          && read_session_meta_id archived = Some selected.State.id
+        in
+        if proceed then
+          ignore
+            (State.exec_sql_ok
+               (State.db_path ~codex_home:sqlite_home State.Db_state)
+               (Printf.sprintf
+                  "UPDATE threads SET rollout_path=%s, archived=1, \
+                   archived_at=updated_at WHERE id=%s AND \
+                   rollout_path=%s AND archived=0;"
+                  (State.sql_text archived) (State.sql_text selected.State.id)
+                  (State.sql_text selected.State.rollout_path)));
+        Codex_rollout_writer_lock.release_guard guard
+
 (* read_repair_rollout_path (state_db.rs): an existing row
    pointing elsewhere is left alone (except a moved
    archive); a missing row is rebuilt from the rollout. *)
-let read_repair_rollout_path codex_home thread_id archived_only
-    rollout_path =
-  match State.get_thread ~codex_home thread_id with
+let read_repair_rollout_path ?sqlite_home codex_home thread_id
+    archived_only rollout_path =
+  let sqlite_home = Option.value sqlite_home ~default:codex_home in
+  let existing =
+    match thread_id with
+    | Some id -> State.get_thread ~codex_home:sqlite_home id
+    | None -> Ok None
+  in
+  match existing with
   | Ok (Some metadata) ->
       if metadata.State.rollout_path <> rollout_path then begin
         if archived_only = Some true && metadata.State.archived_at = None
-        then
-          ignore
-            (State.reconcile_rollout ~codex_home
-               ~default_provider:metadata.State.model_provider
-               rollout_path)
+        then repair_moved_archive ~sqlite_home metadata rollout_path
       end
       else begin
         let cwd = State.normalize_cwd_for_state_db metadata.State.cwd in
@@ -515,11 +585,12 @@ let read_repair_rollout_path codex_home thread_id archived_only
         then
           ignore
             (State.upsert_thread
-               (State.db_path ~codex_home State.Db_state)
+               (State.db_path ~codex_home:sqlite_home State.Db_state)
                { metadata with
                  State.rollout_path;
                  cwd;
-                 archived_at })
+                 archived_at;
+                 State.archived = archived_at <> None })
       end
   | _ ->
       let default_provider =
@@ -530,8 +601,8 @@ let read_repair_rollout_path codex_home thread_id archived_only
         | None -> ""
       in
       ignore
-        (State.reconcile_rollout ~codex_home ~default_provider
-           rollout_path)
+        (State.reconcile_rollout ~codex_home ~sqlite_home
+           ~default_provider ?archived_only rollout_path)
 
 let find_thread_path_by_id_str_in_subdir codex_home subdir id_str
     use_state_db =
@@ -588,7 +659,7 @@ let find_thread_path_by_id_str_in_subdir codex_home subdir id_str
             (match found with
              | Some found_path ->
                  if use_state_db then
-                   read_repair_rollout_path codex_home id_str
+                   read_repair_rollout_path codex_home (Some id_str)
                      archived_only found_path
              | None -> ());
             Ok (match found with Some _ as f -> f | None -> !unverified)

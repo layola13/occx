@@ -6478,3 +6478,71 @@ reused.
 
 Remaining shallow pins: 240 (rollout 48, state 192,
 app-server-protocol 0).
+
+## Round 22 (2026-12-25) — rollout recorder + state_db
+
+Converted the last 48 rollout shallow pins to executable
+semantic pins, completing the rollout crate:
+recorder_tests.rs (40) and state_db_tests.rs (8). New
+production body `codex_rollout_recorder.ml` (1961 lines):
+writer state (deferred creation, pending retry suffix popped
+only after successful append, one reopen+retry recovery,
+realtime fsync + directory sync), recorder create/resume,
+open_log_file/open_rollout_for_append (materialize, mtime
+refresh, newline termination), image owner/home resolution
+with the local-writer externalization gate, load/hydrate
+(canonical first session_meta, ghost-snapshot strip,
+envelope decode then owner-checked hydrate, unavailable
+store replaces references), state runtime handle with
+backfill gate (poll/lease/timeout), list_threads_db over the
+exact upstream SQL plan with stale-path refill, and the
+list_threads DB-fallback orchestration (state-db-only error,
+search repair, metadata overlay, archived listing).
+Pins: `codex_rollout_recorder_surface_semantics.ml` (30,
+writer/load/image) and
+`codex_rollout_state_db_surface_semantics.ml` (18, list
+orchestration + state_db), named by upstream test fns.
+Modelled deltas: async is its synchronous body (writer
+commands in call order), backfill poll/timeout are
+parameters defaulting to upstream 1s/30s with cfg(test)-style
+shortened bounds in pins, a closed runtime handle models a
+closed pool, git-info collect-on-write is Captured None
+unless supplied, the macOS ACL case is modelled on Linux
+materialize+append, generated UUIDs are fixed from_u128
+values. Selfcheck 1427 -> 1477, all passing.
+
+Production deviations found by the pins and fixed in the
+production bodies (not the pins):
+
+- Ordinal u64: decode/render now unsigned wrapping
+  (-1 = u64::MAX round-trips), ordinal_state_for_rollout
+  validates the first record, reverse-scans paginated
+  tails, errors on missing ordinal and on incomplete
+  subagent inherited prefixes with verbatim wording.
+- Image DB path was <sqlite_home>/rollout_images_1.sqlite;
+  upstream is <codex_home>/rollout-images/images_1.sqlite.
+  Hydrate store-load failure now marks the digest
+  unavailable instead of failing the load.
+- reconcile_rollout rewritten to reconcile_rollout_from_
+  disk (different-path guard, prefer existing git/title,
+  name-index seeding, archived_only flag sync, memory_mode
+  restore only for missing/legacy rows); backfill takes
+  sqlite_home separately from the scan home.
+- Archived listing ignored the flat layout and dropped
+  preview-less threads; read_repair_rollout_path now
+  repairs moved archives under the writer lock with the
+  exact guarded UPDATE.
+- read_session_meta_line treated any in-payload image
+  reference string before the header as a hard error;
+  decode discards untrusted references, so only a valid
+  envelope images entry pointing at a typed slot counts.
+- Load path never decoded the images envelope, so stored
+  references stayed fallback placeholders and hydrate was
+  a no-op; load_stored_items now envelope-decodes before
+  item decode.
+
+ococ overlap registered only (ococ has no codex rollout
+recorder/state-db surface); nothing reused.
+
+Remaining shallow pins: 192 (rollout 0, state 192,
+app-server-protocol 0).

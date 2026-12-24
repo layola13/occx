@@ -3231,6 +3231,18 @@ let () =
     (Codex_protocol.Codex_rollout_compression_metrics_surface_semantics
      .check_count
      = 46);
+  List.iter
+    (fun (name, ok) -> check ("rollout recorder surface: " ^ name) ok)
+    Codex_protocol.Codex_rollout_recorder_surface_semantics.checks;
+  check "rollout recorder surface pin count"
+    (Codex_protocol.Codex_rollout_recorder_surface_semantics.check_count
+     = 30);
+  List.iter
+    (fun (name, ok) -> check ("rollout state db surface: " ^ name) ok)
+    Codex_protocol.Codex_rollout_state_db_surface_semantics.checks;
+  check "rollout state db surface pin count"
+    (Codex_protocol.Codex_rollout_state_db_surface_semantics.check_count
+     = 18);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
