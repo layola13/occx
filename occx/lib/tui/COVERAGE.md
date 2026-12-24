@@ -5904,3 +5904,73 @@ Remaining residual by kind: fn 4,789, const
 only (mini/tui_input/tui_dialog/tui_notty shapes named in
 module headers); no replacement.  Only occx/lib/tui/ files
 changed; not pushed.
+
+### Body-implementation round twenty-seven (tui line, 2026-12-25)
+
+Completeness deepening round twenty-six: 355 more registered
+declarations moved to semantic 1:1 bodies -- the bottom_pane
+multi_select_picker..textarea.rs cluster, transcribed as
+ordered setup/act/check/snapshot step scenarios over the
+already-transcribed bodies (inputs, keys, widths, snapshot
+names and asserted text/styles follow upstream), plus
+executable semantic pins for the pure-logic assertions
+(multi-select reorder/section rows/filter ordering, the five
+upstream paste-burst tests, request-user-input placeholder
+and submit-tip selection, scroll wrap/page clamps, status-line
+canonical ids/aliases, textarea edit/cursor semantics);
+registry entries removed, residual 4,956 -> 4,601 of 25,710
+(12,060 name-present before + 9,049 body + 4,601 residual),
+still entirely inline-test declarations.  New modules
+(semantic names, each <= 2000 lines, 6,822 lines total):
+
+- codex_multi_select_pending_picker_checks
+  (multi_select_picker 8, paste_burst 5,
+  pending_input_preview 13, pending_thread_approvals 4,
+  picker_usage_tests 5, questions_tests 7; 42).
+- codex_request_user_input_form_checks
+  (request_user_input/mod declarations 1-44; 44).
+- codex_request_user_input_question_checks
+  (request_user_input/mod declarations 45-88, render_tests 2,
+  tests/long_question_tests 12; 58).
+- codex_selection_skill_slash_checks (scroll_state 2,
+  selection_picker_tests 7, selection_popup_common 9,
+  selection_row_links_tests 1, selection_tabs_tests 4,
+  shortcut_overlay_tests 7, skill_popup 12,
+  skills_toggle_view 7, slash_commands 17; 66).
+- codex_status_line_banner_checks (status_line_setup 15,
+  status_line_style 10 incl. const CHILD, status_line_tests 6,
+  tests/actionable_banner_tests 6, tests/picker_hint_tests 2;
+  39 declarations, 38 scenarios + const).
+- codex_textarea_editing_checks (textarea.rs declarations
+  1-53; 53).
+- codex_textarea_cursor_wrap_checks (textarea.rs declarations
+  54-106; 53).
+
+The multi_select_picker..title_setup residual registry module
+keeps its tail (textarea subtests + title_setup, 107 entries).
+Production deviations fixed: codex_paste_burst on_plain_char
+appended the current char itself and had no Begin_buffer
+retro decision -- it now follows the upstream caller-append
+contract (Begin_buffer_from_pending buffers only the held
+char, Buffer_char/Begin_buffer callers append via the new
+append_char_to_buffer, which does not refresh the flush
+clock), clear_window_after_non_char preserves the buffer
+instead of clearing it, and decide_begin_buffer treats the
+full Unicode White_Space set as paste-like, not just ASCII;
+codex_multi_select_picker_surface apply_filter sorted scores
+descending -- upstream is ascending score with name tie-break
+-- and build_rows (selected prefix, [x]/[ ] marker,
+21-grapheme truncation, section-break rows, visible-to-row
+state mapping) is implemented; notes_placeholder_for /
+submit_tip_label (codex_bottom_pane_request_input) and
+canonical_enabled_ids (codex_status_items, alias resolution
+keeping first configured position) added.  Host effects are
+explicit ordered steps; guard order, wording, constants and
+asserted outcomes follow upstream.  selftest +7 body checks
+(465 total; central dune build pending at writing).
+Remaining residual by kind: fn 4,435, const 70, struct 24,
+enum 24, mod 35, type 5, static 8, trait 0 -- all inline-test
+declarations.  ococ overlap registered only (mini/tui_input/
+tui_dialog/tui_notty shapes named in module headers); no
+replacement.  Only occx/lib/tui/ files changed; not committed,
+not pushed.

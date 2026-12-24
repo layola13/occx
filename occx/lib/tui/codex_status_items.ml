@@ -52,3 +52,18 @@ let default_ids = [ "model-with-reasoning"; "current-dir"; "thread-name" ]
 
 let of_id id =
   List.find_opt (fun i -> i.id = id || List.mem id i.aliases) all
+
+(* Configured ids resolve through aliases to the
+   canonical id, keep their first configured position,
+   drop duplicates and unknown ids (status_line_setup
+   picker_items enabled order). *)
+let canonical_enabled_ids configured =
+  let rec go seen = function
+    | [] -> []
+    | id :: rest -> (
+        match of_id id with
+        | Some item when not (List.mem item.id seen) ->
+            item.id :: go (item.id :: seen) rest
+        | _ -> go seen rest)
+  in
+  go [] configured

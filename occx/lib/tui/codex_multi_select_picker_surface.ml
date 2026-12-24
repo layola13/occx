@@ -82,7 +82,7 @@ let trim s =
    ranking itself is the host [match_item] hook. *)
 let apply_filter picker ~match_item_fn =
   let previously_selected =
-    Option.bind picker.state.selected_idx (fun visible_idx ->
+    Option.bind (picker : picker).state.selected_idx (fun visible_idx ->
         List.nth_opt picker.filtered_indices visible_idx)
   in
   let filter = trim picker.search_query in
@@ -95,7 +95,15 @@ let apply_filter picker ~match_item_fn =
              Option.map
                (fun (_, score) -> (idx, score))
                (match_item_fn filter item.name item.name))
-      |> List.sort (fun (_, a) (_, b) -> compare b a)
+      (* upstream: ascending score (lower is better),
+         ties broken by item name *)
+      |> List.sort (fun (ia, a) (ib, b) ->
+             match compare a b with
+             | 0 ->
+                 compare
+                   (List.nth picker.items ia).name
+                   (List.nth picker.items ib).name
+             | c -> c)
       |> List.map fst
   in
   let selected_idx =
@@ -231,3 +239,57 @@ let match_item ~fuzzy_match filter display_name name =
         | Some (_, score) -> Some (None, score)
         | None -> None
       else None
+
+(* build_rows: selected prefix, [x]/[ ] marker (or no
+   marker for on_activate rows), name truncated to
+   item_name_truncate_len graphemes, section-break row
+   after flagged items except after the last visible
+   one; built state maps visible indices to row indices
+   (section rows shift later selections). *)
+let build_rows picker =
+  let rows = ref [] in
+  let visible_to_row = ref [] in
+  let total = List.length picker.filtered_indices in
+  List.iteri
+    (fun visible_idx actual_idx ->
+      match List.nth_opt picker.items actual_idx with
+      | None -> ()
+      | Some item ->
+          visible_to_row := !visible_to_row @ [ List.length !rows ];
+          let prefix =
+            if picker.state.selected_idx = Some visible_idx
+            then "›"
+            else " "
+          in
+          let row_name =
+            if item.on_activate <> None then
+              prefix ^ " " ^ item.name
+            else
+              let marker = if item.enabled then "x" else " " in
+              prefix ^ " [" ^ marker ^ "] "
+              ^ Codex_precision_table_text.truncate_text
+                  item.name item_name_truncate_len
+          in
+          rows :=
+            !rows
+            @ [ { row_name;
+                  row_description = item.description;
+                  row_is_disabled = false } ];
+          if item.section_break_after && visible_idx + 1 < total
+          then
+            rows :=
+              !rows
+              @ [ { row_name = section_break_row;
+                    row_description = None;
+                    row_is_disabled = true } ])
+    picker.filtered_indices;
+  let selected_idx =
+    Option.bind (picker : picker).state.selected_idx (fun visible_idx ->
+        List.nth_opt !visible_to_row visible_idx)
+  in
+  let scroll_top =
+    Option.value
+      (List.nth_opt !visible_to_row picker.state.scroll_top)
+      ~default:0
+  in
+  { rows = !rows; state = { selected_idx; scroll_top } }

@@ -1682,6 +1682,23 @@ let request_typing_focus = function
   | Focus_options -> Focus_notes
   | Focus_notes -> Focus_notes
 
+(* notes_placeholder: options without a selection ask
+   for a selection first; options with one take notes;
+   freeform-only questions take the answer directly. *)
+let notes_placeholder_for ~has_options ~selected_option =
+  if has_options && not selected_option then
+    select_option_placeholder
+  else if has_options then notes_placeholder
+  else answer_placeholder
+
+(* footer submit tip: single question and non-last
+   questions submit the answer; the last of several
+   submits all. *)
+let submit_tip_label ~question_count ~is_last_question =
+  if question_count > 1 && is_last_question then
+    "to submit all"
+  else "to submit answer"
+
 (* bottom_pane/mcp_server_elicitation.rs: form fields are
    select/number/text; approval mode rides the __approval
    field with these verbatim values; decline is F6. *)

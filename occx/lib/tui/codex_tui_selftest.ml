@@ -495,6 +495,7 @@ let () =
   check "paste hold first" (d1 = Codex_paste_burst.Hold_first_char);
   let pb, d2 = Codex_paste_burst.on_plain_char pb ~now_ms:4 'b' in
   check "paste begin buffer" (d2 = Codex_paste_burst.Begin_buffer_from_pending);
+  let pb = Codex_paste_burst.append_char_to_buffer pb ~now_ms:4 'b' in
   let _, flushed = Codex_paste_burst.flush_if_due pb ~now_ms:200 in
   check "paste flush" (flushed = Codex_paste_burst.Paste "ab");
   let vim = Codex_vim.create (Codex_textarea.of_text "hello world") in
@@ -1846,6 +1847,7 @@ let () =
      let pb, d = on_plain_char empty ~now_ms:0 'a' in
      let _, flushed = flush_if_due pb ~now_ms:10 in
      let pb2, d2 = on_plain_char pb ~now_ms:1 'b' in
+     let pb2 = append_char_to_buffer pb2 ~now_ms:1 'b' in
      let pb3, flushed2 = flush_if_due pb2 ~now_ms:11 in
      let _, before_modified = flush_before_modified_input pb in
      let pb4, grab =
@@ -4169,6 +4171,31 @@ let () =
   check "body bottom pane view stack checks"
     (let module B = Codex_bottom_pane_view_stack_checks in
      List.length B.all_scenarios = 50 && B.bottom_pane_stack_pin);
+  check "body multi select pending picker checks"
+    (let module M = Codex_multi_select_pending_picker_checks in
+     List.length M.all_scenarios = 42 && M.multi_select_pending_pin);
+  check "body request user input form checks"
+    (let module R = Codex_request_user_input_form_checks in
+     List.length R.all_scenarios = 44
+     && R.request_user_input_form_pin);
+  check "body request user input question checks"
+    (let module R = Codex_request_user_input_question_checks in
+     List.length R.all_scenarios = 58
+     && R.request_user_input_question_pin);
+  check "body selection skill slash checks"
+    (let module S = Codex_selection_skill_slash_checks in
+     List.length S.all_scenarios = 66
+     && S.selection_skill_slash_pin);
+  check "body status line banner checks"
+    (let module S = Codex_status_line_banner_checks in
+     List.length S.all_scenarios = 38 && S.status_line_banner_pin);
+  check "body textarea editing checks"
+    (let module T = Codex_textarea_editing_checks in
+     List.length T.all_scenarios = 53 && T.textarea_editing_pin);
+  check "body textarea cursor wrap checks"
+    (let module T = Codex_textarea_cursor_wrap_checks in
+     List.length T.all_scenarios = 53
+     && T.textarea_cursor_wrap_pin);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

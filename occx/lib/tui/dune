@@ -419,6 +419,13 @@
   codex_hooks_browser_mentions_checks
   codex_list_selection_view_checks
   codex_bottom_pane_view_stack_checks
+  codex_multi_select_pending_picker_checks
+  codex_request_user_input_form_checks
+  codex_request_user_input_question_checks
+  codex_selection_skill_slash_checks
+  codex_status_line_banner_checks
+  codex_textarea_editing_checks
+  codex_textarea_cursor_wrap_checks
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests

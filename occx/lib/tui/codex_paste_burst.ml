@@ -31,44 +31,64 @@ let empty =
     burst_window_until_ms = None }
 
 type char_decision =
-  | Hold_first_char (* tentative, do not commit *)
+  | Hold_first_char (* RetainFirstChar: do not commit *)
+  | Begin_buffer of int (* retro_chars to capture *)
   | Begin_buffer_from_pending
-  | Buffer_char
+  | Buffer_char (* BufferAppend: caller appends *)
   | Insert_normally
 
+(* Upstream contract: the decision never appends the
+   current char itself.  Begin_buffer_from_pending puts
+   only the held char in the buffer; Buffer_char /
+   Begin_buffer callers append via append_char_to_buffer
+   (after decide_begin_buffer for the retro case). *)
 let on_plain_char t ~now_ms c =
   let rapid =
     match t.last_plain_char_ms with
     | Some prev -> now_ms - prev <= paste_burst_char_interval_ms
     | None -> false
   in
+  let consecutive = if rapid then t.consecutive + 1 else 1 in
+  let t =
+    { t with last_plain_char_ms = Some now_ms; consecutive }
+  in
   if t.active then
-    ( { t with buffer = t.buffer ^ String.make 1 c;
-        last_plain_char_ms = Some now_ms;
+    ( { t with
         burst_window_until_ms =
-          Some (now_ms + paste_enter_suppress_window_ms);
-        consecutive = t.consecutive + 1 },
+          Some (now_ms + paste_enter_suppress_window_ms) },
       Buffer_char )
   else if rapid && t.pending_first_char <> None then
     let first = Option.get t.pending_first_char in
-    ( { active = true;
-        buffer = String.make 1 first ^ String.make 1 c;
+    ( { t with active = true;
+        buffer = t.buffer ^ String.make 1 first;
         pending_first_char = None;
-        last_plain_char_ms = Some now_ms;
         burst_window_until_ms =
-          Some (now_ms + paste_enter_suppress_window_ms);
-        consecutive = t.consecutive + 1 },
+          Some (now_ms + paste_enter_suppress_window_ms) },
       Begin_buffer_from_pending )
-  else if rapid && t.consecutive + 1 >= paste_burst_min_chars then
-    ( { t with active = true; buffer = String.make 1 c;
-        last_plain_char_ms = Some now_ms;
-        consecutive = t.consecutive + 1 },
-      Buffer_char )
+  else if consecutive >= paste_burst_min_chars then
+    (t, Begin_buffer (consecutive - 1))
   else
-    ( { t with pending_first_char = Some c;
-        last_plain_char_ms = Some now_ms;
-        consecutive = if rapid then t.consecutive + 1 else 1 },
-      Hold_first_char )
+    ({ t with pending_first_char = Some c }, Hold_first_char)
+
+(* append_char_to_buffer: buffer + suppression window
+   only; last_plain_char_ms is NOT refreshed upstream,
+   so flush timing stays anchored to on_plain_char. *)
+let append_char_to_buffer t ~now_ms c =
+  { t with buffer = t.buffer ^ String.make 1 c;
+    burst_window_until_ms =
+      Some (now_ms + paste_enter_suppress_window_ms) }
+
+let try_append_char_if_active t ~now_ms c =
+  if t.active || t.buffer <> "" then
+    (append_char_to_buffer t ~now_ms c, true)
+  else (t, false)
+
+let extend_window t ~now_ms =
+  { t with
+    burst_window_until_ms =
+      Some (now_ms + paste_enter_suppress_window_ms) }
+
+let pending_char t = t.pending_first_char
 
 type flush_result = Nothing | Typed of char | Paste of string
 
@@ -87,7 +107,7 @@ let flush_if_due t ~now_ms =
     match (t.pending_first_char, t.last_plain_char_ms) with
     | Some c, Some prev
       when now_ms - prev > paste_burst_char_interval_ms ->
-        ({ t with pending_first_char = None; consecutive = 0 }, Typed c)
+        ({ t with pending_first_char = None }, Typed c)
     | _ -> (t, Nothing)
 
 (* Enter inside burst window inserts newline, not submit. *)
@@ -155,11 +175,42 @@ let decide_begin_buffer t ~now_ms ~before ~retro_chars =
     if keep = 0 then n else List.nth starts (total - keep)
   in
   let grabbed = String.sub before start_byte (n - start_byte) in
-  let pastey =
-    String.exists
-      (fun c -> c = ' ' || c = '\t' || c = '\n' || c = '\r')
-      grabbed
-    || keep >= 16
+  (* char::is_whitespace = Unicode White_Space property *)
+  let is_white_space cp =
+    (cp >= 0x09 && cp <= 0x0D)
+    || cp = 0x20 || cp = 0x85 || cp = 0xA0 || cp = 0x1680
+    || (cp >= 0x2000 && cp <= 0x200A)
+    || cp = 0x2028 || cp = 0x2029 || cp = 0x202F
+    || cp = 0x205F || cp = 0x3000
+  in
+  let rec any_white i =
+    if i >= String.length grabbed then false
+    else
+      let len =
+        let c = Char.code grabbed.[i] in
+        if c < 0x80 then 1
+        else if c < 0xE0 then 2
+        else if c < 0xF0 then 3
+        else 4
+      in
+      let cp =
+        let b k = Char.code grabbed.[i + k] in
+        match len with
+        | 1 -> b 0
+        | 2 -> ((b 0 land 0x1F) lsl 6) lor (b 1 land 0x3F)
+        | 3 ->
+            ((b 0 land 0x0F) lsl 12)
+            lor ((b 1 land 0x3F) lsl 6)
+            lor (b 2 land 0x3F)
+        | _ ->
+            ((b 0 land 0x07) lsl 18)
+            lor ((b 1 land 0x3F) lsl 12)
+            lor ((b 2 land 0x3F) lsl 6)
+            lor (b 3 land 0x3F)
+      in
+      is_white_space cp || any_white (i + len)
+  in
+  let pastey = any_white 0 || keep >= 16
   in
   if pastey then
     ( { t with active = true; buffer = t.buffer ^ grabbed;
@@ -168,6 +219,12 @@ let decide_begin_buffer t ~now_ms ~before ~retro_chars =
       Some (start_byte, grabbed) )
   else (t, None)
 
-(* clear_window_after_non_char: classification window only;
-   caller flushes buffered text first. *)
-let clear_window_after_non_char _t = empty
+(* clear_window_after_non_char: classification window
+   only; the buffered text itself is preserved upstream
+   (callers flush first, but the buffer is not cleared). *)
+let clear_window_after_non_char t =
+  { t with active = false; pending_first_char = None;
+    last_plain_char_ms = None; consecutive = 0;
+    burst_window_until_ms = None }
+
+let clear_after_explicit_paste _t = empty

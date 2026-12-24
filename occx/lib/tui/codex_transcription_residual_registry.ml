@@ -615,22 +615,53 @@
    codex_list_selection_view_checks,
    codex_bottom_pane_view_stack_checks.  Residual is
    4,956.
+   Body round twenty-seven (completeness deepening round
+   twenty-six, 2026-12-25): 355 more registered
+   declarations moved to semantic 1:1 bodies -- the
+   bottom_pane multi_select_picker..textarea.rs cluster
+   (multi_select_picker 8, paste_burst 5,
+   pending_input_preview 13, pending_thread_approvals 4,
+   picker_usage_tests 5, questions_tests 7,
+   request_user_input 102, scroll_state 2, selection/
+   skill/slash 64, status_line/banner 39, textarea.rs
+   106; fn 354, const 1), transcribed as ordered
+   setup/act/check/snapshot scenarios plus executable
+   pins; registry entries removed, residual 4,956 ->
+   4,601, still entirely inline-test declarations.
+   Production deviations fixed: codex_paste_burst
+   on_plain_char no longer appends the current char
+   itself (upstream caller-append contract, Begin_buffer
+   retro decision restored, append_char_to_buffer added,
+   clear_window_after_non_char preserves the buffer,
+   decide_begin_buffer uses Unicode White_Space);
+   codex_multi_select_picker_surface apply_filter sorts
+   ascending score with name tie-break and build_rows
+   implemented; notes_placeholder_for/submit_tip_label
+   and canonical_enabled_ids added.  Modules
+   codex_multi_select_pending_picker_checks,
+   codex_request_user_input_form_checks,
+   codex_request_user_input_question_checks,
+   codex_selection_skill_slash_checks,
+   codex_status_line_banner_checks,
+   codex_textarea_editing_checks,
+   codex_textarea_cursor_wrap_checks.  Residual is
+   4,601.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 8694
-let declarations_registered_residual = 4956
+let declarations_body_implemented_after_registry = 9049
+let declarations_registered_residual = 4601
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (8694 implemented:
-   fn 7169, const 602, struct 594, enum 227, type 40, mod 20,
-   static 35, trait 7): fn 4789, const 71, struct 24,
+(* Residual by kind after body rounds (9049 implemented:
+   fn 7523, const 603, struct 594, enum 227, type 40, mod 20,
+   static 35, trait 7): fn 4435, const 70, struct 24,
    enum 24, mod 35, type 5, static 8, trait 0. *)
 let residual_kinds =
-  [ ("fn", 4789); ("const", 71); ("struct", 24);
+  [ ("fn", 4435); ("const", 70); ("struct", 24);
     ("enum", 24); ("mod", 35); ("type", 5);
     ("static", 8); ("trait", 0) ]
 
@@ -641,7 +672,7 @@ let residual_modules =
     ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 0);
     ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 509);
     ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 0);
-    ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 462);
+    ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 107);
     ("codex_transcription_residual_bottom_pane_unified_exec_footer_to_warnings_view_tests", 0);
     ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 495);
     ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 698);
