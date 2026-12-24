@@ -3140,6 +3140,13 @@ let () =
     (Codex_protocol.Codex_state_rollout_projection_surface_semantics
      .check_count
      = 42);
+  List.iter
+    (fun (name, ok) ->
+      check ("app server common surface: " ^ name) ok)
+    Codex_protocol.Codex_app_server_common_surface_semantics.checks;
+  check "app server common surface pin count"
+    (Codex_protocol.Codex_app_server_common_surface_semantics.check_count
+     = 63);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

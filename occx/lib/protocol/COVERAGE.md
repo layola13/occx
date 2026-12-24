@@ -5817,3 +5817,50 @@ projection surface); nothing reused.
 
 Remaining shallow pins: 714 (rollout 167, state 243,
 app-server-protocol 304).
+
+## Completeness deepening round 13: app-server common envelope
+## surface (2026-12-24)
+
+Shallow pins deepened: all 63 Registered_semantics cases of
+app-server-protocol protocol/common.rs tests are now executable
+semantic 1:1 pins in codex_app_server_common_surface_semantics
+(646 lines), run by codex_protocol_selfcheck (942 -> 1006 checks
+incl. pin count, all green, dune -j 2), and flipped to
+Already_pinned in codex_app_server_protocol_unit_test_registry
+(app-server-protocol Registered_semantics 304 -> 241; total
+Registered_semantics 714 -> 651). Modelled deltas pin their
+observable surface as in prior rounds: typed params/responses
+fed as camelCase wire JSON (fields serde skips when false/None
+must drop under normalization, defaults fill on decode, unknown
+fields dropped), envelopes compared through canonical JSON
+equality, absolute-path fixtures as the /tmp paths they
+construct, and serde error distinctness where upstream only
+asserts the JSONRPCRequest conversion and through-JSON decode
+paths agree (required-params omitted vs explicit-null distinct,
+optional unit params omitted/null decode and {} does not, trace
+dropped).
+
+New production body: codex_app_server_common_envelope_codecs
+(1,100 lines) transcribes the common.rs macro arms the tests
+exercise -- client/server request, response and notification
+envelope definitions (method names, unit/nullable/required
+params slots), serialization_scope_expr! arms (global,
+global-shared-read, thread, thread-or-path, optional thread,
+command-exec process, fuzzy session, fs watch, mcp oauth),
+the ExperimentalApi fold (variant reason wins, inspect_params
+field/tag reasons for command/exec permissionProfile and login
+variants), TryFrom<JSONRPCRequest>, and the v1/v2 payload serde
+shapes carried (initialize capabilities skip/default rules,
+untagged conversation summary, tagged login/account, section
+move required-nullable sectionId, realtime double-option prompt
+with legacy handoff-prefix ignored, ThreadStartResponse/Thread
+defaults, legacy token-usage threadUsage default, flattened
+mode-tagged MCP elicitation, redacted environment bearer token
+in Debug, ThreadId plain string, ThreadSortKey snake_case).
+Scope-only variants keep params as typed wire; their
+method/scope/experimental arms are exact. ococ overlap
+registered only (ococ has no codex app-server common envelope
+surface); nothing reused.
+
+Remaining shallow pins: 651 (rollout 167, state 243,
+app-server-protocol 241).
