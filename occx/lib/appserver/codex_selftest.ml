@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "1519"
+   check_eq "census verdicts registered" "1803"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 432 && V.blocked_count = 1087
+     (V.consistent_count = 517 && V.blocked_count = 1286
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -6749,6 +6749,219 @@ for line in sys.stdin:
         = Error "elicitation form schema must not be null"
      && W.skills_extra_root_gate "relative"
          = Error "skills extra roots must be absolute paths"));
+
+
+  (* deepening round 10: plugin/marketplace/apps Partial modules;
+     census verdicts clear plugin, marketplace and app list/read/
+     installed entries *)
+  (let module P =
+     Codex_appserver.Codex_appserver_plugin_marketplace_apps_semantics
+   in
+   check_eq "deepening10 modules transcribed" "13"
+     (string_of_int (List.length P.transcribed_modules));
+   check_eq "deepening10 upstream lines transcribed" "3856"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0 P.transcribed_modules));
+   check "plugin wire spellings and defaults"
+     (P.marketplace_kind_wire "WorkspaceDirectory"
+      = Some "workspace-directory"
+     && P.share_discoverability_wire "Listed" = Some "LISTED"
+     && P.availability_of_wire "ENABLED" = Some "Available"
+     && P.availability_wire "Available" = Some "AVAILABLE"
+     && P.disabled_reason_of_wire "plan_not_eligible" = "PlanNotEligible"
+     && P.disabled_reason_of_wire "future_reason" = "Unknown"
+     && P.plugin_summary_availability [] = "AVAILABLE"
+     && P.cap_default_prompt [ "a"; "b"; "c"; "d" ] = [ "a"; "b"; "c" ]
+     && P.default_prompt_of_manifest (J.String "hi") = Some [ "hi" ]
+     && P.plugin_source_fields "remote" = Some [ "type" ]
+     && P.hook_additional_context_gate ~handler_type:"command" (Some 0)
+        = Ok 0
+     && (match
+           P.hook_additional_context_gate ~handler_type:"prompt" (Some 0)
+         with
+         | Error _ -> true
+         | Ok _ -> false));
+   check "apps wire defaults and category"
+     (P.app_info_defaults [] = (false, true, [])
+     && P.app_tool_summary_defaults [] = (true, false)
+     && P.app_category ~branding_category:(Some "  ")
+          ~metadata_categories:(Some [ ""; " Tools " ])
+        = Some "Tools"
+     && P.app_category ~branding_category:(Some " Dev ")
+          ~metadata_categories:(Some [ "Tools" ])
+        = Some "Dev"
+     && P.apps_list_params_serialize ~cursor:None ~limit:None
+          ~thread_id:None ~force_refetch:false
+        = [ ("cursor", J.Null); ("limit", J.Null); ("threadId", J.Null) ]);
+   check "marketplace processor decisions"
+     (P.marketplace_add_request ~source:"src" ~ref_name:None
+          ~sparse_paths:None
+        = ("src", None, [])
+     && P.marketplace_upgrade_side_effects [] = []
+     && List.length (P.marketplace_upgrade_side_effects [ "/root" ]) = 4
+     && P.marketplace_upgrade_selection ~configured:[ "a"; "b" ]
+          ~marketplace_name:None
+        = Ok [ "a"; "b" ]
+     && (match
+           P.marketplace_upgrade_selection ~configured:[ "a" ]
+             ~marketplace_name:(Some "nope")
+         with
+         | Error (P.Invalid_request, _) -> true
+         | _ -> false)
+     && P.plugin_reload_entry_point `Global = "load_non_project_config");
+   check "plugin local context and reconcile gates"
+     (P.config_load_concurrency = 5
+     && P.catalog_config_source [] = `Non_project
+     && P.marketplace_context_partition
+          [ Ok "s1"; Error ("cwd", "e"); Ok "s2" ]
+        = ([ "s1"; "s2" ], [ ("cwd", "e") ])
+     && P.plugin_reconcile_gate ~plugins_enabled:true
+          ~uses_codex_backend:false
+        = `Default_response
+     && P.plugin_reconcile_gate ~plugins_enabled:true
+          ~uses_codex_backend:true
+        = `Reconcile
+     && P.plugin_reconcile_needs_hook_queue ~changed_has_hooks:false
+          ~materialized:[ ("Workspace", Some "Listed") ]
+     && not
+          (P.plugin_reconcile_needs_hook_queue ~changed_has_hooks:false
+             ~materialized:[ ("User", Some "Listed") ]));
+   check "effective plugin change hook trust"
+     (P.hook_trusted_hash_edit ~hook_key:"a\"b\\c" ~current_hash:"h"
+      = ("hooks.state.\"a\\\"b\\\\c\".trusted_hash", "h", "Replace")
+     && P.verified_hook_edits ~staged:[ ("k", "h") ] ~live:[ ("k", "x") ]
+        = None
+     && P.verified_hook_edits ~staged:[ ("k", "h") ] ~live:[ ("k", "h") ]
+        = Some [ ("hooks.state.\"k\".trusted_hash", "h", "Replace") ]
+     && List.length
+          (P.workspace_listed_plugins ~current_account_id:"acct"
+             [
+               ("p@w", "Workspace", Some "Listed", Some "acct");
+               ("q@w", "Workspace", Some "Unlisted", Some "acct");
+               ("r@w", "Workspace", Some "Listed", Some "other");
+             ])
+        = 1
+     && P.effective_change_plan ~hook_trust_only:true
+          ~metadata_change_id:None ~materialized_count:0
+        = []);
+   check "plugin mcp launch validation"
+     (P.launch_field_decision ~field:"command" ~already_set:true
+        ~plugin_id:"p@m" ~server:"s"
+      = Error
+          "duplicate --plugin-mcp-launch-command for \"p@m\" and \"s\""
+     && P.launch_field_decision ~field:"cwd" ~already_set:true
+          ~plugin_id:"p@m" ~server:"s"
+        = Ok `Overwrite
+     && P.launch_server_name "" = Error "server name must be nonempty UTF-8"
+     && (match P.launch_executable "relative/bin" with
+         | Error _ -> true
+         | Ok _ -> false)
+     && P.launch_env_gate ~windows:true [ ("Path", "1"); ("PATH", "2") ]
+        = Error "invalid launch environment"
+     && P.launch_env_gate ~windows:false [ ("A", "1") ] = Ok [ ("A", "1") ]);
+   check "plugin mcp declaration normalization"
+     (P.plugin_mcp_declaration_shape
+        [ ("mcpServers", J.Object [ ("mcpServers", J.Object []) ]) ]
+      = `Wrapped [ ("mcpServers", J.Object []) ]
+     && P.plugin_mcp_type_decision [ ("type", J.String "sse") ]
+        = `Remove_with_warning "sse"
+     && P.normalize_oauth_fields
+          [ ("callbackUrl", J.str "camel"); ("callback_url", J.str "snake") ]
+        = Some [ ("callback_url", J.str "snake") ]
+     && P.plugin_mcp_host_cwd ~root:"/plug" [ ("cwd", J.str "sub") ]
+        = Some "/plug/sub"
+     && P.environment_cwd_decision ~root:"/plug"
+          ~configured_cwd:(Some "../escape")
+        = Error "cwd `../escape` must remain within plugin root `/plug`"
+     && (match P.plugin_mcp_auth_gate "ema_auth" with
+         | Error _ -> true
+         | Ok () -> false)
+     && P.bind_env_var ~is_local_environment:false ~name:"TOKEN"
+          ~source:None
+        = Ok ("TOKEN", Some "remote")
+     && (match
+           P.bind_env_var ~is_local_environment:true ~name:"TOKEN"
+             ~source:(Some "remote")
+         with
+         | Error _ -> true
+         | Ok _ -> false));
+   check "agent plugin mcp normalization"
+     (P.agent_plugin_schema_gate P.agent_plugin_mcp_schema_uri = Ok ()
+     && (match P.agent_plugin_schema_gate "https://example.com/x" with
+         | Error _ -> true
+         | Ok () -> false)
+     && P.agent_plugin_command_gate ~windows:true "C:bin\\tool"
+        <> Ok ()
+     && P.agent_plugin_command_gate ~windows:false "./bin/tool" = Ok ()
+     && P.agent_plugin_command_gate ~windows:false "../tool" <> Ok ()
+     && P.expand_agent_plugin_placeholders ~plugin_root:"/r/${PLUGIN_DATA}"
+          ~plugin_data:"/d" "${PLUGIN_ROOT}/x"
+        = "/r/${PLUGIN_DATA}/x"
+     && P.parse_agent_plugin_cwd "${PLUGIN_DATA}/sub" = Some P.Cwd_data
+     && P.parse_agent_plugin_cwd "./../escape" = Some P.Cwd_package
+     && P.resolve_contained_host_path ~value:"./../escape" ~root:"/plug"
+          ~allowed_root:"/plug"
+        <> Ok "/escape"
+     && P.agent_plugin_url_gate "http://example.com/mcp" <> Ok ()
+     && P.agent_plugin_url_gate "http://localhost:8080/mcp" = Ok ()
+     && P.agent_plugin_url_gate "https://user@example.com/mcp" <> Ok ()
+     && P.agent_plugin_url_gate "https://example.com/mcp#frag" <> Ok ()
+     && P.agent_plugin_http_headers
+          [ ("Authorization", "x"); ("X-Custom", "y") ]
+        = Some [ ("X-Custom", "y") ]
+     && (match
+           P.agent_plugin_reserved_env_gate ~windows:true [ "plugin_root" ]
+         with
+         | Error _ -> true
+         | Ok () -> false));
+   check "apps list read installed decisions"
+     (P.apps_list_gate ~apps_enabled_for_auth:false = `Empty_response
+     && P.apps_list_cursor (Some "x")
+        = Error (P.Invalid_request, "invalid cursor: x")
+     && P.paginate_apps ~total:5 ~start:2 ~limit:(Some 2)
+        = Ok (2, 4, Some "4")
+     && P.paginate_apps ~total:5 ~start:5 ~limit:None = Ok (5, 5, None)
+     && not
+          (P.should_send_app_list_updated ~any_accessible:false
+             ~accessible_loaded:true ~all_loaded:false)
+     && P.apps_list_retry_decision ~codex_apps_ready:false
+          ~force_refetch:false
+     && P.apps_read_ids_gate [ "a"; "b"; "a" ] = Ok [ "a"; "b" ]
+     && (match
+           P.apps_read_ids_gate (List.init 101 (fun i -> string_of_int i))
+         with
+         | Error (P.Invalid_params, _) -> true
+         | _ -> false)
+     && P.apps_installed_disposition ~force_refresh:true
+          ~runtime_enabled:false ~outcome:`Pending
+        = "skipped_apps_disabled"
+     && P.installed_app_flags ~runtime_enabled:false ~enabled:true
+          ~callable:true
+        = (false, false));
+   check "plugin guard tables"
+     ((match
+         P.plugin_exactly_one_source ~marketplace_path:None
+           ~remote_marketplace_name:None ~method_name:"plugin/read"
+       with
+       | Error (P.Invalid_request, _) -> true
+       | _ -> false)
+     && (match P.plugin_list_cwds_gate [ "relative" ] with
+         | Error (P.Invalid_request, _) -> true
+         | _ -> false)
+     && (match
+           P.plugin_share_save_gate ~remote_plugin_id:None
+             ~discoverability:(Some "LISTED") ~share_targets:None
+         with
+         | Error (P.Invalid_request, _) -> true
+         | _ -> false)
+     && (match P.plugin_share_targets_gate [ "workspace" ] with
+         | Error (P.Invalid_request, _) -> true
+         | _ -> false)
+     && P.plugin_uninstall_route ~parses_as_plugin_id:false
+          ~valid_remote_id:true
+        = Ok `Remote
+     && P.marketplace_error_kind "PluginNotAvailable" = P.Invalid_request
+     && P.marketplace_error_kind "Io" = P.Internal_error));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

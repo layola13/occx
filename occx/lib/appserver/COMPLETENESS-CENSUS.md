@@ -116,13 +116,15 @@ Deepening round 8 (thread_processor, protocol common): the last
 modules 2 (12,197 lines) -> 0.
 
 - The 3,419 tests registered here have assertion class only;
-  deepening rounds 2-9 registered 1,519 verdicts in
-  `codex_appserver_census_verdict_registry.ml` (432 consistent via
-  selftest pins, 1,087 blocked with concrete live-backend/platform
-  reasons, 0 real differences; round 9 added 382: 171 consistent,
-  211 blocked, clearing app-server-transport, app-server-client
-  and protocol v2/tests.rs).  The remaining 1,900 entries
-  have no verdict yet.
+  deepening rounds 2-10 registered 1,803 verdicts in
+  `codex_appserver_census_verdict_registry.ml` (517 consistent via
+  selftest pins, 1,286 blocked with concrete live-backend/platform
+  reasons, 0 real differences; round 10 added 284: 85 consistent,
+  199 blocked, clearing plugin list/install/read/share/uninstall/
+  reconcile/runtime-auth/manifest-cache, marketplace add/remove/
+  upgrade, app list/read/installed, effective-plugin-change,
+  plugin-mcp-launch and codex-mcp plugin_config entries).  The
+  remaining 1,616 entries have no verdict yet.
 Deepening round 9 (remote-control transport, protocol v2 wire):
 12 backend/long-tail-note Partial modules (5,616 lines)
 transcribed in
@@ -130,5 +132,15 @@ transcribed in
 cross-type v2 wire rules in
 `codex_appserver_protocol_v2_wire_semantics.ml`; generic-note
 modules stay 0, all 300 inventory modules stay Partial.
+Deepening round 10 (plugin/marketplace/apps): 13 backend/
+long-tail-note Partial modules (3,856 lines) transcribed in
+`codex_appserver_plugin_marketplace_apps_semantics.ml`
+(marketplace processor, plugin config reload, plugins local/
+reconcile, effective plugin change, plugin MCP launch, protocol
+v2 plugin/apps, apps processor + installed/read, codex-mcp
+plugin_config + agent_plugin_config), plus plugin guard tables;
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, 151 backend/long-tail-note modules (25,933 lines)
+remain.
 - Non-`.rs` upstream assets (fixtures/goldens/schemas) are out of
   this census; schema goldens remain tracked in DIFFERENTIAL-SCAN.

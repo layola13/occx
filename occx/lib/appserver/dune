@@ -62,6 +62,7 @@
   codex_appserver_protocol_common_semantics
   codex_appserver_remote_control_transport_semantics
   codex_appserver_protocol_v2_wire_semantics
+  codex_appserver_plugin_marketplace_apps_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

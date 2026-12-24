@@ -4654,3 +4654,54 @@ wire semantics):
   build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`
   (independent build dir under ~/.cache, TMPDIR under ~/.cache;
   /tmp tmpfs full).
+
+### Completeness deepening round 10 (plugin/marketplace/apps)
+
+- 13 formerly generic-note (backend/long-tail) Partial modules
+  (3,856 upstream lines) now have behavioral transcription in
+  `codex_appserver_plugin_marketplace_apps_semantics.ml`:
+  marketplace_processor, plugin_config_reload, plugins/local,
+  plugins/reconcile, effective_plugin_change, plugin_mcp_launch,
+  protocol v2/plugin, protocol v2/apps, apps_processor
+  (+installed/read), codex-mcp plugin_config and
+  agent_plugin_config.  Plugin/apps wire spellings and serde
+  defaults (availability ENABLED alias, disabled-reason other,
+  skip-when-empty/false, app isEnabled default true, category
+  fallback), marketplace add/remove/upgrade error mapping and
+  cache-invalidation side effects, catalog-context partition
+  (concurrency 5), reconcile gate (remote_plugin does not gate
+  sync) and hook-queue condition, effective-change refresh plan
+  and workspace-listed hook-trust verification (escaped leaf
+  edits, staged=live or no trust), launch-override composition
+  and duplicate/env validation, native plugin MCP normalization
+  (wrapped/plain declarations, oauth renames, host/environment
+  cwd containment, EMA rejection, env-var source binding) and
+  Agent Plugins normalization (schema gate, closed transports,
+  explicit-null rejection, bare/./ commands, reserved env,
+  single-pass placeholder expansion, contained cwd, URL/header
+  validation, client-owned header stripping), app list
+  gate/cursor/pagination/interim-notification/retry decisions,
+  app read 100-id cap and dedupe, app installed refresh
+  disposition and enabled/callable gating, plus plugin
+  read/install/share/uninstall guard tables.  Live remote
+  catalog, bundle install, OAuth, git, filesystem and connector
+  backends remain pending.
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 13 of them (plus
+  plugins.rs, already deepened in
+  `codex_appserver_plugin_request_processor.ml`) moved to
+  deepening-round-10 behavioral notes; 151 backend/long-tail-note
+  modules (25,933 upstream lines) remain.
+- Census verdicts: 1,519 -> 1,803 of 3,419 registered (517
+  consistent via selftest pins, 1,286 blocked with concrete
+  live-backend/platform reasons, 0 real differences); 284 new
+  this round (85 consistent, 199 blocked), clearing every
+  plugin list/install/read/share/uninstall/reconcile/
+  runtime-auth/manifest-cache/recommended/metadata-refresh,
+  marketplace add/remove/upgrade, app list/read/installed,
+  effective-plugin-change, plugin-mcp-launch and codex-mcp
+  plugin_config census entry.  The remaining 1,616 census
+  entries stay verdict-less.
+- Selftest: 381 checks, 0 failures (12 new deepening10 pins);
+  build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`
+  (independent build dir and TMPDIR under ~/workspace/occx-tmp).
