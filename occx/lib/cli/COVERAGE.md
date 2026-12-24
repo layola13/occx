@@ -5043,3 +5043,55 @@ overlap found to register (ococ has no codex
 live-test surface); import data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
+
+## Completeness deepening round 23: unit-test import surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the unit/dependency surface.  Rounds 17-19
+and 21 pinned the 447 unit cases (cli/src 357 +
+exec/src 76 + arg0/src 14, 49 files) by
+environment/configuration, network, async/time and
+fixture/helper definitions, and round 22 transcribed
+the live-test imports, but the use declarations every
+unit case and helper stands on were never
+transcribed.  Independently re-extracted from
+upstream 52baeae over the test scope of the 49
+registry files (whole file for the 28 *_tests.rs,
+#[cfg(test)] mod tests body for the 21 inline files;
+string/comment/raw-string aware; scope reconciles
+exactly with round 21 -- 501 fn definitions = 447
+cases + 54 helpers, 447 test attributes -- and an
+independent line-anchored census reconciles 226
+*_tests.rs + 111 inline): 337 use declarations in
+all 49 files, 337 imported leaves -- one leaf per
+declaration, fully spelled, every declaration
+single-line, no braced group anywhere.  Super_root
+103 (super::* glob 25, super::CheckStatus 6),
+External_root 180, Std_root 51 (all std, zero
+core/alloc), Crate_root 3; zero census self::,
+extern crate and pub use.  34 distinct roots
+(pretty_assertions 43, codex_protocol 25, wiremock
+15), 193 distinct spelled paths
+(pretty_assertions::assert_eq 43).  Glob 25, every
+one super::*; alias 3 (2 trait as _, 1 rename).
+Top-level 325, fn-parented 12 in 5 enclosing fns
+(heaviest version-probe case 7).  Areas cli 246/41
+files, exec 66/6, arg0 25/2; heaviest file
+event_processor_with_human_output_tests.rs 32.
+Cfg-gated exactly 2, both cfg(windows) arg0 std
+windows extension traits.  Deepened in
+codex_cli_unit_test_import_surface (753 lines, typed
+kind/area variants, wired into codex_cli_selftest:
+1,138 checks, 0 failures; dune build -j 2, isolated
+build dir + TMPDIR=~/workspace/.tmp-cache).  Goldens
+pin every aggregate, the 49-file exact relation
+against the round-19 registry, root/detail heavies,
+parenting, cfg and shape/flag agreement.  Remaining
+untranscribed cli surface: none known; correctness
+replay of the 447 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+unit-test surface); import data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
