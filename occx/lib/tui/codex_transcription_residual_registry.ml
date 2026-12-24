@@ -521,24 +521,53 @@
    codex_bottom_pane_exec_voice_warnings_checks,
    codex_root_update_width_wrapping_checks.  Residual is
    6,016.
+   Body round twenty-four (completeness deepening round
+   twenty-three, 2026-12-25): 350 more registered declarations
+   moved to semantic 1:1 bodies -- the whole terminal_render
+   registry cluster (fn 325, struct 14, const 5, static 2,
+   mod 2, type 1, enum 1: custom_terminal cursor/shading,
+   notifications, reactive edits, sidebar_file, style
+   contrast, render highlight/renderable, terminal_capabilities
+   images/keyboard/identity/resize/probe/tmux/replay, tui
+   alternate-screen/event-stream/frame/image/owned-screen/
+   scrollback/size-monitor/windows console/input/key/startup),
+   as ordered setup/act/check/snapshot step scenarios plus
+   executable semantic pins for the pure-logic assertions
+   (notification capability/OSC sequences, contrast ratio,
+   resize-reflow caps, keyboard env parsing, probe colour
+   components, frame-rate clamp); that registry is emptied,
+   registry entries removed, residual 6,016 -> 5,666, still
+   entirely inline-test declarations.  Production deviation
+   fixed in codex_notifications: OSC 9 terminal table narrowed
+   to ghostty/iterm2/kitty/warp/wezterm, explicit Osc777
+   method added, OSC 777 ';' fullwidth and C1-control
+   sanitization, ghostty 255-byte cap.  Modules
+   codex_custom_terminal_notification_contrast_checks,
+   codex_render_highlight_renderable_checks,
+   codex_terminal_capability_image_keyboard_checks,
+   codex_terminal_probe_tmux_replay_checks,
+   codex_tui_alternate_event_frame_checks,
+   codex_tui_image_owned_screen_checks,
+   codex_tui_windows_console_input_checks.  Residual is
+   5,666.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 7634
-let declarations_registered_residual = 6016
+let declarations_body_implemented_after_registry = 7984
+let declarations_registered_residual = 5666
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (7634 implemented:
-   fn 6172, const 583, struct 569, enum 226, type 38, mod 12,
-   static 27, trait 7): fn 5786, const 90, struct 49,
-   enum 25, mod 43, type 7, static 16, trait 0. *)
+(* Residual by kind after body rounds (7984 implemented:
+   fn 6497, const 588, struct 583, enum 227, type 39, mod 14,
+   static 29, trait 7): fn 5461, const 85, struct 35,
+   enum 24, mod 41, type 6, static 14, trait 0. *)
 let residual_kinds =
-  [ ("fn", 5786); ("const", 90); ("struct", 49);
-    ("enum", 25); ("mod", 43); ("type", 7);
-    ("static", 16); ("trait", 0) ]
+  [ ("fn", 5461); ("const", 85); ("struct", 35);
+    ("enum", 24); ("mod", 41); ("type", 6);
+    ("static", 14); ("trait", 0) ]
 
 let residual_modules =
   [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 522);
@@ -557,7 +586,7 @@ let residual_modules =
     ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 0);
     ("codex_transcription_residual_transcript_history", 233);
     ("codex_transcription_residual_analytics_status", 314);
-    ("codex_transcription_residual_terminal_render", 350);
+    ("codex_transcription_residual_terminal_render", 0);
     ("codex_transcription_residual_onboarding_keymap", 161);
     ("codex_transcription_residual_streaming_markdown", 265);
     ("codex_transcription_residual_session_backend", 271) ]

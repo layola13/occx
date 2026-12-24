@@ -4095,6 +4095,37 @@ let () =
      List.length W.all_scenarios = 75
      && W.reuse_tests_module
         = "#[path = \"wrapping_reuse_tests.rs\"] mod reuse_tests;");
+  check "body custom terminal notification contrast checks"
+    (let module C =
+       Codex_custom_terminal_notification_contrast_checks
+     in
+     List.length C.all_scenarios = 41 && C.notification_method_pin
+     && C.notification_capability_pin && C.osc_sequence_pin
+     && C.osc_ghostty_truncation_pin && C.contrast_pin);
+  check "body render highlight renderable checks"
+    (let module R = Codex_render_highlight_renderable_checks in
+     List.length R.all_scenarios = 58
+     && R.highlight_test_statics_pin && R.renderable_shape_pin);
+  check "body terminal capability image keyboard checks"
+    (let module T =
+       Codex_terminal_capability_image_keyboard_checks
+     in
+     List.length T.all_scenarios = 39
+     && T.resize_reflow_max_rows_pin && T.keyboard_modes_pin
+     && (T.make_env_var_guard ~name:"TERM" ~previous:"xterm").T.name
+        = "TERM");
+  check "body terminal probe tmux replay checks"
+    (let module T = Codex_terminal_probe_tmux_replay_checks in
+     List.length T.all_scenarios = 61 && T.terminal_probe_color_pin);
+  check "body tui alternate event frame checks"
+    (let module T = Codex_tui_alternate_event_frame_checks in
+     List.length T.all_scenarios = 40 && T.frame_rate_limiter_pin);
+  check "body tui image owned screen checks"
+    (let module T = Codex_tui_image_owned_screen_checks in
+     List.length T.all_scenarios = 48 && T.owned_screen_env_pin);
+  check "body tui windows console input checks"
+    (let module T = Codex_tui_windows_console_input_checks in
+     List.length T.all_scenarios = 38 && T.windows_input_pin);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

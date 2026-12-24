@@ -8,7 +8,11 @@
    engine at wiring; backend selection/escaping is codex. *)
 
 (* ---- notifications/mod.rs ---- *)
-type notification_method = Notify_auto | Notify_osc9 | Notify_bel
+type notification_method =
+  | Notify_auto
+  | Notify_osc9
+  | Notify_osc777
+  | Notify_bel
   | Notify_off
 
 type osc_protocol = Osc9 | Osc777
@@ -18,11 +22,22 @@ type backend = Osc of osc_protocol | Bel | No_backend
 (* detect_backend: explicit method wins; auto picks OSC9
    for terminals known to support it, BEL otherwise.
    Terminal names transcribed from terminal detection. *)
+(* NotificationCapabilities::for_terminal: exactly these
+   five names (telemetry labels) support OSC 9; alacritty,
+   vscode, windows_terminal etc. do not (notifications/mod.rs
+   tests).  Ghostty caps the body at 255 bytes and hides
+   focused banners; every other terminal is uncapped. *)
 let osc9_supported_terminals =
-  [
-    "ghostty"; "iterm2"; "wezterm"; "kitty"; "alacritty";
-    "windows_terminal"; "vscode"; "warp"; "rio"; "contour";
-  ]
+  [ "ghostty"; "iterm2"; "kitty"; "warp"; "wezterm" ]
+
+let notification_max_body_bytes terminal =
+  if String.lowercase_ascii terminal = "ghostty" then 255
+  else max_int
+
+let notification_focused_notice terminal =
+  if String.lowercase_ascii terminal = "ghostty" then
+    Some "Test sent \xc2\xb7 Ghostty hides banners while focused"
+  else None
 
 let supports_osc9 terminal =
   List.mem (String.lowercase_ascii terminal) osc9_supported_terminals
@@ -32,11 +47,16 @@ let detect_backend ~method_ ~terminal ~in_tmux =
   | Notify_off -> No_backend
   | Notify_bel -> Bel
   | Notify_osc9 -> Osc Osc9
+  | Notify_osc777 -> Osc Osc777
   | Notify_auto ->
-      if supports_osc9 terminal || in_tmux then Osc Osc9 else Bel
+      (* tmux only adds DCS passthrough; it does not make an
+         unsupported terminal OSC 9 capable. *)
+      let _ = in_tmux in
+      if supports_osc9 terminal then Osc Osc9 else Bel
 
 let backend_method = function
-  | Osc _ -> Notify_osc9
+  | Osc Osc9 -> Notify_osc9
+  | Osc Osc777 -> Notify_osc777
   | Bel -> Notify_bel
   | No_backend -> Notify_off
 
@@ -48,12 +68,33 @@ let bel_notify _message = bel_sequence
 (* Body sanitization: control chars (incl. BEL/ESC/C1) are
    replaced with spaces so they cannot break out of the
    OSC sequence (osc.rs tests). *)
-let sanitize_osc_body s =
-  String.map
-    (fun c ->
-      let code = Char.code c in
-      if code < 0x20 || code = 0x7f then ' ' else c)
-    s
+let sanitize_osc_body_for protocol s =
+  let buf = Buffer.create (String.length s) in
+  let i = ref 0 in
+  while !i < String.length s do
+    let code = Char.code s.[!i] in
+    if
+      code = 0xc2 && !i + 1 < String.length s
+      && Char.code s.[!i + 1] >= 0x80
+      && Char.code s.[!i + 1] <= 0x9f
+    then (
+      (* C1 control (e.g. U+009C) is one char upstream. *)
+      Buffer.add_char buf ' ';
+      i := !i + 2)
+    else if code < 0x20 || code = 0x7f then (
+      Buffer.add_char buf ' ';
+      incr i)
+    else if s.[!i] = ';' && protocol = Osc777 then (
+      (* ';' delimits OSC 777 fields; use fullwidth. *)
+      Buffer.add_string buf "\xef\xbc\x9b";
+      incr i)
+    else (
+      Buffer.add_char buf s.[!i];
+      incr i)
+  done;
+  Buffer.contents buf
+
+let sanitize_osc_body s = sanitize_osc_body_for Osc9 s
 
 (* Truncate body to max bytes on a char boundary, adding
    an ellipsis when truncated. *)
@@ -76,7 +117,14 @@ type osc_backend = {
 }
 
 let osc_backend_new protocol =
-  { protocol; max_body_bytes = 512; dcs_passthrough = false }
+  { protocol; max_body_bytes = max_int; dcs_passthrough = false }
+
+let osc_backend_for_terminal ~terminal ~in_tmux protocol =
+  {
+    protocol;
+    max_body_bytes = notification_max_body_bytes terminal;
+    dcs_passthrough = in_tmux;
+  }
 
 (* Plain: ESC ] 9 ; body BEL
    777:   ESC ] 777 ; notify ; Codex ; body ESC \
@@ -84,7 +132,7 @@ let osc_backend_new protocol =
 let osc_sequence backend message =
   let body =
     truncate_osc_body ~max_bytes:backend.max_body_bytes
-      (sanitize_osc_body message)
+      (sanitize_osc_body_for backend.protocol message)
   in
   let plain =
     match backend.protocol with

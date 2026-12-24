@@ -5696,3 +5696,73 @@ checks ok.  Remaining residual by kind: fn 5,786, const
 registered only (mini/tui_input/tui_dialog shapes named in
 module headers); no replacement.  Only occx/lib/tui/
 files changed; not pushed.
+
+### Body-implementation round twenty-four (tui line, 2026-12-25)
+
+Completeness deepening round twenty-three: 350 more registered
+declarations moved to semantic 1:1 bodies -- the whole
+terminal_render registry cluster, transcribed as ordered
+setup/act/check/snapshot step scenarios over the
+already-transcribed bodies (inputs, keys, widths, snapshot
+names and asserted text/styles follow upstream), plus
+executable semantic pins for the pure-logic assertions
+(notification capability/OSC sequences, contrast ratio,
+resize-reflow caps, keyboard env parsing, probe colour
+components, frame-rate clamp); registry entries removed,
+residual 6,016 -> 5,666 of 25,710 (12,060 name-present
+before + 7,984 body + 5,666 residual), still entirely
+inline-test declarations.  New modules (semantic names, each
+<= 2000 lines, 5,053 lines total):
+
+- codex_custom_terminal_notification_contrast_checks
+  (custom_terminal cursor 8/shading 5, notifications mod 4/
+  osc 5, reactive edits 2, sidebar_file linux 3/macos 3/
+  windows 4, style contrast 7; 41).
+- codex_render_highlight_renderable_checks (render/highlight
+  52 incl. statics TEST_THEME/TEST_THEME_REVISION and mod
+  model_tests, highlight_model 1, highlight_streaming 4,
+  renderable 6 incl. structs HeightRenderable/
+  CountingRenderable; 63).
+- codex_terminal_capability_image_keyboard_checks
+  (images 13 incl. struct EnvVarGuard, keyboard_modes 16,
+  primary 1, resize_reflow_cap 6, terminal_identity 4; 40).
+- codex_terminal_probe_tmux_replay_checks (terminal_probe 15,
+  exit_report 1, startup_replay 9, windows_replay 9, windows
+  12, tmux_clipboard 4, tmux 6, windows_term_program 5; 61).
+- codex_tui_alternate_event_frame_checks (alternate_screen
+  15 incl. structs KeyboardScreens/FailOnce/PartialFailure,
+  event_stream 18 incl. FakeEventSource/
+  FakeEventSourceHandle/type SetupState, frame_rate_limiter
+  2, frame_requester 11; 46).
+- codex_tui_image_owned_screen_checks (image_cells 1,
+  inline_image_history 8, link_pointer 6 incl. const CHILD/
+  struct Fails, notification_preview 1, owned_screen 9 incl.
+  consts CHILD_ENV/SIXEL_RESIZE_MODE_ENV, screen_size 5,
+  scrollback 8, size_monitor 10 incl. KeySource/Harness,
+  terminal_stderr 4 incl. CapturedStderr, test_support 3;
+  55).
+- codex_tui_windows_console_input_checks (windows_console 12
+  incl. const CHILD_ENV/struct InputConsole/mod
+  startup_handoff_tests, windows_input_session 16 incl. enum
+  Win32InputMode/const VT_INPUT/struct ReportingOutput,
+  windows_key_sequence 9, windows_startup_handoff 7; 44).
+
+The terminal_render residual registry module is emptied
+(0 entries).  Production deviation fixed in
+codex_notifications (found via notifications tests): OSC 9
+supported-terminal table narrowed from
+alacritty/windows_terminal/vscode/rio/contour-inclusive to
+exactly ghostty/iterm2/kitty/warp/wezterm, explicit
+Notify_osc777 method and backend_method Osc777 arm added,
+OSC 777 ';' -> fullwidth and C1-control sanitization added,
+ghostty 255-byte body cap / focused notice and
+osc_backend_for_terminal added, auto detection no longer
+treats tmux alone as OSC 9 capable.  Host effects are
+explicit ordered steps; guard order, wording, constants and
+asserted outcomes follow upstream.  selftest +7 body checks,
+444 checks ok.  Remaining residual by kind: fn 5,461, const
+85, struct 35, enum 24, mod 41, type 6, static 14, trait
+0 -- all inline-test declarations.  ococ overlap registered
+only (mini/tui_input/tui_dialog/tui_notty shapes named in
+module headers); no replacement.  Only occx/lib/tui/ files
+changed; not pushed.
