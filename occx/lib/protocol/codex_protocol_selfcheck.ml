@@ -807,6 +807,255 @@ let () =
               && List.mem_assoc "revision" fields
               && not (List.mem_assoc "firstUnreadTurn" fields)
           | _ -> false));
+  (* fix round 7 supply: initial input assembly *)
+  check "initial input items developer/env/prompt kinds"
+    (let prompt =
+       Models.Message
+         { encrypted_content = None; status = None; id = None;
+           role = "user";
+           content = [ Models.Input_text { text = "hi" } ];
+           phase = None; passthrough = None }
+     in
+     let items =
+       Entry.initial_input_items_entry ~turn_id:"turn-init"
+         ~developer_sections:
+           [ ("host_skills.instructions", Models.Provenance_skills,
+              "skills text");
+             ( "permissions.instructions",
+               Models.Provenance_harness { hook = false },
+               "perms text" ) ]
+         ~environment_context:(Some "<environment_context/>")
+         ~prompt_items:[ prompt ]
+     in
+     let rendered =
+       List.map
+         (fun item ->
+           J.to_string (Models.response_item_to_json item))
+         items
+     in
+     List.length items = 3
+     && contains (List.nth rendered 0) "host_skills.instructions"
+     && contains (List.nth rendered 0) "\"role\":\"developer\""
+     && contains (List.nth rendered 1)
+          "environments.environment_context"
+     && contains (List.nth rendered 2) "user.text"
+     && contains (List.nth rendered 2) "\"turn_id\":\"turn-init\""
+     && contains (List.nth rendered 2) "\"id\":\"msg_");
+  (* fix round 7 supply: live notification + projection *)
+  check "live notification observe delta accumulation"
+    (let projection = Entry.live_projection_entry () in
+     Entry.live_observe_entry projection
+       ( "turn/started",
+         J.obj
+           [ ( "threadId", J.some (J.String "t-live") );
+             ( "turn",
+               J.some
+                 (J.obj
+                    [ ("id", J.some (J.String "turn-live"));
+                      ("items", J.some (J.Array []));
+                      ( "status",
+                        J.some (J.String "inProgress") ) ]) ) ] );
+     let started =
+       Entry.live_notification_entry ~thread_id:"t-live"
+         ~turn_id:"turn-live"
+         (J.obj
+            [ ("type", J.some (J.String "item_started"));
+              ( "item",
+                J.some
+                  (J.obj
+                     [ ("type", J.some (J.String "AgentMessage"));
+                       ("id", J.some (J.String "msg_live"));
+                       ("content", J.some (J.Array [])) ]) );
+              ("started_at_ms", J.some (J.int64 1000L)) ])
+     in
+     (match started with
+      | Ok notification ->
+          Entry.live_observe_entry projection notification
+      | Error _ -> ());
+     Entry.live_observe_entry projection
+       ( "item/agentMessage/delta",
+         J.obj
+           [ ("threadId", J.some (J.String "t-live"));
+             ("turnId", J.some (J.String "turn-live"));
+             ("itemId", J.some (J.String "msg_live"));
+             ("delta", J.some (J.String "hel")) ] );
+     Entry.live_observe_entry projection
+       ( "item/agentMessage/delta",
+         J.obj
+           [ ("threadId", J.some (J.String "t-live"));
+             ("turnId", J.some (J.String "turn-live"));
+             ("itemId", J.some (J.String "msg_live"));
+             ("delta", J.some (J.String "lo")) ] );
+     match Entry.live_current_turn_snapshot_entry projection with
+     | Some snapshot ->
+         contains (J.to_string snapshot) "hello"
+         && contains (J.to_string snapshot) "agentMessage"
+     | None -> false);
+  check "live command output cap"
+    (let projection = Entry.live_projection_entry () in
+     Entry.live_observe_entry projection
+       ( "turn/started",
+         J.obj
+           [ ("threadId", J.some (J.String "t-cap"));
+             ( "turn",
+               J.some
+                 (J.obj
+                    [ ("id", J.some (J.String "turn-cap"));
+                      ("items", J.some (J.Array [])) ]) ) ] );
+     Entry.live_observe_entry projection
+       ( "item/started",
+         J.obj
+           [ ("threadId", J.some (J.String "t-cap"));
+             ("turnId", J.some (J.String "turn-cap"));
+             ( "item",
+               J.some
+                 (J.obj
+                    [ ( "type",
+                        J.some (J.String "commandExecution") );
+                      ("id", J.some (J.String "cmd1"));
+                      ("aggregatedOutput", J.some J.Null);
+                      ("startedAtMs", J.some (J.int64 1L));
+                      ("completedAtMs", J.some J.Null) ]) ) ] );
+     Entry.live_observe_entry projection
+       ( "item/commandExecution/outputDelta",
+         J.obj
+           [ ("threadId", J.some (J.String "t-cap"));
+             ("turnId", J.some (J.String "turn-cap"));
+             ("itemId", J.some (J.String "cmd1"));
+             ( "delta",
+               J.some (J.String (String.make 25000 'x')) ) ] );
+     match Entry.live_current_turn_snapshot_entry projection with
+     | Some snapshot ->
+         let text = J.to_string snapshot in
+         contains text "[output truncated]"
+         && String.length text < 25000
+     | None -> false);
+  check "live retention keep latest text eviction"
+    (let projection = Entry.live_projection_entry () in
+     Entry.live_keep_latest_text_entry projection;
+     Entry.live_observe_entry projection
+       ( "turn/started",
+         J.obj
+           [ ("threadId", J.some (J.String "t-ret"));
+             ( "turn",
+               J.some
+                 (J.obj
+                    [ ("id", J.some (J.String "turn-ret"));
+                      ("items", J.some (J.Array [])) ]) ) ] );
+     let completed id text ms =
+       Entry.live_observe_entry projection
+         ( "item/completed",
+           J.obj
+             [ ("threadId", J.some (J.String "t-ret"));
+               ("turnId", J.some (J.String "turn-ret"));
+               ( "item",
+                 J.some
+                   (J.obj
+                      [ ( "type",
+                          J.some (J.String "agentMessage") );
+                        ("id", J.some (J.String id));
+                        ("text", J.some (J.String text));
+                        ("startedAtMs", J.some (J.int64 ms));
+                        ( "completedAtMs",
+                          J.some (J.int64 (Int64.add ms 1L)) ) ]) )
+             ] )
+     in
+     completed "msg_old" "old text" 1000L;
+     completed "msg_new" "new text" 2000L;
+     Entry.live_evicted_agent_message_ids_entry projection
+     = [ "msg_old" ]
+     &&
+     match Entry.live_current_turn_snapshot_entry projection with
+     | Some snapshot ->
+         let text = J.to_string snapshot in
+         contains text "new text" && not (contains text "old text")
+     | None -> false);
+  check "live unsupported event error"
+    (match
+       Entry.live_notification_entry ~thread_id:"t" ~turn_id:"u"
+         (J.obj [ ("type", J.some (J.String "no_such_event")) ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
+  (* fix round 7 supply: thread_settings_applied entry *)
+  check "thread settings applied entry snapshot"
+    (let context =
+       { Proto.turn_id = Some "turn-set";
+         root_turn_id = Some "turn-set";
+         direct_only_tool_namespaces = None;
+         disabled_plugin_ids = None; cwd = "/tmp/work";
+         approval_policy = Cfg.Never;
+         approvals_reviewer = None;
+         permission_profile =
+           Some
+             (Models.Permission_managed
+                { file_system =
+                    Models.Managed_restricted
+                      { entries = [];
+                        glob_scan_max_depth = None };
+                  network = Models.Network_restricted });
+         legacy_sandbox_policy = None;
+         active_permission_profile =
+           Some
+             { Models.id = ":read-only"; extends = None };
+         model = "gpt-mock"; comp_hash = None;
+         collaboration_mode = None; multi_agent_version = None;
+         realtime_active = None; cyber_access_program = None;
+         effort = None; summary = None }
+     in
+     match
+       Entry.thread_settings_applied_entry ~thread_id:"t-set"
+         ~model_provider:"mock" context
+     with
+     | Some event ->
+         let text =
+           J.to_string
+             (Proto.event_msg_to_json
+                (Proto.ThreadSettingsApplied_event event))
+         in
+         contains text "\"type\":\"thread_settings_applied\""
+         && contains text "\"model_provider_id\":\"mock\""
+         && contains text "\"approval_policy\":\"never\""
+         && contains text "\"approvals_reviewer\":\"user\""
+         && contains text
+              "\"runtime_workspace_roots\":[\"/tmp/work\"]"
+     | None -> false);
+  (* fix round 7 supply: rollout list/find filesystem *)
+  check "thread list filesystem entry finds synth rollout"
+    (let page =
+       Entry.thread_list_filesystem_entry ~codex_home:tmp
+         ~archived:false ~page_size:10 ~cursor:None
+         ~sort_key:
+           Codex_protocol.Codex_rollout_thread_list.Created_at
+         ~allowed_sources:[] ~model_providers:None
+         ~cwd_filters:None ~default_provider:"openai"
+         ~include_empty:true
+     in
+     page.Codex_protocol.Codex_rollout_thread_list
+       .page_num_scanned_files
+     >= 1
+     && List.exists
+          (fun item ->
+            item.Codex_protocol.Codex_rollout_thread_list
+              .ti_preview
+            = Some "synth prompt")
+          page.Codex_protocol.Codex_rollout_thread_list.page_items);
+  check "find thread path filesystem entry"
+    (match
+       Entry.find_thread_path_filesystem_entry ~codex_home:tmp
+         ~thread_id
+     with
+     | Some path -> contains path thread_id
+     | None -> false);
+  (* fix round 7 supply: generate defaults *)
+  check "generate ts default entry stable 851"
+    (match
+       Entry.generate_ts_default_entry
+         ~out_dir:(Filename.concat tmp "gen-default-ts")
+         ~experimental:false ~prettier:None
+     with
+     | Ok 851 -> true
+     | _ -> false);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -4364,6 +4364,100 @@ items), archive generate entries (default/experimental
 TS+JSON counts and contents), readStates shape, host
 fact entries, model/list (already wired).
 
+## Differential fix round 7 (T2 protocol, pass 8 acceptance)
+
+Pass 8 probes (binary rebuilt in ~/.cache/pass8-protocol-
+build at baseline 02c9c30f + this round's protocol supply
++ parallel tracks' in-progress fix7 edits, isolated
+CODEX_HOME under ~/.cache/pass8-protocol, mock SSE oracle
+18501 / occx 18502, dummy env key): exec request input 1
+vs oracle 4 (developer skills/permissions, user
+environment_context, user prompt), tools 6 vs 9
+(request_user_input absent; goals namespace = source
+shape, oracle flattened, drift #344), client_metadata =
+oracle key set + originator (source
+responses_metadata.rs includes originator, oracle
+predates it: #343 reclassified version-drift); rollout
+10 lines vs oracle 14 (was 9: item_completed
+UserMessage/AgentMessage, prompt msg id + user.text
+kinds/provenance, assistant unknown kinds,
+runtime_workspace_roots now present; missing initial
+developer/user-context items, world_state,
+thread_settings_applied; session_meta still lacks
+thread_source/context_window, new #349); threads row
+title/preview/first_user_message "say hello" (was
+empty), model null, approval on-request vs oracle
+never/gpt-mock, thread_source null, history.jsonl still
+written (#345); thread_history 1 turn / 2 items
+(userMessage, agentMessage) = oracle (#338 flips
+consistent); thread/list data [] + readStates {} in all
+param shapes despite projected preview (appserver
+consumption); model/list 12 picker / 15 includeHidden
+vs oracle 8/11 (catalog drift), single default;
+config/read 109 keys, origins 6 = oracle origins
+(oracle 106 keys, source-newer); generate-ts 805
+default / 1054 experimental (stable 851 / exp 1041),
+generate-json-schema 333/498 (stable 335 / exp 501),
+generate-internal-json-schema exits 1 not-implemented
+(new #348).
+
+Fixes (protocol lib only, codex_binary_protocol_entry +
+selfcheck): recorder passthrough stamping (prompt
+user.text/image/audio kinds + user provenance +
+create_time + msg id, assistant unknown kinds, initial
+items turn_id/create_time/id, absent fields only);
+session_meta runtime_workspace_roots default [cwd];
+thread_settings_applied synthesis from turn_context
+when the effective permission profile is supplied
+(explicit thread_settings_applied_entry, snapshot
+fields 1:1 protocol.rs); initial_input_items_entry
+(developer sections + environment_context + prompt
+item shapes/kinds/provenance for provider/root texts);
+live notification supply (live_notification_entry +
+projection observe/retention/cap entries, unsupported
+event as Error); rollout list/find filesystem entries
+(thread_list_filesystem_entry traverse pagination +
+filters on the real sessions tree,
+find_thread_path_filesystem_entry active+archived);
+generate default-options entries (indices+headers+
+prettier defaults, stable/experimental/internal).
+Selfcheck 109 checks pass (new: initial input kinds,
+live delta accumulation, command cap, retention
+eviction, unsupported event, settings snapshot, list/
+find filesystem, generate default 851); protocol
+selfcheck + main binary build OK (separate build dir;
+first full build timed out at 600s under parallel-track
+CPU contention, incremental rebuild completed).
+
+Pass 8 verdicts: 350 total (348 + 2 new findings
+#348/#349); consistent 234 (was 233, flip #338),
+version-drift 18 (was 17, #343 true->drift), true-diff
+88 (2 flips out, 2 new in), blocked-live 10. Density
+drops: #4/#39 45->40, #5 40->30, #0 25->20,
+#135/#149-151 25->15, #3/#7 20->15, #138 20->10,
+#146/#147 20->10, #133/#334 15->10, #8 10->5, #12
+10->8. Remaining true cluster: request assembly
+input/tools (#4/#39/#42/#58, provider/tools/root
+consumption of initial-input supply), rollout initial/
+world/settings inputs (#7/#349), live notifications
+root wiring (#135/#149-151), generate consumption
+(#12-14/#335/#341/#346/#348), thread/list consumption
+(#8/#138), host-probe consumption (#298/#307-311),
+modelled-byte long tail (zstd/IDNA/pydantic/chardet
+detector, image decoder #241).
+
+Root supply pending flip (protocol entry ready, root/
+appserver/provider rebuild + wiring decides):
+initial_input_items_entry (request input 4 + rollout
+initial block), thread_settings_applied_entry /
+recorder synthesis (needs turn_context permission
+profile from root), live notification/projection
+entries (item/started|completed|delta + retention),
+thread_list/find filesystem entries (thread/list data
++ readStates), generate default entries (TS 851/1041,
+JSON 335/501, internal 1 counts+contents), host fact
+entries, model/list (already wired).
+
 ## ococ overlap candidates (registered only, no replacement)
 
 Per the staged instruction (differential convergence

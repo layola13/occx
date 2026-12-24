@@ -37,6 +37,10 @@ module Thread_list = Codex_rollout_thread_list
 module Fs_facts = Codex_permissions_filesystem_facts
 module Items = Codex_items
 module Policy = Codex_rollout_persistence_policy
+module Cfg = Codex_config_types
+module Payloads = Codex_event_payloads
+module Event_mapping = Codex_app_server_event_mapping
+module Live = Codex_live_thread_projection
 
 (* ================= rollout recorder ================= *)
 
@@ -209,6 +213,23 @@ let recorder_create ~codex_home ~thread_id ~meta_line ~ephemeral
         Proto.meta =
           { meta_line.Proto.meta with
             Proto.history_mode = Proto.History_paginated } }
+  in
+  (* Fix round 7: upstream session_meta always carries
+     runtime_workspace_roots (config default is [cwd]);
+     root supplies cwd only, so the recorder fills the
+     default instead of persisting an absent field
+     (pass 7 oracle meta has the roots, occx did not). *)
+  let meta_line =
+    match meta_line.Proto.meta.Proto.runtime_workspace_roots with
+    | Some _ -> meta_line
+    | None ->
+        if meta_line.Proto.meta.Proto.cwd = "" then meta_line
+        else
+          { meta_line with
+            Proto.meta =
+              { meta_line.Proto.meta with
+                Proto.runtime_workspace_roots =
+                  Some [ meta_line.Proto.meta.Proto.cwd ] } }
   in
   let path =
     Rollout.rollout_path_for codex_home (Unix.gettimeofday ()) thread_id
@@ -473,6 +494,114 @@ let with_message_id item =
         { m with id = Some ("msg_" ^ Codex_ids.new_uuid_v7 ()) }
   | other -> other
 
+(* Fix round 7 passthrough stamping: oracle rollout
+   response items carry internal_chat_message_metadata_
+   passthrough (turn_id, create_time, content_item_kinds,
+   content_item_metadata provenance) and msg_ ids on every
+   message; root-supplied items carry none of it, so the
+   persisted prompt/assistant items differed in shape
+   from both oracle and source (models.rs passthrough).
+   The recorder fills only absent fields: prompt kinds
+   are user.text/user.image/user.audio with user
+   provenance, assistant kinds are unknown (oracle
+   capture), initial harness items keep their supplied
+   kinds and gain turn_id/create_time/id only. *)
+let user_content_kind = function
+  | Models.Input_text _ -> "user.text"
+  | Models.Input_image _ -> "user.image"
+  | Models.Input_audio _ -> "user.audio"
+  | Models.Output_text _ -> "unknown"
+
+let stamp_message_passthrough ~turn_id ~create_time ~kinds ~metadata
+    item =
+  match item with
+  | Models.Message m ->
+      let pt =
+        Option.value m.passthrough
+          ~default:Models.passthrough_default
+      in
+      let pt =
+        { pt with
+          Models.pt_turn_id =
+            (match pt.Models.pt_turn_id with
+             | Some _ as v -> v
+             | None -> if turn_id = "" then None else Some turn_id);
+          pt_create_time =
+            (match pt.Models.pt_create_time with
+             | Some _ as v -> v
+             | None -> create_time);
+          pt_content_item_kinds =
+            (match pt.Models.pt_content_item_kinds with
+             | Some _ as v -> v
+             | None -> kinds);
+          pt_content_item_metadata =
+            (match pt.Models.pt_content_item_metadata with
+             | Some _ as v -> v
+             | None -> metadata) }
+      in
+      Models.Message { m with passthrough = Some pt }
+  | other -> other
+
+let create_time_string secs =
+  Some (Printf.sprintf "%.6f" (Int64.to_float secs))
+
+(* thread_settings_applied synthesis (fix round 7): when
+   root supplies a turn_context carrying the effective
+   permission profile but no settings event, derive the
+   snapshot exactly as protocol.rs ThreadSettingsSnapshot
+   (model/provider/approval/reviewer/profile/cwd/roots/
+   effort/summary/collaboration/disabled plugins) instead
+   of persisting a sequence with the event missing
+   (pass 7 rollout 9 vs oracle 14). Without a permission
+   profile the effective settings are unknown to
+   protocol, so nothing is invented. *)
+let thread_settings_applied_entry ~thread_id ~model_provider
+    (context : Proto.turn_context_item) =
+  match context.Proto.permission_profile with
+  | None -> None
+  | Some permission_profile ->
+      let collaboration_mode =
+        match context.Proto.collaboration_mode with
+        | Some mode -> mode
+        | None ->
+            { Cfg.mode = Cfg.Mode_default;
+              settings =
+                { Cfg.model = context.Proto.model;
+                  reasoning_effort = context.Proto.effort;
+                  developer_instructions = None } }
+      in
+      Some
+        { Proto.thread_id =
+               (if thread_id = "" then None else Some thread_id);
+             thread_settings =
+               { Payloads.tss_spawn_environment_ids = None;
+                 tss_spawn_service_tier_override = None;
+                 tss_model = context.Proto.model;
+                 tss_model_provider_id =
+                   model_provider;
+                 tss_service_tier = None;
+                 tss_approval_policy = context.Proto.approval_policy;
+                 tss_approvals_reviewer =
+                   Option.value context.Proto.approvals_reviewer
+                     ~default:Cfg.Reviewer_user;
+                 tss_requested_approvals_reviewer = None;
+                 tss_permission_profile = permission_profile;
+                 tss_active_permission_profile =
+                   context.Proto.active_permission_profile;
+                 tss_cwd = context.Proto.cwd;
+                 tss_runtime_workspace_roots =
+                   Some [ context.Proto.cwd ];
+                 tss_reasoning_effort = context.Proto.effort;
+                 tss_reasoning_summary = context.Proto.summary;
+                 tss_personality = None;
+                 tss_collaboration_mode = collaboration_mode;
+                 tss_disabled_plugin_ids =
+                   Option.value context.Proto.disabled_plugin_ids
+                     ~default:[];
+                 tss_guardian_retention = None;
+                 tss_extra = [] };
+          extra = [] }
+
 let synthesize_turn_inputs recorder inputs =
   if recorder.recorder_history_mode <> Proto.History_paginated then
     inputs
@@ -489,6 +618,10 @@ let synthesize_turn_inputs recorder inputs =
           Int64.mul secs 1000L
       | _ -> now_ms ()
     in
+    let turn_id = turn_id_of_inputs inputs in
+    let create_time =
+      create_time_string (Int64.div started_ms 1000L)
+    in
     (* Prompt items move out of the initial block (oracle
        persists them after thread_settings_applied) and
        gain their UserMessage completion. *)
@@ -497,10 +630,34 @@ let synthesize_turn_inputs recorder inputs =
         (fun (item, _) -> not (is_prompt_item item))
         inputs.initial_response_items
     in
+    let initial =
+      List.map
+        (fun (item, metadata) ->
+          ( stamp_message_passthrough ~turn_id ~create_time
+              ~kinds:None ~metadata:None (with_message_id item),
+            metadata ))
+        initial
+    in
     let prompt_items =
       List.map
         (fun (item, metadata) ->
-          let item = with_message_id item in
+          let item =
+            let item = with_message_id item in
+            let kinds, provenance =
+              match item with
+              | Models.Message { content; _ } ->
+                  ( Some (List.map user_content_kind content),
+                    Some
+                      (List.map
+                         (fun _ ->
+                           { Models.provenance =
+                               Models.Provenance_user })
+                         content) )
+              | _ -> (None, None)
+            in
+            stamp_message_passthrough ~turn_id ~create_time ~kinds
+              ~metadata:provenance item
+          in
           let content =
             match item with
             | Models.Message { content; _ } ->
@@ -533,10 +690,18 @@ let synthesize_turn_inputs recorder inputs =
                   ~default:("msg_" ^ Codex_ids.new_uuid_v7 ())
               in
               let item =
-                match item with
-                | Models.Message m ->
-                    Models.Message { m with id = Some item_id }
-                | other -> other
+                let item =
+                  match item with
+                  | Models.Message m ->
+                      Models.Message { m with id = Some item_id }
+                  | other -> other
+                in
+                stamp_message_passthrough ~turn_id
+                  ~create_time:None
+                  ~kinds:
+                    (Some
+                       (List.map (fun _ -> "unknown") content))
+                  ~metadata:None item
               in
               let text_content =
                 List.filter_map
@@ -580,8 +745,21 @@ let synthesize_turn_inputs recorder inputs =
           | _ -> [ (item, metadata, completed) ])
         inputs.turn_items
     in
+    let thread_settings_applied =
+      match inputs.thread_settings_applied with
+      | Some _ as supplied -> supplied
+      | None -> (
+          match inputs.turn_context with
+          | Some context ->
+              thread_settings_applied_entry
+                ~thread_id:recorder.recorder_thread_id
+                ~model_provider:recorder.recorder_default_provider
+                context
+          | None -> None)
+    in
     { inputs with
       initial_response_items = initial;
+      thread_settings_applied;
       turn_items = prompt_items @ turn_items }
 
 let record_turn recorder inputs =
@@ -1214,3 +1392,281 @@ let project_thread_history_entry =
 
 let delete_thread_history_entry =
   Codex_thread_history_projection.delete_thread_history
+
+(* ================= live notifications ================= *)
+
+(* Live notification supply (fix round 7): app-server/root
+   feed core event_msg JSON through here instead of
+   re-deriving the item/started|completed|delta mapping
+   and the live projection observe/retention/cap rules
+   (event_mapping.rs + thread_history live projection).
+   Pass 7: live notifications were root-unwired, so the
+   projection semantics were not observable in the
+   binary (#135/#149-151). Unsupported event types are
+   the upstream unreachable arm, surfaced as Error. *)
+type live_projection = Live.live_thread_projection
+
+let live_projection_entry () = Live.live_projection_all_items ()
+
+let live_projection_in_progress_entry () =
+  Live.live_projection_in_progress_items_only ()
+
+let live_notification_entry ~thread_id ~turn_id event =
+  try
+    Ok
+      (Event_mapping.item_event_to_server_notification event
+         thread_id turn_id)
+  with Event_mapping.Unsupported_item_event ty ->
+    Error ("unsupported item event: " ^ ty)
+
+let live_observe_entry projection notification =
+  Live.observe projection notification
+
+let live_keep_latest_text_entry projection =
+  Live.set_completed_agent_message_retention projection
+    Live.Keep_latest_text
+
+let live_current_turn_snapshot_entry projection =
+  Live.current_turn_snapshot projection Live.Full
+
+let live_in_progress_items_entry projection =
+  Live.in_progress_items projection
+
+let live_evicted_agent_message_ids_entry projection =
+  Live.evicted_agent_message_ids projection
+
+(* ================= initial request input ================= *)
+
+(* Initial input assembly supply (fix round 7): the
+   request/rollout initial block is developer sections
+   (skills + permissions instructions), then the user
+   environment_context, then the prompt -- each a
+   message with msg_ id and passthrough turn_id /
+   create_time / content_item_kinds / provenance
+   (pass 7 oracle input 4 vs occx 1; the texts stay
+   core/provider-owned, protocol owns the item shape).
+   [developer_sections] are (kind, provenance, text) in
+   order; empty sections are dropped, and no developer
+   message is emitted when none remain. *)
+let initial_input_items_entry ~turn_id ~developer_sections
+    ~environment_context ~prompt_items =
+  let create_time =
+    Some (Printf.sprintf "%.6f" (Unix.gettimeofday ()))
+  in
+  let developer =
+    match
+      List.filter (fun (_, _, text) -> text <> "")
+        developer_sections
+    with
+    | [] -> []
+    | sections ->
+        [ stamp_message_passthrough ~turn_id ~create_time
+            ~kinds:(Some (List.map (fun (k, _, _) -> k) sections))
+            ~metadata:
+              (Some
+                 (List.map
+                    (fun (_, provenance, _) ->
+                      { Models.provenance })
+                    sections))
+            (with_message_id
+               (Models.Message
+                  { encrypted_content = None; status = None;
+                    id = None; role = "developer";
+                    content =
+                      List.map
+                        (fun (_, _, text) ->
+                          Models.Input_text { text })
+                        sections;
+                    phase = None; passthrough = None })) ]
+  in
+  let environment =
+    match environment_context with
+    | None | Some "" -> []
+    | Some text ->
+        [ stamp_message_passthrough ~turn_id ~create_time
+            ~kinds:(Some [ "environments.environment_context" ])
+            ~metadata:
+              (Some
+                 [ { Models.provenance =
+                       Models.Provenance_harness
+                         { hook = false } } ])
+            (with_message_id
+               (Models.Message
+                  { encrypted_content = None; status = None;
+                    id = None; role = "user";
+                    content = [ Models.Input_text { text } ];
+                    phase = None; passthrough = None })) ]
+  in
+  let prompts =
+    List.map
+      (fun item ->
+        let item = with_message_id item in
+        let kinds, provenance =
+          match item with
+          | Models.Message { content; _ } ->
+              ( Some (List.map user_content_kind content),
+                Some
+                  (List.map
+                     (fun _ ->
+                       { Models.provenance =
+                           Models.Provenance_user })
+                     content) )
+          | _ -> (None, None)
+        in
+        stamp_message_passthrough ~turn_id ~create_time ~kinds
+          ~metadata:provenance item)
+      prompt_items
+  in
+  developer @ environment @ prompts
+
+(* ================= rollout list filesystem ================= *)
+
+(* Rollout list/find filesystem supply (fix round 7):
+   the traverse/find decision cores were injected-plan
+   only (#146/#147); these entries execute them against
+   the real sessions/YYYY/MM/DD (nested) or
+   archived_sessions (flat) trees, head summaries and
+   filters included, for app-server thread/list fallback
+   and resume lookup. Candidates scan newest-first;
+   updated/recency order by mtime. *)
+let collect_rollout_files root =
+  let rec walk dir depth acc =
+    if depth > 4 || not (Sys.file_exists dir) then acc
+    else
+      match Sys.readdir dir with
+      | exception Sys_error _ -> acc
+      | names ->
+          Array.fold_left
+            (fun acc name ->
+              let path = Filename.concat dir name in
+              if Sys.is_directory path then walk path (depth + 1) acc
+              else if
+                String.length name > 8
+                && String.sub name 0 8 = "rollout-"
+                && Filename.check_suffix name ".jsonl"
+              then path :: acc
+              else acc)
+            acc names
+  in
+  walk root 0 []
+
+let rollout_candidates_of_files files =
+  List.filter_map
+    (fun path ->
+      match
+        Thread_list.parse_timestamp_uuid_from_filename
+          (Filename.basename path)
+      with
+      | None -> None
+      | Some (ts, id) ->
+          let updated_at =
+            match Unix.stat path with
+            | stat ->
+                Some
+                  { Thread_list.ts_secs =
+                      Int64.of_float stat.Unix.st_mtime;
+                    ts_nanos = 0 }
+            | exception Unix.Unix_error _ -> None
+          in
+          Some
+            { Thread_list.cand_ts = ts; cand_id = id;
+              cand_path = path; cand_updated_at = updated_at })
+    files
+
+let thread_list_filesystem_entry ~codex_home ~archived ~page_size
+    ~cursor ~sort_key ~allowed_sources ~model_providers
+    ~cwd_filters ~default_provider ~include_empty =
+  let root =
+    Filename.concat codex_home
+      (if archived then Rollout.archived_sessions_subdir
+       else Rollout.sessions_subdir)
+  in
+  let files = collect_rollout_files root in
+  let candidates = rollout_candidates_of_files files in
+  let candidates =
+    match sort_key with
+    | Thread_list.Created_at ->
+        List.sort
+          (fun a b ->
+            match
+              Thread_list.compare_timestamp b.Thread_list.cand_ts
+                a.Thread_list.cand_ts
+            with
+            | 0 ->
+                String.compare b.Thread_list.cand_id
+                  a.Thread_list.cand_id
+            | c -> c)
+          candidates
+    | Thread_list.Updated_at | Thread_list.Recency_at ->
+        Thread_list.sort_candidates_by_updated candidates
+  in
+  let anchor =
+    Option.bind cursor Thread_list.parse_cursor
+  in
+  let filters =
+    Thread_list.summary_filters_of_config
+      { Thread_list.tlc_allowed_sources = allowed_sources;
+        tlc_model_providers = model_providers;
+        tlc_cwd_filters = cwd_filters;
+        tlc_default_provider = default_provider;
+        tlc_layout =
+          (if archived then Thread_list.Flat
+           else Thread_list.Nested_by_date);
+        tlc_include_attached_threads = false }
+  in
+  let build candidate =
+    let path = candidate.Thread_list.cand_path in
+    let lines =
+      match Rollout_fs.read_file_bytes path with
+      | exception Sys_error _ -> []
+      | contents -> String.split_on_char '\n' contents
+    in
+    match Thread_list.read_head_summary lines filters with
+    | Error _ | Ok None -> None
+    | Ok summary ->
+        let updated_at =
+          Option.map
+            (fun ts -> Thread_list.format_rfc3339 ts)
+            candidate.Thread_list.cand_updated_at
+        in
+        Thread_list.build_thread_item path summary updated_at
+          (if include_empty then Thread_list.Include_empty
+           else Thread_list.Require_preview)
+  in
+  Thread_list.traverse_page ~page_size ~anchor ~sort_key
+    ~scanned_files:(List.length candidates)
+    ~created_visitor:(sort_key = Thread_list.Created_at)
+    candidates build
+
+(* find_thread_path supply: filename scan over active
+   then archived trees (newest match wins per tree,
+   active first), the decision flow the DB lookup
+   composes with. *)
+let find_thread_path_filesystem_entry ~codex_home ~thread_id =
+  let scan subdir =
+    Thread_list.newest_thread_path
+      (collect_rollout_files (Filename.concat codex_home subdir))
+      thread_id
+  in
+  match scan Rollout.sessions_subdir with
+  | Some _ as found -> found
+  | None -> scan Rollout.archived_sessions_subdir
+
+(* ================= generate defaults ================= *)
+
+(* Generate default-options supply (fix round 7):
+   upstream CLI defaults are generate_indices +
+   ensure_headers + run_prettier, experimental off
+   (precomputed_exports.rs GenerateTsOptions::default);
+   root/appserver call these with only out_dir /
+   experimental / prettier instead of re-deriving the
+   option bundle (#12-14/#335/#341/#346). *)
+let generate_ts_default_entry ~out_dir ~experimental ~prettier =
+  generate_ts_entry ~out_dir ~experimental
+    ~generate_indices:true ~ensure_headers:true ~prettier
+
+let generate_json_default_entry ~out_dir ~experimental =
+  generate_json_entry ~out_dir ~experimental
+
+let generate_internal_json_default_entry ~out_dir =
+  generate_internal_json_entry ~out_dir
