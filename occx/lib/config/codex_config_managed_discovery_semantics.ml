@@ -139,6 +139,14 @@ let find_project_root ~cwd ~markers =
   in
   if markers = [] then None else go cwd
 
+(* discover_project_root preserves absence; find_project_root
+   (loader/mod.rs) falls back to cwd itself, including when the
+   marker list is empty. *)
+let discover_project_root = find_project_root
+
+let find_project_root_or_cwd ~cwd ~markers =
+  Option.value (find_project_root ~cwd ~markers) ~default:cwd
+
 (* A local .codex folder between cwd and [boundary] (inclusive of
    cwd, exclusive above boundary) is a project layer -- except the
    user codex_home itself, which is never a project layer. *)

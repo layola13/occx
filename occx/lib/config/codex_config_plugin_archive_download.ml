@@ -2763,3 +2763,95 @@ let merge_otel_requirements merged_input higher =
     if merged_input = None && not !contributed then None else Some merged
   in
   (result, !contributed)
+
+(* Decode one [otel] requirements table into the layer record
+   (round 6): exporter spellings are the OtelExporterKind serde
+   forms -- "none"/"gateway"/"statsig" strings or single-key
+   { otlp-http = { endpoint, .. } } / { otlp-grpc = { .. } }
+   tables.  Unknown exporter shapes decode to None here; strict
+   validation lives in the requirements decoder. *)
+let otel_exporter_of_toml value =
+  let module T = Codex_toml in
+  match value with
+  | T.String "none" -> Some Otel_exporter_none
+  | T.String "gateway" -> Some Otel_exporter_gateway
+  | T.String "statsig" -> Some Otel_exporter_statsig
+  | T.Table entries -> (
+      let endpoint_of table =
+        match T.get "endpoint" table with
+        | Some (T.String endpoint) -> endpoint
+        | _ -> ""
+      in
+      match entries with
+      | [ ("otlp-http", table) ] ->
+          Some (Otel_exporter_otlp_http { endpoint = endpoint_of table })
+      | [ ("otlp-grpc", table) ] ->
+          Some (Otel_exporter_otlp_grpc { endpoint = endpoint_of table })
+      | _ -> None)
+  | _ -> None
+
+let otel_requirements_layer_of_toml otel =
+  let module T = Codex_toml in
+  let string_field key =
+    match T.get key otel with Some (T.String s) -> Some s | _ -> None
+  in
+  let bool_field key =
+    match T.get key otel with Some (T.Boolean b) -> Some b | _ -> None
+  in
+  let exporter_field key =
+    Option.bind (T.get key otel) otel_exporter_of_toml
+  in
+  let string_map_field key =
+    match T.get key otel with
+    | Some (T.Table entries) ->
+        Some
+          (List.filter_map
+             (fun (k, v) ->
+               match v with T.String s -> Some (k, s) | _ -> None)
+             entries)
+    | _ -> None
+  in
+  {
+    headers_helper = string_field "headers_helper";
+    headers_helper_refresh_interval_ms =
+      (match T.get "headers_helper_refresh_interval_ms" otel with
+      | Some (T.Integer i) -> Some i
+      | _ -> None);
+    tool_result_present = T.get "tool_result" otel <> None;
+    log_sse_deltas = bool_field "log_sse_deltas";
+    log_user_prompt = bool_field "log_user_prompt";
+    log_agent_responses = bool_field "log_agent_responses";
+    log_guardian_assessments = bool_field "log_guardian_assessments";
+    environment = string_field "environment";
+    exporter = exporter_field "exporter";
+    trace_exporter = exporter_field "trace_exporter";
+    metrics_exporter = exporter_field "metrics_exporter";
+    span_attributes = string_map_field "span_attributes";
+    resource_attributes = string_map_field "resource_attributes";
+    tracestate =
+      (match T.get "tracestate" otel with
+      | Some (T.Table members) ->
+          Some
+            (List.map
+               (fun (member, fields) ->
+                 ( member,
+                   match fields with
+                   | T.Table entries ->
+                       List.filter_map
+                         (fun (k, v) ->
+                           match v with
+                           | T.String s -> Some (k, s)
+                           | _ -> None)
+                         entries
+                   | _ -> [] ))
+               members)
+      | _ -> None);
+  }
+
+(* Fold [otel] tables low-to-high through merge_otel_requirements,
+   returning the merged layer and its managed helper targets. *)
+let otel_compose_layers otel_tables =
+  List.fold_left
+    (fun merged otel ->
+      fst (merge_otel_requirements merged (otel_requirements_layer_of_toml otel)))
+    None otel_tables

@@ -5122,3 +5122,81 @@ cloud 59/59, model-provider 47/47.  Remaining: 0 unregistered,
 apply / cloud strict layers / getter loader stays with
 cli/root.  Windows arms are pinned through explicit convention
 facts, not cfg!(windows).
+
+## Completeness deepening round 6 (2026-12-24)
+
+Registry recheck: 640/640 upstream test fns registered
+(upstream 147, requirements 160, loader 92, misc 135, cloud 59,
+model-provider 47); remaining unregistered 0, blocked 0.
+(The scripted cross-check's apparent missing `layer` and six
+extras are false positives: a nested helper fn and generic
+check strings in codex_config_test.ml.)  61 shallow pins were
+deepened to upstream assertion semantics: misc 21 (application
+network precedence/invalid-policy matrix, cloud storage,
+storage desktop projection, webmcp/import four-state +
+invalid-import, guardian catalog precedence, typed hooks JSON /
+MCP-tool / null-input / managed flatten, bedrock-runtime + GCP
+partial overrides, EMA authority matrix x7), loader 16
+(credential-broker sanitize x4, permission keymap, guardianv3
+x2, protected features, project MITM definition/rebind/strip
+gates x2, executor MCP legacy credentials, bundle relative
+paths, legacy speed denial, project-root cwd fallback, trust
+alias canonicalization, shell env filters), requirements 17
+(empty allowlists x2, apps merge-unset x2, browser/computer +
+top-level TOML priority, non-cloud composition strategy, OTEL
+managed headers per exporter layer, deny-read glob deserialize,
+remote sandbox precedence, cloud auth non-override, keyed-grant
+clear/replacement, wildcard ports, IPv6 spellings, allowed
+sandbox modes, constraint error sources, merged-table composite
+source), cloud 3 (cache identity prime/replacement x2, recovery
+cache identity), model-provider 1 (ollama full defaults),
+upstream 3 (type-error precedence with exact span, MCP unknown
+fields full defaults, permission profiles full decode).
+
+Production fixes from the deepened pins:
+- New codex_config_ema_authority (400 lines): mcp_ema.rs typed
+  IdP profile selection (managed-first, project-only selects
+  none, atomic trusted layer), exact credential-name framing
+  (length-prefixed SHA-256, base64url), transport validation,
+  atomic non-project source validation incl. re-enable denial,
+  XAA opt-in source, resolve order.
+- New codex_config_hook_handler_config (335 lines): typed hook
+  handler decode (command/mcp_tool/prompt/agent), onFailure is
+  continue/block only, MCP input null / u64-overflow rejection,
+  hooks file + managed requirements flattening.
+- New codex_config_guardian_model_policy (245 lines): guardian
+  model policy, disable_scoring, legacy loader, reviewer /
+  required-model constraints, catalog precedence, protected
+  model name matching.
+- Requirements: application storage projects onto desktop
+  config and wins exact-path checks (zip semantics); merged
+  table fields carry high-to-low composite sources
+  (config_server and non-table winners keep the winning layer);
+  per-layer [application]/[in_app_browser] typed validation in
+  compose (invalid layers rejected even when overridden),
+  application domain normalization per layer with enabled=true
+  defaulted only after merging.
+- Loader surface: sanitize_project_config delegates to the exact
+  broker sanitizer (was stripping whole protected tables);
+  protected project features corrected; legacy rbac-fast-mode
+  speed denial normalization; project MITM profile validation
+  (definition/rebind/inheritance, strip-only exception);
+  project-root cwd fallback; bedrock runtime provider id.
+- MCP enterprise-managed-auth decode: token_endpoint_auth_method
+  parsed, deny-unknown-fields on both tables.
+- OTEL requirements TOML decode + layer composition appended to
+  codex_config_plugin_archive_download (exporter forms, helper
+  grant per owning layer).
+
+Build + tests green (dune -j 2, separate build dir + TMPDIR
+outside the repo; toolchain restored once via
+occx-toolchain/restore-toolchain.sh after it disappeared):
+config_test 241, upstream 147 (146 consistent / 1 drift /
+0 blocked), requirements 160/160, loader 92/92, misc 135/135,
+cloud 59/59, model-provider 47/47.  Remaining: 0 unregistered,
+0 blocked.  Long tail, honestly: async transport / OAuth
+session manager / loader-task ownership stay with their owning
+tracks (decision semantics pinned through injected surfaces);
+root consumption of some surfaces stays cli/root; not every
+registered pin is maximally deep — the weakest-ratio tail
+remains for later rounds.

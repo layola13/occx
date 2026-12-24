@@ -561,10 +561,28 @@ let () =
          && e.D.range.D.start = { D.line = 3; column = 1 }
          && e.D.range.D.end_ = { D.line = 3; column = 11 }
      | None -> false);
+
   check "type_errors_take_precedence_over_ignored_fields"
-    (decode_err_contains
-       "\nmodel_context_window = \"wide\"\nunknown_key = true"
-       "invalid type: string \"wide\", expected i64");
+    (let contents = "\nmodel_context_window = \"wide\"\nunknown_key = true" in
+     (* strict_config.rs: the typed decode error wins over the
+        ignored unknown_key, located at the value token *)
+     match Ty.decode (parse contents) with
+     | Error e ->
+         e.Ty.path = [ "model_context_window" ]
+         && e.Ty.message = "invalid type: string \"wide\", expected i64"
+         &&
+         let range = D.value_range_for_key_path contents e.Ty.path in
+         range.D.start = { D.line = 2; column = 24 }
+         && range.D.end_ = { D.line = 2; column = 29 }
+         (* the unknown field is still there to be reported once the
+            type error is fixed *)
+         && (match strict_error "\nmodel_context_window = 100\nunknown_key = true" with
+            | Some e ->
+                e.D.path = "/tmp/config.toml"
+                && e.D.message = "unknown configuration field `unknown_key`"
+            | None -> false)
+     | Ok _ -> false);
+
   check "strict_config_rejects_unknown_feature_key"
     (match strict_error "\n[features]\nfoo = true" with
      | Some e ->
@@ -1017,6 +1035,7 @@ let () =
                 ^ "\nallow_unsigned_payload = true"
                 ^ String.sub src (!i + String.length needle)
                     (String.length src - !i - String.length needle)))));
+
   check "config_toml_deserializes_permission_profiles"
     (let src =
        "default_permissions = \"dev\"\n[permissions.dev]\n\
@@ -1037,8 +1056,56 @@ let () =
      in
      decode_ok src
      && raw_get [ "default_permissions" ] src = Some (T.String "dev")
-     && raw_get [ "permissions"; "dev"; "network"; "mode" ] src
-        = Some (T.String "full"));
+     &&
+     match raw_get [ "permissions"; "dev" ] src with
+     | Some profile_raw -> (
+         match Perm.decode_profile profile_raw with
+         | Ok profile ->
+             profile.Perm.description
+             = Some "Day-to-day workspace access."
+             && profile.Perm.extends = None
+             && (match profile.Perm.workspace_roots with
+                | Some roots ->
+                    List.sort compare roots
+                    = [ ("~/code/ignored", false); ("~/code/openai", true) ]
+                | None -> false)
+             && profile.Perm.credentials = None
+             &&
+             let get path = T.get_path path profile_raw in
+             get [ "filesystem"; ":minimal" ] = Some (T.String "read")
+             && get [ "filesystem"; "/tmp/secret.env" ]
+                = Some (T.String "deny")
+             && get [ "filesystem"; ":workspace_roots"; "." ]
+                = Some (T.String "write")
+             && get [ "filesystem"; ":workspace_roots"; "docs" ]
+                = Some (T.String "read")
+             && get [ "network"; "enabled" ] = Some (T.Boolean true)
+             && get [ "network"; "proxy_url" ]
+                = Some (T.String "http://127.0.0.1:43128")
+             && get [ "network"; "enable_socks5" ] = Some (T.Boolean false)
+             && get [ "network"; "transparent_tcp" ] = Some (T.Boolean false)
+             && get [ "network"; "allow_upstream_proxy" ]
+                = Some (T.Boolean false)
+             && get [ "network"; "mode" ] = Some (T.String "full")
+             && get [ "network"; "domains"; "openai.com" ]
+                = Some (T.String "allow")
+             && get [ "network"; "mitm"; "hooks"; "github_write"; "host" ]
+                = Some (T.String "api.github.com")
+             && get [ "network"; "mitm"; "hooks"; "github_write"; "methods" ]
+                = Some (T.Array [ T.String "POST"; T.String "PUT" ])
+             && get
+                  [ "network"; "mitm"; "hooks"; "github_write";
+                    "path_prefixes" ]
+                = Some (T.Array [ T.String "/repos/openai/" ])
+             && get [ "network"; "mitm"; "hooks"; "github_write"; "action" ]
+                = Some (T.Array [ T.String "strip_auth" ])
+             && get
+                  [ "network"; "mitm"; "actions"; "strip_auth";
+                    "strip_request_headers" ]
+                = Some (T.Array [ T.String "authorization" ])
+         | Error _ -> false)
+     | None -> false);
+
   check "config_toml_rejects_empty_mitm_action_reference_list"
     (decode_err_contains
        "default_permissions = \"workspace\"\n\
@@ -1478,6 +1545,7 @@ let () =
              server.Ty.default_tools_approval_mode = Some Ty.Approval_prompt
          | None -> false)
      | Error _ -> false);
+
   check "mcp_servers_toml_ignores_unknown_server_fields"
     (match
        mcp_result "command = \"docs-server\"\ntrust_level = \"trusted\"\n"
@@ -1486,7 +1554,23 @@ let () =
          stdio_of cfg = Some ("docs-server", [], None, [], None)
          && cfg.Mcp.environment_id = "local" && cfg.Mcp.enabled
          && not cfg.Mcp.required && cfg.Mcp.tools = []
+         (* full default server: the unknown trust_level is dropped
+            and every other field takes its serde default *)
+         && cfg.Mcp.auth = Mcp.Auth_oauth
+         && cfg.Mcp.startup_readiness = Mcp.Connection
+         && not cfg.Mcp.supports_parallel_tool_calls
+         && cfg.Mcp.tool_input_schema_max_bytes = None
+         && cfg.Mcp.omit_tools_from = None
+         && cfg.Mcp.disabled_reason = None
+         && cfg.Mcp.upstream_url = None
+         && cfg.Mcp.startup_timeout_sec = None
+         && cfg.Mcp.tool_timeout_sec = None
+         && cfg.Mcp.default_tools_approval_mode = None
+         && cfg.Mcp.enabled_tools = None && cfg.Mcp.disabled_tools = None
+         && cfg.Mcp.scopes = None && cfg.Mcp.oauth = None
+         && cfg.Mcp.oauth_resource = None
      | Error _ -> false);
+
   check "mcp_servers_toml_parses_tool_approval_override_for_reserved_name"
     (match
        mcp_result

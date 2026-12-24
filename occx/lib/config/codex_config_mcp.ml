@@ -627,27 +627,70 @@ type mcp_enterprise_managed_auth_config = {
   raw : T.value;
 }
 
+(* deny_unknown_fields on both tables; token_endpoint_auth_method
+   is the two-variant EMA enum (round 6: was dropped to None). *)
 let decode_enterprise_managed_auth raw =
-  match T.get "idp" raw with
-  | Some (T.Table _ as idp) ->
-      let* issuer = opt_string idp "issuer" in
-      let* client_id = opt_string idp "client_id" in
-      let* client_secret = opt_string idp "client_secret" in
-      (match (issuer, client_id) with
-      | Some issuer, Some client_id ->
-          Ok
-            {
-              idp =
-                {
-                  issuer;
-                  client_id;
-                  client_secret;
-                  token_endpoint_auth_method = None;
-                };
-              raw;
-            }
-      | _ -> Error "missing field `issuer` or `client_id`")
-  | _ -> Error "missing field `idp`"
+  let entries_of = function T.Table entries -> entries | _ -> [] in
+  match List.find_opt (fun (k, _) -> k <> "idp") (entries_of raw) with
+  | Some (k, _) -> Error (Printf.sprintf "unknown field `%s`" k)
+  | None -> (
+      match T.get "idp" raw with
+      | Some (T.Table _ as idp) -> (
+          match
+            List.find_opt
+              (fun (k, _) ->
+                not
+                  (List.mem k
+                     [
+                       "issuer";
+                       "client_id";
+                       "client_secret";
+                       "token_endpoint_auth_method";
+                     ]))
+              (entries_of idp)
+          with
+          | Some (k, _) -> Error (Printf.sprintf "unknown field `%s`" k)
+          | None ->
+              let* issuer = opt_string idp "issuer" in
+              let* client_id = opt_string idp "client_id" in
+              let* client_secret = opt_string idp "client_secret" in
+              let* token_endpoint_auth_method =
+                match T.get "token_endpoint_auth_method" idp with
+                | None -> Ok None
+                | Some (T.String "client_secret_basic") ->
+                    Ok (Some Client_secret_basic)
+                | Some (T.String "client_secret_post") ->
+                    Ok (Some Client_secret_post)
+                | Some (T.String other) ->
+                    Error (Printf.sprintf "unknown variant `%s`" other)
+                | Some v ->
+                    Error
+                      (Printf.sprintf
+                         "invalid type: %s, expected enum \
+                          McpEmaTokenEndpointAuthMethod"
+                         (T.type_name v))
+              in
+              match (issuer, client_id) with
+              | Some issuer, Some client_id ->
+                  Ok
+                    {
+                      idp =
+                        {
+                          issuer;
+                          client_id;
+                          client_secret;
+                          token_endpoint_auth_method;
+                        };
+                      raw;
+                    }
+              | None, _ -> Error "missing field `issuer`"
+              | _, None -> Error "missing field `client_id`")
+      | Some v ->
+          Error
+            (Printf.sprintf
+               "invalid type: %s, expected struct McpServerIdpOAuthConfig"
+               (T.type_name v))
+      | None -> Error "missing field `idp`")
 
 (* McpEmaCancellation: cooperative cancellation flag *)
 type mcp_ema_cancellation = { cancelled : bool ref }

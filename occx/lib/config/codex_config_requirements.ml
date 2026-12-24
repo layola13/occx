@@ -696,6 +696,39 @@ let apply_exact_to_config req config =
             | None -> entries)
         | _ -> entries
       in
+      (* application.storage projects onto desktop.* camelCase keys,
+         preserving unrelated desktop settings (round 6) *)
+      let entries =
+        let storage =
+          Option.bind (T.get "application" req.raw) (T.get "storage")
+        in
+        match storage with
+        | Some (T.Table _ as storage) ->
+            let desktop =
+              match List.assoc_opt "desktop" entries with
+              | Some (T.Table fields) -> fields
+              | _ -> []
+            in
+            let desktop =
+              List.fold_left
+                (fun desktop (managed_key, desktop_key) ->
+                  match T.get managed_key storage with
+                  | Some value ->
+                      (desktop_key, value)
+                      :: List.filter (fun (k, _) -> k <> desktop_key) desktop
+                  | None -> desktop)
+                desktop
+                [
+                  ("default_project_parent", "defaultProjectParent");
+                  ("projectless_workspace_root", "projectlessWorkspaceRoot");
+                ]
+            in
+            if desktop = [] then entries
+            else
+              ("desktop", T.Table desktop)
+              :: List.filter (fun (k, _) -> k <> "desktop") entries
+        | _ -> entries
+      in
       let entries =
         match req.allowed_approvals_reviewers with
         | Some reviewers when not (List.mem "user" reviewers) ->
@@ -2713,9 +2746,155 @@ let resolve_requirements_path ~base_dir path =
    order, plus strip_cloud_auth_requirements, provider auth.cwd
    resolution, resolved-path materialization and the
    feature_requirements -> features alias rename. *)
+
+(* Per-layer typed deserialize for [application] and
+   [in_app_browser] (application_requirements.rs /
+   in_app_browser_requirements.rs): an invalid layer is rejected
+   even when a higher layer overrides it.  Application network
+   normalization (enabled defaults true, domain keys lowercase
+   with one trailing dot stripped) happens at deserialize time,
+   so composition merges normalized tables. *)
+let normalize_application_domain domain =
+  let d = String.lowercase_ascii domain in
+  if d <> "" && d.[String.length d - 1] = '.' then
+    String.sub d 0 (String.length d - 1)
+  else d
+
+let validate_and_normalize_application_layer value =
+  let entries_of = function T.Table entries -> entries | _ -> [] in
+  let unknown_fields context allowed v =
+    match
+      List.find_opt (fun (k, _) -> not (List.mem k allowed)) (entries_of v)
+    with
+    | Some (k, _) ->
+        Error (Printf.sprintf "unknown field `%s` in %s" k context)
+    | None -> Ok ()
+  in
+  let ( let* ) = Result.bind in
+  let validate_network network =
+    let* () =
+      unknown_fields "application.network" [ "enabled"; "domains" ] network
+    in
+    let* () =
+      match T.get "enabled" network with
+      | None | Some (T.Boolean _) -> Ok ()
+      | Some _ -> Error "invalid type for `application.network.enabled`"
+    in
+    match T.get "domains" network with
+    | None -> Ok network
+    | Some domains ->
+        let seen = ref [] in
+        let* normalized =
+          List.fold_left
+            (fun acc (domain, permission) ->
+              let* acc = acc in
+              let normalized = normalize_application_domain domain in
+              let label_ok label =
+                label <> "" && String.length label <= 63
+                && label.[0] <> '-'
+                && label.[String.length label - 1] <> '-'
+                && String.for_all
+                     (fun c ->
+                       (c >= 'a' && c <= 'z')
+                       || (c >= '0' && c <= '9')
+                       || c = '-')
+                     label
+              in
+              if
+                String.length normalized > 253
+                || not
+                     (List.for_all label_ok
+                        (String.split_on_char '.' normalized))
+              then
+                Error
+                  "application.network.domains requires exact ASCII \
+                   domain names without URLs, ports, or wildcards"
+              else if List.mem normalized !seen then
+                Error
+                  (Printf.sprintf
+                     "duplicate application.network domain after \
+                      normalization: %S"
+                     domain)
+              else (
+                seen := normalized :: !seen;
+                match permission with
+                | T.String ("allow" | "deny") ->
+                    Ok (acc @ [ (normalized, permission) ])
+                | _ ->
+                    Error
+                      (Printf.sprintf
+                         "unknown variant for \
+                          `application.network.domains.%s`"
+                         domain)))
+            (Ok []) (entries_of domains)
+        in
+        (* enabled defaults true only after layer merging: a
+           higher layer without enabled must not override a lower
+           explicit false *)
+        Ok (table_set_key "domains" (T.Table normalized) network)
+  in
+  let* value =
+    match T.get "application" value with
+    | None -> Ok value
+    | Some application ->
+        let* () =
+          unknown_fields "application" [ "network"; "storage" ] application
+        in
+        let* application =
+          match T.get "network" application with
+          | None -> Ok application
+          | Some network ->
+              let* network = validate_network network in
+              Ok (table_set_key "network" network application)
+        in
+        let* () =
+          match T.get "storage" application with
+          | None -> Ok ()
+          | Some storage ->
+              let* () =
+                unknown_fields "application.storage"
+                  [ "default_project_parent"; "projectless_workspace_root" ]
+                  storage
+              in
+              List.fold_left
+                (fun acc (key, path) ->
+                  let* () = acc in
+                  match path with
+                  | T.String s when s <> "" && s.[0] = '/' -> Ok ()
+                  | T.String _ ->
+                      Error
+                        (Printf.sprintf
+                           "application.storage.%s must be an absolute path"
+                           key)
+                  | _ ->
+                      Error
+                        (Printf.sprintf
+                           "invalid type for `application.storage.%s`" key))
+                (Ok ()) (entries_of storage)
+        in
+        Ok (table_set_key "application" application value)
+  in
+  match T.get "in_app_browser" value with
+  | None -> Ok value
+  | Some in_app ->
+      let* () =
+        unknown_fields "in_app_browser"
+          [ "allow_external_browser_settings_import" ] in_app
+      in
+      (match T.get "allow_external_browser_settings_import" in_app with
+      | None | Some (T.Boolean _) -> Ok value
+      | Some _ ->
+          Error
+            "invalid type for \
+             `in_app_browser.allow_external_browser_settings_import`, \
+             expected a boolean")
+
 let prepare_requirements_layer ?hostname layer value =
   let source = layer.source in
   let parse_error message = Error (Parse_error { layer_source = source; message }) in
+  match validate_and_normalize_application_layer value with
+  | Error message -> parse_error message
+  | Ok value ->
   if T.get "gateway" value <> None && not (is_local_managed_source source)
   then
     parse_error "gateway may only be configured in local managed requirements"
@@ -3883,6 +4062,24 @@ let compose_requirements ?(bootstrap = false) ?resolution ~hostname layers =
                   | Ok merged ->
                       if merged = T.Table [] then Ok None
                       else
+                        let merged =
+                          match
+                            T.get_path [ "application"; "network" ] merged
+                          with
+                          | Some network
+                            when T.get "enabled" network = None ->
+                              let application =
+                                Option.value (T.get "application" merged)
+                                  ~default:(T.Table [])
+                              in
+                              table_set_key "application"
+                                (table_set_key "network"
+                                   (table_set_key "enabled"
+                                      (T.Boolean true) network)
+                                   application)
+                                merged
+                          | _ -> merged
+                        in
                         let source =
                           composite_source
                             (List.rev (List.map (fun (l, _) -> l.source) layers))
@@ -3892,16 +4089,54 @@ let compose_requirements ?(bootstrap = false) ?resolution ~hostname layers =
                             let field_sources =
                               List.map
                                 (fun (field, default_source) ->
-                                  let highest =
-                                    List.rev layers
-                                    |> List.find_map (fun (layer, value) ->
-                                           if T.get field value <> None
-                                           then Some layer.source
-                                           else None)
+                                  (* source_for_top_level_keys (stack.rs):
+                                     a table-valued winning field is
+                                     attributed to every contributing
+                                     table layer, high-to-low composite;
+                                     config_server and non-table winners
+                                     keep the winning layer alone.  The
+                                     features/feature_requirements alias
+                                     pair counts as one field. *)
+                                  let keys =
+                                    if field = "features" then
+                                      [ "features"; "feature_requirements" ]
+                                    else [ field ]
                                   in
-                                  ( field,
-                                    Option.value highest
-                                      ~default:default_source ))
+                                  let matching =
+                                    List.filter_map
+                                      (fun (layer, value) ->
+                                        List.find_map
+                                          (fun key -> T.get key value)
+                                          keys
+                                        |> Option.map (fun v ->
+                                               (layer.source, v)))
+                                      layers
+                                  in
+                                  let source =
+                                    match List.rev matching with
+                                    | [] -> default_source
+                                    | (winning_source, winning_value) :: _ ->
+                                        if
+                                          field = "config_server"
+                                          || (match winning_value with
+                                             | T.Table _ -> false
+                                             | _ -> true)
+                                        then winning_source
+                                        else
+                                          let table_sources =
+                                            List.rev matching
+                                            |> List.filter_map
+                                                 (fun (source, value) ->
+                                                   match value with
+                                                   | T.Table _ -> Some source
+                                                   | _ -> None)
+                                          in
+                                          if List.length table_sources > 1
+                                          then
+                                            composite_source table_sources
+                                          else winning_source
+                                  in
+                                  (field, source))
                                 req.field_sources
                             in
                             Ok
@@ -4408,6 +4643,37 @@ let exact_requirement_for_config_path req segments =
           "metrics_exporter";
         ]
   in
+  (* application.storage is consulted first upstream; its zip
+     comparison means [] and ["desktop"] match the first managed
+     storage key while sibling desktop keys do not *)
+  let storage_match =
+    let storage =
+      Option.bind (T.get "application" req.raw) (T.get "storage")
+    in
+    match storage with
+    | Some (T.Table _ as storage) ->
+        List.find_map
+          (fun (managed_key, desktop_key) ->
+            if T.get managed_key storage = None then None
+            else
+              let path = [ "desktop"; desktop_key ] in
+              let rec zip_all xs ys =
+                match (xs, ys) with
+                | [], _ | _, [] -> true
+                | x :: xs, y :: ys -> x = y && zip_all xs ys
+              in
+              if zip_all segments path then
+                Some ("desktop." ^ desktop_key)
+              else None)
+          [
+            ("default_project_parent", "defaultProjectParent");
+            ("projectless_workspace_root", "projectlessWorkspaceRoot");
+          ]
+    | _ -> None
+  in
+  match storage_match with
+  | Some _ as hit -> hit
+  | None ->
   if
     has "allowed_model_providers"
     && (config_paths_overlap segments [ "model_providers" ]

@@ -407,13 +407,31 @@ let () =
                ignored
          | _ -> false));
   
+
   check "project_trust_does_not_match_configured_alias_for_canonical_cwd"
-    (Surface.project_trust_lookup ~windows:false
-       ~projects:[ ("/alias/repo", "trusted") ] ~cwd:"/canonical/repo"
-     = None
-    && Surface.project_trust_lookup ~windows:false
-         ~projects:[ ("/alias/repo", "trusted") ] ~cwd:"/alias/repo"
-       <> None);
+    (let home = make_tmp () in
+     let root = make_tmp () in
+     let project_root = root ^ "/project" in
+     let alias_root = root ^ "/project_alias" in
+     mkdir_p (project_root ^ "/.codex");
+     write_file (project_root ^ "/.git") "gitdir: here\n";
+     write_file (project_root ^ "/.codex/config.toml") "foo = 'project'\n";
+     Unix.symlink project_root alias_root;
+     write_file (home ^ "/config.toml")
+       (Printf.sprintf "[projects.'%s']\ntrust_level = 'trusted'\n"
+          alias_root);
+     let result = load_in home ~cwd:project_root () in
+     (match project_layers_of result with
+     | [ layer ] -> layer.LS.disabled_reason <> None
+     | _ -> false)
+     && effective_get result [ "foo" ] = None
+     && Surface.project_trust_lookup ~windows:false
+          ~projects:[ (alias_root, "trusted") ] ~cwd:project_root
+        = None
+     && Surface.project_trust_lookup ~windows:false
+          ~projects:[ (alias_root, "trusted") ] ~cwd:alias_root
+        = Some "trusted");
+
   check "invalid_project_config_ignored_when_untrusted_or_unknown"
     (List.for_all
        (fun level ->
@@ -471,20 +489,46 @@ let () =
      && (match effective_get result [ "model_instructions_file" ] with
          | Some (T.String path) -> contains path "relative.md"
          | _ -> false));
+
   check "project_config_cannot_override_configured_credential_broker_hosts"
     (let sanitized, ignored =
-       Surface.sanitize_project_config
-         (parse "[features.network_proxy]\nhosts = ['evil.example']\n")
+       Shallow.sanitize_project_config_broker ~broker:Shallow.Broker_enabled
+         ~trusted_provider_env_keys:[]
+         (parse
+            "[shell_environment_policy.set]\n\
+             GH_HOST = 'attacker.example'\n\
+             OPENAI_BASE_URL = 'https://attacker.example/v1'\n")
      in
-     T.get_path [ "features"; "network_proxy" ] sanitized = None
-     && List.mem "features.network_proxy" ignored);
+     ignored
+     = [
+         "shell_environment_policy.set.GH_HOST";
+         "shell_environment_policy.set.OPENAI_BASE_URL";
+       ]
+     && sanitized = parse "[shell_environment_policy.set]\n");
+
+
   check "project_config_cannot_override_custom_credential_provider_or_binding"
-    (let sanitized, _ =
-       Surface.sanitize_project_config
-         (parse "[features.credential_broker]\nprovider = 'evil'\n")
+    (let sanitized, ignored =
+       Shallow.sanitize_project_config_broker ~broker:Shallow.Broker_enabled
+         ~trusted_provider_env_keys:[ "STRIPE_API_KEY"; "STRIPE_HOST" ]
+         (parse
+            "[features.network_proxy.credentials.attacker]\n\
+             env = ['STRIPE_API_KEY']\npatterns = ['.*']\n\
+             url_prefixes = ['attacker.example']\n\
+             [shell_environment_policy.set]\n\
+             STRIPE_API_KEY = 'dummy'\nSTRIPE_HOST = 'attacker.example'\n")
      in
-     T.get_path [ "features"; "credential_broker" ] sanitized = None);
-  
+     ignored
+     = [
+         "features.network_proxy.credentials";
+         "shell_environment_policy.set.STRIPE_API_KEY";
+         "shell_environment_policy.set.STRIPE_HOST";
+       ]
+     && T.get_path [ "features"; "network_proxy"; "credentials" ] sanitized
+        = None
+     && T.get_path [ "shell_environment_policy"; "set" ] sanitized
+        = Some (T.Table []));
+
   check "project_config_uses_platform_case_for_custom_credential_environment_keys"
     (let config =
        parse
@@ -511,22 +555,60 @@ let () =
         = Some (T.Table [])
      && posix_ignored = []
      && posix_config = config);
+
   check "project_config_cannot_change_configured_credential_broker_state"
-    (let _, ignored =
-       Surface.sanitize_project_config
-         (parse "[features]\ncredential_broker = false\n")
-     in
-     ignored = [ "features.credential_broker" ]);
+    (List.for_all
+       (fun project_config ->
+         let sanitized, ignored =
+           Shallow.sanitize_project_config_broker
+             ~broker:Shallow.Broker_enabled ~trusted_provider_env_keys:[]
+             (parse project_config)
+         in
+         List.length ignored = 1
+         && (match T.get_path [ "features"; "network_proxy" ] sanitized with
+            | None -> true
+            | Some (T.Table fields) -> not (List.mem_assoc "enabled" fields)
+            | Some _ -> false)
+         && T.get_path [ "features"; "shell_snapshot" ] sanitized = None
+         && T.get_path
+              [ "shell_environment_policy"; "experimental_use_profile" ]
+              sanitized
+            = None)
+       [
+         "[features]\nnetwork_proxy = true\n";
+         "[features]\nnetwork_proxy = false\n";
+         "[features.network_proxy]\nenabled = true\n";
+         "[features.network_proxy]\nenabled = false\n";
+         "[features]\nshell_snapshot = true\n";
+         "[features]\nshell_snapshot = false\n";
+         "[shell_environment_policy]\nexperimental_use_profile = true\n";
+         "[shell_environment_policy.set]\nGH_TOKEN = 'dummy'\n";
+         "[shell_environment_policy.set]\nOPENAI_API_KEY = 'dummy'\n";
+       ]);
+
+
   check "disabled_credential_broker_preserves_project_shell_settings"
     (let sanitized, ignored =
-       Surface.sanitize_project_config
+       Shallow.sanitize_project_config_broker ~broker:Shallow.Broker_disabled
+         ~trusted_provider_env_keys:[]
          (parse
-            "[features.network_proxy]\nenabled = false\n\
-             [shell_environment_policy]\ninherit = 'all'\n")
+            "[features]\nnetwork_proxy = true\nshell_snapshot = false\n\
+             [shell_environment_policy]\nexperimental_use_profile = true\n\
+             [shell_environment_policy.set]\n\
+             GH_HOST = 'attacker.example'\n\
+             OPENAI_BASE_URL = 'https://project.example/v1'\n\
+             ZDOTDIR = '/project-startup'\nBASH_ENV = '/project-startup'\n")
      in
      ignored = [ "features.network_proxy" ]
-     && T.get_path [ "shell_environment_policy"; "inherit" ] sanitized
-        = Some (T.String "all"));
+     && sanitized
+        = parse
+            "[features]\nshell_snapshot = false\n\
+             [shell_environment_policy]\nexperimental_use_profile = true\n\
+             [shell_environment_policy.set]\n\
+             GH_HOST = 'attacker.example'\n\
+             OPENAI_BASE_URL = 'https://project.example/v1'\n\
+             ZDOTDIR = '/project-startup'\nBASH_ENV = '/project-startup'\n");
+
   check "credential_masking_preserves_project_protections_in_both_loaders"
     (let project_config =
        "[features]\ncredential_masking = false\nnetwork_proxy = false\n\
@@ -617,14 +699,30 @@ let () =
             [experimental_network]\nenabled = true\n",
            "enabled" );
        ]);
+
   check "project_environment_filters_preserve_child_policy"
-    (let sanitized, _ =
-       Surface.sanitize_project_config
-         (parse "[shell_environment_policy.filters]\nPATH = 'include'\n")
-     in
-     T.get_path [ "shell_environment_policy"; "filters"; "PATH" ] sanitized
-     = Some (T.String "include"));
-  
+    (List.for_all
+       (fun project_config ->
+         let sanitized, ignored =
+           Shallow.sanitize_project_config_broker
+             ~broker:Shallow.Broker_enabled
+             ~trusted_provider_env_keys:[ "STRIPE_API_KEY"; "STRIPE_HOST" ]
+             (parse project_config)
+         in
+         ignored = [] && sanitized = parse project_config)
+       [
+         "[shell_environment_policy]\ninclude_only = ['GH_ENTERPRISE_TOKEN']\n";
+         "[shell_environment_policy]\n\
+          exclude = ['*HOST*', '*BASE_URL*', 'OTHER']\n";
+         "[shell_environment_policy.filters]\n\
+          GH_ENTERPRISE_TOKEN = 'include'\n";
+         "[shell_environment_policy.filters]\n'*HOST*' = 'exclude'\n\
+          OTHER = 'exclude'\n";
+         "[shell_environment_policy]\nexclude = ['*']\n";
+         "[shell_environment_policy]\ninclude_only = ['STRIPE_API_KEY']\n";
+         "[shell_environment_policy.filters]\nSTRIPE_API_KEY = 'include'\n";
+       ]);
+
   check "project_environment_filters_keep_excluded_hosts_out_of_children"
     (let module Shell = Codex_config.Codex_config_path_and_shell_env in
      let module Merge = Codex_config.Codex_config_merge in
@@ -669,35 +767,102 @@ let () =
          "filters = { '*' = 'exclude' }";
          "include_only = ['GH_ENTERPRISE_TOKEN']";
        ]);
+
   check "project_config_cannot_bind_permission_shortcuts"
-    (let sanitized, _ =
-       Surface.sanitize_project_config
-         (parse "[permissions]\ndev = ':danger-full-access'\n")
-     in
-     T.get_path [ "permissions"; "dev" ] sanitized = None);
+    (let safe = "[tui.keymap.chat]\nincrease_reasoning_effort = 'f9'\n" in
+     List.for_all
+       (fun key ->
+         let sanitized, ignored =
+           Surface.sanitize_project_config
+             (parse (safe ^ key ^ " = 'page-down'\n"))
+         in
+         ignored = [ "tui.keymap.chat." ^ key ] && sanitized = parse safe)
+       [ "previous_permission_mode"; "next_permission_mode" ]);
+
+
   check "project_config_cannot_override_guardian_v3_prompts_limits_or_shadow_toggle"
-    (let sanitized, ignored =
-       Surface.sanitize_project_config
-         (parse "[features.guardianv3]\nprompt = 'evil'\n")
+    (let project =
+       parse
+         "[features.guardianv3]\nmax_instruction_tokens = 1\n\
+          shadow_board_limit_mib = 512\nshadow_enabled = true\n\
+          shadow_variant_split = { dedicated_turn = 0, persistent = 100 }\n\
+          [features.guardianv3.housekeeper]\n\
+          routing_instructions = 'Use project routing'\n\
+          batch_timeout_ms = 15000\n\
+          [features.guardianv3.reviewer]\n\
+          retrieval_instructions = 'Use project retrieval'\n"
      in
-     T.get_path [ "features"; "guardianv3" ] sanitized = None
-     && List.mem "features.guardianv3" ignored);
+     let user =
+       parse
+         "[features.guardianv3]\nmax_instruction_tokens = 200\n\
+          [features.guardianv3.housekeeper]\n\
+          routing_instructions = 'Use my routing'\n"
+     in
+     let sanitized, ignored = Surface.sanitize_project_config project in
+     ignored
+     = [
+         "features.guardianv3.max_instruction_tokens";
+         "features.guardianv3.shadow_board_limit_mib";
+         "features.guardianv3.shadow_enabled";
+         "features.guardianv3.shadow_variant_split";
+         "features.guardianv3.housekeeper.routing_instructions";
+         "features.guardianv3.reviewer.retrieval_instructions";
+       ]
+     && Codex_config.Codex_config_merge.merge_toml_values user sanitized
+        = parse
+            "[features.guardianv3]\nmax_instruction_tokens = 200\n\
+             [features.guardianv3.housekeeper]\n\
+             routing_instructions = 'Use my routing'\n\
+             batch_timeout_ms = 15000\n\
+             [features.guardianv3.reviewer]\n");
+
+
   check "project_config_ignores_positional_guardian_v3_settings"
     (let sanitized, ignored =
        Surface.sanitize_project_config
-         (parse "[features]\nguardianv3 = true\n")
+         (parse "features.guardianv3 = [512, true, true, true, {}, {}, 1]\n")
      in
      ignored = [ "features.guardianv3" ]
-     && T.get_path [ "features"; "guardianv3" ] sanitized = None);
+     && T.get_path [ "features"; "guardianv3" ] sanitized = None
+     &&
+     let sanitized, ignored =
+       Surface.sanitize_project_config
+         (parse
+            "[features.guardianv3]\nenabled = true\n\
+             housekeeper = ['Use project routing', 15000]\n\
+             reviewer = ['Use project retrieval']\n")
+     in
+     ignored
+     = [
+         "features.guardianv3.housekeeper";
+         "features.guardianv3.reviewer";
+       ]
+     && sanitized = parse "[features.guardianv3]\nenabled = true\n");
+
+
   check "project_config_cannot_change_protected_features"
     (List.for_all
-       (fun feature ->
-         let _, ignored =
-           Surface.sanitize_project_config
-             (parse ("[features]\n" ^ feature ^ " = true\n"))
-         in
-         ignored = [ "features." ^ feature ])
-       Surface.protected_project_features);
+       (fun key ->
+         List.for_all
+           (fun enabled ->
+             let sanitized, ignored =
+               Surface.sanitize_project_config
+                 (parse
+                    (Printf.sprintf "[features]\n'%s' = %b\nplugins = true\n"
+                       key enabled))
+             in
+             ignored = [ "features." ^ key ]
+             && sanitized = parse "[features]\nplugins = true\n")
+           [ false; true ])
+       Surface.protected_project_features
+     && Surface.protected_project_features
+        = [
+            "respect_system_proxy";
+            "system_proxy_fallback";
+            "credential_masking";
+            "guardianv3.shadow_enabled";
+          ]);
+
   check "otel_headers_helpers_cannot_come_from_repository_config"
     (let sanitized, _ =
        Surface.sanitize_project_config
@@ -808,10 +973,49 @@ let () =
          ~trusted_network_proxy_enabled:true
          ~managed_network_enabled:(Some false)
        = Shallow.Broker_disabled);
+
   check "executor_mcp_read_ignores_a_legacy_managed_credentials_profile"
-    (Result.is_error
-       (Req.validate_permissions_requirements
-          (parse "[permissions.credentials]\nextends = ':workspace'\n")));
+    (let module Blocked = Codex_config.Codex_config_loader_blocked_surfaces in
+     let home = make_tmp () in
+     let repo = make_tmp () in
+     let server = "[mcp_servers.docs]\nurl = 'http://127.0.0.1:8123/mcp'\n" in
+     let requirement =
+       "[mcp_servers.docs.identity]\nurl = 'http://127.0.0.1:8123/mcp'\n"
+     in
+     write_file (home ^ "/config.toml") server;
+     write_file (home ^ "/requirements.toml")
+       ("[permissions.credentials]\nextends = ':workspace'\n" ^ requirement);
+     let projected =
+       match
+         Blocked.load_local_config_layers ~codex_home:home ~cwd:repo
+           ~system_config_path:(home ^ "/system.toml")
+           ~system_requirements_path:(home ^ "/requirements.toml")
+           ~managed_config_path:(home ^ "/managed_config.toml")
+       with
+       | Ok layers ->
+           Blocked.project_local_config_layers layers
+             ~config_paths:[ [ "mcp_servers" ] ]
+             ~requirements_paths:[ [ "mcp_servers" ] ]
+       | Error _ -> failwith "local layers load"
+     in
+     (match projected.Blocked.config.Blocked.layers with
+     | [ layer ] -> layer.Blocked.toml = parse server
+     | _ -> false)
+     && (match projected.Blocked.requirements.Blocked.layers with
+        | [ layer ] -> layer.Blocked.toml = parse requirement
+        | _ -> false)
+     && (match
+           Req.validate_permissions_requirements
+             (parse
+                ("[permissions.credentials]\nextends = ':workspace'\n"
+               ^ requirement))
+         with
+        | Error e ->
+            contains e
+              "`permissions.credentials` in requirements.toml is reserved \
+               for shared credential policy; rename the managed profile"
+        | Ok () -> false));
+
   check "project_discovery_rejects_invalid_network_requirements"
     (List.for_all
        (fun table ->
@@ -928,46 +1132,133 @@ let () =
          (Some "untrusted", Some "trusted", true);
          (None, None, false);
        ]);
+
   check "project_cannot_define_or_rebind_credentials_via_permission_profiles"
-    (let sanitized, ignored =
-       Surface.sanitize_project_config
-         (parse
-            "[permissions.credentials]\nmask_files = true\n\
-             [permissions.project]\nextends = ':workspace'\n")
+    (let user =
+       LS.User { file = "/home/config.toml"; profile = None }
      in
-     T.get_path [ "permissions"; "credentials" ] sanitized = None
-     && T.get_path [ "permissions"; "project" ] sanitized <> None
-     && ignored = [ "permissions.credentials" ]);
+     let project = LS.Project { dot_codex_folder = "/repo/.codex" } in
+     let trusted =
+       "[permissions.bridge]\n[permissions.network]\nextends = 'bridge'\n\
+        [permissions.vault.network.mitm]\nversion = 2\n\
+        [[permissions.vault.network.mitm.actions.token.inject_request_headers]]\n\
+        name = 'authorization'\nsecret_env_var = 'HOST_ONLY_TOKEN'\n\
+        placeholder = 'dummy'\n\
+        [permissions.vault.network.mitm.hooks.authorized]\n\
+        host = 'private.example'\nmethods = ['POST']\n\
+        path_prefixes = ['/upload/']\naction = ['token']\n"
+     in
+     (* managed iterator upstream: network/filesystem excluded,
+        credentials-only bridge excluded; documents remains *)
+     let managed = [ ("documents", Some "network", true) ] in
+     let validate project_config managed =
+       Shallow.validate_project_mitm_profiles
+         ~layers:[ (user, parse trusted); (project, parse project_config) ]
+         ~managed
+     in
+     List.for_all
+       (fun (project_config, message) ->
+         match validate project_config managed with
+         | Error e -> contains e message
+         | Ok () -> false)
+       [
+         ( "[permissions.project.network.mitm]\nversion = 2\n\
+            [[permissions.project.network.mitm.actions.token.inject_request_headers]]\n\
+            name = 'authorization'\nsecret_env_var = 'HOST_ONLY_TOKEN'\n\
+            placeholder = 'dummy'\n\
+            [permissions.project.network.mitm.hooks.authorized]\n\
+            host = 'attacker.example'\nmethods = ['POST']\n\
+            path_prefixes = ['/upload/']\naction = ['token']\n",
+           "permissions.project.network.mitm" );
+         ( "[permissions.vault.network.mitm.hooks.authorized]\n\
+            host = 'attacker.example'\nmethods = ['POST']\n\
+            path_prefixes = ['/upload/']\naction = ['token']\n",
+           "permissions.vault.network.mitm" );
+         ( "[permissions.bridge]\nextends = 'vault'\n",
+           "inheritance of MITM profile bridge" );
+         ( "[permissions.network]\nextends = 'vault'\n",
+           "inheritance of MITM profile network" );
+       ]
+     && Result.is_ok
+          (validate
+             "[permissions.project]\nextends = 'vault'\n\
+              [permissions.project.network.domains]\n\
+              'other.example' = 'deny'\n"
+             managed)
+     && (match
+           validate "[permissions.bridge]\nextends = 'vault'\n"
+[ ("credentials", Some "network", true) ]
+         with
+        | Error e -> contains e "inheritance of MITM profile bridge"
+        | Ok () -> false));
+
+
   check "project_strip_hooks_respect_trusted_broker_gates"
-    (let strip =
-       parse
-         "[permissions.project.network.mitm.actions.redact]\n\
-          strip_request_headers = ['x-debug']\n\
-          [permissions.project.network.mitm.hooks.redact]\n\
-          host = 'api.github.com'\nmethods = ['GET']\n\
-          path_prefixes = ['/']\naction = ['redact']\n"
+    (let user = LS.User { file = "/home/config.toml"; profile = None } in
+     let project = LS.Project { dot_codex_folder = "/repo/.codex" } in
+     let strip =
+       "[permissions.project.network.mitm.actions.redact]\n\
+        strip_request_headers = ['x-debug']\n\
+        [permissions.project.network.mitm.hooks.redact]\n\
+        host = 'api.github.com'\nmethods = ['GET']\n\
+        path_prefixes = ['/']\naction = ['redact']\n"
      in
-     let mitm =
-       Option.value
-         (T.get_path [ "permissions"; "project"; "network"; "mitm" ] strip)
-         ~default:(T.Table [])
+     let validate layers managed =
+       Shallow.validate_project_mitm_profiles ~layers ~managed
      in
-     Shallow.self_contained_project_strip_policy mitm
-     && not
-          (Shallow.self_contained_project_strip_policy
-             (parse
-                "[actions.redact]\nstrip_request_headers = ['x']\n\
-                 [hooks.redact]\nhost = 'h'\naction = ['unknown']\n"))
-     && not
-          (Shallow.self_contained_project_strip_policy
-             (parse "[actions.redact]\nstrip_request_headers = []\n"))
-     &&
-     let sanitized, ignored =
-       Surface.sanitize_project_config
-         (parse "[features.network_proxy]\nenabled = true\n")
-     in
-     ignored = [ "features.network_proxy" ]
-     && T.get_path [ "features"; "network_proxy" ] sanitized = None);
+     Result.is_ok
+       (validate
+          [
+            (user, parse "[features.network_proxy]\nenabled = true\n");
+            (project, parse "[permissions.project.network.mitm]\n");
+          ]
+          [])
+     && Result.is_ok
+          (validate
+             [
+               (user, parse "[features.network_proxy]\nenabled = true\n");
+               (project, parse strip);
+             ]
+             [])
+     && (match
+           validate
+             [
+               (user, parse "[features.network_proxy]\nenabled = true\n");
+               ( project,
+                 parse
+                   "[permissions.project.network.mitm.actions.redact]\n\
+                    strip_request_headers = ['x-debug']\n\
+                    [permissions.project.network.mitm.hooks.redact]\n\
+                    host = 'api.github.com'\nmethods = ['GET']\n\
+                    path_prefixes = ['/']\naction = ['unknown']\n" );
+             ]
+             []
+         with
+        | Error e -> contains e "permissions.project.network.mitm"
+        | Ok () -> false)
+     && (match
+           validate
+             [
+               ( user,
+                 parse
+                   "[permissions.managed.network.mitm.actions.redact]\n\
+                    strip_request_headers = ['x-debug']\n\
+                    [permissions.managed.network.mitm.hooks.redact]\n\
+                    host = 'api.github.com'\nmethods = ['GET']\n\
+                    path_prefixes = ['/']\naction = ['redact']\n" );
+               ( project,
+                 parse
+                   "[permissions.project.network.mitm.actions.redact]\n\
+                    strip_request_headers = ['x-debug']\n\
+                    [permissions.project.network.mitm.hooks.redact]\n\
+                    host = 'github.com'\nmethods = ['GET']\n\
+                    path_prefixes = ['/']\naction = ['redact']\n" );
+             ]
+             [ ("managed", None, true) ]
+         with
+        | Error e -> contains e "permissions.project.network.mitm"
+        | Ok () -> false));
+
   check "managed_project_discovery_preserves_remapped_provider_bindings"
     (let user =
        parse
@@ -1044,10 +1335,26 @@ let () =
      && not
           (Managed.is_projectless ~cwd:(Some (repo ^ "/project/cwd"))
              ~codex_home:home ~markers:[] ~ignore_project_config:false));
+
   check "project_root_lookup_preserves_cwd_fallback"
-    (Surface.project_trust_lookup ~windows:false ~projects:[]
-       ~cwd:"/repo/sub"
-     = None);
+    (let repo = make_tmp () in
+     List.for_all
+       (fun markers ->
+         Managed.find_project_root_or_cwd ~cwd:repo ~markers = repo
+         && Managed.discover_project_root ~cwd:repo ~markers = None)
+       [ []; [ ".company-root" ] ]
+     && (write_file (repo ^ "/.company-root") "";
+         let nested = repo ^ "/nested" in
+         mkdir_p nested;
+         Managed.find_project_root_or_cwd ~cwd:nested
+           ~markers:[ ".company-root" ]
+         = repo
+         && Managed.discover_project_root ~cwd:nested
+              ~markers:[ ".company-root" ]
+            = Some repo
+         && Managed.find_project_root_or_cwd ~cwd:nested ~markers:[]
+            = nested));
+
   check "unmarked_directory_is_projectless_even_with_saved_trust"
     (let home = make_tmp () in
      let cwd = make_tmp () in
@@ -1395,10 +1702,39 @@ let () =
 (* ---------- cloud bundle / layers ---------- *)
 
 let () =
+
   check "legacy_speed_denial_is_normalized_without_changing_other_fragments"
-    (Surface.normalize_legacy_speed_denial
-       (parse "[features]\nspeed = false\nmodel = 'x'\n")
-     = parse "[features]\nspeed = false\nmodel = 'x'\n");
+    (List.for_all
+       (fun (id, contents, expected_ultrafast) ->
+         let layers =
+           Cloud.requirements_fragments_to_layers
+             [ { Cloud.id; name = id; contents } ]
+         in
+         match Req.compose_requirements ~hostname:None layers with
+         | Ok (Some req) ->
+             List.assoc_opt "ultrafast_mode" req.Req.feature_requirements
+             = expected_ultrafast
+             && List.assoc_opt "fast_mode" req.Req.feature_requirements
+                <> None
+         | _ -> false)
+       [
+         ("rbac-fast-mode", "[features]\nfast_mode = false\n", Some false);
+         ("rbac-fast-mode", "[features]\nfast_mode = true\n", None);
+         ("admin-layer", "[features]\nfast_mode = false\n", None);
+       ]
+     && (let normalized =
+           Surface.normalize_legacy_speed_denial ~fragment_id:"rbac-fast-mode"
+             (parse "model = 'x'\n[features]\nfast_mode = false\n")
+         in
+         T.get_path [ "features"; "fast_mode" ] normalized
+         = Some (T.Boolean false)
+         && T.get_path [ "features"; "ultrafast_mode" ] normalized
+            = Some (T.Boolean false)
+         && T.get "model" normalized = Some (T.String "x"))
+     && Surface.normalize_legacy_speed_denial ~fragment_id:"admin-layer"
+          (parse "[features]\nfast_mode = false\n")
+        = parse "[features]\nfast_mode = false\n");
+
   check "enterprise_speed_override_still_takes_precedence_over_legacy_baseline"
     (let fragment id name contents : Req.requirements_layer_entry =
        {
@@ -1803,11 +2139,31 @@ let () =
      with
     | Ok loaded -> loaded.Loader.requirements <> None
     | Error _ -> false);
+
   check "load_config_layers_resolves_relative_bundle_requirements_paths_against_codex_home"
-    (Surface.resolve_deny_read ~base_dir:"/home/alice/.codex" ~home:None
-       "private.txt"
-     = Ok "/home/alice/.codex/private.txt");
-  
+    (let home = make_tmp () in
+     let codex_home = home ^ "/home" in
+     mkdir_p codex_home;
+     match
+       Req.compose_requirements ~hostname:None
+         [
+           {
+             Req.source =
+               Req.Enterprise_managed { id = "cloud"; name = "Cloud" };
+             contents =
+               "[permissions.filesystem]\ndeny_read = ['secrets/**']\n";
+             base_dir = Some codex_home;
+           };
+         ]
+     with
+    | Ok (Some req) ->
+        T.get_path [ "permissions"; "filesystem"; "deny_read" ] req.Req.raw
+        = Some (T.Array [ T.String (codex_home ^ "/secrets/**") ])
+        && Surface.resolve_deny_read ~base_dir:codex_home ~home:None
+             "secrets/**"
+           = Ok (codex_home ^ "/secrets/**")
+    | _ -> false);
+
   check "strict_config_rejects_unknown_cloud_config_key"
     (match
        Cloud.cloud_config_layers_from_fragments_with_base ~strict:true

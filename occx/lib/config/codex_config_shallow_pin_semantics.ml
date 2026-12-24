@@ -25,6 +25,8 @@
    surfaces them. *)
 
 module T = Codex_toml
+module LS = Codex_config_layer_source
+module Merge = Codex_config_merge
 
 (* ---------- filesystem helpers (native POSIX host) ---------- *)
 
@@ -666,6 +668,163 @@ let self_contained_project_strip_policy mitm =
       in
       List.for_all action_ok actions && List.for_all hook_ok hooks
   | _ -> false
+
+(* project_permission_views + validate_project_mitm_profiles
+   (loader/mod.rs, round 6): compare the permission layers with
+   and without the repository's overrides.  A trusted repository
+   can configure its sandbox, but cannot bind host credentials to
+   a new destination: any project change to a profile's
+   network.mitm (or its hook name set) is rejected unless there is
+   no trusted/managed MITM anywhere and the project policy is a
+   self-contained strip-only policy; inheritance (extends) of a
+   credential-bearing profile and its ancestors cannot change.
+   [layers] is low-to-high (source, config); [managed] carries
+   (name, parent, has_mitm) for managed profiles. *)
+let project_permission_views layers =
+  let with_permissions =
+    List.filter_map
+      (fun (source, config) ->
+        Option.map
+          (fun permissions -> (source, permissions))
+          (T.get "permissions" config))
+      layers
+  in
+  if
+    not
+      (List.exists
+         (fun (source, _) ->
+           match source with LS.Project _ -> true | _ -> false)
+         with_permissions)
+  then None
+  else
+    let overlay permissions = T.Table [ ("permissions", permissions) ] in
+    let trusted, effective =
+      List.fold_left
+        (fun (trusted, effective) (source, permissions) ->
+          let effective =
+            Merge.merge_toml_values effective (overlay permissions)
+          in
+          let trusted =
+            match source with
+            | LS.Project _ -> trusted
+            | _ -> Merge.merge_toml_values trusted (overlay permissions)
+          in
+          (trusted, effective))
+        (T.Table [], T.Table []) with_permissions
+    in
+    Some (trusted, effective)
+
+let validate_project_mitm_profiles ~layers ~managed =
+  match project_permission_views layers with
+  | None -> Ok ()
+  | Some (trusted, effective) ->
+      let profiles_of view =
+        match T.get "permissions" view with
+        | Some (T.Table entries) -> entries
+        | _ -> []
+      in
+      let trusted_profiles = profiles_of trusted in
+      let effective_profiles = profiles_of effective in
+      let mitm_of profile =
+        Option.bind profile (fun p ->
+            Option.bind (T.get "network" p) (T.get "mitm"))
+      in
+      let hook_names mitm =
+        match Option.bind mitm (T.get "hooks") with
+        | Some (T.Table hooks) -> List.map fst hooks
+        | _ -> []
+      in
+      let has_trusted_mitm =
+        List.exists
+          (fun (_, profile) -> mitm_of (Some profile) <> None)
+          trusted_profiles
+        || List.exists (fun (_, _, has_mitm) -> has_mitm) managed
+      in
+      let profile_names =
+        List.sort_uniq String.compare
+          (List.map fst trusted_profiles @ List.map fst effective_profiles)
+      in
+      let credential_profiles = ref [] in
+      let trusted_parents = ref [] in
+      let effective_parents = ref [] in
+      let rec check_profiles = function
+        | [] -> Ok ()
+        | name :: rest ->
+            let original = List.assoc_opt name trusted_profiles in
+            let merged = List.assoc_opt name effective_profiles in
+            let original_mitm = mitm_of original in
+            let merged_mitm = mitm_of merged in
+            let changed =
+              original_mitm <> merged_mitm
+              || hook_names original_mitm <> hook_names merged_mitm
+            in
+            if
+              changed
+              && (has_trusted_mitm
+                 || not
+                      (match merged_mitm with
+                      | Some mitm -> self_contained_project_strip_policy mitm
+                      | None -> false))
+            then
+              Error
+                (Printf.sprintf
+                   "project configuration cannot change \
+                    permissions.%s.network.mitm"
+                   name)
+            else begin
+              if original_mitm <> None then
+                credential_profiles := name :: !credential_profiles;
+              trusted_parents :=
+                ( name,
+                  Option.bind original (T.get "extends") )
+                :: !trusted_parents;
+              effective_parents :=
+                (name, Option.bind merged (T.get "extends"))
+                :: !effective_parents;
+              check_profiles rest
+            end
+      in
+      let ( let* ) = Result.bind in
+      let* () = check_profiles profile_names in
+      List.iter
+        (fun (name, parent, has_mitm) ->
+          if has_mitm then
+            credential_profiles := name :: !credential_profiles;
+          let parent = Option.map (fun p -> T.String p) parent in
+          trusted_parents := (name, parent) :: !trusted_parents;
+          effective_parents := (name, parent) :: !effective_parents)
+        managed;
+      let visited = ref [] in
+      let rec walk = function
+        | [] -> Ok ()
+        | name :: rest ->
+            if List.mem name !visited then walk rest
+            else begin
+              visited := name :: !visited;
+              let trusted_parent =
+                Option.value (List.assoc_opt name !trusted_parents)
+                  ~default:None
+              in
+              let effective_parent =
+                Option.value (List.assoc_opt name !effective_parents)
+                  ~default:None
+              in
+              if trusted_parent <> effective_parent then
+                Error
+                  (Printf.sprintf
+                     "project configuration cannot change inheritance of \
+                      MITM profile %s"
+                     name)
+              else
+                let rest =
+                  match trusted_parent with
+                  | Some (T.String parent) -> parent :: rest
+                  | _ -> rest
+                in
+                walk rest
+            end
+      in
+      walk !credential_profiles
 
 (* ---------- plugin edit symlink following (plugin_edit.rs) ---------- *)
 

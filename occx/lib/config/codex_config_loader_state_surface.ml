@@ -18,6 +18,9 @@ module State = Codex_config_layer_stack_state
 module Ext = Codex_config_extensions
 module Merge = Codex_config_merge
 module Req = Codex_config_requirements
+module Shallow = Codex_config_shallow_pin_semantics
+module Ema = Codex_config_ema_authority
+module Hooks = Codex_config_hook_handler_config
 
 let entries_of = function T.Table entries -> entries | _ -> []
 let get key value = T.get key value
@@ -75,24 +78,12 @@ let validate_catalog_layout layout =
 (* ---------- hook_config.rs / protocol hooks ---------- *)
 
 let hook_handler_types = [ "command"; "mcp_tool"; "prompt"; "agent" ]
-let hook_failure_policies = [ "continue"; "abort"; "retry" ]
+let hook_failure_policies = [ "continue"; "block" ]
 
+(* Typed handler decode (round 6): command/mcp_tool field shapes,
+   onFailure continue|block, mcp_tool input representability. *)
 let validate_hook_handler handler =
-  match get "type" handler with
-  | Some (T.String "command") ->
-      (match get "command" handler with
-      | Some (T.String _) -> Ok ()
-      | _ -> err "command hook handler requires a command string")
-  | Some (T.String "mcp_tool") ->
-      (* literal null input is rejected; input must be an object *)
-      (match get "input" handler with
-      | Some (T.Table _) -> Ok ()
-      | Some _ ->
-          err "mcp_tool hook handler input must be a JSON object, not null"
-      | None -> Ok ())
-  | Some (T.String other) when List.mem other hook_handler_types -> Ok ()
-  | Some (T.String other) -> err "unknown hook handler type `%s`" other
-  | _ -> err "hook handler requires a type"
+  Result.map (fun _ -> ()) (Hooks.decode_handler_toml handler)
 
 let validate_hook_events events =
   List.fold_left
@@ -143,6 +134,7 @@ let decode_hooks_file raw =
   in
   let events = Option.value (get "hooks" raw) ~default:(T.Table []) in
   let* () = validate_hook_events events in
+  let* _typed = Hooks.decode_hooks_file_toml raw in
   Ok
     {
       Ext.events = entries_of events;
@@ -463,55 +455,25 @@ let project_trust_lookup ~windows ~projects ~cwd =
   in
   List.find_map find_for (ancestors cwd)
 
-(* Project config sanitization beyond the denylist: protected
-   features, guardian v3 settings, permission shortcuts, credential
-   broker bindings and otel helpers cannot come from the repository. *)
+(* Project config sanitization is exactly loader/mod.rs
+   sanitize_project_config with an unconfigured credential broker
+   (round 6: the previous surface-local approximation stripped
+   whole protected features and permission profiles that upstream
+   keeps, and missed the guardianv3/multi_agent_v2/keymap rules).
+   Broker-configured callers use
+   Codex_config_shallow_pin_semantics.sanitize_project_config_broker
+   directly, as the loader does. *)
 let protected_project_features =
   [
-    "network_proxy";
-    "guardianv3";
-    "credential_broker";
-    "experimental_network";
+    "respect_system_proxy";
+    "system_proxy_fallback";
+    "credential_masking";
+    "guardianv3.shadow_enabled";
   ]
 
 let sanitize_project_config config =
-  let ignored = ref [] in
-  let config = LS.strip_project_local_denylist config in
-  let entries = entries_of config in
-  let entries =
-    List.filter_map
-      (fun (key, value) ->
-        match key with
-        | "features" ->
-            let kept =
-              List.filter
-                (fun (feature, _) ->
-                  if List.mem feature protected_project_features then (
-                    ignored := ("features." ^ feature) :: !ignored;
-                    false)
-                  else true)
-                (entries_of value)
-            in
-            Some (key, T.Table kept)
-        | "permissions" ->
-            (* shortcut bindings (string values) are dropped, and a
-               project cannot define or rebind the credentials
-               profile (managed discovery broker gates) *)
-            let kept =
-              List.filter
-                (fun (name, v) ->
-                  if name = "credentials" then (
-                    ignored := "permissions.credentials" :: !ignored;
-                    false)
-                  else match v with T.Table _ -> true | _ -> false)
-                (entries_of value)
-            in
-            Some (key, T.Table kept)
-        | "shell_environment_policy" -> Some (key, value)
-        | _ -> Some (key, value))
-      entries
-  in
-  (T.Table entries, List.rev !ignored)
+  Shallow.sanitize_project_config_broker ~broker:Shallow.Broker_unconfigured
+    ~trusted_provider_env_keys:[] config
 
 (* ---------- cloud_config_bundle / layers ---------- *)
 
@@ -573,12 +535,28 @@ let bundle_getter_clone loader = loader
 let bundle_getter_get loader = loader.getter ()
 let bundle_loader_default () = { getter = (fun () -> Ok None) }
 
-(* Legacy speed denial normalization: a legacy fragment denying the
-   speed feature is rewritten without touching other fragments. *)
-let normalize_legacy_speed_denial config =
-  match T.get_path [ "features"; "speed" ] config with
-  | Some (T.Boolean false) -> config
-  | _ -> config
+(* Legacy speed denial normalization (cloud_config_bundle.rs
+   into_layers): only the rbac-fast-mode fragment, only when it
+   denies fast_mode, gains ultrafast_mode = false; every other
+   fragment/value is untouched. *)
+let normalize_legacy_speed_denial ~fragment_id config =
+  if fragment_id <> "rbac-fast-mode" then config
+  else
+    match config with
+    | T.Table entries -> (
+        match List.assoc_opt "features" entries with
+        | Some (T.Table features)
+          when List.assoc_opt "fast_mode" features
+               = Some (T.Boolean false) ->
+            let features =
+              ("ultrafast_mode", T.Boolean false)
+              :: List.filter (fun (k, _) -> k <> "ultrafast_mode") features
+            in
+            T.Table
+              (("features", T.Table features)
+              :: List.filter (fun (k, _) -> k <> "features") entries)
+        | _ -> config)
+    | other -> other
 
 (* ---------- path_context / filesystem constraints ---------- *)
 
@@ -766,34 +744,23 @@ let sandbox_mode_for_executor ~mode ~platform ~level =
 
 (* ---------- mcp_ema.rs authority ---------- *)
 
-let ema_source_allowed source =
-  match source with
-  | LS.Project _ -> false
-  | _ -> true
+(* Delegates to Codex_config_ema_authority (round 6).  Layers are
+   low-to-high, matching stack order everywhere else. *)
+let ema_source_allowed source = not (Ema.is_project source)
 
 let ema_registration_valid ~layers =
-  (* one atomic non-project source must supply the whole registration *)
-  let suppliers =
-    List.filter
-      (fun (source, config) ->
-        T.get_path [ "mcp_servers" ] config <> None
-        && ema_source_allowed source)
-      layers
-  in
-  List.length suppliers <= 1
-  && List.for_all
-       (fun (source, _) -> ema_source_allowed source)
-       (List.filter
-          (fun (_, config) -> T.get_path [ "mcp_servers" ] config <> None)
-          layers)
+  let servers = Ema.effective_servers layers in
+  Result.is_ok
+    (Ema.validate_ema_auth_sources ~layers_low_to_high:layers ~servers)
 
 let ema_credential_name ~user ~workspace ~issuer ~client_id =
-  if String.trim user = "" || String.trim workspace = "" then None
-  else
-    Some
-      ("ema-idp:"
-      ^ State.sha256_hex
-          (String.concat "\n" [ user; workspace; issuer; client_id ]))
+  Ema.credential_name ~user_id:user ~workspace_id:workspace
+    {
+      Ema.issuer;
+      client_id;
+      client_secret = None;
+      token_endpoint_auth_method = None;
+    }
 
 let xaa_opt_in_allowed source = ema_source_allowed source
 
@@ -965,4 +932,5 @@ let enterprise_requirements_order layers =
 
 (* bedrock runtime provider overrides *)
 let bedrock_provider_valid ~provider_id ~aws_profile =
-  provider_id = "amazon-bedrock" || aws_profile = None
+  List.mem provider_id [ "amazon-bedrock"; "amazon-bedrock-runtime" ]
+  || aws_profile = None

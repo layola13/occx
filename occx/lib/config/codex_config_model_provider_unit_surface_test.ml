@@ -308,15 +308,38 @@ let () =
         = Some "eu"
      && List.assoc_opt "x-provider-header" unmanaged.P.api_headers
         = Some "preserved");
+
   check "test_deserialize_ollama_model_provider_toml"
-    (same_provider
-       (provider_ok
-          "name = \"Ollama\"\nbase_url = \"http://localhost:11434/v1\"")
+    (let provider =
+       provider_ok "name = \"Ollama\"\nbase_url = \"http://localhost:11434/v1\""
+     in
+     same_provider provider
        {
          P.default_provider with
          name = "Ollama";
          base_url = Some "http://localhost:11434/v1";
-       });
+       }
+     (* every other field takes its serde default *)
+     && provider.P.model_catalog_url = None
+     && provider.P.usage_url = None && provider.P.env_key = None
+     && provider.P.env_key_instructions = None
+     && provider.P.experimental_bearer_token = None
+     && provider.P.auth = None && provider.P.gateway_oauth = None
+     && provider.P.aws = None && provider.P.project_id = None
+     && provider.P.location = None && provider.P.credential_file = None
+     && provider.P.wire_api = P.Responses
+     && provider.P.capabilities = None && provider.P.query_params = None
+     && provider.P.http_headers = None
+     && provider.P.env_http_headers = None
+     && provider.P.request_max_retries = None
+     && provider.P.stream_max_retries = None
+     && provider.P.stream_idle_timeout_ms = None
+     && provider.P.websocket_connect_timeout_ms = None
+     && not provider.P.requires_openai_auth
+     && not provider.P.supports_websockets
+     && not provider.P.supports_standalone_web_search
+     && not provider.P.include_internal_metadata);
+
   check "test_deserialize_azure_model_provider_toml"
     (same_provider
        (provider_ok

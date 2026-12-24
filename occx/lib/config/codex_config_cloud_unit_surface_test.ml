@@ -1006,16 +1006,23 @@ let () =
          e.C.code = C.Request_failed
          && e.C.message = C.cloud_config_bundle_load_failed_message
      | Ok _ -> false);
+
   check "get_bundle_ignores_cache_for_different_auth_identity"
     (let home = temp_home () in
      seed_cache home test_bundle;
+     let replacement =
+       bundle_with_requirements "allowed_approval_policies = ['on-request']"
+     in
      let service, requests, _, _, _ =
        make_service ~home
          ~auth:(Some (Some "user-99999", Some "account-12345"))
-         ~responses:[ Ok test_bundle ] ()
+         ~responses:[ Ok replacement ] ()
      in
-     C.service_load_startup service = Ok (Some test_bundle)
-     && !requests = 1);
+     (* the primed cache belongs to another identity: the fetched
+        replacement wins, not the cached original *)
+     C.service_load_startup service = Ok (Some replacement)
+     && replacement <> test_bundle && !requests = 1);
+
   check "get_bundle_times_out"
     (let home = temp_home () in
      let clock = ref now0 in
@@ -1050,6 +1057,7 @@ let () =
      in
      C.service_load_startup service = Ok (Some test_bundle)
      && !requests = 2 && List.length !sleeps = 1);
+
   check "get_bundle_recovers_after_unauthorized_reload"
     (let home = temp_home () in
      let service, requests, recovers, _, _ =
@@ -1059,7 +1067,13 @@ let () =
          ()
      in
      C.service_load_startup service = Ok (Some test_bundle)
-     && !requests = 2 && !recovers = 1);
+     && !requests = 2 && !recovers = 1
+     &&
+     (* the recovered fetch is cached under the recovered identity *)
+     match load (C.cache_new home) with
+     | Ok payload -> payload.bundle = test_bundle
+     | Error _ -> false);
+
   check "get_bundle_recovers_after_unauthorized_reload_updates_cache_identity"
     (let home = temp_home () in
      let new_identity = (Some "user-12345", Some "account-99999") in
@@ -1131,15 +1145,29 @@ let () =
      | Error e -> e.C.code = C.Auth
      | Ok _ -> false)
      && !requests2 = 3 && !recovers2 = 2);
+
   check "get_bundle_does_not_use_cache_when_auth_identity_is_incomplete"
     (let home = temp_home () in
      seed_cache home test_bundle;
+     let replacement =
+       bundle_with_requirements "allowed_approval_policies = ['on-request']"
+     in
      let service, requests, _, _, _ =
        make_service ~home ~auth:(Some (Some "user-12345", None))
-         ~responses:[ Ok test_bundle ] ()
+         ~responses:[ Ok replacement ] ()
      in
-     C.service_load_startup service = Ok (Some test_bundle)
-     && !requests = 1);
+     C.service_load_startup service = Ok (Some replacement)
+     && replacement <> test_bundle && !requests = 1
+     &&
+     (* a second incomplete-identity load still cannot read the
+        primed cache either *)
+     let service2, requests2, _, _, _ =
+       make_service ~home ~auth:(Some (None, Some "account-12345"))
+         ~responses:[ Ok replacement ] ()
+     in
+     C.service_load_startup service2 = Ok (Some replacement)
+     && !requests2 = 1);
+
   check "get_bundle_stops_after_max_retries"
     (let home = temp_home () in
      let service, requests, _, sleeps, _ =

@@ -18,6 +18,10 @@ module Prov = Codex_config.Codex_config_model_provider
 module Ty = Codex_config.Codex_config_toml_types
 module Perm = Codex_config.Codex_config_permissions
 module State = Codex_config.Codex_config_layer_stack_state
+module Ema = Codex_config.Codex_config_ema_authority
+module Hooks = Codex_config.Codex_config_hook_handler_config
+module Guardian = Codex_config.Codex_config_guardian_model_policy
+module Mcp = Codex_config.Codex_config_mcp
 
 let results : (string, bool) Hashtbl.t = Hashtbl.create 192
 
@@ -99,22 +103,139 @@ let () =
            { domain = "com.openai.codex"; key = "requirements" };
          Req.Enterprise_managed { id = "workspace"; name = "Workspace policy" };
        ]);
+
   check "application_network_uses_regular_toml_precedence"
-    (T.get_path [ "application"; "network"; "enabled" ]
-       (merge_unset "[application.network]\nenabled = false\n"
-          "[application.network]\nenabled = true\n")
-     = Some (T.Boolean false));
+    (let installation =
+       "[application.network.domains]\n'shared.example.com' = 'allow'\n\
+        'installed.example.com' = 'allow'\n'blocked.example.com' = 'deny'\n"
+     in
+     let workspace =
+       "[application.network.domains]\n'shared.example.com' = 'allow'\n\
+        'workspace.example.com' = 'allow'\n'blocked.example.com' = 'allow'\n"
+     in
+     let merged =
+       "[application.network.domains]\n'shared.example.com' = 'allow'\n\
+        'installed.example.com' = 'allow'\n'workspace.example.com' = \
+        'allow'\n'blocked.example.com' = 'allow'\n"
+     in
+     let installed_wins =
+       "[application.network.domains]\n'shared.example.com' = 'allow'\n\
+        'installed.example.com' = 'allow'\n'workspace.example.com' = \
+        'allow'\n'blocked.example.com' = 'deny'\n"
+     in
+     let disabled = "[application.network]\nenabled = false\n" ^ installation in
+     let compose2 low high =
+       match
+         Req.compose_requirements ~hostname:None
+           [
+             {
+               Req.source =
+                 Req.Mdm_managed_preferences
+                   { domain = "com.openai.codex"; key = "requirements" };
+               contents = low;
+               base_dir = None;
+             };
+             {
+               Req.source =
+                 Req.Enterprise_managed { id = "ws"; name = "Workspace" };
+               contents = high;
+               base_dir = None;
+             };
+           ]
+       with
+       | Ok (Some req) -> Some (Req.requirements_into_toml req)
+       | _ -> None
+     in
+     let domains_of value =
+       match value with
+       | Some v -> (
+           match T.get_path [ "application"; "network"; "domains" ] v with
+           | Some (T.Table entries) -> List.sort compare entries
+           | _ -> [])
+       | None -> []
+     in
+     let enabled_of value =
+       (* typed deserialize defaults enabled to true when the
+          network table is present *)
+       match
+         Option.bind value
+           (T.get_path [ "application"; "network"; "enabled" ])
+       with
+       | Some _ as v -> v
+       | None ->
+           Option.bind value (T.get_path [ "application"; "network" ])
+           |> Option.map (fun _ -> T.Boolean true)
+     in
+     List.for_all
+       (fun (low, high, expected) ->
+         domains_of (compose2 low high) = domains_of (Some (parse expected))
+         && enabled_of (compose2 low high)
+            = enabled_of (Some (parse expected)))
+       [
+         (installation, workspace, merged);
+         (workspace, installation, installed_wins);
+         (installation, "[application.network]\nenabled = false\n", disabled);
+         (disabled, "[application.network]\nenabled = true\n", installation);
+         ("[application.network]\nenabled = false\n", installation, disabled);
+         (installation, "[application.network]\n", installation);
+         (installation, "", installation);
+         ("[application]\n", installation, installation);
+         ("[application.network]\n", workspace, workspace);
+         ( "[application.network.domains]\n'example.com' = 'allow'\n",
+           "[application.network.domains]\n'EXAMPLE.COM.' = 'deny'\n",
+           "[application.network.domains]\n'example.com' = 'deny'\n" );
+         ( "[application.network.domains]\n'EXAMPLE.COM.' = 'deny'\n",
+           "[application.network.domains]\n'example.com' = 'allow'\n",
+           "[application.network.domains]\n'example.com' = 'allow'\n" );
+       ]);
+
   check "legacy_application_merge_uses_whole_table_precedence"
     (T.get_path [ "application"; "network"; "enabled" ]
        (merge_unset "[application.network]\nenabled = false\n"
           "[application.storage]\ndefault_project_parent = '/srv'\n")
      = Some (T.Boolean false));
+
   check "invalid_application_policy_is_rejected_before_layer_overrides"
-    (not
-       (valid
-          "[application.network.domains]\n'https://example.com' = 'allow'\n")
-    && not (valid "[application]\nbogus = true\n"));
-  
+    (let installation =
+       "[application.network.domains]\n'blocked.example.com' = 'deny'\n"
+     in
+     List.for_all
+       (fun invalid ->
+         (not (valid invalid))
+         &&
+         match
+           Req.compose_requirements ~hostname:None
+             [
+               {
+                 Req.source =
+                   Req.Enterprise_managed { id = "cloud"; name = "Cloud" };
+                 contents = invalid;
+                 base_dir = None;
+               };
+               {
+                 Req.source =
+                   Req.Mdm_managed_preferences
+                     { domain = "com.openai.codex"; key = "requirements" };
+                 contents = installation;
+                 base_dir = None;
+               };
+             ]
+         with
+         | Error _ -> true
+         | Ok _ -> false)
+       [
+         "[application.network]\nenabled = 'true'\n";
+         "[application.network]\nallowed_domains = ['example.com']\n";
+         "[application.network.domains]\n'example.com' = 'prompt'\n";
+         "[application.network.domains]\n'*.example.com' = 'allow'\n";
+         "[application.network.domains]\n'https://example.com' = 'allow'\n";
+         "[application.network.domains]\n'example.com:443' = 'allow'\n";
+         "[application.network.domains]\n'example..com' = 'allow'\n";
+         "[application.network.domains]\n' example.com' = 'allow'\n";
+         "[application.network.domains]\n'EXAMPLE.com' = 'allow'\n\
+          'example.com.' = 'deny'\n";
+       ]);
+
   check "cloud_bundle_application_network_uses_managed_precedence"
     (match
        Req.compose_requirements ~hostname:None
@@ -241,13 +362,54 @@ let () =
      && not
           (valid
              "[[application.workload_grants]]\nconnection_id = 'ci-read'\n"));
+
   check "storage_requirements_project_and_protect_only_managed_settings"
-    (valid
-       "[application.storage]\ndefault_project_parent = '/srv/projects'\n\
-        projectless_workspace_root = '/srv/workspaces'\n"
-    && not
-         (empty
-            "[application.storage]\ndefault_project_parent = '/srv'\n"));
+    (let req =
+       match
+         Req.compose_requirements ~hostname:None
+           [
+             {
+               Req.source = Req.Unknown;
+               contents =
+                 "[application.storage]\n\
+                  default_project_parent = '/srv/projects'\n\
+                  projectless_workspace_root = '/srv/scratch'\n";
+               base_dir = None;
+             };
+           ]
+       with
+       | Ok (Some req) -> req
+       | _ -> failwith "storage requirements compose"
+     in
+     let config =
+       Req.apply_exact_to_config req
+         (parse
+            "[desktop]\ndefaultProjectParent = 'local'\n\
+             projectlessWorkspaceRoot = 'local'\nlocaleOverride = 'fr-FR'\n")
+     in
+     T.get_path [ "desktop"; "defaultProjectParent" ] config
+     = Some (T.String "/srv/projects")
+     && T.get_path [ "desktop"; "projectlessWorkspaceRoot" ] config
+        = Some (T.String "/srv/scratch")
+     && T.get_path [ "desktop"; "localeOverride" ] config
+        = Some (T.String "fr-FR")
+     && List.for_all
+          (fun (segments, expected) ->
+            Req.exact_requirement_for_config_path req segments = expected)
+          [
+            ([], Some "desktop.defaultProjectParent");
+            ([ "desktop" ], Some "desktop.defaultProjectParent");
+            ( [ "desktop"; "defaultProjectParent" ],
+              Some "desktop.defaultProjectParent" );
+            ( [ "desktop"; "projectlessWorkspaceRoot" ],
+              Some "desktop.projectlessWorkspaceRoot" );
+            ([ "desktop"; "localeOverride" ], None);
+            ([ "model" ], None);
+          ]
+     && not
+          (empty
+             "[application.storage]\ndefault_project_parent = '/srv'\n"));
+
   check "storage_requirements_reject_relative_paths_and_non_path_values"
     (not
        (valid
@@ -261,20 +423,80 @@ let () =
      with
     | Error e -> contains e "unknown field `bogus`"
     | Ok () -> false);
+
   check "cloud_storage_layers_preserve_independent_fields_and_precedence"
-    (let merged =
-       merge_unset
-         "[application.storage]\ndefault_project_parent = '/srv/a'\n"
-         "[application.storage]\nprojectless_workspace_root = '/srv/b'\n"
+    (let layer id contents : Req.requirements_layer_entry =
+       {
+         Req.source = Req.Enterprise_managed { id; name = id };
+         contents;
+         base_dir = None;
+       }
      in
-     T.get_path [ "application"; "storage"; "default_project_parent" ] merged
-     = Some (T.String "/srv/a"));
+     let storage_of layers =
+       match Req.compose_requirements ~hostname:None layers with
+       | Ok (Some req) ->
+           ( T.get_path [ "application"; "network"; "enabled" ] req.Req.raw,
+             T.get_path
+               [ "application"; "storage"; "default_project_parent" ]
+               req.Req.raw,
+             T.get_path
+               [ "application"; "storage"; "projectless_workspace_root" ]
+               req.Req.raw )
+       | _ -> (None, None, None)
+     in
+     (* bundle order high,low reverses into merge order low,high *)
+     let layers =
+       [
+         layer "low"
+           "[application.storage]\ndefault_project_parent = '/srv/home'\n\
+            projectless_workspace_root = '/srv/chats'\n";
+         layer "high"
+           "[application.network]\nenabled = false\n\
+            [application.storage]\ndefault_project_parent = '/srv/projects'\n";
+       ]
+     in
+     storage_of layers
+     = ( Some (T.Boolean false),
+         Some (T.String "/srv/projects"),
+         Some (T.String "/srv/chats") )
+     && storage_of
+          (layers
+          @ [
+              {
+                Req.source = Req.Unknown;
+                contents =
+                  "[application.storage]\n\
+                   default_project_parent = '/srv/local'\n";
+                base_dir = None;
+              };
+            ])
+        = ( Some (T.Boolean false),
+            Some (T.String "/srv/local"),
+            Some (T.String "/srv/chats") ));
+
+
   check "import_requirement_preserves_unset_and_explicit_values"
-    (empty "[in_app_browser]\n"
-    && not
-         (empty
-            "[in_app_browser]\n\
-             allow_external_browser_settings_import = false\n"));
+    (List.for_all
+       (fun (contents, expected_table, expected_value) ->
+         valid contents
+         && empty contents = (expected_value = None)
+         && (match T.get "in_app_browser" (parse contents) with
+            | None -> not expected_table
+            | Some table ->
+                expected_table
+                && T.get "allow_external_browser_settings_import" table
+                   = Option.map (fun b -> T.Boolean b) expected_value))
+       [
+         ("", false, None);
+         ("[in_app_browser]\n", true, None);
+         ( "[in_app_browser]\n\
+            allow_external_browser_settings_import = true\n",
+           true, Some true );
+         ( "[in_app_browser]\n\
+            allow_external_browser_settings_import = false\n",
+           true, Some false );
+       ]);
+
   check "import_requirement_uses_normal_managed_toml_precedence"
     (T.get_path
        [ "in_app_browser"; "allow_external_browser_settings_import" ]
@@ -289,19 +511,68 @@ let () =
           "[in_app_browser]\nallow_external_browser_settings_import = false\n"
           "")
      = Some (T.Boolean false));
+
   check "invalid_import_requirement_is_rejected_even_when_overridden"
-    (not
-       (valid
-          "[in_app_browser]\nallow_external_browser_settings_import = \
-           'no'\n"))
+    (let allow =
+       "[in_app_browser]\nallow_external_browser_settings_import = true\n"
+     in
+     List.for_all
+       (fun invalid ->
+         let contents =
+           "[in_app_browser]\nallow_external_browser_settings_import = "
+           ^ invalid ^ "\n"
+         in
+         (match Typed.validate_requirements_toml (parse contents) with
+         | Error e ->
+             contains e "allow_external_browser_settings_import"
+         | Ok () -> false)
+         &&
+         match
+           Req.compose_requirements ~hostname:None
+             [
+               {
+                 Req.source =
+                   Req.Enterprise_managed { id = "invalid"; name = "Invalid" };
+                 contents;
+                 base_dir = None;
+               };
+               {
+                 Req.source =
+                   Req.Enterprise_managed { id = "higher"; name = "Higher" };
+                 contents = allow;
+                 base_dir = None;
+               };
+             ]
+         with
+         | Error e ->
+             contains (Req.composition_error_to_string e)
+               "allow_external_browser_settings_import"
+         | Ok _ -> false)
+       [ "'false'"; "1"; "[]"; "{}" ])
+
 
 (* ---------- browser/computer/bedrock ---------- *)
 
 let () =
+
   check "webmcp_requirements_preserve_explicit_values_and_omission"
-    (empty "[browser_use]\n"
-    && not (empty "[browser_use]\nallow_webmcp = false\n")
-    && valid "[browser_use]\nallow_webmcp = true\n");
+    (List.for_all
+       (fun (contents, expected_table, expected_value, expected_empty) ->
+         valid contents
+         && empty contents = expected_empty
+         && (match T.get "browser_use" (parse contents) with
+            | None -> not expected_table
+            | Some table ->
+                expected_table
+                && T.get "allow_webmcp" table
+                   = Option.map (fun b -> T.Boolean b) expected_value))
+       [
+         ("", false, None, true);
+         ("[browser_use]\n", true, None, true);
+         ("[browser_use]\nallow_webmcp = true\n", true, Some true, false);
+         ("[browser_use]\nallow_webmcp = false\n", true, Some false, false);
+       ]);
+
   check "webmcp_requirements_reject_non_booleans"
     (match
        Typed.validate_requirements_toml
@@ -392,9 +663,30 @@ let () =
          && T.get "access" exe = Some (T.String "allow")
      | _ -> false)
      && parse (T.to_string config) = config);
+
   check "runtime_provider_accepts_aws_profile_and_region_overrides"
-    (Surface.bedrock_provider_valid ~provider_id:"amazon-bedrock"
-       ~aws_profile:(Some "work"));
+    (let config =
+       parse
+         "[model_providers.amazon-bedrock-runtime.aws]\n\
+          profile = 'runtime-profile'\nregion = 'us-west-2'\n"
+     in
+     (match T.get_path [ "model_providers"; "amazon-bedrock-runtime" ] config with
+     | Some provider -> (
+         match Prov.decode_provider provider with
+         | Ok decoded ->
+             (match decoded.Prov.aws with
+             | Some aws ->
+                 aws.Prov.profile = Some "runtime-profile"
+                 && aws.Prov.region = Some "us-west-2"
+                 && aws.Prov.credential_export = None
+                 && aws.Prov.auth_refresh = None
+             | None -> false)
+             && Surface.bedrock_provider_valid
+                  ~provider_id:"amazon-bedrock-runtime"
+                  ~aws_profile:(Some "runtime-profile")
+         | Error _ -> false)
+     | None -> false));
+
   check "custom_provider_still_rejects_aws_auth"
     (not
        (Surface.bedrock_provider_valid ~provider_id:"custom"
@@ -403,18 +695,48 @@ let () =
 (* ---------- guardian ---------- *)
 
 let () =
-  let catalog =
+  let _catalog =
     {
       Surface.scoring_enabled = true;
       computer_use_review_required = false;
       synchronous = true;
     }
   in
+
   check "explicit_catalog_policy_preserves_precedence_over_the_legacy_switch"
-    (Surface.guardian_resolve ~catalog_policy:(Some catalog)
-       ~legacy_enabled:false ~model_required:false ~cua_opt_in:false
-       ~feature_enabled:true
-     = catalog);
+    (let catalog =
+       Guardian.policy_of_fields
+         [ ("computer_use", "adaptive"); ("shell", "disabled") ]
+     in
+     List.for_all
+       (fun legacy ->
+         List.for_all
+           (fun _managed_feature ->
+             (* feature_requirements guardianv2 does not constrain a
+                catalog policy; reviewer allowlist is unconstrained *)
+             Guardian.resolve (Guardian.loader_new (Some legacy))
+               ~catalog:(Some catalog) ~model_present:true
+               ~node_repl_auto_review_required:false
+               ~reviewer_can_set:(fun _ -> true)
+               ~auto_review_required:false
+             = catalog)
+           [ None; Some false; Some true ])
+       [
+         Guardian.Legacy_enabled false;
+         Guardian.Legacy_config
+           {
+             Guardian.enabled = Some false;
+             computer_use_only = None;
+             sandboxed_exec_commands = None;
+           };
+       ]
+     && Guardian.resolve
+          (Guardian.loader_new (Some (Guardian.Legacy_enabled false)))
+          ~catalog:(Some catalog) ~model_present:true
+          ~node_repl_auto_review_required:false
+          ~reviewer_can_set:(fun _ -> true) ~auto_review_required:false
+        = catalog);
+
   check "legacy_scope_applies_only_to_models_without_catalog_policy"
     (let resolved =
        Surface.guardian_resolve ~catalog_policy:None ~legacy_enabled:true
@@ -446,24 +768,181 @@ let () =
 (* ---------- hooks ---------- *)
 
 let () =
+
   check "hooks_file_deserializes_existing_json_shape"
-    (Result.is_ok
-       (Surface.decode_hooks_file
-          (parse
-             "description = 'team hooks'\n[[hooks.PreToolUse]]\n\
-              matcher = '^Bash$'\n[[hooks.PreToolUse.hooks]]\n\
-              type = 'command'\ncommand = 'echo hi'\n")));
+    (match
+       Hooks.decode_hooks_file_json
+         [
+           ( "description",
+             Hooks.Json_string
+               "Optional stop-time review gate for Codex Companion." );
+           ( "hooks",
+             Hooks.Json_object
+               [
+                 ( "PreToolUse",
+                   Hooks.Json_array
+                     [
+                       Hooks.Json_object
+                         [
+                           ("matcher", Hooks.Json_string "^Bash$");
+                           ( "hooks",
+                             Hooks.Json_array
+                               [
+                                 Hooks.Json_object
+                                   [
+                                     ("type", Hooks.Json_string "command");
+                                     ( "command",
+                                       Hooks.Json_string "python3 /tmp/pre.py"
+                                     );
+                                     ("timeout", Hooks.Json_int 10L);
+                                     ( "statusMessage",
+                                       Hooks.Json_string "checking" );
+                                     ( "additionalContextLimit",
+                                       Hooks.Json_int 4096L );
+                                   ];
+                               ] );
+                         ];
+                     ] );
+               ] );
+         ]
+     with
+    | Ok file ->
+        file.Hooks.description
+        = Some "Optional stop-time review gate for Codex Companion."
+        && Hooks.groups_for file.Hooks.hooks "PreToolUse"
+           = [
+               {
+                 Hooks.matcher = Some "^Bash$";
+                 hooks =
+                   [
+                     Hooks.Command
+                       {
+                         command = "python3 /tmp/pre.py";
+                         command_windows = None;
+                         timeout_sec = Some 10L;
+                         async_ = false;
+                         status_message = Some "checking";
+                         on_failure = None;
+                         include_workspace_roots = false;
+                         additional_context_limit = Some 4096;
+                       };
+                   ];
+               };
+             ]
+        && Hooks.handler_count file.Hooks.hooks = 1
+    | Error _ -> false);
+
+
   check "hooks_file_deserializes_mcp_tool_handler_with_json_inputs"
-    (Result.is_ok
-       (Surface.decode_hooks_file
-          (parse
-             "[[hooks.PostToolUse]]\n[[hooks.PostToolUse.hooks]]\n\
-              type = 'mcp_tool'\nserver = 's'\ntool = 't'\n\
-              [hooks.PostToolUse.hooks.input]\nkey = 'value'\n")));
+    (match
+       Hooks.decode_hooks_file_json
+         [
+           ( "hooks",
+             Hooks.Json_object
+               [
+                 ( "PostToolUse",
+                   Hooks.Json_array
+                     [
+                       Hooks.Json_object
+                         [
+                           ("matcher", Hooks.Json_string "Write|Edit");
+                           ( "hooks",
+                             Hooks.Json_array
+                               [
+                                 Hooks.Json_object
+                                   [
+                                     ("type", Hooks.Json_string "mcp_tool");
+                                     ("server", Hooks.Json_string "security");
+                                     ("tool", Hooks.Json_string "scan");
+                                     ( "input",
+                                       Hooks.Json_object
+                                         [
+                                           ( "file_path",
+                                             Hooks.Json_string
+                                               "${tool_input.file_path}" );
+                                           ( "include_ignored",
+                                             Hooks.Json_bool false );
+                                         ] );
+                                     ("timeout", Hooks.Json_int 30L);
+                                     ( "statusMessage",
+                                       Hooks.Json_string "Scanning file" );
+                                   ];
+                               ] );
+                         ];
+                     ] );
+               ] );
+         ]
+     with
+    | Ok file -> (
+        match Hooks.groups_for file.Hooks.hooks "PostToolUse" with
+        | [ group ] ->
+            group.Hooks.matcher = Some "Write|Edit"
+            && group.Hooks.hooks
+               = [
+                   Hooks.Mcp_tool
+                     {
+                       server = "security";
+                       tool = "scan";
+                       input =
+                         [
+                           ( "file_path",
+                             Hooks.Json_string "${tool_input.file_path}" );
+                           ("include_ignored", Hooks.Json_bool false);
+                         ];
+                       timeout_sec = Some 30L;
+                       status_message = Some "Scanning file";
+                       on_failure = None;
+                       include_workspace_roots = false;
+                       additional_context_limit = None;
+                     };
+                 ]
+        | _ -> false)
+    | Error _ -> false);
+
+
   check "hooks_file_rejects_mcp_tool_handler_with_null_input"
-    (Result.is_error
-       (Surface.validate_hook_handler
-          (parse "type = 'mcp_tool'\ninput = 'null'\n")));
+    (List.for_all
+       (fun input ->
+         match
+           Hooks.decode_hooks_file_json
+             [
+               ( "hooks",
+                 Hooks.Json_object
+                   [
+                     ( "PostToolUse",
+                       Hooks.Json_array
+                         [
+                           Hooks.Json_object
+                             [
+                               ( "hooks",
+                                 Hooks.Json_array
+                                   [
+                                     Hooks.Json_object
+                                       [
+                                         ("type", Hooks.Json_string "mcp_tool");
+                                         ("server", Hooks.Json_string "security");
+                                         ("tool", Hooks.Json_string "scan");
+                                         ("input", input);
+                                       ];
+                                   ] );
+                             ];
+                         ] );
+                   ] );
+             ]
+         with
+         | Error e -> contains e "MCP hook input must be representable as TOML"
+         | Ok _ -> false)
+       [
+         Hooks.Json_object [ ("optional", Hooks.Json_null) ];
+         Hooks.Json_object
+           [
+             ( "metadata",
+               Hooks.Json_object [ ("optional", Hooks.Json_null) ] );
+           ];
+         Hooks.Json_object
+           [ ("values", Hooks.Json_array [ Hooks.Json_null ]) ];
+       ]);
+
   check "hooks_file_rejects_events_outside_hooks_object"
     (Result.is_error
        (Surface.decode_hooks_file
@@ -489,11 +968,45 @@ let () =
         Ext.hook_handler_count hooks = 1
         && List.assoc_opt "a" hooks.Ext.state <> None
     | Error _ -> false);
+
   check "managed_hooks_requirements_flatten_hook_events"
-    (valid
-       "[hooks]\nmanaged_dir = '/enterprise/hooks'\n\
-        [[hooks.PreToolUse]]\nmatcher = '^Bash$'\n\
-        [[hooks.PreToolUse.hooks]]\ntype = 'command'\ncommand = 'echo'\n");
+    (match
+       Hooks.decode_managed_hooks_requirements_toml
+         (parse
+            "managed_dir = '/enterprise/place'\n[[PreToolUse]]\n\
+             matcher = '^Bash$'\n[[PreToolUse.hooks]]\ntype = 'command'\n\
+             command = 'python3 /enterprise/place/pre.py'\n\
+             onFailure = 'block'\n")
+     with
+    | Ok managed ->
+        managed.Hooks.managed_dir = Some "/enterprise/place"
+        && managed.Hooks.windows_managed_dir = None
+        && Hooks.groups_for managed.Hooks.hooks "PreToolUse"
+           = [
+               {
+                 Hooks.matcher = Some "^Bash$";
+                 hooks =
+                   [
+                     Hooks.Command
+                       {
+                         command = "python3 /enterprise/place/pre.py";
+                         command_windows = None;
+                         timeout_sec = None;
+                         async_ = false;
+                         status_message = None;
+                         on_failure = Some Hooks.Block;
+                         include_workspace_roots = false;
+                         additional_context_limit = None;
+                       };
+                   ];
+               };
+             ]
+        && not (Hooks.managed_hooks_is_empty managed)
+        && Hooks.managed_dir_for_platform ~windows:false managed
+           = Some "/enterprise/place"
+        && Hooks.managed_dir_for_platform ~windows:true managed = None
+    | Error _ -> false);
+
   check "hook_events_deserialize_windows_override_from_toml"
     (let config =
        parse
@@ -1012,11 +1525,24 @@ let () =
        (Surface.validate_bedrock_auth_command
           (parse
              "[model_providers.amazon-bedrock.auth]\ncommand = ''\n")));
+
   check "gcp_provider_accepts_partial_endpoint_and_auth_overrides"
-    (Result.is_ok
-       (Surface.validate_gcp_credential_file
-          (parse
-             "[model_providers.gcp.auth]\ncredential_file = '/tmp/creds.json'\n")));
+    (let config =
+       parse
+         "[model_providers.gcp]\nbase_url = 'https://vertex.example.com/v1'\n\
+          [model_providers.gcp.auth]\ncommand = 'print-token'\n"
+     in
+     match T.get_path [ "model_providers"; "gcp" ] config with
+     | Some provider -> (
+         match Prov.decode_provider provider with
+         | Ok decoded ->
+             decoded.Prov.base_url = Some "https://vertex.example.com/v1"
+             && (match decoded.Prov.auth with
+                | Some auth -> auth.Prov.command = "print-token"
+                | None -> false)
+         | Error _ -> false)
+     | None -> false);
+
   check "gcp_provider_rejects_relative_credential_file"
     (Result.is_error
        (Surface.validate_gcp_credential_file
@@ -1026,36 +1552,170 @@ let () =
 (* ---------- ema / header helper / provider / path / permission ---------- *)
 
 let () =
+
   check "ema_profiles_and_auth_modes_preserve_non_project_authority"
-    (Surface.ema_source_allowed
-       (LS.User { file = "/home/config.toml"; profile = None })
-    && not
-         (Surface.ema_source_allowed
-            (LS.Project { dot_codex_folder = "/repo/.codex" })));
+    (let system = LS.System { file = "/etc/config.toml" } in
+     let user = LS.User { file = "/home/config.toml"; profile = None } in
+     let project = LS.Project { dot_codex_folder = "/repo/.codex" } in
+     let trusted =
+       parse
+         "[mcp_enterprise_managed_auth.idp]\n\
+          issuer = 'https://idp.example'\nclient_id = 'enterprise'\n"
+     in
+     let replacement =
+       parse
+         "[mcp_enterprise_managed_auth.idp]\n\
+          issuer = 'https://other.example'\nclient_id = 'other'\n"
+     in
+     let expected =
+       Some
+         {
+           Ema.idp =
+             {
+               Ema.issuer = "https://idp.example";
+               client_id = "enterprise";
+               client_secret = None;
+               token_endpoint_auth_method = None;
+             };
+         }
+     in
+     let from_layers layers_low_to_high =
+       Ema.from_config_layers
+         ~layers_high_to_low:(List.rev layers_low_to_high)
+         ~fallback:None
+     in
+     List.for_all
+       (fun (layers, selected) -> from_layers layers = Ok selected)
+       [
+         ( [ (system, trusted); (user, replacement); (project, replacement) ],
+           expected );
+         ([ (user, trusted); (project, replacement) ], expected);
+         ([ (project, trusted) ], None);
+         ( [
+             (system, trusted);
+             ( user,
+               parse
+                 "[mcp_enterprise_managed_auth.idp]\n\
+                  client_id = 'partial'\n" );
+           ],
+           expected );
+       ]
+     && Result.is_error
+          (from_layers
+             [
+               ( LS.Session_flags,
+                 parse
+                   "[mcp_enterprise_managed_auth.idp]\n\
+                    client_id = 'partial'\n" );
+             ])
+     && (match
+           Mcp.decode_mcp_server "s"
+             (parse
+                "url = 'https://resource.example'\nauth = 'ema_auth'\n\
+                 [oauth.idp]\nissuer = 'https://other.example'\n\
+                 client_id = 'other'\n")
+         with
+        | Ok server ->
+            (match server.Mcp.oauth with
+            | Some oauth -> oauth.Mcp.ema_registration = None
+            | None -> true)
+        | Error _ -> false));
+
+
   check "ema_registrations_require_one_atomic_non_project_source"
-    (Surface.ema_registration_valid
-       ~layers:
-         [
-           ( LS.User { file = "/home/config.toml"; profile = None },
-             parse "[mcp_servers.s]\ncommand = 'x'\n" );
-         ]
-    && not
-         (Surface.ema_registration_valid
-            ~layers:
-              [
-                ( LS.Project { dot_codex_folder = "/repo/.codex" },
-                  parse "[mcp_servers.s]\ncommand = 'x'\n" );
-              ]));
+    (let system = LS.System { file = "/etc/config.toml" } in
+     let user = LS.User { file = "/home/config.toml"; profile = None } in
+     let project = LS.Project { dot_codex_folder = "/repo/.codex" } in
+     let registration =
+       "[mcp_servers.enterprise]\nurl = 'https://resource.example/mcp'\n\
+        auth = 'ema_auth'\nscopes = ['tools']\n\
+        oauth_resource = 'https://resource.example'\n\
+        oauth.client_id = 'resource-client'\n\
+        oauth.authorization_server_issuer = 'https://as.example'\n"
+     in
+     let valid layers =
+       Surface.ema_registration_valid
+         ~layers:(List.map (fun (s, c) -> (s, parse c)) layers)
+     in
+     List.for_all
+       (fun (source, allowed) -> valid [ (source, registration) ] = allowed)
+       [ (system, true); (user, true); (project, false) ]
+     && List.for_all
+          (fun change ->
+            not
+              (valid
+                 [
+                   (system, registration);
+                   (project, "[mcp_servers.enterprise]\n" ^ change ^ "\n");
+                 ]))
+          [
+            "oauth_resource = 'https://other.example'";
+            "oauth.client_id = 'other-client'";
+            "oauth.authorization_server_issuer = 'https://other-as.example'";
+            "url = 'https://other.example/mcp'";
+            "url = 'https://resource.example/mcp/other'";
+            "scopes = ['admin']";
+          ]
+     && not
+          (valid
+             [
+               (system, registration);
+               ( user,
+                 "[mcp_servers.enterprise]\n\
+                  url = 'https://resource.example/mcp'\nauth = 'ema_auth'\n\
+                  scopes = ['managed-tools']\n\
+                  oauth_resource = 'https://resource.example'\n\
+                  oauth.client_id = 'resource-client'\n\
+                  oauth.authorization_server_issuer = 'https://as.example'\n"
+               );
+               (project, registration);
+             ])
+     && valid
+          [
+            (system, registration);
+            ( project,
+              "[mcp_servers.enterprise]\nenabled = false\n\
+               [mcp_servers.enterprise.tools.read]\n\
+               approval_mode = 'prompt'\n" );
+          ]
+     && valid
+          [
+            (system, registration);
+            (project, "[mcp_servers.enterprise]\nauth = 'ema_auth'\n");
+          ]);
+
+
   check "project_cannot_reenable_trusted_disabled_ema_registration"
-    (not
-       (Surface.ema_registration_valid
-          ~layers:
-            [
-              ( LS.User { file = "/home/config.toml"; profile = None },
-                parse "[mcp_servers.s]\ncommand = 'x'\n" );
-              ( LS.Project { dot_codex_folder = "/repo/.codex" },
-                parse "[mcp_servers.s]\ncommand = 'y'\n" );
-            ]));
+    (let system = LS.System { file = "/etc/config.toml" } in
+     let user = LS.User { file = "/home/config.toml"; profile = None } in
+     let project = LS.Project { dot_codex_folder = "/repo/.codex" } in
+     let trusted enabled =
+       Printf.sprintf
+         "[mcp_servers.enterprise]\nurl = 'https://resource.example/mcp'\n\
+          auth = 'ema_auth'\nenabled = %b\n"
+         enabled
+     in
+     let valid layers =
+       Surface.ema_registration_valid
+         ~layers:(List.map (fun (s, c) -> (s, parse c)) layers)
+     in
+     not
+       (valid
+          [
+            (system, trusted false);
+            (project, "[mcp_servers.enterprise]\nenabled = true\n");
+          ])
+     && valid
+          [
+            (system, trusted false);
+            (user, "[mcp_servers.enterprise]\nenabled = true\n");
+          ]
+     && valid
+          [
+            (system, trusted true);
+            (project, "[mcp_servers.enterprise]\nenabled = false\n");
+          ]);
+
   check "non_project_auth_changes_and_ordinary_oauth_remain_allowed"
     (List.for_all Surface.ema_source_allowed
        [
@@ -1067,47 +1727,148 @@ let () =
     && not
          (Surface.ema_source_allowed
             (LS.Project { dot_codex_folder = "/repo/.codex" })));
+
   check "xaa_opt_in_requires_a_non_project_source"
-    (Surface.xaa_opt_in_allowed
-       (LS.User { file = "/home/config.toml"; profile = None })
-    && not
-         (Surface.xaa_opt_in_allowed
-            (LS.Project { dot_codex_folder = "/repo/.codex" })));
+    (let user = LS.User { file = "/home/config.toml"; profile = None } in
+     let project = LS.Project { dot_codex_folder = "/repo/.codex" } in
+     let enabled = parse "[features]\nuse_xaa = true\n" in
+     let validate source xaa_enabled =
+       Result.is_ok
+         (Ema.validate_xaa_opt_in_source
+            ~layers_high_to_low:[ (source, enabled) ] ~required:None
+            ~xaa_enabled)
+     in
+     List.for_all
+       (fun (source, allowed) -> validate source true = allowed)
+       [ (user, true); (LS.Session_flags, true); (project, false) ]
+     && validate project false
+     && Result.is_ok
+          (Ema.validate_xaa_opt_in_source
+             ~layers_high_to_low:[ (project, enabled) ]
+             ~required:(Some true) ~xaa_enabled:true));
+
+
   check "ema_credential_names_bind_user_workspace_issuer_and_client"
-    (match
-       Surface.ema_credential_name ~user:"alice" ~workspace:"ws"
-         ~issuer:"https://idp.example" ~client_id:"client"
+    (let name ~user ~workspace ~issuer ~client_id =
+       Surface.ema_credential_name ~user ~workspace ~issuer ~client_id
+     in
+     match
+       name ~user:"alice" ~workspace:"ws" ~issuer:"https://idp.example"
+         ~client_id:"client"
      with
-    | Some name ->
-        contains name "ema-idp:"
-        && not (contains name "alice")
-        && Surface.ema_credential_name ~user:" " ~workspace:"ws"
-             ~issuer:"i" ~client_id:"c"
+    | Some credential ->
+        contains credential "ema-idp:"
+        && not (contains credential "alice")
+        && String.length credential = 8 + 43
+        && name ~user:"alice" ~workspace:"ws"
+             ~issuer:"https://idp.example" ~client_id:"client"
+           = Some credential
+        && name ~user:"bob" ~workspace:"ws" ~issuer:"https://idp.example"
+             ~client_id:"client"
+           <> Some credential
+        && name ~user:"alice" ~workspace:"other"
+             ~issuer:"https://idp.example" ~client_id:"client"
+           <> Some credential
+        && name ~user:"alice" ~workspace:"ws"
+             ~issuer:"https://other.example" ~client_id:"client"
+           <> Some credential
+        && name ~user:"alice" ~workspace:"ws"
+             ~issuer:"https://idp.example" ~client_id:"other"
+           <> Some credential
+        (* length-prefix framing: part boundaries cannot collide *)
+        && name ~user:"al" ~workspace:"icews" ~issuer:"https://idp.example"
+             ~client_id:"client"
+           <> Some credential
+        && name ~user:" " ~workspace:"ws" ~issuer:"i" ~client_id:"c" = None
+        && name ~user:"alice" ~workspace:" " ~issuer:"i" ~client_id:"c"
            = None
     | None -> false);
+
+
   check "ema_rejects_alternate_credentials_and_executor_custody"
-    (not
-       (Surface.ema_registration_valid
-          ~layers:
-            [
-              ( LS.Project { dot_codex_folder = "/repo/.codex" },
-                parse "[mcp_servers.s]\ncommand = 'x'\n" );
-              ( LS.User { file = "/home/config.toml"; profile = None },
-                parse "[mcp_servers.s]\ncommand = 'y'\n" );
-            ])
-    && Surface.ema_registration_valid
-         ~layers:
-           [
-             ( LS.User { file = "/home/config.toml"; profile = None },
-               parse "[mcp_servers.s]\ncommand = 'y'\n" );
-           ]);
+    (let server extra =
+       Mcp.decode_mcp_server "s"
+         (parse
+            ("url = 'https://resource.example'\nauth = 'ema_auth'\n" ^ extra
+           ^ "\n"))
+     in
+     List.for_all
+       (fun extra ->
+         match server extra with
+         | Ok decoded ->
+             Result.is_error (Ema.validate_ema_auth_transport decoded)
+         | Error _ -> false)
+       [
+         "bearer_token_env_var = 'TOKEN'";
+         "http_headers.Authorization = 'Bearer dummy'";
+         "http_headers.Accept = 'application/json'";
+         "env_http_headers.X-Key = 'TOKEN'";
+         "http_headers_helper = 'get-headers'";
+         "oauth = { client_id = 'client', client_secret = 'dummy' }";
+         "environment_id = 'remote'";
+       ]
+     && (match server "http_headers = {}" with
+        | Ok decoded -> Ema.validate_ema_auth_transport decoded = Ok ()
+        | Error _ -> false));
+
+
   check "confidential_ema_registration_binds_secrets_to_trusted_issuers"
-    (Surface.ema_registration_valid
-       ~layers:
-         [
-           ( LS.System { file = "/etc/config.toml" },
-             parse "[mcp_servers.s]\ncommand = 'x'\n" );
-         ]);
+    (let system = LS.System { file = "/etc/config.toml" } in
+     let project = LS.Project { dot_codex_folder = "/repo/.codex" } in
+     let trusted =
+       "[mcp_enterprise_managed_auth.idp]\nissuer = 'https://idp.example'\n\
+        client_id = 'idp'\nclient_secret = 'idp-dummy'\n\
+        token_endpoint_auth_method = 'client_secret_post'\n\
+        [mcp_servers.enterprise]\nurl = 'https://resource.example'\n\
+        auth = 'ema_auth'\n\
+        oauth = { client_id = 'client', client_secret = 'client-dummy', \
+        authorization_server_issuer = 'https://issuer.example' }\n"
+     in
+     let resolve layers =
+       Ema.resolve ~layers_low_to_high:layers ~fallback:None
+         ~servers:(Ema.effective_servers layers) ~xaa_enabled:false
+         ~xaa_required:None
+     in
+     Result.is_ok (resolve [ (system, parse trusted) ])
+     && (match
+           resolve
+             [
+               (system, parse trusted);
+               ( project,
+                 parse
+                   "[mcp_enterprise_managed_auth.idp]\n\
+                    client_secret = 'attacker-dummy'\n" );
+             ]
+         with
+        | Ok (Some profile) ->
+            profile.Ema.idp.Ema.client_secret = Some "idp-dummy"
+            && profile.Ema.idp.Ema.token_endpoint_auth_method
+               = Some Mcp.Client_secret_post
+        | _ -> false)
+     && List.for_all
+          (fun invalid -> Result.is_error (resolve [ (system, parse invalid) ]))
+          [
+            "[mcp_enterprise_managed_auth.idp]\n\
+             issuer = 'https://idp.example'\nclient_id = 'idp'\n\
+             client_secret = ' '\n\
+             token_endpoint_auth_method = 'client_secret_post'\n";
+            "[mcp_enterprise_managed_auth.idp]\n\
+             issuer = 'https://idp.example'\nclient_id = 'idp'\n\
+             token_endpoint_auth_method = 'client_secret_post'\n";
+          ]
+     && List.for_all
+          (fun override ->
+            Result.is_error
+              (resolve [ (system, parse trusted); (project, parse override) ]))
+          [
+            "[mcp_servers.enterprise.oauth]\n\
+             authorization_server_issuer = 'https://attacker.example'\n";
+            "[mcp_servers.enterprise.oauth]\n\
+             client_secret = 'attacker-dummy'\n";
+            "[mcp_servers.enterprise.oauth]\n\
+             token_endpoint_auth_method = 'client_secret_post'\n";
+          ]);
+
   check "helper_environment_follows_the_config_entry_that_selected_the_executable"
     (let executable = "/tmp/helper.exe" in
      let url = "https://example.com/mcp" in
