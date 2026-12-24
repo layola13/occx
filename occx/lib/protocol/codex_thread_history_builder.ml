@@ -501,8 +501,8 @@ let parse_hook_prompt_message ~new_item_id id content =
    compatibility events. *)
 let has_idless_legacy_copy item =
   match str_field item "type" with
-  | "user_message" | "agent_message" | "reasoning"
-  | "context_compaction" ->
+  | "UserMessage" | "AgentMessage" | "Reasoning"
+  | "ContextCompaction" ->
       true
   | _ -> false
 let convert_dynamic_tool_content_items items =
@@ -1139,19 +1139,19 @@ let upsert_review_mode_item builder turn_id item =
 let handle_materialized_item_lifecycle builder turn_id item =
   let ty = str_field item "type" in
   let is_review_mode_item =
-    ty = "entered_review_mode" || ty = "exited_review_mode"
+    ty = "EnteredReviewMode" || ty = "ExitedReviewMode"
   in
   let should_upsert =
     match ty with
-    | "plan" -> str_field item "text" <> ""
-    | "hook_prompt" | "function_call_output" | "file_change"
-    | "command_execution" | "dynamic_tool_call"
-    | "collab_agent_tool_call" | "sub_agent_activity" | "extension"
-    | "entered_review_mode" | "exited_review_mode" ->
+    | "Plan" -> str_field item "text" <> ""
+    | "HookPrompt" | "FunctionCallOutput" | "FileChange"
+    | "CommandExecution" | "DynamicToolCall"
+    | "CollabAgentToolCall" | "SubAgentActivity" | "Extension"
+    | "EnteredReviewMode" | "ExitedReviewMode" ->
         true
-    | "image_view" -> J.find "environment_id" item <> None
-    | "user_message" | "agent_message" | "reasoning" | "web_search"
-    | "image_generation" | "mcp_tool_call" | "context_compaction" ->
+    | "ImageView" -> J.find "environment_id" item <> None
+    | "UserMessage" | "AgentMessage" | "Reasoning" | "WebSearch"
+    | "ImageGeneration" | "McpToolCall" | "ContextCompaction" ->
         false
     | _ -> false
   in
@@ -1790,8 +1790,8 @@ let handle_event builder event =
   | "token_count" -> ()
   | "thread_rolled_back" -> handle_thread_rollback builder event
   | "turn_aborted" -> handle_turn_aborted builder event
-  | "turn_started" -> handle_turn_started builder event
-  | "turn_complete" -> handle_turn_complete builder event
+  | "task_started" | "turn_started" -> handle_turn_started builder event
+  | "task_complete" | "turn_complete" -> handle_turn_complete builder event
   | _ -> ()
 let handle_rollout_item builder item =
   builder.current_rollout_index <- builder.next_rollout_index;

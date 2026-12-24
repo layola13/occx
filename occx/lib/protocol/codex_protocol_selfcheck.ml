@@ -494,16 +494,16 @@ let () =
      [ "{\"timestamp\":\"2026-12-24T00:00:00.000Z\",\"ordinal\":0,\
         \"type\":\"session_meta\",\"payload\":{\"id\":\"thread-hist\"}}";
        "{\"timestamp\":\"2026-12-24T00:00:01.000Z\",\"ordinal\":1,\
-        \"type\":\"event_msg\",\"payload\":{\"type\":\"turn_started\",\
+        \"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\",\
         \"turn_id\":\"turn-1\",\"started_at\":1766534401}}";
        "{\"timestamp\":\"2026-12-24T00:00:02.000Z\",\"ordinal\":2,\
         \"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\
         \"thread_id\":\"thread-hist\",\"turn_id\":\"turn-1\",\
-        \"item\":{\"type\":\"user_message\",\"id\":\"item-1\",\
+        \"item\":{\"type\":\"UserMessage\",\"id\":\"item-1\",\
         \"content\":[{\"type\":\"text\",\"text\":\"hi\"}]},\
         \"started_at_ms\":1766534402000,\"completed_at_ms\":1766534402100}}";
        "{\"timestamp\":\"2026-12-24T00:00:03.000Z\",\"ordinal\":3,\
-        \"type\":\"event_msg\",\"payload\":{\"type\":\"turn_complete\",\
+        \"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\
         \"turn_id\":\"turn-1\",\"started_at\":1766534401,\
         \"completed_at\":1766534403,\"duration_ms\":2000}}" ];
    close_out oc;
@@ -578,6 +578,80 @@ let () =
     (J.utf8_lossy "\xC0\xAF" = fffd ^ fffd);
   check "utf8_lossy valid unchanged"
     (J.utf8_lossy "a\xE2\x82\xACb" = "a\xE2\x82\xACb");
+  check "ryu float rendering"
+    (List.map
+       (fun f -> J.to_string (J.float f))
+       [ 1e21; 1e16; 1e15; 0.0001; 0.00001; 1.5; -0.0; 100.0 ]
+     = [ "1e21"; "1e16"; "1000000000000000.0"; "0.0001"; "1e-5";
+         "1.5"; "-0.0"; "100.0" ]);
+  (* fix round 5: TurnItem PascalCase tags + task_* wire names *)
+  (let module M = Codex_protocol.Codex_app_server_event_mapping in
+   let agent =
+     M.thread_item_payload_of_turn_item
+       (J.of_string
+          "{\"type\":\"AgentMessage\",\"id\":\"m1\",\"content\":[{\"type\":\"Text\",\"text\":\"hello\"}],\"phase\":\"final_answer\"}")
+   in
+   check "agentMessage payload text projection"
+     (J.opt_string agent "type" = Some "agentMessage"
+      && J.opt_string agent "text" = Some "hello"
+      && J.find "content" agent = None);
+   check "unknown TurnItem tag rejected"
+     (try
+        ignore
+          (M.thread_item_payload_of_turn_item
+             (J.of_string "{\"type\":\"user_message\",\"id\":\"x\"}"));
+        false
+      with M.Unsupported_item_event _ -> true);
+   let module Live = Codex_protocol.Codex_live_thread_projection in
+   let changes =
+     Live.project_rollout_line
+       (J.of_string
+          "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"turn_id\":\"t1\",\"item\":{\"type\":\"bogus\",\"id\":\"x\"},\"completed_at_ms\":1}}")
+   in
+   check "projection unknown item tag empty" (changes.Live.changed_items = []));
+  check "stable json schema tree 335 + renamed docs"
+    (let tree = Entry.stable_json_schema_tree_entry () in
+     List.length tree = 335
+     && List.mem_assoc "v2/ModelProviderError.json" tree
+     && List.mem_assoc "v2/ThreadItemsListResponse.json" tree
+     && List.mem_assoc "DynamicToolCallResponse.json" tree
+     && contains
+          (List.assoc "v2/ModelProviderError.json" tree)
+          "\n  \"$schema\":"
+     && List.for_all2
+          (fun doc (_, contents) ->
+            String.length contents
+            = doc.Codex_protocol.Codex_json_schema.doc_raw_bytes)
+          Codex_protocol.Codex_json_schema.documents tree);
+  check "stable typescript paths 851"
+    (let paths = Entry.stable_typescript_paths_entry () in
+     List.length paths = 851 && List.mem "index.ts" paths
+     && List.mem "v2/index.ts" paths
+     && List.mem "AbsolutePathBuf.ts" paths);
+  check "state fold item_completed UserMessage title/preview"
+    (let lines =
+       [ "{\"timestamp\":\"2026-12-24T00:00:00.000Z\",\"ordinal\":0,\"type\":\"session_meta\",\"payload\":{\"session_id\":\"t-fold\",\"id\":\"t-fold\",\"timestamp\":\"2026-12-24T00:00:00.000Z\",\"cwd\":\"/tmp\",\"originator\":\"codex_exec\",\"cli_version\":\"0\",\"source\":\"exec\",\"model_provider\":\"mock\"}}";
+         "{\"timestamp\":\"2026-12-24T00:00:01.000Z\",\"ordinal\":1,\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"thread_id\":\"t-fold\",\"turn_id\":\"turn-1\",\"item\":{\"type\":\"UserMessage\",\"id\":\"u1\",\"content\":[{\"type\":\"text\",\"text\":\"hi fold\",\"text_elements\":[]}]},\"started_at_ms\":1,\"completed_at_ms\":2}}" ]
+     in
+     let items =
+       List.filter_map
+         (fun line ->
+           match Rollout.parse_rollout_line line with
+           | Ok parsed -> Some parsed.Rollout.item
+           | Error _ -> None)
+         lines
+     in
+     match
+       State.metadata_from_items
+         ~rollout_path:
+           "/tmp/sessions/2026/12/24/rollout-2026-12-24T00-00-00-t-fold.jsonl"
+         items
+     with
+     | Some meta ->
+         meta.State.title = "hi fold"
+         && meta.State.preview = Some "hi fold"
+         && meta.State.first_user_message = Some "hi fold"
+     | None -> false);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

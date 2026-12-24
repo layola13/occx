@@ -467,6 +467,76 @@ let write_export_tree_entry ~out_dir files =
         files;
       Ok (List.length files)
 
+(* Stable generate trees (fix round 5): protocol embeds the
+   source-baseline stable JSON schema documents verbatim
+   (Codex_json_schema.documents, 335 docs) and the stable TS
+   type registry (Codex_generated_schema.type_mappings, 849
+   types + the two index.ts barrels = 851 files). Root /
+   appserver write these instead of their experimental-
+   inclusive generator tree for the default (non-
+   --experimental) generate-ts / generate-json-schema runs;
+   --experimental keeps the generator tree. JSON contents
+   are serde_json pretty form (2-space indent, no trailing
+   newline), byte-identical to the source schema tree. *)
+let json_pretty value =
+  let buf = Buffer.create 4096 in
+  let indent depth =
+    Buffer.add_string buf (String.make (depth * 2) ' ')
+  in
+  let rec go depth = function
+    | J.Object [] -> Buffer.add_string buf "{}"
+    | J.Array [] -> Buffer.add_string buf "[]"
+    | J.Object fields ->
+        Buffer.add_string buf "{\n";
+        List.iteri
+          (fun i (key, field_value) ->
+            if i > 0 then Buffer.add_string buf ",\n";
+            indent (depth + 1);
+            Buffer.add_string buf (J.to_string (J.String key));
+            Buffer.add_string buf ": ";
+            go (depth + 1) field_value)
+          fields;
+        Buffer.add_char buf '\n';
+        indent depth;
+        Buffer.add_char buf '}'
+    | J.Array items ->
+        Buffer.add_string buf "[\n";
+        List.iteri
+          (fun i item ->
+            if i > 0 then Buffer.add_string buf ",\n";
+            indent (depth + 1);
+            go (depth + 1) item)
+          items;
+        Buffer.add_char buf '\n';
+        indent depth;
+        Buffer.add_char buf ']'
+    | scalar -> Buffer.add_string buf (J.to_string scalar)
+  in
+  go 0 value;
+  Buffer.contents buf
+
+let strip_prefix prefix path =
+  let n = String.length prefix in
+  if String.length path > n && String.sub path 0 n = prefix then
+    String.sub path n (String.length path - n)
+  else path
+
+let stable_json_schema_tree_entry () =
+  List.map
+    (fun doc ->
+      ( strip_prefix "schema/json/"
+          doc.Codex_json_schema.doc_path,
+        json_pretty (J.of_string doc.Codex_json_schema.doc_json) ))
+    Codex_json_schema.documents
+
+let stable_typescript_paths_entry () =
+  let prefix = "codex-rs/app-server-protocol/schema/typescript/" in
+  List.map
+    (fun mapping ->
+      strip_prefix prefix mapping.Codex_generated_schema.ts_path)
+    Codex_generated_schema.type_mappings
+  @ [ "index.ts"; "v2/index.ts" ]
+
 (* ================= login status ================= *)
 
 (* `codex login status` decision (cli login.rs): no stored

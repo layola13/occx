@@ -294,8 +294,9 @@ let persisted_event_msg ev history_mode metadata =
       persisted_item_completed_event ev history_mode metadata
   | Some
       ("token_count" | "thread_goal_updated"
-      | "thread_rolled_back" | "turn_aborted" | "turn_started"
-      | "turn_complete" | "thread_settings_applied") ->
+      | "thread_rolled_back" | "turn_aborted" | "task_started"
+      | "turn_started" | "task_complete" | "turn_complete"
+      | "thread_settings_applied") ->
       Some ev
   | Some "mcp_tool_call_end" ->
       if history_mode <> Legacy then None

@@ -558,7 +558,7 @@ let event_msg_preview event =
         Option.value (J.find "item" event) ~default:(J.Object [])
       in
       match J.opt_string item "type" with
-      | Some "user_message" ->
+      | Some "UserMessage" ->
           (* as_legacy_user_message_event: flatten text parts *)
           let message =
             J.array_or item "content"
@@ -568,17 +568,21 @@ let event_msg_preview event =
                    | _ -> None)
             |> String.concat ""
           in
+          let parts kind =
+            J.some
+              (J.Array
+                 (List.filter
+                    (fun part -> J.opt_string part "type" = Some kind)
+                    (J.array_or item "content")))
+          in
           Db.user_message_preview
             (J.obj
                [ ("message", J.some (J.String message));
-                 ( "images",
-                   J.some
-                     (J.Array
-                        (List.filter
-                           (fun part ->
-                             J.opt_string part "type" = Some "image")
-                           (J.array_or item "content"))) ) ])
-      | Some "function_call_output" ->
+                 ("images", parts "image");
+                 ("local_images", parts "localImage");
+                 ("audio", parts "audio");
+                 ("local_audio", parts "localAudio") ])
+      | Some "FunctionCallOutput" ->
           Db.delivered_prompt_preview_of_output item
       | _ -> None)
   | Some "thread_goal_updated" -> (
@@ -749,7 +753,7 @@ let read_head_summary lines filters =
                                       ~default:(J.Object [])
                                   in
                                   J.opt_string item "type"
-                                  = Some "user_message"
+                                  = Some "UserMessage"
                               | _ -> false
                             in
                             if summary.hs_preview = None then

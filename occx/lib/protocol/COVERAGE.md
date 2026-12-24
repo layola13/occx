@@ -4185,3 +4185,118 @@ live projection notifications (#135/#149-151), generate
 tree split/embedding (#12-14/#335/#341), host-probe root
 wiring (#298/#307-311), modelled-byte long tail
 (zstd/IDNA/Ryu/pydantic/chardet detector).
+
+## Differential fix round 5 (T2 protocol, pass 6 acceptance)
+
+Pass 6 probes (existing binary at head 3bec1ed1, isolated
+CODEX_HOME under /tmp/pass6-protocol, mock SSE oracle
+18301 / occx 18302, dummy env key): exec request input 1
+vs oracle 4, tools 6 vs 9 (goals namespace = source shape,
+oracle flattened, drift #344), no item_0 metadata error
+item, user message id absent, client_metadata key set
+differs (#343); rollout 9 lines vs oracle 14 (missing
+initial developer items / world_state /
+thread_settings_applied / item_completed); state dbs all
+6 created, threads row projected but title/preview/
+first_user_message empty and thread/list data [];
+thread_history 0 turns/items vs oracle 1/2; app-server
+model/list 12 picker / 15 includeHidden, priority order,
+single default, limit 0 -> 1, cursor bounds and invalid
+wording exact; config/read 109 keys + origins;
+generate-ts 994 vs source stable 851 (93 missing, 236
+extra), --experimental identical 994 (#346);
+generate-json-schema 333 vs 335 (5 missing incl.
+DynamicToolCallResponse, 3 renamed), --experimental 498.
+
+Root cause found for the empty preview / thread_history /
+payload cluster: TurnItem wire tags are PascalCase variant
+names (serde tag="type", no rename_all) and TurnStarted/
+TurnComplete wire names are task_started/task_complete
+(turn_* are aliases only), but protocol consumers matched
+snake_case item tags and turn_* event names -- the fix
+round 4 selfcheck fixture used the same invented snake
+shape, so it passed. Fixes (protocol lib only):
+- codex_app_server_event_mapping: PascalCase ->
+  camelCase payload tags, all projection arms
+  (AgentMessage text, Reasoning, CommandExecution,
+  DynamicToolCall, Collab, FileChange, Mcp, review mode,
+  ImageGeneration, Extension), item_started AgentMessage
+  clearing; unknown TurnItem tag raises
+  Unsupported_item_event (typed-decode rejection, #342).
+- codex_state_db fold + rollout_item_affects_thread_
+  metadata and codex_rollout_thread_list event_msg_preview:
+  UserMessage/FunctionCallOutput; legacy media arrays
+  derived from UserInput content parts
+  (image/localImage/audio/localAudio) as
+  as_legacy_user_message_event does.
+- codex_live_thread_projection project_rollout_line:
+  task_started/task_complete (+ turn_* aliases); unknown
+  item tag contributes an empty change set.
+- codex_thread_history_builder: task_* dispatch,
+  materialized lifecycle + has_idless_legacy_copy
+  PascalCase sets.
+- codex_rollout_persistence_policy: task_started/
+  task_complete in the durable set.
+- codex_json float: Ryu pretty rendering copy-style from
+  codex_export_goldens_number_rendering (plain decimal
+  for -4 <= e < 16, else d[.ddd]e<e>; was %g e+21/1e-07).
+- codex_binary_protocol_entry: stable_json_schema_tree_
+  entry (all 335 embedded stable documents, serde_json
+  pretty, per-file byte length = source doc_raw_bytes)
+  and stable_typescript_paths_entry (849 registry types
+  + index.ts + v2/index.ts = 851) for root/appserver to
+  write on default generate runs; --experimental keeps
+  the generator tree.
+- Selfcheck fixture corrected to real wire shape; new
+  checks: agentMessage payload, unknown-tag rejection,
+  projection empty change, stable trees, state fold
+  title/preview, Ryu vectors. 94 checks pass; dune build
+  of protocol selfcheck exe OK (separate build dir under
+  ~/.cache, /tmp tmpfs filled mid-round).
+
+Pass 6 verdicts: 347 total (343 + 4 new findings
+#343-#346); consistent 232 (was 231), version-drift 17
+(was 16), true-diff 88 (was 86: 1 flip #342, 3 new true),
+blocked-live 10. Density drops: #135 61->35, #138
+56->30, #149-151 50->30, #338 15->8, #8 25->15, #133
+25->15, generate #12/#13/#14/#335/#341 -> 20/10/20/15/15,
+#18 10->5, #4 55->50, #42 40->35. Remaining true
+cluster: request assembly input/tools + client_metadata
+(#4/#5/#39/#42/#58/#343, core/root), rollout sequence
+inputs (#7), live notifications root wiring
+(#135/#149-151), generate split consumption
+(#12-14/#335/#341/#346), host-probe root wiring
+(#298/#307-311), modelled-byte long tail
+(zstd/IDNA/pydantic/chardet detector).
+
+Root supply pending flip (protocol entry ready, root
+rebuild + wiring decides): recorder thread-history
+projection + state fold preview (thread/list data,
+thread_history turns/items), stable generate trees
+(default generate-ts/json-schema counts), host probes
+(Entry.host_fs_probe/host_metadata_probe), model/list
+(already wired), thread_item_payload conversion for
+item started/completed notifications.
+
+## ococ overlap candidates (registered only, no replacement)
+
+Per the staged instruction (differential convergence
+first, then ococ overlap scan with re-acceptance), this
+round only registers candidates. CONTRACT section 6
+still applies: anything carrying opencode names/semantics
+is dropped or rewritten; only semantics-free code may be
+carried over. Summary table occx/OCOC-OVERLAP.md is
+coordinator-maintained.
+
+| occx protocol module | ococ counterpart | overlap / note |
+|---|---|---|
+| codex_json | lib/json.ml (857 lines) | value shape already copy-style reused; parser/printer/error positions -- ococ error wording is Bun/JSONC-shaped, codex needs serde_json wording, so only the scanner core is a candidate |
+| codex_state_db / state_runtime_* (sqlite execution) | lib/sqlite_store.ml | sqlite3 CLI child-process backend pattern; occx already uses CLI-child, compare robustness (long-lived child vs per-call) before any swap |
+| codex_rollout_thread_list / rollout_filesystem (listing/search) | lib/session_store.ml, lib/session_search.ml, lib/fs_util.ml | directory scan / search mechanics only; rollout format and preview semantics are codex-specific, never fitted onto ococ session shapes |
+| codex_idna_* / unicode tables | lib/unicode_norm.ml | NFC decomposition/combining-class tables and case folding; version pinning differs (IDNA 15.1 vs JS normalize), verify table identity first |
+| codex_items image dimensions / externalize (#157/#241) | lib/image_resize.ml | host decoder subprocess pattern (ffmpeg) vs modelled decoder; limits/errors are opencode-shaped, engine pattern only |
+| codex_model_catalog_entry / openai_models | lib/models_catalog.ml | catalog fetch/cache mechanics only; model semantics, picker and wire shapes are codex-specific |
+| codex_permissions_* (probe mechanics) | lib/permission.ml | CONTRACT section 9 hybrid gate already reuses ococ ruleset at root; protocol permission semantics stay transcribed, no swap |
+| codex_legacy_encoding_detection (iconv child) | lib/sqrequest.ml + sqrequest/ (HTTP/TLS) | no direct overlap; subprocess-engine pattern shared with sqrequest-adjacent code only |
+| codex_output_truncation_utils | lib/tool_output.ml | truncation mechanics; codex marker wording/budgets differ, verify before reuse |
+| codex_pattern_ecma / regexp_pydantic_interpreter | lib/fuzzy.ml, lib/fuzzy_accents.ml | weak overlap (matching tables); ECMA/pydantic semantics are codex-side, likely no swap |

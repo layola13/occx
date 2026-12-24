@@ -135,26 +135,33 @@ let agent_status_is_failed status =
 
 (* ---------- ThreadItemPayload::from(TurnItem) ---------- *)
 
+(* TurnItem wire tags are the PascalCase variant names
+   (#[serde(tag = "type")] with no rename_all, items.rs);
+   ThreadItemPayload tags are camelCase (v2/item.rs).
+   Unknown tags are a typed-decode rejection upstream, so
+   they raise here instead of passing through camelized
+   (fix round 5, finding #342). *)
 let turn_item_type_to_payload_type = function
-  | "user_message" -> "userMessage"
-  | "hook_prompt" -> "hookPrompt"
-  | "agent_message" -> "agentMessage"
-  | "function_call_output" -> "functionCallOutput"
-  | "plan" -> "plan"
-  | "reasoning" -> "reasoning"
-  | "command_execution" -> "commandExecution"
-  | "file_change" -> "fileChange"
-  | "mcp_tool_call" -> "mcpToolCall"
-  | "dynamic_tool_call" -> "dynamicToolCall"
-  | "collab_agent_tool_call" -> "collabAgentToolCall"
-  | "sub_agent_activity" -> "subAgentActivity"
-  | "web_search" -> "webSearch"
-  | "image_view" -> "imageView"
-  | "image_generation" -> "imageGeneration"
-  | "entered_review_mode" -> "enteredReviewMode"
-  | "exited_review_mode" -> "exitedReviewMode"
-  | "context_compaction" -> "contextCompaction"
-  | other -> camelize other
+  | "UserMessage" -> "userMessage"
+  | "HookPrompt" -> "hookPrompt"
+  | "AgentMessage" -> "agentMessage"
+  | "FunctionCallOutput" -> "functionCallOutput"
+  | "Plan" -> "plan"
+  | "Reasoning" -> "reasoning"
+  | "CommandExecution" -> "commandExecution"
+  | "FileChange" -> "fileChange"
+  | "McpToolCall" -> "mcpToolCall"
+  | "DynamicToolCall" -> "dynamicToolCall"
+  | "CollabAgentToolCall" -> "collabAgentToolCall"
+  | "SubAgentActivity" -> "subAgentActivity"
+  | "WebSearch" -> "webSearch"
+  | "ImageView" -> "imageView"
+  | "Extension" -> "extension"
+  | "ImageGeneration" -> "imageGeneration"
+  | "EnteredReviewMode" -> "enteredReviewMode"
+  | "ExitedReviewMode" -> "exitedReviewMode"
+  | "ContextCompaction" -> "contextCompaction"
+  | other -> raise (Unsupported_item_event other)
 
 (* AgentMessageItem::source_text: joined Text parts. *)
 let agent_message_source_text item =
@@ -173,14 +180,14 @@ let thread_item_payload_of_turn_item item =
       (J.String (turn_item_type_to_payload_type ty))
   in
   match ty with
-  | "agent_message" ->
+  | "AgentMessage" ->
       base
       |> (fun j -> remove_field j "content")
       |> (fun j -> remove_field j "contentFormat")
       |> (fun j -> remove_field j "rendering")
       |> fun j ->
       set_field j "text" (J.String (agent_message_source_text item))
-  | "reasoning" ->
+  | "Reasoning" ->
       base
       |> (fun j -> remove_field j "summaryText")
       |> (fun j -> remove_field j "rawContent")
@@ -189,7 +196,7 @@ let thread_item_payload_of_turn_item item =
              (opt_json (J.find "summary_text" item)))
       |> fun j ->
       set_field j "content" (opt_json (J.find "raw_content" item))
-  | "command_execution" ->
+  | "CommandExecution" ->
       let presentation = B.presentation_of_payload item in
       base
       |> (fun j -> remove_field j "parsedCmd")
@@ -222,7 +229,7 @@ let thread_item_payload_of_turn_item item =
         (match duration_ms_opt item "duration" with
          | None -> J.Null
          | Some ms -> J.int64 ms)
-  | "dynamic_tool_call" ->
+  | "DynamicToolCall" ->
       base
       |> (fun j -> remove_field j "duration")
       |> fun j ->
@@ -230,7 +237,7 @@ let thread_item_payload_of_turn_item item =
         (match duration_ms_opt item "duration" with
          | None -> J.Null
          | Some ms -> J.int64 ms)
-  | "collab_agent_tool_call" ->
+  | "CollabAgentToolCall" ->
       let states =
         match J.find "agents_states" item with
         | Some (J.Object pairs) ->
@@ -241,7 +248,7 @@ let thread_item_payload_of_turn_item item =
         | _ -> J.Object []
       in
       set_field base "agentsStates" states
-  | "file_change" ->
+  | "FileChange" ->
       base
       |> (fun j -> remove_field j "environmentCwd")
       |> (fun j ->
@@ -257,7 +264,7 @@ let thread_item_payload_of_turn_item item =
            (match J.opt_string item "status" with
             | Some s -> B.patch_apply_status_of_core s
             | None -> "inProgress"))
-  | "mcp_tool_call" ->
+  | "McpToolCall" ->
       base
       |> (fun j -> remove_field j "duration")
       |> fun j ->
@@ -265,12 +272,12 @@ let thread_item_payload_of_turn_item item =
         (match duration_ms_opt item "duration" with
          | None -> J.Null
          | Some ms -> J.int64 ms)
-  | "entered_review_mode" ->
+  | "EnteredReviewMode" ->
       base
       |> (fun j -> remove_field j "userFacingHint")
       |> fun j ->
       set_field j "review" (J.String (str_field item "user_facing_hint"))
-  | "exited_review_mode" ->
+  | "ExitedReviewMode" ->
       base
       |> (fun j -> remove_field j "reviewOutput")
       |> fun j ->
@@ -283,7 +290,7 @@ let thread_item_payload_of_turn_item item =
                    match P.review_output_event_of_json o with
                    | Ok ev -> Some ev
                    | Error _ -> None))))
-  | "image_generation" ->
+  | "ImageGeneration" ->
       (* result becomes GeneratedImageRef::Inline *)
       base
       |> (fun j -> remove_field j "result")
@@ -293,7 +300,7 @@ let thread_item_payload_of_turn_item item =
            [ ("type", J.some (J.String "inline"));
              ( "result",
                J.some (J.String (str_field item "result")) ) ])
-  | "extension" -> (
+  | "Extension" -> (
       (* ExtensionItem::{ImageGeneration,Sleep,WebSearch}
          unwrap to the inner payload. *)
       match J.find "item" item with
@@ -577,7 +584,7 @@ let item_event_to_server_notification msg thread_id turn_id =
          update arrives. *)
       let item =
         if
-          str_field item "type" = "agent_message"
+          str_field item "type" = "AgentMessage"
           && (match J.find "content_format" item with
               | None | Some J.Null -> false
               | Some _ -> true)

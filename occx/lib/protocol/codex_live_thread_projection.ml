@@ -709,14 +709,14 @@ let project_rollout_line line =
       Option.value (J.find "payload" line) ~default:(J.Object [])
     in
     match str_field event "type" with
-    | "turn_started" ->
+    | "task_started" | "turn_started" ->
         { change_set_empty with
           changed_turns =
             [ turn_metadata event "inProgress"
               |> (fun j -> set_field j "error" J.Null)
               |> (fun j -> set_field j "completedAt" J.Null)
               |> fun j -> set_field j "durationMs" J.Null ] }
-    | "turn_complete" ->
+    | "task_complete" | "turn_complete" ->
         let status =
           match J.find "error" event with
           | None | Some J.Null -> "completed"
@@ -730,11 +730,19 @@ let project_rollout_line line =
         | Some _ ->
             { change_set_empty with
               changed_turns = [ turn_metadata event "interrupted" ] })
-    | "item_completed" ->
+    | "item_completed" -> (
         let item =
           Option.value (J.find "item" event) ~default:(J.Object [])
         in
-        let payload = M.thread_item_payload_of_turn_item item in
+        (* Typed decode upstream rejects unknown TurnItem tags
+           before projection; the line then contributes no
+           change (fix round 5, finding #342). *)
+        match
+          try Some (M.thread_item_payload_of_turn_item item)
+          with M.Unsupported_item_event _ -> None
+        with
+        | None -> change_set_empty
+        | Some payload ->
         let completed_at_ms = J.int64_or event "completed_at_ms" 0L in
         let thread_item =
           M.thread_item_json payload
@@ -747,7 +755,7 @@ let project_rollout_line line =
             [ J.obj
                 [ ( "turnId",
                     J.some (J.String (str_field event "turn_id")) );
-                  ("item", J.some thread_item) ] ] }
+                  ("item", J.some thread_item) ] ] })
     | _ -> change_set_empty
 
 (* ---------- mappers.rs ---------- *)

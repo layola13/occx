@@ -208,28 +208,66 @@ let bool b = Bool b
 let int i = Number (string_of_int i)
 let int64 i = Number (Int64.to_string i)
 
+(* Ryu pretty rendering (serde_json f64): shortest digits
+   that round-trip; plain decimal when the scientific
+   exponent e satisfies -4 <= e < 16 (integral plain forms
+   get ".0"), otherwise scientific "d[.ddd]e<e>" with no
+   plus sign or leading zeros. Copy-style reuse of
+   Codex_export_goldens_number_rendering.ryu_format_f64
+   (this base module cannot depend on it). Fix round 5:
+   the previous %g rendering emitted e+21 / 1e-07 shapes
+   serde_json never produces. *)
 let float f =
-  (* serde_json prints f64 via ryu: shortest round-trip, always with a
-     decimal point or exponent for integral values (e.g. 1.0). *)
   if Float.is_nan f || Float.is_infinite f then Null
+  else if f = 0.0 then
+    Number (if copysign 1.0 f < 0.0 then "-0.0" else "0.0")
   else
-    let s = Printf.sprintf "%.17g" f in
-    let s =
-      (* trim to shortest that round-trips *)
-      let rec try_prec p =
-        if p >= 17 then s
-        else
-          let cand = Printf.sprintf "%.*g" p f in
-          if float_of_string cand = f then cand else try_prec (p + 1)
-      in
-      try_prec 1
+    let a = abs_float f in
+    let rec search prec =
+      let rendered = Printf.sprintf "%.*e" prec a in
+      if float_of_string rendered = a || prec >= 16 then rendered
+      else search (prec + 1)
     in
-    let s =
-      if String.contains s '.' || String.contains s 'e' || String.contains s 'E'
-      then s
-      else s ^ ".0"
+    let rendered = search 0 in
+    let epos = String.index rendered 'e' in
+    let exponent =
+      int_of_string
+        (String.sub rendered (epos + 1)
+           (String.length rendered - epos - 1))
     in
-    Number s
+    let digits =
+      String.sub rendered 0 epos
+      |> String.to_seq
+      |> Seq.filter (fun c -> c >= '0' && c <= '9')
+      |> String.of_seq
+    in
+    let rec strip_trailing s =
+      if String.length s > 1 && s.[String.length s - 1] = '0' then
+        strip_trailing (String.sub s 0 (String.length s - 1))
+      else s
+    in
+    let digits = strip_trailing digits in
+    let k = String.length digits in
+    let sign = if f < 0.0 then "-" else "" in
+    let text =
+      if exponent >= -4 && exponent < 16 then
+        if exponent >= k - 1 then
+          sign ^ digits
+          ^ String.make (exponent - (k - 1)) '0'
+          ^ ".0"
+        else if exponent >= 0 then
+          sign
+          ^ String.sub digits 0 (exponent + 1)
+          ^ "."
+          ^ String.sub digits (exponent + 1) (k - exponent - 1)
+        else sign ^ "0." ^ String.make (-exponent - 1) '0' ^ digits
+      else
+        sign
+        ^ String.sub digits 0 1
+        ^ (if k > 1 then "." ^ String.sub digits 1 (k - 1) else "")
+        ^ "e" ^ string_of_int exponent
+    in
+    Number text
 
 let opt f = function None -> None | Some v -> Some (f v)
 

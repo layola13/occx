@@ -972,7 +972,7 @@ let apply_event_msg t j =
       match J.find "item" j with
       | Some item when not guardian -> (
           match J.opt_string item "type" with
-          | Some "user_message" ->
+          | Some "UserMessage" ->
               (* TurnItem::UserMessage -> as_legacy_user_message_event:
                  text inputs joined, media carried over *)
               let content = J.array_or item "content" in
@@ -984,18 +984,29 @@ let apply_event_msg t j =
                        else None)
                 |> String.concat ""
               in
+              (* Media arrays derive from UserInput content
+                 parts, as as_legacy_user_message_event does;
+                 the TurnItem itself carries no images/audio
+                 fields (fix round 5). *)
+              let parts kind =
+                J.some
+                  (J.Array
+                     (List.filter
+                        (fun c -> J.opt_string c "type" = Some kind)
+                        content))
+              in
               let legacy =
                 J.obj
                   [
                     ("message", J.some (J.String message));
-                    ("images", J.find "images" item);
-                    ("local_images", J.find "local_images" item);
-                    ("audio", J.find "audio" item);
-                    ("local_audio", J.find "local_audio" item);
+                    ("images", parts "image");
+                    ("local_images", parts "localImage");
+                    ("audio", parts "audio");
+                    ("local_audio", parts "localAudio");
                   ]
               in
               apply_user_message t legacy
-          | Some "function_call_output" ->
+          | Some "FunctionCallOutput" ->
               set_preview_if_empty t (delivered_prompt_preview_of_output item)
           | _ -> t)
       | _ -> t)
@@ -1132,8 +1143,8 @@ let rollout_item_affects_thread_metadata item =
       | Some "item_completed" -> (
           match J.find "item" j with
           | Some item ->
-              J.opt_string item "type" = Some "user_message"
-              || J.opt_string item "type" = Some "function_call_output"
+              J.opt_string item "type" = Some "UserMessage"
+              || J.opt_string item "type" = Some "FunctionCallOutput"
           | None -> false)
       | _ -> false)
   | _ -> false
