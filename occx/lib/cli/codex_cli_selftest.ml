@@ -318,8 +318,8 @@ let () =
     (let detail = Doctor_assembly.dns_lookup_detail "localhost" in
      contains detail "DNS: " && contains detail "IPv4"
      && contains detail "first ");
-  check "filename inventory 91"
-    (Module_rename_registry.cli_filename_count = 91);
+  check "filename inventory 92"
+    (Module_rename_registry.cli_filename_count = 92);
 
   (* second-pass flag tables: mcp / plugin / marketplace /
      remote-control / exec-server / tcp-tunnel / git-credential /
@@ -1268,6 +1268,27 @@ let () =
     "the argument '--model <MODEL>' cannot be used multiple times";
   expect_error "nested unknown subcommand usage" [ "mcp"; "nosuch" ]
     "Usage: codex mcp [OPTIONS] <COMMAND>";
+  (* Round 12: unknown short takes full usage; present
+     positionals render required-form in smart usage. *)
+  expect_error "unknown short full usage"
+    [ "doctor"; "--summary"; "-Z" ] "Usage: codex doctor [OPTIONS]\n";
+  expect_error "unknown long smart usage kept"
+    [ "doctor"; "--summary"; "--nope" ] "Usage: codex doctor --summary\n";
+  expect_error "present positional required form"
+    [ "resume"; "abc"; "--nope" ]
+    "Usage: codex resume <SESSION_ID> [PROMPT]";
+  expect_error "present prompt required form"
+    [ "review"; "prompt"; "--nope" ] "Usage: codex review <PROMPT>";
+  check "review title requirement waived by prompt conflict"
+    (match parse [ "review"; "--title"; "T"; "prompt" ] with
+    | Parsed _ -> true
+    | _ -> false);
+  expect_error "review title alone requires commit"
+    [ "review"; "--title"; "T" ] "--commit <SHA>";
+  expect_error "sandbox missing profile command required form"
+    [ "sandbox"; "-C"; "/tmp"; "echo"; "hi" ]
+    "Usage: codex sandbox --permission-profile <NAME> --cd <DIR> \
+     <COMMAND>...\n";
   (match
      Subcommand_driver.run Subcommand_driver.default_effects ~os:"linux"
        (expect_parsed "sandbox uninstall parse"
@@ -1427,6 +1448,38 @@ let () =
         o.exit_code = 1
         && contains o.stderr "only supported for interactive TUI commands"
     | None -> false);
+  check "root guard unknown feature toggle"
+    (match
+       Subcommand_driver.root_guard_outcome
+         (expect_parsed "doctor enable unknown parse"
+            [ "doctor"; "--enable"; "nope_feature" ])
+     with
+    | Some o ->
+        o.exit_code = 1
+        && o.stderr = "Error: Unknown feature flag: nope_feature\n"
+    | None -> false);
+  check "doctor probe filesystem path silent exit"
+    (match
+       Subcommand_driver.run Subcommand_driver.default_effects ~os:"linux"
+         (expect_parsed "doctor probe parse"
+            [ "doctor"; "--probe-filesystem-path"; "/tmp" ])
+     with
+    | Subcommand_driver.Ran o ->
+        o.exit_code = 0 && o.stdout = "" && o.stderr = ""
+    | Not_cli_owned -> false);
+  check "doctor probe missing path exit 2"
+    (match
+       Subcommand_driver.run Subcommand_driver.default_effects ~os:"linux"
+         (expect_parsed "doctor probe missing parse"
+            [ "doctor"; "--probe-filesystem-path"; "/nonexistent-occx-xyz" ])
+     with
+    | Subcommand_driver.Ran o -> o.exit_code = 2 && o.stdout = ""
+    | Not_cli_owned -> false);
+  check "root guard known feature toggle passes"
+    (Subcommand_driver.root_guard_outcome
+       (expect_parsed "doctor enable known parse"
+          [ "doctor"; "--enable"; "shell_tool"; "--disable"; "collab" ])
+     = None);
   check "root guard -c features anyhow"
     (match
        Subcommand_driver.root_guard_outcome

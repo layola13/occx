@@ -141,6 +141,7 @@ let cli_filenames =
     "codex_cli_execpolicy_test_cases.ml";
     "codex_cli_executable_backend.ml";
     "codex_cli_executable_bodies_tls.ml";
+    "codex_cli_feature_toggle_keys.ml";
     "codex_cli_feedback_bundle.ml";
     "codex_cli_flattened_groups.ml";
     "codex_cli_flattened_root_plan.ml";

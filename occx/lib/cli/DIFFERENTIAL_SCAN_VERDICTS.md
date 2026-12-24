@@ -1662,3 +1662,113 @@ cli-side); exec auth_ready should not pre-empt the turn
 execvp "(os error N)" suffix (sandbox); apply_patch argv0
 usage (unchanged); execpolicy parse-error starlark wording
 (unchanged).
+
+## Fix round 12 (2026-12-24, T3 cli) + pass-13 acceptance prep
+
+Baseline: pass-12 cli 409 registered (一致 209, 版本漂移 103,
+真不同 43, blocked-live 54), head ae71e179, global true 225.
+Probes: isolated CODEX_HOME under ~/workspace/occx-scan-home/cli12,
+stdin closed, dead proxy 127.0.0.1:18301, oracle vs occx
+main.exe rebuilt in cli12/build (TMPDIR redirected, /tmp tmpfs
+full; bin build initially blocked by parallel-track WIP in
+config/appserver, later green); cli selftest 490 checks, 0
+failures.  Matrices: review routing, sandbox launch/profile,
+doctor flags, exec guards, integration surfaces (~110 argv).
+
+Pass-13 acceptance measured: review bare/uncommitted/base/
+commit/title/prompt/dash/conflicts/remote/output-schema/
+web-search/json/skip-git byte-exact; sandbox echo/false/
+exit-status/profiles (read-only/workspace/danger-full-access)/
+unknown-profile/state-json errors/readable-root and
+disable-network requires/allow-unix/log-denials/uninstall/
+dashdash/env byte-exact; exec bare/dash/resume/fork guards,
+fork images/output/ephemeral prompt requirements, mcp add
+stdio/env, plugin marketplace add local guard byte-exact.
+Doctor binary still subset (JSON ~3.4kB vs oracle ~13.2kB,
+21 checks; summary 1286B vs 2528B) -- assembly supply
+unchanged and re-verified (21-check set, network-only 4),
+bin adoption still root.  features list / debug models
+catalogs source-newer drift, debug prompt-input stub
+(root/provider), mcp add --url write-back (config), login
+--device-auth (provider), sandbox execvp "(os error N)"
+suffix + empty-command panic (sandbox/drift, unchanged).
+
+Cli-side fixes this round (deep-scan guard matrix):
+
+- Feature-toggle validation (config_override_args expand_flags):
+  --enable/--disable validate for every subcommand in root
+  guards (enables in order, then disables), "Error: Unknown
+  feature flag: X".  Known keys transcribed 1:1 from
+  features/src/lib.rs FEATURES + legacy aliases +
+  tool_registry into new codex_cli_feature_toggle_keys.ml
+  (276 keys, semantic name, 88 lines; filename inventory
+  91 -> 92).  Previously doctor/mcp/features/exec accepted
+  unknown toggles silently.
+- Doctor --probe-filesystem-path: driver doctor arm exits
+  silently before the report effect (canonicalize ok 0,
+  not-found 2, permission-denied 3, other 4, windows 5),
+  byte-exact vs oracle.  Previously ran the subset report.
+- Clap smart usage present positionals in required form
+  (resume abc --nope: <SESSION_ID> [PROMPT]; review prompt
+  --nope: <PROMPT>; sandbox -C /tmp echo hi missing profile:
+  ... <COMMAND>...), and unknown short flags take the full
+  usage line (doctor --summary -Z: [OPTIONS]; --nope keeps
+  smart usage; review --uncommitted -C likewise).
+- Clap requires waived by a conflicting present arg:
+  review --title T prompt / --title T --uncommitted parse
+  (title requires commit, prompt/uncommitted conflict
+  commit); --title alone still reports --commit missing.
+- Top-level review worktree wording: root guard and exec
+  startup now split by the top_level_review marker --
+  `--worktree review` takes the generic supports line,
+  `exec review --worktree` keeps code-review wording,
+  both byte-exact.
+
+New findings registered this round (12; 7 fixed same round,
+5 drift):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| feature-toggle-validation | 一致 | dispatch | doctor/mcp/exec --enable unknown bail byte-exact; known+legacy pass |
+| doctor-probe-filesystem-path | 一致 | subcommand-output | /tmp rc0 silent, missing rc2, byte-exact vs oracle |
+| clap-unknown-short-full-usage | 一致 | clap-error | doctor --summary -Z / review -C full [OPTIONS] usage |
+| clap-present-positional-smart-usage | 一致 | clap-error | resume/review present positional required form |
+| sandbox-missing-profile-command-form | 一致 | clap-error | sandbox -C echo missing profile ends <COMMAND>... |
+| review-title-requirement-waived | 一致 | review-routing | --title+prompt/uncommitted parse; title alone missing commit |
+| top-level-review-worktree-wording | 一致 | review-routing | generic supports line vs exec-review code-review line |
+| exec-review-remote-global | 版本漂移 | exec-tests | oracle exec review --remote unexpected; source exec_remote global |
+| exec-fork-stdin-context | 版本漂移 | exec-tests | oracle fork/resume prompt no stdin notice; source resolve_prompt_with_stdin_context |
+| sandbox-transparent-tcp-flag | 版本漂移 | sandbox-launch | oracle --transparent-tcp unexpected; source flag + proxy bail |
+| doctor-network-only-flag | 版本漂移 | subcommand-output | oracle --network-only unexpected; source flag + 4-check set |
+| exec-cloud-remote-trust-flags | 版本漂移 | exec-tests | oracle exec --cloud/--remote/--trust unexpected; source globals |
+
+Counts: cli true 43 -> 43 net (+0 new true, no flips),
+registered 409 -> 421 (一致 216, 版本漂移 108, 真不同 43,
+blocked-live 54).  Remaining true clusters unchanged:
+integration suites (12) + exec tests (7) turn surfaces,
+doctor binary assembly adoption (3 + dns), standalone/root
+wiring (6), sandbox launch (2), startup identity/oauth (2),
+miniz/serde goldens (2), broken-pipe / arg0 / legacy-keys /
+execpolicy parse wording (tools/root/sandbox).  Registry .ml
+tables not synced this round (verdict md is the record, as in
+rounds 1-11); filename inventory synced (92).
+
+Root supply needed (coordinator): bin doctor effect adopt
+Doctor_assembly.outcome_of_matches_supplied (unchanged,
+oracle 21-check JSON re-measured; probe-filesystem-path now
+cli-side in the driver arm) -- flips doctor-human-report/
+doctor-json-report/env-proxy-both-cases; mcp add --url
+write-back (config, unchanged); plugin marketplace add
+install effect for valid sources (unchanged); exec auth_ready
+should not pre-empt the turn (unchanged); debug prompt-input
+prompt-construction effect (unchanged, oracle 63446B);
+login --device-auth flow (provider); sandbox execvp
+"(os error N)" suffix (sandbox); exec --worktree outside a
+git repo: oracle git-command-failed error before trust,
+occx trust error (root worktree creation ordering);
+exec -c unknown key: occx unrecognized-setting warning,
+oracle silent pre-trust (config); sandbox -c permissions
+profile compile: occx default_permissions config error vs
+oracle launch attempt (config/sandbox); apply_patch argv0
+usage (unchanged); execpolicy parse-error starlark wording
+(unchanged).

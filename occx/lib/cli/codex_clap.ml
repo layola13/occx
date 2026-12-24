@@ -986,13 +986,16 @@ let error_footer ?(inherited = []) cmd =
 (* Unknown-flag errors carry clap smart usage over the args used
    so far at this level plus the suggested similar arg; with
    nothing used (or an unexpected positional) clap falls back to
-   the full usage line. *)
-let err_unexpected_argument ?inherited ?(used = []) cmd ~arg_str ?tip () =
+   the full usage line.  An unknown short flag always takes the
+   full usage line (doctor --summary -Z: [OPTIONS], where
+   --nope keeps the smart --summary usage). *)
+let err_unexpected_argument ?inherited ?(used = []) ?(full_usage = false) cmd
+    ~arg_str ?tip () =
   let tip_part =
     match tip with Some t -> "\n\n  tip: " ^ t | None -> ""
   in
   let footer =
-    if used = [] then error_footer ?inherited cmd
+    if used = [] || full_usage then error_footer ?inherited cmd
     else
       "\n\n"
       ^ smart_usage_line ?inherited ~extra:used cmd
@@ -1977,14 +1980,19 @@ let parse root argv =
     in
     let record_values a vs = record a (List.map (check_value a) vs) in
     (* Displays of args used so far at this level, in argv order,
-       for clap smart usage. *)
+       for clap smart usage.  A present positional displays in
+       required form (resume abc --nope: <SESSION_ID> [PROMPT];
+       review prompt --nope: <PROMPT>). *)
     let used_displays () =
       List.filter_map
         (fun id ->
           match List.find_opt (fun a -> a.id = id) available with
           | Some a -> Some (arg_display a)
           | None ->
-              Option.map positional_usage
+              Option.map
+                (fun q ->
+                  "<" ^ q.pvalue_name ^ ">"
+                  ^ if q.ptrailing_var_arg then "..." else "")
                 (List.find_opt (fun q -> q.pid = id) cmd.positionals))
         !present_order
     in
@@ -2367,7 +2375,7 @@ let parse root argv =
                 in
                 raise_err
                   (err_unexpected_argument ~inherited:inherited_globals
-                     ~used:(used_displays ()) cmd
+                     ~used:(used_displays ()) ~full_usage:true cmd
                      ~arg_str:(Printf.sprintf "-%c" c) ?tip ())
             | Some a -> (
                 match a.kind with
@@ -2624,14 +2632,17 @@ let parse root argv =
         ds
     in
     (* Present ids in argv order (parent-level globals first),
-       then env/default-injected args. *)
+       then env/default-injected args, then present positionals
+       (sandbox -C /tmp echo hi missing --permission-profile:
+       usage ends <COMMAND>... in required form). *)
     let present_all_ids =
       dedup_displays
         (inherited_ids @ !present_order
         @ List.filter
             (fun id ->
               is_present id || List.mem_assoc id positional_values)
-            present_ids)
+            present_ids
+        @ List.map fst positional_values)
       |> List.filter (fun id ->
              is_present id || List.mem_assoc id positional_values)
     in
@@ -2777,9 +2788,21 @@ let parse root argv =
         available;
       !ordered
     in
+    (* Clap waives a requirement when a present arg conflicts
+       with the required arg (review --title T prompt: title
+       requires commit, prompt conflicts commit, no error;
+       --title alone still reports --commit missing). *)
+    let requirement_waived r =
+      List.exists
+        (fun p ->
+          p <> r
+          && (List.mem r (conflicts_of p) || List.mem p (conflicts_of r)))
+        present_all_ids
+    in
     let missing_ordered =
       ordered_required
-      |> List.filter (fun r -> not (requirement_met r))
+      |> List.filter (fun r ->
+             not (requirement_met r) && not (requirement_waived r))
       |> List.map display_of_requirement
       |> dedup_displays
     in
@@ -2821,7 +2844,9 @@ let parse root argv =
          url, group met by command) is clap's singular form
          naming the arg id with the root usage. *)
       let missing_ids =
-        List.filter (fun r -> not (requirement_met r)) ordered_required
+        List.filter
+          (fun r -> not (requirement_met r) && not (requirement_waived r))
+          ordered_required
       in
       (match missing_ids with
       | [ r ]

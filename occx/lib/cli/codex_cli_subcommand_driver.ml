@@ -420,7 +420,14 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
       "`--worktree` cannot resume an existing session; use `codex exec \
        fork --worktree`"
   else if Clap.get_flag m "worktree" && is_review then
-    bail "`--worktree` is not supported for code review"
+    (* Root guard wording splits by entry: top-level review is
+       not an exec subcommand at guard time, so it takes the
+       generic supports line; exec review names code review. *)
+    bail
+      (if Clap.present m "top_level_review" then
+         "`--worktree` supports new interactive sessions, `codex fork`, \
+          `codex exec`, and `codex exec fork`"
+       else "`--worktree` is not supported for code review")
   else
     (* -c overrides parse before config load and before the
        stdin notice; bare "Error parsing -c overrides: ...". *)
@@ -763,12 +770,32 @@ let root_guard_outcome (m : Clap.matches) =
           | [ "codex"; "exec"; "fork" ] -> Dispatch.Exec_fork
           | _ -> Dispatch.Exec_plain
         in
+        (* Converted top-level review was not an exec subcommand
+           at upstream guard time: generic supports wording. *)
+        let subcommand =
+          if Clap.present m "top_level_review" then Some Dispatch.Review
+          else subcommand
+        in
         guard
           (Dispatch.reject_unsupported_worktree
              ~root_worktree:(Clap.get_flag m "worktree")
              ~subcommand_worktree:false ~subcommand
              ~fork_session_id:(Clap.get_positional m "session_id" <> None)
              ~fork_last:(Clap.get_flag m "last") ~exec_kind));
+      (fun () ->
+        (* expand_flags (config_override_args.rs): feature
+           toggles validate for every subcommand, enables in
+           order then disables, before dispatch. *)
+        match
+          Dispatch.feature_toggles_to_overrides
+            ~is_known:Codex_cli_feature_toggle_keys.is_known_feature_key
+            ~enable:(Clap.get_all m "enable")
+            ~disable:(Clap.get_all m "disable")
+        with
+        | Ok _ -> None
+        | Error msg ->
+            Some
+              { exit_code = 1; stdout = ""; stderr = "Error: " ^ msg ^ "\n" });
       (fun () ->
         match Dispatch.session_remote_command subcommand with
         | None -> None
@@ -2036,9 +2063,26 @@ let run (effects : effects) ~os (m : Clap.matches) =
       | Ok out -> ran ~stdout:(compact_json out ^ "\n") 0
       | Error msg -> anyhow_error msg)
   | [ "codex"; "doctor" ] -> (
-      match effects.doctor m with
-      | Ok outcome -> Ran outcome
-      | Error msg -> anyhow_error msg)
+      (* run_doctor: --probe-filesystem-path exits silently
+         before config load/report (filesystem_paths::
+         probe_exit_code: canonicalize ok 0, not-found 2,
+         permission-denied 3, other 4; windows 5). *)
+      match Clap.get_one m "probe_filesystem_path" with
+      | Some path ->
+          let code =
+            if os = "windows" then 5
+            else
+              match Unix.realpath path with
+              | _ -> 0
+              | exception Unix.Unix_error (Unix.ENOENT, _, _) -> 2
+              | exception Unix.Unix_error (Unix.EACCES, _, _) -> 3
+              | exception Unix.Unix_error _ -> 4
+          in
+          ran code
+      | None -> (
+          match effects.doctor m with
+          | Ok outcome -> Ran outcome
+          | Error msg -> anyhow_error msg))
   | [ "codex"; "responses-api-proxy" ] -> (
       (* Key arrives on stdin; empty stdin is the cli-owned
          refusal, a present key hands off to the provider. *)
