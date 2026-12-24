@@ -5168,3 +5168,37 @@ wire semantics):
   build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
   --build-dir ~/workspace/.build-appserver
   occx/lib/appserver/codex_selftest.exe` (independent build dir).
+
+### Completeness deepening round 20 (protocol common payload serialization)
+
+- Field-level executable wire serialization in
+  `codex_appserver_protocol_payload_serialization_semantics.ml`
+  for the payload types behind common.rs (4,864 upstream lines)
+  serialize_*/deserialize_* tests: envelope Option-params
+  omission vs empty-object params, initialize capabilities
+  skip-false flags and decode defaults, flattened MCP
+  elicitation form (_meta/mode), account login tagged variants
+  (apiKey/amazonBedrock/accessKeys/chatgpt streamlined+hosted
+  skip-false/deviceCode/authTokens), Account camelCase +
+  legacy usesCodexManagedCredentials default, legacy
+  token-usage response threadUsage default, model/apps/fs/
+  experimental-feature/background-terminal params,
+  environment/add bearer-token debug redaction, realtime start
+  prompt double-option tri-state with legacy
+  codexResponseHandoffPrefix ignored on decode, status/safety/
+  audio notifications, and the full thread/start client
+  response.  Live backends remain pending.  ococ overlap
+  registered only (no linking).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 1 of them
+  moved to deepening-round-20 payload-serialization notes; 0
+  backend/long-tail-note modules remain.
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,156 consistent / 2,263 blocked -> 1,201 consistent / 2,218
+  blocked (45 common.rs entries blocked -> consistent, 0 real
+  differences).
+- Selftest: 531 checks, 0 failures (15 new deepening20 pins;
+  one unrelated sigterm check flaked once and passed on rerun);
+  build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
+  --build-dir ~/workspace/.build-appserver
+  occx/lib/appserver/codex_selftest.exe` (independent build dir).

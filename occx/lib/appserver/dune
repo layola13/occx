@@ -80,6 +80,7 @@
   codex_appserver_mcp_transport_status_semantics
   codex_appserver_thread_history_builder_semantics
   codex_appserver_mcp_catalog_resolution_semantics
+  codex_appserver_protocol_payload_serialization_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

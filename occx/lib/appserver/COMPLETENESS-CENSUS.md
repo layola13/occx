@@ -219,3 +219,19 @@ lines) in `codex_appserver_thread_history_builder_semantics.ml` +
 generic-note modules stay 0, all 300 inventory modules stay
 Partial, 0 backend/long-tail-note modules remain, census
 verdicts unchanged at 3,419/3,419.
+Deepening round 20 (protocol common payload serialization):
+field-level executable serializers for the 45 common.rs
+serialize_*/deserialize_* census entries previously blocked on
+v2/v1 payload types, in
+`codex_appserver_protocol_payload_serialization_semantics.ml`
+(envelope params omission, initialize capabilities skip-false
+flags + decode defaults, flattened elicitation form, account
+login/account tagged variants + legacy bedrock default, legacy
+token-usage threadUsage default, catalog/apps/fs/experimental
+params, environment/add debug redaction, background terminals,
+realtime start prompt tri-state + legacy handoff-prefix ignore,
+notifications, thread/start client response); generic-note
+modules stay 0, all 300 inventory modules stay Partial, census
+verdicts advance 1,156 consistent / 2,263 blocked -> 1,201
+consistent / 2,218 blocked (45 blocked -> consistent, 0 real
+differences).

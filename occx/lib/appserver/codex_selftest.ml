@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1156 && V.blocked_count = 2263
+     (V.consistent_count = 1201 && V.blocked_count = 2218
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -10270,6 +10270,455 @@ for line in sys.stdin:
               | None -> false)
           | Error _ -> false)));
 
+
+  (* deepening round 20: field-level payload serialization for the
+     common.rs serialize_*/deserialize_* census entries *)
+  (let module P =
+     Codex_appserver
+     .Codex_appserver_protocol_payload_serialization_semantics
+   in
+   let module J = Codex_appserver.Codex_json in
+   let js json = J.to_string json in
+   let id n = P.Integer n in
+   check_eq "deepening20 modules transcribed" "1"
+     (string_of_int (List.length P.transcribed_modules));
+   check "payload conversation summary and initialize capabilities"
+     (js
+        (P.get_conversation_summary_request ~id:(id 42)
+           ~conversation_id:"67e55044-10b1-426f-9247-bb680e5fe0c8")
+      = {|{"method":"getConversationSummary","id":42,"params":{"conversationId":"67e55044-10b1-426f-9247-bb680e5fe0c8"}}|}
+     && (let caps =
+           {
+             P.initialize_capabilities_default with
+             P.experimental_api = true;
+             request_attestation = true;
+             mcp_server_openai_form_elicitation = true;
+             opt_out_notification_methods =
+               Some [ "thread/started"; "item/agentMessage/delta" ];
+             extensions =
+               Some
+                 [
+                   ( "io.modelcontextprotocol/ui",
+                     J.obj
+                       [
+                         ( "mimeTypes",
+                           J.Array [ J.str "text/html;profile=mcp-app" ] );
+                       ] );
+                 ];
+           }
+         in
+         js
+           (P.initialize_request ~id:(id 42)
+              {
+                P.client_info =
+                  {
+                    P.name = "codex_vscode";
+                    title = Some "Codex VS Code Extension";
+                    version = "0.1.0";
+                  };
+                capabilities = Some caps;
+              })
+         = {|{"method":"initialize","id":42,"params":{"clientInfo":{"name":"codex_vscode","title":"Codex VS Code Extension","version":"0.1.0"},"capabilities":{"experimentalApi":true,"requestAttestation":true,"mcpServerOpenaiFormElicitation":true,"optOutNotificationMethods":["thread/started","item/agentMessage/delta"],"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}}}}|}
+         && (match
+               J.parse
+                 {|{"experimentalApi":true,"requestAttestation":true,"mcpServerOpenaiFormElicitation":true,"optOutNotificationMethods":["thread/started","item/agentMessage/delta"],"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}}|}
+             with
+            | Ok json -> P.initialize_capabilities_of_json json = caps
+            | Error _ -> false)));
+   check "payload server requests auth attestation elicitation"
+     (js
+        (P.chatgpt_auth_tokens_refresh_request ~id:(id 8)
+           ~reason:"unauthorized" ~previous_account_id:(Some "org-123"))
+      = {|{"method":"account/chatgptAuthTokens/refresh","id":8,"params":{"reason":"unauthorized","previousAccountId":"org-123"}}|}
+     && js (P.attestation_generate_request ~id:(id 9))
+        = {|{"method":"attestation/generate","id":9,"params":{}}|}
+     && (match
+           J.parse
+             {|{"type":"object","properties":{"confirmed":{"type":"boolean"}},"required":["confirmed"]}|}
+         with
+        | Ok schema ->
+            js
+              (P.mcp_server_elicitation_request ~id:(id 9)
+                 {
+                   P.thread_id = "thr_123";
+                   turn_id = Some "turn_123";
+                   server_name = "codex_apps";
+                   environment_id = None;
+                   request =
+                     P.Elicitation_form
+                       {
+                         meta =
+                           Some
+                             (J.obj
+                                [
+                                  ( "suggestion_id",
+                                    J.str
+                                      "request_plugin_install_install-github"
+                                  );
+                                ]);
+                         message = "Allow this request?";
+                         requested_schema = schema;
+                       };
+                 })
+            = {|{"method":"mcpServer/elicitation/request","id":9,"params":{"threadId":"thr_123","turnId":"turn_123","serverName":"codex_apps","environmentId":null,"mode":"form","_meta":{"suggestion_id":"request_plugin_install_install-github"},"message":"Allow this request?","requestedSchema":{"type":"object","properties":{"confirmed":{"type":"boolean"}},"required":["confirmed"]}}}|}
+        | Error _ -> false));
+   check "payload account reads omit absent params"
+     (js (P.account_rate_limits_request ~id:(id 1))
+      = {|{"method":"account/rateLimits/read","id":1}|}
+     && js (P.account_token_usage_request ~id:(id 1) ~thread_id:None)
+        = {|{"method":"account/usage/read","id":1}|}
+     && js
+          (P.account_token_usage_request ~id:(id 1)
+             ~thread_id:(Some "thread-123"))
+        = {|{"method":"account/usage/read","id":1,"params":{"threadId":"thread-123"}}|}
+     && js (P.workspace_messages_request ~id:(id 1))
+        = {|{"method":"account/workspaceMessages/read","id":1}|}
+     && js (P.config_requirements_read_request ~id:(id 1))
+        = {|{"method":"configRequirements/read","id":1}|}
+     && js (P.account_logout_request ~id:(id 5))
+        = {|{"method":"account/logout","id":5}|}
+     && js (P.get_account_request ~id:(id 6) ~refresh_token:false)
+        = {|{"method":"account/read","id":6,"params":{}}|}
+     && js (P.get_account_request ~id:(id 7) ~refresh_token:true)
+        = {|{"method":"account/read","id":7,"params":{"refreshToken":true}}|});
+   check "payload legacy token usage response defaults"
+     (match
+        J.parse
+          {|{"summary":{"lifetimeTokens":null,"peakDailyTokens":null,"longestRunningTurnSec":null,"currentStreakDays":null,"longestStreakDays":null},"dailyUsageBuckets":null}|}
+      with
+     | Ok json ->
+         let response = P.token_usage_response_of_json json in
+         response.P.thread_usage = None
+         && response.P.daily_usage_buckets = None
+         && js (P.token_usage_response_json response)
+            = {|{"summary":{"lifetimeTokens":null,"peakDailyTokens":null,"longestRunningTurnSec":null,"currentStreakDays":null,"longestStreakDays":null},"dailyUsageBuckets":null,"threadUsage":null}|}
+     | Error _ -> false);
+   check "payload account login variants"
+     (js
+        (P.login_account_request ~id:(id 2)
+           (P.Login_api_key { api_key = "secret" }))
+      = {|{"method":"account/login/start","id":2,"params":{"type":"apiKey","apiKey":"secret"}}|}
+     && js
+          (P.login_account_request ~id:(id 2)
+             (P.Login_amazon_bedrock
+                { api_key = "secret"; region = "us-west-2"; provider_id = None }))
+        = {|{"method":"account/login/start","id":2,"params":{"type":"amazonBedrock","apiKey":"secret","region":"us-west-2","providerId":null}}|}
+     && js
+          (P.login_account_request ~id:(id 2)
+             (P.Login_amazon_bedrock_access_keys
+                {
+                  access_key_id = "access-key-id";
+                  secret_access_key = "secret-access-key";
+                  session_token = Some "session-token";
+                  region = "us-west-2";
+                  provider_id = Some "amazon-bedrock-runtime";
+                }))
+        = {|{"method":"account/login/start","id":2,"params":{"type":"amazonBedrockAccessKeys","accessKeyId":"access-key-id","secretAccessKey":"secret-access-key","sessionToken":"session-token","region":"us-west-2","providerId":"amazon-bedrock-runtime"}}|}
+     && js (P.login_account_response_json `Amazon_bedrock)
+        = {|{"type":"amazonBedrock"}|}
+     && js
+          (P.login_account_request ~id:(id 3)
+             (P.Login_chatgpt
+                {
+                  app_brand = None;
+                  codex_streamlined_login = false;
+                  use_hosted_login_success_page = false;
+                }))
+        = {|{"method":"account/login/start","id":3,"params":{"type":"chatgpt","appBrand":null}}|}
+     && js
+          (P.login_account_request ~id:(id 3)
+             (P.Login_chatgpt
+                {
+                  app_brand = None;
+                  codex_streamlined_login = true;
+                  use_hosted_login_success_page = false;
+                }))
+        = {|{"method":"account/login/start","id":3,"params":{"type":"chatgpt","appBrand":null,"codexStreamlinedLogin":true}}|}
+     && js
+          (P.login_account_request ~id:(id 3)
+             (P.Login_chatgpt
+                {
+                  app_brand = Some "chatgpt";
+                  codex_streamlined_login = true;
+                  use_hosted_login_success_page = true;
+                }))
+        = {|{"method":"account/login/start","id":3,"params":{"type":"chatgpt","appBrand":"chatgpt","codexStreamlinedLogin":true,"useHostedLoginSuccessPage":true}}|}
+     && js (P.login_account_request ~id:(id 4) P.Login_chatgpt_device_code)
+        = {|{"method":"account/login/start","id":4,"params":{"type":"chatgptDeviceCode"}}|}
+     && js
+          (P.login_account_request ~id:(id 6)
+             (P.Login_chatgpt_auth_tokens
+                {
+                  access_token = "access-token";
+                  chatgpt_account_id = "org-123";
+                  chatgpt_plan_type = Some "business";
+                }))
+        = {|{"method":"account/login/start","id":6,"params":{"type":"chatgptAuthTokens","accessToken":"access-token","chatgptAccountId":"org-123","chatgptPlanType":"business"}}|});
+   check "payload account camel case and legacy bedrock default"
+     (js (P.account_json P.Account_api_key) = {|{"type":"apiKey"}|}
+     && js
+          (P.account_json
+             (P.Account_chatgpt
+                {
+                  email = Some "user@example.com";
+                  plan_type = "plus";
+                  workspace_name = None;
+                }))
+        = {|{"type":"chatgpt","email":"user@example.com","planType":"plus","workspaceName":null}|}
+     && js
+          (P.account_json
+             (P.Account_chatgpt
+                { email = None; plan_type = "pro"; workspace_name = None }))
+        = {|{"type":"chatgpt","email":null,"planType":"pro","workspaceName":null}|}
+     && js
+          (P.account_json
+             (P.Account_amazon_bedrock
+                { uses_codex_managed_credentials = true }))
+        = {|{"type":"amazonBedrock","usesCodexManagedCredentials":true}|}
+     && js
+          (P.account_json
+             (P.Account_amazon_bedrock
+                { uses_codex_managed_credentials = false }))
+        = {|{"type":"amazonBedrock","usesCodexManagedCredentials":false}|}
+     && (match J.parse {|{"type":"amazonBedrock"}|} with
+        | Ok json ->
+            P.account_of_json json
+            = Some
+                (P.Account_amazon_bedrock
+                   { uses_codex_managed_credentials = false })
+        | Error _ -> false));
+   check "payload catalog list and apps params"
+     (js (P.model_list_request ~id:(id 6) P.model_list_params_default)
+      = {|{"method":"model/list","id":6,"params":{"limit":null,"cursor":null,"includeHidden":null,"modelProvider":null}}|}
+     && js (P.model_provider_capabilities_read_request ~id:(id 7))
+        = {|{"method":"modelProvider/capabilities/read","id":7,"params":{}}|}
+     && js (P.collaboration_mode_list_request ~id:(id 7))
+        = {|{"method":"collaborationMode/list","id":7,"params":{}}|}
+     && js (P.apps_list_request ~id:(id 8) P.apps_list_params_default)
+        = {|{"method":"app/list","id":8,"params":{"cursor":null,"limit":null,"threadId":null}}|}
+     && js
+          (P.apps_installed_request ~id:(id 9) ~thread_id:None
+             ~force_refresh:false)
+        = {|{"method":"app/installed","id":9,"params":{"threadId":null}}|}
+     && js
+          (P.apps_installed_request ~id:(id 10)
+             ~thread_id:(Some "thread-1") ~force_refresh:true)
+        = {|{"method":"app/installed","id":10,"params":{"threadId":"thread-1","forceRefresh":true}}|}
+     && js
+          (P.apps_installed_response_json
+             [
+               {
+                 P.id = "demo-app";
+                 runtime_name = Some "Demo App";
+                 enabled = false;
+                 callable = false;
+               };
+             ])
+        = {|{"apps":[{"id":"demo-app","runtimeName":"Demo App","enabled":false,"callable":false}]}|}
+     && js
+          (P.apps_read_request ~id:(id 9) ~app_ids:[ "app-a"; "app-b" ]
+             ~thread_id:None ~include_tools:true)
+        = {|{"method":"app/read","id":9,"params":{"appIds":["app-a","app-b"],"threadId":null,"includeTools":true}}|});
+   check "payload environment add redacts debug token"
+     (let params =
+        {
+          P.environment_id = "remote-a";
+          exec_server_url = "ws://127.0.0.1:8765";
+          connect_timeout_ms = Some 300000;
+          auth_bearer_token = Some "private-executor-token";
+          websocket_request_id = Some "caller-sample-id";
+          skills = None;
+        }
+      in
+      js (P.environment_add_request ~id:(id 9) params)
+      = {|{"method":"environment/add","id":9,"params":{"environmentId":"remote-a","execServerUrl":"ws://127.0.0.1:8765","connectTimeoutMs":300000,"authBearerToken":"private-executor-token","websocketRequestId":"caller-sample-id","skills":null}}|}
+      && (let debug = P.environment_add_debug params in
+          not
+            (let needle = "private-executor-token" in
+             let rec contains i =
+               i + String.length needle <= String.length debug
+               && (String.sub debug i (String.length needle) = needle
+                  || contains (i + 1))
+             in
+             contains 0)));
+   check "payload fs and experimental feature params"
+     (js (P.fs_get_metadata_request ~id:(id 10) ~path:"/tmp/example")
+      = {|{"method":"fs/getMetadata","id":10,"params":{"path":"/tmp/example"}}|}
+     && js
+          (P.fs_watch_request ~id:(id 10) ~watch_id:"watch-git"
+             ~path:"/tmp/repo/.git")
+        = {|{"method":"fs/watch","id":10,"params":{"watchId":"watch-git","path":"/tmp/repo/.git"}}|}
+     && js
+          (P.experimental_feature_list_request ~id:(id 8)
+             P.experimental_feature_list_params_default)
+        = {|{"method":"experimentalFeature/list","id":8,"params":{"cursor":null,"limit":null,"threadId":null,"names":null,"compact":null}}|}
+     && (match J.parse {|{"compact":null}|} with
+        | Ok json ->
+            P.experimental_feature_list_params_of_json json
+            = P.experimental_feature_list_params_default
+        | Error _ -> false)
+     && js
+          (P.experimental_feature_list_request ~id:(id 8)
+             {
+               P.experimental_feature_list_params_default with
+               P.cursor = Some "3";
+               limit = Some 2;
+               thread_id = Some "00000000-0000-4000-8000-000000000001";
+             })
+        = {|{"method":"experimentalFeature/list","id":8,"params":{"cursor":"3","limit":2,"threadId":"00000000-0000-4000-8000-000000000001","names":null,"compact":null}}|});
+   check "payload background terminals"
+     (js
+        (P.thread_background_terminals_clean_request ~id:(id 8)
+           ~thread_id:"thr_123")
+      = {|{"method":"thread/backgroundTerminals/clean","id":8,"params":{"threadId":"thr_123"}}|}
+     && js
+          (P.thread_background_terminals_list_request ~id:(id 8)
+             ~thread_id:"thr_123" ~cursor:None ~limit:None)
+        = {|{"method":"thread/backgroundTerminals/list","id":8,"params":{"threadId":"thr_123","cursor":null,"limit":null}}|}
+     && js
+          (P.thread_background_terminals_terminate_request ~id:(id 8)
+             ~thread_id:"thr_123" ~process_id:"42")
+        = {|{"method":"thread/backgroundTerminals/terminate","id":8,"params":{"threadId":"thr_123","processId":"42"}}|});
+   check "payload realtime start full params"
+     (let params =
+        {
+          (P.thread_realtime_start_params_default "thr_123") with
+          P.client_managed_handoffs = Some true;
+          delegation_ack_filler = Some false;
+          flush_transcript_tail_on_session_end = Some true;
+          codex_response_handoff_mode = Some "bemTags";
+          codex_response_handoff_channel_prefixes =
+            Some
+              [
+                ("analysis", [ "[THINKING]" ]);
+                ("commentary", [ "[PROGRESS]"; "[UPDATE]" ]);
+                ("final", [ "[DONE]" ]);
+              ];
+          model = Some "realtime-treatment-model";
+          include_startup_context = Some false;
+          initial_items =
+            Some
+              [
+                { P.role = "developer"; text = "Remember this." };
+                { P.role = "assistant"; text = "Understood." };
+              ];
+          realtime_start_instructions =
+            Some "Use realtime output channels.";
+          realtime_end_instructions =
+            Some "Resume normal text responses.";
+          prompt = Some (Some "You are on a call");
+          realtime_session_id = Some "sess_456";
+          voice_session_id = Some "voice_789";
+          version = Some "v3";
+        }
+      in
+      js (P.thread_realtime_start_request ~id:(id 9) params)
+      = {|{"method":"thread/realtime/start","id":9,"params":{"threadId":"thr_123","clientManagedHandoffs":true,"delegationAckFiller":false,"flushTranscriptTailOnSessionEnd":true,"codexResponsesAsItems":null,"codexResponseItemPrefix":null,"codexResponseHandoffMode":"bemTags","codexResponseHandoffChannelPrefixes":{"analysis":["[THINKING]"],"commentary":["[PROGRESS]","[UPDATE]"],"final":["[DONE]"]},"model":"realtime-treatment-model","outputModality":"audio","includeStartupContext":false,"initialItems":[{"role":"developer","text":"Remember this."},{"role":"assistant","text":"Understood."}],"realtimeStartInstructions":"Use realtime output channels.","realtimeEndInstructions":"Resume normal text responses.","prompt":"You are on a call","realtimeSessionId":"sess_456","voiceSessionId":"voice_789","transport":null,"version":"v3"}}|});
+   check "payload realtime start prompt tri-state"
+     (let default_params = P.thread_realtime_start_params_default "thr_123" in
+      js (P.thread_realtime_start_request ~id:(id 9) default_params)
+      = {|{"method":"thread/realtime/start","id":9,"params":{"threadId":"thr_123","clientManagedHandoffs":null,"delegationAckFiller":null,"flushTranscriptTailOnSessionEnd":null,"codexResponsesAsItems":null,"codexResponseItemPrefix":null,"codexResponseHandoffMode":null,"codexResponseHandoffChannelPrefixes":null,"model":null,"outputModality":"audio","includeStartupContext":null,"initialItems":null,"realtimeStartInstructions":null,"realtimeEndInstructions":null,"realtimeSessionId":null,"voiceSessionId":null,"transport":null,"version":null}}|}
+      && js
+           (P.thread_realtime_start_request ~id:(id 9)
+              { default_params with P.prompt = Some None })
+         = {|{"method":"thread/realtime/start","id":9,"params":{"threadId":"thr_123","clientManagedHandoffs":null,"delegationAckFiller":null,"flushTranscriptTailOnSessionEnd":null,"codexResponsesAsItems":null,"codexResponseItemPrefix":null,"codexResponseHandoffMode":null,"codexResponseHandoffChannelPrefixes":null,"model":null,"outputModality":"audio","includeStartupContext":null,"initialItems":null,"realtimeStartInstructions":null,"realtimeEndInstructions":null,"prompt":null,"realtimeSessionId":null,"voiceSessionId":null,"transport":null,"version":null}}|}
+      && (match
+            J.parse
+              {|{"threadId":"thr_123","codexResponseHandoffPrefix":"","outputModality":"audio","realtimeSessionId":null,"transport":null}|}
+          with
+         | Ok json -> P.thread_realtime_start_prompt_of_json json = None
+         | Error _ -> false)
+      && (match J.parse {|{"threadId":"thr_123","prompt":null}|} with
+         | Ok json ->
+             P.thread_realtime_start_prompt_of_json json = Some None
+         | Error _ -> false));
+   check "payload realtime append speech and notifications"
+     (js
+        (P.thread_realtime_append_speech_request ~id:(id 10)
+           ~thread_id:"thr_123" ~text:"Short voice update")
+      = {|{"method":"thread/realtime/appendSpeech","id":10,"params":{"threadId":"thr_123","text":"Short voice update"}}|}
+     && js
+          (P.thread_status_changed_notification ~thread_id:"thr_123"
+             ~status:"idle")
+        = {|{"method":"thread/status/changed","params":{"threadId":"thr_123","status":{"type":"idle"}}}|}
+     && js
+          (P.model_safety_buffering_updated_notification
+             ~thread_id:"thr_123" ~turn_id:"turn_123"
+             ~model:"current-model" ~use_cases:[ "cyber" ]
+             ~reasons:[ "user_risk" ] ~show_buffering_ui:true
+             ~faster_model:(Some "faster-model"))
+        = {|{"method":"model/safetyBuffering/updated","params":{"threadId":"thr_123","turnId":"turn_123","model":"current-model","useCases":["cyber"],"reasons":["user_risk"],"showBufferingUi":true,"fasterModel":"faster-model"}}|}
+     && js
+          (P.thread_realtime_output_audio_delta_notification
+             ~thread_id:"thr_123"
+             ~audio:
+               {
+                 P.data = "AQID";
+                 sample_rate = 24000;
+                 num_channels = 1;
+                 samples_per_channel = Some 512;
+                 item_id = None;
+               })
+        = {|{"method":"thread/realtime/outputAudio/delta","params":{"threadId":"thr_123","audio":{"data":"AQID","sampleRate":24000,"numChannels":1,"samplesPerChannel":512,"itemId":null}}}|});
+   check "payload thread start client response"
+     (let thread =
+        {
+          P.id = "67e55044-10b1-426f-9247-bb680e5fe0c8";
+          environments = None;
+          extra = None;
+          session_id = "67e55044-10b1-426f-9247-bb680e5fe0c7";
+          forked_from_id = None;
+          attached_to_thread_id = None;
+          parent_thread_id = None;
+          preview = "first prompt";
+          ephemeral = true;
+          section = None;
+          section_entered_at = None;
+          project_id = None;
+          history_mode = "legacy";
+          model_provider = "openai";
+          model = None;
+          reasoning_effort = None;
+          created_at = 1;
+          updated_at = 2;
+          recency_at = Some 3;
+          status = "idle";
+          path = None;
+          cwd = "/tmp";
+          cli_version = "0.0.0";
+          originator = None;
+          source = "exec";
+          can_accept_direct_input = None;
+          thread_source = None;
+          agent_nickname = None;
+          agent_role = None;
+          git_info = None;
+          name = None;
+          daybreak_enabled = None;
+          daybreak_program_propagation_enrolled = None;
+          turns = [];
+        }
+      in
+      js
+        (P.thread_start_client_response ~id:(id 7)
+           {
+             P.isolated_dynamic_tools = false;
+             disabled_plugin_ids = [];
+             thread;
+             model = "gpt-5";
+             model_provider = "openai";
+             service_tier = None;
+             cwd = "/tmp";
+             runtime_workspace_roots = [];
+             instruction_sources = [ "/tmp/AGENTS.md" ];
+             approval_policy = "on-request";
+             approvals_reviewer = "user";
+             sandbox_type = "dangerFullAccess";
+             active_permission_profile = None;
+             reasoning_effort = None;
+             multi_agent_mode = "explicitRequestOnly";
+           })
+      = {|{"method":"thread/start","id":7,"response":{"thread":{"id":"67e55044-10b1-426f-9247-bb680e5fe0c8","environments":null,"extra":null,"sessionId":"67e55044-10b1-426f-9247-bb680e5fe0c7","forkedFromId":null,"attachedToThreadId":null,"parentThreadId":null,"preview":"first prompt","ephemeral":true,"section":null,"sectionEnteredAt":null,"projectId":null,"historyMode":"legacy","modelProvider":"openai","model":null,"reasoningEffort":null,"createdAt":1,"updatedAt":2,"recencyAt":3,"status":{"type":"idle"},"path":null,"cwd":"/tmp","cliVersion":"0.0.0","originator":null,"source":"exec","canAcceptDirectInput":null,"threadSource":null,"agentNickname":null,"agentRole":null,"gitInfo":null,"name":null,"daybreakEnabled":null,"daybreakProgramPropagationEnrolled":null,"turns":[]},"model":"gpt-5","modelProvider":"openai","serviceTier":null,"disabledPluginIds":[],"cwd":"/tmp","runtimeWorkspaceRoots":[],"instructionSources":["/tmp/AGENTS.md"],"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":"dangerFullAccess"},"activePermissionProfile":null,"reasoningEffort":null,"multiAgentMode":"explicitRequestOnly"}}|}));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
