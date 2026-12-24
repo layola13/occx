@@ -4037,3 +4037,53 @@ Reuse: no ococ code carried verbatim; stimulus data
 is upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.  Env values deliberately not
 copied, so no fixture credential wording is carried.
+
+## Completeness deepening round 6: live-test expected output (2026-12-24)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow expected-output surface of the
+424 live tests (doctor 18 + integration 270 + exec
+136), previously pinned by stimulus (round 5: what
+each case feeds the binary) but not by the literal
+output text each case expects to see or not see.
+Independently re-extracted from upstream 52baeae
+bodies anchored by the round-2 registry spans
+(string/comment/raw-string aware; extracted
+(file, name) set equals the round-2 registry
+exactly, 424 cases, no duplicates): 301 literal
+contains/starts_with/ends_with entries in body
+order in 161 cases (doctor 17/11, integration
+217/111, exec 67/39; max 21), covering assert arms,
+assert_cmd .stdout()/.stderr() predicates (bare and
+predicate::str::, receiver resolved to the channel,
+incl. String::from_utf8[_lossy](&output.stdout)
+spellings), branch conditions and request filters.
+Contains 269/143 cases, starts_with 24/16,
+ends_with 8/7; 44 negated (43 contains + 1
+ends_with, [!] or .not()) in 30 cases, the
+must-not-print/redaction surface.  Receiver
+verbatim: stderr 127, stdout 92, line 28, config
+11, 24 distinct, 6 [expr] call receivers
+(url.path().ends_with x5, format!().contains x1).
+9 format! templates with captures; 248 distinct
+values, none empty/non-ASCII, 2 newline, 2 tab,
+3 ESC, longest 143.  Dynamic arguments counted,
+not guessed: 71 in 43 cases (integration 38, exec
+33, doctor 0), reconciling the raw body census
+372 = 301 + 71 (216 method + 156 bare/predicate);
+21 cases both, 241 neither.  Deepened in
+codex_cli_live_test_expected_output (717 lines,
+typed op variants, wired into codex_cli_selftest:
+741 checks, 0 failures; dune build -j 2, isolated
+build dir + TMPDIR on /dev/shm, /tmp tmpfs full).
+Goldens pin exact set equality against the round-2
+registry, every aggregate and per-domain split,
+and value shapes.  Remaining untranscribed cli
+surface: none known; live replay of the 424 stays
+with the differential loop.
+
+Reuse: no ococ code carried verbatim; expected-
+output data is upstream semantics copied 1:1, no
+link to ocaml_opencode_lib.  Secret-shaped literals
+are only the dummy must-not-print markers the
+cases assert absent.
