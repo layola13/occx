@@ -5310,3 +5310,72 @@ archive-reconcile module, scope labels and product SKU
 from Codex_provider_plugin_root_semantics, signing-key
 request ladder from the remote-config module; nothing
 replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 16: voice helper process root supply (2026-12-25)
+
+Semantic deepening: one new module (semantic name, 983 lines
+<=2000: codex_provider_voice_helper_process_root_semantics)
+transcribes the helper-process本体 round 14 left as supplied
+response state — realtime-webrtc/src/client.rs whole
+(ConnectionError with verbatim Display, VoiceHost::{connect,
+open_devices, list_devices, set_audio_controls,
+begin_audio_controls, inspect_audio, start_transport,
+apply_answer, apply_answer_message, initialize_runtime, close,
+exchange, request, next_response}, child_environment), 16
+registry entries, over the utils/pty pipe-process semantics it
+rides on.  The helper is a real child process: package_dir and
+helper path canonicalization with the physical-package gate
+(symlink escape rejected verbatim), allowlisted child
+environment (device/network/OS inputs only, loader hooks and
+app credentials excluded) chained with RUNTIME_ENVIRONMENT so
+fixed runtime settings win, Linux ALSA_PLUGIN_DIR insert from
+the fixed candidate list, spawn in the package root in its own
+process group, 128-deep writer channel (begin_audio_controls
+try_send fails as "voice helper input unavailable", blocking
+send as "voice helper input closed"), stderr drained and
+discarded, MessageReader reassembly over 8KiB stdout chunks
+with partial-frame retention across a deadline, upstream
+deadlines (5s, 30s Hello/runtime initialization, 20s
+transport), claim elapsed mapped to VoiceInUse, transport
+timeout terminating the group and waiting for exit before
+NegotiationTimedOut, stdout EOF observing the exit for 250ms
+and reporting exit code (128+signal) plus HelperExitStage
+phase, close reusing the observed exit with the shutdown
+gates, terminate/drop as SIGKILL to the process group with
+the waiter reaping.  codex_provider_voice_media_root_semantics
+initialize/list-devices/set-audio-controls now fall back to
+this real host when the state carries a package_dir and no
+injected outcome; injected outcomes keep precedence.  Missing
+remains 0: no registry entry was removed or renamed;
+new-module registry count 16.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider-r16
+(provider selftest target) passes; codex_provider_selftest
+290 checks pass (2 new: real OCaml helper process compiled
+into a temp package speaking the framed protocol — full
+connect/initialize/list/controls/begin-controls/inspect/
+open-devices/claim/offer/answer/close exchange, child
+environment dump proving allowlist + runtime settings and no
+credential/loader keys, cwd at the package root, symlink
+escape and missing-package ladders, child_environment exact
+table; failure ladders over real processes — unexpected
+response, EOF with exit 27/AudioService phase and close
+reuse, slow claim to VoiceInUse, transport timeout kill +
+NegotiationTimedOut, close-nonzero shutdown wording, and the
+voice-media JSON fallback over the live host).  Remaining
+shallow surface: 0 registered functions run through the
+generic engine; struct/enum field types remain Codex_json.t
+at the JSON boundary; live effects that stay decisions over
+supplied state are the voice-host audio-device enumeration
+inputs (cpal/GStreamer device opening inside the helper),
+runtime-auth resolution outcomes, and the plugin-install
+telemetry provider/dispatch pair, while helper-process,
+filesystem, archive, download, verification and epoch
+semantics are real; SDP bodies and child stderr never cross
+the JSON boundary (length/redacted only), forwarded
+environment values are name-only.  Overlap registered only:
+frame codec / message shapes / SDP bound / exit-stage table
+reused from Codex_webrtc_signaling, ALSA candidate list is the
+linux_alsa.rs本体 duplicated beside the voice-media copy;
+nothing replaced.  ococ overlap unchanged.

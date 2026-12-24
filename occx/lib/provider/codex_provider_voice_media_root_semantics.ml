@@ -19,7 +19,10 @@
    exhaustion wording), device eligibility (first 64, bounded
    stream config, name length, default marking) and the
    render-converter reset ladder are computed exactly.
-   Helper-process exchanges run over supplied response state.
+   Helper-process exchanges run over supplied response state
+   when injected, and over the real owned helper process
+   (Codex_provider_voice_helper_process_root_semantics, round
+   16) when the state carries a package_dir instead.
    Copy complete first; literals verbatim.
 
    JSON boundary convention (as registered): [self] state
@@ -35,6 +38,7 @@ module J = Codex_json
 module W = Codex_webrtc_signaling
 module M = Codex_provider_plugin_command_manifest_root_semantics
 module A = Codex_provider_plugin_archive_reconcile_root_semantics
+module H = Codex_provider_voice_helper_process_root_semantics
 
 let registry_count = 15
 let codex_provider_voice_media_root_registry_count = registry_count
@@ -142,7 +146,8 @@ let set_processor_state_json state =
 
 let message_type j = J.get_string "type" j
 
-let exchange state request expected_type deadline =
+let exchange state message expected expected_type deadline =
+  let request = W.message_to_json message in
   match J.get_string "exchange_error" state with
   | Some message -> Error message
   | None -> (
@@ -155,20 +160,39 @@ let exchange state request expected_type deadline =
                    ("response", response);
                    ("deadline_secs", J.int deadline) ])
           else Error "unexpected voice helper response"
-      | None ->
-          (* No supplied response: the exchange is the decision
-             itself (request + expected + deadline). *)
-          Ok
-            (J.obj
-               [ ("request", request);
-                 ("expected", J.str expected_type);
-                 ("deadline_secs", J.int deadline) ]))
+      | None -> (
+          match J.get_string "package_dir" state with
+          | Some _ -> (
+              (* No injected outcome: the real owned helper
+                 process answers (round 16). *)
+              match H.host_for_state state with
+              | Error error -> Error error.H.message
+              | Ok host -> (
+                  match
+                    H.exchange host message expected
+                      (float_of_int deadline)
+                  with
+                  | Ok () ->
+                      Ok
+                        (J.obj
+                           [ ("request", request);
+                             ("response", W.message_to_json expected);
+                             ("deadline_secs", J.int deadline) ])
+                  | Error error -> Error error.H.message))
+          | None ->
+              (* No supplied response and no package: the
+                 exchange is the decision itself (request +
+                 expected + deadline). *)
+              Ok
+                (J.obj
+                   [ ("request", request);
+                     ("expected", J.str expected_type);
+                     ("deadline_secs", J.int deadline) ])))
 
 let initialize_runtime state =
   match
-    exchange state
-      (W.message_to_json W.Initialize_runtime)
-      "runtimeReady" runtime_initialization_deadline_secs
+    exchange state W.Initialize_runtime W.Runtime_ready "runtimeReady"
+      runtime_initialization_deadline_secs
   with
   | Ok result ->
       Ok (set_field "initialized" (J.bool true) result)
@@ -206,12 +230,31 @@ let list_devices_client state kind =
                      Option.value (field "devices" response)
                        ~default:(J.arr []) ) ])
           else Error "unexpected voice helper response"
-      | None ->
-          Ok
-            (J.obj
-               [ ("request", request);
-                 ("deadline_secs", J.int deadline_secs);
-                 ("devices", J.arr []) ]))
+      | None -> (
+          match J.get_string "package_dir" state with
+          | Some _ -> (
+              match H.host_for_state state with
+              | Error error -> Error error.H.message
+              | Ok host -> (
+                  match H.list_devices host kind with
+                  | Ok devices ->
+                      Ok
+                        (J.obj
+                           [ ("request", request);
+                             ("deadline_secs", J.int deadline_secs);
+                             ( "devices",
+                               Option.value
+                                 (field "devices"
+                                    (W.message_to_json
+                                       (W.Device_list devices)))
+                                 ~default:(J.arr []) ) ])
+                  | Error error -> Error error.H.message))
+          | None ->
+              Ok
+                (J.obj
+                   [ ("request", request);
+                     ("deadline_secs", J.int deadline_secs);
+                     ("devices", J.arr []) ])))
 
 let controls_of_json j =
   let obj =
@@ -233,9 +276,8 @@ let controls_of_json j =
            ~default:(J.bool false)) }
 
 let set_audio_controls state controls =
-  exchange state
-    (W.message_to_json (W.Set_audio_controls controls))
-    "audioControlsApplied" deadline_secs
+  exchange state (W.Set_audio_controls controls)
+    W.Audio_controls_applied "audioControlsApplied" deadline_secs
 
 (* ---------- helper_exit.rs ---------- *)
 

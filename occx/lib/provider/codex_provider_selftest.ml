@@ -8429,6 +8429,352 @@ let () =
          in
          D.bigint_to_bytes modexp 2 = "\x01\xbd"));
 
+  check "voice helper real process exchange semantics"
+    (let module H = P.Codex_provider_voice_helper_process_root_semantics in
+     let module V = P.Codex_provider_voice_media_root_semantics in
+     let root =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-provider-voice-helper-%d" (Unix.getpid ()))
+     in
+     let mkdirs path =
+       let rec go p =
+         if p <> "/" && p <> "." && not (Sys.file_exists p) then begin
+           go (Filename.dirname p);
+           Unix.mkdir p 0o755
+         end
+       in
+       go path
+     in
+     let write path contents =
+       mkdirs (Filename.dirname path);
+       let oc = open_out_bin path in
+       output_string oc contents;
+       close_out oc
+     in
+     let read path =
+       let ic = open_in_bin path in
+       let contents = really_input_string ic (in_channel_length ic) in
+       close_in ic;
+       contents
+     in
+     let contains haystack needle =
+       let rec go i =
+         i + String.length needle <= String.length haystack
+         && (String.sub haystack i (String.length needle) = needle
+             || go (i + 1))
+       in
+       go 0
+     in
+     (* Real helper: an OCaml program speaking the framed
+        protocol; modes ride the Hello build_commit.  It dumps
+        env keys + cwd (never values) and request type names. *)
+     let helper_source =
+       {|
+let contains s n =
+  let rec go i =
+    i + String.length n <= String.length s
+    && (String.sub s i (String.length n) = n || go (i + 1))
+  in go 0
+let mode = ref "normal"
+let send payload =
+  let len = String.length payload in
+  let header = Bytes.create 4 in
+  Bytes.set header 0 (Char.chr ((len lsr 24) land 0xff));
+  Bytes.set header 1 (Char.chr ((len lsr 16) land 0xff));
+  Bytes.set header 2 (Char.chr ((len lsr 8) land 0xff));
+  Bytes.set header 3 (Char.chr (len land 0xff));
+  ignore (Unix.write Unix.stdout header 0 4);
+  ignore (Unix.write Unix.stdout (Bytes.of_string payload) 0 len)
+let read_exact n =
+  let buf = Bytes.create n in
+  let rec go off =
+    if off < n then
+      let count = Unix.read Unix.stdin buf off (n - off) in
+      if count = 0 then raise End_of_file;
+      go (off + count)
+  in
+  go 0; Bytes.to_string buf
+let dump () =
+  let oc = open_out "env-dump.txt" in
+  output_string oc (Sys.getcwd () ^ "\n");
+  Array.iter
+    (fun entry ->
+      match String.index_opt entry '=' with
+      | Some i -> output_string oc (String.sub entry 0 i ^ "\n")
+      | None -> ())
+    (Unix.environment ());
+  close_out oc
+let log_type payload =
+  let oc = open_out_gen [ Open_append; Open_creat ] 0o644 "requests.txt" in
+  List.iter
+    (fun name ->
+      if contains payload ("\"" ^ name ^ "\"") then
+        output_string oc (name ^ "\n"))
+    [ "hello"; "initializeRuntime"; "listDevices"; "setAudioControls";
+      "inspectAudio"; "claimVoice"; "startTransport"; "applyAnswer";
+      "openDevices"; "close" ];
+  close_out oc
+let () =
+  dump ();
+  prerr_string "helper stderr diagnostic must be discarded\n";
+  flush stderr;
+  try
+    while true do
+      let header = read_exact 4 in
+      let len =
+        (Char.code header.[0] lsl 24) lor (Char.code header.[1] lsl 16)
+        lor (Char.code header.[2] lsl 8) lor Char.code header.[3]
+      in
+      let payload = read_exact len in
+      log_type payload;
+      if contains payload "\"hello\"" then begin
+        List.iter
+          (fun m -> if contains payload m then mode := m)
+          [ "exit-audio-service"; "unexpected"; "slow-claim";
+            "close-nonzero"; "timeout-answer" ];
+        send "{\"type\":\"ready\"}"
+      end
+      else if !mode = "exit-audio-service" then exit 27
+      else if !mode = "unexpected" then send "{\"type\":\"ready\"}"
+      else if contains payload "\"initializeRuntime\"" then
+        send "{\"type\":\"runtimeReady\"}"
+      else if contains payload "\"listDevices\"" then
+        if contains payload "\"output\"" then
+          send "{\"type\":\"deviceList\",\"devices\":[{\"name\":\"Speakers\",\"channels\":2,\"isDefault\":true}]}"
+        else
+          send "{\"type\":\"deviceList\",\"devices\":[{\"name\":\"Mic\",\"channels\":1,\"isDefault\":true},{\"name\":\"Line\",\"channels\":2,\"isDefault\":false}]}"
+      else if contains payload "\"setAudioControls\"" then
+        send "{\"type\":\"audioControlsApplied\"}"
+      else if contains payload "\"inspectAudio\"" then
+        send "{\"type\":\"audioState\",\"state\":{\"microphonePeak\":111,\"speakerPeak\":222}}"
+      else if contains payload "\"claimVoice\"" then begin
+        if !mode = "slow-claim" then Unix.sleepf 2.0;
+        send "{\"type\":\"voiceClaimed\"}"
+      end
+      else if contains payload "\"startTransport\"" then
+        send "{\"type\":\"offer\",\"sdp\":\"v=0 synthetic-offer\"}"
+      else if contains payload "\"applyAnswer\"" then
+        if !mode = "timeout-answer" then begin
+          send "{\"type\":\"transportTimedOut\"}";
+          Unix.sleepf 30.0
+        end
+        else send "{\"type\":\"transportReady\"}"
+      else if contains payload "\"openDevices\"" then
+        send "{\"type\":\"devicesOpened\"}"
+      else if contains payload "\"close\"" then begin
+        send "{\"type\":\"closed\"}";
+        exit (if !mode = "close-nonzero" then 3 else 0)
+      end
+    done
+  with End_of_file -> ()
+|}
+     in
+     let package = Filename.concat root "package" in
+     let helper_path =
+       Filename.concat package "codex-resources/voice/bin/codex-voice-host"
+     in
+     mkdirs (Filename.dirname helper_path);
+     let source_path = Filename.concat root "helper.ml" in
+     write source_path helper_source;
+     let compile_status =
+       Sys.command
+         (Printf.sprintf "ocamlc -o %s unix.cma %s 2>/dev/null"
+            (Filename.quote helper_path) (Filename.quote source_path))
+     in
+     compile_status = 0
+     && H.child_environment
+          [ ("SystemRoot", "C:\\Windows");
+            ("https_proxy", "http://proxy"); ("HOME", "/home/user");
+            ("LD_PRELOAD", "loader"); ("PATH", "project");
+            ("GST_PLUGIN_PATH", "plugins");
+            ("ALSA_PLUGIN_DIR", "untrusted");
+            ("OPENAI_API_KEY", "secret") ]
+        = [ ("SystemRoot", "C:\\Windows");
+            ("https_proxy", "http://proxy"); ("HOME", "/home/user");
+            ("GST_PLUGIN_PATH", ""); ("GST_PLUGIN_PATH_1_0", "");
+            ("GST_PLUGIN_SYSTEM_PATH", "");
+            ("GST_PLUGIN_SYSTEM_PATH_1_0", "");
+            ("GST_REGISTRY", "/dev/null"); ("GST_REGISTRY_UPDATE", "no");
+            ("GST_REGISTRY_FORK", "no") ]
+     && (match
+           H.connect ~package_dir:package ~build_commit:"normal"
+             ~vars:
+               [ ("HOME", "/home/user"); ("OPENAI_API_KEY", "secret");
+                 ("LD_PRELOAD", "loader") ]
+             ()
+         with
+         | Error _ -> false
+         | Ok host ->
+             let ok =
+               H.initialize_runtime host = Ok ()
+               && (match H.list_devices host P.Codex_webrtc_signaling.Input_device with
+                   | Ok [ mic; line ] ->
+                       mic.P.Codex_webrtc_signaling.device_name = "Mic"
+                       && line.P.Codex_webrtc_signaling.channels = 2
+                   | _ -> false)
+               && H.set_audio_controls host
+                    { P.Codex_webrtc_signaling.microphone_muted = true;
+                      speaker_suppressed = false }
+                  = Ok ()
+               && (match
+                     H.begin_audio_controls host
+                       { P.Codex_webrtc_signaling.microphone_muted = false;
+                         speaker_suppressed = true }
+                   with
+                   | Ok await_ack -> await_ack () = Ok ()
+                   | Error _ -> false)
+               && (match H.inspect_audio host with
+                   | Ok state ->
+                       state.P.Codex_webrtc_signaling.microphone_peak = 111
+                       && state.P.Codex_webrtc_signaling.speaker_peak = 222
+                   | Error _ -> false)
+               && H.open_devices host
+                    { P.Codex_webrtc_signaling.microphone = None;
+                      speaker = None; channel = None }
+                  = Ok ()
+               && (match H.start_transport host "/tmp/voice.lock" with
+                   | Ok sdp -> sdp = "v=0 synthetic-offer"
+                   | Error _ -> false)
+               && H.apply_answer host "v=0 synthetic-answer" = Ok ()
+               && H.close host = Ok ()
+             in
+             let env_dump = read (Filename.concat package "env-dump.txt") in
+             let requests = read (Filename.concat package "requests.txt") in
+             ok
+             && contains env_dump (Unix.realpath package)
+             && contains env_dump "HOME\n"
+             && contains env_dump "GST_REGISTRY\n"
+             && not (contains env_dump "OPENAI_API_KEY")
+             && not (contains env_dump "LD_PRELOAD")
+             && contains requests "hello\n"
+             && contains requests "applyAnswer\n"
+             && contains requests "close\n")
+     && (let link_package = Filename.concat root "link-package" in
+         mkdirs (Filename.concat link_package "codex-resources/voice/bin");
+         Unix.symlink helper_path
+           (Filename.concat link_package
+              "codex-resources/voice/bin/codex-voice-host");
+         match
+           H.connect ~package_dir:link_package ~build_commit:"normal" ()
+         with
+         | Error error ->
+             error.H.message
+             = "voice helper must be inside the physical package"
+         | Ok host ->
+             H.terminate host;
+             false)
+     && (match
+           H.connect ~package_dir:(Filename.concat root "missing")
+             ~build_commit:"normal" ()
+         with
+         | Error error -> error.H.kind = Some "NotFound"
+         | Ok host ->
+             H.terminate host;
+             false)
+     && H.codex_provider_voice_helper_process_root_registry_count = 16);
+  check "voice helper failure ladders over real processes"
+    (let module H = P.Codex_provider_voice_helper_process_root_semantics in
+     let module V = P.Codex_provider_voice_media_root_semantics in
+     let root =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-provider-voice-helper-%d" (Unix.getpid ()))
+     in
+     let package = Filename.concat root "package" in
+     let connect_mode mode =
+       H.connect ~package_dir:package ~build_commit:mode ()
+     in
+     (match connect_mode "unexpected" with
+      | Error _ -> false
+      | Ok host ->
+          let result = H.initialize_runtime host in
+          H.terminate host;
+          (match result with
+           | Error error ->
+               error.H.message = "unexpected voice helper response"
+           | Ok () -> false))
+     && (match connect_mode "exit-audio-service" with
+         | Error _ -> false
+         | Ok host -> (
+             match H.initialize_runtime host with
+             | Error error ->
+                 error.H.kind = Some "UnexpectedEof"
+                 && error.H.message = "voice helper output closed"
+                 && error.H.exit_code = Some 27
+                 && error.H.exit_phase = Some "AudioService"
+                 && (match H.close host with Error _ -> true | Ok () -> false)
+             | Ok () -> false))
+     && (match connect_mode "slow-claim" with
+         | Error _ -> false
+         | Ok host ->
+             let result =
+               H.start_transport ~timeout_secs:0.2 host "/tmp/voice.lock"
+             in
+             H.terminate host;
+             (match result with
+              | Error error ->
+                  error.H.connection = Some H.Voice_in_use
+                  && error.H.message
+                     = "timed out waiting for voice in another terminal to stop. Try again."
+              | Ok _ -> false))
+     && (match connect_mode "timeout-answer" with
+         | Error _ -> false
+         | Ok host -> (
+             match H.apply_answer host "v=0 synthetic-answer" with
+             | Error error ->
+                 error.H.connection = Some H.Negotiation_timed_out
+                 && H.has_exited host
+             | Ok () -> false))
+     && (match connect_mode "close-nonzero" with
+         | Error _ -> false
+         | Ok host -> (
+             match H.close host with
+             | Error error ->
+                 error.H.message = "voice helper failed during shutdown"
+             | Ok () -> false))
+     && (ignore
+           (V.set_host_state_json
+              (J.obj
+                 [ ("package_dir", J.str package);
+                   ("build_commit", J.str "normal") ]));
+         J.get_bool "ok" (V.initialize_runtime_json ()) = Some true
+         && (let devices = V.list_devices_json ~kind:(J.str "output") in
+             match J.get "value" devices with
+             | Some value -> (
+                 match J.get "devices" value with
+                 | Some (J.Arr [ device ]) ->
+                     J.get_string "name" device = Some "Speakers"
+                 | _ -> false)
+             | None -> false)
+         && J.get_bool "ok"
+              (V.set_audio_controls_json
+                 ~controls:
+                   (J.obj
+                      [ ("microphoneMuted", J.bool true);
+                        ("speakerSuppressed", J.bool false) ]))
+            = Some true
+         && J.get_bool "ok"
+              (H.close_json
+                 ~state:
+                   (J.obj
+                      [ ("package_dir", J.str package);
+                        ("build_commit", J.str "normal") ]))
+            = Some true)
+     && (let env_keys =
+           H.child_environment_json
+             ~vars:
+               (J.obj
+                  [ ("HOME", J.str "/home/user");
+                    ("OPENAI_API_KEY", J.str "secret") ])
+         in
+         match J.get "value" env_keys with
+         | Some value -> (
+             match J.get "keys" value with
+             | Some (J.Arr keys) ->
+                 List.mem (J.str "HOME") keys
+                 && not (List.mem (J.str "OPENAI_API_KEY") keys)
+             | _ -> false)
+         | None -> false));
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
