@@ -5497,3 +5497,46 @@ entries (fresh UUIDv7, never nil).
 Remaining shallow pins: protocol crate 0; remaining across
 the partition registries: 1,114 (rollout/history 229, state
 267, app-server-protocol 391, prompts/utils 227).
+
+## Completeness deepening round 6: path-uri surface
+## (2026-12-24)
+
+Shallow pins deepened: all 98 Registered_semantics cases of
+utils/path-uri (tests.rs 67, api_path_string_tests.rs 18 incl.
+the shared render-case table, config_path_tests.rs 4,
+environment_path_uri_tests.rs 6, platform_tests.rs 3) are now
+executable semantic 1:1 pins in
+codex_path_uri_surface_semantics (1,503 lines), run by
+codex_protocol_selfcheck (534 -> 633 checks incl. pin count,
+all green, dune -j 2), and flipped to Already_pinned in
+codex_prompts_utils_unit_test_registry (prompts/utils
+Registered_semantics 227 -> 129; total Already_pinned
+450 -> 548, Registered_semantics 1,114 -> 1,016). Windows cfg
+arms (namespace/non-Unicode opaque fallbacks, host-native
+round-trips) pin the same production semantics through the
+convention-parameterized entries on Linux.
+
+Production-body deviations the pins exposed, fixed 1:1 in
+codex_path_uri: inferred_native_path_string now renders
+through the inferred convention's LegacyAppPathString
+conversion with URI-spelling fallback (was a hand-rolled
+subset: file://server/ rendered as a UNC root, opaque
+fallbacks never rendered, ambiguous /C:/ and \\localhost\
+spellings lost their native text); a UNC server the url
+crate would rewrite (non-ASCII/punycode domain,
+percent-decoded host, non-canonical IPv4 such as
+0x7f000001) falls back to the opaque encoding instead of
+naming an ordinary URI, so config-path resolution rejects
+those lossy denials; parse_link_path rejects a leading C|
+drive-pipe spelling and rewritten UNC servers before URL
+normalization; windows check_file_access consumes the
+drive/share root before the filename checks (NUL as a
+parent directory on a drive path is ordinary); new
+from_abs_path_windows transcribes the Windows-host
+from_abs_path arm (single-component device namespace root
+gains its trailing separator in the opaque payload).
+
+Remaining shallow pins: 1,016 (rollout/history 229, state
+267, app-server-protocol 391, prompts/utils 129 =
+prompts 74 + output-truncation 25 + string 24 +
+json-equality 6).

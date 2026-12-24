@@ -840,6 +840,41 @@ let windows_opaque_path_uri path =
   go 0;
   from_opaque_path_bytes (Buffer.contents buf)
 
+(* A UNC server the url crate would rewrite while parsing a file
+   URL (non-ASCII domain to punycode, percent-decoded host, or a
+   non-canonical IPv4 form such as 0x7f000001 / 1 / 1.2.3):
+   has_unc_server then fails upstream and the path falls back to
+   the opaque encoding. Canonical dotted-decimal IPv4 and plain
+   ASCII domains survive unchanged (case aside). *)
+let unc_host_rewritten host =
+  String.exists (fun c -> Char.code c >= 0x80 || c = '%') host
+  ||
+  let parts = String.split_on_char '.' host in
+  let parts =
+    match List.rev parts with "" :: rest -> List.rev rest | _ -> parts
+  in
+  let numeric_form part =
+    part <> ""
+    && (String.for_all is_ascii_digit part
+        || (String.length part > 2
+            && part.[0] = '0'
+            && (part.[1] = 'x' || part.[1] = 'X')
+            && String.for_all is_ascii_hex
+                 (String.sub part 2 (String.length part - 2))))
+  in
+  let canonical_ipv4 =
+    List.length parts = 4
+    && List.for_all
+         (fun part ->
+           String.for_all is_ascii_digit part
+           && (String.length part = 1 || part.[0] <> '0')
+           && int_of_string part <= 255)
+         parts
+  in
+  match List.rev parts with
+  | [] -> false
+  | last :: _ -> numeric_form last && not canonical_ipv4
+
 let has_unc_server u server =
   match u.pu_host with
   | Some host -> String.lowercase_ascii host = String.lowercase_ascii server
@@ -897,8 +932,10 @@ and parse_unnormalized_windows_path path =
     let components = path_segments Windows (String.sub path 2 (n - 2)) in
     match components with
     | host :: share :: rest when host <> "" && share <> "" ->
-        if host = "." || host = ".." || share = "." || share = ".." then
-          Some (windows_opaque_path_uri path)
+        if
+          host = "." || host = ".." || share = "." || share = ".."
+          || unc_host_rewritten host
+        then Some (windows_opaque_path_uri path)
         else
           let parsed =
             path_uri_from_segments Windows (Some (String.lowercase_ascii host))
@@ -941,6 +978,31 @@ let from_abs_path path =
   in
   match uri with Some u -> u | None -> from_opaque_path_bytes path
 
+(* from_abs_path on a Windows host: Url::from_file_path over the
+   AbsolutePathBuf spelling (a single-component device namespace
+   root gains its trailing separator, e.g. \\.\COM1\), falling
+   back to the opaque UTF-16LE encoding when no ordinary URI
+   spelling preserves the path. *)
+let from_abs_path_windows path =
+  let n = String.length path in
+  let device_root =
+    n >= 5 && is_windows_separator_char path.[0]
+    && is_windows_separator_char path.[1]
+    && (path.[2] = '.' || path.[2] = '?')
+    && is_windows_separator_char path.[3]
+    && not
+         (String.exists is_windows_separator_char
+            (String.sub path 4 (n - 4)))
+  in
+  let path = if device_root then path ^ "\\" else path in
+  match parse_windows_path path with
+  | Some uri
+    when uri.pu_host <> Some ""
+         && infer_path_convention uri = Some Windows
+         && opaque_fallback_bytes uri = None ->
+      uri
+  | _ -> windows_opaque_path_uri path
+
 let from_host_native_path path =
   if not (starts_with ~prefix:"/" path) then
     Error
@@ -963,38 +1025,6 @@ let to_abs_path u =
         let decoded = percent_decode_binary u.pu_path in
         if starts_with ~prefix:"/" decoded then Ok decoded
         else Error (Invalid_file_uri_path (path_uri_to_string u))
-
-(* inferred_native_path_string: LegacyAppPathString rendering subset --
-   POSIX: decoded path; Windows drive: C:\...; UNC: \\host\share\... *)
-let inferred_native_path_string u =
-  match infer_path_convention u with
-  | None -> path_uri_to_string u
-  | Some Posix -> (
-      match decode_bad_path_uri u with
-      | Some bytes -> if utf8_valid bytes then bytes else path_uri_to_string u
-      | None -> decode_uri_path u.pu_path)
-  | Some Windows -> (
-      match decode_bad_path_uri u with
-      | Some _ -> path_uri_to_string u
-      | None ->
-          let segments =
-            List.map decode_uri_path (segments_of_encoded u)
-          in
-          let body = String.concat "\\" segments in
-          (match u.pu_host with
-           | Some host -> "\\\\" ^ host ^ "\\" ^ body
-           | None ->
-               (* A bare drive root renders with its separator:
-                  file:///C:/ is C:\\, not the drive-relative
-                  C:. *)
-               if
-                 String.length body = 2
-                 && is_ascii_alpha body.[0]
-                 && body.[1] = ':'
-               then body ^ "\\"
-               else body))
-
-let to_path_buf_string = inferred_native_path_string
 
 (* ---------- join ---------- *)
 
@@ -1159,6 +1189,9 @@ let windows_check_file_access u =
            else path)
       in
       let root = match names with x :: _ -> x | [] -> "" in
+      (* The drive/share root is consumed before the filename
+         checks; only the remaining names are inspected. *)
+      let names = match names with _ :: rest -> rest | [] -> [] in
       let last = match List.rev names with x :: _ -> x | [] -> "" in
       let invalid_chars name =
         String.exists
@@ -1285,10 +1318,13 @@ let parse_link_path text =
               (fun c -> Char.code c <= Char.code ' ' || c = '\\' || Char.code c = 0x7F)
               text
             || raw <> percent_decode_binary url_path_tail
+            (* The url crate reads a leading C| as the C: drive. *)
+            || (server = None && starts_with_drive_pipe text)
           then Error (Invalid_reference "file URL would change the path")
           else if
             match server with
-            | Some host -> not (has_unc_server url host)
+            | Some host ->
+                unc_host_rewritten host || not (has_unc_server url host)
             | None -> false
           then Error (Invalid_reference "file URL would change the UNC server")
           else Ok url
@@ -1844,6 +1880,19 @@ let legacy_app_path_string_to_inferred_path_uri s =
   match legacy_app_path_string_infer_absolute_path_convention s with
   | None -> None
   | Some convention -> from_absolute_native_path s.laps_value convention
+
+(* inferred_native_path_string: render through the inferred
+   convention's LegacyAppPathString conversion, falling back to
+   the URI spelling when that conversion rejects the path. *)
+let inferred_native_path_string u =
+  match infer_path_convention u with
+  | None -> path_uri_to_string u
+  | Some convention -> (
+      match legacy_app_path_string_from_path_uri u convention with
+      | Ok rendered -> rendered.laps_value
+      | Error _ -> path_uri_to_string u)
+
+let to_path_buf_string = inferred_native_path_string
 
 let legacy_app_path_string_render_for_ui s =
   match legacy_app_path_string_to_inferred_path_uri s with
