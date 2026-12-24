@@ -4855,3 +4855,67 @@ surface); async/time/concurrency data is upstream
 semantics copied 1:1, no link to ocaml_opencode_lib.
 Awaited arguments and channel payloads deliberately not
 copied, only callee heads, receiver names and budgets.
+
+## Completeness deepening round 20: live-test fixture/helper definition surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the live/fixture surface.  Rounds 2 and 4-10
+and 14-16 pinned the 424 live cases by outcome,
+failure channel, stimulus, expected output, exit
+status, filesystem fixture, JSON, process lifecycle,
+network, environment and configuration, but every
+round extracted case bodies only -- the fixture and
+helper definitions the cases drive were never
+transcribed, including the 4 support files holding
+no case (cli/tests/common/remote_exec.rs,
+cli/tests/app_server_daemon/support.rs,
+exec/tests/all.rs, exec/tests/suite/mod.rs).
+Independently re-extracted from upstream 52baeae
+over all 67 live-test .rs files (63 registry + 4
+support; string/comment/raw-string aware): 240
+non-test items in 46 files (21 registry files define
+nothing outside their cases), reconciling exactly
+565 line-anchored fn definitions = 424 cases + 141
+helpers.  Helper_fn 141 (async 55; free 123, &self
+13, &mut self 4, mut self 1; params 0/1/2/3/4/5/6 =
+31/57/31/7/10/3/2; returns Result<()> 24,
+Result<assert_cmd::Command> 16, () 14, Result<Value>
+7), Fixture_const 40 (&str 36, Duration 3 all
+from_secs(30), &[u8] 1; values not copied),
+Module_decl 29 (file 22, #[path] 7, inline 0),
+Impl_block 12, Fixture_struct 10 (7 named-field
+fixtures, 3 tuple:1), Fixture_enum 7, Type_alias 1;
+zero trait/union/static.  Domains: integration 156,
+exec 40, support 37, doctor 7; pub 13; cfg-gated 17
+(unix 7, linux 6, macos 4; LOOPBACK and
+sandbox_available each under both macos/linux
+gates).  Parenting: top-level 193, impl 29, fn 18
+(15 in cases, 3 in scenario helpers); longest
+helpers worktree_start_and_fork 918 lines and
+daemon_startup 736; 5,915 spanned lines total.
+Same-file uses 1,331 (heaviest
+RemoteMarketplaceFixture::new 73, ::success 60,
+CloudManagedConfigFixture::output 44); 7 named
+zero-use items, each explained (drop x3
+trait-invoked, 3 support helpers called cross-file,
+LAUNCHER only inside a format string).  Sole
+on-disk fixture data file exec/tests/fixtures/
+apply_patch_freeform_final.txt include_str!-ed once;
+content already pinned by round 6, not copied.
+Deepened in codex_cli_live_test_fixture_surface
+(1,167 lines, typed kind/domain variants, wired
+into codex_cli_selftest: 1,001 checks, 0 failures;
+dune build -j 2, isolated build dir
++ TMPDIR=~/workspace/.tmp-cache).  Goldens pin every
+aggregate, the 565 = 424 + 141 reconciliation, the
+46 = 42 registry + 4 support file relation,
+parenting, cfg and detail shapes.  Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); fixture/helper definition data
+is upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.  Constant values and fixture
+payloads deliberately not copied.

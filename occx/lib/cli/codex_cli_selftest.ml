@@ -3236,5 +3236,10 @@ let () =
       check ("unit test async/time surface: " ^ name) ok)
     (Unit_test_async_time_surface
      .unit_async_time_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check ("live test fixture surface: " ^ name) ok)
+    (Live_test_fixture_surface
+     .live_fixture_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
