@@ -1,0 +1,585 @@
+(* Default exec tool-set supply at the provider boundary.
+
+   The root/tools assembly hands assemble_exec_request a
+   simplified tool array (pass 12 mock: 6 tools vs oracle 9;
+   multi_agent_v1 subtool specs abbreviated, goals namespace
+   order create/get/update, no request_user_input on the
+   non-interactive exec surface). Upstream spec_plan.rs
+   registers, for the default exec turn:
+
+   - request_user_input whenever
+     config.experimental_request_user_input_enabled (default
+     true; [tools.experimental_request_user_input] enabled =
+     false disables), wrapped in the message_user namespace
+     (handlers/request_user_input_spec.rs
+     create_request_user_input_tool; oracle 0.164.0-alpha.9
+     predates the namespace wrap and sends it flat, and the
+     goals tools flat likewise -- source spelling kept per
+     CONTRACT, registered as version drift);
+   - multi_agent_v1 close/resume/send_input/spawn/wait with
+     the full handlers/multi_agents_spec.rs v1 specs
+     (spawn_agent description carries the picker-visible
+     available-model overrides from the bundled catalog,
+     priority order; agent_type exposed only when agent
+     roles are configured, spec_plan expose_agent_type);
+   - goals get/create/update registration order
+     (ext/goal extension).
+
+   This module completes the caller-supplied array in place:
+   it only acts on the exec default surface (an exec_command
+   function tool present), only inserts request_user_input
+   when absent (flat or namespaced) and not config-disabled,
+   only rewrites multi_agent_v1 subtools it knows, and only
+   reorders the goals namespace. Explicit root supply
+   through assemble_exec_request_supplied is untouched.
+   Overlap registered: tools track carries spec_plan /
+   multi_agents / request_user_input transcriptions
+   (abbreviated specs); nothing replaced there. *)
+
+module J = Codex_json
+module M = Codex_models
+
+(* ---------- JSON schema helpers (codex_tools::JsonSchema
+   serialization: type, description, then shape fields;
+   object properties are a BTreeMap, so alphabetical) ----- *)
+
+let schema_string description =
+  J.obj
+    ([ ("type", J.str "string") ]
+    @
+    match description with
+    | Some text -> [ ("description", J.str text) ]
+    | None -> [])
+
+let schema_boolean description =
+  J.obj
+    ([ ("type", J.str "boolean") ]
+    @
+    match description with
+    | Some text -> [ ("description", J.str text) ]
+    | None -> [])
+
+let schema_number description =
+  J.obj
+    ([ ("type", J.str "number") ]
+    @
+    match description with
+    | Some text -> [ ("description", J.str text) ]
+    | None -> [])
+
+let schema_array items description =
+  J.obj
+    ([ ("type", J.str "array") ]
+    @ (match description with
+      | Some text -> [ ("description", J.str text) ]
+      | None -> [])
+    @ [ ("items", items) ])
+
+let schema_object properties required =
+  let properties =
+    List.sort (fun (a, _) (b, _) -> String.compare a b) properties
+  in
+  J.obj
+    ([ ("type", J.str "object");
+       ("properties", J.obj properties) ]
+    @ (match required with
+      | Some names ->
+          [ ("required", J.arr (List.map J.str names)) ]
+      | None -> [])
+    @ [ ("additionalProperties", J.bool false) ])
+
+let function_tool ~name ~description ~parameters =
+  J.obj
+    [ ("type", J.str "function");
+      ("name", J.str name);
+      ("description", J.str description);
+      ("strict", J.bool false);
+      ("parameters", parameters) ]
+
+let namespace_tool ~name ~description ~tools =
+  J.obj
+    [ ("type", J.str "namespace");
+      ("name", J.str name);
+      ("description", J.str description);
+      ("tools", J.arr tools) ]
+
+(* ---------- request_user_input
+   (handlers/request_user_input_spec.rs) ------------------- *)
+
+let request_user_input_description () =
+  (* request_user_input_available_modes: Plan always, Default
+     only with the default_mode_request_user_input feature
+     (default off); format_allowed_modes order is the
+     TUI_VISIBLE_COLLABORATION_MODES order Default, Plan. *)
+  let allowed =
+    if
+      Codex_user_config_defaults
+      .default_mode_request_user_input_enabled ()
+    then "Default or Plan mode"
+    else "Plan mode"
+  in
+  Printf.sprintf
+    "Request user input for one to three short questions and \
+     wait for the response. This tool is only available in %s."
+    allowed
+
+let request_user_input_tool () =
+  let options_schema =
+    schema_array
+      (schema_object
+         [ ( "label",
+             schema_string
+               (Some "User-facing label (1-5 words).") );
+           ( "description",
+             schema_string
+               (Some
+                  "One short sentence explaining \
+                   impact/tradeoff if selected.") ) ]
+         (Some [ "label"; "description" ]))
+      (Some
+         "Provide 2-3 mutually exclusive choices. Put the \
+          recommended option first and suffix its label with \
+          \"(Recommended)\". Do not include an \"Other\" option \
+          in this list; the client will add a free-form \
+          \"Other\" option automatically.")
+  in
+  let questions_schema =
+    schema_array
+      (schema_object
+         [ ( "id",
+             schema_string
+               (Some
+                  "Stable identifier for mapping answers \
+                   (snake_case).") );
+           ( "header",
+             schema_string
+               (Some
+                  "Short header label shown in the UI (12 or \
+                   fewer chars).") );
+           ( "question",
+             schema_string
+               (Some "Single-sentence prompt shown to the user.") );
+           ("options", options_schema) ]
+         (Some [ "id"; "header"; "question"; "options" ]))
+      (Some
+         "Questions to show the user. Prefer 1 and do not \
+          exceed 3")
+  in
+  namespace_tool ~name:"message_user"
+    ~description:"Ask the user questions."
+    ~tools:
+      [ function_tool ~name:"request_user_input"
+          ~description:(request_user_input_description ())
+          ~parameters:
+            (schema_object
+               [ ("questions", questions_schema) ]
+               (Some [ "questions" ])) ]
+
+(* ---------- multi_agent_v1 (handlers/multi_agents_spec.rs
+   v1 specs; output_schema is not serialized on the wire) -- *)
+
+let collab_input_items_schema =
+  schema_array
+    (schema_object
+       [ ( "type",
+           schema_string
+             (Some
+                "Input item type: text, image, local_image, \
+                 audio, local_audio, skill, or mention.") );
+         ( "text",
+           schema_string
+             (Some "Text content when type is text.") );
+         ( "image_url",
+           schema_string
+             (Some "Image URL when type is image.") );
+         ( "audio_url",
+           schema_string
+             (Some "Audio data URL when type is audio.") );
+         ( "path",
+           schema_string
+             (Some
+                "Path when type is local_image/local_audio/skill, \
+                 or structured mention target such as \
+                 app://<connector-id> or \
+                 plugin://<plugin-name>@<marketplace-name> when \
+                 type is mention.") );
+         ( "name",
+           schema_string
+             (Some
+                "Display name when type is skill or mention.") )
+       ]
+       None)
+    (Some
+       "Structured input items. Use this to pass explicit \
+        mentions (for example app:// connector paths).")
+
+(* spawn_agent_models_description: picker-visible bundled
+   models in priority order (models-manager list_models),
+   capped at MAX_SPAWN_AGENT_MODEL_OVERRIDES = 16; the v1
+   backend filter passes every model. *)
+let spawn_agent_models_description () =
+  match M.bundled_models () with
+  | Error _ -> "No picker-visible model overrides are currently loaded."
+  | Ok models ->
+      let visible =
+        models
+        |> List.filter (fun (model : M.model_info) ->
+               model.visibility = M.List)
+        |> List.sort (fun (a : M.model_info) (b : M.model_info) ->
+               compare a.priority b.priority)
+        |> List.filteri (fun i _ -> i < 16)
+      in
+      if visible = [] then
+        "No picker-visible model overrides are currently loaded."
+      else
+        let descriptions =
+          List.map
+            (fun (model : M.model_info) ->
+              let efforts =
+                model.supported_reasoning_levels
+                |> List.map (fun (preset : M.reasoning_effort_preset) ->
+                       let effort =
+                         M.reasoning_effort_to_string preset.effort
+                       in
+                       if
+                         Some preset.effort
+                         = model.default_reasoning_level
+                       then effort ^ " (default)"
+                       else effort)
+                |> String.concat ", "
+              in
+              let efforts_suffix =
+                if efforts = "" then ""
+                else
+                  Printf.sprintf " Reasoning efforts: %s." efforts
+              in
+              let tiers =
+                model.service_tiers
+                |> List.map (fun (tier : M.model_service_tier) ->
+                       tier.id)
+                |> String.concat ", "
+              in
+              let tiers_suffix =
+                if tiers = "" then ""
+                else Printf.sprintf " Service tiers: %s." tiers
+              in
+              Printf.sprintf "- `%s`: %s%s%s" model.slug
+                (Option.value model.description ~default:"")
+                efforts_suffix tiers_suffix)
+            visible
+        in
+        "Available model overrides (optional; inherited parent \
+         model is preferred):\n"
+        ^ String.concat "\n" descriptions
+
+(* spawn_agent_tool_description (v1, no usage hint, model
+   catalog not in context): the raw-string template keeps
+   its leading newline + indent. *)
+let spawn_agent_description () =
+  Printf.sprintf
+    "\n        \n        %s\n        Spawn a sub-agent for a \
+     well-scoped task. Returns the spawned agent id plus the \
+     user-facing nickname when available. Spawned agents \
+     inherit your current model by default. Omit `model` to \
+     use that preferred default; set `model` only when an \
+     explicit override is needed.\nThis spawn_agent tool \
+     provides you access to sub-agents that inherit your \
+     current model by default. Do not set the `model` field \
+     unless the user explicitly asks for a different model. \
+     You should follow the rules and guidelines below to use \
+     this tool.\n\nDo not spawn sub-agents unless the user or \
+     applicable AGENTS.md/skill instructions explicitly ask \
+     for sub-agents, delegation, or parallel agent work.\n\
+     Requests for depth, thoroughness, research, \
+     investigation, or detailed codebase analysis do not \
+     count as permission to spawn.\nAgent-role guidance below \
+     only helps choose which agent to use after spawning is \
+     already authorized; it never authorizes spawning by \
+     itself.\n\n### When to delegate vs. do the subtask \
+     yourself\n- First, quickly analyze the overall user task \
+     and form a succinct high-level plan. Identify which \
+     tasks are immediate blockers on the critical path, and \
+     which tasks are sidecar tasks that are needed but can \
+     run in parallel without blocking the next local step. As \
+     part of that plan, explicitly decide what immediate task \
+     you should do locally right now. Do this planning step \
+     before delegating to agents so you do not hand off the \
+     immediate blocking task to a submodel and then waste \
+     time waiting on it.\n- Use a subagent when a subtask is \
+     easy enough for it to handle and can run in parallel \
+     with your local work. Prefer delegating concrete, \
+     bounded sidecar tasks that materially advance the main \
+     task without blocking your immediate next local step.\n\
+     - Do not delegate urgent blocking work when your \
+     immediate next step depends on that result. If the very \
+     next action is blocked on that task, the main rollout \
+     should usually do it locally to keep the critical path \
+     moving.\n- Keep work local when the subtask is too \
+     difficult to delegate well and when it is tightly \
+     coupled, urgent, or likely to block your immediate next \
+     step.\n\n### Designing delegated subtasks\n- Subtasks \
+     must be concrete, well-defined, and self-contained.\n\
+     - Delegated subtasks must materially advance the main \
+     task.\n- Do not duplicate work between the main rollout \
+     and delegated subtasks.\n- Avoid issuing multiple \
+     delegate calls on the same unresolved thread unless the \
+     new delegated task is genuinely different and necessary.\n\
+     - Narrow the delegated ask to the concrete output you \
+     need next.\n- For coding tasks, prefer delegating \
+     concrete code-change worker subtasks over read-only \
+     explorer analysis when the subagent can make a bounded \
+     patch in a clear write scope.\n- When delegating coding \
+     work, instruct the submodel to edit files directly in \
+     its forked workspace and list the file paths it changed \
+     in the final answer.\n- For code-edit subtasks, decompose \
+     work so each delegated task has a disjoint write set.\n\n\
+     ### After you delegate\n- Call wait_agent very sparingly. \
+     Only call wait_agent when you need the result immediately \
+     for the next critical-path step and you are blocked until \
+     it returns.\n- Do not redo delegated subagent tasks \
+     yourself; focus on integrating results or tackling \
+     non-overlapping work.\n- While the subagent is running in \
+     the background, do meaningful non-overlapping work \
+     immediately.\n- Do not repeatedly wait by reflex.\n- When \
+     a delegated coding task returns, quickly review the \
+     uploaded changes, then integrate or refine them.\n\n### \
+     Parallel delegation patterns\n- Run multiple independent \
+     information-seeking subtasks in parallel when you have \
+     distinct questions that can be answered independently.\n\
+     - Split implementation into disjoint codebase slices and \
+     spawn multiple agents for them in parallel when the \
+     write scopes do not overlap.\n- Delegate verification \
+     only when it can run in parallel with ongoing \
+     implementation and is likely to catch a concrete risk \
+     before final integration.\n- The key is to find \
+     opportunities to spawn multiple independent subtasks in \
+     parallel within the same round, while ensuring each \
+     subtask is well-defined, self-contained, and materially \
+     advances the main task."
+    (spawn_agent_models_description ())
+
+let spawn_agent_tool () =
+  let properties =
+    [ ( "message",
+        schema_string
+          (Some
+             "Initial plain-text task for the new agent. Use \
+              either message or items.") );
+      ("items", collab_input_items_schema);
+      ( "fork_context",
+        schema_boolean
+          (Some
+             "True forks the current thread history into the \
+              new agent; false or omitted starts with only the \
+              initial prompt.") );
+      ( "model",
+        schema_string
+          (Some
+             "Model override for the new agent. Omit unless an \
+              explicit override is needed.") );
+      ( "reasoning_effort",
+        schema_string
+          (Some
+             "Reasoning effort override for the new agent. Omit \
+              to inherit the parent effort.") ) ]
+  in
+  let properties =
+    if Codex_user_config_defaults.agent_roles_configured () then
+      ( "agent_type",
+        schema_string
+          (Some
+             "Agent type override for the new agent. Omit to \
+              inherit the parent agent type with a \
+              full-history fork; otherwise, `default` is \
+              used.\n") )
+      :: properties
+    else properties
+  in
+  function_tool ~name:"spawn_agent"
+    ~description:(spawn_agent_description ())
+    ~parameters:(schema_object properties None)
+
+let send_input_tool () =
+  function_tool ~name:"send_input"
+    ~description:
+      "Send a message to an existing agent. Use interrupt=true \
+       to redirect work immediately. You should reuse the agent \
+       by send_input if you believe your assigned task is \
+       highly dependent on the context of a previous task."
+    ~parameters:
+      (schema_object
+         [ ( "target",
+             schema_string
+               (Some "Agent id to message (from spawn_agent).") );
+           ( "message",
+             schema_string
+               (Some
+                  "Legacy plain-text message to send to the \
+                   agent. Use either message or items.") );
+           ("items", collab_input_items_schema);
+           ( "interrupt",
+             schema_boolean
+               (Some
+                  "True interrupts the current task and handles \
+                   this message immediately; false or omitted \
+                   queues it.") ) ]
+         (Some [ "target" ]))
+
+let resume_agent_tool () =
+  function_tool ~name:"resume_agent"
+    ~description:
+      "Resume a previously closed agent by id so it can receive \
+       send_input and wait_agent calls."
+    ~parameters:
+      (schema_object
+         [ ( "id",
+             schema_string (Some "Agent id to resume.") ) ]
+         (Some [ "id" ]))
+
+let wait_agent_tool () =
+  function_tool ~name:"wait_agent"
+    ~description:
+      "Wait for agents to reach a final status. Completed \
+       statuses may include the agent's final message. Returns \
+       empty status when timed out. Once the agent reaches a \
+       final status, a notification message will be received \
+       containing the same completed status."
+    ~parameters:
+      (schema_object
+         [ ( "targets",
+             schema_array (schema_string None)
+               (Some
+                  "Agent ids to wait on. Pass multiple ids to \
+                   wait for whichever finishes first.") );
+           ( "timeout_ms",
+             schema_number
+               (Some
+                  "Timeout in milliseconds. Defaults to 30000, \
+                   min 10000, max 3600000. Prefer longer waits \
+                   (minutes) to avoid busy polling.") ) ]
+         (Some [ "targets" ]))
+
+let close_agent_tool () =
+  function_tool ~name:"close_agent"
+    ~description:
+      "Close an agent and any open descendants when they are \
+       no longer needed, and return the target agent's \
+       previous status before shutdown was requested. Completed \
+       agents remain open and count toward the concurrency \
+       limit until closed. Don't keep agents open for too long \
+       if they are not needed anymore."
+    ~parameters:
+      (schema_object
+         [ ( "target",
+             schema_string
+               (Some "Agent id to close (from spawn_agent).") )
+         ]
+         (Some [ "target" ]))
+
+let multi_agent_v1_tool name =
+  match name with
+  | "spawn_agent" -> Some (spawn_agent_tool ())
+  | "send_input" -> Some (send_input_tool ())
+  | "resume_agent" -> Some (resume_agent_tool ())
+  | "wait_agent" -> Some (wait_agent_tool ())
+  | "close_agent" -> Some (close_agent_tool ())
+  | _ -> None
+
+(* ---------- completion ------------------------------------ *)
+
+let tool_name tool = J.get_string "name" tool
+let tool_type tool = J.get_string "type" tool
+
+let is_function_named name tool =
+  tool_type tool = Some "function" && tool_name tool = Some name
+
+let namespace_subtools tool =
+  match J.get_list "tools" tool with Some tools -> tools | None -> []
+
+let has_request_user_input tools =
+  List.exists
+    (fun tool ->
+      is_function_named "request_user_input" tool
+      || (tool_type tool = Some "namespace"
+         && List.exists
+              (is_function_named "request_user_input")
+              (namespace_subtools tool)))
+    tools
+
+let rewrite_namespace tool =
+  match (tool_type tool, tool_name tool) with
+  | Some "namespace", Some "multi_agent_v1" ->
+      let subtools =
+        List.map
+          (fun subtool ->
+            match tool_name subtool with
+            | Some name -> (
+                match multi_agent_v1_tool name with
+                | Some full -> full
+                | None -> subtool)
+            | None -> subtool)
+          (namespace_subtools tool)
+      in
+      namespace_tool ~name:"multi_agent_v1"
+        ~description:
+          (Option.value (J.get_string "description" tool)
+             ~default:"Tools for spawning and managing sub-agents.")
+        ~tools:subtools
+  | Some "namespace", Some "goals" ->
+      (* ext/goal registration order: get, create, update;
+         unknown subtools keep their relative place after. *)
+      let subtools = namespace_subtools tool in
+      let rank subtool =
+        match tool_name subtool with
+        | Some "get_goal" -> 0
+        | Some "create_goal" -> 1
+        | Some "update_goal" -> 2
+        | _ -> 3
+      in
+      let indexed = List.mapi (fun i t -> (rank t, i, t)) subtools in
+      let sorted =
+        List.sort
+          (fun (r1, i1, _) (r2, i2, _) -> compare (r1, i1) (r2, i2))
+          indexed
+      in
+      namespace_tool ~name:"goals"
+        ~description:
+          (Option.value (J.get_string "description" tool)
+             ~default:"")
+        ~tools:(List.map (fun (_, _, t) -> t) sorted)
+  | _ -> tool
+
+(* Complete the default exec tool array. Anything that is
+   not the exec default surface (no exec_command function)
+   passes through verbatim. *)
+let complete_default_tools tools =
+  match tools with
+  | Some (J.Arr items)
+    when List.exists (is_function_named "exec_command") items ->
+      let items = List.map rewrite_namespace items in
+      let items =
+        if
+          has_request_user_input items
+          || not
+               (Codex_user_config_defaults
+                .experimental_request_user_input_enabled ())
+        then items
+        else
+          (* spec_plan order on the exec surface: after
+             write_stdin, ahead of view_image (pass 12 oracle
+             capture); fall back to after exec_command. *)
+          let anchor =
+            if List.exists (is_function_named "write_stdin") items
+            then "write_stdin"
+            else "exec_command"
+          in
+          let rec insert = function
+            | [] -> [ request_user_input_tool () ]
+            | tool :: rest when is_function_named anchor tool ->
+                tool :: request_user_input_tool () :: rest
+            | tool :: rest -> tool :: insert rest
+          in
+          insert items
+      in
+      Some (J.Arr items)
+  | other -> other

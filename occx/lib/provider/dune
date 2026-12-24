@@ -21,6 +21,7 @@
   codex_system_skill_skill_installer_assets
   codex_system_skills_installer
   codex_skills_catalog
+  codex_default_tool_supply
   codex_responses
   codex_sse
   codex_transport

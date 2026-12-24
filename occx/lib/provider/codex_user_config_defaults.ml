@@ -153,3 +153,35 @@ let bundled_skills_enabled () =
   match bool_value ~section:"skills.bundled" ~key:"enabled" with
   | Some enabled -> enabled
   | None -> true
+
+(* [tools.experimental_request_user_input] enabled
+   (config resolve_experimental_request_user_input_enabled):
+   default true, only an explicit false disables. *)
+let experimental_request_user_input_enabled () =
+  match
+    bool_value ~section:"tools.experimental_request_user_input"
+      ~key:"enabled"
+  with
+  | Some enabled -> enabled
+  | None -> true
+
+(* [features] default_mode_request_user_input (Feature::
+   DefaultModeRequestUserInput, UnderDevelopment, default
+   false). *)
+let default_mode_request_user_input_enabled () =
+  match
+    bool_value ~section:"features"
+      ~key:"default_mode_request_user_input"
+  with
+  | Some enabled -> enabled
+  | None -> false
+
+(* Any [agents.<role>] table: spec_plan expose_agent_type is
+   !config.agent_roles.is_empty(). Role description listing
+   remains root supply. *)
+let agent_roles_configured () =
+  List.exists
+    (fun (section, _, _) ->
+      String.length section > 7
+      && String.sub section 0 7 = "agents.")
+    (entries ())

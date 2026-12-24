@@ -1,5 +1,61 @@
 # T4 provider differential loop pass 1 — verdict registry (2026-12-23)
 
+## Fix round 12 + pass 13 acceptance (2026-12-24, provider partition only)
+
+Counts: total 168 (166), 一致 108, 真不同 4 (5, net -1),
+版本漂移 16 (14), blocked-live 39. Flip: #1 真不同 ->
+版本漂移 (request body assembly now differs from oracle
+only by registered source-newer drift: base text #162,
+skills description #166, tool namespace wrap #167, tool
+spec text/catalog #168, client_metadata/exclude headers
+#158). New: #167 (message_user/goals namespace wrap),
+#168 (spawn_agent model catalog + exec_command login
+description), both 版本漂移. Remaining true: #8/#153 root
+render/gates, #28/#53 TLS fingerprint. Build: provider
+selftest 175 checks pass (1 new); main.exe in clean
+ae71e179 worktree + provider changes only (build dirs
+under ~/.cache; /tmp tmpfs full again). Mock pass 13
+(evidence ~/.cache/occx-t4-pass13, env-key mock provider):
+hi/err401/err500 request counts match oracle (1/6/30),
+exit codes match; sandbox scenarios (workspace-write,
+danger-full-access, workspace-write + network + roots,
+bundled-disabled) tags and permissions/environment
+renders as pass 12. hi tools now exec_command,
+write_stdin, message_user{request_user_input}, view_image,
+multi_agent_v1 (full v1 specs), goals{get,create,update},
+web_search vs oracle flat request_user_input + flat goals
+(#167); every inner tool object byte-identical to oracle
+except spawn_agent description model list (#168) and
+exec_command login description (#168). norui scenario
+([tools.experimental_request_user_input] enabled = false)
+drops request_user_input both sides; agentrole scenario
+exposes spawn_agent agent_type both sides (role listing
+text root supply).
+
+- Default tool-set supply (new codex_default_tool_supply,
+  585 lines): assemble_exec_request completes the exec
+  default tool array in place -- inserts request_user_input
+  (message_user namespace, Plan-mode description, config
+  opt-out and default_mode_request_user_input feature read
+  via codex_user_config_defaults) after write_stdin when
+  absent, rewrites multi_agent_v1 close/resume/send_input/
+  spawn/wait to the full multi_agents_spec.rs v1 specs
+  (spawn description with picker-visible bundled-catalog
+  model overrides in priority order, agent_type only when
+  [agents.*] roles configured), reorders goals to
+  get/create/update. Non-exec surfaces and explicit root
+  supply (assemble_exec_request_supplied) untouched.
+  Overlap registered: tools track spec_plan/multi_agents/
+  request_user_input transcriptions (abbreviated specs);
+  nothing replaced.
+- TLS (#28/#53) residual re-probed: OpenSSL 3.0.13 still,
+  no MLKEM; SSL_CONF PointFormats = uncompressed is
+  silently ignored (ec_point_formats stays 03 00 01 02 vs
+  oracle 01 00, capture ~/.cache/occx-t4-tmp13), extension
+  order and rsa-pss-pss trio unchanged. Fingerprint
+  residual stands.
+- blocked-live unchanged: no real credentials used.
+
 ## Fix round 11 + pass 12 acceptance (2026-12-24, provider partition only)
 
 Counts: total 166, 一致 108, 真不同 5 (5, net 0),
@@ -718,14 +774,14 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 
 | # | Surface | Verdict | Evidence / deviation |
 |---|---|---|---|
-| 1 | Responses request body assembly | 真不同 | pass12 mock: developer base + developer [skills + permissions] + user environment + user both sides; permissions/environment byte-identical modulo cwd in hi/workspace-write/workspace-write+network+roots/bundled-disabled, skills part same four system skills (openai-docs description drift #166), sandbox tags oracle-identical in all config scenarios; tools 6 vs oracle 9 session/tools/root, base text drift #162 |
+| 1 | Responses request body assembly | 版本漂移 | pass13 mock: developer base + developer [skills + permissions] + user environment + user both sides, permissions byte-identical, environment identical modulo cwd, sandbox tags oracle-identical in all config scenarios; tools completed by default supply (request_user_input + full multi_agent_v1 + goals order), inner tool objects byte-identical except drift #167/#168; base/skills text drift #162/#166 |
 | 2 |  Responses SSE event parsing  | 一致 | live mock SSE replay both binaries: agent_message 'Hello from mock', usage 11/3/0/5/2 identical, turn.completed; occx lacks only model-metadata warning item (item 8) |
 | 3 |  SSE error/refusal mapping  | 一致 | fix round 1 provider-side: Protocol(Err_stream) Display 'stream disconnected before completion: ...' + outer reconnect x5; not live-rerun (no toolchain) |
 | 4 |  API error taxonomy/wording  | 一致 | fix round 1 provider-side: api_bridge ladder + protocol Display (401 unexpected-status w/ url+request-id, 500 high-demand); selftest checks added, not live-rerun |
 | 5 |  Rate-limit header parsing  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 6 | Retry/backoff schedule | 一致 | pass6 matrix: 400/429/429-usage 1 req, 401/403/408/409/429+Retry-After/SSE 6 req, 500/503/drop 30 req, wording byte-identical to oracle; connection-refused unbounded waiting-for-network ladder cf. #159 |
 | 7 | Transport headers/auth injection | 一致 | pass6 hi: header order/casing oracle-identical modulo source-newer exclude headers (#158), originator/authorization/session/thread/client-request present, UA byte-identical incl. exec suffix; https wire shape remains #157 |
-| 8 | Models list/refresh merge | 真不同 | pass9: debug models wired (catalog source-newer, #88); model-metadata warning supply byte-matches oracle item_0, root rendering still absent in pass12 hi (#153); unknown-slug fallback + known-slug catalog template spliced by assemble_exec_request (#162) |
+| 8 | Models list/refresh merge | 真不同 | pass9: debug models wired (catalog source-newer, #88); model-metadata warning supply byte-matches oracle item_0, root rendering still absent in pass13 hi (#153); unknown-slug fallback + known-slug catalog template spliced by assemble_exec_request (#162) |
 | 9 |  Provider info/builtin providers  | 一致 | source: builtin provider registry transcribed; live exec used custom mock provider successfully both binaries |
 | 10 | Login OAuth authorize/token exchange | blocked-live | pass4: login status/logout wired, match oracle stderr/exit; live IdP blocked (no credentials) |
 | 11 |  Device-code login polling  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
@@ -871,7 +927,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 151 |  sqrequest four-capability clearance  | 一致 | round 6: four capabilities executable in native engine (timeout/ws proxy+head/client identity/h2 ALPN) with admission refusal wording; clearance verdicts now backed by execution |
 | 152 |  Adjacent crate census totals  | 一致 | census re-measured: 14 adjacent crates, non-test .rs counts sum 180 |
 
-| 153 | Root integration for provider fixes | 真不同 | landed: originator+suffix, assemble_exec_request (base + skills/permissions developer message + environment, system-skills install in discovery, config sandbox default supply), on_retry+reset, recovery, login, debug models, identity defaults. Supply ready one-call: assemble_exec_request_supplied prefix_items, with_sandbox_mode override, instruction_prefix_items, warning item, engine session. Remaining root: full tool set (request_user_input + flat goals + multi_agent spec depth), warning item render, final error event, compression gate pass-through, unbounded-retry gate (internal/Bedrock/post-turn), engine-session binding, explicit-read-only/project/CLI sandbox resolution |
+| 153 | Root integration for provider fixes | 真不同 | landed: originator+suffix, assemble_exec_request (base + skills/permissions developer message + environment, system-skills install in discovery, config sandbox default supply, default tool-set supply), on_retry+reset, recovery, login, debug models, identity defaults. Supply ready one-call: assemble_exec_request_supplied prefix_items, with_sandbox_mode override, instruction_prefix_items, warning item, engine session. Remaining root: warning item render, final error event, compression gate pass-through, unbounded-retry gate (internal/Bedrock/post-turn), engine-session binding, explicit-read-only/project/CLI sandbox resolution, agent-role description listing in spawn_agent |
 | 154 |  Partial output on reconnect  | 一致 | pass4 partial_then_ok: 2 req both, partial text not duplicated, Reconnecting 1/5 identical |
 | 155 | User-Agent OS/terminal shape | 一致 | pass6 hi UA byte-identical to oracle incl. (codex_exec; version) suffix; terminal-detection env table + lsb_release os_info + caching transcribed round 5 |
 | 156 | Usage-limit Display snapshot arms | 一致 | fix round 2: all Display arms + bridge header snapshot/promo/reached-type + prolite/promax spellings; selftest |
@@ -885,3 +941,5 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 164 | Socks proxy scheme handling | 一致 | new pass9: oracle socks5/socks5h-cred/socks4 env proxy = waiting-for-network, proxy never dialed, 0 req/60s (reqwest built without socks feature, http-client/Cargo.toml; tungstenite UnsupportedProxyScheme for ws); occx previously fell back to sqrequest which would dial socks; native Unsupported_proxy route for http/https/ws/wss + bare socks:// direct now matches oracle on all four schemes |
 | 165 | Danger-full-access approval text arm | 版本漂移 | new pass10: source 52baeae prompts permissions_instructions renders never_full_access ("Approval policy is currently never.") for danger-full-access + network enabled + approval never; oracle 0.164.0-alpha.9 sends the long never text (362-char permissions item); provider default follows source per CONTRACT §7, root-supplied prefix can match either |
 | 166 | System skills set/description | 版本漂移 | new pass12: provider installs source 52baeae system skills (7 dirs incl explicit-only create-statusline/match-settings-to-the-task) and renders source openai-docs description; oracle 0.164.0-alpha.9 installs 5 dirs with older openai-docs description; listed four skills identical, source spelling kept per CONTRACT §7 |
+| 167 | Tool namespace wrap (message_user/goals) | 版本漂移 | new pass13: source 52baeae wraps request_user_input in message_user namespace (request_user_input_spec.rs) and goal tools in goals namespace (tools goal_spec.rs); oracle 0.164.0-alpha.9 sends both flat; inner tool objects byte-identical, source spelling kept per CONTRACT §7 |
+| 168 | Tool spec text/catalog drift | 版本漂移 | new pass13: spawn_agent description lists source bundled catalog picker models (12, priority order, gpt-6.3-astra first) vs oracle older catalog (5, gpt-6.1-sol first, cf. #88); exec_command login description source "Request login-shell startup. Omit to inherit." vs oracle older wording; source spelling kept per CONTRACT §7 |

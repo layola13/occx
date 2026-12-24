@@ -3723,3 +3723,32 @@ codex_responses/codex_instructions overlap candidates.
   warning render, final error event, gates, engine
   binding), #28/#53 TLS fingerprint (OpenSSL 3.0.13,
   no MLKEM).
+
+## Fix round 12 (2026-12-24)
+
+- Default tool-set supply (new codex_default_tool_supply):
+  assemble_exec_request completes the exec default tool
+  array -- request_user_input inserted in the message_user
+  namespace after write_stdin (config opt-out
+  [tools.experimental_request_user_input] enabled = false,
+  default_mode_request_user_input feature for the mode
+  list), multi_agent_v1 subtools rewritten to the full
+  multi_agents_spec.rs v1 specs (spawn_agent description
+  carries picker-visible bundled-catalog model overrides
+  in priority order; agent_type only with [agents.*]
+  roles configured), goals reordered get/create/update.
+  Pass 13 hi inner tool objects byte-identical to oracle
+  except namespace wrap (#167) and spawn catalog /
+  exec_command login text (#168), both source-newer
+  drift; norui and agentrole scenarios match oracle
+  gating. Overlap registered only: tools track
+  spec_plan/multi_agents/request_user_input
+  transcriptions; nothing replaced. ococ overlap
+  unchanged.
+- TLS residual re-probed: SSL_CONF PointFormats ignored
+  by OpenSSL 3.0.13; MLKEM/pss-pss/ec_point_formats/
+  extension-order fingerprint stands (#28/#53).
+- Counts pass 13: total 168, 一致 108, 真不同 4 (#1
+  flipped to 版本漂移), 版本漂移 16, blocked-live 39.
+  Selftest 175 checks. Remaining true: #8/#153 root
+  render/gates, #28/#53 TLS fingerprint.

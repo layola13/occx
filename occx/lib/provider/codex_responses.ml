@@ -1433,5 +1433,11 @@ let assemble_exec_request ~identity ~model ~input ~tools =
     if input_has_developer_message input then []
     else default_prefix_items ~identity ~model ~input
   in
+  (* Default tool-set supply (codex_default_tool_supply):
+     request_user_input insertion, full multi_agent_v1 specs,
+     goals order, on the exec default surface only; explicit
+     root supply through assemble_exec_request_supplied is
+     verbatim. *)
+  let tools = Codex_default_tool_supply.complete_default_tools tools in
   assemble_exec_request_supplied ~identity ~model ~prefix_items
     ~input ~tools

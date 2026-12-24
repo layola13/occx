@@ -1812,6 +1812,77 @@ let () =
      && identity.R.context_window_id.[14] = '7'
      && List.mem identity.R.context_window_id.[19]
           [ '8'; '9'; 'a'; 'b' ]);
+  check "default tool supply completes exec tool set"
+    (let module R = P.Codex_responses in
+     let home =
+       Filename.concat (Filename.get_temp_dir_name ())
+         ("occx-provider-tools-" ^ string_of_int (Unix.getpid ()))
+     in
+     (try Unix.mkdir home 0o755 with _ -> ());
+     Unix.putenv "CODEX_HOME" home;
+     let fn name =
+       J.obj
+         [ ("type", J.str "function"); ("name", J.str name);
+           ("description", J.str "x"); ("strict", J.bool false);
+           ("parameters", J.obj [ ("type", J.str "object") ]) ]
+     in
+     let ns name subs =
+       J.obj
+         [ ("type", J.str "namespace"); ("name", J.str name);
+           ("description", J.str "d");
+           ("tools", J.arr (List.map fn subs)) ]
+     in
+     let tools =
+       Some
+         (J.arr
+            [ fn "exec_command"; fn "write_stdin"; fn "view_image";
+              ns "multi_agent_v1"
+                [ "close_agent"; "resume_agent"; "send_input";
+                  "spawn_agent"; "wait_agent" ];
+              ns "goals"
+                [ "create_goal"; "get_goal"; "update_goal" ] ])
+     in
+     let identity =
+       R.exec_identity ~installation_id:"inst" ~session_id:"s"
+         ~thread_id:"t" ~turn_id:"turn" ~window_number:0
+         ~context_window_id:"t" ~agent_name:""
+     in
+     let request, _ =
+       R.assemble_exec_request ~identity ~model:"gpt-mock"
+         ~input:[ R.user_message "hi" ] ~tools
+     in
+     let names =
+       match request.R.tools with
+       | Some (J.Arr items) ->
+           List.filter_map (J.get_string "name") items
+       | _ -> []
+     in
+     let body_text = J.to_string (R.request_to_json request) in
+     let contains sub =
+       P.Codex_encoding_utilities.contains_substring body_text sub
+     in
+     (* config opt-out drops the insertion *)
+     let oc = open_out (Filename.concat home "config.toml") in
+     output_string oc
+       "[tools.experimental_request_user_input]\nenabled = false\n";
+     close_out oc;
+     let request2, _ =
+       R.assemble_exec_request ~identity ~model:"gpt-mock"
+         ~input:[ R.user_message "hi" ] ~tools
+     in
+     let body2 = J.to_string (R.request_to_json request2) in
+     names
+     = [ "exec_command"; "write_stdin"; "message_user";
+         "view_image"; "multi_agent_v1"; "goals" ]
+     && contains "\"request_user_input\""
+     && contains "only available in Plan mode"
+     && contains "Available model overrides"
+     && contains "gpt-6.3-astra"
+     && contains "Agent ids to wait on"
+     && contains "\"required\":[\"targets\"]"
+     && not
+          (P.Codex_encoding_utilities.contains_substring body2
+             "request_user_input"));
   check "socks proxy unsupported route applicability"
     (let module N = P.Codex_native_http in
      Unix.putenv "ALL_PROXY" "socks5h://user:pass@127.0.0.1:1080";
