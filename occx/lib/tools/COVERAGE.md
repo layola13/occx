@@ -2352,3 +2352,14 @@ the differential harness for the occx surface re-run.
 | codex_mcp_elicitation_resource_body.ml | lib/form_elicitation.ml, lib/form_present.ml | elicitation form presentation |
 | codex_stream_parser_body.ml | lib/stream.ml, lib/ai_tool_stream.ml | stream parsing |
 | codex_registry.ml / codex_tool_registry_assembly.ml | lib/tool_namespace.ml, lib/tool_loop.ml, lib/tool_wire.ml | tool registry/dispatch loop |
+
+## Fix round 6 / pass 7 (2026-12-24)
+
+Differential verdicts: 一致 263 / 版本漂移 12 / 真不同 87 /
+blocked-live 36 / total 398 (34 flips, see
+DIFFERENTIAL_SCAN_VERDICTS.md pass 7 section).  Selftest
+550 -> 777/777.  Pure/decision surfaces verified against
+upstream source with upstream tests ported; byte-precision
+tables (Unicode 16 / nucleo / tree-sitter / miniz, crates
+not vendored) and root-owned wiring remain.  ococ overlap
+table above unchanged; no replacement this round.

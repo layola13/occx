@@ -837,7 +837,8 @@ type frame_header = {
 }
 
 let encode_frame_header ~fin ~opcode ~mask_key ~payload_len =
-  if opcode_is_control opcode && ((not fin) || payload_len > 125) then
+  if payload_len < 0 then Error "negative payload length"
+  else if opcode_is_control opcode && ((not fin) || payload_len > 125) then
     Error "control frame fragmented or oversized"
   else
     let b0 = (if fin then 0x80 else 0) lor opcode_value opcode in

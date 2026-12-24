@@ -20,11 +20,12 @@
 
 module Search = Codex_tool_search
 
-let k1 = 1.2
-let b = 0.75
-
 (* f32 rounding via bit round-trip. *)
 let f32 x = Int32.float_of_bits (Int32.bits_of_float x)
+
+(* Crate parameters are f32 values, not f64 1.2/0.75. *)
+let k1 = f32 1.2
+let b = f32 0.75
 
 type sparse_vector = (string * float) list
 

@@ -300,7 +300,7 @@ let stem word =
     (* step 1c *)
     if ends "y" && vowel_in_stem () then Bytes.set b !k 'i';
     (* step 2 *)
-    (match Bytes.get b (!k - 1) with
+    (match (if !k >= 1 then Bytes.get b (!k - 1) else '\000') with
      | 'a' ->
          if ends "ational" then r "ate"
          else if ends "tional" then r "tion"
@@ -350,7 +350,7 @@ let stem word =
       end
       else false
     in
-    (match Bytes.get b (!k - 1) with
+    (match (if !k >= 1 then Bytes.get b (!k - 1) else '\000') with
      | 'a' -> if ends4 "al" then ()
      | 'c' ->
          if ends4 "ance" then ()
@@ -447,14 +447,20 @@ let build_index entries =
     doc_tokens;
   { entries; doc_tokens; avg_doc_len; doc_freq }
 
-(* BM25 with the crate defaults k1=1.2, b=0.75. *)
-let bm25_k1 = 1.2
-let bm25_b = 0.75
+(* BM25 with the crate defaults k1=1.2, b=0.75.  The crate
+   computes in f32 (parameters, idf, document weights, dot
+   accumulation in query-term order); mirror that rounding
+   here so near-tie ordering matches -- see
+   codex_bm25_scoring.ml for the sparse-vector form. *)
+let f32 x = Int32.float_of_bits (Int32.bits_of_float x)
+let bm25_k1 = f32 1.2
+let bm25_b = f32 0.75
 
 let score index query_tokens doc_id =
   let toks = index.doc_tokens.(doc_id) in
   let doc_len = float_of_int (List.length toks) in
   let n_docs = float_of_int (Array.length index.entries) in
+  let avg_doc_len = f32 index.avg_doc_len in
   List.fold_left
     (fun acc q ->
       let tf =
@@ -469,15 +475,20 @@ let score index query_tokens doc_id =
              | Some n -> n
              | None -> 0)
         in
-        let idf = log (1. +. ((n_docs -. df +. 0.5) /. (df +. 0.5))) in
-        let norm =
-          tf *. (bm25_k1 +. 1.)
-          /. (tf
-             +. (bm25_k1
-                *. (1. -. bm25_b
-                   +. (bm25_b *. doc_len /. index.avg_doc_len))))
+        let idf =
+          f32 (log (f32 (1. +. f32 ((n_docs -. df +. 0.5) /. (df +. 0.5)))))
         in
-        acc +. (idf *. norm))
+        let denominator =
+          f32
+            (tf
+            +. f32
+                 (bm25_k1
+                 *. f32
+                      (1. -. bm25_b
+                      +. f32 (bm25_b *. f32 (doc_len /. avg_doc_len)))))
+        in
+        let norm = f32 (f32 (tf *. f32 (bm25_k1 +. 1.)) /. denominator) in
+        f32 (acc +. f32 (norm *. idf)))
     0. query_tokens
 
 (* Ranked matching entries, best first; ties keep corpus order

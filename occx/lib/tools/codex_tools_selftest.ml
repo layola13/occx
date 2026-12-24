@@ -3515,6 +3515,1457 @@ let () =
        ])
 
 
+
+(* ---- json_schema (entry 4; upstream json_schema_tests.rs +
+   compaction_tests.rs ported, serialized-byte compare) ---- *)
+module Schema = Codex_tools.Codex_json_schema
+
+let () =
+  let parse_render input =
+    match Json.of_string input with
+    | Error _ -> "json-error"
+    | Ok value -> (
+        match Schema.parse_tool_input_schema_result value with
+        | Ok schema -> Json.to_string (Spec.schema_to_json schema)
+        | Error e -> "error:" ^ e)
+  in
+  let case name input expected = check_eq name expected (parse_render input) in
+  case "schema bool coerce" "true" {|{"type":"string"}|};
+  case "schema infer object" {|{"properties":{"query":{"description":"search query"}}}|}
+    {|{"type":"object","properties":{"query":{}}}|};
+  case "schema unrecognized empty" {|{"description":"Ticket identifier","title":"Ticket ID"}|} "{}";
+  case "schema integer+array items"
+    {|{"type":"object","properties":{"page":{"type":"integer"},"tags":{"type":"array"}}}|}
+    {|{"type":"object","properties":{"page":{"type":"integer"},"tags":{"type":"array","items":{"type":"string"}}}}|};
+  case "schema additionalProperties sanitize"
+    {|{"type":"object","additionalProperties":{"required":["value"],"properties":{"value":{"anyOf":[{"type":"string"},{"type":"number"}]}}}}|}
+    {|{"type":"object","properties":{},"additionalProperties":{"type":"object","properties":{"value":{"anyOf":[{"type":"string"},{"type":"number"}]}},"required":["value"]}}|};
+  case "schema bool additionalProperties infer" {|{"additionalProperties":false}|}
+    {|{"type":"object","properties":{},"additionalProperties":false}|};
+  case "schema infer number minimum" {|{"minimum":1}|} {|{"type":"number"}|};
+  case "schema infer number multipleOf" {|{"multipleOf":5}|} {|{"type":"number"}|};
+  case "schema infer enum" {|{"enum":["fast","safe"]}|}
+    {|{"type":"string","enum":["fast","safe"]}|};
+  case "schema infer const" {|{"const":"file"}|} {|{"type":"string","enum":["file"]}|};
+  case "schema infer format" {|{"format":"date-time"}|} {|{"type":"string"}|};
+  case "schema empty" "{}" "{}";
+  case "schema nested empty"
+    {|{"type":"object","properties":{"metadata":{"properties":{"extra":{}}}}}|}
+    {|{"type":"object","properties":{"metadata":{"type":"object","properties":{"extra":{}}}}}|};
+  case "schema prefixItems" {|{"prefixItems":[{"type":"string"}]}|}
+    {|{"type":"array","items":{"type":"string"}}|};
+  case "schema singleton null rejected" {|{"type":"null"}|}
+    "error:tool input schema must not be a singleton null type";
+  case "schema nullable object union" {|{"type":["object","null"]}|}
+    {|{"type":["object","null"],"properties":{}}|};
+  case "schema nullable array union" {|{"type":["array","null"]}|}
+    {|{"type":["array","null"],"items":{"type":"string"}}|};
+  case "schema type union preserved"
+    {|{"type":["string","null"],"description":"optional string"}|}
+    {|{"type":["string","null"],"description":"optional string"}|};
+  case "schema enum type union"
+    {|{"type":["string","null"],"enum":["short","medium","long"],"description":"optional response length"}|}
+    {|{"type":["string","null"],"description":"optional response length","enum":["short","medium","long"]}|};
+  case "schema nested anyOf"
+    {|{"type":"object","properties":{"query":{"anyOf":[{"type":"string"},{"type":"number"}]}}}|}
+    {|{"type":"object","properties":{"query":{"anyOf":[{"type":"string"},{"type":"number"}]}}}|};
+  case "schema nested oneOf const"
+    {|{"type":"object","properties":{"query":{"oneOf":[{"const":"exact"},{"type":"number"}]}}}|}
+    {|{"type":"object","properties":{"query":{"oneOf":[{"type":"string","enum":["exact"]},{"type":"number"}]}}}|};
+  case "schema legacy enum/const types"
+    {|{"type":"object","properties":{"response_length":{"type":"enum","enum":["short","medium","long"]},"kind":{"type":"const","const":"tagged"}}}|}
+    {|{"type":"object","properties":{"kind":{"type":"string","enum":["tagged"]},"response_length":{"type":"string","enum":["short","medium","long"]}}}|};
+  case "schema refs prune unreachable"
+    {|{"type":"object","properties":{"user":{"$ref":"#/$defs/User"}},"$defs":{"User":{"type":"object","properties":{"name":{"type":"string"}}},"Unused":{"type":"string"}}}|}
+    {|{"type":"object","properties":{"user":{"$ref":"#/$defs/User"}},"$defs":{"User":{"type":"object","properties":{"name":{"type":"string"}}}}}|};
+  (* catalog path: no normalization, unsupported shapes rejected *)
+  (match
+     Schema.parse_catalog_tool_parameters
+       {|{"type":"object","properties":{"paths":{"type":"array"}},"$defs":{"unused":{"type":"string"}}}|}
+   with
+   | Ok schema ->
+       check_eq "schema catalog preserve"
+         {|{"type":"object","properties":{"paths":{"type":"array"}},"$defs":{"unused":{"type":"string"}}}|}
+         (Json.to_string (Spec.schema_to_json schema))
+   | Error e -> check_eq "schema catalog preserve" "ok" e);
+  List.iter
+    (fun (input, reason) ->
+      check_eq ("schema catalog reject " ^ input) ("error:" ^ reason)
+        (match Schema.parse_catalog_tool_parameters input with
+         | Ok _ -> "ok"
+         | Error e -> "error:" ^ e))
+    [
+      ("", "schema is not valid JSON");
+      ("null", "schema must declare an object type");
+      ("{}", "schema must declare an object type");
+      ({|{"type":"array"}|}, "schema must declare an object type");
+      ( {|{"type":"object","properties":{"text":{"type":"unsupported"}}}|},
+        "schema uses unsupported JSON Schema structures" );
+      ( {|{"type":"object","properties":{"text":{"type":["string","unsupported"]}}}|},
+        "schema uses unsupported JSON Schema structures" );
+      ( {|{"type":"object","minItems":-1}|},
+        "schema uses unsupported JSON Schema structures" );
+      ( {|{"type":"object","required":[1]}|},
+        "schema uses unsupported JSON Schema structures" );
+      ( {|{"type":"object","items":"x"}|},
+        "schema uses unsupported JSON Schema structures" );
+    ];
+  (* type array arity preserved on catalog path (untagged Multiple) *)
+  (match
+     Schema.parse_catalog_tool_parameters
+       {|{"type":"object","properties":{"a":{"type":["string"]},"b":{"type":[]}}}|}
+   with
+   | Ok schema ->
+       check_eq "schema type array arity"
+         {|{"type":"object","properties":{"a":{"type":["string"]},"b":{"type":[]}}}|}
+         (Json.to_string (Spec.schema_to_json schema))
+   | Error e -> check_eq "schema type array arity" "ok" e);
+  (* compaction: descriptions stripped first, definitions dropped
+     second, compositions pruned last (upstream large-schema tests) *)
+  let big = String.make 5500 'x' in
+  case "schema compact descriptions"
+    (Printf.sprintf
+       {|{"type":"object","description":"%s","properties":{"metadata":{"$ref":"#/$defs/metadata","encrypted":true}},"$defs":{"metadata":{"type":"string","description":"Metadata value"}}}|}
+       big)
+    {|{"type":"object","properties":{"metadata":{"$ref":"#/$defs/metadata","encrypted":true}},"$defs":{"metadata":{"type":"string"}}}|};
+  case "schema compact keeps enum literal descriptions"
+    (Printf.sprintf
+       {|{"type":"object","description":"%s","properties":{"choice":{"enum":[{"description":"first literal","id":1},{"description":"second literal","id":2}]}}}|}
+       big)
+    {|{"type":"object","properties":{"choice":{"type":"string","enum":[{"description":"first literal","id":1},{"description":"second literal","id":2}]}}}|};
+  case "schema compact prunes composition last"
+    (Printf.sprintf
+       {|{"type":"object","properties":{"choice":{"anyOf":[{"type":"string","enum":["%s"]}]}}}|}
+       big)
+    {|{"type":"object","properties":{"choice":{}}}|};
+  (* collapse_deep_schema_objects traversal (compaction_tests.rs) *)
+  (match
+     Json.of_string
+       {|{"type":"object","properties":{"object_parent":{"type":"object","properties":{"complex":{"type":"object","properties":{"nested":{"type":"object","properties":{"leaf":{"type":"string"}}}}},"scalar":{"type":"string"}}},"union_parent":{"anyOf":[{"type":"object","properties":{"nested":{"type":"object","properties":{"leaf":{"type":"string"}}}}},{"type":"string"}]}}}|}
+   with
+   | Ok value ->
+       check_eq "schema collapse deep"
+         {|{"type":"object","properties":{"object_parent":{"type":"object","properties":{"complex":{"type":"object","properties":{"nested":{}}},"scalar":{"type":"string"}}},"union_parent":{"anyOf":[{"type":"object","properties":{"nested":{}}},{"type":"string"}]}}}|}
+         (Json.to_string (Schema.collapse_deep_schema_objects 0 value))
+   | Error _ -> check "schema collapse deep" false);
+  (* local ref parsing: percent + pointer escapes, invalid forms *)
+  check "schema ref percent"
+    (Schema.parse_local_definition_ref "#/$defs/User%20Name"
+     = Some { Schema.table = "$defs"; name = "User Name" });
+  check "schema ref tilde escape"
+    (Schema.parse_local_definition_ref "#/$defs/a~1b~0c"
+     = Some { Schema.table = "$defs"; name = "a/b~c" });
+  check "schema ref nested parent"
+    (Schema.parse_local_definition_ref "#/$defs/User/properties/name"
+     = Some { Schema.table = "$defs"; name = "User" });
+  check "schema ref invalid escape"
+    (Schema.parse_local_definition_ref "#/$defs/a~2b" = None);
+  check "schema ref trailing tilde"
+    (Schema.parse_local_definition_ref "#/$defs/a~" = None);
+  check "schema ref invalid utf8 percent"
+    (Schema.parse_local_definition_ref "#/$defs/%FF" = None);
+  check "schema ref external"
+    (Schema.parse_local_definition_ref "https://example.com/x.json" = None);
+  check_eq "schema hint pointer escape" "/properties/a~1b~0c"
+    (Schema.hint_pointer
+       {
+         Schema.path = [ `Key "properties"; `Key "a/b~c" ];
+         inferred_type = true;
+         minimum = None;
+         maximum = None;
+       })
+
+
+
+(* ---- BM25 / tokenizer (entry 5; f32 values computed
+   independently of the OCaml code) ---- *)
+module Bm25 = Codex_tools.Codex_bm25_scoring
+
+let () =
+  check "tokenize stop+stem"
+    (Search.tokenize "The calendar events are creating messages"
+     = [ "calendar"; "event"; "creat"; "messag" ]);
+  check "tokenize punctuation/digits"
+    (Search.tokenize "read_file-v2 NOW" = [ "read"; "file"; "v2" ]);
+  check "stem short words no crash"
+    (Search.tokenize "ies ed ing sses" = [ "i"; "ed"; "ing"; "ss" ]);
+  check "stem classic porter cases"
+    (List.map Search.stem
+       [ "caresses"; "ponies"; "ties"; "cats"; "agreed"; "plastered";
+         "motoring"; "conflated"; "troubled"; "relational"; "conditional";
+         "rational"; "valenci"; "hesitanci"; "digitizer"; "radicalli";
+         "differentli"; "vileli"; "analogousli"; "vietnamization";
+         "predication"; "operator"; "feudalism"; "decisiveness";
+         "hopefulness"; "callousness"; "formaliti"; "sensitiviti";
+         "sensibiliti" ]
+     = [ "caress"; "poni"; "ti"; "cat"; "agre"; "plaster"; "motor";
+         "conflat"; "troubl"; "relat"; "condit"; "ration"; "valenc";
+         "hesit"; "digit"; "radic"; "differ"; "vile"; "analog";
+         "vietnam"; "predic"; "oper"; "feudal"; "decis"; "hope";
+         "callous"; "formal"; "sensit"; "sensibl" ]);
+  let corpus =
+    [
+      [ "calendar"; "event"; "creat" ];
+      [ "send"; "email"; "messag" ];
+      [ "calendar"; "calendar"; "event" ];
+    ]
+  in
+  let embedder = Bm25.fit corpus in
+  check "bm25 idf f32" (Bm25.idf embedder "calendar" = 0.4700036346912384);
+  check "bm25 score doc0 f32"
+    (Bm25.score embedder ~document_tokens:(List.nth corpus 0)
+       ~query_tokens:[ "calendar"; "event" ]
+     = 0.9400072693824768);
+  check "bm25 score doc2 f32"
+    (Bm25.score embedder ~document_tokens:(List.nth corpus 2)
+       ~query_tokens:[ "calendar"; "event" ]
+     = 1.1162586212158203);
+  check "bm25 matches order+positive only"
+    (Bm25.matches embedder corpus [ "calendar"; "event" ] ~limit:None
+     = [ (1.1162586212158203, 2); (0.9400072693824768, 0) ]);
+  check "bm25 duplicate query terms collapse"
+    (Bm25.score embedder ~document_tokens:(List.nth corpus 0)
+       ~query_tokens:[ "calendar"; "calendar" ]
+     = Bm25.score embedder ~document_tokens:(List.nth corpus 0)
+         ~query_tokens:[ "calendar" ]);
+  (* exact ties keep corpus order *)
+  let tie_corpus = [ [ "alpha"; "beta" ]; [ "alpha"; "beta" ]; [ "alpha" ] ] in
+  let tie_embedder = Bm25.fit tie_corpus in
+  check "bm25 tie corpus order"
+    (List.map snd
+       (Bm25.matches tie_embedder tie_corpus [ "alpha" ] ~limit:None)
+     = [ 2; 0; 1 ]);
+  check "bm25 empty corpus/query"
+    (Bm25.matches (Bm25.fit []) [] [ "x" ] ~limit:None = []
+     && Bm25.matches embedder corpus [] ~limit:None = []);
+  check "bm25 validate params"
+    (Bm25.validate_params ~k1_value:(-1.) ~b_value:0.5 <> Ok ()
+     && Bm25.validate_params ~k1_value:1.2 ~b_value:1.5 <> Ok ()
+     && Bm25.validate_params ~k1_value:1.2 ~b_value:0.75 = Ok ())
+
+
+
+(* ---- stream parser (entry 42; upstream stream-parser tests) ---- *)
+module Stream = Codex_tools.Codex_stream_parser_body
+
+let () =
+  let collect_citation chunks =
+    let parser = Stream.citation_parser_new () in
+    let out =
+      List.fold_left
+        (fun acc chunk ->
+          Stream.chunk_append acc (Stream.citation_push parser chunk))
+        Stream.empty_chunk chunks
+    in
+    Stream.chunk_append out (Stream.citation_finish parser)
+  in
+  let out =
+    collect_citation
+      [ "Hello <oai-mem-"; "citation>source A</oai-mem-"; "citation> world" ]
+  in
+  check "citation across chunks"
+    (out.Stream.visible_text = "Hello  world"
+     && out.Stream.extracted = [ "source A" ]);
+  let parser = Stream.citation_parser_new () in
+  let first = Stream.citation_push parser "abc <oai-mem-" in
+  check "citation buffers partial open"
+    (first.Stream.visible_text = "abc " && first.Stream.extracted = []);
+  let second =
+    Stream.citation_push parser "citation>x</oai-mem-citation>z"
+  in
+  check "citation partial then close"
+    (second.Stream.visible_text = "z" && second.Stream.extracted = [ "x" ]
+     && Stream.chunk_is_empty (Stream.citation_finish parser));
+  check "citation auto-close eof"
+    (Stream.strip_citations "x<oai-mem-citation>source"
+     = ("x", [ "source" ]));
+  check "citation partial open at eof"
+    (Stream.strip_citations "hello <oai-mem-" = ("hello <oai-mem-", []));
+  check "strip citations all"
+    (Stream.strip_citations
+       "a<oai-mem-citation>one</oai-mem-citation>b<oai-mem-citation>two</oai-mem-citation>c"
+     = ("abc", [ "one"; "two" ]));
+  check "citation non-nested"
+    (Stream.strip_citations
+       "a<oai-mem-citation>x<oai-mem-citation>y</oai-mem-citation>z</oai-mem-citation>b"
+     = ("az</oai-mem-citation>b", [ "x<oai-mem-citation>y" ]));
+  (* generic inline parser: multiple tags, longest opener, unicode *)
+  let spec tag open_ close =
+    { Stream.spec_tag = tag; spec_open = open_; spec_close = close }
+  in
+  let collect_inline specs chunks =
+    let parser = Stream.inline_parser_new specs in
+    let out =
+      List.fold_left
+        (fun acc chunk ->
+          Stream.chunk_append acc (Stream.inline_push parser chunk))
+        Stream.empty_chunk chunks
+    in
+    Stream.chunk_append out (Stream.inline_finish parser)
+  in
+  let out =
+    collect_inline [ spec "a" "<a>" "</a>"; spec "b" "<b>" "</b>" ]
+      [ "1<a>x</a>2<b>y</b>3" ]
+  in
+  check "inline multiple tags"
+    (out.Stream.visible_text = "123"
+     && List.map (fun (t : string Stream.extracted_inline_tag) -> (t.Stream.tag, t.Stream.content)) out.Stream.extracted
+        = [ ("a", "x"); ("b", "y") ]);
+  let out =
+    collect_inline [ spec "a" "<a>" "</a>"; spec "b" "<ab>" "</ab>" ]
+      [ "x<ab>y</ab>z" ]
+  in
+  check "inline longest opener"
+    (out.Stream.visible_text = "xz"
+     && List.map (fun (t : string Stream.extracted_inline_tag) -> (t.Stream.tag, t.Stream.content)) out.Stream.extracted
+        = [ ("b", "y") ]);
+  let out =
+    collect_inline [ spec "a" "<\xc3\xa9>" "</\xc3\xa9>" ]
+      [ "a<"; "\xc3\xa9>\xe4\xb8\xad</"; "\xc3\xa9>b" ]
+  in
+  check "inline non-ascii delimiter"
+    (out.Stream.visible_text = "ab"
+     && List.map (fun (t : string Stream.extracted_inline_tag) -> t.Stream.content) out.Stream.extracted
+        = [ "\xe4\xb8\xad" ]);
+  check "inline empty open rejected"
+    (try
+       ignore (Stream.inline_parser_new [ spec "a" "" "</a>" ]);
+       false
+     with Invalid_argument msg ->
+       msg = "InlineHiddenTagParser requires non-empty open delimiters");
+  check "inline no specs rejected"
+    (try
+       ignore (Stream.inline_parser_new []);
+       false
+     with Invalid_argument _ -> true);
+  (* proposed plan *)
+  let collect_plan chunks =
+    let parser = Stream.proposed_plan_parser_new () in
+    let out =
+      List.fold_left
+        (fun acc chunk ->
+          Stream.chunk_append acc (Stream.proposed_plan_push parser chunk))
+        Stream.empty_chunk chunks
+    in
+    Stream.chunk_append out (Stream.proposed_plan_finish parser)
+  in
+  let out =
+    collect_plan
+      [ "Intro text\n<prop"; "osed_plan>\n- step 1\n";
+        "</proposed_plan>\nOutro" ]
+  in
+  check "plan streaming segments"
+    (out.Stream.visible_text = "Intro text\nOutro"
+     && out.Stream.extracted
+        = [
+            Stream.Plan_normal "Intro text\n";
+            Stream.Plan_start;
+            Stream.Plan_delta "- step 1\n";
+            Stream.Plan_end;
+            Stream.Plan_normal "Outro";
+          ]);
+  let out = collect_plan [ "  <proposed_plan> extra\n" ] in
+  check "plan non-tag line preserved"
+    (out.Stream.visible_text = "  <proposed_plan> extra\n"
+     && out.Stream.extracted
+        = [ Stream.Plan_normal "  <proposed_plan> extra\n" ]);
+  let out = collect_plan [ "<proposed_plan>\n- step 1\n" ] in
+  check "plan unterminated closes"
+    (out.Stream.visible_text = ""
+     && out.Stream.extracted
+        = [ Stream.Plan_start; Stream.Plan_delta "- step 1\n"; Stream.Plan_end ]);
+  check "strip plan blocks"
+    (Stream.strip_proposed_plan_blocks
+       "before\n<proposed_plan>\n- step\n</proposed_plan>\nafter"
+     = "before\nafter");
+  check "extract plan text"
+    (Stream.extract_proposed_plan_text
+       "before\n<proposed_plan>\n- step\n</proposed_plan>\nafter"
+     = Some "- step\n");
+  check "extract plan none"
+    (Stream.extract_proposed_plan_text "no plan" = None);
+  (* unicode-whitespace tag line (Rust trim) *)
+  let out = collect_plan [ "\xc2\xa0<proposed_plan>\xc2\xa0\nx\n</proposed_plan>\n" ] in
+  check "plan nbsp trimmed tag line"
+    (out.Stream.extracted
+     = [ Stream.Plan_start; Stream.Plan_delta "x\n"; Stream.Plan_end ]);
+  (* assistant parser *)
+  let parser = Stream.assistant_parser_new false in
+  let seeded = Stream.assistant_push parser "hello <oai-mem-citation>doc" in
+  let parsed = Stream.assistant_push parser "1</oai-mem-citation> world" in
+  let tail = Stream.assistant_finish parser in
+  check "assistant citations"
+    (seeded.Stream.a_visible_text = "hello " && seeded.Stream.citations = []
+     && parsed.Stream.a_visible_text = " world"
+     && parsed.Stream.citations = [ "doc1" ]
+     && Stream.assistant_chunk_empty tail);
+  let parser = Stream.assistant_parser_new true in
+  let seeded = Stream.assistant_push parser "Intro\n<proposed" in
+  let parsed =
+    Stream.assistant_push parser
+      "_plan>\n- step <oai-mem-citation>doc</oai-mem-citation>\n"
+  in
+  let tail = Stream.assistant_push parser "</proposed_plan>\nOutro" in
+  check "assistant plan+citation"
+    (seeded.Stream.a_visible_text = "Intro\n"
+     && seeded.Stream.plan_segments = [ Stream.Plan_normal "Intro\n" ]
+     && parsed.Stream.a_visible_text = ""
+     && parsed.Stream.citations = [ "doc" ]
+     && parsed.Stream.plan_segments
+        = [ Stream.Plan_start; Stream.Plan_delta "- step \n" ]
+     && tail.Stream.a_visible_text = "Outro"
+     && tail.Stream.plan_segments
+        = [ Stream.Plan_end; Stream.Plan_normal "Outro" ]
+     && Stream.assistant_chunk_empty (Stream.assistant_finish parser));
+  (* utf8 wrapper *)
+  let utf8_citation () =
+    let inner = Stream.citation_parser_new () in
+    Stream.utf8_stream_new
+      ~push:(Stream.citation_push inner)
+      ~finish:(fun () -> Stream.citation_finish inner)
+  in
+  let parser = utf8_citation () in
+  let collect_bytes chunks =
+    List.fold_left
+      (fun acc chunk ->
+        match (acc, Stream.utf8_push_bytes parser chunk) with
+        | Ok acc, Ok out -> Ok (Stream.chunk_append acc out)
+        | Error e, _ -> Error e
+        | _, Error e -> Error e)
+      (Ok Stream.empty_chunk) chunks
+  in
+  (match
+     collect_bytes
+       [ "A\xc3"; "\xa9<oai-mem-citation>\xe4";
+         "\xb8\xad</oai-mem-citation>Z" ]
+   with
+   | Ok out -> (
+       match Stream.utf8_finish parser with
+       | Ok tail ->
+           let out = Stream.chunk_append out tail in
+           check "utf8 split codepoints"
+             (out.Stream.visible_text = "A\xc3\xa9Z"
+              && out.Stream.extracted = [ "\xe4\xb8\xad" ])
+       | Error _ -> check "utf8 split codepoints" false)
+   | Error _ -> check "utf8 split codepoints" false);
+  let parser = utf8_citation () in
+  check "utf8 rollback invalid"
+    (match Stream.utf8_push_bytes parser "\xc3" with
+     | Ok out -> Stream.chunk_is_empty out
+     | Error _ -> false);
+  check "utf8 invalid continuation error"
+    (Stream.utf8_push_bytes parser "("
+     = Error (Stream.Invalid_utf8 { valid_up_to = 0; error_len = 1 }));
+  check "utf8 rollback recovers"
+    (match Stream.utf8_push_bytes parser "\xa9x" with
+     | Ok out -> out.Stream.visible_text = "\xc3\xa9x"
+     | Error _ -> false);
+  let parser = utf8_citation () in
+  check "utf8 invalid after prefix"
+    (Stream.utf8_push_bytes parser "ok\xff"
+     = Error (Stream.Invalid_utf8 { valid_up_to = 2; error_len = 1 })
+     && (match Stream.utf8_push_bytes parser "!" with
+         | Ok out -> out.Stream.visible_text = "!"
+         | Error _ -> false));
+  let parser = utf8_citation () in
+  ignore (Stream.utf8_push_bytes parser "\xe2\x82");
+  check "utf8 incomplete at eof"
+    (Stream.utf8_finish parser = Error Stream.Incomplete_utf8_at_eof);
+  check_eq "utf8 error display"
+    "invalid UTF-8 in streamed bytes at offset 2 (error length 1)"
+    (Stream.utf8_stream_error_display
+       (Stream.Invalid_utf8 { valid_up_to = 2; error_len = 1 }));
+  check_eq "utf8 incomplete display"
+    "incomplete UTF-8 code point at end of stream"
+    (Stream.utf8_stream_error_display Stream.Incomplete_utf8_at_eof)
+
+
+
+(* ---- parallel scheduling (entry 49) + websocket frames (29) ---- *)
+module Parallel = Codex_tools.Codex_parallel_call_scheduler
+module Spawn_dial = Codex_tools.Codex_spawn_socket_dial_body
+
+let () =
+  let name namespace n : Spec.tool_name = { Spec.namespace; name = n } in
+  check "parallel incomplete reason exec untrusted"
+    (Parallel.tool_path_incomplete_reason (name None "exec")
+       ~is_trusted:false ~registered:true
+     = Some Parallel.Unclassified);
+  check "parallel incomplete reason exec trusted"
+    (Parallel.tool_path_incomplete_reason (name None "exec")
+       ~is_trusted:true ~registered:true
+     = None);
+  check "parallel incomplete reason exec namespaced"
+    (Parallel.tool_path_incomplete_reason (name (Some "mcp") "exec")
+       ~is_trusted:false ~registered:true
+     = None);
+  check "parallel incomplete reason agent trusted"
+    (Parallel.tool_path_incomplete_reason (name None "send_input")
+       ~is_trusted:true ~registered:true
+     = Some Parallel.Unsupported_operation);
+  check "parallel incomplete reason agent unregistered"
+    (Parallel.tool_path_incomplete_reason (name (Some "mcp") "close_agent")
+       ~is_trusted:true ~registered:false
+     = Some Parallel.Unclassified);
+  check "parallel incomplete reason ordinary"
+    (Parallel.tool_path_incomplete_reason (name None "read_file")
+       ~is_trusted:false ~registered:true
+     = None);
+  (* admission: readers batch, writer fences, queued writer
+     blocks later readers (tokio RwLock fairness) *)
+  let adm = Parallel.create_admission () in
+  check "admission readers"
+    (Parallel.request_admission adm "r1" Parallel.Parallel_read
+     = Parallel.Admitted
+     && Parallel.request_admission adm "r2" Parallel.Parallel_read
+        = Parallel.Admitted
+     && Parallel.request_admission adm "w1" Parallel.Exclusive_write
+        = Parallel.Queued
+     && Parallel.request_admission adm "r3" Parallel.Parallel_read
+        = Parallel.Queued);
+  check "admission release one reader still fenced"
+    (Parallel.release_admission adm Parallel.Parallel_read = []);
+  check "admission writer next"
+    (Parallel.release_admission adm Parallel.Parallel_read = [ "w1" ]);
+  check "admission reader after writer"
+    (Parallel.release_admission adm Parallel.Exclusive_write = [ "r3" ]
+     && adm.Parallel.admitted_order = [ "r1"; "r2"; "w1"; "r3" ]);
+  check "pre-dispatch abort budget/denial"
+    (Parallel.pre_dispatch_abort ~budget_exhausted:true
+       ~tool_start_denied:false
+     = Some Parallel.Before_dispatch
+     && Parallel.pre_dispatch_abort ~budget_exhausted:false
+          ~tool_start_denied:true
+        = Some Parallel.Before_dispatch
+     && Parallel.pre_dispatch_abort ~budget_exhausted:false
+          ~tool_start_denied:false
+        = None);
+  check "admission cancelled is respond-to-model"
+    (Parallel.admission_cancelled_error
+     = Registry.Respond_to_model "tool call cancelled");
+  check "resolve cancellation finishes keeps result"
+    (Parallel.resolve_cancellation ~finishes_on_cancellation:true
+       ~cancelled:true ~elapsed:2. (Parallel.Completed "done")
+     = Ok "done");
+  check "resolve cancellation aborts with floor"
+    (Parallel.resolve_cancellation ~finishes_on_cancellation:false
+       ~cancelled:true ~elapsed:0.01 (Parallel.Completed "done")
+     = Error (Parallel.Aborted (Parallel.User 0.1)));
+  check "resolve cancellation terminal set keeps"
+    (Parallel.resolve_cancellation_full ~finishes_on_cancellation:false
+       ~cancelled:true ~terminal_outcome_set:true
+       ~dispatch_finished:false ~elapsed:2. (Parallel.Completed "done")
+     = Ok "done");
+  check "resolve cancellation finished no terminal aborts"
+    (Parallel.resolve_cancellation_full ~finishes_on_cancellation:false
+       ~cancelled:true ~terminal_outcome_set:false
+       ~dispatch_finished:true ~elapsed:2. (Parallel.Completed "done")
+     = Error (Parallel.Aborted (Parallel.User 2.)));
+  check_eq "aborted message user" "aborted by user after 1.5s"
+    (Parallel.aborted_message (Parallel.User 1.5));
+  check_eq "aborted message exec_command wall time"
+    "Wall time: 1.5 seconds\naborted by user"
+    (Parallel.aborted_message_for_tool (name None "exec_command")
+       (Parallel.User 1.5));
+  check_eq "aborted message namespaced exec_command plain"
+    "aborted by user after 1.5s"
+    (Parallel.aborted_message_for_tool
+       (name (Some "mcp") "exec_command") (Parallel.User 1.5));
+  check "failure response function"
+    (Parallel.failure_response ~call_id:"c1"
+       ~payload:Parallel.Function_payload
+       (Registry.Respond_to_model "boom")
+     = Ok
+         (Parallel.Function_call_output
+            { call_id = "c1"; output = "boom"; success = false }));
+  check "failure response tool search no message"
+    (Parallel.failure_response ~call_id:"c1"
+       ~payload:Parallel.Tool_search_payload
+       (Registry.Respond_to_model "boom")
+     = Ok
+         (Parallel.Tool_search_output
+            { call_id = "c1"; status = "completed"; execution = "client" }));
+  check "failure response fatal escapes"
+    (Parallel.failure_response ~call_id:"c1"
+       ~payload:Parallel.Custom_payload (Registry.Fatal "x")
+     = Error (`Fatal "x"));
+  check "records result ready"
+    (Parallel.records_result_ready (Ok "x")
+     && not
+          (Parallel.records_result_ready
+             (Error (Parallel.Call_error (Registry.Fatal "x"))))
+     && Parallel.records_result_ready
+          (Error (Parallel.Aborted Parallel.Before_dispatch)));
+  (* websocket frame codec *)
+  let header_bytes result =
+    match result with Ok b -> Bytes.to_string b | Error e -> "error:" ^ e
+  in
+  check_eq "ws encode text unmasked" "\x81\x05"
+    (header_bytes
+       (Spawn_dial.encode_frame_header ~fin:true
+          ~opcode:Spawn_dial.Op_text ~mask_key:None ~payload_len:5));
+  check_eq "ws encode masked ping" "\x89\x82\x01\x02\x03\x04"
+    (header_bytes
+       (Spawn_dial.encode_frame_header ~fin:true
+          ~opcode:Spawn_dial.Op_ping ~mask_key:(Some 0x01020304)
+          ~payload_len:2));
+  check_eq "ws encode len126 tier" "\x82\x7e\x01\x00"
+    (header_bytes
+       (Spawn_dial.encode_frame_header ~fin:true
+          ~opcode:Spawn_dial.Op_binary ~mask_key:None ~payload_len:256));
+  check_eq "ws encode len127 tier" "\x82\x7f\x00\x00\x00\x00\x00\x01\x00\x00"
+    (header_bytes
+       (Spawn_dial.encode_frame_header ~fin:true
+          ~opcode:Spawn_dial.Op_binary ~mask_key:None ~payload_len:65536));
+  check "ws encode control fragmented rejected"
+    (match
+       Spawn_dial.encode_frame_header ~fin:false
+         ~opcode:Spawn_dial.Op_ping ~mask_key:None ~payload_len:0
+     with Error _ -> true | Ok _ -> false);
+  check "ws encode control oversized rejected"
+    (match
+       Spawn_dial.encode_frame_header ~fin:true
+         ~opcode:Spawn_dial.Op_close ~mask_key:None ~payload_len:126
+     with Error _ -> true | Ok _ -> false);
+  check "ws mask roundtrip"
+    (Spawn_dial.apply_mask ~key:0x37fa213d
+       (Spawn_dial.apply_mask ~key:0x37fa213d (Bytes.of_string "Hello"))
+     = Bytes.of_string "Hello");
+  (* RFC 6455 masked "Hello" example *)
+  check "ws mask rfc example"
+    (Spawn_dial.apply_mask ~key:0x37fa213d (Bytes.of_string "Hello")
+     = Bytes.of_string "\x7f\x9f\x4d\x51\x58");
+  let decode expect_masked s =
+    Spawn_dial.decode_frame_header ~expect_masked (Bytes.of_string s)
+  in
+  check "ws decode masked text"
+    (match decode true "\x81\x85\x37\xfa\x21\x3d" with
+     | Ok h ->
+         h.Spawn_dial.fin && h.Spawn_dial.opcode = Spawn_dial.Op_text
+         && h.Spawn_dial.masked && h.Spawn_dial.payload_len = 5
+         && h.Spawn_dial.header_len = 6
+     | Error _ -> false);
+  check "ws decode unmasked client rejected"
+    (decode true "\x81\x05" = Error Spawn_dial.Frame_unmasked_client);
+  check "ws decode masked server rejected"
+    (decode false "\x81\x85\x37\xfa\x21\x3d"
+     = Error Spawn_dial.Frame_masked_server);
+  check "ws decode rsv rejected"
+    (decode false "\xc1\x00" = Error Spawn_dial.Frame_reserved_bits);
+  check "ws decode unknown opcode"
+    (decode false "\x83\x00" = Error (Spawn_dial.Frame_unknown_opcode 3));
+  check "ws decode incomplete"
+    (decode false "\x81" = Error Spawn_dial.Frame_incomplete
+     && decode false "\x82\x7e\x01" = Error Spawn_dial.Frame_incomplete);
+  check "ws decode length msb"
+    (decode false "\x82\x7f\x80\x00\x00\x00\x00\x00\x00\x00"
+     = Error Spawn_dial.Frame_length_msb_set);
+  check "ws decode control fragmented"
+    (decode false "\x09\x00" = Error Spawn_dial.Frame_control_fragmented);
+  check "ws decode control oversized"
+    (decode false "\x89\x7e\x00\x7e"
+     = Error Spawn_dial.Frame_control_oversized);
+  check "ws close code wire validity"
+    (Spawn_dial.close_code_on_wire_valid 1000
+     && Spawn_dial.close_code_on_wire_valid 1011
+     && not (Spawn_dial.close_code_on_wire_valid 1005)
+     && not (Spawn_dial.close_code_on_wire_valid 1006)
+     && not (Spawn_dial.close_code_on_wire_valid 1015)
+     && Spawn_dial.close_code_on_wire_valid 4000
+     && not (Spawn_dial.close_code_on_wire_valid 5000))
+
+
+
+(* ---- utils cli/audio/terminal/fs (entries 77/81/84/90/92/93/94) ---- *)
+module Cli_audio = Codex_tools.Codex_utils_cli_audio_body
+module Misc = Codex_tools.Codex_approval_network_process_utils_body
+module Timing = Codex_tools.Codex_timing_terminal_detection_body
+
+let () =
+  (* guardian positional naming *)
+  let int n = Misc.Toml_integer (Int64.of_int n) in
+  check "guardian housekeeper positional validating"
+    (Cli_audio.name_guardian_positions ~validating:true
+       "features.guardianv3.housekeeper"
+       (Misc.Toml_array [ Misc.Toml_string "route"; int 500 ])
+     = Ok
+         (Misc.Toml_table
+            [ ("routing_instructions", Misc.Toml_string "route");
+              ("batch_timeout_ms", int 500) ]));
+  check "guardian housekeeper positional non-validating still named"
+    (match
+       Cli_audio.name_guardian_positions ~validating:false
+         "features.guardianv3.housekeeper" (Misc.Toml_array [ int 1 ])
+     with
+     | Ok (Misc.Toml_table [ ("routing_instructions", _) ]) -> true
+     | _ -> false);
+  check "guardian too many positional"
+    (Cli_audio.name_guardian_positions ~validating:true
+       "features.guardianv3.reviewer"
+       (Misc.Toml_array [ int 1; int 2 ])
+     = Error
+         "too many positional fields for `features.guardianv3.reviewer` in -c/--config");
+  check "guardian profile prefix stripped"
+    (match
+       Cli_audio.name_guardian_positions ~validating:true
+         "profiles.work.features.guardianv3.reviewer"
+         (Misc.Toml_array [ Misc.Toml_string "x" ])
+     with
+     | Ok (Misc.Toml_table [ ("retrieval_instructions", _) ]) -> true
+     | _ -> false);
+  (* inline table spine recursion *)
+  check "guardian inline table recursion"
+    (match
+       Cli_audio.name_guardian_positions ~validating:true "features"
+         (Misc.Toml_table
+            [
+              ( "guardianv3",
+                Misc.Toml_table
+                  [ ("housekeeper", Misc.Toml_array [ Misc.Toml_string "r" ]) ]
+              );
+            ])
+     with
+     | Ok
+         (Misc.Toml_table
+            [
+              ( "guardianv3",
+                Misc.Toml_table
+                  [
+                    ( "housekeeper",
+                      Misc.Toml_table [ ("routing_instructions", _) ] );
+                  ] );
+            ]) ->
+         true
+     | _ -> false);
+  (* non-validating guardianv3 array: items recursed, array kept *)
+  check "guardian non-validating nested housekeeper named"
+    (match
+       Cli_audio.name_guardian_positions ~validating:false
+         "features.guardianv3"
+         (Misc.Toml_array
+            [ int 1; int 2; Misc.Toml_boolean true;
+              Misc.Toml_boolean false;
+              Misc.Toml_array [ Misc.Toml_string "r" ] ])
+     with
+     | Ok
+         (Misc.Toml_array
+            [ _; _; _; _;
+              Misc.Toml_table [ ("routing_instructions", _) ] ]) ->
+         true
+     | _ -> false);
+  (* env display masking: code renders ***** (upstream test
+     expecting <redacted> is the registered mismatch) *)
+  check_eq "env display empty" "-"
+    (Cli_audio.format_env_display None []);
+  check_eq "env display sorted" "A=*****, B=*****"
+    (Cli_audio.format_env_display
+       (Some [ ("B", "two"); ("A", "one") ]) []);
+  check_eq "env display vars" "TOKEN=*****, PATH=*****"
+    (Cli_audio.format_env_display None [ "TOKEN"; "PATH" ]);
+  check_eq "env display combined" "HOME=*****, TOKEN=*****"
+    (Cli_audio.format_env_display (Some [ ("HOME", "/tmp") ]) [ "TOKEN" ]);
+  (* audio token math *)
+  check "audio file tokens none is max"
+    (Cli_audio.estimate_file_audio_tokens None = 12000);
+  check "audio file tokens zero is max"
+    (Cli_audio.estimate_file_audio_tokens (Some 0L) = 12000);
+  check "audio file tokens 1.5s ceil"
+    (Cli_audio.estimate_file_audio_tokens (Some 1_500_000_000L) = 15);
+  check "audio file tokens sub-token ceil"
+    (Cli_audio.estimate_file_audio_tokens (Some 1L) = 1);
+  check "audio file tokens capped"
+    (Cli_audio.estimate_file_audio_tokens (Some 9_999_000_000_000L)
+     = 12000);
+  check "audio tokens for samples"
+    (Cli_audio.tokens_for_samples 0 = 0
+     && Cli_audio.tokens_for_samples 2400 = 1
+     && Cli_audio.tokens_for_samples 2401 = 2
+     && Cli_audio.tokens_for_samples 24000 = 10);
+  check "audio cached sample source"
+    (Cli_audio.cached_audio_sample_count
+       (Some (Cli_audio.Probed 24000))
+     = Some 24000
+     && Cli_audio.cached_audio_sample_count
+          (Some (Cli_audio.Recovered 24000))
+        = None);
+  check "audio inline context recovered used"
+    (Cli_audio.estimate_inline_audio_context_tokens "data:audio/wav;base64,xx"
+       (Some (Cli_audio.Recovered 48000))
+     = 20);
+  check "audio inline context approx capped"
+    (Cli_audio.estimate_inline_audio_context_tokens
+       (String.make 100000 'x') None
+     = 12000);
+  check "audio canonical mime"
+    (Cli_audio.canonical_audio_mime "Audio/X-WAV" = Some "audio/wav"
+     && Cli_audio.canonical_audio_mime "audio/mp3" = Some "audio/mpeg"
+     && Cli_audio.canonical_audio_mime "audio/flac" = None);
+  check "audio decode decision order"
+    (Cli_audio.decode_audio_decision ~payload_len:10 ~decoded_len:5
+       "https://example.com/a.wav"
+     = Error
+         (Cli_audio.Invalid_data_url "audio input must be a data URL")
+     && Cli_audio.decode_audio_decision ~payload_len:10 ~decoded_len:5
+          "data:audio/flac;base64,xx"
+        = Error Cli_audio.Unsupported_format
+     && Cli_audio.decode_audio_decision ~payload_len:10 ~decoded_len:5
+          "data:audio/wav,xx"
+        = Error
+            (Cli_audio.Invalid_data_url
+               "audio payload is not base64 encoded")
+     && Cli_audio.decode_audio_decision ~payload_len:10 ~decoded_len:0
+          "data:audio/wav;base64,"
+        = Error (Cli_audio.Invalid_data_url "audio payload is empty")
+     && Cli_audio.decode_audio_decision ~payload_len:10 ~decoded_len:5
+          "DATA:audio/x-wav;BASE64,xx"
+        = Ok "audio/wav");
+  (* terminal color level *)
+  let env_of pairs name = List.assoc_opt name pairs in
+  check "color supports none unknown"
+    (Timing.stdout_color_level_decision ~supports:None
+       ~env:(env_of [])
+     = Timing.Unknown_color);
+  check "color has16m truecolor"
+    (Timing.stdout_color_level_decision ~supports:(Some `Has_16m)
+       ~env:(env_of [])
+     = Timing.True_color);
+  check "color has256"
+    (Timing.stdout_color_level_decision ~supports:(Some `Has_256)
+       ~env:(env_of [])
+     = Timing.Ansi256);
+  check "color ghostty term truecolor"
+    (Timing.stdout_color_level_decision ~supports:(Some `Basic)
+       ~env:(env_of [ ("TERM", "xterm-ghostty") ])
+     = Timing.True_color);
+  check "color ghostty force_color blocks"
+    (Timing.stdout_color_level_decision ~supports:(Some `Basic)
+       ~env:(env_of [ ("TERM", "xterm-ghostty"); ("FORCE_COLOR", "1") ])
+     = Timing.Ansi16);
+  check "color ghostty clicolor_force nonzero blocks"
+    (Timing.stdout_color_level_decision ~supports:(Some `Basic)
+       ~env:
+         (env_of
+            [ ("TERM", "xterm-ghostty"); ("CLICOLOR_FORCE", "1") ])
+     = Timing.Ansi16);
+  check "color ghostty clicolor_force zero ok"
+    (Timing.stdout_color_level_decision ~supports:(Some `Basic)
+       ~env:
+         (env_of
+            [ ("TERM", "xterm-ghostty"); ("CLICOLOR_FORCE", "0") ])
+     = Timing.True_color);
+  check "color wt_session truecolor"
+    (Timing.color_level_for_terminal Timing.Ansi16 Timing.Ghostty
+       (env_of [ ("WT_SESSION", "x") ])
+     = Timing.True_color);
+  check "color windows terminal ansi16 truecolor"
+    (Timing.color_level_for_terminal Timing.Ansi16
+       Timing.Windows_terminal (env_of [])
+     = Timing.True_color);
+  check "color wt force_color blocks"
+    (Timing.color_level_for_terminal Timing.Ansi16 Timing.Ghostty
+       (env_of [ ("WT_SESSION", "x"); ("FORCE_COLOR", "0") ])
+     = Timing.Ansi16);
+  (* local media *)
+  check "local media too large wording"
+    (Timing.read_bounded_local_media_decision ~metadata_size:11
+       ~max_bytes:10 ~kind:"image"
+     = Error "image input exceeds 10 bytes"
+     && Timing.read_bounded_local_media_post_read ~bytes_read:11
+          ~max_bytes:10 ~kind:"audio"
+        = Error "audio input exceeds 10 bytes"
+     && Timing.read_bounded_local_media_decision ~metadata_size:10
+          ~max_bytes:10 ~kind:"image"
+        = Ok ());
+  check "local media audio mime narrow"
+    (Timing.audio_mime_for_path "/tmp/a.M4A" = Some "audio/mp4"
+     && Timing.audio_mime_for_path "/tmp/a.mp4" = None
+     && Timing.audio_mime_for_path "/tmp/a.opus" = None
+     && Timing.audio_mime_for_path "/tmp/.wav" = None
+     && Timing.audio_mime_for_path "/tmp/a.wav" = Some "audio/wav");
+  (* walk caps: truncation, not errors *)
+  let walk_opts =
+    {
+      Timing.max_depth = 64;
+      max_directories = 10_000;
+      max_entries = 50_000;
+      follow_directory_symlinks = false;
+      prune_hidden_directories = false;
+    }
+  in
+  check "walk options validate zero"
+    (Timing.walk_options_validate { walk_opts with max_entries = 0 }
+     = Error "filesystem walk limits must be greater than zero");
+  check "walk options validate maximums"
+    (Timing.walk_options_validate { walk_opts with max_depth = 65 }
+     = Error
+         "filesystem walk limits exceed maximums: depth=64, directories=10000, entries=50000");
+  let budget = Timing.walk_budget_new () in
+  check "walk entry listed+descend charges overhead"
+    (Timing.walk_entry_decision budget walk_opts ~depth:0
+       ~is_directory:true ~is_hidden:false ~already_visited:false
+       ~path_len:10
+     = Timing.Walk_list_entry { descend = true }
+     && budget.Timing.response_bytes = 74
+     && budget.Timing.directories_seen = 2
+     && budget.Timing.entries_seen = 1);
+  check "walk at max depth listed not descended no truncation"
+    (Timing.walk_entry_decision budget
+       { walk_opts with max_depth = 0 } ~depth:0 ~is_directory:true
+       ~is_hidden:false ~already_visited:false ~path_len:1
+     = Timing.Walk_list_entry { descend = false }
+     && not budget.Timing.truncated);
+  let budget = Timing.walk_budget_new () in
+  budget.Timing.entries_seen <- 50_000;
+  check "walk entry cap stops truncated"
+    (Timing.walk_entry_decision budget walk_opts ~depth:0
+       ~is_directory:false ~is_hidden:false ~already_visited:false
+       ~path_len:1
+     = Timing.Walk_stop_truncated
+     && budget.Timing.truncated && budget.Timing.entries_seen = 50_000);
+  let budget = Timing.walk_budget_new () in
+  budget.Timing.directories_seen <- 10_000;
+  check "walk directory cap lists but truncated"
+    (Timing.walk_entry_decision budget walk_opts ~depth:0
+       ~is_directory:true ~is_hidden:false ~already_visited:false
+       ~path_len:1
+     = Timing.Walk_list_entry { descend = false }
+     && budget.Timing.truncated);
+  let budget = Timing.walk_budget_new () in
+  budget.Timing.response_bytes <- 4 * 1024 * 1024 - 10;
+  check "walk response cap stops truncated"
+    (Timing.walk_entry_decision budget walk_opts ~depth:0
+       ~is_directory:false ~is_hidden:false ~already_visited:false
+       ~path_len:1
+     = Timing.Walk_stop_truncated
+     && budget.Timing.truncated);
+  let budget = Timing.walk_budget_new () in
+  check "walk hidden prune + visited no descend"
+    (Timing.walk_entry_decision budget
+       { walk_opts with prune_hidden_directories = true } ~depth:0
+       ~is_directory:true ~is_hidden:true ~already_visited:false
+       ~path_len:1
+     = Timing.Walk_list_entry { descend = false }
+     && Timing.walk_entry_decision budget walk_opts ~depth:0
+          ~is_directory:true ~is_hidden:false ~already_visited:true
+          ~path_len:1
+        = Timing.Walk_list_entry { descend = false }
+     && not budget.Timing.truncated);
+  (* find-up *)
+  check "find up nearest wins"
+    (Timing.find_up_decision ~ancestors:[ "/a/b"; "/a"; "/" ]
+       ~probe:(fun d -> Ok (d = "/a")) ~policy:Timing.Find_up_fail
+     = Ok (Some "/a"));
+  check "find up error fail"
+    (Timing.find_up_decision ~ancestors:[ "/a/b"; "/a" ]
+       ~probe:(fun _ -> Error "denied") ~policy:Timing.Find_up_fail
+     = Error "denied");
+  check "find up error skip"
+    (Timing.find_up_decision ~ancestors:[ "/a/b"; "/a" ]
+       ~probe:(fun d -> if d = "/a" then Ok true else Error "denied")
+       ~policy:Timing.Find_up_skip
+     = Ok (Some "/a"))
+
+
+
+(* ---- git utils (entries 101/107-112/117-121/124-126) ---- *)
+module Git = Codex_tools.Codex_git_utils_body
+module Git_apply = Codex_tools.Codex_git_apply_baseline_body
+
+let () =
+  (* fsmonitor detection decisions *)
+  check "fsmonitor raw parse"
+    (Git.fsmonitor_parse_raw "true\000" = Some "true"
+     && Git.fsmonitor_parse_raw "true" = None
+     && Git.fsmonitor_parse_raw "a\000b\000" = None);
+  check "fsmonitor classify"
+    (Git.fsmonitor_classify_config "YES" = Git.Configured_true
+     && Git.fsmonitor_classify_config "Off" = Git.Configured_false
+     && (match Git.fsmonitor_classify_config "/path/to/helper" with
+         | Git.Configured_needs_typed_probe args ->
+             List.nth args (List.length args - 1) = "/path/to/helper"
+         | _ -> false));
+  check "fsmonitor typed+final"
+    (Git.fsmonitor_typed_result (Some "true\000")
+     && not (Git.fsmonitor_typed_result (Some "false\000"))
+     && Git.fsmonitor_final ~configured:true
+          ~build_options:(Some "git version 2.40\nfeature: fsmonitor--daemon\n")
+        = Git.Fsmonitor_built_in
+     && Git.fsmonitor_final ~configured:true
+          ~build_options:(Some "feature: other\n")
+        = Git.Fsmonitor_disabled
+     && Git.fsmonitor_final ~configured:false ~build_options:None
+        = Git.Fsmonitor_disabled);
+  check_eq "fsmonitor config arg" "core.fsmonitor=true"
+    (Git.fsmonitor_git_config_arg Git.Fsmonitor_built_in);
+  (* worktree status parse + sharing + probe dirs *)
+  check "git status parse clean"
+    (Git.parse_worktree_status
+       "# branch.oid 0123456789abcdef0123456789abcdef01234567\n# branch.head main\n"
+     = Some
+         {
+           Git.head_commit_hash =
+             Some "0123456789abcdef0123456789abcdef01234567";
+           has_changes = false;
+         });
+  check "git status parse changes+initial"
+    (Git.parse_worktree_status "# branch.oid (initial)\n? new.txt\n"
+     = Some { Git.head_commit_hash = None; has_changes = true });
+  check "git status parse rejects"
+    (Git.parse_worktree_status "# branch.oid abc\n" = None
+     && Git.parse_worktree_status "no trailing newline" = None
+     && Git.parse_worktree_status
+          "# branch.oid (initial)\n# branch.oid (initial)\n"
+        = None
+     && Git.parse_worktree_status "# branch.head main\n" = None);
+  check "git share decision"
+    (Git.share_git_run_decision ~existing_upgradeable:true
+       ~existing_finished:false ~downgrade_ok:true
+     = Git.Reuse_in_flight
+     && Git.share_git_run_decision ~existing_upgradeable:true
+          ~existing_finished:true ~downgrade_ok:true
+        = Git.Start_new_retaining_unfinished
+     && Git.share_git_run_decision ~existing_upgradeable:false
+          ~existing_finished:false ~downgrade_ok:false
+        = Git.Start_new_unshared);
+  let probe name modified is_dir =
+    { Git.modified = Int64.of_int modified; name; is_dir }
+  in
+  check "git probe dirs newest 4 skip .git/files"
+    (List.map (fun e -> e.Git.name)
+       (Git.select_probe_directories
+          [
+            probe ".git" 100 true; probe "a" 1 true; probe "b" 5 true;
+            probe "c" 3 true; probe "d" 4 true; probe "e" 2 true;
+            probe "f" 99 false;
+          ])
+     = [ "b"; "d"; "c"; "e" ]);
+  (* repository identity / linked worktrees / trust *)
+  check "git identity gates"
+    (Git.identity_dot_git_gate Git.Entry_symlink = `Reject
+     && Git.identity_dot_git_gate Git.Entry_dir = `Common_is_dot_git
+     && Git.identity_dot_git_gate Git.Entry_file
+        = `Follow_gitdir_pointer
+     && Git.identity_linked_checks ~git_dir_is_dir:true
+          ~common_dir_is_dir:true
+          ~git_dir_parent:(Some "/repo/.git/worktrees")
+          ~registered_root:"/repo/.git/worktrees"
+          ~backlink:(Some "/wt/.git") ~canonical_dot_git:"/wt/.git"
+     && not
+          (Git.identity_linked_checks ~git_dir_is_dir:true
+             ~common_dir_is_dir:true ~git_dir_parent:(Some "/elsewhere")
+             ~registered_root:"/repo/.git/worktrees"
+             ~backlink:(Some "/wt/.git") ~canonical_dot_git:"/wt/.git"));
+  check "git read path value"
+    (Git.read_git_path_value ~is_regular_file:true
+       ~contents:"gitdir: /repo/.git/worktrees/wt\n" ~prefix:"gitdir:"
+     = Some "/repo/.git/worktrees/wt"
+     && Git.read_git_path_value ~is_regular_file:false
+          ~contents:"gitdir: /x" ~prefix:"gitdir:"
+        = None
+     && Git.read_git_path_value ~is_regular_file:true
+          ~contents:"gitdir: /a\n/b" ~prefix:"gitdir:"
+        = None);
+  check "git trust checkout decision"
+    (Git.find_checkout_decision ~dot_git_metadata_ok:true
+       ~dot_git_is_directory:true ~head_metadata_ok:false
+       ~has_parent:true
+     = Git.Continue_from_parent
+     && Git.find_checkout_decision ~dot_git_metadata_ok:true
+          ~dot_git_is_directory:false ~head_metadata_ok:false
+          ~has_parent:true
+        = Git.Accept_candidate
+     && Git.find_checkout_decision ~dot_git_metadata_ok:false
+          ~dot_git_is_directory:false ~head_metadata_ok:false
+          ~has_parent:false
+        = Git.No_parent);
+  check "git validate dot git gate"
+    (Git.validate_dot_git_gate ~is_directory:true ~is_file:false
+       ~is_symlink:false ~size:0
+     = `Trust_self
+     && Git.validate_dot_git_gate ~is_directory:false ~is_file:true
+          ~is_symlink:true ~size:10
+        = `Reject
+     && Git.validate_dot_git_gate ~is_directory:false ~is_file:true
+          ~is_symlink:false ~size:(64 * 1024 + 1)
+        = `Reject
+     && Git.validate_dot_git_gate ~is_directory:false ~is_file:true
+          ~is_symlink:false ~size:10
+        = `Follow_pointer);
+  (* default branch / ancestry / closest sha *)
+  check "git symbolic ref parse"
+    (Git.parse_symbolic_ref ~remote:"origin"
+       "refs/remotes/origin/main\n"
+     = Some "main"
+     && Git.parse_symbolic_ref ~remote:"origin" "refs/heads/main\n"
+        = None);
+  check "git remote show head parse"
+    (Git.parse_remote_show_head
+       "* remote origin\n  HEAD branch: develop\n  Remote branches:\n"
+     = Some "develop");
+  check "git ancestry contains refs dedup"
+    (let seen, ancestry =
+       Git.parse_contains_refs ~remote:"origin"
+         "origin/main\norigin/feature\nupstream/x\norigin/main\n"
+         [ "main" ] [ "main" ]
+     in
+     ancestry = [ "main"; "feature" ] && List.mem "feature" seen);
+  check "git closest sha step"
+    (Git.closest_sha_step None ("abc", 0) = `Immediate "abc"
+     && Git.closest_sha_step (Some ("a", 3)) ("b", 3) = `Best ("a", 3)
+     && Git.closest_sha_step (Some ("a", 3)) ("b", 2) = `Best ("b", 2));
+  check "git order remotes origin first"
+    (Git.order_remotes [ "upstream"; "origin"; "fork" ]
+     = [ "origin"; "upstream"; "fork" ]);
+  (* remotes config parse + disposition + reset probe *)
+  check "git remote config entry"
+    (Git.parse_remote_config_entry "remote.origin.url\nhttps://example.com/r.git"
+     = Git.Remote_url ("origin", "https://example.com/r.git")
+     && Git.parse_remote_config_entry "url.https://example.com/.insteadof\ngh:"
+        = Git.Rewrite_prefix "gh:"
+     && Git.parse_remote_config_entry "remote.origin.url"
+        = Git.Malformed_entry
+     && Git.parse_remote_config_entry "core.bare\nfalse"
+        = Git.Ignored_entry);
+  check "git remote disposition"
+    (Git.remote_disposition ~values:[ "https://example.com/r.git" ]
+       ~rewrite_prefixes:[] ~sanitize_ok:(fun _ -> true)
+     = Git.Publish_now "https://example.com/r.git"
+     && Git.remote_disposition ~values:[ "gh:owner/repo" ]
+          ~rewrite_prefixes:[ "gh:" ] ~sanitize_ok:(fun _ -> true)
+        = Git.Pending_native false
+     && Git.remote_disposition ~values:[ "https://x/r"; "" ]
+          ~rewrite_prefixes:[] ~sanitize_ok:(fun _ -> true)
+        = Git.Pending_native true
+     && Git.remote_disposition ~values:[] ~rewrite_prefixes:[]
+          ~sanitize_ok:(fun _ -> true)
+        = Git.Drop_remote);
+  check "git reset probe parse"
+    (Git.parse_reset_probe "before-reset\n" = Some false
+     && Git.parse_reset_probe "codex-reset-probe\n" = Some true
+     && Git.parse_reset_probe "other\n" = None
+     && Git.ambiguous_pending_decision ~last_empty:true
+          ~resets:(Some true)
+        = `Drop
+     && Git.ambiguous_pending_decision ~last_empty:true
+          ~resets:(Some false)
+        = `Resolve
+     && Git.ambiguous_pending_decision ~last_empty:true ~resets:None
+        = `Drop);
+  (* apply argv + cfg env + log render *)
+  check "git apply cfg parts"
+    (Git_apply.apply_cfg_parts
+       (Some "core.autocrlf=false, ,badpair, user.name=x")
+     = [ "-c"; "core.autocrlf=false"; "-c"; "user.name=x" ]
+     && Git_apply.apply_cfg_parts None = []);
+  check "git apply argv"
+    (Git_apply.apply_preflight_argv ~revert:true ~patch_path:"/tmp/p.diff"
+     = [ "apply"; "--check"; "-R"; "/tmp/p.diff" ]
+     && Git_apply.apply_real_argv ~revert:false ~patch_path:"/tmp/p.diff"
+        = [ "apply"; "--3way"; "/tmp/p.diff" ]
+     && Git_apply.should_stage_before_apply ~revert:true
+          ~preflight:false
+     && not
+          (Git_apply.should_stage_before_apply ~revert:true
+             ~preflight:true));
+  check_eq "git apply log render"
+    "(cd /repo && git -c 'core.autocrlf=false' apply --3way '/tmp/my patch.diff')"
+    (Git_apply.render_command_for_log ~cwd:"/repo"
+       ~cfg_parts:[ "-c"; "core.autocrlf=false" ]
+       ~args:[ "apply"; "--3way"; "/tmp/my patch.diff" ]);
+  check_eq "git quote shell quote" "''\\'''"
+    (Git_apply.quote_shell "'");
+  check_eq "git not a repo message"
+    "not a git repository (exit 128): fatal: not a git repository\n"
+    (Git_apply.not_a_git_repository_message ~code:128
+       ~stderr:"fatal: not a git repository\n");
+  (* baseline ensure/lock/discard/diff labels *)
+  check "baseline ensure decision"
+    (Git_apply.ensure_baseline_decision ~git_dir_is_dir:true
+       ~version_contents:(Some "1\n") ~repo_opens:true
+       ~common_eq_git:true ~head_entries_ok:true
+     = `Keep
+     && Git_apply.ensure_baseline_decision ~git_dir_is_dir:true
+          ~version_contents:(Some "1") ~repo_opens:true
+          ~common_eq_git:true ~head_entries_ok:true
+        = `Reset_empty);
+  check "baseline discard plan"
+    (Git_apply.discard_baseline_plan ~windows:false ~exists:false
+       ~is_dir:false ~is_symlink_dir:false
+     = Git_apply.Discard_noop
+     && Git_apply.discard_baseline_plan ~windows:true ~exists:true
+          ~is_dir:true ~is_symlink_dir:true
+        = Git_apply.Discard_remove_dir_only
+     && Git_apply.discard_baseline_plan ~windows:false ~exists:true
+          ~is_dir:true ~is_symlink_dir:false
+        = Git_apply.Discard_invalidate_then_remove_all);
+  check "baseline mode labels"
+    (Git_apply.mode_label Git_apply.Mode_blob = "100644"
+     && Git_apply.mode_label Git_apply.Mode_blob_executable = "100755"
+     && Git_apply.mode_label Git_apply.Mode_link = "120000"
+     && Git_apply.mode_label Git_apply.Mode_tree = "040000"
+     && Git_apply.mode_label Git_apply.Mode_commit = "160000"
+     && Git_apply.baseline_status_label Git_apply.Added = "A");
+  let entry oid mode = { Git_apply.oid; mode } in
+  check "baseline diff entries"
+    (Git_apply.diff_entries
+       ~head:
+         [
+           ("keep.txt", entry "a" Git_apply.Mode_blob);
+           ("mod.txt", entry "b" Git_apply.Mode_blob);
+           ("del.txt", entry "c" Git_apply.Mode_blob);
+         ]
+       ~current:
+         [
+           ("keep.txt", entry "a" Git_apply.Mode_blob);
+           ("mod.txt", entry "b2" Git_apply.Mode_blob);
+           ("new.txt", entry "d" Git_apply.Mode_blob_executable);
+         ]
+     = [
+         { Git_apply.status = Git_apply.Deleted; path = "del.txt" };
+         { Git_apply.status = Git_apply.Modified; path = "mod.txt" };
+         { Git_apply.status = Git_apply.Added; path = "new.txt" };
+       ]);
+  check_eq "baseline render header new file"
+    "diff --git a/x.txt b/x.txt\nnew file mode 100755\n"
+    (Git_apply.render_change_header ~path:"x.txt" ~old_entry:None
+       ~new_entry:
+         (Some (entry "d" Git_apply.Mode_blob_executable)))
+
+
+
+(* ---- execpolicy amend/migration/parser (164/170-173) ---- *)
+module Execpolicy = Codex_tools.Codex_execpolicy_body
+
+let () =
+  check "execpolicy amend prefix line"
+    (Execpolicy.amend_allow_prefix_line [ "echo"; "Hello, world!" ]
+     = Ok
+         "prefix_rule(pattern=[\"echo\", \"Hello, world!\"], decision=\"allow\")"
+     && Execpolicy.amend_allow_prefix_line []
+        = Error Execpolicy.Amend_empty_prefix);
+  check "execpolicy amend network line"
+    (Execpolicy.amend_network_rule_line "Api.GitHub.com"
+       Execpolicy.Https Execpolicy.Allow
+       (Some "Allow https_connect access to api.github.com")
+     = Ok
+         "network_rule(host=\"api.github.com\", protocol=\"https\", decision=\"allow\", justification=\"Allow https_connect access to api.github.com\")");
+  check "execpolicy amend network wildcard rejected"
+    (match
+       Execpolicy.amend_network_rule_line "*.example.com"
+         Execpolicy.Https Execpolicy.Allow None
+     with
+     | Error e ->
+         Execpolicy.amend_error_display e
+         = "invalid network rule: invalid rule: network_rule host must be a specific host; wildcards are not allowed"
+     | Ok _ -> false);
+  check "execpolicy amend prompt-user rejected"
+    (match
+       Execpolicy.amend_network_rule_line "api.github.com"
+         Execpolicy.Https Execpolicy.Prompt_user None
+     with
+     | Error e ->
+         Execpolicy.amend_error_display e
+         = "invalid network rule: prompt-user is only supported in managed command rules"
+     | Ok _ -> false);
+  check "execpolicy amend forbidden renders deny"
+    (Execpolicy.amend_network_rule_line "api.github.com"
+       Execpolicy.Https Execpolicy.Forbidden None
+     = Ok
+         "network_rule(host=\"api.github.com\", protocol=\"https\", decision=\"deny\")");
+  check "execpolicy append dedupe+newline"
+    (Execpolicy.append_locked_line_contents
+       "prefix_rule(pattern=[\"ls\"], decision=\"allow\")\n"
+       "prefix_rule(pattern=[\"ls\"], decision=\"allow\")"
+     = None
+     && Execpolicy.append_locked_line_contents
+          "prefix_rule(pattern=[\"ls\"], decision=\"allow\")"
+          "prefix_rule(pattern=[\"echo\"], decision=\"allow\")"
+        = Some
+            "prefix_rule(pattern=[\"ls\"], decision=\"allow\")\nprefix_rule(pattern=[\"echo\"], decision=\"allow\")\n"
+     && Execpolicy.append_locked_line_contents "x\r\n" "x" = None
+     && Execpolicy.append_locked_line_contents "" "y" = Some "y\n");
+  check_eq "execpolicy strip banned rules"
+    "prefix_rule(pattern=[\"ls\"], decision=\"allow\")\n"
+    (Execpolicy.strip_banned_allow_rules
+       "prefix_rule(pattern=[\"rm\", \"-rf\"], decision=\"allow\")\r\nprefix_rule(pattern=[\"ls\"], decision=\"allow\")\nprefix_rule(pattern=[\"RM\", \"-RF\"], decision=\"allow\")\n"
+       [ [ "rm"; "-rf" ] ]);
+  check "execpolicy strip keeps non-exact"
+    (Execpolicy.strip_banned_allow_rules
+       "prefix_rule(pattern=[\"rm\"], decision=\"prompt\")\n"
+       [ [ "rm" ] ]
+     = "prefix_rule(pattern=[\"rm\"], decision=\"prompt\")\n");
+  (* parser builtin value validation *)
+  check "execpolicy parse pattern token"
+    (Execpolicy.parse_pattern_token (Execpolicy.Star_string "git")
+     = Ok (Execpolicy.Single "git")
+     && Execpolicy.parse_pattern_token
+          (Execpolicy.Star_list
+             [ Execpolicy.Star_string "git"; Execpolicy.Star_string "hg" ])
+        = Ok (Execpolicy.Alts [ "git"; "hg" ])
+     && (match
+           Execpolicy.parse_pattern_token (Execpolicy.Star_list [])
+         with
+         | Error e ->
+             Execpolicy.rule_error_display e
+             = "invalid rule: pattern alternatives cannot be empty"
+             || contains (Execpolicy.rule_error_display e)
+                  "pattern alternatives cannot be empty"
+         | Ok _ -> false));
+  check "execpolicy parse example"
+    (Execpolicy.parse_example
+       (Execpolicy.Star_string "git status --short")
+     = Ok [ "git"; "status"; "--short" ]
+     && (match Execpolicy.parse_example (Execpolicy.Star_string "") with
+         | Error _ -> true
+         | Ok _ -> false)
+     && (match
+           Execpolicy.parse_example (Execpolicy.Star_list [])
+         with
+         | Error _ -> true
+         | Ok _ -> false));
+  check "execpolicy canonical key ascii"
+    (Execpolicy.canonical_key "Git" = Execpolicy.canonical_key "git")
+
+
+
+(* ---- fs path + diagnostics + misc (54/58-60/66/70/74/137/143-149/162) ---- *)
+module Path_body = Codex_tools.Codex_utils_path_body
+module Diag = Codex_tools.Codex_ansi_ids_diagnostics_attachment_body
+module Misc_utils = Codex_tools.Codex_approval_network_process_utils_body
+module Plugin_ctx = Codex_tools.Codex_context_plugin_body
+
+let () =
+  check "path preserve logical nested symlink"
+    (Path_body.should_preserve_logical_path
+       ~is_symlink:(fun a -> a = "/tmp/link") "/tmp/link/child"
+     && not
+          (Path_body.should_preserve_logical_path
+             ~is_symlink:(fun a -> a = "/var") "/var/folders/x")
+     && Path_body.canonicalize_preserving_symlinks_decision
+          ~logical:"/tmp/link" ~preserve:true
+          ~canonical:(Ok "/tmp/real")
+        = Ok "/tmp/link"
+     && Path_body.canonicalize_preserving_symlinks_decision
+          ~logical:"/tmp/link" ~preserve:false
+          ~canonical:(Error "x")
+        = Ok "/tmp/link"
+     && Path_body.canonicalize_existing_preserving_symlinks_decision
+          ~logical:"/tmp/link" ~preserve:true ~canonical:(Error "x")
+        = Error "x");
+  check "path wsl folding"
+    (Path_body.normalize_for_wsl ~is_wsl:true "/mnt/C/Users/Alice"
+     = "/mnt/c/users/alice"
+     && Path_body.normalize_for_wsl ~is_wsl:true "/home/Alice"
+        = "/home/Alice"
+     && Path_body.normalize_for_wsl ~is_wsl:false "/mnt/C/Users"
+        = "/mnt/C/Users"
+     && Path_body.is_wsl_case_insensitive_path "/MNT/c/x"
+     && not (Path_body.is_wsl_case_insensitive_path "/mnt/cc/x"));
+  check "path symlink write chain+cycle"
+    (let probe = function
+       | "/a/link" -> Path_body.Probe_symlink "../real/file"
+       | "/real/file" -> Path_body.Probe_regular
+       | _ -> Path_body.Probe_missing
+     in
+     Path_body.resolve_symlink_write_paths ~probe "/a/link"
+     = {
+         Path_body.read_path = Some "/real/file";
+         write_path = "/real/file";
+       }
+     && (let cycle = function
+           | "/x" -> Path_body.Probe_symlink "/y"
+           | "/y" -> Path_body.Probe_symlink "/x"
+           | _ -> Path_body.Probe_missing
+         in
+         Path_body.resolve_symlink_write_paths ~probe:cycle "/x"
+         = { Path_body.read_path = None; write_path = "/x" })
+     && (let missing = function
+           | "/x" -> Path_body.Probe_symlink "/gone"
+           | _ -> Path_body.Probe_missing
+         in
+         Path_body.resolve_symlink_write_paths ~probe:missing "/x"
+         = {
+             Path_body.read_path = Some "/gone";
+             write_path = "/gone";
+           }));
+  check "path atomic write plan"
+    (match Path_body.write_atomically_plan "/a/b/file" with
+     | Ok steps -> List.length steps = 6
+     | Error _ -> false);
+  check "ansi panic log wording"
+    (Diag.ansi_escape_panics_on_error
+     && Diag.ansi_escape_error_log "x" (Diag.Utf8_error "bad")
+        = "Utf8Error: bad"
+     && Diag.expand_tabs "a\tb" = "a    b");
+  check "milestone watch latch"
+    (let w = Diag.watch_new (fun (s : string) -> s = "go") in
+     Diag.watch_matches_direct_apps w "go"
+     && Diag.watch_is_pending w
+     && Diag.watch_try_claim w
+     && not (Diag.watch_try_claim w)
+     && not (Diag.watch_is_pending w));
+  check "diagnostics gauge saturating+snapshot sort"
+    (let g = Diag.gauge_new "zz_selftest_gauge" in
+     Diag.gauge_decrement g;
+     g.Diag.gauge_value = 0
+     && not g.Diag.gauge_registered
+     && (Diag.gauge_increment g;
+         g.Diag.gauge_value = 1 && g.Diag.gauge_registered));
+  check "linux snapshot statm"
+    ((Diag.linux_process_snapshot ~pid:7 ~page_size:(Some 4096)
+        ~statm:(Some "1000 250 0 0"))
+       .Diag.resident_memory_bytes
+     = Some (250 * 4096)
+     && (Diag.linux_process_snapshot ~pid:7 ~page_size:(Some 0)
+           ~statm:(Some "1000 250"))
+          .Diag.resident_memory_bytes
+        = None);
+  check "build info versions"
+    (Diag.build_info_display_version
+       (Diag.build_info_from_version "1.2.3")
+     = "v1.2.3"
+     && Diag.build_info_to_string (Diag.build_info_from_version "1.2.3")
+        = "1.2.3"
+     && Diag.build_info_display_version
+          (Diag.build_info_from_version "abc123")
+        = "vabc123"
+     && Diag.parse_semver "01.2.3" = None
+     && Diag.parse_semver "1.2.3-alpha.1+build" <> None
+     && Diag.stable_git_commit_or_dev None = "dev");
+  check "background command no-window"
+    (Misc_utils.background_command_plan ~windows:true "cmd"
+     = ("cmd", [ 0x0800_0000 ])
+     && Misc_utils.background_command_plan ~windows:false "sh"
+        = ("sh", [])
+     && Misc_utils.background_command_retains_no_window [ 0x0800_0000 ]);
+  check "hardening plans+exit codes"
+    (List.length (Misc_utils.pre_main_hardening_plan "linux") = 3
+     && Misc_utils.hardening_failure_exit_code Misc_utils.Prctl_dumpable_off
+        = Some 5
+     && Misc_utils.hardening_failure_exit_code
+          Misc_utils.Ptrace_deny_attach
+        = Some 6
+     && Misc_utils.hardening_failure_exit_code Misc_utils.Set_core_limit_zero
+        = Some 7);
+  check "cargo bin error wording"
+    (contains
+       (Misc_utils.cargo_bin_error_message
+          (Misc_utils.Resolved_path_does_not_exist ("K", "/nope")))
+       "does not exist");
+  check "plugin close error display"
+    (Plugin_ctx.plugin_process_error_display
+       (Plugin_ctx.Plugin_launch "spawn failed")
+     = "spawn failed"
+     && Plugin_ctx.plugin_process_error_display
+          (Plugin_ctx.Plugin_handshake
+             {
+               handshake_source = "eof";
+               close_ok = None;
+               close_error = Some "kill failed";
+             })
+        = "eof; process cleanup failed: kill failed")
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

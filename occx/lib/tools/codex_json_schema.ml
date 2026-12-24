@@ -179,29 +179,58 @@ let percent_decode s =
       go (i + 1)
     end
   in
-  go 0
+  match go 0 with
+  | None -> None
+  | Some decoded ->
+      (* urlencoding::decode errors on invalid UTF-8. *)
+      let n = String.length decoded in
+      let rec valid i =
+        if i >= n then true
+        else
+          let b = Char.code decoded.[i] in
+          let cont j =
+            j < n && Char.code decoded.[j] land 0xC0 = 0x80
+          in
+          if b < 0x80 then valid (i + 1)
+          else if b >= 0xC2 && b <= 0xDF then cont (i + 1) && valid (i + 2)
+          else if b >= 0xE0 && b <= 0xEF then
+            cont (i + 1) && cont (i + 2)
+            && (b <> 0xE0 || Char.code decoded.[i + 1] >= 0xA0)
+            && (b <> 0xED || Char.code decoded.[i + 1] <= 0x9F)
+            && valid (i + 3)
+          else if b >= 0xF0 && b <= 0xF4 then
+            cont (i + 1) && cont (i + 2) && cont (i + 3)
+            && (b <> 0xF0 || Char.code decoded.[i + 1] >= 0x90)
+            && (b <> 0xF4 || Char.code decoded.[i + 1] <= 0x8F)
+            && valid (i + 4)
+          else false
+      in
+      if valid 0 then Some decoded else None
 
-(* JSON Pointer token unescape: ~1 -> /, ~0 -> ~ (jsonptr). *)
+(* JSON Pointer token unescape: ~1 -> /, ~0 -> ~ (jsonptr).
+   jsonptr::Pointer::parse rejects a ~ not followed by 0/1
+   (including a trailing ~); None signals that. *)
 let pointer_token_decode token =
   let buf = Buffer.create (String.length token) in
   let rec go i =
-    if i < String.length token then
-      if token.[i] = '~' && i + 1 < String.length token then begin
-        (match token.[i + 1] with
-         | '1' -> Buffer.add_char buf '/'
-         | '0' -> Buffer.add_char buf '~'
-         | c ->
-             Buffer.add_char buf '~';
-             Buffer.add_char buf c);
-        go (i + 2)
-      end
-      else begin
-        Buffer.add_char buf token.[i];
-        go (i + 1)
-      end
+    if i >= String.length token then Some (Buffer.contents buf)
+    else if token.[i] = '~' then
+      if i + 1 >= String.length token then None
+      else
+        match token.[i + 1] with
+        | '1' ->
+            Buffer.add_char buf '/';
+            go (i + 2)
+        | '0' ->
+            Buffer.add_char buf '~';
+            go (i + 2)
+        | _ -> None
+    else begin
+      Buffer.add_char buf token.[i];
+      go (i + 1)
+    end
   in
-  go 0;
-  Buffer.contents buf
+  go 0
 
 (* parse_local_definition_ref: "#/$defs/Name[/...]" keeps the
    parent definition reachable for nested local refs. *)
@@ -216,11 +245,13 @@ let parse_local_definition_ref schema_ref =
         if pointer = "" || pointer.[0] <> '/' then None
         else
           let tokens =
-            String.split_on_char '/' pointer
-            |> List.tl |> List.map pointer_token_decode
+            String.split_on_char '/' pointer |> List.tl
+            |> List.map pointer_token_decode
           in
           match tokens with
-          | table :: name :: _ when List.mem table definition_table_keys ->
+          | Some table :: Some name :: _
+            when List.mem table definition_table_keys
+                 && List.for_all (fun t -> t <> None) tokens ->
               Some { table; name }
           | _ -> None)
 
@@ -310,17 +341,24 @@ type code_mode_schema_hint = {
   maximum : Json.t option;
 }
 
+(* jsonptr PointerBuf Display: escape ~ as ~0 first, then /
+   as ~1 (RFC 6901 order; reversing it corrupts both). *)
+let pointer_token_encode token =
+  let buf = Buffer.create (String.length token) in
+  String.iter
+    (function
+      | '~' -> Buffer.add_string buf "~0"
+      | '/' -> Buffer.add_string buf "~1"
+      | c -> Buffer.add_char buf c)
+    token;
+  Buffer.contents buf
+
 let hint_pointer hint =
   String.concat ""
     (List.map
        (function
          | `Index i -> "/" ^ string_of_int i
-         | `Key k ->
-             "/"
-             ^ String.concat "~1" (String.split_on_char '/' k)
-             |> String.split_on_char '~' |> String.concat "~0"
-             (* note: ~ escaping above is order-simplified; keys
-                with ~ are vanishingly rare in schema paths *))
+         | `Key k -> "/" ^ pointer_token_encode k)
        hint.path)
 
 let primitive_of_string = function
@@ -597,10 +635,9 @@ let rec schema_of_json (value : Json.t) : Spec.json_schema =
                   | Json.String t -> primitive_of_string t | _ -> None)
                 ts
             in
-            (match prims with
-             | [] -> None
-             | [ p ] -> Some (Spec.Single p)
-             | ps -> Some (Spec.Multiple ps))
+            (* untagged Multiple preserves arity: ["string"]
+               and [] stay arrays on the wire. *)
+            Some (Spec.Multiple prims)
         | _ -> None
       in
       let table name =
@@ -706,14 +743,95 @@ let validate_tool_input_schema original schema max_bytes =
       | _ -> Ok schema
   else Ok schema
 
+(* serde JsonSchema derive acceptance (types.rs): the value
+   must be an object; known fields must have their declared
+   shapes (Option fields accept null); unknown keys are
+   ignored; a duplicated known field is an error.  This is
+   the check behind parse_catalog_tool_parameters'
+   "unsupported structures" arm and the deserialize step in
+   every parse_* entry point. *)
+let rec schema_deserialize_ok value =
+  match value with
+  | Json.Object fields ->
+      let known =
+        [
+          "$ref"; "type"; "description"; "encrypted"; "enum"; "items";
+          "minItems"; "properties"; "required"; "additionalProperties";
+          "anyOf"; "oneOf"; "allOf"; "$defs"; "definitions";
+        ]
+      in
+      let no_duplicate_known =
+        List.for_all
+          (fun key ->
+            List.length (List.filter (fun (k, _) -> k = key) fields) <= 1)
+          known
+      in
+      let opt_ok key pred =
+        match obj_get fields key with
+        | None | Some Json.Null -> true
+        | Some v -> pred v
+      in
+      let is_string = function Json.String _ -> true | _ -> false in
+      let is_bool = function Json.Bool _ -> true | _ -> false in
+      let is_array = function Json.Array _ -> true | _ -> false in
+      let schema_map = function
+        | Json.Object entries ->
+            List.for_all (fun (_, v) -> schema_deserialize_ok v) entries
+        | _ -> false
+      in
+      let schema_array = function
+        | Json.Array vs -> List.for_all schema_deserialize_ok vs
+        | _ -> false
+      in
+      no_duplicate_known
+      && opt_ok "$ref" is_string
+      && opt_ok "type" (function
+           | Json.String t -> primitive_of_string t <> None
+           | Json.Array ts ->
+               List.for_all
+                 (function
+                   | Json.String t -> primitive_of_string t <> None
+                   | _ -> false)
+                 ts
+           | _ -> false)
+      && opt_ok "description" is_string
+      && opt_ok "encrypted" is_bool
+      && opt_ok "enum" is_array
+      && opt_ok "items" schema_deserialize_ok
+      && opt_ok "minItems" (function
+           | Json.Int i -> i >= 0
+           | Json.Raw_number text ->
+               (match int_of_string_opt text with
+                | Some i -> i >= 0
+                | None -> false)
+           | _ -> false)
+      && opt_ok "properties" schema_map
+      && opt_ok "required" (function
+           | Json.Array rs -> List.for_all is_string rs
+           | _ -> false)
+      && opt_ok "additionalProperties" (function
+           | Json.Bool _ -> true
+           | v -> schema_deserialize_ok v)
+      && opt_ok "anyOf" schema_array
+      && opt_ok "oneOf" schema_array
+      && opt_ok "allOf" schema_array
+      && opt_ok "$defs" schema_map
+      && opt_ok "definitions" schema_map
+  | _ -> false
+
+let unsupported_schema_error =
+  "schema uses unsupported JSON Schema structures"
+
 let parse_tool_input_schema_result input_schema =
   let value, _hints = prepare_tool_input_schema input_schema in
   let value =
     compact_large_tool_schema_value
       ~max_bytes:default_compact_tool_schema_bytes value
   in
-  validate_tool_input_schema input_schema (schema_of_json value)
-    (Some default_compact_tool_schema_bytes)
+  if not (schema_deserialize_ok value) then Error unsupported_schema_error
+  else
+    validate_tool_input_schema input_schema (schema_of_json value)
+      (Some default_compact_tool_schema_bytes)
 
 (* Existing callers take the schema directly; on a validation
    error upstream returns Err to the handler, which surfaces it
@@ -756,12 +874,14 @@ let parse_external_tool_input_schema_result ?max_bytes input_schema =
         | _ -> false)
       hints
   in
-  match
-    validate_tool_input_schema input_schema (schema_of_json value)
-      (Some budget)
-  with
-  | Ok schema -> Ok (schema, hints)
-  | Error e -> Error e
+  if not (schema_deserialize_ok value) then Error unsupported_schema_error
+  else
+    match
+      validate_tool_input_schema input_schema (schema_of_json value)
+        (Some budget)
+    with
+    | Ok schema -> Ok (schema, hints)
+    | Error e -> Error e
 
 let parse_external_tool_input_schema ?max_bytes input_schema =
   match parse_external_tool_input_schema_result ?max_bytes input_schema with
@@ -770,7 +890,8 @@ let parse_external_tool_input_schema ?max_bytes input_schema =
 
 let parse_tool_input_schema_without_compaction_result input_schema =
   let value, _hints = prepare_tool_input_schema input_schema in
-  validate_tool_input_schema input_schema (schema_of_json value) None
+  if not (schema_deserialize_ok value) then Error unsupported_schema_error
+  else validate_tool_input_schema input_schema (schema_of_json value) None
 
 let parse_tool_input_schema_without_compaction input_schema =
   match parse_tool_input_schema_without_compaction_result input_schema with
@@ -785,4 +906,6 @@ let parse_catalog_tool_parameters parameters =
   | Ok value ->
       if Json.member "type" value <> Some (Json.String "object") then
         Error "schema must declare an object type"
+      else if not (schema_deserialize_ok value) then
+        Error "schema uses unsupported JSON Schema structures"
       else Ok (schema_of_json value)

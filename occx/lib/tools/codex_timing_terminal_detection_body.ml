@@ -732,22 +732,49 @@ let resolved_is_uploaded_audio_file = function
   | Resolved_audio_file _ -> true
   | _ -> false
 
-(* local_media snapshot: bounded read, size checked
-   from metadata before reading; invalid media
-   leaves the input unchanged. *)
+(* local_media snapshot: bounded read, size checked from
+   metadata before reading and again after a max+1 take
+   (the file may grow between the two); both failures are
+   InvalidData "{kind} input exceeds {max} bytes". *)
 let read_bounded_local_media_decision ~metadata_size ~max_bytes
     ~kind =
   if metadata_size > max_bytes then
     Error
-      (Printf.sprintf "%s file is too large (%d bytes; max %d bytes)"
-         kind metadata_size max_bytes)
+      (Printf.sprintf "%s input exceeds %d bytes" kind max_bytes)
   else Ok ()
 
-let audio_mime_for_path path =
-  match String.rindex_opt path '.' with
+let read_bounded_local_media_post_read ~bytes_read ~max_bytes ~kind =
+  if bytes_read > max_bytes then
+    Error
+      (Printf.sprintf "%s input exceeds %d bytes" kind max_bytes)
+  else Ok ()
+
+(* Path::extension: None for a leading-dot file name with no
+   other dot, for a trailing dot it is Some "". *)
+let path_extension path =
+  let base =
+    match String.rindex_opt path '/' with
+    | Some i -> String.sub path (i + 1) (String.length path - i - 1)
+    | None -> path
+  in
+  match String.rindex_opt base '.' with
+  | Some 0 -> None
   | Some i ->
-      Cli_audio.audio_mime_for_extension
-        (String.sub path (i + 1) (String.length path - i - 1))
+      Some (String.sub base (i + 1) (String.length base - i - 1))
+  | None -> None
+
+(* local_media audio_mime_for_path is narrower than the
+   container mime table: no mp4/oga/opus aliases here. *)
+let audio_mime_for_path path =
+  match path_extension path with
+  | Some ext -> (
+      match Path_body.ascii_lower ext with
+      | "wav" -> Some "audio/wav"
+      | "mp3" -> Some "audio/mpeg"
+      | "m4a" -> Some "audio/mp4"
+      | "webm" -> Some "audio/webm"
+      | "ogg" -> Some "audio/ogg"
+      | _ -> None)
   | None -> None
 
 let image_mime_for_path path =
@@ -778,38 +805,121 @@ let find_up_max_concurrent_probes = 256
 type walk_entry_kind = Walk_file | Walk_directory | Walk_symlink
   | Walk_other
 
+(* Walk caps (exec-server local_file_system sync_walk):
+   options are validated against the maximums; hitting a cap
+   truncates the outcome rather than erroring.  Entry cap
+   stops the walk before counting the next entry; directory
+   cap marks truncated but the entry is still listed (just
+   not descended); a directory at max_depth is listed, not
+   descended, with no truncation; response-byte reservation
+   (path bytes + 64 overhead, errors charge path+message)
+   stops the walk when it would exceed the budget.  The
+   root counts as the first directory. *)
+type walk_options = {
+  max_depth : int;
+  max_directories : int;
+  max_entries : int;
+  follow_directory_symlinks : bool;
+  prune_hidden_directories : bool;
+}
+
+let walk_options_validate options =
+  if options.max_directories = 0 || options.max_entries = 0 then
+    Error "filesystem walk limits must be greater than zero"
+  else if
+    options.max_depth > max_walk_depth
+    || options.max_directories > max_walk_directories
+    || options.max_entries > max_walk_entries
+  then
+    Error
+      (Printf.sprintf
+         "filesystem walk limits exceed maximums: depth=%d, directories=%d, entries=%d"
+         max_walk_depth max_walk_directories max_walk_entries)
+  else Ok ()
+
 type walk_budget = {
   mutable directories_seen : int;
   mutable entries_seen : int;
   mutable response_bytes : int;
+  mutable truncated : bool;
 }
 
-(* Walk admission: depth, directory, entry and
-   response-byte caps checked in that order; each
-   admitted entry charges path bytes + overhead. *)
-let walk_admit budget ~depth ~is_directory ~path_len =
-  if depth > max_walk_depth then Error "walk depth exceeded"
-  else if is_directory
-          && budget.directories_seen >= max_walk_directories
-  then Error "walk directory limit exceeded"
-  else if budget.entries_seen >= max_walk_entries then
-    Error "walk entry limit exceeded"
-  else
-    let charge = path_len + walk_response_item_overhead_bytes in
-    if budget.response_bytes + charge > max_walk_response_bytes
-    then Error "walk response size limit exceeded"
-    else (
-      if is_directory then
-        budget.directories_seen <- budget.directories_seen + 1;
-      budget.entries_seen <- budget.entries_seen + 1;
-      budget.response_bytes <- budget.response_bytes + charge;
-      Ok ())
+let walk_budget_new () =
+  {
+    directories_seen = 1 (* root *);
+    entries_seen = 0;
+    response_bytes = 0;
+    truncated = false;
+  }
+
+(* Reserve response bytes; false = truncated, stop walk. *)
+let walk_reserve_response_bytes budget content_bytes =
+  let item_bytes = content_bytes + walk_response_item_overhead_bytes in
+  if budget.response_bytes + item_bytes > max_walk_response_bytes then begin
+    budget.truncated <- true;
+    false
+  end
+  else begin
+    budget.response_bytes <- budget.response_bytes + item_bytes;
+    true
+  end
+
+type walk_entry_decision =
+  | Walk_stop_truncated
+  | Walk_list_entry of { descend : bool }
+
+(* One directory entry in BFS order.  [depth] is the depth of
+   the containing directory (root = 0). *)
+let walk_entry_decision budget options ~depth ~is_directory
+    ~is_hidden ~already_visited ~path_len =
+  if budget.entries_seen = options.max_entries then begin
+    budget.truncated <- true;
+    Walk_stop_truncated
+  end
+  else begin
+    budget.entries_seen <- budget.entries_seen + 1;
+    if not (walk_reserve_response_bytes budget path_len) then
+      Walk_stop_truncated
+    else
+      let descend =
+        if not is_directory || depth >= options.max_depth then false
+        else if options.prune_hidden_directories && is_hidden then false
+        else if already_visited then false
+        else if budget.directories_seen = options.max_directories then begin
+          budget.truncated <- true;
+          false
+        end
+        else begin
+          budget.directories_seen <- budget.directories_seen + 1;
+          true
+        end
+      in
+      Walk_list_entry { descend }
+  end
 
 type find_up_error_policy = Find_up_fail | Find_up_skip
 
 (* find_up: probe ancestors concurrently (cap 256),
    nearest match wins, error policy decides whether
    a probe error aborts or is skipped. *)
+(* NotFound is always a missing marker; other metadata
+   errors follow the policy.  Probe order is ancestor-major,
+   marker order within each ancestor, buffered 256. *)
+type find_up_probe_outcome =
+  | Find_up_found
+  | Find_up_missing
+  | Find_up_error of string
+
+let find_up_classify ~policy outcome =
+  match outcome with
+  | Find_up_found -> Ok true
+  | Find_up_missing -> Ok false
+  | Find_up_error "NotFound" -> Ok false
+  | Find_up_error e -> (
+      match policy with
+      | Find_up_fail -> Error e
+      | Find_up_skip -> Ok false)
+
 let find_up_decision ~ancestors ~probe ~policy =
   let rec go = function
     | [] -> Ok None

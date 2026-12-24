@@ -1591,7 +1591,14 @@ let policy_path_parent path =
    trailing newline is inserted first; line + "\n"
    appended.  Returns new contents or None for no-op. *)
 let append_locked_line_contents contents line =
-  let lines = String.split_on_char '\n' contents in
+  (* Rust lines() also strips a trailing \r per line. *)
+  let lines =
+    String.split_on_char '\n' contents
+    |> List.map (fun existing ->
+           if ends_with existing "\r" then
+             String.sub existing 0 (String.length existing - 1)
+           else existing)
+  in
   if List.exists (fun existing -> existing = line) lines then None
   else
     let prefix =

@@ -281,32 +281,76 @@ let guardian_strip_profile path =
       | None -> "")
   | None -> path
 
-let name_guardian_positions ~validating path value =
+let rec name_guardian_positions ~validating path value =
   let path = guardian_strip_profile path in
-  if
-    List.mem path guardian_positional_paths
-    && (match value with Misc.Toml_array _ -> true | _ -> false)
-  then
-    let items =
-      match value with Misc.Toml_array items -> items | _ -> []
-    in
-    let fields = split_ascii_whitespace (Legacy.fields path) in
-    if (not validating) && path <> "features.guardianv3.housekeeper"
-    then Ok value (* recurse-only upstream *)
-    else if List.length items > List.length fields then
-      Error
-        (Printf.sprintf
-           "too many positional fields for `%s` in -c/--config"
-           path)
-    else
-      let rec zip fs items acc =
-        match (fs, items) with
-        | f :: fs', item :: items' ->
-            zip fs' items' ((f, item) :: acc)
-        | _ -> List.rev acc
+  let value_result =
+    if
+      List.mem path guardian_positional_paths
+      && (match value with Misc.Toml_array _ -> true | _ -> false)
+    then
+      let items =
+        match value with Misc.Toml_array items -> items | _ -> []
       in
-      Ok (Misc.Toml_table (zip fields items []))
-  else Ok value
+      let fields = split_ascii_whitespace (Legacy.fields path) in
+      if (not validating) && path <> "features.guardianv3.housekeeper"
+      then
+        (* Arrays replace lower layers; only the housekeeper
+           layout changed.  Recurse into items so nested
+           positional arrays still get named. *)
+        let rec go fields items acc =
+          match (fields, items) with
+          | field :: fields', item :: items' -> (
+              match
+                name_guardian_positions ~validating
+                  (path ^ "." ^ field) item
+              with
+              | Ok item -> go fields' items' (item :: acc)
+              | Error e -> Error e)
+          | _, rest -> Ok (Misc.Toml_array (List.rev acc @ rest))
+        in
+        go fields items []
+      else if List.length items > List.length fields then
+        Error
+          (Printf.sprintf
+             "too many positional fields for `%s` in -c/--config" path)
+      else
+        let rec zip fs items acc =
+          match (fs, items) with
+          | f :: fs', item :: items' -> zip fs' items' ((f, item) :: acc)
+          | _ -> List.rev acc
+        in
+        Ok (Misc.Toml_table (zip fields items []))
+    else Ok value
+  in
+  match value_result with
+  | Error e -> Error e
+  | Ok (Misc.Toml_table table) ->
+      (* Inline tables: only the guardian path spine recurses. *)
+      let rec go acc = function
+        | [] -> Ok (Misc.Toml_table (List.rev acc))
+        | (name, child) :: rest -> (
+            let child_path =
+              match (path, name) with
+              | "profiles", _ -> Some ""
+              | "", "features" -> Some "features"
+              | "features", "guardianv3" -> Some "features.guardianv3"
+              | "features.guardianv3", "housekeeper" ->
+                  Some "features.guardianv3.housekeeper"
+              | "features.guardianv3", "reviewer" ->
+                  Some "features.guardianv3.reviewer"
+              | _ -> None
+            in
+            match child_path with
+            | None -> go ((name, child) :: acc) rest
+            | Some child_path -> (
+                match
+                  name_guardian_positions ~validating child_path child
+                with
+                | Ok child -> go ((name, child) :: acc) rest
+                | Error e -> Error e))
+      in
+      go [] table
+  | Ok value -> Ok value
 
 (* ---------- override_usage ---------- *)
 

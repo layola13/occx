@@ -171,12 +171,17 @@ let phase_cancellable ~finishes_on_cancellation = function
   | Handler -> not finishes_on_cancellation
   | Result_ready | Collect -> false
 
-(* Work-budget exhaustion and admission cancellation both abort
-   before dispatch; neither emits a handler result. *)
-let pre_dispatch_abort ~budget_exhausted ~cancelled_during_admission =
-  if budget_exhausted || cancelled_during_admission then
-    Some Before_dispatch
+(* Work-budget exhaustion and a tool-start denial abort before
+   dispatch (result_ready recorded, stopped_response shape).
+   Admission/readiness cancellation is different: or_cancel_tool
+   maps it to RespondToModel("tool call cancelled"), a plain
+   call error with no readiness event. *)
+let pre_dispatch_abort ~budget_exhausted ~tool_start_denied =
+  if budget_exhausted || tool_start_denied then Some Before_dispatch
   else None
+
+let admission_cancelled_error =
+  Registry.Respond_to_model "tool call cancelled"
 
 (* Cancellation while the handler runs: finishes_on_cancellation
    tools run to completion and their real result wins; others
@@ -191,24 +196,51 @@ type handler_outcome =
   | Failed of Registry.function_call_error
   | Cancelled
 
-let resolve_cancellation ~finishes_on_cancellation ~cancelled ~elapsed
-    outcome =
+(* Full completion rule (parallel.rs): on cancellation the
+   dispatch is awaited to its real result when the tool
+   finishes on cancellation, a terminal outcome is already
+   published, or the dispatch already finished; otherwise it
+   is aborted as User.  Afterwards, a cancelled call whose
+   result is not already an abort and which published no
+   terminal outcome is still replaced by a User abort. *)
+let resolve_cancellation_full ~finishes_on_cancellation ~cancelled
+    ~terminal_outcome_set ~dispatch_finished ~elapsed outcome =
+  let awaited_real_result =
+    finishes_on_cancellation || terminal_outcome_set || dispatch_finished
+  in
   match outcome with
-  | Cancelled ->
-      Error (Aborted (User (user_abort_secs elapsed)))
-  | Completed _ | Failed _ when cancelled && not finishes_on_cancellation
+  | Cancelled -> Error (Aborted (User (user_abort_secs elapsed)))
+  | Completed _ | Failed _
+    when cancelled && (not awaited_real_result || not terminal_outcome_set)
     ->
       Error (Aborted (User (user_abort_secs elapsed)))
   | Completed text -> Ok text
   | Failed err -> Error (Call_error err)
 
-(* AbortedToolOutput wording (context.rs). *)
+let resolve_cancellation ~finishes_on_cancellation ~cancelled ~elapsed
+    outcome =
+  resolve_cancellation_full ~finishes_on_cancellation ~cancelled
+    ~terminal_outcome_set:finishes_on_cancellation
+    ~dispatch_finished:false ~elapsed outcome
+
+(* AbortedToolOutput wording (context.rs): by_user selects the
+   wall-time shape only for default-namespace exec_command. *)
 let aborted_message = function
   | Before_dispatch -> "aborted before dispatch"
   | User secs -> Printf.sprintf "aborted by user after %.1fs" secs
 
 let aborted_wall_time_message secs =
   Printf.sprintf "Wall time: %.1f seconds\naborted by user" secs
+
+let aborted_message_for_tool (name : Spec.tool_name) abort =
+  match abort with
+  | User secs
+    when name.Spec.name = "exec_command"
+         && (match name.Spec.namespace with
+             | None | Some "" | Some "functions" -> true
+             | Some _ -> false) ->
+      aborted_wall_time_message secs
+  | _ -> aborted_message abort
 
 (* stopped_response: abort becomes a successful-shaped tool
    output carrying the aborted message, never an error item.
@@ -242,10 +274,16 @@ let should_notify_aborted state = set_terminal_once state Outcome_aborted
    shape. *)
 type payload_kind = Function_payload | Custom_payload | Tool_search_payload
 
+(* failure_response item shapes: function/custom carry the
+   message with success=false; tool-search carries no message
+   at all -- status "completed", execution "client", no tools. *)
 type failure_item =
-  | Function_call_output of { call_id : string; output : string }
-  | Custom_tool_call_output of { call_id : string; output : string }
-  | Tool_search_output of { call_id : string; output : string }
+  | Function_call_output of
+      { call_id : string; output : string; success : bool }
+  | Custom_tool_call_output of
+      { call_id : string; output : string; success : bool }
+  | Tool_search_output of
+      { call_id : string; status : string; execution : string }
 
 let failure_response ~call_id ~payload err =
   match err with
@@ -254,9 +292,13 @@ let failure_response ~call_id ~payload err =
       let output = Registry.function_call_error_to_string other in
       Ok
         (match payload with
-         | Function_payload -> Function_call_output { call_id; output }
-         | Custom_payload -> Custom_tool_call_output { call_id; output }
-         | Tool_search_payload -> Tool_search_output { call_id; output })
+         | Function_payload ->
+             Function_call_output { call_id; output; success = false }
+         | Custom_payload ->
+             Custom_tool_call_output { call_id; output; success = false }
+         | Tool_search_payload ->
+             Tool_search_output
+               { call_id; status = "completed"; execution = "client" })
 
 (* tool_task_join_error *)
 let tool_task_join_error detail =

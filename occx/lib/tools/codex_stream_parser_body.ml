@@ -258,22 +258,30 @@ type 'a tagged_line_parser = {
 let tagged_line_parser_new specs =
   { tag_specs = specs; active_tag = None; detect_tag = true; line_buffer = "" }
 
+(* Rust str::trim_start/trim_end: Unicode Pattern_White_Space
+   (char::is_whitespace), not just ASCII. *)
+let is_pattern_whitespace cp =
+  (cp >= 0x09 && cp <= 0x0D)
+  || cp = 0x20 || cp = 0x85 || cp = 0xA0 || cp = 0x1680
+  || (cp >= 0x2000 && cp <= 0x200A)
+  || cp = 0x2028 || cp = 0x2029 || cp = 0x202F || cp = 0x205F
+  || cp = 0x3000
+
 let trim_start_ws s =
-  let n = String.length s in
-  let rec go i =
-    if i < n && List.mem s.[i] [ ' '; '\t'; '\r'; '\n'; '\012' ] then
-      go (i + 1)
-    else i
+  let cps = Fs.decode_utf8 s in
+  let rec drop = function
+    | cp :: rest when is_pattern_whitespace cp -> drop rest
+    | rest -> rest
   in
-  String.sub s (go 0) (n - go 0)
+  Fs.encode_utf8 (drop cps)
 
 let trim_end_ws s =
-  let rec go i =
-    if i > 0 && List.mem s.[i - 1] [ ' '; '\t'; '\r'; '\n'; '\012' ]
-    then go (i - 1)
-    else i
+  let cps = List.rev (Fs.decode_utf8 s) in
+  let rec drop = function
+    | cp :: rest when is_pattern_whitespace cp -> drop rest
+    | rest -> rest
   in
-  String.sub s 0 (go (String.length s))
+  Fs.encode_utf8 (List.rev (drop cps))
 
 let trim_ws s = trim_end_ws (trim_start_ws s)
 
