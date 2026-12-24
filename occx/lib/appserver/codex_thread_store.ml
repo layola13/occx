@@ -124,6 +124,18 @@ type thread = {
      through their parent (thread_processor 541) *)
   mutable subagent_thread_spawn : bool;
   mutable multi_agent_version : string option;
+  (* SessionSource as stored in session_meta (protocol.rs
+     lowercase/snake wire: "vscode", {"subagent":{"thread_spawn":
+     {...}}}); thread_json converts to the app-server Thread
+     source shape ({"subAgent":{"thread_spawn":{...}}}). *)
+  mutable source : J.t;
+  (* Saved top-level runtime workspace roots (session_meta /
+     thread_settings_applied); None = unknown (default [cwd]),
+     Some [] = explicitly no roots (542 root restore). *)
+  mutable runtime_workspace_roots : string list option;
+  (* cwd recorded alongside the saved roots, for resume
+     retargeting (replace_path_and_deduplicate). *)
+  mutable saved_roots_cwd : string option;
 }
 
 type section = { section_id : string; mutable section_name : string }
@@ -375,6 +387,9 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       isolated = false;
       subagent_thread_spawn = false;
       multi_agent_version = None;
+      source = J.String "vscode";
+      runtime_workspace_roots = None;
+      saved_roots_cwd = None;
     }
 
 let find store id = Hashtbl.find_opt store.threads id
@@ -390,6 +405,51 @@ let list_threads store ~archived =
   |> List.filter_map (find store)
   |> List.filter (fun t -> t.archived = archived)
   |> List.rev (* newest first, upstream thread/list default sort *)
+
+(* App-server Thread.source shape from the stored SessionSource:
+   plain kinds stay strings; subagent variants become
+   {"subAgent": {"thread_spawn": {...snake fields with
+   agent_path/agent_nickname/agent_role nulls}}} (oracle read of
+   a crafted subagent rollout). *)
+let thread_source_json thread =
+  match thread.source with
+  | J.Object [ ("subagent", J.Object [ (variant, payload) ]) ] ->
+      let payload =
+        match (variant, payload) with
+        | "thread_spawn", J.Object fields ->
+            let ensure key fields =
+              if List.mem_assoc key fields then fields
+              else fields @ [ (key, J.Null) ]
+            in
+            J.Object
+              (fields |> ensure "agent_path" |> ensure "agent_nickname"
+             |> ensure "agent_role")
+        | _ -> payload
+      in
+      J.Object [ ("subAgent", J.Object [ (variant, payload) ]) ]
+  | other -> other
+
+(* Source-kind classification for thread/list sourceKinds
+   (filters.rs source_kind_matches + interactive default). *)
+let source_kind_of thread =
+  match thread.source with
+  | J.String "cli" -> "cli"
+  | J.String "vscode" -> "vscode"
+  | J.String "exec" -> "exec"
+  | J.String "mcp" -> "appServer"
+  | J.Object [ ("subagent", J.Object [ (variant, _) ]) ] -> (
+      match variant with
+      | "review" -> "subAgentReview"
+      | "compact" -> "subAgentCompact"
+      | "thread_spawn" -> "subAgentThreadSpawn"
+      | _ -> "subAgentOther")
+  | J.Object [ ("subagent", J.String _) ] -> "subAgentOther"
+  | _ -> "unknown"
+
+let effective_roots thread =
+  match thread.runtime_workspace_roots with
+  | Some roots -> roots
+  | None -> [ thread.cwd ]
 
 let thread_status_json thread =
   if not thread.loaded then P.thread_status_not_loaded
@@ -502,7 +562,9 @@ let thread_json ~cli_version ?(include_turns = true)
               ("environmentId", J.String "local");
               ("cwd", J.String thread.cwd);
               ( "runtimeWorkspaceRoots",
-                J.Array [ J.String thread.cwd ] );
+                J.Array
+                  (List.map (fun root -> J.String root)
+                     (effective_roots thread)) );
             ];
         ]
     else J.Null
@@ -544,9 +606,14 @@ let thread_json ~cli_version ?(include_turns = true)
       ("cwd", J.String thread.cwd);
       ("cliVersion", J.String cli_version);
       ("originator", J.opt_string thread.originator);
-      ("source", J.String "vscode");
+      ("source", thread_source_json thread);
       ( "canAcceptDirectInput",
-        if thread.loaded && not stored then J.Bool true else J.Null );
+        if thread.loaded && not stored then
+          J.Bool
+            (not
+               (thread.subagent_thread_spawn
+               && thread.multi_agent_version = Some "v2"))
+        else J.Null );
       ("threadSource", J.Null);
       ("agentNickname", J.Null);
       ("agentRole", J.Null);
@@ -834,7 +901,7 @@ let session_meta_payload ~thread ~cli_version ~originator =
       ("cwd", J.String thread.cwd);
       ("originator", J.String originator);
       ("cli_version", J.String cli_version);
-      ("source", P.session_source_to_json P.default_session_source);
+      ("source", thread.source);
       ("history_mode", J.String thread.history_mode);
       ("model_provider", J.String thread.model_provider);
     ]
@@ -847,6 +914,21 @@ let session_meta_payload ~thread ~cli_version ~originator =
   let fields =
     match thread.parent_thread_id with
     | Some id -> fields @ [ ("parent_thread_id", J.String id) ]
+    | None -> fields
+  in
+  let fields =
+    match thread.runtime_workspace_roots with
+    | Some roots ->
+        fields
+        @ [
+            ( "runtime_workspace_roots",
+              J.Array (List.map (fun root -> J.String root) roots) );
+          ]
+    | None -> fields
+  in
+  let fields =
+    match thread.multi_agent_version with
+    | Some version -> fields @ [ ("multi_agent_version", J.String version) ]
     | None -> fields
   in
   J.Object fields
@@ -1413,12 +1495,48 @@ let thread_of_rollout_lines lines : (thread, string) result =
               subagent_thread_spawn =
                 (match J.find "source" payload with
                 | Some source -> (
-                    match J.find "subAgent" source with
-                    | Some sub -> J.find "threadSpawn" sub <> None
+                    (* stored wire is lowercase/snake
+                       ({"subagent":{"thread_spawn":...}});
+                       accept the app-server camel shape too *)
+                    let sub =
+                      match J.find "subagent" source with
+                      | Some _ as found -> found
+                      | None -> J.find "subAgent" source
+                    in
+                    match sub with
+                    | Some sub ->
+                        J.find "thread_spawn" sub <> None
+                        || J.find "threadSpawn" sub <> None
                     | None -> false)
                 | None -> false);
               multi_agent_version =
                 J.string_field "multi_agent_version" payload;
+              source =
+                (match J.find "source" payload with
+                | Some (J.Object [ ("subAgent", sub) ]) ->
+                    (* normalize app-server camel shape to the
+                       stored wire *)
+                    let sub =
+                      match sub with
+                      | J.Object [ ("threadSpawn", payload) ] ->
+                          J.Object [ ("thread_spawn", payload) ]
+                      | other -> other
+                    in
+                    J.Object [ ("subagent", sub) ]
+                | Some source -> source
+                | None -> J.String "vscode");
+              runtime_workspace_roots =
+                (match J.find "runtime_workspace_roots" payload with
+                | Some (J.Array items) ->
+                    Some
+                      (List.filter_map
+                         (function J.String root -> Some root | _ -> None)
+                         items)
+                | _ -> None);
+              saved_roots_cwd =
+                (match J.find "runtime_workspace_roots" payload with
+                | Some (J.Array _) -> J.string_field "cwd" payload
+                | _ -> None);
             }
           in
           let current = ref None in
@@ -1607,7 +1725,31 @@ let thread_of_rollout_lines lines : (thread, string) result =
                        with
                       | Some provider ->
                           thread.model_provider <- provider
-                      | None -> ())
+                      | None -> ());
+                      (* owned settings snapshot: cwd + roots
+                         restore together; a snapshot without
+                         roots does not resurrect session_meta
+                         roots (542) *)
+                      (match J.string_field "cwd" settings with
+                      | Some cwd -> thread.cwd <- cwd
+                      | None -> ());
+                      (match
+                         J.find "runtime_workspace_roots" settings
+                       with
+                      | Some (J.Array items) ->
+                          thread.runtime_workspace_roots <-
+                            Some
+                              (List.filter_map
+                                 (function
+                                   | J.String root -> Some root
+                                   | _ -> None)
+                                 items);
+                          thread.saved_roots_cwd <-
+                            J.string_field "cwd" settings
+                      | Some J.Null ->
+                          thread.runtime_workspace_roots <- None;
+                          thread.saved_roots_cwd <- None
+                      | _ -> ())
                   | None -> ())
               | _ -> ())
             lines;

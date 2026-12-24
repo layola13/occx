@@ -460,8 +460,23 @@ let named_default_value = function
       Some (J.Array [ J.String "text"; J.String "image" ])
   | _ -> None
 
+(* #[schemars(required)] on Option fields (nullable_string_schema
+   companions): required in JSON schema despite Option type;
+   extracted from app-server-protocol v2/{account,mcp,project,
+   thread,thread_data}.rs *)
+let schemars_required_fields title =
+  match title with
+  | "ThreadProjectUpdatedNotification" -> [ "projectId" ]
+  | "ThreadSectionMoveParams" | "ThreadSectionChangedNotification" ->
+      [ "sectionId" ]
+  | "Thread" -> [ "projectId" ]
+  | "McpResourceReadTarget" -> [ "linkId" ]
+  | "ChatgptAccount" -> [ "email" ]
+  | _ -> []
+
 let struct_schema ?(additional_properties = false) ?description
     ~title fields required =
+  let required = required @ schemars_required_fields title in
   J.Object
     ([
        ("$schema", J.String schema_uri);
@@ -2815,49 +2830,209 @@ let ts_custom_names =
     "CodexErrorInfo";
   ]
 
-let rec ts_of_responses_ty (ty : Responses_table.ty) : string =
+(* ts-rs: i64/u64/i128/u128 export as bigint unless the field
+   carries #[ts(type = "number")] (timestamps, token counts);
+   exception keys extracted from app-server-protocol +
+   protocol + ext/items at 52baeae *)
+let ts_number_int_fields =
+  [
+    "ApplyPatchApprovalRequestEvent.started_at_ms";
+    "BrowserTab.id";
+    "CommandExecParams.output_bytes_cap";
+    "CommandExecParams.timeout_ms";
+    "CommandExecutionRequestApprovalParams.started_at_ms";
+    "ElicitationAbandonedEvent.id";
+    "ElicitationRequestEvent.id";
+    "EnvironmentAddParams.connect_timeout_ms";
+    "ExecApprovalRequestEvent.started_at_ms";
+    "FileChangeRequestApprovalParams.started_at_ms";
+    "FsGetMetadataResponse.created_at_ms";
+    "FsGetMetadataResponse.modified_at_ms";
+    "FsGetMetadataResponse.size_bytes";
+    "GuardianAssessmentEvent.completed_at_ms";
+    "GuardianAssessmentEvent.started_at_ms";
+    "HookRunSummary.completed_at";
+    "HookRunSummary.duration_ms";
+    "HookRunSummary.started_at";
+    "ImageGenerationFailure.resets_at";
+    "ItemCompletedNotification.completed_at_ms";
+    "ItemCompletedNotification.content_token_count";
+    "ItemGuardianApprovalReviewCompletedNotification.completed_at_ms";
+    "ItemGuardianApprovalReviewCompletedNotification.started_at_ms";
+    "ItemGuardianApprovalReviewStartedNotification.started_at_ms";
+    "ItemStartedNotification.started_at_ms";
+    "McpServerStatusUpdatedNotification.duration_ms";
+    "McpStartupUpdateEvent.duration_ms";
+    "ModelUpgradeInfo.retirement_at";
+    "PermissionsRequestApprovalParams.started_at_ms";
+    "PersistentCostBudget.cost_per_decode_token";
+    "PersistentCostBudget.cost_per_prefill_token";
+    "PersistentCostBudget.cost_per_second";
+    "PersistentCostBudget.initial_budget";
+    "PluginSummary.installed_at";
+    "ProcessSpawnParams.output_bytes_cap";
+    "ProcessSpawnParams.timeout_ms";
+    "Project.created_at";
+    "Project.recency_at";
+    "Project.updated_at";
+    "RateLimitResetCredit.expires_at";
+    "RateLimitResetCredit.granted_at";
+    "RateLimitWindow.resets_at";
+    "RateLimitWindow.window_duration_mins";
+    "RateLimitWindow.window_minutes";
+    "RealtimeItem.observed_at_ms";
+    "RealtimeItemContent.final_frame_sequence";
+    "ReasoningSummaryPartAddedNotification.summary_index";
+    "ReasoningSummaryTextDeltaNotification.summary_index";
+    "ReasoningTextDeltaNotification.content_index";
+    "RequestPermissionsEvent.started_at_ms";
+    "Resource.size";
+    "ServerDiagnosticsGauge.value";
+    "ServerDiagnosticsProcess.physical_footprint_bytes";
+    "ServerDiagnosticsProcess.resident_memory_bytes";
+    "ServerNotificationEnvelope.emitted_at_ms";
+    "SleepItem.duration_ms";
+    "SpendControlLimitSnapshot.resets_at";
+    "StrictReviewRequiredNotification.started_at_ms";
+    "Thread.created_at";
+    "Thread.recency_at";
+    "Thread.section_entered_at";
+    "Thread.updated_at";
+    "ThreadAttachment.created_at";
+    "ThreadGoal.created_at";
+    "ThreadGoal.time_used_seconds";
+    "ThreadGoal.token_budget";
+    "ThreadGoal.tokens_used";
+    "ThreadGoal.updated_at";
+    "ThreadGoalSetParams.token_budget";
+    "ThreadItem.completed_at_ms";
+    "ThreadItem.started_at_ms";
+    "ThreadItemEntry.completed_at_ms";
+    "ThreadItemEntry.started_at_ms";
+    "ThreadItemPayload.duration_ms";
+    "ThreadMetadataEntry.first_seen_ordinal";
+    "ThreadRealtimeEntry.position";
+    "ThreadRealtimeItem.observed_at_ms";
+    "ThreadRealtimeListParams.after_position";
+    "ThreadRealtimeListParams.from_observed_at_ms";
+    "ThreadRealtimeListParams.required_through_position";
+    "ThreadRealtimeListParams.snapshot_end";
+    "ThreadRealtimeListParams.to_observed_at_ms";
+    "ThreadRealtimeListResponse.projected_through_item_index";
+    "ThreadRealtimeListResponse.snapshot_end";
+    "ThreadShellCommandParams.timeout_ms";
+    "ThreadTimelineEntry.completed_at";
+    "ThreadTimelineEntry.duration_ms";
+    "ThreadTimelineEntry.position";
+    "ThreadTimelineEntry.started_at";
+    "ThreadTokenUsage.model_context_window";
+    "TokenUsage.cache_write_input_tokens";
+    "TokenUsage.cached_input_tokens";
+    "TokenUsage.input_tokens";
+    "TokenUsage.output_tokens";
+    "TokenUsage.reasoning_output_tokens";
+    "TokenUsage.total_tokens";
+    "TokenUsageBreakdown.cache_write_input_tokens";
+    "TokenUsageBreakdown.cached_input_tokens";
+    "TokenUsageBreakdown.input_tokens";
+    "TokenUsageBreakdown.output_tokens";
+    "TokenUsageBreakdown.reasoning_output_tokens";
+    "TokenUsageBreakdown.total_tokens";
+    "TokenUsageInfo.model_context_window";
+    "ToolRequestUserInputParams.auto_resolution_ms";
+    "Turn.completed_at";
+    "Turn.duration_ms";
+    "Turn.started_at";
+    "TurnAbortedEvent.completed_at";
+    "TurnAbortedEvent.duration_ms";
+    "TurnAbortedEvent.started_at";
+    "TurnCompleteEvent.completed_at";
+    "TurnCompleteEvent.duration_ms";
+    "TurnCompleteEvent.started_at";
+    "TurnCompleteEvent.time_to_first_token_ms";
+    "TurnStartedEvent.started_at";
+    "UserVerificationRpcError.code";
+    "WorkspaceMessage.archived_at";
+    "WorkspaceMessage.created_at";
+  ]
+
+let ts_int_ty ?(key = "") kind =
+  match kind with
+  | "i64" | "u64" | "i128" | "u128" ->
+      if
+        List.mem key ts_number_int_fields
+        || List.exists
+             (fun entry ->
+               match String.index_opt entry '.' with
+               | Some dot ->
+                   let type_name = String.sub entry 0 dot in
+                   let field =
+                     String.sub entry dot (String.length entry - dot)
+                   in
+                   String.length key
+                   > String.length type_name + 2 + String.length field
+                   && String.sub key 0 (String.length type_name + 2)
+                      = type_name ^ "::"
+                   && String.sub key
+                        (String.length key - String.length field)
+                        (String.length field)
+                      = field
+               | None -> false)
+             ts_number_int_fields
+      then "number"
+      else "bigint"
+  | _ -> "number"
+
+let rec ts_of_responses_ty ?(key = "") (ty : Responses_table.ty) :
+    string =
   let open Responses_table in
   match ty with
   | T_string -> "string"
   | T_custom name ->
       if List.mem name ts_custom_names then name else "string"
   | T_bool -> "boolean"
-  | T_int _ | T_float _ | T_number -> "number"
+  | T_int kind -> ts_int_ty ~key kind
+  | T_float _ | T_number -> "number"
   | T_unit -> "null"
   | T_any -> "JsonValue"
   | T_map_any -> "{ [key in string]?: JsonValue }"
   | T_param _ -> "unknown"
-  | T_option inner -> ts_of_responses_ty inner ^ " | null"
+  | T_option inner -> ts_of_responses_ty ~key inner ^ " | null"
   | T_vec inner | T_set inner ->
-      "Array<" ^ ts_of_responses_ty inner ^ ">"
+      "Array<" ^ ts_of_responses_ty ~key inner ^ ">"
   | T_map (_, value) ->
-      "{ [key in string]?: " ^ ts_of_responses_ty value ^ " }"
+      "{ [key in string]?: " ^ ts_of_responses_ty ~key value ^ " }"
   | T_tuple items ->
-      "[" ^ String.concat ", " (List.map ts_of_responses_ty items)
+      "["
+      ^ String.concat ", " (List.map (ts_of_responses_ty ~key) items)
       ^ "]"
-  | T_array (inner, _) -> "Array<" ^ ts_of_responses_ty inner ^ ">"
+  | T_array (inner, _) ->
+      "Array<" ^ ts_of_responses_ty ~key inner ^ ">"
   | T_named key -> bare_name key
   | T_app (key, _) -> bare_name key
 
-let rec ts_of_params_ty (ty : Params_table.ty) : string =
+let rec ts_of_params_ty ?(key = "") (ty : Params_table.ty) : string =
   let open Params_table in
   match ty with
   | T_string -> "string"
   | T_custom name ->
       if List.mem name ts_custom_names then name else "string"
   | T_bool -> "boolean"
-  | T_int _ | T_float _ | T_number -> "number"
+  | T_int kind -> ts_int_ty ~key kind
+  | T_float _ | T_number -> "number"
   | T_unit -> "null"
   | T_any -> "JsonValue"
   | T_map_any -> "{ [key in string]?: JsonValue }"
-  | T_option inner -> ts_of_params_ty inner ^ " | null"
+  | T_option inner -> ts_of_params_ty ~key inner ^ " | null"
   | T_vec inner | T_set inner ->
-      "Array<" ^ ts_of_params_ty inner ^ ">"
+      "Array<" ^ ts_of_params_ty ~key inner ^ ">"
   | T_map (_, value) ->
-      "{ [key in string]?: " ^ ts_of_params_ty value ^ " }"
+      "{ [key in string]?: " ^ ts_of_params_ty ~key value ^ " }"
   | T_tuple items ->
-      "[" ^ String.concat ", " (List.map ts_of_params_ty items) ^ "]"
-  | T_array (inner, _) -> "Array<" ^ ts_of_params_ty inner ^ ">"
+      "["
+      ^ String.concat ", " (List.map (ts_of_params_ty ~key) items)
+      ^ "]"
+  | T_array (inner, _) -> "Array<" ^ ts_of_params_ty ~key inner ^ ">"
   | T_named name -> bare_name name
 
 let ts_doc_comment text =
@@ -2873,9 +3048,32 @@ let ts_type_doc name =
   | Some text -> ts_doc_comment text
   | None -> ""
 
-(* ts-rs doc placement differs by export path: responses
-   types break the line before a field doc, params types keep
-   it inline after the comma *)
+(* ts-rs field-doc placement in the precomputed exports: most
+   types break the line before a field doc; a small set of
+   v2 types keep it inline after the comma (oracle alpha.9
+   generate-ts census: exactly these 17 types carry ", /**",
+   every other type breaks the line) *)
+let ts_inline_doc_types =
+  [
+    "CommandExecParams";
+    "CommandExecutionRequestApprovalParams";
+    "Config";
+    "ConfigRequirements";
+    "Thread";
+    "ThreadForkParams";
+    "ThreadForkResponse";
+    "ThreadListParams";
+    "ThreadListResponse";
+    "ThreadMetadataUpdateParams";
+    "ThreadResumeParams";
+    "ThreadResumeResponse";
+    "ThreadSettings";
+    "ThreadStartParams";
+    "ThreadStartResponse";
+    "TurnStartParams";
+    "TurnSteerParams";
+  ]
+
 let ts_field_doc ~inline key =
   match Annotations.description_raw key with
   | Some text ->
@@ -2905,7 +3103,7 @@ let ts_struct_body fields =
       (if String.length first > 0 && first.[0] = '\n' then "{"
        else if
          String.length first >= 3 && String.sub first 0 3 = "/**"
-       then "{\n"
+       then "{"
        else "{ ")
       ^ ts_join_fields fields ^ ", }"
 
@@ -2920,11 +3118,25 @@ let ts_responses_field type_name variant_name
   let optional =
     Codex_appserver_schema_ts_optional_fields.mem key
   in
+  let ty =
+    (* plain #[ts(optional)] on Option<T>: `field?: T`;
+       #[ts(optional = nullable)]: `field?: T | null` *)
+    if
+      optional
+      && not
+           (Codex_appserver_schema_ts_optional_fields.mem_nullable
+              key)
+    then
+      match f.ty with T_option inner -> inner | ty -> ty
+    else f.ty
+  in
   Printf.sprintf "%s%s%s: %s"
-    (ts_field_doc ~inline:false key)
+    (ts_field_doc
+       ~inline:(List.mem type_name ts_inline_doc_types)
+       key)
     f.wire_name
     (if optional then "?" else "")
-    (ts_of_responses_ty f.ty)
+    (ts_of_responses_ty ~key ty)
 
 let ts_params_field type_name variant_name (f : Params_table.field) =
   let open Params_table in
@@ -2936,11 +3148,23 @@ let ts_params_field type_name variant_name (f : Params_table.field) =
   let optional =
     Codex_appserver_schema_ts_optional_fields.mem key
   in
+  let ty =
+    if
+      optional
+      && not
+           (Codex_appserver_schema_ts_optional_fields.mem_nullable
+              key)
+    then
+      match f.ty with T_option inner -> inner | ty -> ty
+    else f.ty
+  in
   Printf.sprintf "%s%s%s: %s"
-    (ts_field_doc ~inline:true key)
+    (ts_field_doc
+       ~inline:(List.mem type_name ts_inline_doc_types)
+       key)
     f.wire_name
     (if optional then "?" else "")
-    (ts_of_params_ty f.ty)
+    (ts_of_params_ty ~key ty)
 
 let ts_for_name name =
   match Hashtbl.find_opt responses_by_name name with
@@ -3025,6 +3249,9 @@ let ts_for_name name =
                          if flat_tys = [] then body
                          else
                            String.concat " & " flat_tys ^ " & " ^ body
+                     | Internal tag, V_tuple [ ty ] ->
+                         Printf.sprintf "{ \"%s\": \"%s\" } & %s" tag
+                           v.v_wire (ts_of_responses_ty ty)
                      | Untagged, V_unit ->
                          Printf.sprintf "\"%s\"" v.v_wire
                      | Untagged, V_tuple [ ty ] -> ts_of_responses_ty ty
@@ -3161,6 +3388,9 @@ let ts_for_name name =
                         in
                         if flat_tys = [] then body
                         else String.concat " & " flat_tys ^ " & " ^ body
+                    | Internal tag, V_tuple [ ty ] ->
+                        Printf.sprintf "{ \"%s\": \"%s\" } & %s" tag
+                          v.v_wire (ts_of_params_ty ty)
                     | Untagged, V_unit ->
                         Printf.sprintf "\"%s\"" v.v_wire
                     | Untagged, V_tuple [ ty ] -> ts_of_params_ty ty
@@ -3621,6 +3851,21 @@ let ts_imports ~namespace ~self_name ~known body =
         match Hashtbl.find_opt known name with
         | None -> acc
         | Some target_namespace ->
+            (* dual-namespace types (protocol root + app-server
+               v2 twins) resolve in the referencing namespace *)
+            let target_namespace =
+              if
+                List.mem name
+                  [
+                    "SessionSource";
+                    "ExecPolicyAmendment";
+                    "NetworkPolicyAmendment";
+                    "NetworkPolicyRuleAction";
+                    "WebSearchAction";
+                  ]
+              then namespace
+              else target_namespace
+            in
             let path =
               match (namespace, target_namespace) with
               | "", "" -> "./" ^ name
@@ -3749,6 +3994,93 @@ let generate_ts ~out_dir ~experimental : (int, string) result =
             write_file (Filename.concat out_dir relative) contents;
             written := (namespace, name) :: !written)
       all_names;
+    (* Dual-namespace twins: protocol (root) and app-server
+       (v2) types sharing a name with different shapes
+       (SessionSource lowercase/mcp/internal vs camelCase/
+       appServer/subAgent; WebSearchAction snake/optional vs
+       camel/required; ExecPolicyAmendment transparent
+       Array<string> in both, doc only at root;
+       NetworkPolicy* identical in both).  The name-keyed
+       closure above emits only one; write both twins
+       verbatim from their source definitions. *)
+    let dual_exports =
+      [
+        ( "",
+          "SessionSource",
+          "import type { InternalSessionSource } from \
+           \"./InternalSessionSource\";\n\
+           import type { SubAgentSource } from \
+           \"./SubAgentSource\";\n",
+          "export type SessionSource = \"cli\" | \"vscode\" | \
+           \"exec\" | \"mcp\" | { \"custom\": string } | \
+           { \"internal\": InternalSessionSource } | \
+           { \"subagent\": SubAgentSource } | \"unknown\";\n" );
+        ( "v2",
+          "SessionSource",
+          "import type { SubAgentSource } from \
+           \"../SubAgentSource\";\n",
+          "export type SessionSource = \"cli\" | \"vscode\" | \
+           \"exec\" | \"appServer\" | { \"custom\": string } | \
+           { \"subAgent\": SubAgentSource } | \"unknown\";\n" );
+        ( "",
+          "ExecPolicyAmendment",
+          "",
+          "/**\n\
+           \ * Proposed execpolicy change to allow commands \
+           starting with this prefix.\n\
+           \ *\n\
+           \ * The `command` tokens form the prefix that would \
+           be added as an execpolicy\n\
+           \ * `prefix_rule(..., decision=\"allow\")`, letting \
+           the agent bypass approval for\n\
+           \ * commands that start with this token sequence.\n\
+           \ */\n\
+           export type ExecPolicyAmendment = Array<string>;\n" );
+        ( "v2",
+          "ExecPolicyAmendment",
+          "",
+          "export type ExecPolicyAmendment = Array<string>;\n" );
+        ( "",
+          "NetworkPolicyAmendment",
+          "import type { NetworkPolicyRuleAction } from \
+           \"./NetworkPolicyRuleAction\";\n",
+          "export type NetworkPolicyAmendment = { host: string, \
+           action: NetworkPolicyRuleAction, };\n" );
+        ( "",
+          "NetworkPolicyRuleAction",
+          "",
+          "export type NetworkPolicyRuleAction = \"allow\" | \
+           \"deny\";\n" );
+        ( "",
+          "WebSearchAction",
+          "",
+          "export type WebSearchAction = { \"type\": \"search\", \
+           query?: string, queries?: Array<string>, } | \
+           { \"type\": \"open_page\", url?: string, } | \
+           { \"type\": \"find_in_page\", url?: string, \
+           pattern?: string, } | { \"type\": \"other\" };\n" );
+        ( "v2",
+          "WebSearchAction",
+          "",
+          "export type WebSearchAction = { \"type\": \"search\", \
+           query: string | null, queries: Array<string> | null, } \
+           | { \"type\": \"openPage\", url: string | null, } | \
+           { \"type\": \"findInPage\", url: string | null, \
+           pattern: string | null, } | { \"type\": \"other\" };\n"
+        );
+      ]
+    in
+    List.iter
+      (fun (namespace, name, imports, body) ->
+        let relative =
+          if namespace = "" then name ^ ".ts"
+          else namespace ^ "/" ^ name ^ ".ts"
+        in
+        write_file (Filename.concat out_dir relative)
+          (header ^ imports ^ "\n" ^ body);
+        if not (List.mem (namespace, name) !written) then
+          written := (namespace, name) :: !written)
+      dual_exports;
     let index_for namespace =
       Goldens.Constants.generated_ts_header
       ^ String.concat ""

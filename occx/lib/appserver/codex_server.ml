@@ -358,7 +358,10 @@ let thread_response_tail session (thread : thread_state) =
     ("serviceTier", J.Null);
     ("disabledPluginIds", J.Array []);
     ("cwd", J.String thread.Store.cwd);
-    ("runtimeWorkspaceRoots", J.Array [ J.String thread.Store.cwd ]);
+    ( "runtimeWorkspaceRoots",
+      J.Array
+        (List.map (fun root -> J.String root)
+           (Store.effective_roots thread)) );
     ("instructionSources", J.Array []);
     ("approvalPolicy", thread.Store.approval_policy);
     ("approvalsReviewer", J.String thread.Store.approvals_reviewer);
@@ -752,6 +755,15 @@ let handle_thread_start session id params =
     thread.Store.rollout_path <-
       Store.rollout_path_for ~codex_home:session.config.codex_home
         thread;
+    (match J.find "runtimeWorkspaceRoots" raw with
+    | Some (J.Array items) ->
+        thread.Store.runtime_workspace_roots <-
+          Some
+            (List.filter_map
+               (function J.String root -> Some root | _ -> None)
+               items);
+        thread.Store.saved_roots_cwd <- Some thread.Store.cwd
+    | _ -> ());
     thread.Store.isolated <-
       J.bool_field "isolatedDynamicTools" raw = Some true
       && J.string_field "baseInstructions" raw <> None
@@ -1060,23 +1072,106 @@ let handle_thread_resume session id params =
           when (not history_instantiated)
                && (not thread.Store.loaded)
                && thread.Store.subagent_thread_spawn
-               && thread.Store.multi_agent_version = Some "v2"
-               &&
-               (match thread.Store.parent_thread_id with
-               | Some parent_id -> (
-                   match Store.find session.store parent_id with
-                   | Some parent -> not parent.Store.loaded
-                   | None -> true)
-               | None -> true) ->
+               && thread.Store.multi_agent_version = Some "v2" ->
+            (* ensure_multi_agent_v2_child_loaded: a child that
+               is not in the parent's live agent graph cannot be
+               attached even when the parent thread is loaded
+               (oracle crafted-rollout probe); the live-spawn
+               attach itself is core supply *)
             Error
               "cannot resume an unloaded multi-agent v2 \
                sub-agent through its parent; resume the parent \
                first, or use thread/read to inspect it"
         | other -> other
       in
+      (* 542 workspace-root restore: explicit runtimeWorkspaceRoots
+         win; otherwise saved roots retarget from the saved cwd
+         to an explicit resume cwd (replace_path_and_deduplicate)
+         and validate as absolute local paths, wording verbatim.
+         Running-thread resume keeps its live snapshot. *)
+      let candidate =
+        match candidate with
+        | Ok (thread, _, history_instantiated, _)
+          when (not history_instantiated) && not thread.Store.loaded -> (
+            match J.find "runtimeWorkspaceRoots" raw with
+            | Some (J.Array items) ->
+                thread.Store.runtime_workspace_roots <-
+                  Some
+                    (List.filter_map
+                       (function J.String root -> Some root | _ -> None)
+                       items);
+                thread.Store.saved_roots_cwd <-
+                  Some
+                    (Option.value p.P.cwd ~default:thread.Store.cwd);
+                candidate
+            | _ -> (
+                match thread.Store.runtime_workspace_roots with
+                | None -> candidate
+                | Some saved_roots ->
+                    let saved_cwd =
+                      Option.value thread.Store.saved_roots_cwd
+                        ~default:thread.Store.cwd
+                    in
+                    let resume_cwd =
+                      Option.value p.P.cwd ~default:saved_cwd
+                    in
+                    let retarget root =
+                      if root = saved_cwd then resume_cwd
+                      else if
+                        String.length root > String.length saved_cwd
+                        && String.sub root 0
+                             (String.length saved_cwd + 1)
+                           = saved_cwd ^ "/"
+                      then
+                        resume_cwd
+                        ^ String.sub root (String.length saved_cwd)
+                            (String.length root
+                           - String.length saved_cwd)
+                      else root
+                    in
+                    let restored =
+                      List.fold_right
+                        (fun root acc ->
+                          let root = retarget root in
+                          if List.mem root acc then acc else root :: acc)
+                        saved_roots []
+                    in
+                    match
+                      List.find_opt
+                        (fun root -> Filename.is_relative root)
+                        restored
+                    with
+                    | Some root ->
+                        Error
+                          ("\x00invalid-params\x00"
+                          ^ Printf.sprintf
+                             "cannot restore workspace root `%s` on \
+                              this host: path is not absolute: %s. \
+                              Pass `runtimeWorkspaceRoots` with \
+                              valid local paths or an empty list."
+                             root root)
+                    | None ->
+                        thread.Store.runtime_workspace_roots <-
+                          Some restored;
+                        thread.Store.saved_roots_cwd <-
+                          Some resume_cwd;
+                        candidate))
+        | other -> other
+      in
       match candidate with
       | Error message ->
-          [ respond_error id (R.invalid_request message) ]
+          let marker = "\x00invalid-params\x00" in
+          if
+            String.length message > String.length marker
+            && String.sub message 0 (String.length marker) = marker
+          then
+            [
+              respond_error id
+                (R.invalid_params
+                   (String.sub message (String.length marker)
+                      (String.length message - String.length marker)));
+            ]
+          else [ respond_error id (R.invalid_request message) ]
       | Ok (thread, paginated_resume, history_instantiated, history_preview) ->
           (* overrides restore only on a fresh load; resuming a
              running thread keeps its live snapshot

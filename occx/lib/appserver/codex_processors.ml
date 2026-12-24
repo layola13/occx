@@ -1245,6 +1245,15 @@ let dispatch ctx id wire raw_params =
             end
             else false
           in
+          (match J.find "runtimeWorkspaceRoots" params with
+          | Some (J.Array items) ->
+              fork.Store.runtime_workspace_roots <-
+                Some
+                  (List.filter_map
+                     (function J.String root -> Some root | _ -> None)
+                     items);
+              fork.Store.saved_roots_cwd <- Some fork.Store.cwd
+          | _ -> ());
           fork.Store.rollout_path <-
             Store.rollout_path_for ~codex_home:ctx.codex_home fork;
           if not fork_ephemeral then
@@ -1287,7 +1296,9 @@ let dispatch ctx id wire raw_params =
                     ("disabledPluginIds", J.Array []);
                     ("cwd", J.String fork.Store.cwd);
                     ( "runtimeWorkspaceRoots",
-                      J.Array [ J.String fork.Store.cwd ] );
+                      J.Array
+                        (List.map (fun root -> J.String root)
+                           (Store.effective_roots fork)) );
                     ("instructionSources", J.Array []);
                     ("approvalPolicy", fork.Store.approval_policy);
                     ( "approvalsReviewer",
@@ -1914,13 +1925,28 @@ let dispatch ctx id wire raw_params =
                | None | Some [] -> true
                | Some providers ->
                    List.mem thread.Store.model_provider providers)
-        |> List.filter (fun _thread ->
-               (* stored source is vscode for app-server threads
-                  (thread_from_stored_thread); sourceKinds cli
-                  therefore matches nothing here *)
+        |> List.filter (fun thread ->
+               (* filters.rs compute_source_filters: default and
+                  empty sourceKinds mean interactive sources
+                  (cli/vscode); a parent/ancestor-scoped list
+                  without sourceKinds is unfiltered; explicit
+                  kinds match source_kind_matches (appServer =
+                  mcp, subAgent = any subagent variant) *)
+               let parent_scoped =
+                 str_field params "parentThreadId" <> None
+                 || str_field params "ancestorThreadId" <> None
+               in
                match string_list "sourceKinds" with
-               | None | Some [] -> true
-               | Some kinds -> List.mem "vscode" kinds)
+               | None | Some [] ->
+                   parent_scoped
+                   || List.mem (Store.source_kind_of thread)
+                        [ "cli"; "vscode" ]
+               | Some kinds ->
+                   let kind = Store.source_kind_of thread in
+                   List.mem kind kinds
+                   || (List.mem "subAgent" kinds
+                      && String.length kind > 8
+                      && String.sub kind 0 8 = "subAgent"))
         |> List.filter (fun thread ->
                match str_field params "searchTerm" with
                | None -> true
@@ -1955,6 +1981,25 @@ let dispatch ctx id wire raw_params =
                | Some parent ->
                    thread.Store.parent_thread_id = Some parent
                    || thread.Store.forked_from_id = Some parent)
+        |> List.filter (fun (thread : Store.thread) ->
+               match str_field params "ancestorThreadId" with
+               | None -> true
+               | Some ancestor ->
+                   let rec is_descendant (current : Store.thread) depth
+                       =
+                     depth < 64
+                     &&
+                     match current.Store.parent_thread_id with
+                     | Some parent ->
+                         parent = ancestor
+                         ||
+                         (match Store.find ctx.store parent with
+                         | Some parent_thread ->
+                             is_descendant parent_thread (depth + 1)
+                         | None -> false)
+                     | None -> false
+                   in
+                   is_descendant thread 0)
         |> List.filter (fun (thread : Store.thread) ->
                match str_field params "sectionId" with
                | None -> true

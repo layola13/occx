@@ -1513,5 +1513,173 @@ for line in sys.stdin:
     (text_contains "Thread/injectItemsRequest"
        (read_text (Filename.concat schema_dir "ClientRequest.json")));
 
+  (* differential fix round 9: schema doc placement + dual
+     namespace twins + schemars required *)
+  check "schema TS params doc newline placement"
+    (text_contains ",\n/**"
+       (read_text
+          (Filename.concat (schema_dir ^ "-ts")
+             "v2/ChatgptAuthTokensRefreshParams.ts"))
+    && text_contains ", /**"
+         (read_text
+            (Filename.concat (schema_dir ^ "-ts")
+               "v2/ThreadListParams.ts")));
+  check "schema TS dual SessionSource twins"
+    (text_contains "\"subagent\""
+       (read_text
+          (Filename.concat (schema_dir ^ "-ts") "SessionSource.ts"))
+    && text_contains "\"appServer\""
+         (read_text
+            (Filename.concat (schema_dir ^ "-ts")
+               "v2/SessionSource.ts")));
+  check "schema JSON schemars required projectId"
+    (text_contains "\"projectId\""
+       (read_text
+          (Filename.concat schema_dir
+             "v2/ThreadProjectUpdatedNotification.json")));
+
+  (* differential fix round 9: daemon update policy parser *)
+  check "daemon update policy parser"
+    (let module D =
+       Codex_appserver.Codex_appserver_daemon_lifecycle_driver
+     in
+     D.updates_allowed_of_text "[features]\ndaemon_updates = false\n"
+     = Ok false
+     && D.updates_allowed_of_text "" = Ok true
+     && Result.is_error
+          (D.updates_allowed_of_text
+             "[features]\ndaemon_updates = 'invalid'\n"));
+
+  (* differential fix round 9: crafted spawn subtree + roots.
+     Rollouts written in the stored wire shape (subagent/
+     thread_spawn source, runtime_workspace_roots) and read
+     back through a fresh session (cold hydration). *)
+  let parent9 = "11111111-1111-4111-8111-111111111111" in
+  let child9 = "22222222-2222-4222-8222-222222222222" in
+  let roots9 = "44444444-4444-4444-8444-444444444444" in
+  let bad9 = "55555555-5555-4555-8555-555555555555" in
+  let write_rollout9 id meta =
+    let dir =
+      Filename.concat test_home "sessions/2026/12/24"
+    in
+    let rec mkdir_p path =
+      if not (Sys.file_exists path) then begin
+        mkdir_p (Filename.dirname path);
+        try Unix.mkdir path 0o755 with Unix.Unix_error _ -> ()
+      end
+    in
+    mkdir_p dir;
+    let oc =
+      open_out_bin
+        (Filename.concat dir
+           ("rollout-2026-12-24T00-00-00-" ^ id ^ ".jsonl"))
+    in
+    output_string oc meta;
+    output_string oc
+      "\n{\"timestamp\":\"2026-12-24T00:00:00.000Z\",\"type\":\
+       \"event_msg\",\"payload\":{\"type\":\"turn_started\",\
+       \"turn_id\":\"turn-9\"}}\n\
+       {\"timestamp\":\"2026-12-24T00:00:00.000Z\",\"type\":\
+       \"response_item\",\"payload\":{\"type\":\"message\",\
+       \"role\":\"user\",\"content\":[{\"type\":\"input_text\",\
+       \"text\":\"hello\"}]}}\n\
+       {\"timestamp\":\"2026-12-24T00:00:00.000Z\",\"type\":\
+       \"event_msg\",\"payload\":{\"type\":\"turn_complete\",\
+       \"turn_id\":\"turn-9\"}}\n";
+    close_out oc
+  in
+  let meta9 id extra =
+    Printf.sprintf
+      "{\"timestamp\":\"2026-12-24T00:00:00.000Z\",\"ordinal\":0,\
+       \"type\":\"session_meta\",\"payload\":{\"session_id\":%S,\
+       \"id\":%S,\"timestamp\":\"2026-12-24T00:00:00.000Z\",\
+       \"cwd\":\"/tmp\",\"originator\":\"probe\",\
+       \"cli_version\":\"0.164.0-alpha.9\",\"source\":\"vscode\",\
+       \"model_provider\":\"openai\",\"history_mode\":\"legacy\"%s}}"
+      id id extra
+  in
+  write_rollout9 parent9 (meta9 parent9 "");
+  write_rollout9 child9
+    (Printf.sprintf
+       "{\"timestamp\":\"2026-12-24T00:00:00.000Z\",\"ordinal\":0,\
+        \"type\":\"session_meta\",\"payload\":{\"session_id\":%S,\
+        \"id\":%S,\"timestamp\":\"2026-12-24T00:00:00.000Z\",\
+        \"cwd\":\"/tmp\",\"originator\":\"probe\",\
+        \"cli_version\":\"0.164.0-alpha.9\",\
+        \"source\":{\"subagent\":{\"thread_spawn\":\
+        {\"parent_thread_id\":%S,\"depth\":1}}},\
+        \"model_provider\":\"openai\",\"history_mode\":\"legacy\",\
+        \"parent_thread_id\":%S,\"multi_agent_version\":\"v2\"}}"
+       parent9 child9 parent9 parent9);
+  write_rollout9 roots9
+    (meta9 roots9
+       ",\"cwd\":\"/tmp/work\",\"runtime_workspace_roots\":\
+        [\"/tmp/work\",\"/tmp/other\"]");
+  write_rollout9 bad9
+    (meta9 bad9
+       ",\"runtime_workspace_roots\":[\"relative/path\"]");
+  let session9 = S.create_session test_config in
+  ignore
+    (feed session9
+       {|{"id":900,"method":"initialize","params":{"clientInfo":{"name":"selftest","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+  ignore (feed session9 {|{"method":"initialized"}|});
+  check "list default excludes subagent child"
+    (let lines =
+       feed session9
+         (Printf.sprintf
+            {|{"id":901,"method":"thread/list","params":{"includedThreadIds":[%S,%S],"limit":100}}|}
+            parent9 child9)
+     in
+     contains7 parent9 lines && not (contains7 child9 lines));
+  check "list parentThreadId includes subagent child source"
+    (let lines =
+       feed session9
+         (Printf.sprintf
+            {|{"id":902,"method":"thread/list","params":{"parentThreadId":%S}}|}
+            parent9)
+     in
+     contains7 child9 lines && contains7 "\"subAgent\"" lines);
+  check "resume v2 child through parent wording"
+    (contains7 "cannot resume an unloaded multi-agent v2"
+       (feed session9
+          (Printf.sprintf
+             {|{"id":903,"method":"thread/resume","params":{"threadId":%S}}|}
+             child9)));
+  check "resume restores workspace roots"
+    (contains7
+       "\"runtimeWorkspaceRoots\":[\"/tmp/work\",\"/tmp/other\"]"
+       (feed session9
+          (Printf.sprintf
+             {|{"id":904,"method":"thread/resume","params":{"threadId":%S}}|}
+             roots9)));
+  check "resume invalid saved root wording and code"
+    (let lines =
+       feed session9
+         (Printf.sprintf
+            {|{"id":905,"method":"thread/resume","params":{"threadId":%S}}|}
+            bad9)
+     in
+     contains7 "cannot restore workspace root `relative/path`" lines
+     && contains7 "\"code\":-32602" lines);
+  check "archive spawn subtree notification order"
+    (let lines =
+       feed session9
+         (Printf.sprintf
+            {|{"id":906,"method":"thread/archive","params":{"threadId":%S}}|}
+            parent9)
+     in
+     contains7 "thread/archived" lines
+     && List.length
+          (List.filter
+             (fun line ->
+               let rec go i =
+                 i + 15 <= String.length line
+                 && (String.sub line i 15 = "thread/archived"
+                    || go (i + 1))
+               in
+               go 0)
+             lines)
+        = 2);
+
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

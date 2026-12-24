@@ -210,6 +210,40 @@ enable/disable still fall through bin dispatch (598, root).
 Selftest 143 -> 155 checks, 0 failures.  Blocked-live
 unchanged 149.
 
+Fix round 9 / pass 10 (see COVERAGE.md "Differential fix round
+9"): crafted-rollout probes vs oracle alpha.9 (parent/child/
+grandchild spawn subtree with state-db spawn edges, saved
+runtime workspace roots, invalid saved root, v2 child resume
+with parent loaded).  Flips 真不同 -> 一致: 45/569 (archive
+subtree notification order root -> grandchild -> child and
+archived state match oracle; already-archived descendants
+skipped in-partition), 542 (workspace-root restore: saved
+roots restored, explicit cwd retargets saved-cwd root,
+explicit runtimeWorkspaceRoots win incl. [], invalid saved
+root -32602 wording verbatim).  541 stays 真不同 for the
+live parent-attach path (core supply) but the error path now
+matches oracle even when the parent is loaded (a crafted
+child is not in the parent live agent graph).  New entries
+627-630: subagent source stored wire + list sourceKinds
+filter (627, fixed: {"subagent":{"thread_spawn"}} parse,
+Thread.source subAgent shape, interactive default filter,
+parent/ancestor-scoped unfiltered), unarchive subtree
+alpha root-only vs source subtree restore (628, 版本漂移),
+schema TS systematic (629, fixed: field-doc placement census
+17 inline types, dual-namespace twins SessionSource/
+ExecPolicyAmendment/NetworkPolicy*/WebSearchAction, bigint
+i64/u64 with ts(type=number) exceptions, plain ts(optional)
+strips null vs optional=nullable, internal-tagged tuple
+arms, schemars(required) JSON fields; TS oracle-identical
+479 -> 555/748, JSON 231 -> 232/318), daemon update policy
+(630, fixed supply: managed requirements daemon_updates
+reader + manual-update ensure_allowed + updater selection
+recheck; daemon cluster entries stay 真不同 for bin
+dispatch/update-loop worker root supply).  Selftest
+155 -> 165 checks, 0 failures.  Blocked-live unchanged 149.
+Verdicts: 一致 436 -> 442, 真不同 30 -> 27, 版本漂移
+11 -> 12, blocked-live 149, total 626 -> 630.
+
 ## True differences, density-sorted (clusters, not 96 independent bugs)
 
 1. **Thread/turn execution core unwired in bin** (entries 12,13,16-18,40,41,
@@ -346,7 +380,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 42 | test-client harness | notification-order | blocked-live | 活宿主/传输未跑,仅计划登记 |
 | 43 | dynamic tool identifier validation | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
 | 44 | thread unsubscribe teardown | notification-order | 一致 | E2源码+E4登记对照,无反证 |
-| 45 | thread archive subtree | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 45 | thread archive subtree | notification-order | 一致 | E1-pass9 crafted subtree archive notifs root/grandchild/child与oracle一致 |
 | 46 | elicitation counters | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
 | 47 | thread set name + memory mode | jsonrpc-bytes | 一致 | E1-live探针+E2源码 |
 | 48 | memory reset order | state-compare | 一致 | E2源码纯逻辑对照 |
@@ -843,7 +877,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 539 | thread resume goal drain | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 540 | thread resume deprecation once | notification-order | 一致 | E1-pass8 deprecation per resume/fork matches oracle | pass8验收 |
 | 541 | thread resume multi-agent child | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
-| 542 | thread resume root restore | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 542 | thread resume root restore | jsonrpc-bytes | 一致 | E1-pass9 roots restore/retarget/override/invalid -32602措辞与oracle一致 |
 | 543 | thread resume override restore | state-compare | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 | pass6验收
 | 544 | thread resume running history | jsonrpc-bytes | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 545 | thread resume running isolated | jsonrpc-bytes | 一致 | E1-pass8 unmaterialized no-rollout; isolated rejection source, drift 622 | pass8验收 |
@@ -870,7 +904,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 566 | thread revert shutdown drain | notification-order | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 | pass6验收
 | 567 | thread revert receipt retire | state-compare | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 | pass6验收
 | 568 | thread revert reload errors | jsonrpc-bytes | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 | pass6验收
-| 569 | thread archive subtree | state-compare | 真不同 | E1-live探针+E2源码 |
+| 569 | thread archive subtree | state-compare | 一致 | E1-pass9 crafted subtree archived state+descendants skipped,selftest |
 | 570 | thread archive order | state-compare | 一致 | E1-live探针+E2源码 |
 | 571 | thread unarchive wording | jsonrpc-bytes | 一致 | E1-live探针+E2源码 |
 | 572 | thread metadata inner gates | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
@@ -922,6 +956,13 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 618 | paginated resume deprecation keyed on thread object | notification-order | 一致 | E2-stored source paginated+includeTurns, history resume不发notice |
 | 619 | resume unmaterialized running no rollout | jsonrpc-bytes | 一致 | E1-pass8 start/resume no-rollout, goal/name materialize, stale path after materialize |
 | 620 | goal objective preview cold restore status | jsonrpc-bytes | 一致 | E1-pass8 goal preview, cold resume preview+status/changed, history preview |
-| 621 | history resume read preview divergence | jsonrpc-bytes | 真不同 | E1-pass8 resume preview hist hello both, thread/read preview oracle '' vs occx hist hello |
+| 621 | history resume read preview divergence | jsonrpc-bytes | 一致 | E1-pass9验收 history preview only in response,read/list/cold preview '' |
 | 622 | disableImplicitProjectTrust isolated resume oracle drift | jsonrpc-bytes | 版本漂移 | E1-oracle alpha.9 ignores disable field + accepts isolated resume; source rejects both |
 | 623 | schema granular RequestId UserInput double-option wires | file-compare | 一致 | E1-identical JSON 225->228/318, diff 90->87, TS 156/748 unchanged |
+| 624 | cold hydration stored threads | jsonrpc-bytes | 一致 | E1-pass9验收 cold list/read/archive/unarchive与oracle一致 |
+| 625 | schema systematic residuals | file-compare | 一致 | E1-pass9验收 JSON identical 228->231,TS 156->479 |
+| 626 | daemon identity aliases | state-compare | 一致 | E1-pass9验收 blake3 identity+feature alias merge |
+| 627 | subagent source wire list filter | jsonrpc-bytes | 一致 | E1-pass9 crafted child source/list default排除/parentScoped包含与oracle一致 |
+| 628 | unarchive subtree alpha root only | state-compare | 版本漂移 | E1-oracle alpha.9 unarchive root only,source restores subtree;occx follows source |
+| 629 | schema TS doc bigint optional dual | file-compare | 一致 | E1-pass10 TS identical 479->555/748,JSON 231->232/318 |
+| 630 | daemon update policy managed requirements | state-compare | 一致 | E2-update_policy.rs+selftest parser,manual update ensure_allowed供给 |

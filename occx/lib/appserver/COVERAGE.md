@@ -3530,3 +3530,105 @@ wire semantics):
   binary; managed requirements for daemon update policy;
   core goal continuation runtime (539); rollout core lines
   ownership incl. thread_settings_applied (40/595).
+
+## Differential fix round 9 (T8) / pass 10 acceptance
+
+- Crafted-rollout oracle probes (alpha.9): parent/child/
+  grandchild rollouts in stored wire shape plus state-db
+  threads rows + thread_spawn_edges; saved
+  runtime_workspace_roots; invalid saved root; v2 child
+  resume before/after parent resume.  Archive subtree
+  notifications root -> grandchild -> child and archived
+  DB/file state match occx (45/569 flip).  Unarchive is
+  root-only in alpha.9 while source restores the subtree
+  (new drift entry 628; occx follows source).
+- Subagent source/list (new 627, fixed): session_meta source
+  stored wire is {"subagent":{"thread_spawn":{...}}} (occx
+  previously parsed only the app-server camel shape, so real
+  subagent rollouts never set the v2 guard); thread record
+  now carries source + runtime_workspace_roots +
+  saved_roots_cwd, Thread.source emits the app-server
+  {"subAgent":{"thread_spawn":{...nulls}}} shape,
+  canAcceptDirectInput false for loaded v2 children,
+  session_meta writes source/roots/multi_agent_version back.
+  thread/list sourceKinds implements filters.rs: default/
+  empty = interactive (cli/vscode), parent/ancestor-scoped
+  without sourceKinds unfiltered, explicit kinds match
+  source_kind_matches (appServer=mcp, subAgent=any variant);
+  ancestorThreadId descendant filter added.
+- Root restore (542 flip): thread/start + fork accept
+  runtimeWorkspaceRoots; resume restores saved roots from
+  session_meta/thread_settings_applied (owned snapshot
+  authoritative), explicit runtimeWorkspaceRoots win
+  (incl. []), explicit cwd retargets the saved-cwd root
+  (replace_path_and_deduplicate), invalid saved root
+  rejects -32602 "cannot restore workspace root `X` on
+  this host: path is not absolute: X. Pass
+  `runtimeWorkspaceRoots` with valid local paths or an
+  empty list." verbatim vs oracle.  Response tail and
+  environments report effective roots.  541 error path now
+  matches oracle with parent loaded too (crafted child not
+  in live agent graph); live attach stays core supply.
+- Schema systematic (new 629, fixed; 36/37/319/321/329/593
+  stay 真不同 for bundle definition-set + source-new
+  fields/descriptions): TS field-doc placement census
+  (17 inline types, all others line-break; first-field
+  {/** vs {\n/**), dual-namespace twins written both sides
+  (SessionSource protocol vs app-server shapes,
+  ExecPolicyAmendment transparent Array<string>,
+  NetworkPolicyAmendment/RuleAction, WebSearchAction
+  snake/optional vs camel/required) with referencing-
+  namespace imports, bigint for i64/u64/i128/u128 with
+  #[ts(type="number...")] exception table (118 keys),
+  plain #[ts(optional)] strips the Option null while
+  #[ts(optional = nullable)] keeps it (nullable table
+  extracted), internal-tagged tuple arms
+  {tag: wire} & Payload, JSON #[schemars(required)]
+  Option fields.  TS oracle-identical 479 -> 555/748
+  (occx 810 files, diff 165, oracle-only 31, occx-only
+  93); JSON identical 231 -> 232/318 (diff 83).
+  Remaining TS diff is mostly source-new shape fields;
+  doc-only diff 5 (description drift).
+- Daemon supply (new 630, fixed; daemon cluster
+  32/416/417/420/421/424-427/432/437/439/598 stay 真不同
+  for bin dispatch + update-loop worker root supply):
+  update_policy.rs managed-requirements reader
+  (/etc/codex/requirements.toml then legacy
+  managed_config.toml, [features] daemon_updates, invalid
+  type is a load error), ensure_updates_allowed wired at
+  manual-update entry (lib.rs update order), updater
+  eligibility selection recheck (is_stable + resolved ==
+  selected after supports probe, lib.rs
+  ensure_managed_updater).  Policy parser selftested;
+  ensure_managed_updater/is_bootstrapped consume it.
+- Selftest: 155 -> 165 checks, 0 failures (schema doc/
+  dual/required, daemon policy parser, crafted subtree
+  list/resume/roots/archive in-process).  Live occx binary
+  probe was blocked this round by a parallel cli-line
+  syntax error in the shared tree (bin/main.exe build);
+  oracle probes + in-process selftest are the evidence.
+- Verdicts: 一致 436 -> 442, 真不同 30 -> 27 (flips
+  45/542/569; new 627/629/630 fixed same round, 628
+  drift), 版本漂移 11 -> 12, blocked-live 149, total
+  626 -> 630.  Remaining true clusters: daemon
+  dispatch/machinery (32/416/417/420/421/424-427/432/437/
+  439/598), schema bundle/TS (36/37/319/321/329/593),
+  thread resume concurrency/goal-drain/multi-agent
+  attach (535/536/538/539/541), bespoke abort (80),
+  rollout core lines (40/595).  ococ overlap
+  register-only; no replacement performed this round.
+
+### Root-supply pending flips (coordinator, round 9 update)
+
+- Bin dispatch daemon bootstrap/update/enable-remote-control/
+  disable-remote-control to lifecycle driver run_command /
+  run_command_with_features (598; driver arms match oracle
+  shapes, update entry now policy-gated in-partition).
+- Bin dispatch daemon pid-update-loop worker + update-from-cli
+  replace flow (32); update download/install loop.
+- CLI feature overrides into daemon start/restart; resolved
+  config into appserver entry; sqrequest companion beside
+  binary; cloud managed-requirements bundle into daemon
+  update policy; core goal continuation runtime (539);
+  multi-agent live spawn graph attach (541); rollout core
+  lines ownership incl. thread_settings_applied (40/595).

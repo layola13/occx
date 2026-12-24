@@ -384,10 +384,78 @@ let prepare_install daemon settings =
 
 (* ---------- updater eligibility (ensure_managed_updater) ---------- *)
 
+(* update_policy.rs: managed requirements
+   [features] daemon_updates, default true.  Sources in
+   precedence order (loader/mod.rs): system
+   /etc/codex/requirements.toml, then legacy
+   /etc/codex/managed_config.toml reinterpreted as
+   requirements; cloud bundle requirements are root supply.
+   An invalid (non-bool) value is a load error, not a default. *)
+let updates_allowed_of_text text =
+  let in_features = ref false in
+  let result = ref (Ok true) in
+  List.iter
+    (fun raw_line ->
+      let line = String.trim raw_line in
+      if String.length line > 0 && line.[0] = '[' then
+        in_features := line = "[features]"
+      else if !in_features then
+        match String.index_opt line '=' with
+        | Some eq
+          when String.trim (String.sub line 0 eq) = "daemon_updates" ->
+            let value =
+              String.trim
+                (String.sub line (eq + 1)
+                   (String.length line - eq - 1))
+            in
+            (* strip a trailing comment outside quotes *)
+            let value =
+              match String.index_opt value '#' with
+              | Some _hash when value = "true" || value = "false" ->
+                  value
+              | Some hash ->
+                  String.trim (String.sub value 0 hash)
+              | None -> value
+            in
+            result :=
+              (match value with
+              | "true" -> Ok true
+              | "false" -> Ok false
+              | other ->
+                  Error
+                    (Printf.sprintf
+                       "failed to load managed daemon update \
+                        policy: invalid type: %s, expected a \
+                        boolean for `daemon_updates`"
+                       other))
+        | _ -> ())
+    (String.split_on_char '\n' text);
+  !result
+
+let read_text_opt path =
+  try
+    let ic = open_in_bin path in
+    let text = really_input_string ic (in_channel_length ic) in
+    close_in ic;
+    Some text
+  with Sys_error _ | End_of_file -> None
+
 let update_policy_allowed _daemon =
-  (* managed requirements feature daemon_updates; no managed
-     requirements source is wired in-partition, default true *)
-  Ok true
+  match read_text_opt "/etc/codex/requirements.toml" with
+  | Some text -> updates_allowed_of_text text
+  | None -> (
+      match read_text_opt "/etc/codex/managed_config.toml" with
+      | Some text -> updates_allowed_of_text text
+      | None -> Ok true)
+
+let ensure_updates_allowed daemon =
+  match update_policy_allowed daemon with
+  | Ok true -> Ok ()
+  | Ok false ->
+      Error
+        "Daemon updates are disabled by managed policy \
+         (features.daemon_updates = false)."
+  | Error _ as error -> error
 
 let ensure_managed_updater daemon settings =
   let updater = updater_backend daemon settings in
@@ -424,6 +492,16 @@ let ensure_managed_updater daemon settings =
         | Ok codex_bin ->
             if
               not (Pid_backend.supports_daemon_update_loop codex_bin)
+              || not
+                   (Pid_backend.is_stable_standalone_release
+                      ~codex_home:daemon.codex_home
+                      daemon.managed_bin)
+              || (match
+                    Pid_backend.resolved_managed_codex_bin
+                      daemon.managed_bin
+                  with
+                 | Ok selected -> selected <> codex_bin
+                 | Error _ -> true)
             then
               if
                 Pid_backend.has_latest_selection_marker
@@ -1155,6 +1233,9 @@ let manual_update_supported daemon =
   | _ -> false
 
 let manual_update_request daemon =
+  match ensure_updates_allowed daemon with
+  | Error message -> error_outcome message
+  | Ok () ->
   let socket =
     Pid_backend.manual_update_socket_path
       ~codex_home:daemon.codex_home
