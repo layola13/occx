@@ -22,6 +22,7 @@ module Ema = Codex_config.Codex_config_ema_authority
 module Hooks = Codex_config.Codex_config_hook_handler_config
 module Guardian = Codex_config.Codex_config_guardian_model_policy
 module Mcp = Codex_config.Codex_config_mcp
+module Cloud = Codex_config.Codex_config_cloud_bundle_delivery
 
 let results : (string, bool) Hashtbl.t = Hashtbl.create 192
 
@@ -1479,21 +1480,49 @@ let () =
          (Surface.bundled_skills_enabled
             (skill_layers "[skills.bundled]\nenabled = false\n" "")));
   check "session_flags_can_reenable_user_disabled_path"
-    (let rules =
-       Surface.skill_rules_from_layers
-         (skill_layers
-            "[[skills.config]]\npath = '/skills/a'\nenabled = false\n"
-            "[[skills.config]]\npath = '/skills/a'\nenabled = true\n")
+    (let path = "/codex-home/skills/demo/SKILL.md" in
+     let toggle enabled =
+       "[[skills.config]]\npath = '" ^ path ^ "'\nenabled = " ^ enabled
+       ^ "\n"
      in
-     Surface.skill_enabled rules ~path:"/skills/a" ~name:"a");
+     let rules =
+       Surface.skill_rules_from_layers
+         (skill_layers (toggle "false") (toggle "true"))
+     in
+     rules
+     = [
+         {
+           Ext.selector = Ext.By_path path;
+           enabled = false;
+         };
+         {
+           Ext.selector = Ext.By_path path;
+           enabled = true;
+         };
+       ]
+     && Surface.skill_enabled rules ~path ~name:"demo" = true);
   check "session_flags_can_disable_user_enabled_path"
-    (let rules =
-       Surface.skill_rules_from_layers
-         (skill_layers
-            "[[skills.config]]\npath = '/skills/a'\nenabled = true\n"
-            "[[skills.config]]\npath = '/skills/a'\nenabled = false\n")
+    (let path = "/codex-home/skills/demo/SKILL.md" in
+     let toggle enabled =
+       "[[skills.config]]\npath = '" ^ path ^ "'\nenabled = " ^ enabled
+       ^ "\n"
      in
-     not (Surface.skill_enabled rules ~path:"/skills/a" ~name:"a"));
+     let rules =
+       Surface.skill_rules_from_layers
+         (skill_layers (toggle "true") (toggle "false"))
+     in
+     rules
+     = [
+         {
+           Ext.selector = Ext.By_path path;
+           enabled = true;
+         };
+         {
+           Ext.selector = Ext.By_path path;
+           enabled = false;
+         };
+       ]
+     && Surface.skill_enabled rules ~path ~name:"demo" = false);
 
   check "preserves_name_selectors"
     (Surface.skill_rules_from_layers
@@ -1515,12 +1544,23 @@ let () =
          { Ext.selector = Ext.By_name "github:yeet"; enabled = true };
        ]);
   check "path_rule_disables_selected_path"
-    (let rules =
+    (let path = "/codex-home/disable-by-path/SKILL.md" in
+     let rules =
        Surface.skill_rules_from_layers
-         (skill_layers "[[skills.config]]\npath = '/skills/a'\nenabled = false\n" "")
+         (skill_layers
+            ("[[skills.config]]\npath = '" ^ path ^ "'\nenabled = false\n")
+            "")
      in
-     not (Surface.skill_enabled rules ~path:"/skills/a" ~name:"a")
-     && Surface.skill_enabled rules ~path:"/skills/b" ~name:"b");
+     rules
+     = [
+         {
+           Ext.selector = Ext.By_path path;
+           enabled = false;
+         };
+       ]
+     && not (Surface.skill_enabled rules ~path ~name:"disable-by-path")
+     && Surface.skill_enabled rules
+          ~path:"/codex-home/other/SKILL.md" ~name:"other");
   check "later_name_rule_reenables_path_disabled_skill"
     (let path = "/reenable-by-name/SKILL.md" in
      let rules =
@@ -1617,16 +1657,27 @@ let () =
         | None -> false));
 
   check "tui_session_picker_view_deserializes_from_toml"
-    (match tui_view "[tui]\nsession_picker_view = 'dense'\n" with
-     | Some view -> view.Surface.session_picker_view = Some "dense"
-     | None -> false);
+    ((match tui_view "[tui]\nsession_picker_view = 'dense'\n" with
+      | Some view -> view.Surface.session_picker_view = Some "dense"
+      | None -> false)
+    && (match tui_view "[tui]\nsession_picker_view = 'comfortable'\n" with
+        | Some view -> view.Surface.session_picker_view = Some "comfortable"
+        | None -> false)
+    && (match tui_view "[tui]\n" with
+        | Some view -> view.Surface.session_picker_view = None
+        | None -> false)
+    && tui_view "[tui]\nsession_picker_view = 'compact'\n" = None);
   check "tui_resume_cwd_deserializes_from_toml"
     ((match tui_view "[tui]\nresume_cwd = 'current'\n" with
      | Some view -> view.Surface.resume_cwd = Some "current"
      | None -> false)
+    && (match tui_view "[tui]\nresume_cwd = 'session'\n" with
+        | Some view -> view.Surface.resume_cwd = Some "session"
+        | None -> false)
     && (match tui_view "" with
         | Some view -> view.Surface.resume_cwd = None
-        | None -> false));
+        | None -> false)
+    && tui_view "[tui]\nresume_cwd = 'project'\n" = None);
   check "tui_pet_deserializes_from_toml"
     ((match tui_view "[tui]\npet = 'chefito'\n" with
      | Some view -> view.Surface.pet = Some "chefito"
@@ -1655,7 +1706,7 @@ let () =
   check "empty_tui_table_uses_config_defaults"
     (match tui_view "[tui]\n" with
     | Some view ->
-        view.Surface.notifications = None
+        view.Surface.notifications = Surface.Notifications_enabled true
         && view.Surface.notification_method = "auto"
         && view.Surface.notification_condition = "unfocused"
         && view.Surface.animations && view.Surface.show_tooltips
@@ -1669,18 +1720,36 @@ let () =
         && not view.Surface.vim_mode
     | None -> false);
   check "test_tui_notifications_true"
-    (match tui_view "[tui]\nnotifications = true\n" with
-    | Some view -> view.Surface.notifications = None
-    | None -> false);
+    ((match tui_view "[tui]\nnotifications = true\n" with
+      | Some view ->
+          view.Surface.notifications = Surface.Notifications_enabled true
+      | None -> false)
+    && (match tui_view "[tui]\nnotifications = false\n" with
+        | Some view ->
+            view.Surface.notifications = Surface.Notifications_enabled false
+        | None -> false)
+    && tui_view "[tui]\nnotifications = 'foo'\n" = None
+    && tui_view "[tui]\nnotifications = [1]\n" = None);
   check "test_tui_notifications_custom_array"
-    (match tui_view "[tui]\nnotifications = ['agent-turn-complete']\n" with
-    | Some view ->
-        view.Surface.notifications = Some [ "agent-turn-complete" ]
-    | None -> false);
+    (match tui_view "[tui]\nnotifications = ['foo']\n" with
+     | Some view ->
+        view.Surface.notifications = Surface.Notifications_custom [ "foo" ]
+     | None -> false);
   check "test_tui_notification_method"
-    (match tui_view "[tui]\nnotification_method = 'bel'\n" with
-    | Some view -> view.Surface.notification_method = "bel"
-    | None -> false);
+    ((match tui_view "[tui]\nnotification_method = 'bel'\n" with
+      | Some view -> view.Surface.notification_method = "bel"
+      | None -> false)
+    && List.for_all
+         (fun method_ ->
+           match
+             tui_view
+               (Printf.sprintf "[tui]\nnotification_method = '%s'\n" method_)
+           with
+           | Some view -> view.Surface.notification_method = method_
+           | None -> false)
+         [ "auto"; "osc9"; "osc777" ]
+    && tui_view "[tui]\nnotification_method = 'bell'\n" = None
+    && tui_view "[tui]\nnotification_method = 1\n" = None);
   check "test_tui_notification_condition_always"
     (match tui_view "[tui]\nnotification_condition = 'always'\n" with
     | Some view -> view.Surface.notification_condition = "always"
@@ -1975,8 +2044,12 @@ let () =
 
   check "forced_chatgpt_workspace_id_accepts_string_list"
     (Surface.forced_chatgpt_workspaces
-       (parse "forced_chatgpt_workspace_id = ['ws-a', 'ws-b']\n")
-     = Ok [ "ws-a"; "ws-b" ]
+       (parse "forced_chatgpt_workspace_id = ['123e4567-e89b-42d3-a456-426614174000', '123e4567-e89b-42d3-a456-426614174001']\n")
+     = Ok
+         [
+           "123e4567-e89b-42d3-a456-426614174000";
+           "123e4567-e89b-42d3-a456-426614174001";
+         ]
     && Surface.forced_chatgpt_workspaces
          (parse "forced_chatgpt_workspace_id = []\n")
        = Ok []
@@ -1985,8 +2058,8 @@ let () =
             (parse "forced_chatgpt_workspace_id = [1]\n")));
   check "forced_chatgpt_workspace_id_accepts_single_string"
     (Surface.forced_chatgpt_workspaces
-       (parse "forced_chatgpt_workspace_id = 'ws-a'\n")
-     = Ok [ "ws-a" ]
+       (parse "forced_chatgpt_workspace_id = '123e4567-e89b-42d3-a456-426614174000'\n")
+     = Ok [ "123e4567-e89b-42d3-a456-426614174000" ]
     && Surface.forced_chatgpt_workspaces (parse "") = Ok []
     && Result.is_error
          (Surface.forced_chatgpt_workspaces
@@ -2218,16 +2291,26 @@ let () =
           ]);
 
   check "non_project_auth_changes_and_ordinary_oauth_remain_allowed"
-    (List.for_all Surface.ema_source_allowed
-       [
-         LS.Session_flags;
-         LS.System { file = "/etc/config.toml" };
-         LS.User { file = "/home/config.toml"; profile = Some "work" };
-         LS.Legacy_managed_config_toml_from_mdm;
-       ]
-    && not
-         (Surface.ema_source_allowed
-            (LS.Project { dot_codex_folder = "/repo/.codex" })));
+    (let system = LS.System { file = "/etc/config.toml" } in
+     let user = LS.User { file = "/home/config.toml"; profile = None } in
+     let project = LS.Project { dot_codex_folder = "/repo/.codex" } in
+     let valid layers =
+       Surface.ema_registration_valid
+         ~layers:(List.map (fun (source, contents) -> (source, parse contents)) layers)
+     in
+     List.for_all
+       (fun (base_auth, source) ->
+         valid
+           [
+             ( system,
+               "[mcp_servers.enterprise]\n\
+                url = 'https://resource.example/mcp'\nauth = '" ^ base_auth
+               ^ "'\n" );
+             ( source,
+               "[mcp_servers.enterprise]\nauth = 'oauth'\n\
+                enabled = false\n" );
+           ])
+       [ ("ema_auth", user); ("oauth", project) ]);
 
   check "xaa_opt_in_requires_a_non_project_source"
     (let user = LS.User { file = "/home/config.toml"; profile = None } in
@@ -2845,12 +2928,14 @@ let () =
        "demo@market"
      = T.Table []);
   check "clear_user_plugin_missing_entry_does_not_create_config"
-    (Surface.clear_user_plugin (parse "model = 'x'\n") "p"
-     = parse "model = 'x'\n"
-    && T.get_path [ "plugins"; "q"; "enabled" ]
-         (Surface.clear_user_plugin
-            (parse "[plugins.q]\nenabled = true\n") "p")
-       = Some (T.Boolean true));
+    (Surface.clear_user_plugin (parse "") "demo@market" = parse ""
+    && T.get "plugins"
+         (Surface.clear_user_plugin (parse "model = 'x'\n") "demo@market")
+       = None
+    && Surface.clear_user_plugin
+         (parse "[plugins.'demo@market']\nenabled = true\n")
+         "demo@market"
+       = parse "");
   check "set_user_plugin_enabled_follows_config_symlink"
     (let base =
        Printf.sprintf "%s/occx-config-plugin-symlink-%d"
@@ -2890,32 +2975,55 @@ let () =
                 = Some (T.String "1")
          | Error _ -> false);
   check "adds_enterprise_requirements_in_order"
-    (Surface.enterprise_requirements_order
-       [
-         LS.User { file = "/home/config.toml"; profile = None };
-         LS.Enterprise_managed { id = "a"; name = "A" };
-       ]
-     = [
-         LS.Enterprise_managed { id = "a"; name = "A" };
-         LS.User { file = "/home/config.toml"; profile = None };
-       ]);
-  check "loader_returns_session_and_user_sources"
-    (let loader =
-       Thread.static_thread_config_loader
-         [
-           Thread.Session
-             {
-               Thread.empty_session_thread_config with
-               model_provider = Some "managed";
-             };
-           Thread.User ();
-         ]
+    (let bundle =
+       Cloud.fixture_into_bundle
+         (Cloud.fixture_add_enterprise_requirement
+            (Cloud.fixture_enterprise_requirement "first")
+            "second")
      in
-     match
-       loader.Thread.load { Thread.thread_id = None; cwd = None }
-     with
-     | Ok sources -> List.length sources = 2
-     | Error _ -> false);
+     bundle.Cloud.requirements_enterprise_managed
+     = [
+         {
+           Cloud.id = "req_1";
+           name = "Base requirements";
+           contents = "first";
+         };
+         { Cloud.id = "req_2"; name = "Requirements 2"; contents = "second" };
+       ]
+     && bundle.Cloud.config_enterprise_managed = []
+     && (Cloud.fixture_into_bundle
+           (Cloud.fixture_add_enterprise_config
+              (Cloud.fixture_enterprise_config "first")
+              "second"))
+          .Cloud.config_enterprise_managed
+        = [
+            { Cloud.id = "cfg_1"; name = "Base config"; contents = "first" };
+            { Cloud.id = "cfg_2"; name = "Config 2"; contents = "second" };
+          ]);
+  check "loader_returns_session_and_user_sources"
+    (let provider =
+       {
+         Prov.default_provider with
+         Prov.name = "local";
+         base_url = Some "http://127.0.0.1:8061/api/codex";
+         supports_websockets = true;
+         supports_standalone_web_search = true;
+       }
+     in
+     let sources =
+       [
+         Thread.Session
+           {
+             Thread.model_provider = Some "local";
+             model_providers = [ ("local", provider) ];
+             features = [ ("plugins", false) ];
+           };
+         Thread.User ();
+       ]
+     in
+     let loader = Thread.static_thread_config_loader sources in
+     loader.Thread.load { Thread.thread_id = Some "thread-1"; cwd = None }
+     = Ok sources);
   check "loader_translates_sources_to_config_layers"
     (let provider =
        {

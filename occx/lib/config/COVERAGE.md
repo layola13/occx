@@ -5569,3 +5569,95 @@ unregistered, 0 blocked.  Long tail, honestly: async transport /
 OAuth session manager / production-loader timing stay with their
 owning tracks (decision semantics pinned through injected
 surfaces); root consumption of some surfaces stays cli/root.
+
+## Completeness deepening round 11 (2026-12-24)
+
+Registry recheck against upstream 52baeae (scripted): every upstream
+test fn in config + cloud-config + model-provider-info +
+config-schema matched by name in pins, 640/640 registrations
+(upstream 147, requirements 160, loader 92, misc 135, cloud 59,
+model-provider 47); remaining unregistered 0, blocked 0,
+duplicates 0.  No missing-registration surface found; no new file
+was needed (all deepening landed in existing semantic modules,
+each well under the 2000-line cap for new files).
+
+48 shallow pins deepened to upstream assertion semantics, targeted
+by literal-overlap ranking at pins whose values were invented or
+whose assertions were weaker than upstream: requirements 14
+(apps descending merge x3 with exact connector_123123 /
+connector_high / connector_low whole tables, windows and MCP
+regular-TOML merge as whole composed TOML, rules appended in
+priority order with upstream npm/git rules whole-table, exec-policy
+conversion exact rule + rm -rf /tmp evaluation, missing/allow/empty
+prefix-rule exact error text, higher-priority config_server
+replacing old oauth settings whole-table + MDM legacy source,
+legacy reviewer canonical allowed list, windows allowed list on
+both deserialize and elevated-fallback pins), misc 15 (tui
+notifications true/false/custom ['foo'] as the untagged enum,
+notification method all variants + rejection, session-picker
+dense/comfortable/absent + rejection, resume_cwd current/session +
+rejection, empty-tui defaults, skill path rule exact
+disable-by-path/SKILL.md entry, session flags re-enable/disable
+exact entry lists at skills/demo/SKILL.md, clear_user_plugin
+demo@market missing-entry creates no plugins table,
+non-project auth changes exact ema_auth/user and oauth/project
+layer pairs, enterprise requirements fixture exact req_1/req_2
+fragments, thread loader exact local provider + plugins=false +
+thread-1, forced workspace ids exact upstream UUIDs single and
+list), upstream 5 (bedrock unsupported-override full error text,
+mitm empty action list and empty action definition full
+network.mitm.* error text, tools experimental disabled whole
+ToolsToml record, MCP parallel tool calls whole stdio defaults),
+loader 5 (shared future exact empty bundle + counter, otel
+headers helper exact untrusted-command input + ignored ["otel"],
+forced/unforced managed preferences exact config_toml_base64 /
+requirements_toml_base64 keys, unmarked directory projectless
+before and after saved trust), cloud 5 (without-cache preserves
+the exact empty bundle and unchanged cache bytes, without-cache
+fails closed with request count = max attempts 5 and cache
+retained, invalid cache exact cfg_invalid/Invalid config fragment
+refetched, retries-until-success with status-less request error
+and 200ms-class backoff, stops-after-max-retries status-less with
+exact attempt count), model-provider 4 (header and
+personal-access-token auth exact chatgpt.com/backend-api/codex
+URL, bedrock runtime exact provider ids, GCP endpoint override
+whole provider-map equality).
+
+Production fixes from the deepened pins:
+- decode_tui_config notifications is now the upstream untagged
+  enum (Notifications_enabled bool | Notifications_custom list,
+  default Enabled(true)): notifications=false was previously
+  indistinguishable from true/absent, non-string custom entries
+  were silently filtered, and non-bool/non-array values were
+  silently accepted.  notification_method, alternate_screen,
+  session_picker_view and resume_cwd are now enum-validated in
+  the tui view (unknown variant / invalid type rejected) instead
+  of passing arbitrary strings through.
+- requirements exec-policy allow-decision error now carries the
+  full upstream text (most-restrictive-result explanation with
+  prompt/prompt-user/forbidden alternatives); it was truncated
+  with literal runs of spaces.
+- merge_apps_descending returns apps and per-app tools sorted by
+  key, matching the upstream BTreeMap ordering (incoming apps
+  previously came first).
+- test_support.rs CloudConfigBundleFixture transcribed in
+  codex_config_cloud_bundle_delivery (enterprise requirement /
+  config builders with req_N/cfg_N ids and Base/Requirements N /
+  Config N names); the adds_enterprise_requirements_in_order pin
+  previously exercised an invented layer-ordering surface.
+
+ococ overlap registration (registration only, no linking): the
+deepened surfaces (tui notification settings, cloud bundle
+fixture, apps requirements merge, exec-policy prefix rules) have
+no ococ counterpart beyond topic-only notification/TUI modules
+(lib/tui_attention.ml et al.); no verified-code reuse was
+available this round.
+
+Build + tests green (TMPDIR in workspace, dune -j 2, separate
+build dir): config_test 241, upstream 147 (146 consistent / 1
+drift / 0 blocked), requirements 160/160, loader 92/92, misc
+135/135, cloud 59/59, model-provider 47/47.  Remaining: 0
+unregistered, 0 blocked.  Long tail, honestly: async transport /
+OAuth session manager / production-loader timing stay with their
+owning tracks (decision semantics pinned through injected
+surfaces); root consumption of some surfaces stays cli/root.

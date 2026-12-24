@@ -148,8 +148,15 @@ let () =
      decode_ok src
      && (match Ty.tools_toml_of_raw (parse src) with
         | Ok tools ->
-            tools.Ty.web_search = None
-            && tools.Ty.experimental_request_user_input = Some false
+            tools
+            = {
+                Ty.web_search = None;
+                experimental_request_user_input = Some false;
+                update_plan = None;
+                image_generation_storage = None;
+                history = None;
+                notes = None;
+              }
         | Error _ -> false));
   check "legacy_agent_job_max_runtime_seconds_is_accepted_as_noop"
     (let src = "[agents]\njob_max_runtime_seconds = 900\n" in
@@ -212,9 +219,10 @@ let () =
        "model_provider = \"amazon-bedrock\"\n\
         [model_providers.amazon-bedrock]\nname = \"Custom Bedrock\"\n\
         requires_openai_auth = true\nsupports_websockets = true\n"
-       "only supports changing `base_url`, `auth`, `http_headers`, \
-        `aws.profile`, `aws.region`, `aws.credential_export`, and \
-        `aws.auth_refresh`");
+       "model_providers.amazon-bedrock only supports changing \
+        `base_url`, `auth`, `http_headers`, `aws.profile`, \
+        `aws.region`, `aws.credential_export`, and `aws.auth_refresh`; \
+        other non-default provider fields are not supported");
   check "config_toml_deserializes_auto_review_policy"
     (raw_get [ "auto_review"; "policy" ]
        "[auto_review]\npolicy = \"Use the user-configured guardian policy.\"\n"
@@ -1269,7 +1277,7 @@ let () =
         path_prefixes = [\"/repos/openai/\"]\naction = []\n\
         [permissions.workspace.network.mitm.actions.strip_auth]\n\
         strip_request_headers = [\"authorization\"]\n"
-       "action must not be empty");
+       "network.mitm.hooks.github_write.action must not be empty");
   check "config_toml_rejects_empty_mitm_action_definition"
     (decode_err_contains
        "default_permissions = \"workspace\"\n\
@@ -1277,7 +1285,8 @@ let () =
         host = \"api.github.com\"\nmethods = [\"POST\"]\n\
         path_prefixes = [\"/repos/openai/\"]\naction = [\"strip_auth\"]\n\
         [permissions.workspace.network.mitm.actions.strip_auth]\n"
-       "must define at least one operation")
+       "network.mitm.actions.strip_auth must define at least one \
+        operation")
 
 (* ---------- fingerprint_tests ---------- *)
 
@@ -1605,7 +1614,10 @@ let () =
     (match
        mcp_result "command = \"echo\"\nsupports_parallel_tool_calls = true\n"
      with
-     | Ok cfg -> cfg.Mcp.supports_parallel_tool_calls
+     | Ok cfg ->
+         cfg.Mcp.supports_parallel_tool_calls && cfg.Mcp.enabled
+         && not cfg.Mcp.required
+         && stdio_of cfg = Some ("echo", [], None, [], None)
      | Error _ -> false);
   check "serialize_round_trips_server_config_with_omitted_tool_exposure_surfaces"
     (List.for_all

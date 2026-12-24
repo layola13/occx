@@ -160,6 +160,12 @@ let hook_handler_serialized_fields handler =
 
 (* ---------- tui config defaults (types.rs Tui) ---------- *)
 
+(* types.rs Notifications (untagged): Enabled(bool) | Custom(Vec<String>);
+   serde default is Enabled(true), so false must stay distinguishable. *)
+type tui_notifications =
+  | Notifications_enabled of bool
+  | Notifications_custom of string list
+
 type tui_config_view = {
   vim_mode : bool; (* vim_mode_default; serde default false *)
   animations : bool;
@@ -170,7 +176,7 @@ type tui_config_view = {
   fullscreen_transcript : bool;
   collapse_turn_details : bool;
   alternate_screen : string;
-  notifications : string list option; (* None = enabled(true) *)
+  notifications : tui_notifications;
   notification_method : string;
   notification_condition : string;
   theme : string option;
@@ -210,14 +216,53 @@ let decode_tui_config raw =
           "unknown variant `%s`, expected `unfocused` or `always`"
           condition
   in
-  let notifications =
+  let enum_field key ~default variants =
+    match get key tui with
+    | None -> Ok default
+    | Some (T.String value) when List.mem value variants -> Ok value
+    | Some (T.String value) ->
+        err "unknown variant `%s`, expected %s" value
+          (String.concat " or "
+             (List.map (fun variant -> "`" ^ variant ^ "`") variants))
+    | Some _ -> err "invalid type for `%s`, expected a string" key
+  in
+  let* notification_method =
+    enum_field "notification_method" ~default:"auto"
+      [ "auto"; "osc9"; "osc777"; "bel" ]
+  in
+  let* alternate_screen =
+    enum_field "alternate_screen" ~default:"auto"
+      [ "auto"; "always"; "never" ]
+  in
+  let optional_enum_field key variants =
+    match get key tui with
+    | None -> Ok None
+    | Some (T.String value) when List.mem value variants -> Ok (Some value)
+    | Some (T.String value) ->
+        err "unknown variant `%s`, expected %s" value
+          (String.concat " or "
+             (List.map (fun variant -> "`" ^ variant ^ "`") variants))
+    | Some _ -> err "invalid type for `%s`, expected a string" key
+  in
+  let* session_picker_view =
+    optional_enum_field "session_picker_view" [ "comfortable"; "dense" ]
+  in
+  let* resume_cwd = optional_enum_field "resume_cwd" [ "current"; "session" ] in
+  let* notifications =
     match get "notifications" tui with
+    | None -> Ok (Notifications_enabled true)
+    | Some (T.Boolean enabled) -> Ok (Notifications_enabled enabled)
     | Some (T.Array items) ->
-        Some
-          (List.filter_map
-             (function T.String s -> Some s | _ -> None)
-             items)
-    | _ -> None
+        let rec strings acc = function
+          | [] -> Ok (Notifications_custom (List.rev acc))
+          | T.String item :: rest -> strings (item :: acc) rest
+          | _ :: _ ->
+              err
+                "data did not match any variant of untagged enum                  Notifications"
+        in
+        strings [] items
+    | Some _ ->
+        err "data did not match any variant of untagged enum Notifications"
   in
   Ok
     {
@@ -253,15 +298,13 @@ let decode_tui_config raw =
         (match get "collapse_turn_details" tui with
         | Some (T.Boolean b) -> b
         | _ -> true);
-      alternate_screen =
-        Option.value (string_opt "alternate_screen") ~default:"auto";
+      alternate_screen;
       notifications;
-      notification_method =
-        Option.value (string_opt "notification_method") ~default:"auto";
+      notification_method;
       notification_condition;
       theme = string_opt "theme";
-      session_picker_view = string_opt "session_picker_view";
-      resume_cwd = string_opt "resume_cwd";
+      session_picker_view;
+      resume_cwd;
       pet = string_opt "pet";
       pet_anchor;
       status_line_use_colors =

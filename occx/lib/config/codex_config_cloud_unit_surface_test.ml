@@ -968,11 +968,11 @@ let () =
        ]);
   check "get_bundle_ignores_invalid_cache_and_refetches"
     (let home = temp_home () in
-     let invalid =
+     let invalid : C.cloud_config_bundle =
        {
-         test_bundle with
          config_enterprise_managed =
-           [ cfg_fragment "cfg_1" "Base" "model = [" ];
+           [ cfg_fragment "cfg_invalid" "Invalid config" "model = [" ];
+         requirements_enterprise_managed = [];
        }
      in
      seed_cache home invalid;
@@ -1008,34 +1008,43 @@ let () =
      && !requests = 0);
   check "get_bundle_without_cache_ignores_and_preserves_valid_cache"
     (let home = temp_home () in
-     seed_cache home test_bundle;
-     let replacement =
-       bundle_with_requirements "allowed_approval_policies = ['on-request']"
+     seed_cache home C.empty_bundle;
+     let cache_path = (C.cache_new home).C.cache_path in
+     let read_bytes () =
+       let ic = open_in_bin cache_path in
+       let bytes = really_input_string ic (in_channel_length ic) in
+       close_in ic;
+       bytes
      in
-     let service, requests, _, _, _ =
-       eligible_service home [ Ok replacement ]
-     in
+     let cached_bytes = read_bytes () in
+     let service, requests, _, _, _ = eligible_service home [ Ok test_bundle ] in
      ignore (C.bundle_service_without_cache service);
-     C.service_load_startup service = Ok (Some replacement)
-     && !requests = 1
+     C.service_load_startup service = Ok (Some test_bundle)
+     && !requests = 1 && read_bytes () = cached_bytes
      &&
      match load (C.cache_new home) with
-     | Ok payload -> payload.bundle = test_bundle
+     | Ok payload -> payload.bundle = C.empty_bundle
      | Error _ -> false);
   check "get_bundle_without_cache_fails_closed_on_request_failure"
     (let home = temp_home () in
      seed_cache home test_bundle;
-     let service, _, _, _, _ =
+     let service, requests, _, _, _ =
        eligible_service home
          (List.init C.cloud_config_bundle_max_attempts (fun _ ->
-              retryable (Some 500)))
+              retryable None))
      in
      ignore (C.bundle_service_without_cache service);
-     match C.service_load_startup service with
-     | Error e ->
-         e.C.code = C.Request_failed
-         && e.C.message = C.cloud_config_bundle_load_failed_message
-     | Ok _ -> false);
+     (match C.service_load_startup service with
+      | Error e ->
+          e.C.code = C.Request_failed
+          && e.C.message = C.cloud_config_bundle_load_failed_message
+      | Ok _ -> false)
+     && !requests = C.cloud_config_bundle_max_attempts
+     && C.cloud_config_bundle_max_attempts = 5
+     &&
+     match load (C.cache_new home) with
+     | Ok payload -> payload.bundle = test_bundle
+     | Error _ -> false);
 
   check "get_bundle_ignores_cache_for_different_auth_identity"
     (let home = temp_home () in
@@ -1091,11 +1100,11 @@ let () =
   check "get_bundle_retries_until_success"
     (let home = temp_home () in
      let service, requests, _, sleeps, _ =
-       eligible_service home [ retryable (Some 500); Ok test_bundle ]
+       eligible_service home [ retryable None; Ok test_bundle ]
      in
      C.service_load_startup service = Ok (Some test_bundle)
      && !requests = 2 && List.length !sleeps = 1
-     && List.for_all (fun ms -> ms > 0) !sleeps
+     && List.for_all (fun ms -> ms >= 180 && ms <= 220) !sleeps
      && cache_file_exists home);
   check "get_bundle_recovers_after_unauthorized_reload"
     (let home = temp_home () in
@@ -1212,12 +1221,13 @@ let () =
     (let home = temp_home () in
      let service, requests, _, sleeps, _ =
        eligible_service home
-         (List.init 10 (fun _ -> retryable (Some 503)))
+         (List.init C.cloud_config_bundle_max_attempts (fun _ ->
+              retryable None))
      in
      (match C.service_load_startup service with
      | Error e ->
          e.C.message = C.cloud_config_bundle_load_failed_message
-         && e.C.code = C.Request_failed && e.C.status_code = Some 503
+         && e.C.code = C.Request_failed && e.C.status_code = None
      | Ok _ -> false)
      && !requests = C.cloud_config_bundle_max_attempts
      && List.length !sleeps = C.cloud_config_bundle_max_attempts - 1);

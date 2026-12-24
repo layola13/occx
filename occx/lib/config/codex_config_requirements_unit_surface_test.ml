@@ -532,7 +532,9 @@ let () =
      && (match
            view "[windows]\nallowed_sandbox_implementations = ['elevated']\n"
          with
-         | Some v -> v.Typed.windows_default = Some "elevated"
+         | Some v ->
+        v.Typed.windows_default = Some "elevated"
+        && v.Typed.windows_allowed = Some [ "elevated" ]
          | None -> false)
      && matrix "" = [ true; false; true; false ]
      && matrix "allow_mxc = true\n" = [ true; false; true; false ]
@@ -558,13 +560,17 @@ let () =
          "[windows]\nallowed_sandbox_implementations = ['unelevated', \
           'elevated']\n"
      with
-    | Some v -> v.Typed.windows_default = Some "elevated"
+    | Some v ->
+        v.Typed.windows_default = Some "elevated"
+        && v.Typed.windows_allowed = Some [ "unelevated"; "elevated" ]
     | None -> false);
   check "deserialize_legacy_allowed_approvals_reviewer"
     (match
        view "allowed_approvals_reviewers = ['guardian_subagent', 'user']\n"
      with
-    | Some v -> v.Typed.reviewer_default = "auto_review"
+    | Some v ->
+        v.Typed.reviewer_default = "auto_review"
+        && v.Typed.reviewer_allowed = Some [ "auto_review"; "user" ]
     | None -> false);
 
   check "empty_allowed_approvals_reviewers_is_rejected"
@@ -1443,27 +1449,26 @@ let () =
     Typed.merge_apps_descending (parse base) (parse incoming)
   in
   check "merge_app_requirements_descending_unions_distinct_apps"
-    (let merged =
-       apps_merge "a = { enabled = true }\n" "b = { enabled = false }\n"
-     in
-     T.get_path [ "a"; "enabled" ] merged = Some (T.Boolean true)
-     && T.get_path [ "b"; "enabled" ] merged = Some (T.Boolean false));
+    (apps_merge "connector_high = { enabled = false }\n"
+       "connector_low = { enabled = true }\n"
+     = parse
+         "connector_high = { enabled = false }\n\
+          connector_low = { enabled = true }\n");
   check "merge_app_requirements_descending_prefers_false_from_lower_precedence"
     (apps_merge "connector_123123 = { enabled = true }\n"
        "connector_123123 = { enabled = false }\n"
      = parse "connector_123123 = { enabled = false }\n");
   check "merge_app_requirements_descending_keeps_higher_true_when_lower_is_unset"
-    (T.get_path [ "a"; "enabled" ]
-       (apps_merge "a = { enabled = true }\n" "a = {}\n")
-     = Some (T.Boolean true));
+    (apps_merge "connector_123123 = { enabled = true }\n"
+       "connector_123123 = {}\n"
+     = parse "connector_123123 = { enabled = true }\n");
 
   check "merge_app_requirements_descending_uses_lower_value_when_higher_missing"
     (apps_merge "" "connector_123123 = { enabled = true }\n"
      = parse "connector_123123 = { enabled = true }\n");
   check "merge_app_requirements_descending_preserves_higher_false_when_lower_missing_app"
-    (T.get_path [ "a"; "enabled" ]
-       (apps_merge "a = { enabled = false }\n" "b = { enabled = true }\n")
-     = Some (T.Boolean false));
+    (apps_merge "connector_123123 = { enabled = false }\n" ""
+     = parse "connector_123123 = { enabled = false }\n");
 
   check "merge_app_requirements_descending_preserves_higher_tool_approval_mode"
     (apps_merge
@@ -1876,12 +1881,22 @@ let () =
          "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
           decision = 'forbidden' }]\n"
      with
-    | Ok rules ->
-        List.exists
-          (fun rule ->
-            rule.Typed.decision = "forbidden"
-            && List.hd rule.Typed.pattern = "rm")
-          rules
+    | Ok rules -> (
+        rules
+        = [
+            {
+              Typed.pattern = [ "rm" ];
+              decision = "forbidden";
+              justification = None;
+            };
+          ]
+        &&
+        match Typed.exec_policy_check rules [ "rm"; "-rf"; "/tmp" ] with
+        | Some evaluation ->
+            evaluation.Typed.matched_decision = "forbidden"
+            && evaluation.Typed.matched_prefix = [ "rm" ]
+            && evaluation.Typed.matched_justification = None
+        | None -> false)
     | Error _ -> false);
   check "head_any_of_expands_into_multiple_program_rules"
     (match
@@ -1910,7 +1925,9 @@ let () =
        exec_rules
          "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }] }]\n"
      with
-     | Error e -> contains e "index 0" && contains e "missing a decision"
+     | Error e ->
+         contains e
+           "rules prefix_rule at index 0 is missing a decision"
      | Ok _ -> false);
   check "allow_decision_is_rejected"
     (match
@@ -1918,10 +1935,17 @@ let () =
          "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
           decision = 'allow' }]\n"
      with
-    | Error e -> contains e "index 0" && contains e "allow"
+    | Error e ->
+        contains e
+          "rules prefix_rule at index 0 has decision 'allow', which is \
+           not permitted in requirements.toml: Codex merges these rules \
+           with other config and uses the most restrictive result (use \
+           'prompt', 'prompt-user', or 'forbidden')"
     | Ok _ -> false);
   check "empty_prefix_rules_is_rejected"
-    (Result.is_error (exec_rules "[rules]\nprefix_rules = []\n"))
+    (match exec_rules "[rules]\nprefix_rules = []\n" with
+     | Error e -> contains e "rules prefix_rules cannot be empty"
+     | Ok _ -> false)
 
 (* ---------- requirements_layers/policy_tests ---------- *)
 
@@ -2340,20 +2364,18 @@ let () =
             = Some [ Req.Req_workspace_write ]
      | _ -> false);
   check "rules_are_appended_in_priority_order"
-    (match
-       composed_get
-         [ "rules"; "prefix_rules" ]
-         [
-           layer "low"
-             "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
-              decision = 'forbidden' }]\n";
-           layer "high"
-             "[rules]\nprefix_rules = [{ pattern = [{ token = 'git' }], \
-              decision = 'prompt' }]\n";
-         ]
-     with
-    | Some (T.Array rules) -> List.length rules = 2
-    | _ -> false);
+    (composed_eq
+       [
+         layer "req_low"
+           "[[rules.prefix_rules]]\npattern = [{ token = 'npm' }]\n\
+            decision = 'prompt'\n";
+         layer "req_high"
+           "[[rules.prefix_rules]]\npattern = [{ token = 'git' }]\n\
+            decision = 'forbidden'\n";
+       ]
+       "[[rules.prefix_rules]]\npattern = [{ token = 'git' }]\n\
+        decision = 'forbidden'\n[[rules.prefix_rules]]\n\
+        pattern = [{ token = 'npm' }]\ndecision = 'prompt'\n");
 
   check "hooks_append_groups_and_reject_conflicting_managed_dirs"
     (let group matcher command =
@@ -3163,13 +3185,18 @@ let () =
      | _ -> false);
 
   check "mcp_requirements_use_regular_toml_merge"
-    (composed_get
-       [ "mcp_servers"; "a"; "command" ]
+    (composed_eq
        [
-         layer "low" "[mcp_servers.a]\ncommand = 'a'\n";
-         layer "high" "[mcp_servers.b]\ncommand = 'b'\n";
+         layer "req_low"
+           "[mcp_servers.shared.identity]\ncommand = 'low-mcp'\n\
+            [mcp_servers.low.identity]\n\
+            url = 'https://low.example.com/mcp'\n";
+         layer "req_high"
+           "[mcp_servers.shared.identity]\ncommand = 'high-mcp'\n";
        ]
-     = Some (T.String "a"));
+       "[mcp_servers.low.identity]\n\
+        url = 'https://low.example.com/mcp'\n\
+        [mcp_servers.shared.identity]\ncommand = 'high-mcp'\n");
 
   check "browser_and_computer_use_requirements_use_regular_toml_merge"
     (let low =
@@ -3271,13 +3298,14 @@ let () =
            true );
        ]);
   check "windows_requirements_use_regular_toml_merge"
-    (composed_get
-       [ "windows"; "allow_mxc" ]
+    (composed_eq
        [
-         layer "low" "[windows]\nallow_mxc = false\n";
-         layer "high" "[windows]\nrequire_mxc = true\n";
+         layer "req_low"
+           "[windows]\nallowed_sandbox_implementations = ['unelevated']\n";
+         layer "req_high"
+           "[windows]\nallowed_sandbox_implementations = ['elevated']\n";
        ]
-     = Some (T.Boolean false));
+       "[windows]\nallowed_sandbox_implementations = ['elevated']\n");
   check "parse_error_names_layer"
     (composed_err_contains
        [ layer "req_bad" "allowed_approval_policies = [1]\n" ]
@@ -3630,24 +3658,38 @@ let () =
            "config_server" );
        ]);
   check "higher_priority_config_server_replaces_previous_oauth_settings"
-    (composed_get
-       [ "config_server"; "base_url" ]
+    (let layers =
        [
          {
            Req.source =
-             Req.System_requirements_toml { file = "/etc/requirements.toml" };
-           contents = "[config_server]\nbase_url = 'https://low.example'\n";
+             Req.System_requirements_toml
+               { file = "/tmp/requirements.toml" };
+           contents =
+             "[config_server]\n\
+              base_url = 'https://old.example/settings'\n\
+              [config_server.oauth]\n\
+              authorization_url = 'https://login.old.example/authorize'\n\
+              token_url = 'https://login.old.example/token'\n\
+              client_id = 'old-client'\nscopes = ['policy.read']\n";
            base_dir = None;
          };
          {
-           Req.source =
-             Req.Legacy_managed_config_toml_from_file
-               { file = "/etc/managed_config.toml" };
-           contents = "[config_server]\nbase_url = 'https://high.example'\n";
+           Req.source = Req.Legacy_managed_config_toml_from_mdm;
+           contents =
+             "[config_server]\n\
+              base_url = 'https://new.example/settings'\n";
            base_dir = None;
          };
        ]
-     = Some (T.String "https://high.example"));
+     in
+     composed_eq layers
+       "[config_server]\nbase_url = 'https://new.example/settings'\n"
+     &&
+     match compose layers with
+     | Ok (Some req) ->
+         Req.field_source req "config_server"
+         = Req.Legacy_managed_config_toml_from_mdm
+     | _ -> false);
   check "fetched_policy_cannot_change_config_server"
     (composed_err_contains
        [

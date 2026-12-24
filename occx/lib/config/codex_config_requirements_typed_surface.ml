@@ -852,7 +852,12 @@ let merge_apps_descending base incoming =
             :: List.filter (fun (k, _) -> k <> tool_name) acc)
           base_tools incoming_tools
       in
-      if merged = [] then None else Some (T.Table merged)
+      if merged = [] then None
+      else
+        (* AppToolsRequirementsToml.tools is a BTreeMap: sorted by name *)
+        Some
+          (T.Table
+             (List.sort (fun (a, _) (b, _) -> String.compare a b) merged))
     in
     T.Table
       (List.filter_map
@@ -868,7 +873,9 @@ let merge_apps_descending base incoming =
       (app_id, merge_app base_app incoming_app)
       :: List.filter (fun (k, _) -> k <> app_id) acc)
     base_apps (entries_of incoming)
-  |> fun apps -> T.Table apps
+  (* AppsRequirementsToml.apps is a BTreeMap: sorted by app id *)
+  |> fun apps ->
+  T.Table (List.sort (fun (a, _) (b, _) -> String.compare a b) apps)
 
 (* merge_unset_fields: fill missing fields from [other] with [source];
    blank guardian policies are dropped; auto_review unions required
@@ -1759,7 +1766,11 @@ let decode_exec_policy ~source raw =
                   | Some (T.String "allow") ->
                       fail
                         (Printf.sprintf
-                           "rules prefix_rule at index %d has decision                             'allow', which is not permitted in                             requirements.toml"
+                           "rules prefix_rule at index %d has decision \
+                        'allow', which is not permitted in \
+                        requirements.toml: Codex merges these rules with \
+                        other config and uses the most restrictive result \
+                        (use 'prompt', 'prompt-user', or 'forbidden')"
                            index)
                   | Some (T.String decision)
                     when List.mem decision

@@ -400,17 +400,21 @@ let () =
        .P.websocket_connect_timeout_ms
      = Some 15_000L);
   check "test_personal_access_token_uses_chatgpt_codex_base_url"
-    ((P.to_api_provider
-        (P.create_openai_provider ~version:"0" None)
-        (Some P.Auth_personal_access_token))
-       .P.api_base_url
-     = P.chatgpt_codex_base_url);
+    (let api_provider =
+       P.to_api_provider
+         (P.create_openai_provider ~version:"0" None)
+         (Some P.Auth_personal_access_token)
+     in
+     api_provider.P.api_base_url = "https://chatgpt.com/backend-api/codex"
+     && P.chatgpt_codex_base_url = "https://chatgpt.com/backend-api/codex");
   check "test_header_auth_uses_chatgpt_codex_base_url"
-    ((P.to_api_provider
-        (P.create_openai_provider ~version:"0" None)
-        (Some P.Auth_headers))
-       .P.api_base_url
-     = P.chatgpt_codex_base_url);
+    (let api_provider =
+       P.to_api_provider
+         (P.create_openai_provider ~version:"0" None)
+         (Some P.Auth_headers)
+     in
+     api_provider.P.api_base_url = "https://chatgpt.com/backend-api/codex"
+     && P.chatgpt_codex_base_url = "https://chatgpt.com/backend-api/codex");
   check "codex_backend_routes_require_codex_base_url"
     (List.for_all
        (fun (base_url, expected) ->
@@ -555,8 +559,8 @@ let () =
          && P.is_amazon_bedrock_runtime runtime
          && P.is_amazon_bedrock bedrock
          && not (P.is_amazon_bedrock_runtime bedrock)
-         && P.amazon_bedrock_runtime_provider_id
-            <> P.amazon_bedrock_provider_id
+         && P.amazon_bedrock_runtime_provider_id = "amazon-bedrock-runtime"
+         && P.amazon_bedrock_provider_id = "amazon-bedrock"
      | _ -> false);
   check "test_merge_configured_model_providers_adds_custom_provider"
     (let custom =
@@ -720,21 +724,24 @@ let () =
          | None -> false)
      | Error _ -> false);
   check "test_merge_configured_model_providers_applies_gcp_endpoint_override"
-    (match
-       merge
-         [
-           ( P.gcp_provider_id,
-             {
-               P.default_provider with
-               base_url = Some "https://vertex.example.com/v1";
-             } );
-         ]
-     with
-    | Ok providers -> (
-        match List.assoc_opt P.gcp_provider_id providers with
-        | Some p -> p.P.base_url = Some "https://vertex.example.com/v1"
-        | None -> false)
-    | Error _ -> false);
+    (let expected =
+       List.map
+         (fun (id, provider) ->
+           if id = P.gcp_provider_id then
+             (id, { provider with P.base_url = Some "https://vertex.example.com/v1" })
+           else (id, provider))
+         (builtins ())
+     in
+     merge
+       [
+         ( P.gcp_provider_id,
+           {
+             P.default_provider with
+             base_url = Some "https://vertex.example.com/v1";
+           } );
+       ]
+     = Ok expected
+     && P.gcp_provider_id = "gcp");
   check "test_merge_configured_gcp_rejects_relative_credential_file"
     (List.for_all
        (fun credential_file ->

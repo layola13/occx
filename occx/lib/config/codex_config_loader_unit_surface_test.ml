@@ -980,11 +980,14 @@ let () =
           ]);
 
   check "otel_headers_helpers_cannot_come_from_repository_config"
-    (let sanitized, _ =
+    (let sanitized, ignored =
        Surface.sanitize_project_config
-         (parse "[otel]\nheaders_helper = 'evil'\n")
+         (parse
+            "[otel]\nheaders_helper = 'untrusted-command'\n\
+             headers_helper_refresh_interval_ms = 1\n")
      in
-     T.get "otel" sanitized = None);
+     ignored = [ "otel" ] && T.get "otel" sanitized = None
+     && sanitized = parse "");
 
 
   check "project_layers_prefer_closest_cwd"
@@ -1526,8 +1529,10 @@ let () =
   check "unmarked_directory_is_projectless_even_with_saved_trust"
     (let home = make_tmp () in
      let cwd = make_tmp () in
+     Managed.is_projectless ~cwd:(Some cwd) ~codex_home:home
+       ~markers:[ ".git" ] ~ignore_project_config:false
      (* saved trust for cwd does not create a project *)
-     List.for_all
+     && List.for_all
        (fun level ->
          trust_home home cwd level;
          Managed.is_projectless ~cwd:(Some cwd) ~codex_home:home
@@ -1701,20 +1706,20 @@ let () =
            ~is_forced:(fun _ -> false)
            ~copy_value:(fun _ -> failwith "must not read")
          = Ok None)
-       [
-         State.managed_preferences_config_key;
-         State.managed_preferences_requirements_key;
-       ]);
+       [ "config_toml_base64"; "requirements_toml_base64" ]
+    && State.managed_preferences_config_key = "config_toml_base64"
+    && State.managed_preferences_requirements_key
+       = "requirements_toml_base64");
   check "forced_preferences_without_a_value_are_absent"
     (List.for_all
        (fun key_name ->
          State.load_managed_preference_with ~key_name
            ~is_forced:(fun _ -> true) ~copy_value:(fun _ -> None)
          = Ok None)
-       [
-         State.managed_preferences_config_key;
-         State.managed_preferences_requirements_key;
-       ]);
+       [ "config_toml_base64"; "requirements_toml_base64" ]
+    && State.managed_preferences_config_key = "config_toml_base64"
+    && State.managed_preferences_requirements_key
+       = "requirements_toml_base64");
   check "preferences_that_become_unforced_during_read_are_ignored"
     (List.for_all
        (fun key ->
@@ -1731,10 +1736,10 @@ let () =
              State.Preference_string "ordinary user default";
              State.Preference_other;
            ])
-       [
-         State.managed_preferences_config_key;
-         State.managed_preferences_requirements_key;
-       ]);
+       [ "config_toml_base64"; "requirements_toml_base64" ]
+    && State.managed_preferences_config_key = "config_toml_base64"
+    && State.managed_preferences_requirements_key
+       = "requirements_toml_base64");
   check "forced_string_preferences_preserve_contents"
     (List.for_all
        (fun key_name ->
@@ -1750,10 +1755,10 @@ let () =
              "Pr\xc3\xa9f\xc3\xa9rence g\xc3\xa9r\xc3\xa9e \xe2\x9c\x93";
              "c2FuZGJveF9tb2RlID0gJ3JlYWQtb25seSc=";
            ])
-       [
-         State.managed_preferences_config_key;
-         State.managed_preferences_requirements_key;
-       ]);
+       [ "config_toml_base64"; "requirements_toml_base64" ]
+    && State.managed_preferences_config_key = "config_toml_base64"
+    && State.managed_preferences_requirements_key
+       = "requirements_toml_base64");
   check "forced_non_string_preferences_return_redacted_errors"
     (List.for_all
        (fun key ->
@@ -1777,10 +1782,10 @@ let () =
          with
          | Ok (Some "model = 'x'\n") -> true
          | _ -> false)
-       [
-         State.managed_preferences_config_key;
-         State.managed_preferences_requirements_key;
-       ]);
+       [ "config_toml_base64"; "requirements_toml_base64" ]
+    && State.managed_preferences_config_key = "config_toml_base64"
+    && State.managed_preferences_requirements_key
+       = "requirements_toml_base64");
   check "managed_preferences_take_highest_precedence"
     (match
        Managed.apply_managed_config_layers
@@ -1976,11 +1981,17 @@ let () =
             = Some (T.Boolean true)
      | _ -> false);
   check "shared_future_runs_once"
-    (let loader = Surface.bundle_loader (fun () -> Ok (Some "bundle")) in
-     let clone = loader in
-     Surface.bundle_get loader = Ok (Some "bundle")
-     && Surface.bundle_get clone = Ok (Some "bundle")
-     && Surface.bundle_get loader = Ok (Some "bundle")
+    (let counter = ref 0 in
+     let loader =
+       Surface.bundle_loader (fun () ->
+           incr counter;
+           Ok (Some Cloud.empty_bundle))
+     in
+     let cloned_loader = loader in
+     let first = Surface.bundle_get loader in
+     let second = Surface.bundle_get cloned_loader in
+     first = second && Surface.bundle_get loader = first
+     && first = Ok (Some Cloud.empty_bundle) && !counter = 1
      && loader.Surface.load_count = 1);
   check "getter_returns_latest_result_across_clones"
     (let current = ref (Error "initial load failed") in

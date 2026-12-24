@@ -64,6 +64,65 @@ let empty_bundle =
 let bundle_is_empty b =
   b.config_enterprise_managed = [] && b.requirements_enterprise_managed = []
 
+(* config/src/test_support.rs CloudConfigBundleFixture: test-only
+   builder; fragment ids/names are index-derived (req_1/Base
+   requirements, then req_N/Requirements N; cfg likewise). *)
+type cloud_config_bundle_fixture = { fixture_bundle : cloud_config_bundle }
+
+let bundle_fixture_default = { fixture_bundle = empty_bundle }
+
+let fixture_add_enterprise_requirement fixture contents =
+  let index =
+    List.length fixture.fixture_bundle.requirements_enterprise_managed + 1
+  in
+  {
+    fixture_bundle =
+      {
+        fixture.fixture_bundle with
+        requirements_enterprise_managed =
+          fixture.fixture_bundle.requirements_enterprise_managed
+          @ [
+              {
+                id = Printf.sprintf "req_%d" index;
+                name =
+                  (if index = 1 then "Base requirements"
+                   else Printf.sprintf "Requirements %d" index);
+                contents;
+              };
+            ];
+      };
+  }
+
+let fixture_add_enterprise_config fixture contents =
+  let index =
+    List.length fixture.fixture_bundle.config_enterprise_managed + 1
+  in
+  {
+    fixture_bundle =
+      {
+        fixture.fixture_bundle with
+        config_enterprise_managed =
+          fixture.fixture_bundle.config_enterprise_managed
+          @ [
+              {
+                id = Printf.sprintf "cfg_%d" index;
+                name =
+                  (if index = 1 then "Base config"
+                   else Printf.sprintf "Config %d" index);
+                contents;
+              };
+            ];
+      };
+  }
+
+let fixture_enterprise_requirement contents =
+  fixture_add_enterprise_requirement bundle_fixture_default contents
+
+let fixture_enterprise_config contents =
+  fixture_add_enterprise_config bundle_fixture_default contents
+
+let fixture_into_bundle fixture = fixture.fixture_bundle
+
 let fragment_source_to_string (f : cloud_config_fragment) =
   Printf.sprintf "%s (%s)" f.name f.id
 
