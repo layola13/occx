@@ -4458,6 +4458,104 @@ thread_list/find filesystem entries (thread/list data
 JSON 335/501, internal 1 counts+contents), host fact
 entries, model/list (already wired).
 
+## Differential fix round 8 (T2 protocol, pass 9 acceptance)
+
+Pass 9 probes (binary rebuilt in ~/.cache/occx-build-
+protocol-r8 at baseline 901db8ff + this round's protocol
+supply + parallel tracks' in-progress fix8 edits;
+isolated CODEX_HOME under ~/.cache/pass9-protocol, mock
+SSE oracle 18601 / occx 18602, dummy env key; /tmp is a
+512M tmpfs and filled under parallel builds, so the
+independent build dir lives under ~/.cache): exec
+request input 2 vs oracle 4 (was 1: base-instructions
+developer item landed provider-side; skills/permissions
+developer + environment_context still absent, message
+ids absent), tools 6 vs 9 (request_user_input absent;
+goals namespace = source shape, drift #344),
+client_metadata = oracle key set + originator (drift
+#343); rollout 10 lines vs oracle 14 (session_meta now
+thread_source user + context_window {window_id uuidv7}
+= oracle, #349 flips consistent; turn_context gains
+disabled_plugin_ids [] + approvals_reviewer user +
+collaboration_mode default; missing initial developer/
+user-context items, world_state, thread_settings_
+applied, permission_profile/active/multi_agent/
+realtime/summary root inputs; session_meta
+base_instructions null vs oracle {text}, new #350);
+threads row title/preview/thread_source user (was
+null), model null, approval on-request vs oracle
+never/gpt-mock, history.jsonl still written (#345);
+thread_history 1 turn / 2 items = oracle; thread/list
+data [] + readStates {} despite projected preview
+(appserver consumption); model/list 12 picker / 15
+includeHidden vs oracle 8/11 (catalog drift), single
+default; config/read 109 keys, origins 6 = oracle
+origins (oracle 106 keys, source-newer); generate-ts
+805 default / 1054 experimental (stable 851 / exp
+1041), generate-json-schema 333/498 (stable 335 / exp
+501), generate-internal-json-schema exits 1
+not-implemented (#348).
+
+Fixes (protocol lib only): recorder_create session_meta
+defaults (thread_source derived from source/parent:
+subagent/memory_consolidation/guardian_review/user,
+context_window uuidv7 minted, absent fields only) +
+?base_instructions_text supply for #350;
+synthesize_turn_inputs turn_context absent-field
+defaults (approvals_reviewer user, disabled_plugin_ids
+[], collaboration_mode default with model/effort,
+legacy sandbox_policy normalized to permission_profile)
+and thread_settings_applied synthesis from legacy-
+policy contexts; new codex_image_prompt_loader
+executable core (guess_format magic table, header
+dimensions PNG/JPEG/GIF/WebP/BMP, EXIF orientation
+swap, structural validation, preserve-source-bytes
+byte-identical data URL for PNG/JPEG/WebP within
+2048/original, data-URL parse/caps, patch-budget
+dimension math, upstream error shapes/wording) with
+load_image_for_prompt_entry / local_image_items_entry /
+image_dimensions_entry supply (pixel decode, Triangle
+resize, re-encode remain the modelled residual, surfaced
+as the decode-error placeholder, never fabricated);
+developer-section kind/provenance supply
+(skills_instructions_section host_skills.instructions/
+skills, permissions_instructions_section
+permissions.instructions/harness) +
+environment_context_text_entry renderer (exact oracle
+shape). Selfcheck 114 checks pass (new: meta defaults,
+legacy settings synthesis, image PNG preserve +
+JPEG/GIF dimensions + unsupported mime, environment
+text + section kinds); protocol selfcheck + main binary
+build OK (separate build dir under ~/.cache).
+
+Pass 9 verdicts: 351 total (350 + 1 new finding #350);
+consistent 235 (was 234, flip #349), version-drift 18,
+true-diff 88 (1 flip out, 1 new in), blocked-live 10.
+Density drops: #241 43->18, #4 40->35, #5 30->25, #137
+21->12, #0 20->18, #157 12->8, #7 15->12, #345 15->10,
+#334 10->8. Remaining true cluster: request assembly
+input/tools (#4/#39/#42/#58, provider/tools/root
+consumption of initial-input/section/environment
+supply), rollout initial/world/settings inputs
+(#7/#350), live notifications root wiring
+(#135/#149-151), generate consumption
+(#12-14/#335/#341/#346/#348), thread/list consumption
+(#8/#138), host-probe consumption (#298/#307-311),
+modelled-byte long tail (image pixel codec #241,
+zstd/IDNA/pydantic/chardet detector).
+
+Root supply pending flip (protocol entry ready, root/
+appserver/provider rebuild + wiring decides):
+initial_input_items_entry + section/environment supply
+(request input 4 + rollout initial block),
+recorder_create ?base_instructions_text (#350),
+thread_settings_applied synthesis (needs turn_context
+permission_profile or legacy sandbox_policy from root),
+live notification/projection entries, thread_list/find
+filesystem entries, generate default entries, host fact
+entries, image loader entries (view_image/local image
+attach), model/list (already wired).
+
 ## ococ overlap candidates (registered only, no replacement)
 
 Per the staged instruction (differential convergence

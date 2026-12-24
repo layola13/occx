@@ -205,7 +205,23 @@ let recorder_close recorder =
    the default session_meta (legacy) get paginated unless
    they explicitly keep legacy via [keep_history_mode]. *)
 let recorder_create ~codex_home ~thread_id ~meta_line ~ephemeral
-    ?(keep_history_mode = false) () =
+    ?(keep_history_mode = false) ?base_instructions_text () =
+  (* Fix round 9 supply (finding #350): session_meta
+     base_instructions carries the session base-instruction
+     text (oracle meta {text: ...}, occx null because root
+     never supplies it). The text stays provider/model-
+     owned; root passes it here and the recorder persists
+     the {text} shape, filling only an absent value. *)
+  let meta_line =
+    match (meta_line.Proto.meta.Proto.base_instructions, base_instructions_text) with
+    | Some _, _ | _, None -> meta_line
+    | None, Some text ->
+        { meta_line with
+          Proto.meta =
+            { meta_line.Proto.meta with
+              Proto.base_instructions =
+                Some { Models.text; provenance = None } } }
+  in
   let meta_line =
     if keep_history_mode || ephemeral then meta_line
     else
@@ -230,6 +246,49 @@ let recorder_create ~codex_home ~thread_id ~meta_line ~ephemeral
               { meta_line.Proto.meta with
                 Proto.runtime_workspace_roots =
                   Some [ meta_line.Proto.meta.Proto.cwd ] } }
+  in
+  (* Fix round 8: session_meta thread_source + context_window
+     defaults (pass 8 finding #349: oracle meta carries
+     thread_source "user" and context_window {window_id
+     uuidv7}, occx carried neither, so the state fold left
+     threads.thread_source null). Core sets thread_source
+     from the thread origin: sub-agent threads are
+     "subagent", memory-consolidation internal threads are
+     "memory_consolidation", guardian internal threads are
+     "guardian_review", everything else a user thread is
+     "user". The recorder derives it from the source /
+     parent fields root already supplies, filling only an
+     absent value; an explicitly supplied thread_source is
+     never overwritten. context_window is the initial
+     model-facing window identity (ContextWindowId::
+     new_uuid_v7) minted at thread creation. *)
+  let meta_line =
+    let meta = meta_line.Proto.meta in
+    let thread_source =
+      match meta.Proto.thread_source with
+      | Some _ as supplied -> supplied
+      | None -> (
+          match meta.Proto.source with
+          | Proto.Source_sub_agent _ -> Some Proto.Thread_subagent
+          | Proto.Source_internal Proto.Internal_memory_consolidation ->
+              Some Proto.Thread_memory_consolidation
+          | Proto.Source_internal Proto.Internal_guardian ->
+              Some Proto.Thread_guardian_review
+          | _ ->
+              if meta.Proto.parent_thread_id <> None then
+                Some Proto.Thread_subagent
+              else Some Proto.Thread_user)
+    in
+    let context_window =
+      match meta.Proto.context_window with
+      | Some _ as supplied -> supplied
+      | None ->
+          Some
+            { Payloads.scw_window_id =
+                Payloads.Window_text (Codex_ids.new_uuid_v7 ()) }
+    in
+    { meta_line with
+      Proto.meta = { meta with Proto.thread_source; context_window } }
   in
   let path =
     Rollout.rollout_path_for codex_home (Unix.gettimeofday ()) thread_id
@@ -557,7 +616,24 @@ let create_time_string secs =
    protocol, so nothing is invented. *)
 let thread_settings_applied_entry ~thread_id ~model_provider
     (context : Proto.turn_context_item) =
-  match context.Proto.permission_profile with
+  (* Fix round 8: a legacy sandbox_policy-only context
+     normalizes to a permission profile exactly as the
+     TurnContextItem decoder does
+     (from_legacy_sandbox_policy_for_cwd), so the settings
+     snapshot can still be derived instead of dropping the
+     event. *)
+  let permission_profile =
+    match
+      (context.Proto.permission_profile, context.Proto.legacy_sandbox_policy)
+    with
+    | Some _ as profile, _ -> profile
+    | None, Some legacy ->
+        Some
+          (Proto.permission_profile_of_legacy_sandbox_policy
+             ~cwd:context.Proto.cwd legacy)
+    | None, None -> None
+  in
+  match permission_profile with
   | None -> None
   | Some permission_profile ->
       let collaboration_mode =
@@ -745,11 +821,60 @@ let synthesize_turn_inputs recorder inputs =
           | _ -> [ (item, metadata, completed) ])
         inputs.turn_items
     in
+    (* Fix round 8 turn_context absent-field defaults: core
+       always persists approvals_reviewer (config default
+       "user"), disabled_plugin_ids (the captured plugin
+       selection, [] when none) and collaboration_mode
+       (default mode carrying the turn model/effort); root
+       supplies none of them, so the persisted turn_context
+       differed in shape from oracle/source on every turn.
+       A legacy sandbox_policy-only context also gains its
+       normalized permission_profile (decoder rule). Only
+       absent fields are filled; model/config-owned fields
+       (multi_agent_version, realtime_active, summary,
+       effort, comp_hash) are never invented. *)
+    let turn_context =
+      Option.map
+        (fun (context : Proto.turn_context_item) ->
+          let permission_profile =
+            match
+              ( context.Proto.permission_profile,
+                context.Proto.legacy_sandbox_policy )
+            with
+            | Some _ as profile, _ -> profile
+            | None, Some legacy ->
+                Some
+                  (Proto.permission_profile_of_legacy_sandbox_policy
+                     ~cwd:context.Proto.cwd legacy)
+            | None, None -> None
+          in
+          { context with
+            Proto.approvals_reviewer =
+              (match context.Proto.approvals_reviewer with
+               | Some _ as supplied -> supplied
+               | None -> Some Cfg.Reviewer_user);
+            disabled_plugin_ids =
+              (match context.Proto.disabled_plugin_ids with
+               | Some _ as supplied -> supplied
+               | None -> Some []);
+            collaboration_mode =
+              (match context.Proto.collaboration_mode with
+               | Some _ as supplied -> supplied
+               | None ->
+                   Some
+                     { Cfg.mode = Cfg.Mode_default;
+                       settings =
+                         { Cfg.model = context.Proto.model;
+                           reasoning_effort = context.Proto.effort;
+                           developer_instructions = None } });
+            permission_profile })
+        inputs.turn_context
+    in
     let thread_settings_applied =
       match inputs.thread_settings_applied with
       | Some _ as supplied -> supplied
       | None -> (
-          match inputs.turn_context with
+          match turn_context with
           | Some context ->
               thread_settings_applied_entry
                 ~thread_id:recorder.recorder_thread_id
@@ -759,6 +884,7 @@ let synthesize_turn_inputs recorder inputs =
     in
     { inputs with
       initial_response_items = initial;
+      turn_context;
       thread_settings_applied;
       turn_items = prompt_items @ turn_items }
 
@@ -1670,3 +1796,84 @@ let generate_json_default_entry ~out_dir ~experimental =
 
 let generate_internal_json_default_entry ~out_dir =
   generate_internal_json_entry ~out_dir
+
+(* ================= prompt image loading ================= *)
+
+(* Image load supply (fix round 8, #241/#157): the
+   executable loader core (format guess, header
+   dimensions, structural validation, preserve-source
+   byte-identical data URL, upstream error shapes) behind
+   one entry root/tools call with only path + bytes +
+   detail; label/error placeholder composition stays in
+   Codex_response_item_content_projection. Resize and
+   re-encode remain the modelled pixel-codec residual. *)
+module Image_loader = Codex_image_prompt_loader
+module Projection = Codex_response_item_content_projection
+
+let load_image_for_prompt_entry ~path ~file_bytes ~detail =
+  match
+    Image_loader.load_for_prompt_bytes path file_bytes
+      (Projection.prompt_image_mode_of_detail detail)
+  with
+  | Ok encoded ->
+      Ok
+        (Image_loader.data_url_from_bytes encoded.Image_loader.mime
+           encoded.Image_loader.bytes)
+  | Error _ as e -> e
+
+let local_image_items_entry ~path ~file_bytes ~label_number ~detail =
+  Projection.local_image_content_items_with_label_number
+    (fun path file_bytes _mode ->
+      load_image_for_prompt_entry ~path ~file_bytes ~detail)
+    path file_bytes label_number detail
+
+let image_dimensions_entry bytes = Image_loader.image_dimensions bytes
+
+let encoded_image_dimensions_entry encoded =
+  Image_loader.encoded_dimensions encoded
+
+(* ================= initial context sections ================= *)
+
+(* Developer-section kind/provenance supply (fix round 8,
+   #4/#39): the initial developer message sections carry
+   fixed content_item_kinds + provenance (pass 8 oracle
+   rollout: host_skills.instructions/skills,
+   permissions.instructions/harness); provider/root
+   supplies only the section texts, protocol owns the
+   kind/provenance pairing so request and rollout shapes
+   cannot drift apart. *)
+let skills_instructions_section text =
+  ("host_skills.instructions", Models.Provenance_skills, text)
+
+let permissions_instructions_section text =
+  ( "permissions.instructions",
+    Models.Provenance_harness { hook = false },
+    text )
+
+let developer_instructions_section text =
+  ( "developer.instructions",
+    Models.Provenance_harness { hook = false },
+    text )
+
+(* environment_context text renderer (fix round 8, #4):
+   exact upstream shape (core context/environment_context
+   + pass 8 oracle capture): cwd/shell/current_date/
+   timezone lines, then the filesystem block when
+   supplied. Root supplies the host facts (cwd, shell,
+   date, timezone, filesystem text from the permissions
+   composition); protocol owns the rendering so the
+   request input and the persisted initial item match. *)
+let environment_context_text_entry ~cwd ~shell ~current_date ~timezone
+    ~filesystem_text =
+  let lines =
+    [ "<environment_context>";
+      Printf.sprintf "  <cwd>%s</cwd>" cwd;
+      Printf.sprintf "  <shell>%s</shell>" shell;
+      Printf.sprintf "  <current_date>%s</current_date>" current_date;
+      Printf.sprintf "  <timezone>%s</timezone>" timezone ]
+    @ (match filesystem_text with
+       | None | Some "" -> []
+       | Some text -> [ "  " ^ text ])
+    @ [ "</environment_context>" ]
+  in
+  String.concat "\n" lines

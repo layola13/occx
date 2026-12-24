@@ -1056,6 +1056,135 @@ let () =
      with
      | Ok 851 -> true
      | _ -> false);
+  (* fix round 8: session_meta thread_source/context_window
+     defaults + turn_context absent-field defaults *)
+  check "recorder meta defaults thread_source context_window"
+    (let home = Filename.concat tmp "meta-defaults-home" in
+     let meta =
+       { (Proto.session_meta_default ()) with
+         Proto.id = thread_id; session_id = thread_id;
+         timestamp = "2026-12-24T00:00:00.000Z";
+         cwd = "/tmp/work"; originator = "codex_exec";
+         cli_version = "0.164.0-alpha.9";
+         source = Proto.Source_exec;
+         model_provider = Some "mock" }
+     in
+     match
+       Entry.recorder_create ~codex_home:home ~thread_id
+         ~meta_line:{ Proto.meta; git = None } ~ephemeral:false ()
+     with
+     | Error _ -> false
+     | Ok recorder ->
+         let path = Entry.recorder_path recorder in
+         Entry.recorder_close recorder;
+         let ic = open_in_bin path in
+         let line = input_line ic in
+         close_in ic;
+         contains line "\"thread_source\":\"user\""
+         && contains line "\"context_window\":{\"window_id\":\""
+         && contains line "\"runtime_workspace_roots\":[\"/tmp/work\"]");
+  check "turn context defaults + legacy settings synthesis"
+    (let context =
+       { Proto.turn_id = Some "turn-legacy";
+         root_turn_id = Some "turn-legacy";
+         direct_only_tool_namespaces = None;
+         disabled_plugin_ids = None; cwd = "/tmp/work";
+         approval_policy = Cfg.Never;
+         approvals_reviewer = None;
+         permission_profile = None;
+         legacy_sandbox_policy =
+           Some (Cfg.Read_only { network_access = false });
+         active_permission_profile = None;
+         model = "gpt-mock"; comp_hash = None;
+         collaboration_mode = None; multi_agent_version = None;
+         realtime_active = None; cyber_access_program = None;
+         effort = None; summary = None }
+     in
+     match
+       Entry.thread_settings_applied_entry ~thread_id:"t-legacy"
+         ~model_provider:"mock" context
+     with
+     | Some event ->
+         let text =
+           J.to_string
+             (Proto.event_msg_to_json
+                (Proto.ThreadSettingsApplied_event event))
+         in
+         contains text "\"approval_policy\":\"never\""
+         && contains text "\"permission_profile\""
+     | None -> false);
+  (* fix round 8: image prompt loader executable core *)
+  check "image loader png preserve + dimensions"
+    (let be32 n =
+       String.init 4 (fun i ->
+           Char.chr ((n lsr (24 - (8 * i))) land 0xff))
+     in
+     let chunk kind data =
+       be32 (String.length data) ^ kind ^ data ^ "\x00\x00\x00\x00"
+     in
+     let ihdr =
+       be32 3 ^ be32 2 ^ "\x08\x06\x00\x00\x00"
+     in
+     let png =
+       "\x89PNG\r\n\x1a\n" ^ chunk "IHDR" ihdr
+       ^ chunk "IDAT" "\x78\x9c\x00" ^ chunk "IEND" ""
+     in
+     Entry.image_dimensions_entry png = Some (3, 2)
+     &&
+     match
+       Entry.load_image_for_prompt_entry ~path:"/tmp/a.png"
+         ~file_bytes:png ~detail:Models.Detail_high
+     with
+     | Ok url ->
+         contains url "data:image/png;base64,"
+         && String.length url
+            = String.length "data:image/png;base64,"
+              + ((String.length png + 2) / 3 * 4)
+     | Error _ -> false);
+  check "image loader jpeg/gif/webp dimensions + errors"
+    (let jpeg =
+       "\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\
+        \x00\x00\xff\xc0\x00\x11\x08\x00\x10\x00\x20\x03\x01\x22\x00\
+        \x02\x11\x01\x03\x11\x01\xff\xda\x00\x08\x01\x01\x00\x00\x3f\
+        \x00\xfb\xff\xd9"
+     in
+     let gif = "GIF89a\x05\x00\x07\x00\x00\x00\x00;" in
+     Entry.image_dimensions_entry jpeg = Some (32, 16)
+     && Entry.image_dimensions_entry gif = Some (5, 7)
+     &&
+     (match
+        Entry.load_image_for_prompt_entry ~path:"/tmp/a.gif"
+          ~file_bytes:gif ~detail:Models.Detail_high
+      with
+      | Error _ -> true (* GIF re-encode: modelled pixel stage *)
+      | Ok _ -> false)
+     &&
+     match
+       Entry.load_image_for_prompt_entry ~path:"/tmp/a.heic"
+         ~file_bytes:"not an image" ~detail:Models.Detail_high
+     with
+     | Error
+         (Codex_protocol.Codex_response_item_content_projection
+          .Image_unsupported_format { mime = "image/heic" }) ->
+         true
+     | _ -> false);
+  check "environment context text + section kinds"
+    (let text =
+       Entry.environment_context_text_entry ~cwd:"/tmp/work"
+         ~shell:"bash" ~current_date:"2026-12-24"
+         ~timezone:"Etc/UTC" ~filesystem_text:None
+     in
+     text
+     = "<environment_context>\n  <cwd>/tmp/work</cwd>\n  \
+        <shell>bash</shell>\n  \
+        <current_date>2026-12-24</current_date>\n  \
+        <timezone>Etc/UTC</timezone>\n</environment_context>"
+     &&
+     let kind, provenance, _ =
+       Entry.skills_instructions_section "skills text"
+     in
+     kind = "host_skills.instructions"
+     && provenance = Models.Provenance_skills);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
