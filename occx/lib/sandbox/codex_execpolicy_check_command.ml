@@ -44,7 +44,7 @@ let load_policies policy_paths =
       Error
         (Printf.sprintf "failed to read policy at %s\n\nCaused by:\n    %s \
                          (os error %d)"
-           path (Unix.error_message error) (Obj.magic error : int))
+           path (Unix.error_message error) (Codex_managed_proxy_bridge.errno_of_unix_error error))
   in
   let rec go = function
     | [] -> Ok (E.builder_build builder)

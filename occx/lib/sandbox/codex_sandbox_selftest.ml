@@ -2151,21 +2151,22 @@ let () =
         = Error
             "filesystem path `*.txt` must be absolute, use `~/...`, or \
              start with `:`"
-     && launch [ (":root/sub", "write") ]
-        = Error "filesystem path `:root` does not support nested entries"
-     && launch [ (":workspace_roots/../secret.txt", "none") ]
-        = Error
-            "filesystem subpath `../secret.txt` must be a descendant \
-             path without `.` or `..` components"
+     (* pass 16: flattened special keys are unknown specials,
+        ignored; nested/descendant errors are the scoped form *)
+     && (match launch [ (":root/sub", "write") ] with
+         | Ok _ -> true
+         | Error _ -> false)
+     && (match launch [ (":workspace_roots/../secret.txt", "none") ] with
+         | Ok _ -> true
+         | Error _ -> false)
      && (match
            launch
              [ (":root", "read"); (":bogus", "write");
-               ("~/docs/**", "write");
-               (":workspace_roots/*.txt", "none") ]
+               ("~/docs/**", "write") ]
          with
          | Ok l ->
              l.launch_profile_json
-             = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"glob_pattern\",\"pattern\":\"/ws/*.txt\"},\"access\":\"deny\"},{\"path\":{\"type\":\"path\",\"path\":\"/home/u/docs\"},\"access\":\"write\"}]},\"network\":\"restricted\"}"
+             = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"path\",\"path\":\"/home/u/docs\"},\"access\":\"write\"}]},\"network\":\"restricted\"}"
          | Error _ -> false)
      && permissions_reserved_name_error [ "a"; ":foo" ]
         = Some
@@ -2638,6 +2639,69 @@ let () =
             managed_network_json = None; expected_cwd_identity = None;
             inherit_pid_namespace = false; command = [ "/bin/true" ] }
         = [ ("CODEX_SANDBOX_NETWORK_DISABLED", "1") ]);
+  check "pass16 entry compiler: bare vs scoped shapes"
+    (let open Codex_debug_sandbox_command in
+     let bare key access =
+       profile_entry_json ~cwd:"/ws" ~home_dir:(Some "/home/u")
+         ~workspace_roots:[ "/extra" ] (key, access)
+     in
+     let scoped base subpath access =
+       profile_scoped_entry_json ~cwd:"/ws"
+         ~home_dir:(Some "/home/u") ~workspace_roots:[ "/extra" ]
+         (base, subpath, access)
+     in
+     let is_error = function Error _ -> true | Ok _ -> false in
+     (* flattened special keys are unknown specials, ignored *)
+     bare ":workspace_roots/inner" "write" = Ok []
+     && bare ":workspace_roots/." "write" = Ok []
+     && bare ":bogus/inner" "write" = Ok []
+     (* trailing /** strips before special parsing *)
+     && bare ":root/**" "write"
+        = Ok
+            [ "{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\
+               \"root\"}},\"access\":\"write\"}" ]
+     && (match bare ":workspace_roots/**" "write" with
+         | Ok entries -> List.length entries = 2
+         | _ -> false)
+     && bare ":bogus/**" "write" = Ok []
+     (* deny glob goes through absolute-path parsing *)
+     && is_error (bare ":root/**" "none")
+     && is_error (bare "rel/*.txt" "none")
+     && (match bare "/abs/*.txt" "none" with
+         | Ok [ _ ] -> true
+         | _ -> false)
+     (* scoped deny glob under non-pattern bases: glob error,
+        globstar strips then nested-entry error *)
+     && is_error (scoped ":root" "x/*.txt" "none")
+     && scoped ":root" "x/**" "none"
+        = Error
+            "filesystem path `:root` does not support nested entries"
+     && is_error (scoped ":bogus" "x/*.txt" "none")
+     && scoped ":bogus" "inner" "write" = Ok []
+     (* scoped shapes that must not regress *)
+     && (match scoped ":workspace_roots" "inner" "write" with
+         | Ok entries -> List.length entries = 2
+         | _ -> false)
+     && (match scoped ":workspace_roots" "." "write" with
+         | Ok entries -> List.length entries = 2
+         | _ -> false)
+     && (match scoped ":workspace_roots" "inner/**" "none" with
+         | Ok entries -> List.length entries = 2
+         | _ -> false)
+     && (match scoped "/abs" "sub/*.txt" "none" with
+         | Ok [ _ ] -> true
+         | _ -> false)
+     && (match scoped "/abs" "." "read" with
+         | Ok [ _ ] -> true
+         | _ -> false)
+     (* pass 16: execvp os-error number is the errno, not the
+        Unix.error variant tag (454 residual) *)
+     && Codex_managed_proxy_bridge.errno_of_unix_error Unix.ENOENT
+        = 2
+     && Codex_managed_proxy_bridge.errno_of_unix_error Unix.EACCES
+        = 13
+     && Codex_managed_proxy_bridge.errno_of_unix_error Unix.ENOTDIR
+        = 20);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

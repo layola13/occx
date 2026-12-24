@@ -72,7 +72,15 @@ let errno_of_unix_error = function
   | Unix.EAGAIN -> 11
   | Unix.ENOMEM -> 12
   | Unix.EACCES -> 13
+  | Unix.E2BIG -> 7
+  | Unix.ENOEXEC -> 8
+  | Unix.EEXIST -> 17
+  | Unix.ENOTDIR -> 20
+  | Unix.EISDIR -> 21
   | Unix.EINVAL -> 22
+  | Unix.EROFS -> 30
+  | Unix.ENAMETOOLONG -> 36
+  | Unix.ELOOP -> 40
   | Unix.ENFILE -> 23
   | Unix.EMFILE -> 24
   | Unix.EPIPE -> 32

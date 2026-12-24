@@ -104,8 +104,9 @@ let builtin_permission_profile_launch ~cwd = function
    roots) into the managed profile JSON the helper accepts.
    Root extracts the [permissions] table from effective config
    into defined_permission_profile records; scoped filesystem
-   tables into profile_scoped_filesystem triples (a scoped "."
-   entry may also flatten to the bare key). ococ has no
+   tables into profile_scoped_filesystem triples (bare keys
+   stay verbatim: a flattened ":workspace_roots/inner" key is
+   an unknown special upstream, pass 16). ococ has no
    debug-sandbox
    equivalent (overlap registered only).
 
@@ -515,25 +516,151 @@ let normalize_absolute_path path =
   "/" ^ String.concat "/" (List.rev segments)
 
 (* Filesystem entry compiler (compile_filesystem_permission +
-   permission_path.rs), over the flattened key spelling root
-   extracts: a bare key is an Access entry, "<key>/<subpath>"
-   is a Scoped entry (scoped "." flattened to the bare key).
-   Errors are the upstream wordings verbatim; an unknown
-   :special key compiles to no entry (upstream startup
-   warning, ignored). [home_dir] resolves ~/... keys and
-   workspace roots; relative workspace roots resolve against
-   [cwd] (ConfigPathContext base is the resolved cwd). *)
-let profile_entry_json ~cwd ~home_dir ~workspace_roots (key, access) =
-  let access = if access = "none" then "deny" else access in
+   permission_path.rs), pass 16 correction: a bare key is an
+   Access entry compiled by compile_filesystem_access_path --
+   a flattened ":workspace_roots/inner" key is an unknown
+   special (warning, ignored), not a scoped entry, and a
+   trailing "/**" strips before special-path parsing, so
+   ":root/**" write is :root write while ":root/**" deny is
+   the absolute-path error. Scoped tables compile by the
+   Scoped arm: a workspace-roots home-relative subpath
+   compiles as a bare path (descendant-validated first); a
+   deny glob under a pattern-capable base (project roots or
+   a non-special base) compiles as a pattern
+   (descendant-validated); otherwise the read/write glob
+   rejection fires first (including deny globs under
+   :root/unknown specials, oracle pass 16), then descendant
+   validation, then the nested-entry / unknown-special
+   decision. A scoped "." is the bare base. Errors are the
+   upstream wordings verbatim. [home_dir] resolves ~/...
+   keys and workspace roots; relative workspace roots
+   resolve against [cwd] (ConfigPathContext base). *)
+let profile_entry_starts prefix s =
+  String.length s >= String.length prefix
+  && String.sub s 0 (String.length prefix) = prefix
+
+let profile_entry_contains_glob s =
+  String.contains s '*' || String.contains s '?'
+  || String.contains s '[' || String.contains s ']'
+
+let profile_entry_absolute_path ~home_dir path =
+  if profile_entry_starts "/" path then
+    Ok (normalize_absolute_path path)
+  else if path = "~" || profile_entry_starts "~/" path then
+    match home_dir with
+    | Some home ->
+        Ok
+          (normalize_absolute_path
+             (home ^ String.sub path 1 (String.length path - 1)))
+    | None ->
+        Error
+          (Printf.sprintf
+             "filesystem path `%s` must be absolute, use `~/...`, \
+              or start with `:`"
+             path)
+  else
+    Error
+      (Printf.sprintf
+         "filesystem path `%s` must be absolute, use `~/...`, or \
+          start with `:`"
+         path)
+
+let profile_entry_relative_subpath subpath =
+  let parts = String.split_on_char '/' subpath in
+  match parts with
+  | first :: rest
+    when subpath <> "" && first <> "" && first <> "." && first <> ".."
+         && not (List.mem ".." rest) ->
+      Ok subpath
+  | _ ->
+      Error
+        (Printf.sprintf
+           "filesystem subpath `%s` must be a descendant path \
+            without `.` or `..` components"
+           subpath)
+
+(* compile_filesystem_path: exact special, unknown ':'
+   ignored, otherwise absolute/home path. *)
+let compile_profile_filesystem_path ~cwd ~home_dir ~workspace_roots
+    access path =
   let special kind =
     Printf.sprintf
       "{\"path\":{\"type\":\"special\",\"value\":{\"kind\":%S}},\
        \"access\":%S}"
       kind access
   in
-  let path_entry path =
+  let path_entry p =
     Printf.sprintf
-      "{\"path\":{\"type\":\"path\",\"path\":%S},\"access\":%S}" path
+      "{\"path\":{\"type\":\"path\",\"path\":%S},\"access\":%S}" p
+      access
+  in
+  match path with
+  | ":root" -> Ok [ special "root" ]
+  | ":minimal" -> Ok [ special "minimal" ]
+  | ":tmpdir" -> Ok [ special "tmpdir" ]
+  | ":slash_tmp" -> Ok [ special "slash_tmp" ]
+  | ":workspace_roots" | ":project_roots" ->
+      Ok (List.map path_entry (cwd :: workspace_roots))
+  | _ when profile_entry_starts ":" path -> Ok []
+  | _ ->
+      Result.map
+        (fun p -> [ path_entry p ])
+        (profile_entry_absolute_path ~home_dir path)
+
+(* compile_read_write_glob_path: trailing "/**" strips, any
+   remaining glob is the deny-only error (access named). *)
+let compile_profile_read_write_glob access path =
+  if not (profile_entry_contains_glob path) then Ok path
+  else
+    let stripped =
+      if
+        String.length path >= 3
+        && String.sub path (String.length path - 3) 3 = "/**"
+      then String.sub path 0 (String.length path - 3)
+      else path
+    in
+    if profile_entry_contains_glob stripped then
+      Error
+        (Printf.sprintf
+           "filesystem glob path `%s` only supports `deny` \
+            access; use an exact path or trailing `/**` for \
+            `%s` subtree access"
+           path access)
+    else Ok stripped
+
+(* compile_filesystem_access_path over a bare (unscoped) key. *)
+let profile_entry_json ~cwd ~home_dir ~workspace_roots (key, access) =
+  let access = if access = "none" then "deny" else access in
+  if not (profile_entry_contains_glob key) then
+    compile_profile_filesystem_path ~cwd ~home_dir ~workspace_roots
+      access key
+  else if access = "deny" then
+    Result.map
+      (fun pattern ->
+        [ Printf.sprintf
+            "{\"path\":{\"type\":\"glob_pattern\",\"pattern\":%S},\
+             \"access\":%S}"
+            pattern access ])
+      (profile_entry_absolute_path ~home_dir key)
+  else
+    match compile_profile_read_write_glob access key with
+    | Error _ as e -> e
+    | Ok stripped ->
+        compile_profile_filesystem_path ~cwd ~home_dir
+          ~workspace_roots access stripped
+
+(* Scoped table entry (compile_filesystem_permission Scoped
+   arm + compile_scoped_filesystem_path / _pattern). *)
+let profile_scoped_entry_json ~cwd ~home_dir ~workspace_roots
+    (base, subpath, access) =
+  let access = if access = "none" then "deny" else access in
+  let roots = cwd :: workspace_roots in
+  let is_project_roots =
+    base = ":workspace_roots" || base = ":project_roots"
+  in
+  let path_entry p =
+    Printf.sprintf
+      "{\"path\":{\"type\":\"path\",\"path\":%S},\"access\":%S}" p
       access
   in
   let glob_entry pattern =
@@ -542,284 +669,73 @@ let profile_entry_json ~cwd ~home_dir ~workspace_roots (key, access) =
        \"access\":%S}"
       pattern access
   in
-  let starts prefix s =
-    String.length s >= String.length prefix
-    && String.sub s 0 (String.length prefix) = prefix
-  in
-  let contains_glob s =
-    String.contains s '*' || String.contains s '?'
-    || String.contains s '[' || String.contains s ']'
-  in
-  let strip_trailing_glob s =
-    if
-      String.length s >= 3
-      && String.sub s (String.length s - 3) 3 = "/**"
-    then String.sub s 0 (String.length s - 3)
-    else s
-  in
-  (* permission_path::absolute_path: absolute or ~/... only. *)
-  let absolute_path path =
-    if starts "/" path then Ok (normalize_absolute_path path)
-    else if path = "~" || starts "~/" path then
-      match home_dir with
-      | Some home ->
-          Ok
-            (normalize_absolute_path
-               (home ^ String.sub path 1 (String.length path - 1)))
-      | None ->
-          Error
-            (Printf.sprintf
-               "filesystem path `%s` must be absolute, use `~/...`, \
-                or start with `:`"
-               path)
-    else
-      Error
-        (Printf.sprintf
-           "filesystem path `%s` must be absolute, use `~/...`, or \
-            start with `:`"
-           path)
-  in
-  (* permission_path::relative_subpath. *)
-  let relative_subpath subpath =
-    let parts = String.split_on_char '/' subpath in
-    match parts with
-    | first :: rest
-      when subpath <> "" && first <> "" && first <> "." && first <> ".."
-           && not (List.mem ".." rest) ->
-        Ok subpath
-    | _ ->
-        Error
-          (Printf.sprintf
-             "filesystem subpath `%s` must be a descendant path \
-              without `.` or `..` components"
-             subpath)
-  in
-  let roots = cwd :: workspace_roots in
-  (* compile_filesystem_access_path over a bare (unscoped) key. *)
-  let bare key =
-    match key with
-    | ":root" -> Ok [ special "root" ]
-    | ":minimal" -> Ok [ special "minimal" ]
-    | ":tmpdir" -> Ok [ special "tmpdir" ]
-    | ":slash_tmp" -> Ok [ special "slash_tmp" ]
-    | ":workspace_roots" | ":project_roots" ->
-        Ok (List.map path_entry roots)
-    | _ when starts ":" key -> Ok []
-    | _ ->
-        if not (contains_glob key) then
-          Result.map (fun path -> [ path_entry path ])
-            (absolute_path key)
-        else if access = "deny" then
-          Result.map (fun path -> [ glob_entry path ])
-            (absolute_path key)
-        else
-          let stripped = strip_trailing_glob key in
-          if contains_glob stripped then
-            Error
-              (Printf.sprintf
-                 "filesystem glob path `%s` only supports `deny` \
-                  access; use an exact path or trailing `/**` for \
-                  `%s` subtree access"
-                 key access)
-          else
-            Result.map (fun path -> [ path_entry path ])
-              (absolute_path stripped)
-  in
-  (* Scoped special-base entries also arrive flattened as
-     "<base>/<subpath>" keys; scoped absolute/home bases use
-     [profile_scoped_entry_json] below. *)
-  let scoped_special =
-    List.find_map
-      (fun base ->
-        if starts (base ^ "/") key then
-          Some
-            ( base,
-              String.sub key (String.length base + 1)
-                (String.length key - String.length base - 1) )
-        else None)
-      [ ":workspace_roots"; ":project_roots"; ":root"; ":minimal";
-        ":tmpdir"; ":slash_tmp" ]
-  in
-  (* compile_filesystem_permission Scoped arm, upstream order:
-     a workspace-roots home-relative subpath compiles as a
-     bare path (descendant-validated first); a deny glob under
-     a pattern-capable base compiles as a pattern
-     (descendant-validated); otherwise the read/write glob
-     rejection fires before descendant validation, which
-     fires before the nested-entry / unknown-special
-     decision. A scoped "." is the bare base. *)
-  let glob_error subpath =
-    Error
-      (Printf.sprintf
-         "filesystem glob path `%s` only supports `deny` access; \
-          use an exact path or trailing `/**` for `%s` subtree \
-          access"
-         subpath access)
-  in
-  let read_write_glob subpath =
-    if not (contains_glob subpath) then Ok subpath
-    else
-      let stripped = strip_trailing_glob subpath in
-      if contains_glob stripped then glob_error subpath
-      else Ok stripped
-  in
-  let scoped base subpath =
-    if subpath = "." then bare base
-    else if
-      (base = ":workspace_roots" || base = ":project_roots")
-      && (subpath = "~" || starts "~/" subpath)
-    then
-      match relative_subpath subpath with
-      | Error _ as e -> e
-      | Ok _ -> bare subpath
-    else if
-      contains_glob subpath && access = "deny"
-      && (base = ":workspace_roots" || base = ":project_roots")
-    then
-      match relative_subpath subpath with
-      | Error _ as e -> e
-      | Ok subpath ->
+  if
+    is_project_roots
+    && (subpath = "~" || profile_entry_starts "~/" subpath)
+  then
+    match profile_entry_relative_subpath subpath with
+    | Error _ as e -> e
+    | Ok _ ->
+        profile_entry_json ~cwd ~home_dir ~workspace_roots
+          (subpath, access)
+  else if
+    profile_entry_contains_glob subpath && access = "deny"
+    && (is_project_roots || not (profile_entry_starts ":" base))
+  then
+    match profile_entry_relative_subpath subpath with
+    | Error _ as e -> e
+    | Ok subpath ->
+        if is_project_roots then
           Ok
             (List.map
                (fun root ->
                  glob_entry
                    (normalize_absolute_path (root ^ "/" ^ subpath)))
                roots)
-    else
-      match
-        if access = "deny" then Ok subpath
-        else read_write_glob subpath
-      with
-      | Error _ as e -> e
-      | Ok subpath -> (
-          match relative_subpath subpath with
-          | Error _ as e -> e
-          | Ok subpath -> (
-              match base with
-              | ":workspace_roots" | ":project_roots" ->
-                  Ok
-                    (List.map
-                       (fun root ->
-                         path_entry
-                           (normalize_absolute_path
-                              (root ^ "/" ^ subpath)))
-                       roots)
-              | ":root" | ":minimal" | ":tmpdir" | ":slash_tmp" ->
-                  Error
-                    (Printf.sprintf
-                       "filesystem path `%s` does not support \
-                        nested entries"
-                       base)
-              | _ ->
-                  (* Unknown special: warning, ignored. *)
-                  Ok []))
-  in
-  match scoped_special with
-  | Some (base, subpath) -> scoped base subpath
-  | None ->
-      if starts ":" key && String.contains key '/' then
-        let slash = String.index key '/' in
-        scoped
-          (String.sub key 0 slash)
-          (String.sub key (slash + 1)
-             (String.length key - slash - 1))
-      else bare key
-
-(* Scoped entry under an absolute or ~/... base
-   (compile_scoped_filesystem_path / _pattern), same upstream
-   order: read/write glob rejection, descendant validation,
-   then base absolute-path validation. A scoped "." is the
-   bare base. *)
-let profile_scoped_entry_json ~cwd ~home_dir ~workspace_roots
-    (base, subpath, access) =
-  if String.length base > 0 && base.[0] = ':' then
-    profile_entry_json ~cwd ~home_dir ~workspace_roots
-      (base ^ "/" ^ subpath, access)
+        else
+          Result.map
+            (fun base_path ->
+              [ glob_entry
+                  (normalize_absolute_path
+                     (base_path ^ "/" ^ subpath)) ])
+            (profile_entry_absolute_path ~home_dir base)
   else
-    let access = if access = "none" then "deny" else access in
-    let contains_glob s =
-      String.contains s '*' || String.contains s '?'
-      || String.contains s '[' || String.contains s ']'
-    in
-    let entry kind path =
-      Ok
-        [ Printf.sprintf
-            "{\"path\":{\"type\":%S,%S:%S},\"access\":%S}" kind
-            (if kind = "glob_pattern" then "pattern" else "path")
-            path access ]
-    in
-    let base_path () =
-      if String.length base > 0 && base.[0] = '/' then
-        Ok (normalize_absolute_path base)
-      else if
-        base = "~"
-        || (String.length base >= 2 && String.sub base 0 2 = "~/")
-      then
-        match home_dir with
-        | Some home ->
-            Ok
-              (normalize_absolute_path
-                 (home ^ String.sub base 1 (String.length base - 1)))
-        | None ->
-            Error
-              (Printf.sprintf
-                 "filesystem path `%s` must be absolute, use \
-                  `~/...`, or start with `:`"
-                 base)
-      else
-        Error
-          (Printf.sprintf
-             "filesystem path `%s` must be absolute, use `~/...`, \
-              or start with `:`"
-             base)
-    in
-    if subpath = "." then
-      match base_path () with
-      | Error _ as e -> e
-      | Ok base_path -> entry "path" base_path
-    else
-      let checked =
-        if contains_glob subpath && access <> "deny" then
-          let stripped =
-            if
-              String.length subpath >= 3
-              && String.sub subpath (String.length subpath - 3) 3
-                 = "/**"
-            then String.sub subpath 0 (String.length subpath - 3)
-            else subpath
-          in
-          if contains_glob stripped then
-            Error
-              (Printf.sprintf
-                 "filesystem glob path `%s` only supports `deny` \
-                  access; use an exact path or trailing `/**` \
-                  for `%s` subtree access"
-                 subpath access)
-          else Ok stripped
-        else Ok subpath
-      in
-      match checked with
-      | Error _ as e -> e
-      | Ok subpath -> (
-          let parts = String.split_on_char '/' subpath in
-          match parts with
-          | first :: rest
-            when subpath <> "" && first <> "" && first <> "."
-                 && first <> ".." && not (List.mem ".." rest) -> (
-              match base_path () with
-              | Error _ as e -> e
-              | Ok base_path ->
-                  entry
-                    (if contains_glob subpath then "glob_pattern"
-                     else "path")
-                    (normalize_absolute_path
-                       (base_path ^ "/" ^ subpath)))
-          | _ ->
-              Error
-                (Printf.sprintf
-                   "filesystem subpath `%s` must be a descendant \
-                    path without `.` or `..` components"
-                   subpath))
+    match compile_profile_read_write_glob access subpath with
+    | Error _ as e -> e
+    | Ok subpath ->
+        if subpath = "." then
+          compile_profile_filesystem_path ~cwd ~home_dir
+            ~workspace_roots access base
+        else
+          (match profile_entry_relative_subpath subpath with
+          | Error _ as e -> e
+          | Ok subpath ->
+              if is_project_roots then
+                Ok
+                  (List.map
+                     (fun root ->
+                       path_entry
+                         (normalize_absolute_path
+                            (root ^ "/" ^ subpath)))
+                     roots)
+              else if profile_entry_starts ":" base then
+                (match base with
+                | ":root" | ":minimal" | ":tmpdir" | ":slash_tmp" ->
+                    Error
+                      (Printf.sprintf
+                         "filesystem path `%s` does not support \
+                          nested entries"
+                         base)
+                | _ ->
+                    (* Unknown special: warning, ignored. *)
+                    Ok [])
+              else
+                Result.map
+                  (fun base_path ->
+                    [ path_entry
+                        (normalize_absolute_path
+                           (base_path ^ "/" ^ subpath)) ])
+                  (profile_entry_absolute_path ~home_dir base))
 
 (* validate_user_permission_profile_names: a defined profile
    name may not use the reserved built-in ':' prefix. Checked

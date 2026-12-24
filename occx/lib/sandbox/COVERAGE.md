@@ -3970,3 +3970,67 @@ Root supply awaiting flip (integrator, not done here):
    447/448.
 2. Managed-network context production (verdicts 27/105)
    stays network-proxy/core.
+
+Pass 16 re-scan: 456 registered surfaces (ids 1-456
+continuous, machine counted): consistent 293, version
+drift 7 (15/34/79/442/451/452/453), true differences 6
+(443/444/446/447/448/455), blocked-live 28,
+blocked-platform 122. No flips: root has not yet consumed
+the pass 15 launch supply (main still resolves builtin -P
++ config sandbox_mode + shell env + legacy-landlock
+feature only), and 455 is cli/root arg0 naming. One new
+registration (456, entry-compiler supply shape under the
+448 root) plus the 454 execvp errno-number recurrence,
+both fixed sandbox-side. Selftest 241 checks pass
+(240 + 1 new pass16 check, bwrap/seccomp real runs
+included), workspace scratch build dir and TMPDIR.
+Isolated CODEX_HOME real runs vs oracle 0.164.0-alpha.9:
+52 paired/oracle cases, probe base under ~/workspace (not
+/tmp, so slash_tmp writes cannot mask parent-write
+results). Failing cases pinned before fixing (lion
+technique): flattened ":workspace_roots/inner" bare key
+compiled as scoped write, ":root/**" write rejected as
+glob, scoped deny-glob error order under :root/:bogus,
+execvp "(os error 20)" for ENOENT.
+
+- Launch supply acceptance re-verified against oracle:
+  -P plus -c sandbox_mode and both -c default_permissions /
+  sandbox_mode orders resolve to the profile (session
+  default wins, as supplied); :project_roots and
+  :workspace_roots materialize to cwd only from a git
+  subdirectory; profile workspace_roots extra / disabled /
+  relative / ~/ entries and a disabled cwd entry (cwd stays
+  an implicit root) match the supply; legacy
+  [sandbox_workspace_write] alone is ignored by the forced
+  read-only second pass while -c sandbox_mode honors its
+  extra roots and network_access. Ambient/default/defined/
+  gate dispatch shapes unchanged (443/444/446/447/448).
+- Entry compiler supply corrected to
+  compile_filesystem_access_path / Scoped arm exactly:
+  bare keys are Access entries (flattened special keys are
+  unknown specials, ignored; trailing "/**" strips before
+  special parsing; bare deny globs go through absolute-path
+  parsing), scoped deny globs under non-pattern bases hit
+  the glob rejection before nested-entry/unknown handling.
+  Pass 12 selftest expectations that encoded the flattened
+  reading were corrected to the oracle shapes.
+- execvp os-error number: four Obj.magic Unix.error sites
+  (both helper exec sites, capabilities status, execpolicy
+  check read) now render through errno_of_unix_error with
+  the exec-relevant errno spellings added; awaiting main
+  rebuild to re-run the missing-program probe.
+- Blocked recheck: platform 122 composition identical,
+  machine counted; live 28 id set identical.
+- ococ overlap: no debug-sandbox/permission-profile
+  equivalent; registry only.
+
+Root supply awaiting flip (integrator, not done here):
+1. Same single-entry contract as pass 15:
+   resolve_debug_sandbox_launch with defined_profiles_of_toml
+   / selector_layer_of_toml extraction (bare filesystem keys
+   verbatim, scoped tables as triples), bare "Error: <msg>"
+   rendering; flips 443/444/446/447/448 (456 supply already
+   consistent behind it).
+2. arg0 directory suffix (455) stays cli/root.
+3. Managed-network context production (verdicts 27/105)
+   stays network-proxy/core.

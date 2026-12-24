@@ -8,12 +8,76 @@
 
 ## 四类计数 (+blocked-platform)
 
-- 一致: 292
+- 一致: 293
 - 版本漂移: 7 (15/34/79/442/451/452/453)
 - 真不同: 6 (443/444/446/447/448/455)
 - blocked-live: 28
 - blocked-platform: 122
-- 合计: 455
+- 合计: 456
+
+## 修复轮十五 + 第十六遍验收 (2026-12-24, T6 sandbox 线)
+
+基线 a920e208 (fix14 record; root 仍未消费 launch 供给,
+main 只消费 builtin -P + config sandbox_mode + env/feature),
+只动 occx/lib/sandbox/。本线 456 条 (id 1-456 连续,
+机器计数): 一致 293 / 版本漂移 7 (15/34/79/442/451/
+452/453) / 真不同 6 (443/444/446/447/448/455) /
+blocked-live 28 / blocked-platform 122。无翻转 (443/444/
+446/447/448 待 root 消费供给, 455 cli/root arg0 命名),
+新增登记 456。selftest 241 检查全过 (240+1 新增 pass16
+检查, 含 bwrap/seccomp 真跑; workspace scratch build
+dir + TMPDIR)。隔离 CODEX_HOME 真跑 oracle
+0.164.0-alpha.9 对照 occx 共 52 例 (probe 五组, 基座在
+workspace 非 /tmp 以免 slash_tmp 污染)。lion 技巧:
+冻结清单三根 (launch 供给簇 443/444/446/447/448、
+arg0 455、已一致面防回退), 修前钉失败用例 (扁平
+special 键误编译、":root/**" 误报 glob、scoped deny
+glob 错误顺序、execvp errno 号为 variant tag), 一次
+一簇只修供给/措辞, 新发现登记分类。
+
+- launch 供给验收 (443/444/446/447/448 待 root 翻转):
+  oracle 复核全部不变 (ambient 写通 occx/拒绝 oracle、
+  default/defined 写拒绝 occx、defined 无 default -P
+  occx gate 包裹、gate 裸措辞差、-P + -c sandbox_mode
+  与 -c default/sandbox_mode 两序 oracle 均 profile 胜,
+  供给 session-default 语义吻合); 供给边界新验:
+  :project_roots/:workspace_roots 只扩 cwd (git 子目录
+  父目录不可写)、workspace_roots extra/disabled/相对/
+  ~/ 形、disabled cwd 仍可写 (cwd 隐式 root)、legacy
+  [sandbox_workspace_write] 单独存在被 forced read-only
+  忽略、-c legacy + settings extra root/network 生效,
+  均与供给一致。root 供给签名不变 (pass15 单入口
+  resolve_debug_sandbox_launch 契约), 拟翻 5 条
+  (443/444/446/447/448) 待 root 消费, 本线不提前翻。
+- 入口编译供给修正 (456, 新覆盖面, 448 同根): bare
+  键此前按 scoped 扁平编译, 与上游
+  compile_filesystem_access_path 不符 -- 扁平
+  ":workspace_roots/inner" write oracle 忽略 (unknown
+  special) 供给误写 inner; ":root/**"/":workspace_
+  roots/**" write oracle strip 后 special 生效供给误报
+  glob; ":root/**" deny oracle absolute-path 错误;
+  scoped deny glob 在 :root/:bogus 下 oracle 先 glob
+  错误 (globstar strip 后 nested 错误) 供给误 nested/
+  忽略。供给重写 bare/scoped 两臂对齐上游顺序,
+  pass12 旧钉例三处按 oracle 更正, pass16 新钉例
+  覆盖。dispatch 翻转仍归 443/448 root 消费。
+- execvp errno 复发修正 (454 残差): main 重建后复跑
+  后缀已有但号为 Unix.error variant tag (ENOENT 显
+  20), 两 exec 站点 + capabilities/execpolicy-check
+  共四处 Obj.magic 改 errno_of_unix_error 映射 (补
+  E2BIG/ENOEXEC/ENOTDIR/EISDIR/EROFS/ENAMETOOLONG/
+  ELOOP 等), selftest 钉住; 修复后待 main 重建复跑
+  确认 (os error 2)。
+- 455 复核不变: occx arg0 目录 codex-arg0<digits>-0,
+  oracle codex-arg0<rand> 无后缀; cli/root 归属只登记。
+- 第十六遍 blocked 复核: platform 122 构成不变,
+  机器计数复核, seatbelt/windows 保留不冒充;
+  live 28 id 集不变。
+- 回退: pass12 selftest 检查曾因旧扁平语义失败 1 项,
+  停修定位为钉例编码错误语义 (oracle 真跑为准),
+  更正后 241 全过; 已一致面无回退 (默认 read-only/
+  -P :workspace/:danger-full-access marker 与写面
+  两边一致, bwrap/seccomp selftest 真跑全过)。
 
 ## 修复轮十四 + 第十五遍验收 (2026-12-24, T6 sandbox 线)
 
@@ -1349,3 +1413,4 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 453 | network.mitm.version field | config/src/permissions_toml.rs NetworkMitmToml | codex_permission_profile_launch | 版本漂移 | 第十五遍新登记 (原版变): oracle mitm.version unknown field, 树 version=2 + validate_action_definitions; occx 随树, 本线供给校验逐字 |
 | 454 | linux helper execvp error suffix | linux-sandbox/src/linux_run_main.rs exec_or_panic | codex_linux_sandbox | 一致 | 第十五遍新发现并修复: occx Failed to execvp 缺 (os error N) 后缀, 两 exec 站点按 io::Error Display 补; oracle 真跑钉住, main 重建后复跑待确认 |
 | 455 | debug-sandbox arg0 PATH directory suffix | cli arg0 helper dir naming | codex_debug_sandbox_command | 真不同 | 第十五遍新登记 (低, cli/root 归属): env PATH arg0 目录 occx codex-arg0<rand>-0 vs oracle codex-arg0<rand>; 本线只登记 |
+| 456 | defined-profile bare vs scoped filesystem key compilation | core/src/config/permissions.rs compile_filesystem_permission + permission_path.rs | codex_permission_profile_launch | 一致 | 第十六遍新登记 (新覆盖面, 448 同根) 并修复供给: 扁平 ":workspace_roots/inner" bare 键 oracle unknown special 忽略、":root/**" write strip 后 special 生效、deny glob bare 键 absolute-path 错误、scoped deny glob 在 :root/:bogus 下先 glob 错误; 供给 bare/scoped 两臂对齐上游, selftest pass16 钉住, dispatch 翻转仍归 443/448 root 消费 |

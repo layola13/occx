@@ -1189,7 +1189,7 @@ let exec_or_panic command =
         panic ~location:"linux-sandbox/src/linux_run_main.rs:1826:5"
           (Printf.sprintf "Failed to execvp %s: %s (os error %d)"
              program (Unix.error_message error)
-             (Obj.magic error : int)))
+             (Codex_managed_proxy_bridge.errno_of_unix_error error)))
 
 (* fd_mount.rs verify_fd_mounts: markers are "<fd>:<dest>". *)
 let parse_verify_fd_mount marker =
@@ -1276,7 +1276,7 @@ let verify_no_retained_capabilities () =
     with Unix.Unix_error (error, _, _) ->
       Error
         (Printf.sprintf "%s (os error %d)" (Unix.error_message error)
-           (Obj.magic error : int))
+           (Codex_managed_proxy_bridge.errno_of_unix_error error))
   in
   let caps =
     match status with
@@ -1747,7 +1747,7 @@ let run_outer_stage cmd effective managed_network =
                 panic ~location:"linux-sandbox/src/linux_run_main.rs:1826:5"
                   (Printf.sprintf
                      "Failed to execvp %s: %s (os error %d)" exec_program
-                     (Unix.error_message error) (Obj.magic error : int)))
+                     (Unix.error_message error) (Codex_managed_proxy_bridge.errno_of_unix_error error)))
          | pid ->
              (* Bridge threads inherit the blocked signals; the
                 supervising thread receives cancellation and
