@@ -12045,6 +12045,137 @@ let () =
          && !finished = 1))
 
 
+(* ---- completeness deepening round 8: pub type/const layer ---- *)
+module Esp_types = Codex_tools.Codex_exec_server_protocol_types_semantics
+module Cm_types = Codex_tools.Codex_code_mode_type_surface_semantics
+
+let () =
+  check "types8 counts"
+    (Esp_types.bodied_occurrences = 67
+     && Cm_types.bodied_occurrences = 52);
+  check "types8 fs params skip/default/null"
+    (Json.to_string
+       (Esp_types.fs_read_file_params_to_json
+          { Esp_types.path = "file:///x"; follow_symlinks = None;
+            sandbox = None })
+     = {|{"path":"file:///x","sandbox":null}|}
+     && Json.to_string
+          (Esp_types.fs_create_directory_params_to_json
+             { Esp_types.path = "file:///d"; recursive = None;
+               follow_symlinks = Some true; sandbox = None })
+        = {|{"path":"file:///d","recursive":null,"followSymlinks":true,"sandbox":null}|}
+     && Esp_types.fs_open_params_mode_of_json (Json.Object [])
+        = Codex_tools.Codex_exec_server_surface.Fs_read
+     && Esp_types.empty_response_to_json () = Json.Object []);
+  check "types8 exec/http/notification wire"
+    (Json.to_string
+       (Esp_types.exec_response_to_json
+          { Esp_types.process_id = "p1"; sandbox_type = None })
+     = {|{"processId":"p1","sandboxType":null}|}
+     && Esp_types.exec_response_sandbox_type_of_json (Json.Object [])
+        = None
+     && contains
+          (Json.to_string
+             (Esp_types.http_request_response_to_json
+                { Esp_types.status = 200; headers = []; body = "hi" }))
+          {|"bodyBase64":"aGk="|}
+     && Esp_types.network_policy_decision_notification_policy_override_of_json
+          (Json.Object [])
+        = false
+     && Esp_types.discover_v2_capabilities_response_warnings_of_json
+          (Json.Object [])
+        = []);
+  check "types8 jsonrpc envelopes"
+    (Json.to_string
+       (Esp_types.jsonrpc_request_to_json
+          { Esp_types.id =
+              Codex_tools.Codex_exec_server_surface.Request_integer 1;
+            method_ = "fs/readFile"; params = None; trace = None })
+     = {|{"id":1,"method":"fs/readFile"}|}
+     && Json.to_string
+          (Esp_types.jsonrpc_error_to_json
+             { Esp_types.error =
+                 { Codex_tools.Codex_exec_server_surface.code = -32601;
+                   data = None; message = "nope" };
+               id = Codex_tools.Codex_exec_server_surface.Request_string "a" })
+        = {|{"error":{"code":-32601,"message":"nope"},"id":"a"}|});
+  check "types8 small crates behavior"
+    (Esp_types.applied_patch_changed
+       { Esp_types.original_contents = "a"; new_contents = "b" }
+     && Esp_types.environment_access_ext_read_file_text
+          ~read_file:(fun _ _ -> Ok "ok") "p" ()
+        = Ok "ok"
+     && (match
+           Esp_types.environment_access_ext_read_file_text
+             ~read_file:(fun _ _ -> Ok "\xff") "p" ()
+         with Error _ -> true | Ok _ -> false)
+     && (Esp_types.file_watcher_event_new [ "b"; "a"; "b" ]).Esp_types.paths
+        = [ "a"; "b" ]
+     && Esp_types.watch_registration_default.Esp_types.registration_succeeded
+        = false
+     && Esp_types.dangerous_command_platform_host ~is_windows:true
+        = Esp_types.Windows);
+  check "types8 provider defaults + disabled"
+    (let provider =
+       Cm_types.code_mode_session_provider_make
+         ~create_session:(fun () -> Ok "session")
+     in
+     provider.Cm_types.availability () = Ok ()
+     && provider.Cm_types.create_session_with_limits
+          Cm_types.code_mode_session_cell_execution_limits_default
+        = Ok "session"
+     && provider.Cm_types.create_session_with_limits
+          { Cm_types.max_yield_time_ms = Some 1; max_heap_size_bytes = None }
+        = Error "code-mode session provider does not support resource limits"
+     && provider.Cm_types.create_session_with_options
+          { Cm_types.code_mode_session_options_default with
+            output_truncation = Cm_types.Server }
+        = Error
+            "code-mode session provider does not support server output \
+             truncation"
+     && Cm_types.disabled_code_mode_session_provider.Cm_types.availability ()
+        = Error "code-mode host is disabled");
+  check "types8 generation + content item + outcomes"
+    (Cm_types.public_cell_id 1 "c1" = "c1"
+     && Cm_types.public_cell_id 3 "c1" = "g3:c1"
+     && Cm_types.remote_cell_id 3 "g3:c1" = Ok "c1"
+     && Cm_types.remote_cell_id 3 "g2:c1"
+        = Error "cell belongs to a stale code-mode host generation"
+     && Json.to_string
+          (Cm_types.function_call_output_content_item_to_json
+             (Cm_types.Input_image { image_url = "u"; detail = None }))
+        = {|{"type":"input_image","image_url":"u"}|}
+     && Cm_types.result_buffered_for_ns_metadata
+        = "codex-code-mode-result-buffered-for-ns"
+     && Cm_types.tool_catalog_format_default = Cm_types.Legacy
+     && Cm_types.code_mode_output_truncation_default = Cm_types.Client);
+  check "types8 reconnectable + transport + recording"
+    (let session =
+       Cm_types.reconnectable_session_new
+         Cm_types.code_mode_session_options_default
+     in
+     Cm_types.reconnectable_session_output_truncation session = Cm_types.Client
+     && (Cm_types.reconnectable_session_publish session ("s", 2)
+           Cm_types.Server;
+         Cm_types.reconnectable_session_shutdown session;
+         Cm_types.reconnectable_session_output_truncation session
+         = Cm_types.Server
+         && !(session.Cm_types.binding) = None)
+     && (let transport = Cm_types.shared_transport_new "http://x" in
+         Cm_types.shared_transport_client ~bound_factory:"f1"
+           ~connect:(fun _ _ -> Ok "client") transport
+         = Ok "client"
+         && Cm_types.shared_transport_client ~bound_factory:"f1"
+              ~connect:(fun _ _ -> Error "must not reconnect") transport
+            = Ok "client")
+     && (let recording = Cm_types.recording_delegate_new () in
+         let delegate =
+           Cm_types.recording_delegate_as_delegate recording
+             ~result_for:(fun _ -> Json.Null)
+         in
+         delegate.Cm_types.cell_closed "c1";
+         !(recording.Cm_types.closed_cells) = [ "c1" ]))
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

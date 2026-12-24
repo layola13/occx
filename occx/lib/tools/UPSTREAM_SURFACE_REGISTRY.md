@@ -131,3 +131,16 @@ registry-only remaining: 0 of the original 641.
 Recount correction: round 5 deepened 104 occurrences
 (connection_manager 18, not 17), so rounds sum
 113+95+106+104+98+125 = 641 exactly.
+
+Deepening round 8 (2026-12-24): pub-fn registry-only
+recounted independently at 0 absent of 1,908 occurrences
+(registry/selftest text excluded).  Next shallow layer
+opened: pub struct/enum/trait/type/const occurrences,
+1,048 total, 383 absent from body text (CamelCase and
+snake_case both checked).  Round 8 bodies 119
+(exec-server-protocol 55, code-mode 7, code-mode-host 12,
+code-mode-protocol 19, code-mode-runtime 14, apply-patch
+1, file-system 4, file-search 3, file-watcher 3,
+shell-command 1); remaining in this layer: 264
+(core/tools 67, core/unified_exec 9, tools 13,
+codex-mcp 91, rmcp-client 62, ext/goal 22).

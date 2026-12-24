@@ -1,5 +1,49 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 8 (2026-12-24, tools line):
+registry-only (pub fn) independently recounted at 0 of
+1,908 occurrences, so this round opens the next shallow
+layer: pub struct/enum/trait/type/const occurrences,
+any-indent census over the 18 owning crates = 1,048
+occurrences, 383 absent from body text under either the
+upstream CamelCase name or its snake_case form.  This
+round bodies 119, remaining in this layer 264
+(core/tools 67, core/unified_exec 9, tools 13,
+codex-mcp 91, rmcp-client 62, ext/goal 22):
+- codex_exec_server_protocol_types_semantics.ml (1,008):
+  exec-server-protocol 55 (capabilities 4, environment
+  config 1, network policy 4, protocol exec/fs/capability/
+  http/notification shapes 42, JSONRPC envelopes 4; serde
+  camelCase order, default/skip/null Option semantics,
+  bodyBase64/deltaBase64 renames, empty structs) +
+  apply-patch AppliedPatch, file-system 4 (result/future
+  aliases, read stream, EnvironmentAccessExt UTF-8
+  InvalidData mapping), file-search 3 (reporter/session/
+  recording reporter), file-watcher 3 (sorted deduped
+  event, subscriber register/dedupe, RAII registration),
+  shell-command DangerousCommandPlatform host selection.
+- codex_code_mode_type_surface_semantics.ml (644):
+  code-mode 7 (disabled provider rejection, generation
+  delegate cell-id prefix/stale error, GrpcCallKind,
+  WaitSlot, SharedTransport cache, provider counter,
+  ReconnectableSession negotiated-mode retention),
+  code-mode-host 12 (metrics collector, weak-session
+  delegate, bounded EventSender, host, execution/
+  subscription/invocation, waits, test-support delegates),
+  code-mode-protocol 19 (catalog format/tool kind defaults
+  and snake_case wire, process metrics/sample, tagged
+  content items, pending outcomes, future aliases, limits/
+  truncation/options defaults, delegate/provider trait
+  defaults verbatim, buffered-ns metadata const),
+  code-mode-runtime 14 (preload, cell host/delegate,
+  command, collected output, event channel ends, pending/
+  observe modes, create-cell request, output reservation,
+  watchdog).
+Root-owned async/host effects are parameters; decision
+sequence and error wording are upstream-verbatim.
+Selftest +8 checks (1,435/1,435; one watcher timing
+flake under parallel load, green on rerun).
+
 Completeness deepening round 7 (2026-12-24, tools line):
 all remaining registry-only shallow pins deepened to
 semantic 1:1 bodies, 125 occurrences, remaining
