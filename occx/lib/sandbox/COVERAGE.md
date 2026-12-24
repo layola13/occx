@@ -4248,3 +4248,46 @@ selftest unique, subset of the 245 plans, disjoint from
 rounds 1-2.  Build: dune build -j2 (separate workspace
 build dir) selftest exe green; selftest 278 checks, all
 pass (271 + 7 new).  No commit/push (integrator).
+
+## Completeness deepening round 4: proxy stream + windows live (2026-12-24)
+
+Final 95 plan-only bodies deepened from plan records to
+executable 1:1 semantics against upstream 52baeae, in
+two semantic-named modules each <= 2,000 lines:
+codex_proxy_stream_execution_semantics.ml (973 lines,
+23 network-proxy bodies: http run/service/connect/
+mitm/forward/plain guard order incl. x-unix-socket
+hatch, review-aware upstream client selection and
+resolved-target deny mapping, unix-socket macOS arm;
+socks5 run/service/handle limited+brokered-http+MITM
+mode selection, opaque connect, inert Mitm/Detect poll
+sinks, proxy dispatch, UDP inspect; mitm TLS-acceptor
+delegation and inspect-stream poll_next saturating
+accounting with log-once EOF) and
+codex_windows_live_execution_semantics.ml (1,976 lines,
+72 windows-sandbox-rs bodies: acl fetch/set-listing/
+ensure-allow/grant, desktop shared legacy/private/
+logon-SID/window-access, lib wait/capture/preflight,
+no-reparse guard/open, proc-thread attr, stdio ensure/
+bridge, resolved permissions, setup refresh roots/
+payload/helper, spawn prep legacy context/security/ACL
+rules, provisioning firewall allowlist/blocks/local-
+policy, token caps entry order, uninstall legacy/
+packaged/retained-tokens, wfp install/delete/remove/
+transaction/user-condition/provider/sublayer/filter,
+winutil flags, wrapper args/request, cwd junction,
+managed-deny probe externs/load/path, conpty, runner
+client send/ready/into-files/connect-timeout/transport,
+unified-exec elevated/legacy/common, uninstall
+firewall cleanup).  Host effects enter as injected
+inputs at the upstream call boundary; live
+listener/TLS/stream and Win32/COM/pipe/process
+execution remains unverified on this Linux host
+(platform_verified = false in both modules), not
+claimed executed.  Deepened total now 67 + 28 + 55 +
+95 = 245 of 245; remaining plan-only 0.  Selftest
+asserts round-4 registries unique, subset of the 245
+plans, disjoint from rounds 1-3, and rounds 1-4 cover
+all 245 exactly.  Build: dune build -j2 (separate
+workspace build dir, TMPDIR redirected) selftest exe
+green; selftest 285 checks, all pass (278 + 7 new).

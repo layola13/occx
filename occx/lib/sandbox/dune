@@ -44,7 +44,9 @@
   codex_windows_runner_firewall_execution
   codex_live_platform_executable_semantics
   codex_launch_profile_proxy_semantics
-  codex_windows_state_provisioning_semantics)
+  codex_windows_state_provisioning_semantics
+  codex_proxy_stream_execution_semantics
+  codex_windows_live_execution_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

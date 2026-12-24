@@ -4395,6 +4395,330 @@ let () =
           ~open_service:(fun _ -> Ok "svc")
           ~start_service:(fun _ -> Error (1056, "already running"))
         = Ok ());
+
+  (* --- completeness deepening round 4: proxy stream + windows live --- *)
+  check "round4 deepened registries cover all 245 plans exactly"
+    (let st = Codex_live_platform_plan.empty_state in
+     let plans =
+       List.concat
+         [ Codex_proxy_http_socks_execution.all_plans st;
+           Codex_proxy_mitm_jwt_execution.all_plans st;
+           Codex_proxy_upstream_dns_execution.all_plans st;
+           Codex_windows_acl_desktop_helper_execution.all_plans st;
+           Codex_windows_setup_provisioning_execution.all_plans st;
+           Codex_windows_runner_firewall_execution.all_plans st ]
+     in
+     let keys =
+       List.map
+         (fun p ->
+           ( p.Codex_live_platform_plan.plan_upstream,
+             p.Codex_live_platform_plan.plan_fn ))
+         plans
+     in
+     let prior =
+       Codex_live_platform_executable_semantics.deepened
+       @ List.filter
+           (fun e -> List.mem e keys)
+           Codex_launch_profile_proxy_semantics.deepened
+       @ Codex_windows_state_provisioning_semantics.deepened
+     in
+     let round4 =
+       Codex_proxy_stream_execution_semantics.deepened
+       @ Codex_windows_live_execution_semantics.deepened
+     in
+     (not Codex_proxy_stream_execution_semantics.platform_verified)
+     && (not Codex_windows_live_execution_semantics.platform_verified)
+     && Codex_proxy_stream_execution_semantics.deepened_count = 23
+     && Codex_windows_live_execution_semantics.deepened_count = 72
+     && List.length keys = 245
+     && List.length (List.sort_uniq compare round4) = 95
+     && List.for_all (fun e -> List.mem e keys) round4
+     && List.for_all (fun e -> not (List.mem e prior)) round4
+     && List.sort compare (prior @ round4) = List.sort compare keys);
+  check "round4 proxy connect dispatch + mitm/forward guards"
+    (let module S = Codex_proxy_stream_execution_semantics in
+     let warned = ref [] in
+     S.http_connect_proxy ~mode:None ~connect_mitm_mode:None
+       ~warn:(fun m -> warned := m :: !warned)
+       ~forward:(fun () -> Ok ()) ~mitm:(fun () -> Ok ())
+       ~peek_protocol:(fun _ -> Ok S.Opaque_tunnel)
+       ~mitm_http:(fun () -> Ok ())
+     = Ok ()
+     && !warned = [ "CONNECT missing interception policy" ]
+     && S.http_connect_proxy ~mode:(Some S.Limited)
+          ~connect_mitm_mode:(Some (S.Connect_detect "p"))
+          ~warn:(fun m -> warned := m :: !warned)
+          ~forward:(fun () -> Ok ()) ~mitm:(fun () -> Ok ())
+          ~peek_protocol:(fun _ -> Ok S.Opaque_tunnel)
+          ~mitm_http:(fun () -> Ok ())
+        = Ok ()
+     && List.hd !warned
+        = "CONNECT tunnel error: opaque tunnels are not allowed in limited mode"
+     && S.mitm_connect_tunnel ~target:None ~normalize_host:(fun h -> h)
+          ~mode:None ~has_mitm_state:true ~log:(fun _ -> ())
+          ~mitm_stream:(fun () -> Ok ())
+        = Error "missing MITM authority"
+     && S.mitm_connect_tunnel ~target:(Some ("EXAMPLE.com", 443))
+          ~normalize_host:String.lowercase_ascii ~mode:None
+          ~has_mitm_state:false ~log:(fun _ -> ())
+          ~mitm_stream:(fun () -> Ok ())
+        = Error "cannot enable MITM without state (host=example.com, port=443)"
+     && S.forward_connect_tunnel ~authority:(Some ("h", 443))
+          ~has_app_state:true
+          ~allow_upstream_proxy:(fun () -> Error "cfg")
+          ~proxy_for_connect:(fun () -> (Some "p:1", None))
+          ~log:(fun _ -> ()) ~error_log:(fun _ -> ()) ~warn:(fun _ -> ())
+          ~connect:(fun proxy -> if proxy = None then Ok "t" else Error "x")
+          ~forward:(fun _ -> Ok ())
+        = Ok ()
+     && S.run_http_proxy ~bind:(fun _ -> Error "in use")
+          ~with_listener:(fun _ -> Ok ()) "127.0.0.1:1"
+        = Error "bind HTTP proxy: 127.0.0.1:1: in use"
+     && (S.http_proxy_service ~ensure_rustls_crypto_provider:(fun () -> ())
+           ~state:"s" ~environment_id:None).S.http1_only);
+  check "round4 proxy plain guard order + unix hatch"
+    (let module S = Codex_proxy_stream_execution_semantics in
+     let base ~host_header_count ~unix_socket_header ~method_allowed
+         ~evaluate_policy ~serve =
+       S.http_plain_proxy ~host_header_count ~has_app_state:true ~method_:"GET"
+         ~client:(Some "c") ~method_allowed:(fun () -> Ok method_allowed)
+         ~internal_error:(fun ctx err ->
+           S.Text_response (500, ctx ^ ": " ^ err))
+         ~unix_socket_header ~enabled:(fun () -> Ok true)
+         ~proxy_disabled_response:(fun _ _ _ _ -> S.Opaque_response "disabled")
+         ~unix_supported:(fun () -> true)
+         ~is_unix_socket_allowed:(fun _ -> Ok true)
+         ~proxy_via_unix:(fun _ -> Ok (S.Opaque_response "unix"))
+         ~request_ctx:(fun () -> Ok ("example.com", 80))
+         ~validate_host_header:(fun _ _ -> Ok ()) ~evaluate_policy
+         ~host_mitm_requirement:(fun _ _ -> Ok S.Req_none)
+         ~credential_destinations:(fun _ _ -> Ok [])
+         ~evaluate_hook:(fun _ _ -> Ok S.Hook_no_hooks) ~inject:(fun _ -> ())
+         ~allow_upstream_proxy:(fun () -> Ok true)
+         ~strip_hop_by_hop:(fun () -> ()) ~serve ~audit:(fun _ -> ())
+         ~record_blocked:(fun _ -> ()) ~log:(fun _ -> ()) ~warn:(fun _ -> ())
+         ~error_log:(fun _ -> ())
+     in
+     base ~host_header_count:2 ~unix_socket_header:None ~method_allowed:true
+       ~evaluate_policy:(fun _ _ -> Ok (S.Allow, false))
+       ~serve:(fun _ -> Ok (S.Opaque_response "up"))
+     = S.Text_response (400, "multiple Host headers")
+     && base ~host_header_count:1
+          ~unix_socket_header:(Some (Ok "/tmp/s.sock")) ~method_allowed:false
+          ~evaluate_policy:(fun _ _ -> Ok (S.Allow, false))
+          ~serve:(fun _ -> Ok (S.Opaque_response "up"))
+        = S.Json_blocked ("unix-socket", "method_not_allowed")
+     && base ~host_header_count:1 ~unix_socket_header:None
+          ~method_allowed:true
+          ~evaluate_policy:(fun _ _ ->
+            Ok
+              ( S.Deny
+                  { reason = "not_allowed"; source = S.Baseline_policy;
+                    decision = "deny" },
+                false ))
+          ~serve:(fun _ -> Ok (S.Opaque_response "up"))
+        = S.Json_blocked ("example.com", "not_allowed")
+     && base ~host_header_count:1 ~unix_socket_header:None
+          ~method_allowed:true
+          ~evaluate_policy:(fun _ _ -> Ok (S.Allow, true))
+          ~serve:(fun via_env ->
+            if via_env then Error (`Other "reviewed must be direct")
+            else Ok (S.Opaque_response "direct"))
+        = S.Opaque_response "direct"
+     && S.proxy_via_unix_socket ~is_macos:false ~path_and_query:None
+          ~parse_path:(fun p -> Ok p) ~serve:(fun _ -> Ok (S.Opaque_response "x"))
+        = Error "unix sockets not supported");
+  check "round4 socks handle/udp/poll + mitm poll_next"
+    (let module S = Codex_proxy_stream_execution_semantics in
+     let handle ~mode ~port ~requirement ~has_mitm =
+       S.handle_socks5_tcp ~has_app_state:true ~host:"example.com" ~port
+         ~client:None ~enabled:(fun () -> Ok true)
+         ~network_mode:(fun () -> Ok mode)
+         ~host_mitm_requirement:(fun _ _ -> Ok requirement)
+         ~evaluate_policy:(fun _ _ -> Ok S.Allow)
+         ~mitm_state:(fun () -> Ok has_mitm)
+         ~connect_opaque:(fun () -> Ok (S.Socks_direct "d"))
+         ~audit:(fun _ -> ()) ~record_blocked:(fun _ -> ())
+         ~log:(fun _ -> ()) ~warn:(fun _ -> ()) ~error_log:(fun _ -> ())
+     in
+     handle ~mode:S.Limited ~port:80 ~requirement:S.Req_none ~has_mitm:true
+     = Error "method_not_allowed"
+     && handle ~mode:S.Limited ~port:443 ~requirement:S.Req_none
+          ~has_mitm:false
+        = Error "mitm_required"
+     && handle ~mode:S.Full ~port:80
+          ~requirement:(S.Req_credential { http = true; protocols = "p" })
+          ~has_mitm:true
+        = Ok
+            (S.Socks_detect
+               { protocols = "p"; target = ("example.com", 80); mode = S.Full })
+     && S.inspect_socks5_udp ~host:"1.2.3.4" ~port:53 ~client:None
+          ~payload:"dns" ~enabled:(fun () -> Ok true)
+          ~network_mode:(fun () -> Ok S.Limited)
+          ~evaluate_policy:(fun _ _ -> Ok S.Allow) ~audit:(fun _ -> ())
+          ~record_blocked:(fun _ -> ()) ~warn:(fun _ -> ())
+          ~error_log:(fun _ -> ())
+        = Error "method_not_allowed"
+     && S.poll_write ~delegate:(fun _ -> `Pending) ~buf_len:5
+          (S.Socks_mitm { target = ("h", 443); mode = S.Full })
+        = `Ready (Ok 5)
+     && S.poll_read ~delegate:(fun _ -> `Pending)
+          (S.Socks_detect { protocols = "p"; target = ("h", 80); mode = S.Full })
+        = `Ready (Ok 0)
+     && (let logged = ref None in
+         let stream =
+           { S.inspect_len = 3; inspect_max_body_bytes = 4;
+             inspect_ctx = Some (fun len over -> logged := Some (len, over)) }
+         in
+         S.poll_next ~inner_poll:(fun () -> `Ready (Some (Ok "ab"))) stream
+         = `Ready (Some (Ok "ab"))
+         && S.poll_next ~inner_poll:(fun () -> `Ready None) stream
+            = `Ready None
+         && !logged = Some (5, true)
+         && S.poll_next ~inner_poll:(fun () -> `Ready None) stream
+            = `Ready None
+         && !logged = Some (5, true)));
+  check "round4 windows acl/desktop/token/wfp decisions"
+    (let module W = Codex_windows_live_execution_semantics in
+     let ace =
+       { W.ace_type = 0; ace_flags = 0; ace_mask = W.file_read_attributes;
+         ace_sid = "S-1" }
+     in
+     let written = ref None in
+     W.set_listing ~fetch_dacl:(fun () -> Ok ([ ace ], None))
+       ~ensure_not_root:(fun () -> true)
+       ~dacl_has_deny_any:(fun _ -> false)
+       ~get_ace:(fun acl i -> List.nth_opt acl i)
+       ~equal_sid:( = )
+       ~set_dacl:(fun kind _ -> written := Some kind; Ok ())
+       ~sid:"S-1" ~list:true
+     = Ok ()
+     && ace.W.ace_mask = W.profile_lookup
+     && !written = Some W.se_kernel_object
+     && W.fetch_dacl_from_handle
+          ~get_security_info:(fun _ _ -> (5, None, None)) ~path:"C:/x"
+        = Error "GetSecurityInfo failed for C:/x: 5"
+     && W.desktop_participant_access
+        = W.desktop_all_access land lnot (0x40000 lor 0x80000 lor 0x10000)
+     && W.create_token_with_caps_from
+          ~get_logon_sid_bytes:(fun _ -> Ok "logon")
+          ~world_sid:(fun () -> Ok "everyone")
+          ~create_restricted_token:(fun _ flags entries ->
+            if
+              flags = 0x1 lor 0x4 lor 0x8
+              && entries
+                 = [ ("cap", 0); ("extra", 0); ("logon", 0); ("everyone", 0) ]
+            then (1, "tok")
+            else (0, ""))
+          ~last_error:(fun () -> 5)
+          ~set_default_dacl:(fun _ _ -> Ok ())
+          ~enable_single_privilege:(fun _ name ->
+            if name = "SeChangeNotifyPrivilege" then Ok () else Error "x")
+          ~close_handle:(fun _ -> ()) ~base_token:"base"
+          ~psid_capabilities:[ "cap" ] ~extra_restricting_sids:[ "extra" ]
+        = Ok "tok"
+     && W.wfp_delete_filter_if_present
+          ~fwpm_filter_delete:(fun _ _ -> W.fwp_e_filter_not_found) "e" "k"
+        = Ok ()
+     && W.wfp_ensure_provider ~fwpm_provider_add:(fun _ _ -> 5) "e"
+        = Error "FwpmProviderAdd0 failed: 5");
+  check "round4 windows capture/setup/firewall/uninstall"
+    (let module W = Codex_windows_live_execution_semantics in
+     W.wait_for_process ~wait_single:(fun _ -> W.wait_timeout)
+       ~is_cancelled:(fun () -> false) ~now_ms:(fun () -> 0)
+       ~timeout_ms:(Some 10) ~cancellation:None
+     = W.Timed_out
+     && W.setup_from_permissions ~proxy_enforced:false ~network_enabled:true
+        = `Online
+     && W.setup_from_permissions ~proxy_enforced:true ~network_enabled:true
+        = `Offline
+     && (let removed = ref [] in
+         W.ensure_offline_proxy_allowlist
+           ~initialize_apartment:(fun () -> Ok ())
+           ~create_policy:(fun () -> Ok "policy")
+           ~policy_rules:(fun _ -> Ok "rules")
+           ~ensure_local_policy:(fun _ -> Ok ())
+           ~remove_rule:(fun _ name -> removed := name :: !removed; Ok ())
+           ~ensure_block_rule:(fun _ _ -> Ok ())
+           ~blocked_remote_ports:(fun _ -> None) ~offline_sid:"S-1"
+           ~blocked_tcp:None
+         = Ok ()
+         && List.rev !removed
+            = [ W.offline_proxy_allow_rule_name;
+                W.offline_block_loopback_udp_rule_name;
+                W.offline_block_loopback_tcp_rule_name ])
+     && W.cleanup_firewall_rules ~create_policy:(fun () -> Ok "p")
+          ~policy_rules:(fun _ -> Ok "r")
+          ~remove_rule:(fun _ name ->
+            if name = W.offline_block_rule_name then Error "denied"
+            else Ok ())
+        = Error
+            "remove sandbox firewall rule codex_sandbox_offline_block_outbound: denied"
+     && W.open_no_reparse
+          ~nt_create_file:(fun ~desired_access:_ ~attributes:_
+                              ~name_length:_ ~maximum_length:_ ~share_access:_
+                              ~disposition:_ ~create_options:_ ->
+            (W.status_reparse_point_encountered, None))
+          ~status_to_dos_error:(fun _ -> 5) ~name_units:10 ~desired_access:1
+          ~share_access:1 ~disposition:2 ~create_options:0
+        = Error "path contains a reparse point");
+  check "round4 windows runner/unified/stdio/junction"
+    (let module W = Codex_windows_live_execution_semantics in
+     W.runner_read_spawn_ready ~wait_for_complete_frame:(fun _ -> Ok ())
+       ~read_frame:(fun () -> Ok None)
+     = Error "runner pipe closed before spawn_ready"
+     && W.connect_pipe_with_timeout
+          ~spawn_connect_thread:(fun _ -> Ok "h")
+          ~recv_thread_handle:(fun () -> Some (Ok "h"))
+          ~recv_timeout:(fun _ -> `Timeout)
+          ~try_take_completed:(fun () -> Ok None)
+          ~cancel_synchronous_io:(fun () -> 1) ~last_error:(fun () -> 0)
+          ~join_thread:(fun () -> ()) ~close_thread_handle:(fun () -> ())
+          ~pipe_label:"pipe-in"
+        = Error "timed out after 15000ms connecting runner pipe-in"
+     && W.run_windows_sandbox_wrapper_args
+          ~decode_env:(fun () -> Ok "{}")
+          ~parse_json:(fun _ -> Ok [ "cmd" ]) ~parse_args:(fun a -> Ok a)
+          ~run_request:(fun _ -> Ok 7) [ W.launch_payload_env_arg ]
+        = Ok 7
+     && (let sent = ref [] in
+         W.start_runner_stdin_writer
+           ~recv:(let chunks = ref [ "a" ] in
+                  fun () ->
+                    match !chunks with
+                    | c :: rest -> chunks := rest; Some c
+                    | [] -> None)
+           ~normalize:(fun s -> s) ~encode_bytes:(fun s -> "b64:" ^ s)
+           ~send_message:(fun m -> sent := m :: !sent; true)
+           ~normalize_newlines:false ~stdin_open:true;
+         List.rev !sent
+         = [ (6, `Stdin "b64:a"); (6, `Close_stdin) ])
+     && (let exit = ref None in
+         W.start_runner_stdout_reader
+           ~read_frame:(let msgs =
+                          ref
+                            [ Ok (Some (`Output (`Stderr, "x")));
+                              Ok (Some (`Exit (3, false))) ]
+                        in
+                        fun () ->
+                          match !msgs with
+                          | m :: rest -> msgs := rest; m
+                          | [] -> Ok None)
+           ~decode_bytes:(fun s -> Ok s) ~send_stdout:(fun _ -> true)
+           ~send_stderr:(fun _ -> true) ~has_stderr:false
+           ~record_command:(fun _ -> ())
+           ~send_exit:(fun code -> exit := Some code);
+         !exit = Some 3)
+     && W.create_cwd_junction ~userprofile:None
+          ~create_dir_all:(fun _ -> Ok ()) ~junction_name:(fun _ -> "j")
+          ~exists:(fun _ -> false) ~symlink_metadata:(fun _ -> Ok 0)
+          ~remove_dir:(fun _ -> Ok ())
+          ~run_mklink:(fun _ -> Ok (true, "0", "", "")) ~log_note:(fun _ -> ())
+          ~requested_cwd:"C:/ws"
+        = None
+     && W.probe_path ~env_var:(fun _ -> Some "C:/p") ~eprintln:(fun _ -> ())
+          ~probe_exit:(fun code -> failwith (string_of_int code)) "KEY"
+        = "C:/p");
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
