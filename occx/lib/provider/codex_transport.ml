@@ -39,7 +39,13 @@ type http_response = {
    eventsource poll); when the deadline passes with no complete
    event the child is killed and [Idle_timeout] is returned.
    Partial bytes do not count as activity. *)
-type stream_error = Idle_timeout | Transport_error of string
+(* Connection_failed: TransportError::Connection (is_connect),
+   protocol ConnectionFailed. Transport_error:
+   TransportError::Network, protocol Stream. *)
+type stream_error =
+  | Idle_timeout
+  | Connection_failed of string
+  | Transport_error of string
 
 module type TRANSPORT = sig
   val send : http_request -> (http_response, string) result
@@ -181,7 +187,8 @@ let rec reader_rest r on_chunk =
   | `Idle -> `Idle
 
 module Sqrequest_transport : TRANSPORT = struct
-  let send_streaming_idle ~idle_timeout_ms ~activity req ~on_head on_chunk =
+  let send_streaming_idle_sqrequest ~idle_timeout_ms ~activity req
+      ~on_head on_chunk =
     match find_sqrequest () with
     | None ->
         Error
@@ -307,6 +314,52 @@ module Sqrequest_transport : TRANSPORT = struct
                         (String.trim err_text)))
             | Error _, _ -> result))
 
+  (* Plain http:// goes through the native hyper-shaped
+     engine (Codex_native_http) so header order/casing match
+     reqwest; https, proxied and userinfo URLs keep the
+     sqrequest engine. Redirect hops leaving plain HTTP are
+     handed back to sqrequest with the shaped request. *)
+  let send_streaming_idle ~idle_timeout_ms ~activity req ~on_head
+      on_chunk =
+    let fallback (next : Codex_native_http.request) =
+      match
+        send_streaming_idle_sqrequest ~idle_timeout_ms ~activity
+          {
+            meth = next.meth;
+            url = next.url;
+            headers = next.headers;
+            body = next.body;
+          }
+          ~on_head on_chunk
+      with
+      | Ok _ as ok -> ok
+      | Error Idle_timeout -> Error Codex_native_http.Idle_timeout
+      | Error (Connection_failed msg) ->
+          Error (Codex_native_http.Connection_failed msg)
+      | Error (Transport_error msg) ->
+          Error (Codex_native_http.Transport_error msg)
+    in
+    match
+      Codex_native_http.send_streaming_idle ~idle_timeout_ms ~activity
+        ~fallback
+        {
+          Codex_native_http.meth = req.meth;
+          url = req.url;
+          headers = req.headers;
+          body = req.body;
+        }
+        ~on_head on_chunk
+    with
+    | Some (Ok _ as ok) -> ok
+    | Some (Error Codex_native_http.Idle_timeout) -> Error Idle_timeout
+    | Some (Error (Codex_native_http.Connection_failed msg)) ->
+        Error (Connection_failed msg)
+    | Some (Error (Codex_native_http.Transport_error msg)) ->
+        Error (Transport_error msg)
+    | None ->
+        send_streaming_idle_sqrequest ~idle_timeout_ms ~activity req
+          ~on_head on_chunk
+
   let send_streaming req on_chunk =
     match
       send_streaming_idle ~idle_timeout_ms:0 ~activity:Unix.gettimeofday req
@@ -314,6 +367,7 @@ module Sqrequest_transport : TRANSPORT = struct
     with
     | Ok _ as ok -> ok
     | Error Idle_timeout -> Error "idle timeout waiting for SSE"
+    | Error (Connection_failed msg) -> Error msg
     | Error (Transport_error msg) -> Error msg
 
   let send req =
@@ -488,12 +542,65 @@ let stream_responses_attempt
       (fun (name, _) -> not (has_header name))
       (Codex_auth.default_headers ())
   in
+  (* Canonical wire order (upstream construction): provider
+     headers first (custom + exclude-stream-fields), then
+     build_responses_headers (exclude, beta, turn-state),
+     compatibility headers (window, turn-metadata, parent,
+     subagent), endpoint session headers (client-request,
+     session, thread), accept, content-type/encoding,
+     authorization (auth applied last in session.rs), and
+     the default-client originator/user-agent. Unknown
+     caller headers keep provider-header position. Duplicate
+     names collapse to the first value, as HeaderMap insert
+     replaces in place. *)
+  let canonicalize headers =
+    let rank name =
+      match String.lowercase_ascii name with
+      | "x-codex-exclude-stream-fields" -> 1
+      | "x-codex-exclude" -> 2
+      | "x-codex-beta-features" -> 3
+      | "x-codex-turn-state" -> 4
+      | "x-codex-window-id" -> 5
+      | "x-codex-turn-metadata" -> 6
+      | "x-codex-parent-thread-id" -> 7
+      | "x-openai-subagent" -> 8
+      | "x-oai-attestation" -> 9
+      | "x-codex-routing-hint" -> 10
+      | "x-codex-installation-id" -> 11
+      | "x-client-request-id" -> 12
+      | "session-id" -> 13
+      | "thread-id" -> 14
+      | "accept" -> 15
+      | "content-type" -> 16
+      | "content-encoding" -> 17
+      | "authorization" -> 18
+      | "originator" -> 19
+      | "user-agent" -> 20
+      | _ -> 0
+    in
+    let seen = ref [] in
+    let deduped =
+      List.filter
+        (fun (name, _) ->
+          let key = String.lowercase_ascii name in
+          if List.mem key !seen then false
+          else begin
+            seen := key :: !seen;
+            true
+          end)
+        headers
+    in
+    List.stable_sort
+      (fun (a, _) (b, _) -> compare (rank a) (rank b))
+      deduped
+  in
   let req =
     {
       meth = "POST";
       url;
       headers =
-        compat_headers @ headers
+        canonicalize
+          (compat_headers @ headers
         @ (if has_header "accept" then []
            else [ ("accept", "text/event-stream") ])
         @ (if has_header "content-type" then []
@@ -501,7 +608,7 @@ let stream_responses_attempt
         @ (if compression && not compression_conflict then
              [ ("content-encoding", "zstd") ]
            else [])
-        @ default_headers;
+        @ default_headers);
       body = Some body;
     }
   in
@@ -566,12 +673,20 @@ let stream_responses_attempt
           events_delivered = !events_delivered;
           head_received = !head_received;
         }
-  | Error (Transport_error msg) ->
+  | Error (Connection_failed msg) ->
       Stream_failed
         {
           error =
             Codex_api_error.Protocol
               (Codex_api_error.Err_connection_failed msg);
+          events_delivered = !events_delivered;
+          head_received = !head_received;
+        }
+  | Error (Transport_error msg) ->
+      Stream_failed
+        {
+          error =
+            Codex_api_error.Protocol (Codex_api_error.Err_stream msg);
           events_delivered = !events_delivered;
           head_received = !head_received;
         }
@@ -641,6 +756,12 @@ type stream_retry_options = {
   retry_429 : bool;
   retry_5xx : bool;
   retry_transport : bool;
+  (* Feature::UnboundedConnectionRetries (default enabled):
+     ConnectionFailed reconnects without consuming the stream
+     retry budget, 5s doubling to 60s, "waiting for network".
+     Root disables it for internal sessions, Amazon Bedrock,
+     and post-turn compaction (responses_retry.rs gates). *)
+  unbounded_connection_retries : bool;
   on_retry : string -> unit;
   sleep_ms : int -> unit;
 }
@@ -652,6 +773,7 @@ let default_stream_retry_options =
     retry_429 = false;
     retry_5xx = true;
     retry_transport = true;
+    unbounded_connection_retries = true;
     on_retry = (fun _message -> ());
     sleep_ms = (fun ms -> Unix.sleepf (float_of_int ms /. 1000.0));
   }
@@ -693,7 +815,9 @@ let stream_responses_attempt_with_request_retry options
         {
           error =
             Codex_api_error.Protocol
-              (Codex_api_error.Err_connection_failed _);
+              ( Codex_api_error.Err_connection_failed _
+              | Codex_api_error.Err_stream _
+              | Codex_api_error.Err_request_timeout );
           head_received = false;
           _;
         } as outcome ->
@@ -711,12 +835,57 @@ let stream_responses_attempt_with_request_retry options
   in
   inner 0
 
+(* Outer sampling reconnect state (responses_retry.rs
+   ResponsesStreamRetryState): bounded retries plus the
+   unbounded connection-retry delay ladder. *)
+type outer_retry_state = { retries : int; connection_delay_ms : int }
+
+let initial_outer_retry_state =
+  { retries = 0; connection_delay_ms = 5_000 }
+
+let waiting_for_network_message error =
+  Printf.sprintf "Reconnecting... waiting for network (%s)"
+    (Codex_api_error.to_string error)
+
+(* One outer-reconnect decision: Some (message, delay_ms,
+   next_state) to reconnect, None to surface the error.
+   ConnectionFailed under unbounded_connection_retries waits
+   on the 5s->60s ladder without consuming the bounded
+   budget; everything else follows retry_delay_ms within
+   stream_max_retries. *)
+let outer_retry_step options state ~codex_err ~error ~advised =
+  let retry_count = state.retries + 1 in
+  match
+    Codex_api_error.retry_delay_ms codex_err ~retry_count
+      ~server_retry_after_ms:advised
+  with
+  | None -> None
+  | Some _delay_ms
+    when options.unbounded_connection_retries
+         && (match codex_err with
+             | Codex_api_error.Err_connection_failed _ -> true
+             | _ -> false) ->
+      Some
+        ( waiting_for_network_message error,
+          state.connection_delay_ms,
+          {
+            state with
+            connection_delay_ms =
+              min 60_000 (state.connection_delay_ms * 2);
+          } )
+  | Some delay_ms when state.retries < options.stream_max_retries ->
+      Some
+        ( reconnecting_message ~retry_count
+            ~max_retries:options.stream_max_retries error,
+          delay_ms,
+          { state with retries = retry_count } )
+  | Some _ -> None
+
 let stream_responses_with_options_and_compression options
     ?(compression = false) ~base_url ~headers ~request ~on_event () =
-  let stream_max_retries = options.stream_max_retries in
   let on_retry = options.on_retry in
   let sleep_ms = options.sleep_ms in
-  let rec outer retries =
+  let rec outer state =
     match
       stream_responses_attempt_with_request_retry options ~compression
         ~base_url ~headers ~request ~on_event ()
@@ -728,7 +897,6 @@ let stream_responses_with_options_and_compression options
           | Codex_api_error.Protocol err -> err
           | other -> fst (Codex_api_error.map_api_error other)
         in
-        let retry_count = retries + 1 in
         let advised =
           match outcome with
           | Http_status { headers = resp_headers; _ } ->
@@ -736,18 +904,15 @@ let stream_responses_with_options_and_compression options
           | _ -> None
         in
         (match
-           Codex_api_error.retry_delay_ms codex_err ~retry_count
-             ~server_retry_after_ms:advised
+           outer_retry_step options state ~codex_err ~error ~advised
          with
-        | Some delay_ms when retries < stream_max_retries ->
-            on_retry
-              (reconnecting_message ~retry_count
-                 ~max_retries:stream_max_retries error);
+        | Some (message, delay_ms, next_state) ->
+            on_retry message;
             sleep_ms delay_ms;
-            outer retry_count
-        | _ -> Error error)
+            outer next_state
+        | None -> Error error)
   in
-  outer 0
+  outer initial_outer_retry_state
 
 (* Compat entry without the compression knob (existing root
    callers); compression callers use the _and_compression

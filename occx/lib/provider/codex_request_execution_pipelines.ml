@@ -810,6 +810,7 @@ let host_send ~redirects req =
   | Ok (status, headers) ->
       Ok { T.status; headers; body = Buffer.contents body }
   | Error T.Idle_timeout -> Error "idle timeout waiting for response"
+  | Error (T.Connection_failed message) -> Error message
   | Error (T.Transport_error message) -> Error message
 
 (* ================================================================= *)

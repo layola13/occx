@@ -3428,3 +3428,79 @@ gate pass-through), engine-bound #28/#53/#140/#141/#144/
 #151/#157 (sqrequest h2/TLS/header-order/capability frames).
 Build: provider selftest 155 checks pass; main.exe build
 blocked by tools/root WIP outside provider at pass time.
+
+## Differential fix round 5 + pass 6 (2026-12-24, provider partition)
+
+Verdict counts: total 159, 一致 100, 真不同 10 (net -1),
+版本漂移 10, blocked-live 39. Flips: #7, #155. New #159.
+Build: provider selftest 161 checks pass; main.exe in clean
+3bec1ed1 worktree + provider changes only (shared-tree main
+blocked by appserver WIP). Mock pass 6 matrix (hi, 400, 401,
+403, 408, 409, 429, 429+Retry-After, 429-usage, 500, 503,
+SSE error/incomplete, drop) matches oracle counts and
+wording; hi header order/UA/thread_source/turn_trigger
+oracle-identical modulo source-newer exclude headers.
+
+- Native plain-HTTP engine (new codex_native_http.ml, ~520
+  lines): hyper request-head shape, chunked/length/close
+  framing, 1xx heads, reqwest redirect policy (10 hops,
+  sensitive strip, Referer), idle deadline, Connection vs
+  Network error classification. https/proxied/userinfo keep
+  sqrequest; Responses header canonical order in transport.
+- Originator/UA: exec/TUI initialize suffix supply,
+  initialize_client_identity, HeaderValue empty-valid,
+  chat originator predicate, terminal-detection full env
+  table + sanitize + cache, os_info lsb_release + cache.
+- exec_identity thread_source/turn_trigger defaults;
+  sandbox_tags/with_sandbox_tags supply for root.
+- Retry: inner pre-head connection/network/timeout retry;
+  unbounded connection retries (waiting-for-network,
+  5s->60s, budget-free) shared plain/recovery outer loops,
+  options gate for root.
+Remaining true: #1/#8/#153 root supply (sandbox tags call,
+developer input, tool set, warning item, final error
+event, compression + unbounded gates), engine-bound
+#28/#53/#140/#141/#144/#151/#157 (https sqrequest shape,
+h2/TLS/capability frames).
+
+## ococ overlap candidates (registered 2026-12-24, fix round 5)
+
+Stage rule: differential consistency first; overlap swap to
+ococ's verified implementation only after convergence, with
+acceptance re-run after each swap. This section registers
+candidates only -- nothing below was replaced this round.
+Summary table occx/OCOC-OVERLAP.md is coordinator-owned.
+Strength: direct = same mechanism already verified in ococ;
+partial = mechanism overlaps, codex semantics differ;
+weak = adjacent surface only.
+
+Already reused (not candidates): sqrequest subprocess engine
+(https/WS/proxy/decompression) behind codex_transport;
+lib/responses_ws.ml as WS mechanism reference for
+codex_responses_websocket; lib/machine_link.ml SHA-1/UUIDv5
+mechanism in codex_guardian_reviewer; lib/provider_responses
+as Responses mechanism reference.
+
+| occx provider module | ococ counterpart | Strength | Note |
+|---|---|---|---|
+| codex_transport, codex_native_http, codex_http_client, codex_http_engine, codex_platform_proxy | lib/sqrequest.ml, sqrequest/sqrequest.ml, lib/provider_transport.ml, lib/http_engine.ml, lib/ai_http_runtime.ml, lib/ai_request_transport.ml | direct | engine/proxy/redirect/decompression; Bun header shape vs hyper shape is the known divergence (native http added round 5) |
+| codex_responses, codex_sse, codex_turn_assembly, codex_request_execution_pipelines | lib/provider_responses.ml, lib/provider_openai.ml, lib/stream.ml, lib/server_sse.ml, lib/ai_llm_request.ml | direct | Responses request/SSE shapes; codex client_metadata/turn-metadata semantics stay occx |
+| codex_responses_websocket, codex_local_providers_websocket | lib/responses_ws.ml, lib/websocket.ml, sqrequest --ws | direct | WS dial/frames; codex handshake headers stay occx |
+| codex_auth, codex_auth_modes, codex_login_flow, codex_login_pages, codex_oauth_session_store, codex_saved_accounts | lib/auth_login.ml, lib/oauth_exec.ml, lib/oauth_refresh.ml, lib/oauth_page.ml, lib/credential.ml, lib/wellknown.ml | direct | OAuth/PKCE/token refresh mechanics; codex endpoints/wording stay occx |
+| codex_models, codex_models_refresh, codex_provider_info, codex_gateway_discovery | lib/models_catalog.ml, lib/catalog_fetch.ml, lib/catalog_snapshot.ml, lib/provider_refresh.ml, lib/auth_models.ml, lib/model_ref.ml | partial | catalog fetch/cache mechanics; codex catalog schema/merge stay occx |
+| codex_bedrock, codex_aws_chain | lib/provider_bedrock.ml, lib/credential_chain.ml | partial | SigV4/credential chain; codex bedrock catalog/auth modes stay occx |
+| codex_crypto25519, codex_agent_identity, codex_workload_identity | lib/x25519.ml, lib/push_crypto.ml, lib/machine_link.ml, sqrequest/bear_chacha.ml, sqrequest/sq_tls.ml | partial | curve/TLS primitives; sealed-box/JWKS/SPIFFE semantics stay occx |
+| codex_compress, codex_zstd_fse | sqrequest/sqrequest.ml (inflate + br/zstd dlopen) | partial | decompression verified in sqrequest; zstd encoder is occx-only |
+| codex_json, codex_encoding_utilities, codex_json_cache_utilities | lib/json.ml, lib/jsonc_edit.ml, lib/hashcons_obj.ml | partial | JSON parse/print; serde_json float/duplicate-key semantics verified occx-side round 2 |
+| codex_retry, codex_api_error, codex_unauthorized_recovery | lib/provider_error.ml, lib/usage_limits.ml, lib/ai_job_outcomes.ml | partial | retry/error classification; codex retry policy table stay occx |
+| codex_instructions | lib/instructions.ml, lib/system_prompt.ml, lib/instruction_builtins.ml | partial | AGENTS.md loading mechanics; codex budget/wording stay occx |
+| codex_keyring, codex_secrets_local, codex_age | lib/credential.ml, lib/kv.ml | weak | local secret storage only |
+| codex_realtime, codex_webrtc_signaling | lib/ai_speech.ml, lib/websocket.ml | weak | session/media plumbing only |
+| codex_unicode_case_folding, fuzzy in codex_json_cache_utilities | lib/fuzzy.ml, lib/fuzzy_accents.ml, lib/unicode_norm.ml | partial | fold/match tables; Unicode pin differs |
+| codex_plugin_fetch, codex_connectors, codex_connector_runtime | lib/plugin.ml, lib/mcp_remote.ml, lib/catalog_fetch.ml | partial | fetch/materialize mechanics; codex catalog schema stay occx |
+| codex_remote_control, codex_message_board_mcp_remote, codex_remote_client_home | lib/mcp_remote.ml, lib/machine_iroh.ml, lib/machine_link.ml, lib/websocket.ml | weak | remote session plumbing only |
+| codex_files_upload, codex_api_endpoints | lib/provider_media.ml, lib/media_lowering.ml, lib/artifact_provider.ml | weak | upload/media shaping only |
+| codex_analytics_events_traces, codex_analytics_statsig_otel, codex_otlp_wire_codec, codex_statsig_wire_payloads, codex_sentry_feedback | lib/event_logger.ml, lib/logging.ml, lib/stats_debug.ml | weak | telemetry emission only; wire codecs occx-only |
+| codex_message_history_store | lib/session_store.ml, lib/session_search.ml | weak | history persistence only |
+| codex_guardian_call, codex_guardian_reviewer | lib/permission.ml, lib/decision.ml | weak | approval routing only |
+| codex_sleep_inhibitor_backends | lib/platform.ml | weak | OS primitive wrappers only |

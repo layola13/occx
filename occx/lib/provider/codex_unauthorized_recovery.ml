@@ -354,7 +354,6 @@ let stream_responses ?send_streaming_idle ?idle_timeout_ms
     ?(retry_options = T.default_stream_retry_options) ~base_url
     ~headers_of_auth ~request ~on_event ~auth_recovery
     ?(provider_recovery = fun () -> Provider_not_configured) () =
-  let stream_max_retries = retry_options.T.stream_max_retries in
   let on_retry = retry_options.T.on_retry in
   let sleep_ms = retry_options.T.sleep_ms in
   let provider_attempted = ref false in
@@ -387,7 +386,7 @@ let stream_responses ?send_streaming_idle ?idle_timeout_ms
      reconnects, so a still-401 after reload+refresh reconnects
      on the UnexpectedStatus backoff schedule and then
      surfaces. *)
-  let rec outer retries =
+  let rec outer state =
     match attempt () with
     | Ok () -> Ok ()
     | Error (outcome, error) ->
@@ -396,7 +395,6 @@ let stream_responses ?send_streaming_idle ?idle_timeout_ms
           | Codex_api_error.Protocol err -> err
           | other -> fst (Codex_api_error.map_api_error other)
         in
-        let retry_count = retries + 1 in
         let advised =
           match outcome with
           | T.Http_status { headers = resp_headers; _ } ->
@@ -404,15 +402,13 @@ let stream_responses ?send_streaming_idle ?idle_timeout_ms
           | _ -> None
         in
         (match
-           Codex_api_error.retry_delay_ms codex_err ~retry_count
-             ~server_retry_after_ms:advised
+           T.outer_retry_step retry_options state ~codex_err ~error
+             ~advised
          with
-        | Some delay_ms when retries < stream_max_retries ->
-            on_retry
-              (T.reconnecting_message ~retry_count
-                 ~max_retries:stream_max_retries error);
+        | Some (message, delay_ms, next_state) ->
+            on_retry message;
             sleep_ms delay_ms;
-            outer retry_count
-        | _ -> Error error)
+            outer next_state
+        | None -> Error error)
   in
-  outer 0
+  outer T.initial_outer_retry_state

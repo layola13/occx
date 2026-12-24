@@ -589,6 +589,13 @@ let exec_identity ~installation_id ~session_id ~thread_id ~turn_id
     metadata =
       {
         default_turn_metadata_fields with
+        (* exec surface constants: thread_source defaults to
+           ThreadSource::User (exec/src/lib.rs unwrap_or) and
+           every exec turn carries turn_trigger "exec"
+           (exec/src/lib.rs turn start). Callers with an
+           explicit --thread-source overwrite [metadata]. *)
+        thread_source = Some "user";
+        turn_trigger = Some "exec";
         auto_review_enabled = Some false;
         node_repl_auto_review_required = Some false;
         node_repl_disabled = Some false;
@@ -596,6 +603,79 @@ let exec_identity ~installation_id ~session_id ~thread_id ~turn_id
           Some
             (Int64.of_float (Unix.gettimeofday () *. 1000.0));
         analytics_enabled = Some true;
+      };
+  }
+
+(* SandboxTags (core/src/sandbox_tags.rs): the sandbox /
+   sandbox_mode turn-metadata labels derived from the turn's
+   permission profile. Labels are diagnostic only. The root
+   integrator supplies the profile facts from config; the
+   mapping itself is provider-owned so every surface stamps
+   identical values. Linux platform sandbox is seccomp
+   (get_platform_sandbox); a Windows selection overrides in
+   upstream match order. *)
+type sandbox_profile =
+  | Sandbox_disabled
+  | Sandbox_external
+  | Sandbox_managed of {
+      network_enabled : bool;
+      fs_kind : [ `Restricted | `Unrestricted | `External_sandbox ];
+      full_disk_write : bool;
+      has_writable_roots : bool;
+    }
+
+type windows_sandbox_selection =
+  [ `Mxc | `Elevated | `Restricted_token | `Disabled ]
+
+let sandbox_tags ~profile
+    ?(windows_selection : windows_sandbox_selection = `Disabled)
+    ?(enforce_managed_network = false) () =
+  let policy =
+    match profile with
+    | Sandbox_disabled -> "danger-full-access"
+    | Sandbox_external -> "external-sandbox"
+    | Sandbox_managed { full_disk_write; has_writable_roots; _ } ->
+        if full_disk_write then "danger-full-access"
+        else if not has_writable_roots then "read-only"
+        else "workspace-write"
+  in
+  let sandbox =
+    match profile with
+    | Sandbox_disabled -> "none"
+    | Sandbox_external -> "external"
+    | Sandbox_managed { network_enabled; fs_kind; full_disk_write; _ } ->
+        (* should_require_platform_sandbox (sandboxing
+           policy_transforms.rs) *)
+        let requires =
+          if enforce_managed_network then true
+          else if not network_enabled then fs_kind <> `External_sandbox
+          else
+            match fs_kind with
+            | `Restricted -> not full_disk_write
+            | `Unrestricted | `External_sandbox -> false
+        in
+        if not requires then "none"
+        else
+          match windows_selection with
+          | `Mxc -> "windows_mxc"
+          | `Elevated -> "windows_elevated"
+          | `Restricted_token -> "windows_sandbox"
+          | `Disabled -> "seccomp"
+  in
+  (sandbox, policy)
+
+let with_sandbox_tags identity ~profile ?windows_selection
+    ?enforce_managed_network () =
+  let sandbox, sandbox_mode =
+    sandbox_tags ~profile ?windows_selection ?enforce_managed_network ()
+  in
+  {
+    identity with
+    metadata =
+      {
+        identity.metadata with
+        sandbox = Some sandbox;
+        sandbox_mode = Some sandbox_mode;
       };
   }
 

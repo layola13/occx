@@ -13,6 +13,7 @@
   codex_responses
   codex_sse
   codex_transport
+  codex_native_http
   codex_retry
   codex_http_client
   codex_provider_info

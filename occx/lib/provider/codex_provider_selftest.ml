@@ -1356,6 +1356,143 @@ let () =
      && contains "\"analytics_enabled\":true"
      && contains "\"model\":\"gpt-mock\""
      && contains "\"turn_started_at_unix_ms\":");
+  check "exec identity thread source and trigger defaults"
+    (let identity =
+       P.Codex_responses.exec_identity ~installation_id:"inst"
+         ~session_id:"thread-1" ~thread_id:"thread-1" ~turn_id:"turn-1"
+         ~window_number:0 ~context_window_id:"ctx" ~agent_name:"/root"
+     in
+     identity.P.Codex_responses.metadata.thread_source = Some "user"
+     && identity.P.Codex_responses.metadata.turn_trigger = Some "exec");
+  check "sandbox tags mapping"
+    (let module R = P.Codex_responses in
+     R.sandbox_tags ~profile:R.Sandbox_disabled ()
+     = ("none", "danger-full-access")
+     && R.sandbox_tags ~profile:R.Sandbox_external ()
+        = ("external", "external-sandbox")
+     && R.sandbox_tags
+          ~profile:
+            (R.Sandbox_managed
+               {
+                 network_enabled = false;
+                 fs_kind = `Restricted;
+                 full_disk_write = false;
+                 has_writable_roots = false;
+               })
+          ()
+        = ("seccomp", "read-only")
+     && R.sandbox_tags
+          ~profile:
+            (R.Sandbox_managed
+               {
+                 network_enabled = true;
+                 fs_kind = `Restricted;
+                 full_disk_write = false;
+                 has_writable_roots = true;
+               })
+          ()
+        = ("seccomp", "workspace-write")
+     && R.sandbox_tags
+          ~profile:
+            (R.Sandbox_managed
+               {
+                 network_enabled = true;
+                 fs_kind = `Unrestricted;
+                 full_disk_write = true;
+                 has_writable_roots = true;
+               })
+          ()
+        = ("none", "danger-full-access"));
+  check "terminal user agent token table"
+    (let token env =
+       P.Codex_auth.terminal_user_agent_token_of_env (fun name ->
+           List.assoc_opt name env)
+     in
+     token [ ("TERM", "xterm-256color") ] = "xterm-256color"
+     && token
+          [
+            ("TERM_PROGRAM", "tmux");
+            ("TERM_PROGRAM_VERSION", "3.4");
+            ("TERM", "screen-256color");
+          ]
+        = "screen-256color"
+     && token [ ("TERM_PROGRAM", "iTerm.app"); ("TERM_PROGRAM_VERSION", "3.5") ]
+        = "iTerm.app/3.5"
+     && token [ ("TERM_PROGRAM", "  "); ("TERM", "dumb") ] = "dumb"
+     && token [ ("KITTY_WINDOW_ID", "1"); ("TERM", "xterm-kitty") ]
+        = "kitty"
+     && token [ ("WEZTERM_VERSION", "20240203"); ("TERM", "xterm") ]
+        = "WezTerm/20240203"
+     && token [ ("GHOSTTY_RESOURCES_DIR", "/x"); ("TERM", "xterm") ]
+        = "Ghostty"
+     && token [ ("VTE_VERSION", "7600") ] = "VTE/7600"
+     && token [ ("TERM", "rxvt-unicode-256color+extra") ]
+        = "rxvt-unicode-256color_extra"
+     && token [] = "unknown");
+  check "header value validity http crate semantics"
+    (P.Codex_auth.header_value_valid ""
+     && P.Codex_auth.header_value_valid "codex_exec"
+     && not (P.Codex_auth.header_value_valid "bad\nvalue")
+     && not (P.Codex_auth.header_value_valid "bad\x7fvalue")
+     && P.Codex_auth.is_first_party_chat_originator "codex_atlas"
+     && not (P.Codex_auth.is_first_party_chat_originator "codex_cli_rs"));
+  check "native http head shape and applicability"
+    (let module N = P.Codex_native_http in
+     let req =
+       {
+         N.meth = "POST";
+         url = "http://127.0.0.1:18931/v1/responses";
+         headers =
+           [
+             ("x-codex-beta-features", "remote_compaction_v2");
+             ("accept", "text/event-stream");
+             ("content-type", "application/json");
+             ("originator", "codex_exec");
+             ("user-agent", "codex_exec/0.164.0-alpha.9");
+           ];
+         body = Some "{}";
+       }
+     in
+     match P.Codex_http_client.parse_url req.N.url with
+     | Some u ->
+         N.build_request_head req u
+         = "POST /v1/responses HTTP/1.1\r\n\
+            x-codex-beta-features: remote_compaction_v2\r\n\
+            accept: text/event-stream\r\n\
+            content-type: application/json\r\n\
+            originator: codex_exec\r\n\
+            user-agent: codex_exec/0.164.0-alpha.9\r\n\
+            host: 127.0.0.1:18931\r\n\
+            content-length: 2\r\n\r\n"
+         && N.applicable "http://127.0.0.1:18931/v1/responses"
+         && not (N.applicable "https://example.com/v1/responses")
+         && not (N.applicable "http://user@example.com/v1")
+     | None -> false);
+  check "unbounded connection retry ladder"
+    (let module T = P.Codex_transport in
+     let module E = P.Codex_api_error in
+     let options = T.default_stream_retry_options in
+     let err = E.Protocol (E.Err_connection_failed "error sending request") in
+     let codex_err = E.Err_connection_failed "error sending request" in
+     match
+       T.outer_retry_step options T.initial_outer_retry_state ~codex_err
+         ~error:err ~advised:None
+     with
+     | Some (message, delay, state) ->
+         message
+         = "Reconnecting... waiting for network (Connection failed: \
+            error sending request)"
+         && delay = 5_000 && state.T.retries = 0
+         && state.T.connection_delay_ms = 10_000
+         && (match
+               T.outer_retry_step
+                 { options with T.unbounded_connection_retries = false }
+                 { T.retries = 5; connection_delay_ms = 5_000 }
+                 ~codex_err ~error:err ~advised:None
+             with
+            | None -> true
+            | Some _ -> false)
+     | None -> false);
   check "cached str packed inline and debug"
     (let module C = P.Codex_json_cache_utilities in
      let short = C.cached_str_of_string "\xc3\xa9" in

@@ -69,13 +69,26 @@ let oauth_client_id () =
    header value falls back to the default. *)
 let process_originator : string option ref = ref None
 
+(* http crate HeaderValue::from_str: empty is valid; bytes must
+   be HTAB, visible ASCII, or obs-text (128-255). DEL and other
+   controls are invalid. *)
 let header_value_valid value =
-  value <> ""
-  && String.for_all
-       (fun c ->
-         let code = Char.code c in
-         code = 9 || (code >= 32 && code <> 127))
-       value
+  String.for_all
+    (fun c ->
+      let code = Char.code c in
+      code = 9 || (code >= 32 && code <= 126) || code >= 128)
+    value
+
+(* Build version reported in the User-Agent; mirrors
+   occx/lib/codex_version.ml (provider cannot depend on the
+   root library). Keep the two in sync. *)
+let build_version = "0.164.0-alpha.9"
+
+(* USER_AGENT_SUFFIX: MCP clients set this to differentiate
+   themselves; trimmed, empty ignored, parenthesized. *)
+let user_agent_suffix : string option ref = ref None
+
+let set_user_agent_suffix value = user_agent_suffix := value
 
 let get_originator_value provided =
   let value =
@@ -92,8 +105,40 @@ let set_default_originator value =
   else if !process_originator <> None then Error Already_initialized
   else begin
     process_originator := Some (get_originator_value (Some value));
+    (* The exec and TUI surfaces both run an in-process
+       app-server whose initialize step sets the UA suffix to
+       "{client_name}; {client_version}" (exec/src/lib.rs
+       client_name codex_exec, tui client_name codex-tui,
+       app-server initialize_processor). The root integrator
+       only calls set_default_originator at surface entry, so
+       supply that suffix here when none was set explicitly;
+       initialize_client_identity below is the exact upstream
+       two-step form for app-server callers. *)
+    (match value with
+    | "codex_exec" | "codex-tui" ->
+        if !user_agent_suffix = None then
+          user_agent_suffix :=
+            Some (Printf.sprintf "%s; %s" value build_version)
+    | _ -> ());
     Ok ()
   end
+
+(* app-server initialize identity (initialize_processor.rs):
+   non-originating client names mutate nothing; otherwise the
+   originator is set (AlreadyInitialized is a no-op, e.g. env
+   override) and the UA suffix is overwritten with
+   "{name}; {version}" even when the originator was already
+   set. *)
+let non_originating_client_names = [ "codex_app_server_daemon"; "codex-backend" ]
+
+let initialize_client_identity ~name ~version =
+  if List.mem name non_originating_client_names then Ok ()
+  else
+    match set_default_originator name with
+    | Error Invalid_header_value as e -> e
+    | Ok () | Error Already_initialized ->
+        user_agent_suffix := Some (Printf.sprintf "%s; %s" name version);
+        Ok ()
 
 let originator () =
   match !process_originator with
@@ -113,6 +158,9 @@ let is_first_party_originator value =
   value = default_originator || value = "codex-tui" || value = "codex_vscode"
   || U.starts_with ~prefix:"Codex " value
 
+let is_first_party_chat_originator value =
+  value = "codex_atlas" || value = "codex_chatgpt_desktop"
+
 (* add_originator_header: only a valid non-default thread
    originator overrides the default client's header. *)
 let add_originator_header headers originator_value =
@@ -122,21 +170,16 @@ let add_originator_header headers originator_value =
     :: List.filter (fun (name, _) -> String.lowercase_ascii name <> "originator") headers
   else headers
 
-(* Build version reported in the User-Agent; mirrors
-   occx/lib/codex_version.ml (provider cannot depend on the
-   root library). Keep the two in sync. *)
-let build_version = "0.164.0-alpha.9"
+(* os_info equivalent for Linux: the os_info crate discovers
+   the distribution by running lsb_release (Distributor ID +
+   Release; oracle: "Ubuntu 24.4.0"), falling back to
+   /etc/os-release NAME + VERSION_ID when lsb_release is
+   absent or unparseable. Arch is the kernel machine name
+   (/proc/sys/kernel/arch). Discovery is cached process-wide
+   (upstream LazyLock) so the subprocess runs once. *)
+let os_info_cache : string option ref = ref None
 
-(* USER_AGENT_SUFFIX: MCP clients set this to differentiate
-   themselves; trimmed, empty ignored, parenthesized. *)
-let user_agent_suffix : string option ref = ref None
-
-let set_user_agent_suffix value = user_agent_suffix := value
-
-(* os_info equivalent for Linux: /etc/os-release NAME +
-   VERSION_ID (oracle: "Ubuntu 24.4.0" from os_info), arch from
-   uname -m via /proc/sys/kernel/arch when present. *)
-let os_info_string () =
+let os_info_string_uncached () =
   let read_file path =
     try
       let ic = open_in path in
@@ -177,12 +220,84 @@ let os_info_string () =
                Some value
            | _ -> None)
   in
+  (* lsb_release -a output: "Distributor ID:\tUbuntu",
+     "Release:\t24.04". Run via PATH lookup without a shell;
+     any failure falls back to /etc/os-release. *)
+  let lsb_release_fields () =
+    let find_in_path name =
+      match Sys.getenv_opt "PATH" with
+      | None -> None
+      | Some path ->
+          String.split_on_char ':' path
+          |> List.find_map (fun dir ->
+                 let candidate =
+                   Filename.concat (if dir = "" then "." else dir) name
+                 in
+                 try
+                   Unix.access candidate [ Unix.X_OK ];
+                   Some candidate
+                 with Unix.Unix_error _ -> None)
+    in
+    match find_in_path "lsb_release" with
+    | None -> None
+    | Some prog -> (
+        try
+          let stdout_r, stdout_w = Unix.pipe () in
+          Unix.set_close_on_exec stdout_r;
+          let devnull =
+            Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0
+          in
+          let pid =
+            Unix.create_process prog [| prog; "-a" |] Unix.stdin
+              stdout_w devnull
+          in
+          Unix.close stdout_w;
+          Unix.close devnull;
+          let buf = Buffer.create 512 in
+          let chunk = Bytes.create 512 in
+          let rec go () =
+            match Unix.read stdout_r chunk 0 (Bytes.length chunk) with
+            | 0 -> ()
+            | n ->
+                Buffer.add_subbytes buf chunk 0 n;
+                go ()
+            | exception Unix.Unix_error (Unix.EINTR, _, _) -> go ()
+          in
+          go ();
+          Unix.close stdout_r;
+          let _pid, status = Unix.waitpid [] pid in
+          match status with
+          | Unix.WEXITED 0 ->
+              let contents = Buffer.contents buf in
+              let colon_field name =
+                String.split_on_char '\n' contents
+                |> List.find_map (fun line ->
+                       match String.split_on_char ':' line with
+                       | key :: rest when U.trim key = name ->
+                           let value =
+                             U.trim (String.concat ":" rest)
+                           in
+                           if value = "" then None else Some value
+                       | _ -> None)
+              in
+              (match
+                 ( colon_field "Distributor ID",
+                   colon_field "Release" )
+               with
+              | Some name, Some release -> Some (name, release)
+              | _ -> None)
+          | _ -> None
+        with _ -> None)
+  in
   let os_name, os_version =
-    match read_file "/etc/os-release" with
-    | Some contents ->
-        ( Option.value (field "NAME" contents) ~default:"Linux",
-          Option.value (field "VERSION_ID" contents) ~default:"" )
-    | None -> ("Linux", "")
+    match lsb_release_fields () with
+    | Some pair -> pair
+    | None -> (
+        match read_file "/etc/os-release" with
+        | Some contents ->
+            ( Option.value (field "NAME" contents) ~default:"Linux",
+              Option.value (field "VERSION_ID" contents) ~default:"" )
+        | None -> ("Linux", ""))
   in
   let arch =
     match read_file "/proc/sys/kernel/arch" with
@@ -192,35 +307,116 @@ let os_info_string () =
         | Some arch when arch <> "" -> arch
         | _ -> "unknown")
   in
-  (* os_info normalizes the release to a semantic version:
-     Ubuntu VERSION_ID "24.04" reports as "24.4.0". *)
+  (* os_info normalizes a numeric release to a semantic
+     version: Ubuntu "24.04" reports as "24.4.0". A release
+     with non-numeric components stays verbatim (custom). *)
   let os_version =
-    let parts =
-      String.split_on_char '.' os_version
-      |> List.filter_map int_of_string_opt
+    let parts = String.split_on_char '.' os_version in
+    let numeric =
+      List.map
+        (fun part ->
+          if
+            part <> ""
+            && String.for_all (fun c -> c >= '0' && c <= '9') part
+          then int_of_string_opt part
+          else None)
+        parts
     in
-    match parts with
-    | [] -> os_version
-    | _ ->
-        let padded = parts @ [ 0; 0; 0 ] in
-        Printf.sprintf "%d.%d.%d" (List.nth padded 0) (List.nth padded 1)
-          (List.nth padded 2)
+    if
+      parts <> []
+      && List.length parts <= 3
+      && List.for_all Option.is_some numeric
+    then
+      let padded = List.filter_map Fun.id numeric @ [ 0; 0; 0 ] in
+      Printf.sprintf "%d.%d.%d" (List.nth padded 0) (List.nth padded 1)
+        (List.nth padded 2)
+    else os_version
   in
   if os_version = "" then Printf.sprintf "%s; %s" os_name arch
   else Printf.sprintf "%s %s; %s" os_name os_version arch
 
-(* terminal-detection user_agent_token, env-driven subset:
-   TERM_PROGRAM[/version], else TERM, else "unknown". *)
+let os_info_string () =
+  match !os_info_cache with
+  | Some value -> value
+  | None ->
+      let value = os_info_string_uncached () in
+      os_info_cache := Some value;
+      value
+
+(* terminal-detection user_agent_token (terminal-detection/src/
+   lib.rs detect_terminal_identity_from_env): TERM_PROGRAM
+   (except tmux, which identifies the multiplexer, not the
+   terminal) wins; then terminal-specific env probes; then
+   TERM; else "unknown". Whitespace-only values count as
+   absent for the non-empty probes. The token is sanitized to
+   [A-Za-z0-9._/-], everything else becomes '_'. *)
+let terminal_user_agent_token_of_env getenv =
+  let var name = getenv name in
+  let var_non_empty name =
+    match var name with
+    | Some value when U.trim value <> "" -> Some value
+    | _ -> None
+  in
+  let has name = var name <> None in
+  let has_non_empty name = var_non_empty name <> None in
+  let format_version name version =
+    match version with
+    | Some version when version <> "" -> name ^ "/" ^ version
+    | _ -> name
+  in
+  let raw =
+    match var_non_empty "TERM_PROGRAM" with
+    | Some program
+      when String.lowercase_ascii program <> "tmux" ->
+        format_version program (var_non_empty "TERM_PROGRAM_VERSION")
+    | _ ->
+        if has_non_empty "GHOSTTY_RESOURCES_DIR" then "Ghostty"
+        else if has "WEZTERM_VERSION" then
+          format_version "WezTerm" (var_non_empty "WEZTERM_VERSION")
+        else if
+          has "ITERM_SESSION_ID" || has "ITERM_PROFILE"
+          || has "ITERM_PROFILE_NAME"
+        then "iTerm.app"
+        else if
+          has "KITTY_WINDOW_ID"
+          || (match var "TERM" with
+              | Some term -> U.contains_substring term "kitty"
+              | None -> false)
+        then "kitty"
+        else if
+          has "ALACRITTY_SOCKET" || var "TERM" = Some "alacritty"
+        then "Alacritty"
+        else if has "KONSOLE_VERSION" then
+          format_version "Konsole" (var_non_empty "KONSOLE_VERSION")
+        else if has "GNOME_TERMINAL_SCREEN" then "gnome-terminal"
+        else if has "VTE_VERSION" then
+          format_version "VTE" (var_non_empty "VTE_VERSION")
+        else if has "WT_SESSION" then "WindowsTerminal"
+        else
+          match var_non_empty "TERM" with
+          | Some term -> term
+          | None -> "unknown"
+  in
+  String.map
+    (fun c ->
+      if
+        (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || c = '-' || c = '_' || c = '.' || c = '/'
+      then c
+      else '_')
+    raw
+
+let terminal_token_cache : string option ref = ref None
+
 let terminal_user_agent_token () =
-  match Sys.getenv_opt "TERM_PROGRAM" with
-  | Some program when program <> "" -> (
-      match Sys.getenv_opt "TERM_PROGRAM_VERSION" with
-      | Some version when version <> "" -> program ^ "/" ^ version
-      | _ -> program)
-  | _ -> (
-      match Sys.getenv_opt "TERM" with
-      | Some term when term <> "" -> term
-      | _ -> "unknown")
+  match !terminal_token_cache with
+  | Some value -> value
+  | None ->
+      let value = terminal_user_agent_token_of_env Sys.getenv_opt in
+      terminal_token_cache := Some value;
+      value
 
 let sanitize_user_agent candidate fallback =
   if header_value_valid candidate then candidate
