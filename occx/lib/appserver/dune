@@ -39,7 +39,11 @@
   codex_appserver_upstream_census_files_rest
   codex_appserver_upstream_census_modules_daemon_client
   codex_appserver_upstream_census codex_appserver_core_small_module_semantics
-  codex_appserver_protocol_small_module_semantics)
+  codex_appserver_protocol_small_module_semantics
+  codex_appserver_thread_processor_semantics
+  codex_appserver_fs_unique_directory_semantics
+  codex_appserver_protocol_shared_semantics
+  codex_appserver_census_verdict_registry)
  (libraries unix))
 
 (executable

@@ -64,13 +64,23 @@ surface.  Deepening round (after this census): 38 generic-note
 Partial modules (4,244 upstream lines) received behavioral 1:1
 transcription in `codex_appserver_core_small_module_semantics.ml`
 + `codex_appserver_protocol_small_module_semantics.ml`; generic-note
-modules 108 (69,903 lines) -> 70 (65,659 lines).
+modules 108 (69,903 lines) -> 70 (65,659 lines).  Deepening
+round 2 (thread/turn/daemon/schema main paths): 20 more
+generic-note modules (2,797 lines) transcribed in
+`codex_appserver_thread_processor_semantics.ml` +
+`codex_appserver_fs_unique_directory_semantics.ml` +
+`codex_appserver_protocol_shared_semantics.ml`; generic-note
+modules 70 (65,659 lines) -> 50 (62,862 lines).
 
 - 300 inventory modules stay Partial (deep/live backends pending
   per COVERAGE.md); the 48 module-census modules are registered
   with public-item surface only.
-- The 3,419 tests registered here have assertion class only —
-  no verdict (一致/真不同/blocked) and no selftest pin yet;
-  classification/fixing resumes when correctness work restarts.
+- The 3,419 tests registered here have assertion class only;
+  deepening round 2 registered the first 119 verdicts in
+  `codex_appserver_census_verdict_registry.ml` (37 consistent via
+  selftest pins, 82 blocked with concrete live-backend/platform
+  reasons, 0 real differences), scoped to the deepened
+  thread/turn/daemon/schema main paths.  The remaining 3,300
+  entries have no verdict yet.
 - Non-`.rs` upstream assets (fixtures/goldens/schemas) are out of
   this census; schema goldens remain tracked in DIFFERENTIAL-SCAN.

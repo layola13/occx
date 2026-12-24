@@ -3335,6 +3335,482 @@ for line in sys.stdin:
      (let w = P.shutdown_watchdog_new () in
       P.shutdown_watchdog_arm w = `Arm_thread_exit_1_after_45s
       && P.shutdown_watchdog_arm w = `Already_armed)));
+
+  (* deepening round 2: thread/turn/daemon/schema main paths *)
+  (let module T =
+     Codex_appserver.Codex_appserver_thread_processor_semantics
+   in
+   let module F =
+     Codex_appserver.Codex_appserver_fs_unique_directory_semantics
+   in
+   let module S =
+     Codex_appserver.Codex_appserver_protocol_shared_semantics
+   in
+   let module V =
+     Codex_appserver.Codex_appserver_census_verdict_registry
+   in
+   let err_msg = function
+     | Error e -> J.string_field "message" e
+     | Ok _ -> None
+   in
+   check_eq "deepening2 modules transcribed" "20"
+     (string_of_int
+        (List.length T.transcribed_modules
+        + List.length F.transcribed_modules
+        + List.length S.transcribed_modules));
+   check_eq "deepening2 upstream lines transcribed" "2797"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0 T.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 F.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 S.transcribed_modules));
+   check "rollout compress local gate"
+     (match
+        T.rollout_compress ~is_local_thread_store:false ~codex_home:"/h"
+      with
+      | T.Rollout_compress_unsupported e ->
+          J.string_field "message" e
+          = Some "rollout/compress is not supported yet"
+      | T.Spawn_compression_worker _ -> false)
+   ;
+   check "thread memory summary gating"
+     (T.thread_memory_read_summary ~memory_tool_enabled:true
+        ~use_memories:true ~file_contents:(Some "  \n")
+      = None
+     && T.thread_memory_read_summary ~memory_tool_enabled:false
+          ~use_memories:true ~file_contents:(Some "x")
+        = None
+     && T.thread_memory_summary_path ~codex_home:"/h" ~version:"v2"
+        = Some "/h/memories_v2/memory_summary.md");
+   check "workspace switch refuses while threads remain"
+     (let notifications, result =
+        T.workspace_switch_unload
+          {
+            T.completed = [ "a"; "b" ];
+            submit_failed = [];
+            timed_out = [ "c" ];
+            still_listed = [];
+          }
+      in
+      List.length notifications = 2
+      && err_msg result
+         = Some "Some threads are still running; retry the workspace switch");
+   check "git diff error wording"
+     (err_msg (T.git_diff_to_remote ~cwd:"/repo" None)
+      = Some "failed to compute git diff to remote for cwd: \"/repo\"");
+   check "direct input v2 subagent gate"
+     (not
+        (T.can_accept_direct_input ~multi_agent_version:(Some "v3")
+           ~session_source:"subAgent:threadSpawn")
+     && T.can_accept_direct_input ~multi_agent_version:(Some "v1")
+          ~session_source:"subAgent:threadSpawn"
+     && T.can_accept_direct_input ~multi_agent_version:(Some "v2")
+          ~session_source:"subAgent:review");
+   check "memory status readiness and range"
+     (let valid_summary =
+        "v1\n## User Profile\n## User preferences\n## General Tips\n\
+         ## What's in Memory\n"
+      in
+      T.is_valid_v2_summary valid_summary
+      && (match
+            T.memory_status
+              {
+                T.min_consolidated_threads = Some 0;
+                state_db_available = true;
+                v2_store_error = None;
+                consolidated_count = Ok 99;
+                summary = Some valid_summary;
+                has_v1_workspace = Ok true;
+              }
+          with
+          | Error e ->
+              J.string_field "message" e
+              = Some "minConsolidatedThreads must be between 1 and 4096"
+          | Ok _ -> false)
+      && (match
+            T.memory_status
+              {
+                T.min_consolidated_threads = None;
+                state_db_available = true;
+                v2_store_error = None;
+                consolidated_count = Ok 0;
+                summary = None;
+                has_v1_workspace = Ok false;
+              }
+          with
+          | Ok v -> J.bool_field "v2Ready" v = Some true
+          | Error _ -> false));
+   check "resume permit sharing rules"
+     (T.resume_permit_shared ~force_exclusive:false ~has_history:false
+        ~has_path:false ~requested_id:"id-1" ~canonical_id:(Some "id-1")
+     && not
+          (T.resume_permit_shared ~force_exclusive:false ~has_history:true
+             ~has_path:false ~requested_id:"id-1"
+             ~canonical_id:(Some "id-1"))
+     && not
+          (T.source_kind_can_share ~session_source:"unknown"
+             ~parent_thread_id:None)
+     && T.source_can_share ~attached_to_thread_id:None
+          ~session_source:"cli" ~parent_thread_id:None);
+   check "environment headers and unknown id"
+     (let _, _, headers, skills =
+        T.environment_add_options ~exec_server_url:"wss://x"
+          ~connect_timeout_ms:(Some 5) ~auth_bearer_token:(Some "tok")
+          ~websocket_request_id:(Some "req") ~skills_required:None
+      in
+      headers
+      = [ ("Authorization", "Bearer tok"); ("X-Request-ID", "req") ]
+      && skills = []
+      && err_msg
+           (T.environment_info ~environment_id:"e1" ~known:false
+              ~probe:(Ok ("sh", "/bin/sh", "/")))
+         = Some "unknown environment id `e1`"
+      && J.string_field "status"
+           (T.environment_status ~environment_id:"e1" ~observed:None)
+         = Some "unknown");
+   check "thread spawn metadata merge"
+     (let spawn =
+        {
+          T.parent_thread_id = "p";
+          depth = 1;
+          agent_path = None;
+          agent_nickname = Some "old";
+          agent_role = None;
+        }
+      in
+      match
+        T.with_thread_spawn_agent_metadata ~source:(Some spawn)
+          ~agent_nickname:None ~agent_role:(Some "worker")
+      with
+      | Some merged ->
+          merged.T.agent_nickname = Some "old"
+          && merged.T.agent_role = Some "worker"
+      | None -> false);
+   check "thread enrichment status table"
+     ((T.enrich_loaded_thread ~watched_status:(Some "notLoaded")
+         ~is_thread_spawn:true ~agent_status:"running"
+         ~current_status:"idle")
+        .T.apply_view_settings
+      = false
+     && (T.enrich_loaded_thread ~watched_status:None
+           ~is_thread_spawn:true ~agent_status:"errored"
+           ~current_status:"idle")
+          .T.status
+        = "systemError"
+     && (T.enrich_loaded_thread ~watched_status:(Some "active")
+           ~is_thread_spawn:true ~agent_status:"completed"
+           ~current_status:"idle")
+          .T.status
+        = "active"
+     && (T.enrich_loaded_thread ~watched_status:None
+           ~is_thread_spawn:true ~agent_status:"shutdown"
+           ~current_status:"idle")
+          .T.set_can_accept_direct_input
+        = false);
+   check "thread list probe order upgrade"
+     (let state = T.thread_list_state_new () in
+      match
+        ( T.thread_list_acquire_shared state,
+          T.thread_list_acquire_shared state )
+      with
+      | Some first, Some second ->
+          T.thread_list_acquire_exclusive state = None
+          && (match T.thread_list_upgrade state second with
+              | Error _ -> true
+              | Ok _ -> false)
+          && (T.thread_list_release state 2;
+              match T.thread_list_upgrade state first with
+              | Ok permits ->
+                  permits = 1024
+                  && (T.thread_list_release state permits;
+                      T.thread_list_upgrade_ready state second)
+              | Error _ -> false)
+      | _ -> false);
+   check "fuzzy search cancellation and sessions"
+     (let processor = T.search_processor_new () in
+      let first =
+        T.fuzzy_search_begin processor
+          ~cancellation_token:(Some "tok")
+      in
+      let second =
+        T.fuzzy_search_begin processor
+          ~cancellation_token:(Some "tok")
+      in
+      List.mem first processor.T.cancelled
+      && (T.fuzzy_search_finish processor
+            ~cancellation_token:(Some "tok") ~generation:first;
+          List.assoc_opt "tok" processor.T.pending = Some second)
+      && err_msg (T.fuzzy_session_update processor ~session_id:"s1")
+         = Some "fuzzy file search session not found: s1"
+      && (match
+            T.fuzzy_session_start processor ~session_id:"s1"
+              ~start_result:(Ok ())
+          with
+          | Ok _ ->
+              ignore (T.fuzzy_session_stop processor ~session_id:"s1");
+              err_msg (T.fuzzy_session_update processor ~session_id:"s1")
+              = Some "fuzzy file search session not found: s1"
+          | Error _ -> false));
+   check "persisted resume settings reconstruction"
+     (let snapshot policy reviewer profile =
+        {
+          T.approval_policy = policy;
+          approvals_reviewer = reviewer;
+          requested_approvals_reviewer = None;
+          active_permission_profile = None;
+          permission_profile = profile;
+        }
+      in
+      let owned =
+        T.Settings_applied
+          { owner = Some "me"; settings = snapshot "never" "user" "workspaceWrite" }
+      in
+      let legacy =
+        T.Settings_applied
+          { owner = None; settings = snapshot "onRequest" "autoReview" "readOnly" }
+      in
+      let foreign =
+        T.Settings_applied
+          { owner = Some "other"; settings = snapshot "untrusted" "user" "dangerFullAccess" }
+      in
+      (match
+         T.persisted_resume_settings_from_history [ owned; legacy ]
+           ~thread_id:"me"
+       with
+       | Some s -> s.T.prs_approval_policy = "onRequest"
+       | None -> false)
+      && (match
+            T.persisted_resume_settings_from_history
+              [ owned; foreign; legacy ] ~thread_id:"me"
+          with
+          | Some s -> s.T.prs_approval_policy = "never"
+          | None -> false)
+      && (match
+            T.persisted_resume_settings_from_history [ legacy ]
+              ~thread_id:"me"
+          with
+          | Some s ->
+              s.T.prs_unnamed_permission_profile = Some "readOnly"
+          | None -> false)
+      && (match
+            T.persisted_resume_settings_from_history
+              [
+                T.Settings_applied
+                  {
+                    owner = None;
+                    settings = snapshot "never" "user" "dangerFullAccess";
+                  };
+              ]
+              ~thread_id:"me"
+          with
+          | Some s -> s.T.prs_unnamed_permission_profile = None
+          | None -> false));
+   check "read state eligibility and attention"
+     (T.read_state_eligible ~ephemeral:false ~session_source:"cli"
+        ~thread_source:(Some "feature:agent_created_thread")
+     && not
+          (T.read_state_eligible ~ephemeral:false
+             ~session_source:"subAgent:threadSpawn" ~thread_source:None)
+     && T.read_state_attention_visible ~event:T.Turn_complete
+          ~has_error:false
+          ~final_text:(Some "done <decision>DONT_NOTIFY</decision>")
+          ~goal_status:`Other
+        = None
+     && T.read_state_attention_visible ~event:T.Turn_complete
+          ~has_error:true ~final_text:None ~goal_status:`Other
+        = Some true
+     && (match
+           T.read_state_update_result
+             (T.Conflict
+                (T.read_state_to_api ~first_unread_turn:(Some "")
+                   ~revision:"r2"))
+         with
+         | Error e -> (
+             match J.find "data" e with
+             | Some data ->
+                 J.string_field "reason" data = Some "readStateConflict"
+             | None -> false)
+         | Ok _ -> false));
+   check "token usage replay attribution"
+     (let history =
+        [
+          T.User_message;
+          T.Agent_message;
+          T.Token_count;
+          T.User_message;
+        ]
+      in
+      let turns =
+        [ { T.turn_id = "turn-1"; turn_status = "completed" } ]
+      in
+      T.latest_token_usage_turn_id_from_rollout history turns
+      = Some "turn-1"
+      && T.latest_token_usage_turn_id_from_rollout history
+           [ { T.turn_id = "rebuilt-turn-id"; turn_status = "completed" } ]
+         = Some "rebuilt-turn-id"
+      && T.latest_token_usage_turn_id_from_rollout history [] = None
+      && T.latest_token_usage_turn_id_from_rollout
+           (history @ history)
+           [
+             { T.turn_id = "t1"; turn_status = "completed" };
+             { T.turn_id = "t2"; turn_status = "completed" };
+             { T.turn_id = "t3"; turn_status = "completed" };
+           ]
+         = Some "t3");
+   check "thread section validation order"
+     (T.thread_section_list_limit None = 25
+     && T.thread_section_list_limit (Some 1000) = 100
+     && err_msg
+          (T.thread_section_update_validate ~name:"x"
+             ~section_id:T.pinned_thread_section_id ~appearance:None)
+        = Some "the built-in pinned section cannot be renamed"
+     && err_msg
+          (T.thread_section_create_validate ~name:"  " ~appearance:None)
+        = Some "section name must not be empty"
+     && err_msg
+          (T.validate_thread_section_appearance
+             ~icon:(Some (String.make 65 'i')) ~color:None)
+        = Some "section appearance icon must not exceed 64 bytes");
+   check "initialize decision gates"
+     (let base =
+        {
+          T.already_initialized = false;
+          client_name = "codex_chatgpt_ios_remote";
+          client_version = "1.0";
+          origin = "remoteControl";
+          experimental_api = false;
+          device_supported = false;
+          explicit_gateway_oauth = false;
+          required_human_approval = false;
+          opt_out_notification_methods = [];
+        }
+      in
+      (match T.initialize_decide base with
+       | Ok d ->
+           List.mem "mcpServer/startupStatus/updated"
+             d.T.opt_out_notification_methods
+           && d.T.mutates_global_identity
+       | Error _ -> false)
+      && (match
+            T.initialize_decide
+              { base with origin = "stdio"; client_name = "Codex Desktop" }
+          with
+          | Ok d -> d.T.opt_out_notification_methods = []
+          | Error _ -> false)
+      && (match
+            T.initialize_decide
+              {
+                base with
+                client_name = "codex_app_server_daemon";
+                origin = "stdio";
+              }
+          with
+          | Ok d -> not d.T.mutates_global_identity
+          | Error _ -> false)
+      && err_msg
+           (T.initialize_decide { base with already_initialized = true })
+         = Some "Already initialized");
+   check "fs defaults and error mapping"
+     (F.fs_create_directory_options None = (true, true)
+     && F.fs_remove_options ~recursive:None ~force:(Some false)
+        = (true, false, true)
+     && J.string_field "message"
+          (F.map_fs_error ~kind:"invalidInput" ~message:"bad")
+        = Some "bad"
+     && J.find "sizeBytes"
+          (F.fs_metadata_response ~is_directory:true ~is_file:false
+             ~is_symlink:false ~created_at_ms:None
+             ~modified_at_ms:None ~size:42)
+        = Some J.Null);
+   check "unique directory validation and claim"
+     ((match
+         F.validate_unique_directory_input ~path:"/tmp/~literal"
+           ~resolve_symlinks_through:None ~subdirectories:[]
+       with
+       | Ok ("/tmp", "~literal") -> true
+       | _ -> false)
+     && (match
+           F.validate_unique_directory_input ~path:"relative/dir"
+             ~resolve_symlinks_through:None ~subdirectories:[]
+         with
+         | Error (_, "expected an absolute path without parent traversal") ->
+             true
+         | _ -> false)
+     && (match
+           F.validate_unique_directory_input ~path:"/tmp/dir"
+             ~resolve_symlinks_through:None
+             ~subdirectories:[ "a"; "a" ]
+         with
+         | Error _ -> true
+         | Ok _ -> false)
+     && (let candidates =
+           F.unique_directory_candidates ~base_name:"dir"
+             ~uuids:[ "u1"; "u2"; "u3"; "u4"; "u5"; "u6" ]
+         in
+         List.length candidates = 105
+         && List.nth candidates 100 = "dir-u1")
+     && F.unique_directory_claim ~parent:"/tmp" ~base_name:"dir"
+          ~uuids:[ "u1" ]
+          ~attempt:(fun path ->
+            if path = "/tmp/dir" || path = "/tmp/dir-2" then
+              Error ("alreadyExists", "exists")
+            else Ok ())
+        = Ok "/tmp/dir-3"
+     && not
+          (F.unique_directory_children ~children:[ "a"; "b"; "c" ]
+             ~attempt:(fun child -> child <> "b")));
+   check "protocol shared wire shapes"
+     (S.codex_error_info_of_core ~variant:"InvalidPrompt"
+        ~http_status_code:None ~turn_kind:None
+      = Some (J.String "other")
+     && S.codex_error_info_of_core ~variant:"HttpConnectionFailed"
+          ~http_status_code:(Some 503) ~turn_kind:None
+        = Some
+            (J.Object
+               [
+                 ( "httpConnectionFailed",
+                   J.Object [ ("httpStatusCode", J.int 503) ] );
+               ])
+     && S.codex_error_info_of_core ~variant:"ActiveTurnNotSteerable"
+          ~http_status_code:None ~turn_kind:(Some "Review")
+        = Some
+            (J.Object
+               [
+                 ( "activeTurnNotSteerable",
+                   J.Object [ ("turnKind", J.String "review") ] );
+               ])
+     && S.codex_error_info_other_of_json (J.String "mystery")
+        = Ok "other"
+     && S.codex_error_info_other_of_json (J.int 3)
+        = Error "expected an error string or object"
+     && S.approvals_reviewer_of_wire "guardian_subagent"
+        = Some "AutoReview"
+     && S.approvals_reviewer_to_wire "AutoReview" = Some "auto_review"
+     && S.ask_for_approval_of_wire
+          (S.ask_for_approval_granular_to_wire ~sandbox_approval:true
+             ~rules:false ~skill_approval:None
+             ~request_permissions:(Some true) ~mcp_elicitations:false)
+        = Some "Granular"
+     && S.sandbox_mode_of_wire "workspace-write"
+        = Some "WorkspaceWrite");
+   check_eq "census verdicts registered" "119"
+     (string_of_int V.verdict_count);
+   check "census verdict split"
+     (V.consistent_count = 37 && V.blocked_count = 82
+     && V.real_difference_count = 0);
+   check "census verdict entries are census members"
+     (let census =
+        Codex_appserver.Codex_appserver_upstream_census.remaining_tests
+      in
+      List.for_all
+        (fun (entry : V.verdict_entry) ->
+          List.exists
+            (fun (c : Codex_appserver
+                        .Codex_appserver_upstream_census_types
+                        .test_entry) ->
+              c.file = entry.file && c.name = entry.name)
+            census)
+        V.entries));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

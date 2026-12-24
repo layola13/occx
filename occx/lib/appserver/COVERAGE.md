@@ -4337,3 +4337,40 @@ wire semantics):
   3,840 tests remain fully registered (421 + 3,419).
 - Selftest: 248 checks, 0 failures (16 new deepening pins);
   build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`.
+
+### Completeness deepening round 2 (thread/turn/daemon/schema main paths)
+
+- 20 formerly generic-note Partial modules (2,797 upstream lines)
+  now have behavioral transcription, prioritising the thread/turn
+  main path: 17 request-processor modules in
+  `codex_appserver_thread_processor_semantics.ml` (rollout,
+  thread_memory, workspace_switching, git_processor, thread_input,
+  memory_status, resume_permit, environment_processor,
+  thread_summary, thread_enrichment, thread_list_state, search,
+  persisted_resume_settings, thread_read_state,
+  token_usage_replay, thread_sections, initialize_processor),
+  fs_processor + fs unique_directory in
+  `codex_appserver_fs_unique_directory_semantics.ml`, and protocol
+  v2/shared (schema-shared CodexErrorInfo/AskForApproval/
+  ApprovalsReviewer/SandboxMode wire shapes) in
+  `codex_appserver_protocol_shared_semantics.ml`.  Validation
+  order, error wording, decision tables and synchronous state
+  machines (probe-order upgrade FIFO, fuzzy-search cancellation
+  registry, persisted-settings reconstruction, token-usage replay
+  attribution, unique-directory claim protocol); live core/sqlite/
+  executor/network backends behind them remain pending.
+- Generic-note Partial modules: 70 (65,659 upstream lines) ->
+  50 (62,862 lines).  All 300 inventory modules remain Partial.
+- Census verdicts: first 119 of 3,419 registered in
+  `codex_appserver_census_verdict_registry.ml` (37 consistent via
+  selftest pins mirroring the core assertion, 82 blocked with the
+  concrete live backend/platform reason, 0 real differences),
+  covering persisted-resume/token-usage/thread-list-state/
+  unique-directory/thread-sections/thread-read-state/rollout-
+  compress/memory-reset/environment/initialize-mobile/fuzzy-search
+  entries, protocol v2/shared schema entries, and all 45
+  app-server-daemon + daemon-shutdown entries.  The remaining
+  3,300 census entries stay verdict-less until deepened.
+- Selftest: 273 checks, 0 failures (28 new deepening2 pins,
+  including verdict-registry census-membership cross-check);
+  build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`.
