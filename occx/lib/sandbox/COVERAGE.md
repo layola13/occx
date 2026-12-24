@@ -4489,3 +4489,64 @@ classification reused copy-style from existing occx modules, no
 ococ library linking.  Build: dune build -j2 (separate workspace
 build dir, TMPDIR redirected) selftest exe green; selftest 305
 checks, all pass (300 + 5 new).  No commit/push (integrator).
+
+## Completeness deepening round 9: plan-only / network-proxy / launch accept (2026-12-24)
+
+Census at 7e215033 vs upstream 52baeae: remaining plan-only 0
+(round 4) and exact-name network-proxy census 845/845
+(round 6), but http_proxy.rs (2,318 lines; 1,365 non-test)
+was only reached through round-4 stream plans and one-line
+residual projections (http_connect_accept =
+enforce_https_decision ~allowed, validate_absolute_form_
+host_header as normalize_host equality, json_blocked /
+blocked_text_with_details / proxy_disabled_response fixed
+strings, emit_http_* host-only).  Deepened 44 bodies
+semantic 1:1 in codex_http_proxy_accept_semantics.ml
+(1,847 lines, semantic name, <= 2,000): http_proxy.rs 24
+(ConnectMitmMode, run_http_proxy{,_with_std_listener,_with_
+listener}, http_proxy_service HTTP/1-only layer stack +
+CONNECT dispatch, http_connect_accept duplicate-Host /
+missing state/authority/host / disabled / request-review
+vs dial-evaluate+enforce / mode+MITM-state+requirement
+reads / brokered-HTTP limited exception / MITM-required
+audit+record+warn / extension insertion order / 200 empty,
+enforce_https_decision, http_connect_proxy peek dispatch
+incl. opaque-in-limited refusal, mitm_connect_tunnel,
+forward_connect_tunnel upstream selection + route/dial/
+forward logs + error contexts, http_plain_proxy duplicate
+Host / method read / x-unix-socket order / absolute-form
+Host validation / disabled / review-transaction vs dial /
+deny+MITM-Always+method+hooked-host blocks / credential
+destinations before hook evaluation / injection /
+reviewed-direct rule / hop-by-hop strip after metadata /
+ResolvedTargetsDenied policy_denied / 502,
+forward_request_credential_destinations OPTIONS "*" +
+plaintext bare-host, proxy_via_unix_socket macOS transform
++ non-macOS refusal, client_addr, validate_absolute_form_
+host_header scheme/typed-Host/host/port/default-port arms,
+remove_hop_by_hop_request_headers Connection-token loop,
+json_blocked + BlockedResponse serde order/skip-if-none,
+blocked_text_with_details, proxy_disabled_response audit
+endpoint override, internal_error, text_response,
+emit_http_{block,allow}_decision_audit_event),
+responses.rs 8 (PolicyDecisionDetails, text/json response,
+blocked header/message/text renderings), socks5.rs 12
+(SocksMitmMode, Socks5TcpConnection poll/local/peer/
+extensions arms, emit_socks_block_decision_audit_event,
+policy_denied_error).  Host effects (bind/serve, state
+reads, decider, audit/record/tracing sinks, clock,
+injection, upstream/unix serve, tunnel peek/forward/MITM)
+enter as injected inputs at the upstream call boundary;
+live listener/TLS/stream execution and the macOS
+unix-socket arm remain unverified on this Linux host
+(platform_verified = false).  ococ overlap registered
+only: no ococ network proxy; normalize_host / audit as_str
+reused copy-style from existing occx modules.  Verification
+this round: new module parse + typecheck against stub
+dependencies and the 5 new selftest checks run in an
+isolated harness, all pass; full dune -j2 sandbox selftest
+(310 checks expected, 305 + 5) NOT run -- an exec result
+containing the existing selftest/dune content failed an
+execution-risk check, so building/testing that content
+needs explicit user approval first.  No commit/push
+(integrator).

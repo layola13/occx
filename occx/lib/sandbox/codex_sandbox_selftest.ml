@@ -5724,6 +5724,230 @@ let () =
               proxy "env-1" "api.com" "/v1" "grant"
             = Ok ());
 
+  check "round9 http_proxy registry/blocked rendering"
+    (let module H = Codex_http_proxy_accept_semantics in
+     let details =
+       { H.details_decision = H.A.Decision_deny;
+         H.details_reason = H.reason_not_allowed;
+         H.details_source = H.A.Baseline_policy;
+         H.details_protocol = H.A.Http;
+         H.details_host = "evil.com";
+         H.details_port = 80 }
+     in
+     let blocked =
+       H.json_blocked ~log:(fun _ _ -> ()) "evil.com" H.reason_not_allowed
+         (Some details)
+     in
+     let bare =
+       H.json_blocked ~log:(fun _ _ -> ()) "unix-socket"
+         H.reason_method_not_allowed None
+     in
+     H.deepened_count = 44
+     && List.length (List.sort_uniq compare H.deepened) = 44
+     && not H.platform_verified
+     && blocked.H.status = 403
+     && blocked.H.body
+        = "{\"status\":\"blocked\",\"host\":\"evil.com\",\"reason\":\"not_allowed\",\"decision\":\"deny\",\"source\":\"baseline_policy\",\"protocol\":\"http\",\"port\":80,\"message\":\"Domain not in allowlist.\"}"
+     && H.headers_get blocked.H.resp_headers "x-proxy-error"
+        = Some "blocked-by-allowlist"
+     && bare.H.body
+        = "{\"status\":\"blocked\",\"host\":\"unix-socket\",\"reason\":\"method_not_allowed\"}"
+     && (H.blocked_text_with_details H.reason_mitm_required details).H.body
+        = "MITM required for limited HTTPS."
+     && H.blocked_header_value H.reason_denied = "blocked-by-denylist"
+     && H.policy_denied_error H.reason_proxy_disabled details
+        = ("PermissionDenied", "network proxy is disabled"));
+  check "round9 host-header validation/hop-by-hop"
+    (let module H = Codex_http_proxy_accept_semantics in
+     let authority port explicit default_port =
+       { H.authority_host = "example.com";
+         H.authority_port = port;
+         H.authority_explicit_port = explicit;
+         H.authority_has_default_port = default_port }
+     in
+     let req headers =
+       H.make_http_request ~uri_scheme:"http" ~headers
+         (Ok (authority 80 None true))
+     in
+     H.validate_absolute_form_host_header
+       (req [ ("host", "example.com") ])
+       (authority 80 None true)
+     = Ok ()
+     && H.validate_absolute_form_host_header
+          (req [ ("host", "api.github.com") ])
+          (authority 80 None true)
+        = Error "Host header does not match request target"
+     && H.validate_absolute_form_host_header
+          (req [ ("host", "example.com") ])
+          (authority 8080 (Some 8080) false)
+        = Error "Host header does not match request target"
+     && H.validate_absolute_form_host_header
+          (req [ ("host", "example.com:8080") ])
+          (authority 8080 (Some 8080) false)
+        = Ok ()
+     && H.validate_absolute_form_host_header (req []) (authority 8080 (Some 8080) false)
+        = Ok ()
+     && H.remove_hop_by_hop_request_headers
+          [ ("connection", "x-hop, keep-alive"); ("x-hop", "1");
+            ("proxy-authorization", "Basic abc");
+            ("x-forwarded-for", "127.0.0.1"); ("host", "example.com");
+            ("te", "trailers") ]
+        = [ ("x-forwarded-for", "127.0.0.1"); ("host", "example.com") ]);
+  check "round9 connect accept mode selection"
+    (let module H = Codex_http_proxy_accept_semantics in
+     let authority =
+       { H.authority_host = "Example.COM";
+         H.authority_port = 443;
+         H.authority_explicit_port = Some 443;
+         H.authority_has_default_port = true }
+     in
+     let accept ops =
+       H.http_connect_accept
+         { H.state_ops = ops;
+           H.has_decider = false;
+           H.environment_id = None;
+           H.requires_review = (fun _ -> Ok false);
+           H.evaluate_host_policy_for_dial = (fun _ _ -> Ok H.Decision_allow) }
+         (H.make_http_request ~method_:"CONNECT" (Ok authority))
+     in
+     let limited_no_mitm =
+       { H.default_proxy_state_ops with
+         H.network_mode = (fun () -> Ok H.Cfg.Limited);
+         H.mitm_state = (fun () -> Ok false) }
+     in
+     let brokered_http =
+       { limited_no_mitm with
+         H.host_mitm_requirement =
+           (fun _ _ ->
+             Ok
+               (H.Mitm_credential
+                  { H.proto_tls = true; H.proto_http = true })) }
+     in
+     let dup_host =
+       H.http_connect_accept
+         { H.state_ops = H.default_proxy_state_ops;
+           H.has_decider = false;
+           H.environment_id = None;
+           H.requires_review = (fun _ -> Ok false);
+           H.evaluate_host_policy_for_dial = (fun _ _ -> Ok H.Decision_allow) }
+         (H.make_http_request ~method_:"CONNECT"
+            ~headers:[ ("host", "a"); ("hOsT", "a") ]
+            (Ok authority))
+     in
+     (match accept limited_no_mitm with
+      | Error resp ->
+          resp.H.status = 403
+          && resp.H.body = "MITM required for limited HTTPS."
+      | Ok _ -> false)
+     && (match accept brokered_http with
+         | Ok (resp, req) ->
+             resp.H.status = 200
+             && req.H.ext_connect_mitm_mode
+                = Some
+                    (H.Connect_detect_protocol
+                       { H.proto_tls = true; H.proto_http = true })
+             && not req.H.ext_mitm_state_present
+         | Error _ -> false)
+     && (match dup_host with
+         | Error resp ->
+             resp.H.status = 400 && resp.H.body = "multiple Host headers"
+         | Ok _ -> false));
+  check "round9 plain proxy unix/method/hook order"
+    (let module H = Codex_http_proxy_accept_semantics in
+     let authority =
+       { H.authority_host = "example.com";
+         H.authority_port = 80;
+         H.authority_explicit_port = None;
+         H.authority_has_default_port = true }
+     in
+     let plain ops headers =
+       H.http_plain_proxy
+         { H.plain_state_ops = ops;
+           H.plain_has_decider = false;
+           H.plain_environment_id = None;
+           H.plain_requires_review = (fun _ -> Ok false);
+           H.evaluate_transaction = (fun _ _ _ -> Ok H.Decision_allow);
+           H.plain_evaluate_host_policy_for_dial =
+             (fun _ _ -> Ok H.Decision_allow) }
+         (H.make_http_request ~uri_scheme:"http" ~path_and_query:"/"
+            ~headers (Ok authority))
+     in
+     let unix_unsupported =
+       plain H.default_proxy_state_ops
+         [ ("host", "example.com"); ("x-unix-socket", "/tmp/sock") ]
+     in
+     let method_blocked =
+       plain
+         { H.default_proxy_state_ops with
+           H.method_allowed = (fun _ -> Ok false) }
+         [ ("host", "example.com") ]
+     in
+     let hooked =
+       plain
+         { H.default_proxy_state_ops with
+           H.evaluate_mitm_hook_request =
+             (fun _ _ _ _ -> Ok H.Hook_hooked_host_no_match) }
+         [ ("host", "example.com") ]
+     in
+     let destinations =
+       H.forward_request_credential_destinations
+         { H.default_proxy_state_ops with
+           H.plaintext_credential_injection_enabled = (fun () -> Ok true) }
+         authority
+         (H.make_http_request ~method_:"OPTIONS" ~uri_scheme:"http"
+            ~path_and_query:"*" (Ok authority))
+     in
+     unix_unsupported.H.status = 501
+     && unix_unsupported.H.body = "unix sockets unsupported"
+     && method_blocked.H.status = 403
+     && H.headers_get method_blocked.H.resp_headers "x-proxy-error"
+        = Some "blocked-by-method-policy"
+     && hooked.H.status = 403
+     && H.headers_get hooked.H.resp_headers "x-proxy-error"
+        = Some "blocked-by-mitm-hook"
+     && destinations = Ok [ "http://example.com:80/"; "example.com" ]);
+  check "round9 tunnel dispatch/socks arms"
+    (let module H = Codex_http_proxy_accept_semantics in
+     let authority =
+       { H.authority_host = "example.com";
+         H.authority_port = 443;
+         H.authority_explicit_port = Some 443;
+         H.authority_has_default_port = true }
+     in
+     let req mode =
+       let req = H.make_http_request ~method_:"CONNECT" (Ok authority) in
+       req.H.ext_proxy_target <- Some authority;
+       req.H.ext_connect_mitm_mode <- Some mode;
+       req.H.ext_network_mode <- Some H.Cfg.Limited;
+       req
+     in
+     let tunnel_ops peek =
+       { H.tunnel_log = (fun _ _ -> ());
+         H.forward_connect_tunnel = (fun _ -> Ok ());
+         H.mitm_connect_tunnel = (fun _ -> Ok ());
+         H.peek_protocol = (fun _ _ -> peek);
+         H.mitm_stream_http = (fun _ -> Ok ()) }
+     in
+     let protocols = { H.proto_tls = true; H.proto_http = true } in
+     let mitm_conn =
+       H.Socks_mitm
+         { mitm_target = authority;
+           mitm_mode = H.Cfg.Limited;
+           mitm_extensions = ref [] }
+     in
+     H.http_connect_proxy (tunnel_ops (Ok H.Tunnel_opaque))
+       (req (H.Connect_detect_protocol protocols))
+     = Ok ()
+     && H.mitm_connect_tunnel H.default_proxy_state_ops
+          ~mitm_stream_https:(fun _ -> Ok ())
+          (req H.Connect_enabled)
+        = Error "cannot enable MITM without state (host=example.com, port=443)"
+     && H.socks5_poll_write ~stream_poll:(fun () -> H.Poll_pending)
+          ~buf_len:7 mitm_conn
+        = H.Poll_ready (Ok 7)
+     && H.socks5_local_addr mitm_conn = Ok "0.0.0.0:0"
+     && H.socks5_peer_addr mitm_conn = Ok "0.0.0.0:0");
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

@@ -52,7 +52,8 @@
   codex_proxy_launch_decision_semantics
   codex_network_proxy_residual_semantics
   codex_network_policy_audit_transaction_semantics
-  codex_network_proxy_runtime_semantics)
+  codex_network_proxy_runtime_semantics
+  codex_http_proxy_accept_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
