@@ -9881,6 +9881,404 @@ let () =
               ~external_cancel:None ~work_result:None
             = None));
 
+  check "round25 guardian pool trunk ephemeral rollback discard"
+    (let module M = Codex_guardian_reviewer_pool_reporting_semantics in
+     let events = ref [] in
+     let log s = events := s :: !events in
+     let spawn_count = ref 0 in
+     let runtime =
+       M.reviewer_tasks_create ~close:(fun () -> log "close")
+         ~wait:(fun () -> log "wait")
+         ~spawn:(fun _ -> log "spawn-task")
+         ~token:(fun () -> fun () -> ())
+     in
+     let ops =
+       { M.session_context = snd;
+         session_snapshot = (fun _ -> Some "snap") }
+     in
+     let pool =
+       M.reviewer_pool_new ~runtime
+         ~spawn:(fun _setup context kind snapshot _token ->
+           incr spawn_count;
+           log
+             (Printf.sprintf "spawn:%s:%s"
+                (match kind with
+                 | Codex_guardian_reviewer_metrics_elicitation_semantics
+                   .Trunk_new ->
+                     "trunk_new"
+                 | Codex_guardian_reviewer_metrics_elicitation_semantics
+                   .Trunk_reused ->
+                     "trunk_reused"
+                 | Codex_guardian_reviewer_metrics_elicitation_semantics
+                   .Ephemeral_forked ->
+                     "ephemeral")
+                (Option.value snapshot ~default:"none"));
+           Ok (!spawn_count, context))
+         ~ops ~clock_ms:(fun () -> 0)
+     in
+     let disposition = ref Codex_guardian_review.Disposition_reusable in
+     let nested = ref false in
+     let rec request context =
+       { M.request_setup = (fun () -> ());
+         request_context = (fun _ -> context);
+         request_requires_fresh_session = false;
+         request_deadline = M.Deadline_unlimited;
+         request_cancellation = None;
+         request_run =
+           (fun session kind ->
+             log
+               (Printf.sprintf "run:%d:%s" (fst session)
+                  (match kind with
+                   | Codex_guardian_reviewer_metrics_elicitation_semantics
+                     .Trunk_new ->
+                       "trunk_new"
+                   | Codex_guardian_reviewer_metrics_elicitation_semantics
+                     .Trunk_reused ->
+                       "trunk_reused"
+                   | Codex_guardian_reviewer_metrics_elicitation_semantics
+                     .Ephemeral_forked ->
+                       "ephemeral"));
+             if not !nested then (
+               nested := true;
+               ignore (M.reviewer_pool_review pool (request context)));
+             { M.result_outcome =
+                 Codex_guardian_review.Session_completed (Ok None);
+               result_disposition = !disposition;
+               result_analytics = M.analytics_without_session () }) }
+     in
+     ignore (M.reviewer_pool_review pool (request "ctx"));
+     ignore (M.reviewer_pool_review pool (request "ctx"));
+     disposition := Codex_guardian_review.Disposition_rollback;
+     ignore (M.reviewer_pool_review pool (request "ctx"));
+     disposition := Codex_guardian_review.Disposition_reusable;
+     ignore (M.reviewer_pool_review pool (request "ctx"));
+     disposition := Codex_guardian_review.Disposition_discard;
+     ignore (M.reviewer_pool_review pool (request "ctx"));
+     disposition := Codex_guardian_review.Disposition_reusable;
+     ignore (M.reviewer_pool_review pool (request "ctx"));
+     M.reviewer_pool_shutdown pool;
+     List.rev !events
+     = [ "spawn:trunk_new:none"; "run:1:trunk_new";
+         "spawn:ephemeral:snap"; "run:2:ephemeral"; "run:1:trunk_reused";
+         "run:1:trunk_reused"; "spawn:trunk_new:snap"; "run:3:trunk_new";
+         "run:3:trunk_reused"; "spawn:trunk_new:none"; "run:4:trunk_new";
+         "close"; "wait" ]
+     && M.reviewer_pool_trunk pool = None
+     && M.deepened_count = 52 && not M.platform_verified);
+
+  check "round25 guardian blocking circuit reporting denials"
+    (let module M = Codex_guardian_reviewer_pool_reporting_semantics in
+     let module G = Codex_guardian_review in
+     let now = ref 0 in
+     let metrics = ref [] in
+     let sink =
+       { Codex_guardian_reviewer_metrics_elicitation_semantics.counter =
+           (fun name _ tags -> metrics := (name, 0, tags) :: !metrics);
+         record_duration_ms =
+           (fun name ms tags -> metrics := (name, ms, tags) :: !metrics);
+         histogram = (fun _ _ _ -> ());
+         histogram_with_boundaries = (fun _ _ _ _ -> ()) }
+     in
+     let blocking = M.review_blocking_create ~clock_ms:(fun () -> !now) in
+     let turn1 =
+       M.review_blocking_start_turn blocking ~turn_id:"t1" ~telemetry:sink
+     in
+     now := 10;
+     let guard1 = M.review_blocking_enter blocking in
+     now := 20;
+     let guard2 = M.review_blocking_enter blocking in
+     now := 30;
+     M.blocking_guard_drop guard1;
+     now := 40;
+     let turn2 =
+       M.review_blocking_start_turn blocking ~turn_id:"t2" ~telemetry:sink
+     in
+     now := 50;
+     M.blocking_guard_drop guard2;
+     M.review_blocking_finish_turn blocking turn2 ~outcome:"completed";
+     M.review_blocking_finish_turn blocking turn1 ~outcome:"completed";
+     let interval = M.blocking_interval_create () in
+     M.blocking_interval_enter interval ~now_ms:100;
+     M.blocking_interval_leave interval ~now_ms:90;
+     let store = M.extension_slot_create () in
+     M.review_denials_clear_turn store ~turn_id:"t1";
+     let denials = M.review_denials_for_thread store in
+     let warning =
+       M.review_denials_record_denial denials ~turn_id:"t1"
+         ~model_specialty:(Some "cyber")
+     in
+     let warning2 =
+       M.review_denials_record_denial denials ~turn_id:"t1"
+         ~model_specialty:(Some "cyber")
+     in
+     let metadata =
+       { M.metadata_thread_id = "thread";
+         metadata_turn_id = "t1";
+         metadata_root_turn_id = None;
+         metadata_turn_trigger = Some "automation_cron_run_now";
+         metadata_review_id = "rev";
+         metadata_target_item_id = Some "item";
+         metadata_plugin_id = None;
+         metadata_script_path = None;
+         metadata_approval_request_source =
+           Codex_guardian_reviewer_metrics_elicitation_semantics.Main_turn;
+         metadata_reviewed_action =
+           Codex_guardian_reviewer_metrics_elicitation_semantics.Shell;
+         metadata_action = Some (G.Ga_command { command = "ls" });
+         metadata_review_reason = M.Reason_policy;
+         metadata_model_context = None;
+         metadata_timeout_ms = None }
+     in
+     let report =
+       M.review_report_new metadata ~now_ms:1000 ~started_at_ms:5000
+     in
+     let tracked = ref false in
+     let completed, elapsed =
+       M.review_report_complete report
+         (G.Outcome_completed
+            { G.risk_level = G.High;
+              user_authorization = G.Auth_low;
+              outcome = G.Deny;
+              rationale = "risky" })
+         ~require_guardian:true ~rejection_instructions:"stop"
+         ~now_ms:1250 ~completed_at_ms:5250
+         (M.analytics_without_session ())
+     in
+     M.review_report_track report ~telemetry:sink
+       ~track_guardian_review:(fun tracking _ _ _ ->
+         tracked :=
+           tracking.M.tracking_review_timeout_ms = 0
+           && tracking.M.tracking_started_at_ms = 5000)
+       completed.M.completion_analytics ~completed_at_ms:5250
+       ~elapsed_ms:elapsed;
+     List.rev_map (fun (name, ms, _) -> (name, ms)) !metrics
+     = [ ("codex.guardian.turn.blocking_ms", 10);
+         ("codex.guardian.turn.blocking_ms", 30);
+         ("codex.guardian.review", 0);
+         ("codex.guardian.review.duration_ms", 250);
+         (* emit_guardian_review_metrics always counters retry_outcome
+            after the attempt_count histogram (a no-op in this sink);
+            the counter sink records it with value 0. *)
+         ("codex.guardian.review.retry_outcome", 0) ]
+     && M.blocking_interval_finish_turn interval ~now_ms:100 = 0
+     && !(store.M.slot_value) <> None
+     && warning
+        = Some
+            "Automatic approval review rejected too many approval requests \
+             for this turn (1 consecutive, 1 in the last 50 reviews); \
+             interrupting the turn."
+     && warning2 = None
+     && report.M.report_turn_origin = "automation"
+     && elapsed = 250 && !tracked
+     && (match completed.M.completion_event with
+         | Some event ->
+             event.M.event_status = G.Status_denied
+             && event.M.event_decision_source = Some "agent"
+             && event.M.event_completed_at_ms = Some 5250
+             && event.M.event_risk_level = Some G.High
+         | None -> false)
+     && completed.M.completion_assessment_outcome = Some G.Deny);
+
+  check "round25 guardian review routing retry cached approval"
+    (let module M = Codex_guardian_reviewer_pool_reporting_semantics in
+     let module G = Codex_guardian_review in
+     let events = ref [] in
+     let log s = events := s :: !events in
+     let sink =
+       { Codex_guardian_reviewer_metrics_elicitation_semantics.counter =
+           (fun name _ tags ->
+             log
+               (name ^ ":"
+               ^ String.concat ","
+                   (List.map (fun (k, v) -> k ^ "=" ^ v) tags)));
+         record_duration_ms = (fun name ms _ -> log (name ^ ":" ^ string_of_int ms));
+         histogram = (fun _ _ _ -> ());
+         histogram_with_boundaries = (fun _ _ _ _ -> ()) }
+     in
+     let metadata =
+       { M.metadata_thread_id = "thread";
+         metadata_turn_id = "t1";
+         metadata_root_turn_id = None;
+         metadata_turn_trigger = None;
+         metadata_review_id = "rev";
+         metadata_target_item_id = None;
+         metadata_plugin_id = None;
+         metadata_script_path = None;
+         metadata_approval_request_source =
+           Codex_guardian_reviewer_metrics_elicitation_semantics.Main_turn;
+         metadata_reviewed_action =
+           Codex_guardian_reviewer_metrics_elicitation_semantics.Shell;
+         metadata_action = Some (G.Ga_command { command = "ls" });
+         metadata_review_reason = M.Reason_policy;
+         metadata_model_context = None;
+         metadata_timeout_ms = Some 90_000 }
+     in
+     let attempt_outcome =
+       ref
+         (G.Outcome_completed
+            { G.risk_level = G.High;
+              user_authorization = G.Auth_low;
+              outcome = G.Deny;
+              rationale = "risky" })
+     in
+     let make_request registry =
+       let host =
+         { M.host_permissions = (fun () -> Some "perms");
+           host_servicing_turn = (fun () -> Some ("t1", Some "cyber"));
+           host_validate_action = (fun () -> Ok ("t1", Some "item"));
+           host_start_shadow = M.review_host_default_start_shadow;
+           host_prepare =
+             (fun _ _ _ _ ->
+               Ok
+                 ( "prepared",
+                   M.review_report_new metadata ~now_ms:0 ~started_at_ms:0 ));
+           host_attempt =
+             (fun _ _ _ ->
+               log "attempt";
+               ( !attempt_outcome,
+                 M.analytics_without_session (),
+                 Some "evidence" ));
+           host_cached_approval_context = (fun _ -> Some "ctx");
+           host_emit =
+             (function
+               | M.Event_guardian_assessment event ->
+                   log
+                     ("event:"
+                     ^ G.guardian_assessment_status_to_string
+                         event.M.event_status)
+               | M.Event_guardian_warning message -> log ("warning:" ^ message));
+           host_record_evidence = (fun _ _ _ -> log "evidence");
+           host_interrupt =
+             (fun turn _ error ->
+               log
+                 ("interrupt:" ^ turn ^ ":" ^ error.M.error_message)) }
+       in
+       { M.req_model_slug = "model";
+         req_model_specialty = Some "cyber";
+         req_turn_id = "t1";
+         req_serving_assessment = None;
+         req_host = host;
+         req_approval_id = "rev";
+         req_tool_call_id = Some "call";
+         req_action = Some "{}";
+         req_thread_id = "thread";
+         req_denials_store = M.extension_slot_create ();
+         req_blocking = None;
+         req_runtime = None;
+         req_guardian_v2_enabled = true;
+         req_category = "shell";
+         req_approval_policy = Codex_approval.On_request;
+         req_approvals_reviewer = G.Reviewer_auto_review;
+         req_require_guardian = true;
+         req_require_synchronous_review = false;
+         req_model_requires_review = false;
+         req_async_enabled = true;
+         req_retried = false;
+         req_escalated_exec = false;
+         req_full_access = false;
+         req_cancellation = M.cancellation_token_create ();
+         req_timeout_ms = Some 90_000;
+         req_host_deadline = None;
+         req_telemetry = sink;
+         req_log_assessments = false;
+         req_rejection_instructions = "stop";
+         req_clock_ms = (fun () -> 0);
+         req_wall_ms = (fun () -> 100);
+         req_jitter = (fun () -> 1.0);
+         req_yield_now = (fun () -> ());
+         req_sleep_until_ms = (fun _ -> ());
+         req_is_current_model = (fun () -> true);
+         req_registry_decide = registry;
+         req_track_guardian_review = (fun _ _ _ _ -> log "track");
+         req_track_guardian_v2_fast_decision =
+           (fun _ _ -> log "v2-fast");
+         req_guardian_assessment_log = (fun _ _ -> log "assessment-log");
+         req_probe_log = (fun _ -> log "probe");
+         req_shadow_analytics =
+           (fun analytics ->
+             { Codex_guardian_reviewer_prompt_shadow_semantics
+               .analytics_verdict_validated_at_ms = None;
+               analytics_context_changed =
+                 analytics
+                   .Codex_guardian_reviewer_metrics_elicitation_semantics
+                   .context_changed });
+         req_start_decision_timer = (fun () -> fun () -> ()) }
+     in
+     let decision =
+       M.review_request_review
+         (make_request (fun _ -> M.Contributor_none))
+         M.Reason_policy None ~cancelled_before_live_ready:false
+     in
+     let cached_decision =
+       M.review_request_decide
+         (make_request (fun input ->
+              log
+                ("registry:"
+                ^ string_of_bool input.M.input_require_fresh_review);
+              M.Contributor_allow))
+     in
+     attempt_outcome := G.Outcome_cached_approval;
+     let async_decision =
+       M.review_request_review
+         (make_request (fun _ -> M.Contributor_none))
+         M.Reason_policy
+         (Some
+            { M.async_scored_context = "ctx";
+              async_ready_before_review = true })
+         ~cancelled_before_live_ready:false
+     in
+     let retry_attempts = ref 0 in
+     let retry_outcome, retry_analytics, _ =
+       M.run_with_retry
+         { M.limits_max_attempts = 3; limits_deadline = M.Deadline_unlimited }
+         None None ~now_ms:(fun () -> 0) ~jitter:(fun () -> 1.0)
+         ~yield_now:(fun () -> ())
+         ~sleep_until_ms:(fun at -> log ("sleep:" ^ string_of_int at))
+         (fun _ ->
+           incr retry_attempts;
+           if !retry_attempts = 1 then
+             ( G.Outcome_error (G.Review_parse { message = "bad" }),
+               { (M.analytics_without_session ()) with
+                 Codex_guardian_reviewer_metrics_elicitation_semantics
+                 .context_changed = true },
+               None )
+           else
+             ( G.Outcome_completed
+                 { G.risk_level = G.Low;
+                   user_authorization = G.Auth_high;
+                   outcome = G.Allow;
+                   rationale = "ok" },
+               M.analytics_without_session (),
+               Some "evidence" ))
+     in
+     (match decision with
+      | Some (Codex_approval.Denied _) -> true
+      | _ -> false)
+     && cached_decision = Some Codex_approval.Approved
+     && async_decision = Some Codex_approval.Approved
+     && (match retry_outcome with
+         | G.Outcome_completed { G.outcome = G.Allow; _ } -> true
+         | _ -> false)
+     && retry_analytics
+          .Codex_guardian_reviewer_metrics_elicitation_semantics
+          .attempt_count
+        = 2
+     && retry_analytics
+          .Codex_guardian_reviewer_metrics_elicitation_semantics
+          .context_changed
+     && List.mem "sleep:200" !events
+     && List.mem "evidence" !events
+     && List.mem "v2-fast" !events
+     && List.exists
+          (fun e ->
+            String.length e > 10 && String.sub e 0 10 = "interrupt:")
+          !events
+     && M.routes_approval_policy_to_guardian Codex_approval.On_request
+          G.Reviewer_auto_review
+     && not
+          (M.routes_approval_policy_to_guardian Codex_approval.Never
+             G.Reviewer_auto_review));
+
 
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;

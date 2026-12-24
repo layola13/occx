@@ -955,8 +955,8 @@ let plan_retry_wait ~outcome ~attempt_count ~jitter ~now_ms ~deadline
    drops evidence. [run_attempt] and [wait] are host effects;
    [wait] returns Some error to stop. *)
 let run_with_retry ~max_attempts ~run_attempt ~wait =
-  assert (max_attempts > 0);
-  (* upstream assert message: "guardian review must run at least once" *)
+  if max_attempts <= 0 then
+    failwith "guardian review must run at least once";
   let rec loop attempt_count context_changed truncated =
     let outcome, ctx, trunc, evidence = run_attempt attempt_count in
     let context_changed = context_changed || ctx in
@@ -1105,7 +1105,8 @@ type circuit_breaker_action =
 
 let circuit_breaker_record_denial breaker ~turn_id ~policy =
   let turn = circuit_breaker_turn breaker turn_id in
-  turn.consecutive_denials <- turn.consecutive_denials + 1;
+  turn.consecutive_denials <-
+    min 4_294_967_295 (turn.consecutive_denials + 1); (* saturating_add u32 *)
   circuit_breaker_record_recent turn true;
   let recent_denials =
     List.length (List.filter Fun.id turn.recent_denials)
@@ -1189,7 +1190,9 @@ let blocking_start_turn interval ~now_ms =
 let blocking_finish_turn interval ~now_ms =
   (match interval.since_ms with
    | Some since ->
-       interval.elapsed_ms <- interval.elapsed_ms +. (now_ms -. since);
+       interval.elapsed_ms <-
+         interval.elapsed_ms +. max 0.0 (now_ms -. since);
+       (* saturating_duration_since *)
        interval.since_ms <- None
    | None -> ());
   let elapsed = interval.elapsed_ms in
@@ -1205,7 +1208,9 @@ let blocking_leave interval ~now_ms =
   if interval.active = 0 then
     match interval.since_ms with
     | Some since ->
-        interval.elapsed_ms <- interval.elapsed_ms +. (now_ms -. since);
+        interval.elapsed_ms <-
+         interval.elapsed_ms +. max 0.0 (now_ms -. since);
+       (* saturating_duration_since *)
         interval.since_ms <- None
     | None -> ()
 

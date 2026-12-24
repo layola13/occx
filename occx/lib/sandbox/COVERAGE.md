@@ -5487,3 +5487,65 @@ prompt/shadow code.  Build: TMPDIR=~/workspace/.tmp-cache dune
 build -j2 --build-dir ~/workspace/.build-sandbox selftest exe
 green; selftest 369 checks, all pass (366 + 3 new).  No push
 (integrator).
+
+## Completeness deepening round 25: guardian reviewer pool/reporting/blocking/circuit (2026-12-25)
+
+Census at 360a58cb vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  A non-test function-name sweep over the
+sandbox-adjacent crates found ext/guardian-reviewer/src/pool.rs
+(376; requires_fresh_session/trunk/review_ephemeral absent by
+name across all of occx), review.rs (391; servicing_turn/
+start_shadow/record_evidence/run_with_pending_shadow absent),
+reporting.rs (207; for_thread/clear_turn/record_* absent),
+blocking.rs (149; start_turn/finish_turn absent) and
+circuit_breaker.rs (102; clear_turn/record_denial/
+record_non_denial/record_recent_review absent), with routing.rs
+decide/cached_approval and retry.rs run_with_retry/
+wait_before_guardian_retry named only by shallow summaries.
+Deepened 52 bodies semantic 1:1 in
+codex_guardian_reviewer_pool_reporting_semantics.ml (1,719 lines,
+semantic name, <= 2,000): circuit breaker 5 (cyber-specialty
+policy, clear, denial/non-denial recording, 50-review window,
+once-only interrupt), blocking 11 (State/Interval turn union
+accounting with saturating durations, completed-sample retention
+across turn changes, finish metric, guard/turn drop), reporting
+8 (turn-origin label mapping, tracking context with timeout
+None-as-zero, started event shape, complete stamping
+completed_at/decision_source=Agent with cached-approval clearing
+it, metrics+analytics track order, denials store
+get-or-init/clear-without-init, warning wording verbatim), pool
+13 (session/request host records + fresh-session default, trunk
+drop, prewarm race, shutdown order, serialized selection with
+claim-before-validate, rollback snapshot fork, busy/incompatible
+ephemeral fork, spawn/deadline/cancel outcome mapping,
+rollback-before-permit-release, discard retirement), retry 2
+(attempt/context/truncation accumulation, stale yield-only,
+200ms exponential jitter backoff capped by deadline and
+retry_at, wait telemetry), review 13 (host record + shadow
+default, pending-shadow guard, evaluate prepare/started-event/
+retry/async-approval validation with tracked vs inline cleanup,
+host-deadline denial preservation, route counter, shadow
+preparation-failed/finish, probe fields, warning/evidence/event
+order, denial-limit interrupt with TooManyDenials), routing 3
+(policy matrix, decide timer/blocking/task guards, full-access/
+missing-action wording, contributor matrix, cached approval
+validation/v2 fast-decision/non-denial recording).  Production
+deviations fixed in codex_guardian_review.ml: blocking interval
+durations could go negative (now saturating_duration_since),
+circuit-breaker consecutive denials now saturate at u32::MAX,
+run_with_retry assert now carries the upstream message
+"guardian review must run at least once".  Host effects (spawn/
+run/snapshot, task tracker, semaphore, clocks, sleep/yield,
+telemetry/analytics, publish/interrupt, registry, shadow cohort)
+enter as injected inputs; no platform arms,
+platform_verified = false.  Approximations in module header
+(synchronous future resolution with upstream select order,
+scheduler ready-order flags for the async/shadow races, explicit
+_drop for Drop, poison flag, one-slot extension store, opaque
+projections).  ococ overlap registered only: no ococ guardian
+reviewer pool/reporting/blocking code.  Per task instruction no
+dune run this round; ocamlc -stop-after parsing green on the new
+module, selftest and codex_guardian_review.ml; selftest gains 3
+checks (372 expected, unverified until integrator build).
+No commit/push (integrator).
