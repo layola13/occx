@@ -4247,6 +4247,30 @@ let () =
   check "body keymap conflict unicode voice checks"
     (let module M = Codex_keymap_conflict_unicode_voice_checks in
      List.length M.all_scenarios = 38 && M.keymap_conflict_voice_pin);
+  check "body keymap setup onboarding auth checks"
+    (let module M = Codex_keymap_setup_onboarding_auth_checks in
+     List.length M.all_scenarios = 47 && M.keymap_setup_onboarding_auth_pin
+     && M.production_length_auth_url_const <> "");
+  check "body onboarding screen trust exec checks"
+    (let module M = Codex_onboarding_screen_trust_exec_checks in
+     List.length M.all_scenarios = 47 && M.onboarding_trust_exec_pin);
+  check "body history cell activity mcp checks"
+    (let module M = Codex_history_cell_activity_mcp_checks in
+     List.length M.all_scenarios = 51 && M.history_activity_mcp_pin);
+  check "body history separator transcript follow checks"
+    (let module M = Codex_history_separator_transcript_follow_checks in
+     List.length M.all_scenarios = 53 && M.history_separator_follow_pin);
+  check "body transcript view layout footer checks"
+    (let module M = Codex_transcript_view_layout_footer_checks in
+     List.length M.all_scenarios = 53 && M.transcript_layout_footer_pin
+     && M.activity_cell_decl <> "");
+  check "body transcript view selection table checks"
+    (let module M = Codex_transcript_view_selection_table_checks in
+     List.length M.all_scenarios = 48 && M.transcript_selection_table_pin
+     && M.table_const <> "" && M.tab_tests_mod_decl <> "");
+  check "body dot markdown render checks"
+    (let module M = Codex_dot_markdown_render_checks in
+     List.length M.all_scenarios = 47 && M.dot_markdown_render_pin);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

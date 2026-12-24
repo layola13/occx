@@ -7,7 +7,11 @@
    members, whitespace-collapsed).  Registry transcription
    only; bodies are not claimed implemented.  Generated
    by declaration scan; regenerate on baseline bumps.
-   ococ overlap: registry only, no replacement. *)
+   ococ overlap: registry only, no replacement.
+   Body round thirty (completeness deepening round
+   twenty-nine): first 47 entries (dot/markdown_copy/
+   markdown_render file_citations..local_links) moved
+   to body modules; 218 remain. *)
 
 type entry = {
   source : string; kind : string; name : string;
@@ -15,100 +19,6 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/dot/dot_tests.rs:19"; kind = "fn"; name = "incoming_cell";
-    detail = "fn incoming_cell(message: Message) -> DotMessageCell" };
-  { source = "src/dot/dot_tests.rs:33"; kind = "fn"; name = "typing_pulse_keeps_its_phase_across_heartbeats";
-    detail = "async fn typing_pulse_keeps_its_phase_across_heartbeats()" };
-  { source = "src/dot/dot_tests.rs:111"; kind = "fn"; name = "messages_focus_rail_and_scoped_selection";
-    detail = "fn messages_focus_rail_and_scoped_selection()" };
-  { source = "src/dot/dot_tests.rs:187"; kind = "fn"; name = "message_navigation_can_return_to_the_first_row_and_exit_after_removal";
-    detail = "fn message_navigation_can_return_to_the_first_row_and_exit_after_removal()" };
-  { source = "src/dot/dot_tests.rs:229"; kind = "fn"; name = "moving_down_reveals_the_message_at_the_bottom_edge";
-    detail = "fn moving_down_reveals_the_message_at_the_bottom_edge()" };
-  { source = "src/dot/dot_tests.rs:298"; kind = "fn"; name = "reaction_picker_previews_the_target_and_confirms_pasted_emoji";
-    detail = "fn reaction_picker_previews_the_target_and_confirms_pasted_emoji()" };
-  { source = "src/dot/dot_tests.rs:360"; kind = "fn"; name = "irc_pending_reaction_becomes_the_viewers_emoji_in_place";
-    detail = "fn irc_pending_reaction_becomes_the_viewers_emoji_in_place()" };
-  { source = "src/dot/dot_tests.rs:405"; kind = "fn"; name = "restored_dot_reply_shows_draft_thumbnails_above_editable_text";
-    detail = "async fn restored_dot_reply_shows_draft_thumbnails_above_editable_text() -> color_eyre::Result<()>" };
-  { source = "src/dot/dot_tests.rs:466"; kind = "fn"; name = "attachment_pixels_clip_independently_without_becoming_message_text";
-    detail = "fn attachment_pixels_clip_independently_without_becoming_message_text()" };
-  { source = "src/dot/dot_tests.rs:612"; kind = "fn"; name = "image_only_message_keeps_the_filename_with_its_upload_status";
-    detail = "fn image_only_message_keeps_the_filename_with_its_upload_status()" };
-  { source = "src/dot/irc_tests.rs:8"; kind = "fn"; name = "primary_dot_transcript_reflows";
-    detail = "fn primary_dot_transcript_reflows()" };
-  { source = "src/dot/irc_tests.rs:47"; kind = "fn"; name = "reply_cell_shows_parent_and_reply_count";
-    detail = "fn reply_cell_shows_parent_and_reply_count()" };
-  { source = "src/dot/irc_tests.rs:71"; kind = "fn"; name = "dot_task_label_preserves_source_text_and_shows_status";
-    detail = "fn dot_task_label_preserves_source_text_and_shows_status()" };
-  { source = "src/dot/live_tests.rs:9"; kind = "fn"; name = "dot_websocket_reconnect_resumes_the_saved_checkpoint";
-    detail = "async fn dot_websocket_reconnect_resumes_the_saved_checkpoint()" };
-  { source = "src/dot/live_tests.rs:67"; kind = "fn"; name = "dot_activity_uses_the_servers_active_signal";
-    detail = "fn dot_activity_uses_the_servers_active_signal()" };
-  { source = "src/dot/live_tests.rs:81"; kind = "fn"; name = "dot_activity_keeps_the_latest_state_for_each_pending_subscription";
-    detail = "async fn dot_activity_keeps_the_latest_state_for_each_pending_subscription()" };
-  { source = "src/dot/transport_tests.rs:20"; kind = "fn"; name = "primary_room_checks_membership_and_confirms_delivery";
-    detail = "async fn primary_room_checks_membership_and_confirms_delivery() -> Result<()>" };
-  { source = "src/dot/transport_tests.rs:204"; kind = "fn"; name = "a_different_login_without_user_claims_cannot_reuse_a_room";
-    detail = "async fn a_different_login_without_user_claims_cannot_reuse_a_room() -> Result<()>" };
-  { source = "src/dot/transport_tests.rs:252"; kind = "fn"; name = "rotated_daemon_token_must_identify_the_same_dot_user_and_workspace";
-    detail = "fn rotated_daemon_token_must_identify_the_same_dot_user_and_workspace()" };
-  { source = "src/dot/transport_tests.rs:283"; kind = "fn"; name = "room_history_keeps_messages_with_malformed_task_attachments";
-    detail = "fn room_history_keeps_messages_with_malformed_task_attachments() -> Result<()>" };
-  { source = "src/dot/transport_tests.rs:324"; kind = "fn"; name = "viewer_login";
-    detail = "fn viewer_login(account: &str, membership: Option<&str>) -> ChatGptAuthFixture" };
-  { source = "src/dot/transport_tests.rs:337"; kind = "fn"; name = "primary_dot_requires_the_selected_account_viewer";
-    detail = "async fn primary_dot_requires_the_selected_account_viewer() -> Result<()>" };
-  { source = "src/dot/transport_tests.rs:451"; kind = "fn"; name = "rotated_dot_membership_matters_only_in_workspaces";
-    detail = "async fn rotated_dot_membership_matters_only_in_workspaces() -> Result<()>" };
-  { source = "src/dot/upload_tests.rs:5"; kind = "fn"; name = "a_busy_preview_decoder_does_not_delay_an_upload";
-    detail = "fn a_busy_preview_decoder_does_not_delay_an_upload()" };
-  { source = "src/dot/upload_tests.rs:16"; kind = "fn"; name = "room_download_credentials_are_scoped_to_backend_content";
-    detail = "fn room_download_credentials_are_scoped_to_backend_content()" };
-  { source = "src/markdown_copy/table_tests.rs:8"; kind = "fn"; name = "table_layouts_preserve_cell_fragments";
-    detail = "fn table_layouts_preserve_cell_fragments()" };
-  { source = "src/markdown_render/file_citations_tests.rs:10"; kind = "fn"; name = "rendered_text";
-    detail = "fn rendered_text(markdown: &str, cwd: Option<&Path>) -> String" };
-  { source = "src/markdown_render/file_citations_tests.rs:18"; kind = "fn"; name = "web_file_citations_preserve_rendered_labels_and_destinations";
-    detail = "fn web_file_citations_preserve_rendered_labels_and_destinations()" };
-  { source = "src/markdown_render/file_citations_tests.rs:59"; kind = "fn"; name = "web_file_citation_snapshot";
-    detail = "fn web_file_citation_snapshot()" };
-  { source = "src/markdown_render/file_citations_tests.rs:67"; kind = "fn"; name = "file_citation_paths_preserve_markdown_significant_characters";
-    detail = "fn file_citation_paths_preserve_markdown_significant_characters()" };
-  { source = "src/markdown_render/file_citations_tests.rs:85"; kind = "fn"; name = "file_url_citation_preserves_literal_query_delimiters_snapshot";
-    detail = "fn file_url_citation_preserves_literal_query_delimiters_snapshot()" };
-  { source = "src/markdown_render/file_citations_tests.rs:101"; kind = "fn"; name = "file_citations_inside_code_existing_links_and_html_remain_literal";
-    detail = "fn file_citations_inside_code_existing_links_and_html_remain_literal()" };
-  { source = "src/markdown_render/file_citations_tests.rs:126"; kind = "fn"; name = "file_citations_accept_unquoted_paths_and_trailing_windows_separators";
-    detail = "fn file_citations_accept_unquoted_paths_and_trailing_windows_separators()" };
-  { source = "src/markdown_render/file_citations_tests.rs:150"; kind = "fn"; name = "file_citations_preserve_escaped_nested_and_reference_directives";
-    detail = "fn file_citations_preserve_escaped_nested_and_reference_directives()" };
-  { source = "src/markdown_render/file_citations_tests.rs:190"; kind = "fn"; name = "multiple_file_citations_render_without_interpreting_encoded_source";
-    detail = "fn multiple_file_citations_render_without_interpreting_encoded_source()" };
-  { source = "src/markdown_render/file_citations_tests.rs:212"; kind = "fn"; name = "file_citations_preserve_adjacent_entities_and_escaped_punctuation";
-    detail = "fn file_citations_preserve_adjacent_entities_and_escaped_punctuation()" };
-  { source = "src/markdown_render/file_citations_tests.rs:236"; kind = "fn"; name = "file_citation_after_local_link_soft_break_starts_a_new_line_snapshot";
-    detail = "fn file_citation_after_local_link_soft_break_starts_a_new_line_snapshot()" };
-  { source = "src/markdown_render/file_citations_tests.rs:251"; kind = "fn"; name = "generic_markdown_keeps_assistant_directives_literal";
-    detail = "fn generic_markdown_keeps_assistant_directives_literal()" };
-  { source = "src/markdown_render/followups_tests.rs:11"; kind = "fn"; name = "followup_labels_render_like_ordinary_markdown_snapshot";
-    detail = "fn followup_labels_render_like_ordinary_markdown_snapshot()" };
-  { source = "src/markdown_render/followups_tests.rs:48"; kind = "fn"; name = "followups_preserve_literal_and_malformed_source";
-    detail = "fn followups_preserve_literal_and_malformed_source()" };
-  { source = "src/markdown_render/followups_tests.rs:69"; kind = "fn"; name = "followups_do_not_consume_neighbors_or_nested_directives";
-    detail = "fn followups_do_not_consume_neighbors_or_nested_directives()" };
-  { source = "src/markdown_render/followups_tests.rs:93"; kind = "fn"; name = "followup_labels_cannot_introduce_blocks";
-    detail = "fn followup_labels_cannot_introduce_blocks()" };
-  { source = "src/markdown_render/followups_tests.rs:122"; kind = "fn"; name = "unmatched_label_backticks_render_and_copy_as_literal_text";
-    detail = "fn unmatched_label_backticks_render_and_copy_as_literal_text()" };
-  { source = "src/markdown_render/followups_tests.rs:134"; kind = "fn"; name = "malformed_directives_leave_budget_for_followups";
-    detail = "fn malformed_directives_leave_budget_for_followups()" };
-  { source = "src/markdown_render/list_spacing_tests.rs:8"; kind = "fn"; name = "list_spacing_is_uniform_per_list_and_preserves_item_paragraphs";
-    detail = "fn list_spacing_is_uniform_per_list_and_preserves_item_paragraphs()" };
-  { source = "src/markdown_render/list_spacing_tests.rs:40"; kind = "fn"; name = "list_spacing_preserves_links_and_source_when_removing_separators";
-    detail = "fn list_spacing_preserves_links_and_source_when_removing_separators()" };
-  { source = "src/markdown_render/local_links_tests.rs:10"; kind = "fn"; name = "trailing_separator_trimming_preserves_local_roots";
-    detail = "fn trailing_separator_trimming_preserves_local_roots()" };
   { source = "src/markdown_render/local_links_tests.rs:50"; kind = "fn"; name = "sidebar_keeps_line_and_column_for_extensionless_source_links";
     detail = "fn sidebar_keeps_line_and_column_for_extensionless_source_links()" };
   { source = "src/markdown_render/local_links_tests.rs:73"; kind = "fn"; name = "file_ranges_parse_both_spellings_and_keep_columns";

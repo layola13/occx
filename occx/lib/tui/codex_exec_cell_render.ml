@@ -88,26 +88,29 @@ let live_output_new =
     has_partial_line = false;
   }
 
-(* push_str: completed lines split head (first 25) / tail
-   (last 25); middle omitted with count. Full output kept
-   until byte cap, then truncated flag set. *)
+(* push_str (live_output.rs): all output retained until
+   the byte budget is exceeded; once truncated, the first
+   and last LIVE_COMMAND_OUTPUT_MAX_LINES (50) completed
+   lines plus any in-progress line are retained and
+   full_output is dropped.  Completed lines follow
+   str::lines CRLF semantics. *)
+let strip_trailing_cr s =
+  let n = String.length s in
+  if n > 0 && s.[n - 1] = '\r' then String.sub s 0 (n - 1)
+  else s
+
 let live_output_push o chunk =
-  let full = o.full_output ^ chunk in
   let truncated =
-    o.truncated || String.length full > live_command_output_max_bytes
+    o.truncated
+    || String.length o.full_output + String.length chunk
+       > live_command_output_max_bytes
   in
-  let full =
-    if String.length full > live_command_output_max_bytes then
-      String.sub full
-        (String.length full - live_command_output_max_bytes)
-        live_command_output_max_bytes
-    else full
-  in
+  let full = if truncated then "" else o.full_output ^ chunk in
   let text = pending_render o.current ^ chunk in
   let parts = String.split_on_char '\n' text in
   let complete, partial =
     match List.rev parts with
-    | last :: rest -> (List.rev rest, last)
+    | last :: rest -> (List.map strip_trailing_cr (List.rev rest), last)
     | [] -> ([], "")
   in
   let all =
@@ -115,13 +118,13 @@ let live_output_push o chunk =
     @ List.map live_line_render o.tail
     @ complete
   in
-  let half = live_command_output_max_lines / 2 in
+  let cap = live_command_output_max_lines in
   let n = List.length all in
   let head_lines, tail_lines =
-    if n <= live_command_output_max_lines then (all, [])
+    if (not truncated) || n <= cap then (all, [])
     else
-      ( List.filteri (fun i _ -> i < half) all,
-        List.filteri (fun i _ -> i >= n - half) all )
+      ( List.filteri (fun i _ -> i < cap) all,
+        List.filteri (fun i _ -> i >= n - cap) all )
   in
   {
     full_output = full;
@@ -137,23 +140,44 @@ let live_output_total_lines o =
   o.completed_lines + if o.has_partial_line then 1 else 0
 
 let live_output_retained_lines o =
-  List.length o.head + List.length o.tail
+  if o.truncated then
+    List.length o.head + List.length o.tail
+    + if o.has_partial_line then 1 else 0
+  else live_output_total_lines o
 
 let live_output_omitted o =
-  max 0
-    (live_output_total_lines o - live_output_retained_lines o
-    - if o.has_partial_line then 1 else 0)
+  max 0 (live_output_total_lines o - live_output_retained_lines o)
 
 let ellipsis_text omitted =
   let noun = if omitted = 1 then "line" else "lines" in
   Printf.sprintf "… +%d %s" omitted noun
 
+(* lines(): preview rows, no omission marker. *)
 let live_output_lines o =
+  List.map live_line_render o.head
+  @ List.map live_line_render o.tail
+  @ if o.has_partial_line then
+      [ strip_trailing_cr (pending_render o.current) ]
+    else []
+
+(* transcript_lines(): omission marker between head/tail. *)
+let live_output_transcript_lines o =
+  if not o.truncated then
+    let parts =
+      List.map strip_trailing_cr
+        (String.split_on_char '\n' o.full_output)
+    in
+    match List.rev parts with
+    | "" :: rest when o.full_output <> "" -> List.rev rest
+    | _ -> if o.full_output = "" then [] else parts
+  else
   List.map live_line_render o.head
   @ (let omitted = live_output_omitted o in
      if omitted > 0 then [ ellipsis_text omitted ] else [])
   @ List.map live_line_render o.tail
-  @ if o.has_partial_line then [ pending_render o.current ] else []
+  @ if o.has_partial_line then
+      [ strip_trailing_cr (pending_render o.current) ]
+    else []
 
 (* ---- output_line.rs: ANSI stripping ---- *)
 (* plain_output_text removes OSC and CSI sequences. *)

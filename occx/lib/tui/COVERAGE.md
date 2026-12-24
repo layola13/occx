@@ -6102,3 +6102,77 @@ static 8, trait 0 -- all inline-test declarations.  ococ
 overlap registered only (mini/tui_input/tui_dialog/tui_notty
 shapes named in module headers); no replacement.  Only
 occx/lib/tui/ files changed; not committed, not pushed.
+
+### Body-implementation round thirty (tui line, 2026-12-25)
+
+Completeness deepening round twenty-nine: 350 more
+registered declarations moved to semantic 1:1 bodies --
+the onboarding_keymap tail (70), the whole
+transcript_history cluster (233) and streaming_markdown
+declarations 1-47, transcribed as ordered
+setup/act/check/snapshot step scenarios over the
+already-transcribed bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow upstream),
+plus executable semantic pins for the pure-logic
+assertions (welcome animation breakpoints/key action,
+live-output byte-budget retention, ellipsis wording,
+CRLF line splitting, tab stops, local-link trailing
+separator root preservation); registry entries removed,
+residual 3,894 -> 3,544 of 25,710 (12,060 name-present
+before + 10,106 body + 3,544 residual), still entirely
+inline-test declarations.  New modules (semantic names,
+each <= 2000 lines, 7,463 lines total):
+
+- codex_keymap_setup_onboarding_auth_checks (keymap_setup
+  capture 8/debug 1/menu 4/picker 1, onboarding auth 19
+  incl. const PRODUCTION_LENGTH_AUTH_URL, activation 1,
+  headless 4, bedrock 6, gateway 3, gcp 1; 48
+  declarations, 47 scenarios + const).
+- codex_onboarding_screen_trust_exec_checks (onboarding
+  screen 8, trust_directory 10, welcome 4, exec_cell
+  live_output 8, render 15, transcript 2; 47).
+- codex_history_cell_activity_mcp_checks (history_cell
+  base 2, computer_activity 5, dynamic 2, mcp 13,
+  messages 16, patches 6, plans 2, request_user_input 1,
+  search 4; 51).
+- codex_history_separator_transcript_follow_checks
+  (separators 9, session_transcript 2, warnings 2,
+  thread_transcript 13, transcript_view activity 3,
+  bookmark 3, composer_gap 4, copy_on_select 4,
+  diff_source 3, follow_control 10; 53).
+- codex_transcript_view_layout_footer_checks (footer 12
+  incl. struct ActivityCell, layout 15, markdown_element_
+  copy 7, mutations 12, prompt_header 5, prompt_style 3;
+  54 declarations, 53 scenarios + struct).
+- codex_transcript_view_selection_table_checks
+  (right_click_copy 2, selection 17, source_cell 8,
+  table_copy 16 incl. const TABLE, text mod tab_tests,
+  text_tabs 5, turn_details 1; 50 declarations, 48
+  scenarios + const + mod).
+- codex_dot_markdown_render_checks (dot 25, markdown_copy
+  table 1, markdown_render file_citations 12, followups
+  6, list_spacing 2, local_links 1; 47).
+
+The onboarding_keymap and transcript_history residual
+registry modules are emptied (0 entries); the
+streaming_markdown registry keeps its tail (218 entries).
+Production deviation fixed in codex_exec_cell_render
+(found via exec_cell/live_output_tests): live output
+retained only 25 head + 25 tail lines, excluded the
+partial line from retained_lines, kept a sliding
+full_output window past the byte cap, put the omission
+marker in lines() and kept CRLF carriage returns; it now
+retains all output until the byte budget, then first/last
+50 completed lines plus the partial line, drops
+full_output when truncated, counts retained as upstream,
+marker only in live_output_transcript_lines (full lines
+when untruncated), CRLF stripped.  Host effects are
+explicit ordered steps; guard order, wording, constants
+and asserted outcomes follow upstream.  selftest +7 body
+checks (489 total).  Remaining residual by kind: fn
+3,388, const 66, struct 22, enum 24, mod 32, type 4,
+static 8, trait 0 -- all inline-test declarations.  ococ
+overlap registered only (mini/tui_input/tui_dialog/
+tui_notty shapes named in module headers); no
+replacement.  Only occx/lib/tui/ files changed; not
+committed, not pushed.

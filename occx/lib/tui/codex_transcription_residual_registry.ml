@@ -702,22 +702,53 @@
    codex_clipboard_copy_paste_config_checks,
    codex_keymap_conflict_unicode_voice_checks.
    Residual is 3,894.
+   Body round thirty (completeness deepening round
+   twenty-nine, 2026-12-25): 350 more registered
+   declarations moved to semantic 1:1 bodies -- the
+   onboarding_keymap tail (70), the whole
+   transcript_history cluster (233) and streaming_
+   markdown declarations 1-47 (dot/markdown_copy/
+   markdown_render file_citations..local_links; fn 346,
+   const 2, struct 1, mod 1), transcribed as ordered
+   setup/act/check/snapshot scenarios plus executable
+   pins; registry entries removed, residual 3,894 ->
+   3,544, still entirely inline-test declarations.
+   Production deviation fixed in codex_exec_cell_render
+   (found via exec_cell/live_output_tests): live output
+   retained only 25 head + 25 tail lines, excluded the
+   partial line from retained_lines, kept a sliding
+   full_output window past the byte cap, put the
+   omission marker in lines() and kept CRLF carriage
+   returns; it now retains all output until the byte
+   budget, then first/last 50 completed lines plus the
+   partial line, drops full_output when truncated,
+   counts retained as upstream, markers only in
+   live_output_transcript_lines (full lines when
+   untruncated), CRLF stripped.  Modules
+   codex_keymap_setup_onboarding_auth_checks,
+   codex_onboarding_screen_trust_exec_checks,
+   codex_history_cell_activity_mcp_checks,
+   codex_history_separator_transcript_follow_checks,
+   codex_transcript_view_layout_footer_checks,
+   codex_transcript_view_selection_table_checks,
+   codex_dot_markdown_render_checks.  Residual is
+   3,544.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 9756
-let declarations_registered_residual = 3894
+let declarations_body_implemented_after_registry = 10106
+let declarations_registered_residual = 3544
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (9756 implemented):
-   fn 3734, const 68, struct 23, enum 24, mod 33, type 4,
+(* Residual by kind after body rounds (10106 implemented):
+   fn 3388, const 66, struct 22, enum 24, mod 32, type 4,
    static 8, trait 0. *)
 let residual_kinds =
-  [ ("fn", 3734); ("const", 68); ("struct", 23);
-    ("enum", 24); ("mod", 33); ("type", 4);
+  [ ("fn", 3388); ("const", 66); ("struct", 22);
+    ("enum", 24); ("mod", 32); ("type", 4);
     ("static", 8); ("trait", 0) ]
 
 let residual_modules =
@@ -735,11 +766,11 @@ let residual_modules =
     ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 0);
     ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 0);
     ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 0);
-    ("codex_transcription_residual_transcript_history", 233);
+    ("codex_transcription_residual_transcript_history", 0);
     ("codex_transcription_residual_analytics_status", 314);
     ("codex_transcription_residual_terminal_render", 0);
-    ("codex_transcription_residual_onboarding_keymap", 70);
-    ("codex_transcription_residual_streaming_markdown", 265);
+    ("codex_transcription_residual_onboarding_keymap", 0);
+    ("codex_transcription_residual_streaming_markdown", 218);
     ("codex_transcription_residual_session_backend", 271) ]
 
 let registered_residual_total =
