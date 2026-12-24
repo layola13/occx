@@ -1,5 +1,43 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 6 (2026-12-24, tools line):
+rmcp-client remaining registry-only shallow pins deepened
+to semantic 1:1 bodies, 98 occurrences, remaining
+registry-only in scope 126 (224 - 98); rmcp-client is
+now 0:
+- codex_rmcp_oauth_ema_semantics.ml (1,762): ema_auth_
+  policy 1, ema_http_client is_revoked 1, ema_identity 6
+  (account/stored identity, discovery + client-auth
+  resolution, ID-JAG capability gate), enterprise_oauth_
+  login 5 (logout guard, generation-guarded delete,
+  return-url start with generation recheck), oauth.rs 4,
+  credential_store 1, oauth/ema_identity 4 (pin/acquire/
+  invalidate/load with sanitized errors), enterprise_
+  generation 1, refresh_lock 1, refresh_transaction 3,
+  resolved_store try-policy 1, oauth/runtime 2,
+  test_support 1, persistor tests 2, oauth_callback 1,
+  oauth_http_client 1, oauth_refresh_telemetry 1,
+  parent_socket_windows binding_field 1, perform_oauth_
+  login 3.
+- codex_rmcp_transport_client_semantics.ml (1,681):
+  bounded_stdio 1, event_notification 2, executor
+  next_process_id 1, http_client_adapter 3, local_stdio
+  2, recovery_handshake_cleanup 5, request_hook 2
+  (prepare_message + apply_headers reserved sets),
+  rmcp_client 20 (constructors, list_tools_with_
+  connector_ids, read/call with elicitation+admission,
+  custom notification/request/event-stream, managed
+  credentials), session_expiry 2, stdio_handshake
+  restart_mode 1, stdio_server_launcher 5,
+  user_verification into_meta 1, streamable_http test
+  support 13.
+Root-owned async/host effects are parameters; decision
+sequence and error wording are upstream-verbatim.
+Remaining registry-only by crate: codex-mcp 87,
+misc (code-mode grpc_session 21 + code-mode-runtime 15
++ unified_exec process 2) 38, core/tools 1.
+Selftest +12 checks (1,414/1,414).
+
 Completeness deepening round 5 (2026-12-24, tools line):
 codex-mcp runtime + connection-manager registry-only
 shallow pins deepened to semantic 1:1 bodies, 103

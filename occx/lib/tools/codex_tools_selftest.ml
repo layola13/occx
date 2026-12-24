@@ -11316,6 +11316,300 @@ let () =
 
 
 let () =
+  let module E = Codex_tools.Codex_rmcp_oauth_ema_semantics in
+  let module T = Codex_tools.Codex_rmcp_transport_client_semantics in
+  let module O = Codex_tools.Codex_rmcp_oauth_store_body in
+  let claims aud azp : E.oidc_claims =
+    { E.iss = "https://idp.example"; sub = "user-1";
+      audience = aud; azp; exp = 2000 }
+  in
+  check "rmcp6 ema reauth + oidc audience"
+    (E.error_display
+       (E.ema_reauthentication_required "sign in again")
+     = "sign in again: enterprise identity requires authentication"
+     && E.account_oidc_identity_is_usable
+          ~id_token_claims:
+            (Ok (claims (`Multiple [ "a"; "client" ]) (Some "client")))
+          ~issuer:"https://idp.example" ~client_id:"client"
+     && not
+          (E.account_oidc_identity_is_usable
+             ~id_token_claims:
+               (Ok (claims (`Multiple [ "a"; "client" ]) None))
+             ~issuer:"https://idp.example" ~client_id:"client")
+     && E.account_oidc_issuer_hint
+          ~id_token_claims:(Ok (claims (`Single "client") None))
+          ~issuer:"https://idp.example");
+  check "rmcp6 client auth resolution"
+    (E.resolve_ema_client_auth ~advertised:None
+       ~secret:(Some false) ~method_:None
+       ~issuer_description:"enterprise IdP"
+     = Ok E.Auth_client_secret_basic
+     && (match
+           E.resolve_ema_client_auth
+             ~advertised:(Some (`Methods [ "client_secret_basic" ]))
+             ~secret:None ~method_:None
+             ~issuer_description:"enterprise IdP"
+         with
+        | Error error ->
+            E.error_display error
+            = "enterprise IdP does not support public-client token \
+               endpoint authentication"
+        | Ok _ -> false));
+  check "rmcp6 authority revocation"
+    (let current = ref true in
+     let authority =
+       E.Ema_request_authority.make ~is_current:(fun () -> !current)
+     in
+     (not (E.Ema_request_authority.is_revoked authority))
+     && (current := false;
+         E.Ema_request_authority.is_revoked authority
+         && E.Ema_request_authority.check_new_request authority
+            = Error E.Ema_request_authority.revoked_authority_error));
+  let tokens : O.stored_oauth_tokens =
+    { O.server_name = "ema-idp:srv"; url = "https://idp.example";
+      issuer = Some "https://idp.example"; client_id = "client";
+      token_response =
+        { O.bearer_token_response with
+          scopes = Some [ "openid" ]; expires_in_secs = Some 60 };
+      expires_at_millis = Some 9_999_999 }
+  in
+  check "rmcp6 stored ema usable + snapshot normalize"
+    (E.stored_ema_identity_is_usable tokens
+       ~issuer:"https://idp.example" ~client_id:"client"
+       ~facts:
+         { E.id_token_claims =
+             Some (Ok (claims (`Single "client") None));
+           refresh_present_nonblank = true; now_secs = 3000 }
+     && (match
+           E.persistor_stored_credentials (Some tokens)
+         with
+        | Some normalized ->
+            normalized.O.token_response.O.expires_in_secs = None
+        | None -> false));
+  check "rmcp6 enterprise logout disabled + delete order"
+    (let order = ref [] in
+     let guard : E.enterprise_credential_guard =
+       { E.guard_credential_name = "ema-idp:srv";
+         guard_issuer = "https://idp.example";
+         guard_keyring_backend = O.Backend_direct;
+         guard_generation_file =
+           { E.generation_current = (fun () -> Ok (Some "g1"));
+             generation_replace =
+               (fun () ->
+                 order := "replace" :: !order;
+                 Ok "g2") };
+         guard_lock = "lock" }
+     in
+     E.delete_enterprise_oauth_tokens
+       ~credential_name:"ema-idp:srv" ~issuer:"https://idp.example"
+       ~store_mode:O.Store_disabled ~keyring_backend:O.Backend_direct
+       ~acquire:(fun ~credential_name:_ ~issuer:_ ~keyring_backend:_ ->
+         Error (E.plain_error "must not acquire"))
+       ~delete_with_lock_held:(fun ~lock:_ ~server_name:_ ~url:_
+           ~store_mode:_ ~keyring_backend:_ -> Ok true)
+     = Ok false
+     && E.delete_tokens guard
+          ~delete_with_lock_held:(fun ~lock:_ ~server_name:_ ~url:_
+              ~store_mode ~keyring_backend:_ ->
+            order := "delete" :: !order;
+            Ok (store_mode = O.Enabled_keyring))
+        = Ok true
+     && List.rev !order = [ "replace"; "delete" ]);
+  check "rmcp6 try policy auto fallback + lock no fallback"
+    (let observation : E.storage_observation =
+       { E.record_save_attempt = (fun _ _ -> ());
+         record_load_attempt = (fun _ _ -> ());
+         record_secure_error = (fun _ -> ()) }
+     in
+     let try_load ~store ~server_name:_ ~url:_ =
+       match store.O.backend with
+       | O.Resolved_keyring _ -> Error (E.plain_error "keyring down")
+       | O.Resolved_file -> Ok (Some tokens)
+     in
+     (match
+        E.try_resolve_oauth_tokens_from_store_policy
+          ~server_name:"srv" ~url:"https://mcp.example"
+          ~store_mode:O.Store_auto ~keyring_backend:O.Backend_direct
+          ~observation ~try_load
+      with
+     | Ok (Some resolved) ->
+         resolved.O.store.O.backend = O.Resolved_file
+     | _ -> false)
+     && (match
+           E.try_resolve_oauth_tokens_from_store_policy
+             ~server_name:"srv" ~url:"https://mcp.example"
+             ~store_mode:O.Store_auto
+             ~keyring_backend:O.Backend_direct ~observation
+             ~try_load:(fun ~store ~server_name:_ ~url:_ ->
+               match store.O.backend with
+               | O.Resolved_keyring _ ->
+                   Error (E.plain_error "OAuthStoreLockFailure")
+               | O.Resolved_file -> Ok (Some tokens))
+         with
+        | Error _ -> true
+        | Ok _ -> false));
+  check "rmcp6 refresh-if-needed + stage scopes"
+    (let spawned = ref false in
+     E.refresh_if_needed_in ~server_name:"srv"
+       ~expires_at_millis:(Some 1_000_000) ~now_millis:0
+       ~spawn_transaction:(fun () ->
+         spawned := true;
+         `Done (Ok ()))
+       ~warn:(fun ~server_name:_ ~refresh_reason:_ ~error:_ _ -> ())
+     = Ok ()
+     && not !spawned
+     && (let scopes = ref [] in
+         E.stage_tokens_in_manager ~tokens ~now_secs:(Some 42)
+           ~set_refresh_scopes:(fun granted -> scopes := granted)
+           ~save_to_memory_store:(fun ~client_id:_ ~granted_scopes:_
+               ~token_received_at:_ ~issuer:_ -> Ok "store")
+           ~set_credential_store:(fun _ -> ())
+         = Ok ()
+         && !scopes = [ "openid" ]));
+  check "rmcp6 transport pipes + process ids + discovery clamp"
+    (let transport : T.bounded_stdio_transport =
+       { T.bounded_stdin = ref (Some "stdin");
+         bounded_stdin_locked = false;
+         bounded_pending_line = "{\"part";
+         bounded_stdout = "ial\"}\n";
+         bounded_program_name = "srv" }
+     in
+     T.into_legacy_pipes transport
+     = Ok ("{\"partial\"}\n", "stdin")
+     && T.into_legacy_pipes transport
+        = Error (`Broken_pipe "MCP stdin closed")
+     && (let first = T.next_process_id () in
+         let second = T.next_process_id () in
+         first <> second
+         && String.length first > 10)
+     && (let local : T.local_stdio_transport =
+           { T.local_discovery = None; local_child = Some "child" }
+         in
+         T.local_watch_discovery local ~timeout_ms:(Some 4000)
+           ~now_ms:1000
+         = Some 4000
+         && T.take_child local = Some "child"
+         && T.take_child local = None));
+  check "rmcp6 restart mode late discover + error reoffer"
+    (T.restart_mode ~error:T.Init_other
+       ~discovery:
+         (Some
+            (T.Discovery_late
+               { late_reply =
+                   T.Reply_discover [ "2025-06-18"; "2026-07-28" ];
+                 after_reoffer = false }))
+     = Ok (Some T.Discover_local_stdio)
+     && T.restart_mode ~error:T.Init_other
+          ~discovery:
+            (Some
+               (T.Discovery_late
+                  { late_reply =
+                      T.Reply_error
+                        { error_code = -32022;
+                          error_data_supported =
+                            Some [ "2026-07-28" ];
+                          error_id_present = false;
+                          error_message = "unsupported" };
+                    after_reoffer = true }))
+        = Error "HandshakeError(status=None): JsonRpcError"
+     && T.stdio_mode T.V20260728 None = Ok T.Legacy);
+  check "rmcp6 request hook headers + prepare_message"
+    (T.apply_headers
+       { T.edits_meta = [];
+         edits_headers = [ ("x-custom", "1") ] }
+       ~headers:[]
+     = Ok [ ("x-custom", "1") ]
+     && (match
+           T.apply_headers
+             { T.edits_meta = [];
+               edits_headers = [ ("x-api-key", "1") ] }
+             ~headers:[]
+         with
+        | Error _ -> true
+        | Ok _ -> false)
+     && T.prepare_message
+          ~body:(Json.Object [ ("id", Json.Int 1) ])
+          ~prepare:(fun ~method_:_ ~tool_name:_ ~meta:_ ->
+            Ok { T.edits_meta = []; edits_headers = [] })
+        = Ok None);
+  check "rmcp6 call admission auth challenge + connector ids"
+    (let client =
+       T.fresh_client
+         ~recipe:(T.Recipe_in_process "factory")
+         ~protocol_mode:T.Legacy ~pending_transport:"pending"
+         ~stdio_process:None
+     in
+     (match
+        T.call_tool_with_admission client ~name:"echo"
+          ~arguments:(Some (Json.Object []))
+          ~meta_for_session:(fun () -> Ok None)
+          ~options:
+            (T.tool_call_options_of_timeout
+               (T.Overall_timeout (Some 5000)))
+          ~send_elicitation_present:false ~admit:(fun () -> Ok ())
+          ~refresh_oauth_if_needed:(fun () -> Ok ())
+          ~run_service_operation:(fun ~label:_ ~timeout_ms:_ ~attempt ->
+            Ok
+              (attempt
+                 { T.session_capabilities_present = true;
+                   session_modern = false }))
+          ~prepare_hook:None ~with_current_trace:(fun meta -> meta)
+          ~task_call:(fun ~name:_ ~meta:_ ~task_meta:_ ->
+            Error (T.plain_call_error "unused"))
+          ~legacy_send:(fun ~name:_ ~meta:_ ->
+            Error
+              { T.call_error_message = "auth";
+                call_error_auth_required = true;
+                call_error_transport_challenge = Some "Bearer x" })
+          ~finish_task:(fun ~task:_ ~timeout_ms:_ ~on_progress:_ ->
+            T.Attempt_complete
+              { T.result_content_texts = []; result_is_error = false;
+                result_meta = None })
+          ~persist_oauth_tokens:(fun () -> ())
+      with
+     | Ok result ->
+         result.T.result_content_texts = [ "Authentication required" ]
+         && result.T.result_is_error
+     | Error _ -> false)
+     && (match
+           T.list_tools_with_connector_ids
+             ~list_tools:(fun ~params:_ ~timeout_ms:_ ->
+               Ok
+                 ( Some
+                     [ ( "openai/apps",
+                         Json.Array
+                           [ Json.Object
+                               [ ("connectorId", Json.String "c1");
+                                 ("connectorName", Json.String "App");
+                                 ( "connectorDescription",
+                                   Json.String "Desc" ) ] ] ) ],
+                   None,
+                   [ ( "tool",
+                       Some
+                         [ ("connector_id", Json.String "c1") ] ) ] ))
+             ~params:None ~timeout_ms:None
+         with
+        | Ok (_, _, [ tool ]) ->
+            tool.T.connector_name = Some "App"
+            && tool.T.connector_description = Some "Desc"
+        | _ -> false));
+  check "rmcp6 test support echo + arm control"
+    (let echo = T.expected_echo_result "hi" in
+     (not echo.T.result_is_error)
+     && T.arm_session_post_failure ~base_url:"http://x" ~status:500
+          ~remaining:1 ~www_authenticate_headers:[]
+          ~post_json:(fun ~url ~body:_ ->
+            if url = "http://x/test/control/session-post-failure"
+            then Ok 204
+            else Ok 500)
+        = Ok ()
+     && T.remaining_operation_timeout ~label:"tools/call"
+          ~timeout_ms:(Some 5000) ~deadline_ms:(Some 1000)
+          ~now_ms:2000
+        = Error (`Timeout ("tools/call", 5000)))
+
+
+let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
   if !failures > 0 then exit 1

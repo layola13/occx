@@ -106,3 +106,14 @@ round-5 McpRuntime bodies (resource_client
 auth_cache_key_for_server, event_stream_opener,
 forward_event_server_removals_to) and still count as
 registry-only by occurrence.
+
+Deepening round 6 (2026-12-24): 98 further registry-only
+occurrences now have semantic bodies (all remaining
+rmcp-client: oauth/EMA/enterprise/login 40, transport/
+client/request-hook/test-support 58); registry-only
+remaining: 126 of the original 641 (113 round 2 + 95
+round 3 + 106 round 4 + 103 round 5 + 98 round 6
+deepened).  Remaining by crate: codex-mcp 87, misc 38
+(code-mode grpc_session 21, code-mode-runtime 15,
+core/unified_exec process 2), core/tools 1; rmcp-client,
+ext/goal, apply-patch, shell-command and tools are 0.

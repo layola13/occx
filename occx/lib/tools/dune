@@ -166,7 +166,9 @@
   codex_core_tools_sandbox_runtime_semantics
   codex_unified_exec_process_semantics
   codex_mcp_connection_set_semantics
-  codex_mcp_runtime_semantics)
+  codex_mcp_runtime_semantics
+  codex_rmcp_oauth_ema_semantics
+  codex_rmcp_transport_client_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
