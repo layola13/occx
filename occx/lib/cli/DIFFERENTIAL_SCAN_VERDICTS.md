@@ -2064,3 +2064,135 @@ daemon start effect, marketplace_add git/local install effect
 (config), login --device-auth (provider), sandbox execvp
 "(os error N)" suffix, apply_patch argv0 usage, execpolicy
 parse-error starlark wording.
+
+## Fix round 16 (2026-12-24, T3 cli) upstream unit-semantics subset + pass-17 acceptance prep
+
+Direction change (user): stop pure argv scanning; scan the
+upstream codex unit-test surface, cli-priority subset (main
+paths + true-diff clusters, not exhaustive), semantic 1:1
+only -- assertion semantics (input -> output/state/error/
+exit), pinned in occx selftest, no test-shape copying.
+Baseline: pass-16 cli 438 registered (一致 231, 版本漂移 112,
+真不同 41, blocked-live 54), head 4512af83, global true 214.
+Subset taken: doctor.rs tests (overall/startup-counts/
+websocket-error/redacted-json/mcp-check x7/stored-auth/
+provider-reachability x6/rollout-stats/executable/terminal
+x7/color x2), plugin_cmd_tests x2, marketplace_cmd x3,
+mcp_cmd_tests oauth-secret x2, exec cli_tests parse subset
+(resume/fork/isolation/worktree/approve-conflict),
+main.rs parse subset (marketplace-top-level/responses-not-
+registered/profile-v2-nonplain/app-server-listen-invalid).
+Not taken (owner tracks / live): application-network mcp
+(config), workload-identity login status (provider),
+remote-control foreground (appserver), debug_sandbox
+profiles (sandbox/config), cloud-exec validate (exec/root),
+login storage (provider), daemon install/update (root).
+
+Pass-17 acceptance measured on the head bin (fix15 root
+d908490e wiring; fix16 bin rebuild blocked by an unrelated
+appserver WIP unused-variable warning-as-error in
+codex_server.ml, cli library + selftest build clean):
+mcp add --url --oauth-client-id byte-identical incl. the
+callback URL line shape (flip confirmed), plugin list /
+plugin remove byte-identical, doctor --summary differs
+only in the terminal TERM=dumb warning row (oracle warn,
+occx ok -- exactly the terminal decision fixed this round;
+summary counts shift with it), doctor --json same check
+set (13544B vs 13972B, feature-catalog drift + paths).
+doctor-supply-unfilled-fields: config_load_ms and
+linux_sandbox_helper now supplied by root; residual is
+granular approval sub-fields only.
+
+Cli-side fixes this round (root clusters from unit
+semantics; shared-layer consumers = doctor assembly only):
+- terminal_check_from_inputs decision transcribed
+  (probe_plans): dumb interactive=fail/non-interactive=
+  warning, narrow width/height + COLUMNS/LINES declared,
+  non-UTF8 locale, TERMINFO unreadable=fail prioritised,
+  remote indicators present-only, color reason precedence
+  incl. --no-color (wired from matches).  Assembly
+  terminal_check now runs the decision on real env/fs
+  (terminfo readiness probed); previously always Ok.
+- mcp_check_from_servers decision transcribed: disabled
+  ignored, optional HTTP warning, required missing-token/
+  unreachable/stdio/env failures, remote stdio cwd
+  validation, remediation hint composition.  Assembly
+  consumes classified descriptors via inputs.mcp_servers /
+  ?mcp_servers supply; count-only summary remains until
+  root supplies descriptors.
+- websocket_error_detail categories (19 arms, wire values
+  never echoed) + close_reason redaction pinned.
+- startup_warning_count_details extracted (same rows).
+- rollout file predicate: .jsonl.zst counts, .zst.tmp and
+  non-rollout names do not; assembly rollout_scan now
+  filters (previously counted every file).
+- DNS detail: dedupe removed (source counts lookup_host
+  results as returned).
+
+Unit-semantics verdicts (34 cases, all pinned in selftest
+540 checks 0 failures, +31 over round-15 509; anti-
+regression full selftest green, no consistent entry
+regressed in the acceptance matrix):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| unit-overall-status-prefers-fail | 一致 | doctor-unit | fail>warning>ok |
+| unit-startup-warning-counts | 一致 | doctor-unit | 6 rows exact |
+| unit-websocket-error-detail | 一致 | doctor-unit | 19 category strings, no wire values |
+| unit-redacted-json-report | 一致 | doctor-unit | url creds/query, env secrets, VISUAL set, dup array, notes |
+| unit-mcp-check-disabled | 一致 | doctor-unit | ok, disabled:1, no token/reachability rows |
+| unit-mcp-check-optional-http | 一致 | doctor-unit | warning + remediation exact |
+| unit-mcp-check-required-token-unreachable | 一致 | doctor-unit | fail + combined remediation |
+| unit-mcp-check-remote-env-var-local | 一致 | doctor-unit | fail, remote-source detail |
+| unit-mcp-check-environment-stdio | 一致 | doctor-unit | ok, host not probed |
+| unit-mcp-check-missing-stdio | 一致 | doctor-unit | fail + remediation |
+| unit-mcp-check-remote-cwd | 一致 | doctor-unit | missing/relative details exact |
+| unit-stored-auth-validation | 一致 | doctor-unit | api-key/chatgpt/pat arms |
+| unit-provider-reachability | 一致 | doctor-unit | mode, azure/custom/bedrock/api-key/chatgpt plans, outcome, route 404/401 |
+| unit-rollout-stats | 一致 | doctor-unit | plain+zst counted, tmp/non-rollout ignored |
+| unit-executable-path-exists | 一致 | doctor-unit | 0600 reject, 0700 ok |
+| unit-should-enable-color | 一致 | doctor-unit | 5 gate arms |
+| unit-terminal-dumb | 一致 | doctor-unit | interactive fail / non-interactive warning + remedy |
+| unit-terminal-narrow-declared | 一致 | doctor-unit | width + COLUMNS summaries |
+| unit-terminal-locale-terminfo | 一致 | doctor-unit | non-UTF8 warn, TERMINFO fail priority |
+| unit-terminal-remote-tmux | 一致 | doctor-unit | present-only, tmux ok |
+| unit-color-output-summary | 一致 | doctor-unit | 4 disabled reasons |
+| unit-plugin-list-broken-pipe | 一致 | plugin-unit | EPIPE success, other errors kept (writer boundary root) |
+| unit-marketplace-sparse | 一致 | marketplace-unit | before/after/repeated |
+| unit-marketplace-upgrade-remove | 一致 | marketplace-unit | optional/required name |
+| unit-oauth-secret-requires | 一致 | mcp-unit | missing-required, secret not in error |
+| unit-exec-resume-fork-parse | 一致 | exec-unit | global flags after subcommand |
+| unit-exec-isolation-worktree | 一致 | exec-unit | ignore flags, worktree both positions |
+| unit-approve-for-me-conflict | 一致 | exec-unit | conflict error |
+| unit-main-marketplace-responses | 一致 | main-unit | top-level marketplace rejected, responses = prompt |
+| unit-profile-v2-nonplain | 一致 | main-unit | parse-time reject |
+| unit-app-server-listen-invalid | 一致 | main-unit | unsupported URL error |
+| doctor-terminal-dumb-warning | 一致 | subcommand-output | oracle summary warn row; fixed cli-side, bin flip on rebuild |
+| doctor-supply-unfilled-fields | 真不同 | subcommand-output | granular approval sub-fields only (root supply) |
+| mcp-check-descriptor-supply | 真不同 | subcommand-output | decision ready; root must supply descriptors (config state) |
+
+Counts: cli true 41 -> 41 net (doctor-terminal-dumb was
+inside doctor cluster accounting; mcp descriptor supply
+registered as its own true entry so the decision landing
+does not hide the unfilled supply), registered 438 -> 472
+(一致 263, 版本漂移 112, 真不同 41, blocked-live 54;
+unit entries are semantic registrations, not argv
+verdicts).  Registry .ml tables not synced (verdict md is
+the record, as in rounds 1-15).  ococ overlap: none new
+(doctor/mcp/terminal wording has no ococ counterpart).
+
+Root supply needed (coordinator): doctor mcp_servers
+descriptors from config state (name/enabled/required/
+transport + probe/resolve classification) via
+outcome_of_matches_supplied ?mcp_servers -- flips
+mcp-check-descriptor-supply and the mcp.config detail
+rows; granular approval sub-fields (unchanged); plugin
+list writer must map EPIPE through
+Effect_decisions.plugin_list_write_outcome at the bin
+writer boundary (broken-pipe cluster); exec auth_ready
+turn pre-emption, debug prompt-input, remote-control
+daemon, marketplace git install, login --device-auth,
+sandbox execvp suffix, apply_patch argv0, execpolicy
+parse wording unchanged.  Bin rebuild currently blocked
+by appserver WIP warning-as-error (codex_server.ml unused
+variable), not cli.

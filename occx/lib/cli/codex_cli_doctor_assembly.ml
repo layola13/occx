@@ -25,6 +25,7 @@
    the report to config, network.env, reachability, websocket. *)
 
 module Doctor = Codex_doctor
+module Probe = Codex_cli_doctor_probe_plans
 
 type inputs = {
   codex_home : string;
@@ -40,6 +41,10 @@ type inputs = {
   model_provider : string;
   model_provider_name : string;
   mcp_server_count : int;
+  (* Classified MCP server descriptors (config supply);
+     empty = count-only summary until root supplies them. *)
+  mcp_servers : Probe.mcp_server_descriptor list;
+  no_color : bool;
   enabled_feature_flags : string list;
   (* "key=true/false" rows differing from the spec default
      (doctor.rs feature_flag_details overrides list). *)
@@ -73,6 +78,8 @@ let default_inputs ~codex_home ~cwd ~version =
     model_provider = "openai";
     model_provider_name = "OpenAI";
     mcp_server_count = 0;
+    mcp_servers = [];
+    no_color = false;
     enabled_feature_flags = [];
     feature_flag_overrides = [];
     legacy_feature_usages = [];
@@ -228,36 +235,17 @@ let dns_lookup_detail host =
   match
     Unix.getaddrinfo host "443" [ Unix.AI_SOCKTYPE Unix.SOCK_STREAM ]
   with
-  | [] -> "DNS: 0 IPv4, 0 IPv6, first none"
   | addresses ->
-      let addresses =
-        let seen = ref [] in
-        List.filter
+      let families =
+        List.map
           (fun (a : Unix.addr_info) ->
-            let key =
-              match a.Unix.ai_addr with
-              | Unix.ADDR_INET (addr, _) -> Unix.string_of_inet_addr addr
-              | Unix.ADDR_UNIX path -> path
-            in
-            if List.mem key !seen then false
-            else (
-              seen := key :: !seen;
-              true))
+            if a.Unix.ai_family = Unix.PF_INET then Probe.Ipv4
+            else Probe.Ipv6)
           addresses
       in
-      let is_v4 (a : Unix.addr_info) = a.Unix.ai_family = Unix.PF_INET in
-      let is_v6 (a : Unix.addr_info) =
-        match a.Unix.ai_family with Unix.PF_INET6 -> true | _ -> false
-      in
-      let ipv4 = List.length (List.filter is_v4 addresses) in
-      let ipv6 = List.length (List.filter is_v6 addresses) in
-      let first =
-        match addresses with
-        | a :: _ when is_v6 a -> "IPv6"
-        | _ :: _ -> "IPv4"
-        | [] -> "none"
-      in
-      Printf.sprintf "DNS: %d IPv4, %d IPv6, first %s" ipv4 ipv6 first
+      (match Probe.dns_address_family_details (Ok families) with
+      | detail :: _ -> detail
+      | [] -> "DNS: 0 IPv4, 0 IPv6, first none")
   | exception Unix.Unix_error _ ->
       "DNS: lookup failed (failed to lookup address information: Try again)"
 
@@ -372,29 +360,7 @@ let config_check inputs =
       let warning_rows =
         if inputs.startup_warnings = [] then []
         else
-          let count needle =
-            List.length
-              (List.filter
-                 (fun warning ->
-                   let lower = String.lowercase_ascii warning in
-                   let rec contains i =
-                     i + String.length needle <= String.length lower
-                     && (String.sub lower i (String.length needle) = needle
-                        || contains (i + 1))
-                   in
-                   contains 0)
-                 inputs.startup_warnings)
-          in
-          [
-            Printf.sprintf "startup warnings: %d"
-              (List.length inputs.startup_warnings);
-            Printf.sprintf "startup warning skills: %d" (count "skill");
-            Printf.sprintf "startup warning hooks: %d" (count "hook");
-            Printf.sprintf "startup warning plugins: %d" (count "plugin");
-            Printf.sprintf "startup warning MCP: %d" (count "mcp");
-            Printf.sprintf "startup warning deprecated: %d"
-              (count "deprecated");
-          ]
+          Probe.startup_warning_count_details inputs.startup_warnings
           @ List.map
               (fun warning -> "startup warning: " ^ warning)
               inputs.startup_warnings
@@ -504,16 +470,38 @@ let auth_check inputs =
 let mcp_check inputs =
   match inputs.mcp_check with
   | Some check -> check
-  | None ->
-      if inputs.mcp_server_count = 0 then
-        Doctor.check ~id:"mcp.config" ~category:"mcp"
-          ~status:Doctor.Ok_status ~summary:"no MCP servers configured"
-      else
-        Doctor.mcp_config_check ~status:Doctor.Ok_status
-          ~summary:
-            (Printf.sprintf "%d MCP server(s) configured"
-               inputs.mcp_server_count)
-          ~details:[] ~hints:[]
+  | None -> (
+      match inputs.mcp_servers with
+      | _ :: _ ->
+          let decision =
+            Probe.mcp_check_from_servers ~env_present inputs.mcp_servers
+          in
+          let status =
+            match decision.Probe.mcp_status with
+            | Probe.Status_ok -> Doctor.Ok_status
+            | Probe.Status_warning -> Doctor.Warning
+            | Probe.Status_fail -> Doctor.Fail
+          in
+          let check =
+            Doctor.with_details
+              (Doctor.check ~id:"mcp.config" ~category:"mcp" ~status
+                 ~summary:decision.Probe.mcp_summary)
+              decision.Probe.mcp_details
+          in
+          (match decision.Probe.mcp_remediation with
+          | Some remediation -> Doctor.with_remediation check remediation
+          | None -> check)
+      | [] ->
+          if inputs.mcp_server_count = 0 then
+            Doctor.check ~id:"mcp.config" ~category:"mcp"
+              ~status:Doctor.Ok_status
+              ~summary:"no MCP servers configured"
+          else
+            Doctor.mcp_config_check ~status:Doctor.Ok_status
+              ~summary:
+                (Printf.sprintf "%d MCP server(s) configured"
+                   inputs.mcp_server_count)
+              ~details:[] ~hints:[])
 
 let updates_check inputs =
   let cache = Filename.concat inputs.codex_home Doctor.version_file_name in
@@ -673,12 +661,65 @@ let sandbox_helpers_check inputs =
         "codex-linux-sandbox helper: " ^ helper;
       ]
 
-let terminal_check () =
-  let term = Option.value (Sys.getenv_opt "TERM") ~default:"" in
-  let terminal_name =
-    match Sys.getenv_opt "TERM_PROGRAM" with
-    | Some v when v <> "" -> v
-    | _ -> "unknown"
+let terminal_path_readiness path =
+  match Unix.stat path with
+  | st when st.Unix.st_kind = Unix.S_DIR -> (
+      match Unix.opendir path with
+      | handle ->
+          Unix.closedir handle;
+          ("dir", false)
+      | exception Unix.Unix_error (err, _, _) ->
+          (Printf.sprintf "dir unreadable: %s (os error %d)"
+             (Unix.error_message err)
+             (match err with Unix.EACCES -> 13 | _ -> 0), true))
+  | st when st.Unix.st_kind = Unix.S_REG -> (
+      match open_in_bin path with
+      | ic ->
+          close_in ic;
+          ("file", false)
+      | exception Sys_error _ -> ("file unreadable", true))
+  | _ -> ("not a file or directory", true)
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ("missing", true)
+  | exception Unix.Unix_error (err, _, _) ->
+      (Unix.error_message err, true)
+
+let terminal_check inputs =
+  let env_value name =
+    match Sys.getenv_opt name with
+    | Some raw ->
+        let value = String.trim raw in
+        if value = "" then None else Some value
+    | None -> None
+  in
+  let env_present_raw name = Sys.getenv_opt name <> None in
+  let terminfo_details, terminfo_unreadable =
+    let rows = ref [] in
+    let unreadable = ref false in
+    (match env_value "TERMINFO" with
+    | Some path ->
+        let status, warning = terminal_path_readiness path in
+        rows := !rows @ [ Printf.sprintf "TERMINFO: %s (%s)" path status ];
+        if warning then unreadable := true
+    | None -> ());
+    (match env_value "TERMINFO_DIRS" with
+    | Some raw ->
+        List.iter
+          (fun path ->
+            if path <> "" then begin
+              let status, warning = terminal_path_readiness path in
+              rows :=
+                !rows
+                @ [
+                    Printf.sprintf "TERMINFO_DIRS entry: %s (%s)" path
+                      status;
+                  ];
+              if warning then unreadable := true
+            end)
+          (String.split_on_char ':' raw)
+    | None ->
+        if env_present_raw "TERMINFO_DIRS" then
+          rows := !rows @ [ "TERMINFO_DIRS: present" ]);
+    (!rows, !unreadable)
   in
   let columns =
     Option.value
@@ -690,79 +731,61 @@ let terminal_check () =
       (Option.bind (Sys.getenv_opt "LINES") int_of_string_opt)
       ~default:24
   in
-  let locale =
-    List.find_map Sys.getenv_opt Doctor.locale_env_vars
+  let term = env_value "TERM" in
+  let decision =
+    Probe.terminal_check_from_inputs
+      {
+        Probe.terminal_name =
+          (match env_value "TERM_PROGRAM" with
+          | Some v -> v
+          | None -> if term = Some "dumb" then "dumb" else "unknown");
+        term_is_dumb = term = Some "dumb";
+        term_program = env_value "TERM_PROGRAM";
+        terminal_version = env_value "TERM_PROGRAM_VERSION";
+        term;
+        multiplexer = None;
+        env_value;
+        env_present = env_present_raw;
+        no_color_flag = inputs.no_color;
+        stdin_is_terminal = Unix.isatty Unix.stdin;
+        stdout_is_terminal = Unix.isatty Unix.stdout;
+        stderr_is_terminal = Unix.isatty Unix.stderr;
+        stream_supports_color = Unix.isatty Unix.stdout;
+        terminal_size = Ok (columns, rows);
+        terminfo_details;
+        terminfo_unreadable;
+        tmux_details = [];
+        windows_console_details = [];
+      }
   in
-  (* doctor.rs terminal_check_from_inputs: dimension env rows,
-     color_output_summary reason precedence (NO_COLOR presence
-     beats TERM=dumb beats non-terminal), COLOR_ENV_VARS rows,
-     locale, then remote-presence rows.  Env values are trimmed;
-     present-but-empty renders as "present". *)
-  let env_rows names =
-    List.filter_map
-      (fun name ->
-        match Sys.getenv_opt name with
-        | None -> None
-        | Some raw ->
-            let value = String.trim raw in
-            Some
-              (if value = "" then name ^ ": present"
-               else name ^ ": " ^ value))
-      names
+  let status =
+    match decision.Probe.terminal_status with
+    | Probe.Status_ok -> Doctor.Ok_status
+    | Probe.Status_warning -> Doctor.Warning
+    | Probe.Status_fail -> Doctor.Fail
   in
-  let color_output =
-    if Sys.getenv_opt "NO_COLOR" <> None then "disabled (NO_COLOR)"
-    else if term = "dumb" then "disabled (TERM=dumb)"
-    else if not (Unix.isatty Unix.stdout) then
-      "disabled (stdout is not a terminal)"
-    else "enabled"
+  let check =
+    Doctor.with_details
+      (Doctor.check ~id:"terminal.env" ~category:"terminal" ~status
+         ~summary:decision.Probe.terminal_summary)
+      decision.Probe.terminal_details
   in
-  let details =
-    [ "terminal: " ^ terminal_name ]
-    @ (if term = "" then [] else [ "TERM: " ^ term ])
-    @ [
-        Printf.sprintf "stdin is terminal: %b" (Unix.isatty Unix.stdin);
-        Printf.sprintf "stdout is terminal: %b" (Unix.isatty Unix.stdout);
-        Printf.sprintf "stderr is terminal: %b" (Unix.isatty Unix.stderr);
-        Printf.sprintf "terminal size: %dx%d" columns rows;
-      ]
-    @ env_rows [ "COLUMNS"; "LINES" ]
-    @ [ "color output: " ^ color_output ]
-    @ env_rows
-        [
-          "COLORTERM";
-          "NO_COLOR";
-          "CLICOLOR";
-          "CLICOLOR_FORCE";
-          "FORCE_COLOR";
-          "COLORFGBG";
-        ]
-    @ (match locale with
-       | Some l -> [ "effective locale: " ^ l ]
-       | None -> [])
-    @ List.filter_map
-        (fun name ->
-          if Sys.getenv_opt name = None then None
-          else Some (name ^ ": present"))
-        [
-          "SSH_TTY";
-          "SSH_CONNECTION";
-          "SSH_CLIENT";
-          "MOSH_IP";
-          "WSL_DISTRO_NAME";
-          "WSL_INTEROP";
-          "VSCODE_INJECTION";
-          "VSCODE_IPC_HOOK_CLI";
-          "WAYLAND_DISPLAY";
-          "DISPLAY";
-          "WT_SESSION";
-        ]
-  in
-  Doctor.with_details
-    (Doctor.check ~id:"terminal.env" ~category:"terminal"
-       ~status:Doctor.Ok_status
-       ~summary:"terminal metadata was detected")
-    details
+  Doctor.with_issues check
+    (List.map
+       (fun (issue : Probe.terminal_issue) ->
+         {
+           Doctor.severity =
+             (match issue.Probe.term_severity with
+             | Probe.Status_ok -> Doctor.Ok_status
+             | Probe.Status_warning -> Doctor.Warning
+             | Probe.Status_fail -> Doctor.Fail);
+           cause = issue.Probe.term_cause;
+           measured = issue.Probe.term_measured;
+           expected = issue.Probe.term_expected;
+           remedy = issue.Probe.term_remedy;
+           fields = issue.Probe.term_fields;
+         })
+       decision.Probe.terminal_issues)
 
 let rollout_scan dir =
   let rec walk path count bytes =
@@ -777,7 +800,9 @@ let rollout_scan dir =
                 match Unix.stat child with
                 | st when st.Unix.st_kind = Unix.S_DIR ->
                     walk child count bytes
-                | st when st.Unix.st_kind = Unix.S_REG ->
+                | st
+                  when st.Unix.st_kind = Unix.S_REG
+                       && Probe.is_rollout_file child ->
                     (count + 1, bytes + st.Unix.st_size)
                 | _ -> (count, bytes)
                 | exception Unix.Unix_error _ -> (count, bytes)
@@ -960,7 +985,7 @@ let build_checks inputs =
                ~category:"sandbox" ~status:Doctor.Ok_status
                ~summary:"no explicit filesystem paths to probe")
             []);
-        terminal_check;
+        (fun () -> terminal_check inputs);
         (fun () -> Doctor.git_check ~cwd:inputs.cwd);
         (fun () ->
           Doctor.terminal_title_check_from_inputs ~configured_items:None
@@ -1010,7 +1035,10 @@ let outcome inputs ~json ~summary ~all ~ascii =
    shape (exit_code, stdout, stderr). *)
 let outcome_of_matches inputs (m : Codex_clap.matches) =
   let inputs =
-    { inputs with network_only = Codex_clap.get_flag m "network_only" }
+    { inputs with
+      network_only = Codex_clap.get_flag m "network_only";
+      no_color = Codex_clap.get_flag m "no_color";
+    }
   in
   let exit_code, stdout =
     outcome inputs ~json:(Codex_clap.get_flag m "json")
@@ -1037,6 +1065,7 @@ let outcome_of_matches_supplied ~version ~codex_home ~cwd ?platform
     ?config_load_ms ?approval_policy ?linux_sandbox_helper ?auth_mode
     ?auth_storage_mode ?provider_requires_openai_auth ?provider_env_key
     ?provider_env_key_instructions ?check_for_update_on_startup
+    ?mcp_servers
     (m : Codex_clap.matches) =
   let base = default_inputs ~codex_home ~cwd ~version in
   let inputs =
@@ -1083,6 +1112,8 @@ let outcome_of_matches_supplied ~version ~codex_home ~cwd ?platform
       check_for_update_on_startup =
         Option.value check_for_update_on_startup
           ~default:base.check_for_update_on_startup;
+      mcp_servers =
+        Option.value mcp_servers ~default:base.mcp_servers;
     }
   in
   outcome_of_matches inputs m

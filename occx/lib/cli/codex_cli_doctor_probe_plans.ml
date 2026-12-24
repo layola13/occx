@@ -643,8 +643,15 @@ let push_rollout_stats_detail label stats =
 (* is_rollout_file: plain_rollout_path (compressed-suffix
    stripping is rollout-track owned, enters pre-applied)
    then extension jsonl and rollout- prefix. *)
-let is_rollout_file plain_path =
-  let name = Filename.basename plain_path in
+let is_rollout_file path =
+  (* plain_rollout_path strips the compressed suffix first, so
+     rollout-*.jsonl.zst counts and *.jsonl.zst.tmp does not. *)
+  let name = Filename.basename path in
+  let name =
+    if Filename.check_suffix name ".zst" then
+      Filename.chop_suffix name ".zst"
+    else name
+  in
   Filename.check_suffix name ".jsonl"
   && String.length name >= 8
   && String.sub name 0 8 = "rollout-"
@@ -898,3 +905,649 @@ let human_output_options ~summary ~all ~ascii ~no_color ~no_color_env
         ~stdout_is_tty ~stream_supports_color;
   }
 
+
+(* ---- fix16 upstream unit-semantics decisions ----
+   Semantic counterparts of cli/src/doctor.rs unit tests
+   (main-path subset): decision bodies transcribed 1:1,
+   effectful halves (HTTP probe, PATH search, fs readiness)
+   enter as classified inputs. *)
+
+let str_contains_ci haystack needle =
+  let haystack = String.lowercase_ascii haystack in
+  let n = String.length needle and h = String.length haystack in
+  let rec go i =
+    i + n <= h && (String.sub haystack i n = needle || go (i + 1))
+  in
+  go 0
+
+(* push_startup_warning_counts: total, then per-source
+   substring counts in fixed order (a warning may count
+   toward several sources). *)
+let startup_warning_count_details warnings =
+  Printf.sprintf "startup warnings: %d" (List.length warnings)
+  :: List.map
+       (fun (label, needle) ->
+         Printf.sprintf "%s: %d" label
+           (List.length
+              (List.filter
+                 (fun warning -> str_contains_ci warning needle)
+                 warnings)))
+       [
+         ("startup warning skills", "skill");
+         ("startup warning hooks", "hook");
+         ("startup warning plugins", "plugin");
+         ("startup warning MCP", "mcp");
+         ("startup warning deprecated", "deprecated");
+       ]
+
+(* websocket_error_detail: categories preserved, wire
+   values never echoed.  Status arms carry the HTTP status
+   Display ("403 Forbidden"); fixed-text arms carry the
+   upstream Display of the variant. *)
+type websocket_api_error =
+  | Ws_transport_http of string
+  | Ws_transport_policy of string
+  | Ws_transport_retry_limit
+  | Ws_transport_timeout
+  | Ws_transport_connection
+  | Ws_transport_network
+  | Ws_transport_build
+  | Ws_transport_response_too_large of int
+  | Ws_api_status of string
+  | Ws_stream
+  | Ws_response_incomplete
+  | Ws_fixed_text of string
+  | Ws_retryable
+  | Ws_rate_limit_exceeded
+  | Ws_rate_limit
+  | Ws_invalid_request
+  | Ws_invalid_audio_input
+  | Ws_model_not_found
+  | Ws_invalid_prompt
+  | Ws_inference_hook_denied
+  | Ws_content_policy_violation
+  | Ws_access_program_not_enabled
+  | Ws_strong_session_required
+  | Ws_cyber_policy
+  | Ws_bio_policy
+  | Ws_misalignment_policy_violation
+
+let websocket_error_detail = function
+  | Ws_transport_http status ->
+      Printf.sprintf "handshake transport error: http %s: [redacted]"
+        status
+  | Ws_transport_policy denied ->
+      "handshake transport error: " ^ denied
+  | Ws_transport_retry_limit ->
+      "handshake transport error: retry limit reached"
+  | Ws_transport_timeout -> "handshake transport error: timeout"
+  | Ws_transport_connection ->
+      "handshake transport error: connection failed: [redacted]"
+  | Ws_transport_network ->
+      "handshake transport error: network error: [redacted]"
+  | Ws_transport_build ->
+      "handshake transport error: request build error: [redacted]"
+  | Ws_transport_response_too_large max_bytes ->
+      Printf.sprintf
+        "handshake transport error: response body exceeds the %d \
+         byte limit"
+        max_bytes
+  | Ws_api_status status ->
+      Printf.sprintf "handshake API error: %s [redacted]" status
+  | Ws_stream -> "handshake stream error: [redacted]"
+  | Ws_response_incomplete ->
+      "handshake error: incomplete response: [redacted]"
+  | Ws_fixed_text text -> "handshake error: " ^ text
+  | Ws_retryable -> "handshake error: retryable error: [redacted]"
+  | Ws_rate_limit_exceeded ->
+      "handshake error: rate limit exceeded: [redacted]"
+  | Ws_rate_limit -> "handshake error: rate limit: [redacted]"
+  | Ws_invalid_request ->
+      "handshake error: invalid request: [redacted]"
+  | Ws_invalid_audio_input ->
+      "handshake error: invalid audio input: [redacted]"
+  | Ws_model_not_found ->
+      "handshake error: model not found: [redacted]"
+  | Ws_invalid_prompt -> "handshake error: invalid prompt: [redacted]"
+  | Ws_inference_hook_denied ->
+      "handshake error: inference hook denied: [redacted]"
+  | Ws_content_policy_violation ->
+      "handshake error: content policy violation"
+  | Ws_access_program_not_enabled ->
+      "handshake error: access program not enabled"
+  | Ws_strong_session_required ->
+      "handshake error: stronger sign-in required"
+  | Ws_cyber_policy -> "handshake error: cyber policy: [redacted]"
+  | Ws_bio_policy -> "handshake error: bio policy: [redacted]"
+  | Ws_misalignment_policy_violation ->
+      "handshake error: misalignment policy violation: [redacted]"
+
+(* ---- mcp_check_from_servers decision ---- *)
+
+type mcp_env_var_entry = { env_var_name : string; remote_source : bool }
+
+type mcp_server_transport =
+  | Mcp_stdio of {
+      command : string;
+      env_keys : string list;
+      env_vars : mcp_env_var_entry list;
+      cwd : string option;
+      local_environment : bool;
+      (* Classified effect results: cwd existence (local)
+         and stdio_command_resolves outcome. *)
+      cwd_exists : bool;
+      command_resolves : (unit, string) result;
+    }
+  | Mcp_streamable_http of {
+      url : string;
+      bearer_token_env_var : string option;
+      header_env_vars : string list;
+      (* mcp_http_probe_url outcome. *)
+      probe : (unit, string) result;
+    }
+
+type mcp_server_descriptor = {
+  server_name : string;
+  enabled : bool;
+  disabled_reason : bool;
+  required : bool;
+  transport : mcp_server_transport;
+}
+
+type mcp_check_decision = {
+  mcp_status : check_status;
+  mcp_summary : string;
+  mcp_details : string list;
+  mcp_remediation : string option;
+}
+
+let is_absolute_cwd cwd =
+  String.length cwd > 0
+  && (cwd.[0] = '/'
+     || (String.length cwd >= 3
+        && ((cwd.[0] >= 'A' && cwd.[0] <= 'Z')
+           || (cwd.[0] >= 'a' && cwd.[0] <= 'z'))
+        && cwd.[1] = ':'
+        && (cwd.[2] = '\\' || cwd.[2] = '/')))
+
+let mcp_check_from_servers ~env_present servers =
+  match servers with
+  | [] ->
+      {
+        mcp_status = Status_ok;
+        mcp_summary = "no MCP servers configured";
+        mcp_details = [];
+        mcp_remediation = None;
+      }
+  | _ ->
+      let disabled = ref 0 in
+      let stdio_count = ref 0 in
+      let http_count = ref 0 in
+      let invalid_config = ref [] in
+      let missing_env = ref [] in
+      let unreachable_required = ref [] in
+      let unreachable_optional = ref [] in
+      let push r v = r := !r @ [ v ] in
+      List.iter
+        (fun server ->
+          let name = server.server_name in
+          let disabled_server =
+            (not server.enabled) || server.disabled_reason
+          in
+          if disabled_server then incr disabled;
+          match server.transport with
+          | Mcp_stdio stdio ->
+              incr stdio_count;
+              if not disabled_server then begin
+                let command_is_empty =
+                  String.trim stdio.command = ""
+                in
+                if command_is_empty then
+                  push invalid_config
+                    (name ^ ": stdio command is empty");
+                if stdio.local_environment then begin
+                  (match stdio.cwd with
+                  | Some cwd when not stdio.cwd_exists ->
+                      push invalid_config
+                        (Printf.sprintf "%s: cwd does not exist (%s)"
+                           name cwd)
+                  | _ -> ());
+                  if not command_is_empty then
+                    match stdio.command_resolves with
+                    | Error err ->
+                        push invalid_config
+                          (Printf.sprintf
+                             "%s: stdio command %S is not resolvable \
+                              (%s)"
+                             name stdio.command err)
+                    | Ok () -> ()
+                end
+                else begin
+                  match stdio.cwd with
+                  | Some cwd when not (is_absolute_cwd cwd) ->
+                      push invalid_config
+                        (Printf.sprintf
+                           "%s: remote stdio cwd is not absolute (%s)"
+                           name cwd)
+                  | None ->
+                      push invalid_config
+                        (name
+                       ^ ": remote stdio requires an explicit cwd")
+                  | Some _ -> ()
+                end;
+                List.iter
+                  (fun key ->
+                    if String.trim key = "" then
+                      push invalid_config
+                        (Printf.sprintf "%s: empty env key %s" name
+                           key))
+                  stdio.env_keys;
+                List.iter
+                  (fun entry ->
+                    if entry.remote_source then begin
+                      if stdio.local_environment then
+                        push invalid_config
+                          (Printf.sprintf
+                             "%s: env_vars entry `%s` uses source \
+                              `remote`, which requires remote MCP \
+                              stdio"
+                             name entry.env_var_name)
+                    end
+                    else if not (env_present entry.env_var_name) then
+                      push missing_env
+                        (Printf.sprintf "%s: env var %s is not set"
+                           name entry.env_var_name))
+                  stdio.env_vars
+              end
+          | Mcp_streamable_http http ->
+              incr http_count;
+              if not disabled_server then begin
+                (match http.bearer_token_env_var with
+                | Some env_var when not (env_present env_var) ->
+                    push missing_env
+                      (Printf.sprintf
+                         "%s: bearer token env var %s is not set" name
+                         env_var)
+                | _ -> ());
+                List.iter
+                  (fun env_var ->
+                    if not (env_present env_var) then
+                      push missing_env
+                        (Printf.sprintf
+                           "%s: header env var %s is not set" name
+                           env_var))
+                  http.header_env_vars;
+                match http.probe with
+                | Error err ->
+                    let detail =
+                      Printf.sprintf "%s: %s (%s)" name http.url err
+                    in
+                    if server.required then
+                      push unreachable_required detail
+                    else push unreachable_optional detail
+                | Ok () -> ()
+              end)
+        servers;
+      let details =
+        [
+          Printf.sprintf "configured servers: %d"
+            (List.length servers);
+          Printf.sprintf "disabled servers: %d" !disabled;
+        ]
+        @ (if !http_count > 0 then
+             [
+               Printf.sprintf "streamable_http servers: %d"
+                 !http_count;
+             ]
+           else [])
+        @ (if !stdio_count > 0 then
+             [ Printf.sprintf "stdio servers: %d" !stdio_count ]
+           else [])
+      in
+      let hints =
+        (if !invalid_config <> [] then
+           [ "Correct the listed MCP server configuration errors." ]
+         else [])
+        @ (if !missing_env <> [] then
+             [ "Set the missing MCP env vars." ]
+           else [])
+        @
+        if !unreachable_required <> [] || !unreachable_optional <> []
+        then
+          [
+            "Check that the MCP server is running and its URL is \
+             reachable.";
+          ]
+        else []
+      in
+      let required_missing =
+        List.exists
+          (fun server ->
+            server.required
+            && List.exists
+                 (fun detail ->
+                   let prefix = server.server_name ^ ":" in
+                   String.length detail >= String.length prefix
+                   && String.sub detail 0 (String.length prefix)
+                      = prefix)
+                 (!invalid_config @ !missing_env))
+          servers
+      in
+      let details =
+        details @ !invalid_config @ !missing_env
+        @ List.map
+            (fun d -> "required reachability failed: " ^ d)
+            !unreachable_required
+        @ List.map
+            (fun d -> "optional reachability failed: " ^ d)
+            !unreachable_optional
+      in
+      let status =
+        if required_missing || !unreachable_required <> [] then
+          Status_fail
+        else if hints <> [] then Status_warning
+        else Status_ok
+      in
+      let summary =
+        match status with
+        | Status_ok -> "MCP configuration is locally consistent"
+        | Status_warning -> "MCP configuration has optional issues"
+        | Status_fail ->
+            "MCP configuration has failing required inputs or \
+             reachability"
+      in
+      {
+        mcp_status = status;
+        mcp_summary = summary;
+        mcp_details = details;
+        mcp_remediation =
+          (if status = Status_ok then None
+           else
+             Some
+               (String.concat " "
+                  (hints
+                  @ [ "Alternatively, disable the affected server." ])));
+      }
+
+(* ---- terminal_check_from_inputs decision ---- *)
+
+type terminal_issue = {
+  term_severity : check_status;
+  term_cause : string;
+  term_measured : string option;
+  term_expected : string option;
+  term_remedy : string option;
+  term_fields : string list;
+}
+
+type terminal_check_inputs = {
+  terminal_name : string;
+  term_is_dumb : bool;
+  term_program : string option;
+  terminal_version : string option;
+  term : string option;
+  multiplexer : string option;
+  env_value : string -> string option;
+  env_present : string -> bool;
+  no_color_flag : bool;
+  stdin_is_terminal : bool;
+  stdout_is_terminal : bool;
+  stderr_is_terminal : bool;
+  stream_supports_color : bool;
+  terminal_size : (int * int, string) result;
+  (* push_terminfo_details classified result: detail rows
+     plus the unreadable flag. *)
+  terminfo_details : string list;
+  terminfo_unreadable : bool;
+  tmux_details : string list;
+  windows_console_details : string list;
+}
+
+type terminal_check_decision = {
+  terminal_status : check_status;
+  terminal_summary : string;
+  terminal_details : string list;
+  terminal_issues : terminal_issue list;
+}
+
+let is_non_utf8_locale locale =
+  let locale = String.lowercase_ascii locale in
+  not (str_contains_ci locale "utf-8" || str_contains_ci locale "utf8")
+
+let color_output_summary_of_inputs inputs =
+  if
+    should_enable_color ~no_color_flag:inputs.no_color_flag
+      ~no_color_env:(inputs.env_present "NO_COLOR")
+      ~term:(inputs.env_value "TERM")
+      ~stdout_is_tty:inputs.stdout_is_terminal
+      ~stream_supports_color:inputs.stream_supports_color
+  then "enabled"
+  else
+    let reason =
+      if inputs.no_color_flag then "--no-color"
+      else if inputs.env_present "NO_COLOR" then "NO_COLOR"
+      else if inputs.env_value "TERM" = Some "dumb" then "TERM=dumb"
+      else if not inputs.stdout_is_terminal then
+        "stdout is not a terminal"
+      else if not inputs.stream_supports_color then
+        "terminal color support not detected"
+      else "disabled"
+    in
+    "disabled (" ^ reason ^ ")"
+
+let terminal_size_issues inputs =
+  let issues = ref [] in
+  let push issue = issues := !issues @ [ issue ] in
+  (match inputs.terminal_size with
+  | Ok (columns, rows) ->
+      if columns > 0 && columns < narrow_terminal_columns then
+        push
+          {
+            term_severity = Status_warning;
+            term_cause =
+              Printf.sprintf
+                "width %d cols - output may wrap (recommended >=80)"
+                columns;
+            term_measured =
+              Some (Printf.sprintf "%d x %d" columns rows);
+            term_expected =
+              Some
+                (Printf.sprintf ">= %d columns"
+                   narrow_terminal_columns);
+            term_remedy =
+              Some "resize the window to at least 80 columns";
+            term_fields = [ "terminal size" ];
+          };
+      if rows > 0 && rows < narrow_terminal_rows then
+        push
+          {
+            term_severity = Status_warning;
+            term_cause =
+              Printf.sprintf
+                "height %d rows - content may scroll off \
+                 (recommended >=24)"
+                rows;
+            term_measured =
+              Some (Printf.sprintf "%d x %d" columns rows);
+            term_expected =
+              Some (Printf.sprintf ">= %d rows" narrow_terminal_rows);
+            term_remedy =
+              Some "resize the window to at least 24 rows";
+            term_fields = [ "terminal size" ];
+          }
+  | Error _ -> ());
+  let env_dimension name =
+    match inputs.env_value name with
+    | Some raw -> int_of_string_opt (String.trim raw)
+    | None -> None
+  in
+  (match env_dimension "COLUMNS" with
+  | Some columns when columns > 0 && columns < narrow_terminal_columns
+    ->
+      push
+        {
+          term_severity = Status_warning;
+          term_cause =
+            Printf.sprintf
+              "COLUMNS=%d - output may wrap (recommended >=80)"
+              columns;
+          term_measured = Some (Printf.sprintf "%d columns" columns);
+          term_expected =
+            Some
+              (Printf.sprintf ">= %d columns" narrow_terminal_columns);
+          term_remedy = Some "resize the window to at least 80 columns";
+          term_fields = [ "COLUMNS" ];
+        }
+  | _ -> ());
+  (match env_dimension "LINES" with
+  | Some rows when rows > 0 && rows < narrow_terminal_rows ->
+      push
+        {
+          term_severity = Status_warning;
+          term_cause =
+            Printf.sprintf
+              "LINES=%d - content may scroll off (recommended >=24)"
+              rows;
+          term_measured = Some (Printf.sprintf "%d rows" rows);
+          term_expected =
+            Some (Printf.sprintf ">= %d rows" narrow_terminal_rows);
+          term_remedy = Some "resize the window to at least 24 rows";
+          term_fields = [ "LINES" ];
+        }
+  | _ -> ());
+  !issues
+
+let terminal_check_from_inputs inputs =
+  let env_rows names =
+    List.filter_map
+      (fun name ->
+        match inputs.env_value name with
+        | Some value -> Some (name ^ ": " ^ value)
+        | None ->
+            if inputs.env_present name then Some (name ^ ": present")
+            else None)
+      names
+  in
+  let locale = effective_locale inputs.env_value in
+  let details =
+    [ "terminal: " ^ inputs.terminal_name ]
+    @ (match inputs.term_program with
+      | Some v -> [ "TERM_PROGRAM: " ^ v ]
+      | None -> [])
+    @ (match inputs.terminal_version with
+      | Some v -> [ "terminal version: " ^ v ]
+      | None -> [])
+    @ (match inputs.term with
+      | Some v -> [ "TERM: " ^ v ]
+      | None -> [])
+    @ (match inputs.multiplexer with
+      | Some v -> [ "multiplexer: " ^ v ]
+      | None -> [])
+    @ [
+        Printf.sprintf "stdin is terminal: %b"
+          inputs.stdin_is_terminal;
+        Printf.sprintf "stdout is terminal: %b"
+          inputs.stdout_is_terminal;
+        Printf.sprintf "stderr is terminal: %b"
+          inputs.stderr_is_terminal;
+      ]
+    @ [
+        (match inputs.terminal_size with
+        | Ok (columns, rows) ->
+            Printf.sprintf "terminal size: %dx%d" columns rows
+        | Error err ->
+            Printf.sprintf "terminal size: unavailable (%s)" err);
+      ]
+    @ env_rows terminal_dimension_env_vars
+    @ [ "color output: " ^ color_output_summary_of_inputs inputs ]
+    @ env_rows color_env_vars @ inputs.terminfo_details
+    @ (match locale with
+      | Some l -> [ "effective locale: " ^ l ]
+      | None -> [])
+    @ push_presence_env_values inputs.env_present
+        remote_terminal_env_vars
+    @ inputs.tmux_details @ inputs.windows_console_details
+  in
+  let issues = ref [] in
+  let push issue = issues := !issues @ [ issue ] in
+  if inputs.term_is_dumb then
+    push
+      (if inputs.stdin_is_terminal || inputs.stdout_is_terminal then
+         {
+           term_severity = Status_fail;
+           term_cause =
+             "TERM=dumb - colors and cursor control are disabled";
+           term_measured = Some "TERM=dumb";
+           term_expected =
+             Some "TERM=xterm-256color or another real terminal type";
+           term_remedy =
+             Some "set TERM to a real value, for example xterm-256color";
+           term_fields = [ "TERM" ];
+         }
+       else
+         {
+           term_severity = Status_warning;
+           term_cause =
+             "TERM=dumb - colors and cursor control are disabled in \
+              this non-interactive run";
+           term_measured = Some "TERM=dumb";
+           term_expected = None;
+           term_remedy = None;
+           term_fields = [ "TERM" ];
+         });
+  (match locale with
+  | Some locale when is_non_utf8_locale locale ->
+      push
+        {
+          term_severity = Status_warning;
+          term_cause =
+            "locale is not UTF-8 - unicode glyphs may render \
+             incorrectly";
+          term_measured = Some locale;
+          term_expected = Some "UTF-8 locale, for example en_US.UTF-8";
+          term_remedy =
+            Some "export LANG=en_US.UTF-8 or another UTF-8 locale";
+          term_fields = [ "effective locale" ];
+        }
+  | _ -> ());
+  if inputs.terminfo_unreadable then
+    push
+      {
+        term_severity = Status_fail;
+        term_cause =
+          "TERMINFO unreadable - terminal capabilities are unknown";
+        term_measured = None;
+        term_expected = Some "readable terminfo file or directory";
+        term_remedy =
+          Some "check that $TERMINFO points to a readable directory";
+        term_fields = [ "TERMINFO"; "TERMINFO_DIRS entry" ];
+      };
+  List.iter push (terminal_size_issues inputs);
+  (* Stable sort by descending severity (upstream
+     sort_by_key Reverse(severity) is stable). *)
+  let rank = function
+    | Status_fail -> 2
+    | Status_warning -> 1
+    | Status_ok -> 0
+  in
+  let issues =
+    List.stable_sort
+      (fun a b -> compare (rank b.term_severity) (rank a.term_severity))
+      !issues
+  in
+  let status =
+    List.fold_left
+      (fun acc issue ->
+        if rank issue.term_severity > rank acc then issue.term_severity
+        else acc)
+      Status_ok issues
+  in
+  {
+    terminal_status = status;
+    terminal_summary =
+      (match issues with
+      | first :: _ -> first.term_cause
+      | [] -> "terminal metadata was detected");
+    terminal_details = details;
+    terminal_issues = issues;
+  }

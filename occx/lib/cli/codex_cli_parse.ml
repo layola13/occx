@@ -58,6 +58,7 @@ module Residual_semantics = Codex_cli_residual_semantics
 module Census_recheck = Codex_cli_census_recheck
 module Scan_registry_census = Codex_cli_scan_registry_census
 module Doctor_assembly = Codex_cli_doctor_assembly
+module Effect_decisions = Codex_cli_effect_decisions
 module Subcommand_driver = Codex_cli_subcommand_driver
 
 type outcome = Codex_clap.outcome =

@@ -1630,7 +1630,7 @@ let () =
        Doctor_assembly.sandbox_helpers_check
          { inputs with Doctor_assembly.approval_policy = "on-request" } in
      Unix.putenv "NO_COLOR" "1";
-     let terminal = Doctor_assembly.terminal_check () in
+     let terminal = Doctor_assembly.terminal_check inputs in
      (not
         (List.mem "model provider requires OpenAI auth: true" auth.details))
      && List.mem "model provider requires OpenAI auth: false"
@@ -2378,5 +2378,781 @@ let () =
     (Snapshot_tests_handoff.integration_test_count = 288);
 
 
+  (* fix16: upstream cli unit-test semantics subset (doctor /
+     mcp / plugin / marketplace / exec-cli / main main-paths).
+     Assertions mirror upstream input->output/status/error
+     semantics, not test shape. *)
+  let module Probe = Doctor_probe_plans in
+  check "unit overall_status_prefers_fail"
+    (Doctor.overall_status
+       [
+         Doctor.check ~id:"a" ~category:"config" ~status:Doctor.Warning
+           ~summary:"warning";
+         Doctor.check ~id:"b" ~category:"auth" ~status:Doctor.Fail
+           ~summary:"fail";
+       ]
+     = Doctor.Fail);
+  check "unit startup_warning_counts_group_known_sources"
+    (Probe.startup_warning_count_details
+       [
+         "Skipped loading 2 skill(s) due to invalid SKILL.md files.";
+         "[features].codex_hooks is deprecated. Use [features].hooks \
+          instead.";
+         "plugin example failed to load";
+         "MCP server example failed to start";
+       ]
+     = [
+         "startup warnings: 4";
+         "startup warning skills: 1";
+         "startup warning hooks: 1";
+         "startup warning plugins: 1";
+         "startup warning MCP: 1";
+         "startup warning deprecated: 1";
+       ]);
+  check "unit websocket_error_detail categories no wire values"
+    (List.map Probe.websocket_error_detail
+       [
+         Probe.Ws_transport_http "403 Forbidden";
+         Probe.Ws_transport_network;
+         Probe.Ws_transport_build;
+         Probe.Ws_api_status "401 Unauthorized";
+         Probe.Ws_stream;
+         Probe.Ws_response_incomplete;
+         Probe.Ws_retryable;
+         Probe.Ws_rate_limit_exceeded;
+         Probe.Ws_rate_limit;
+         Probe.Ws_invalid_request;
+         Probe.Ws_invalid_audio_input;
+         Probe.Ws_model_not_found;
+         Probe.Ws_invalid_prompt;
+         Probe.Ws_content_policy_violation;
+         Probe.Ws_access_program_not_enabled;
+         Probe.Ws_strong_session_required;
+         Probe.Ws_cyber_policy;
+         Probe.Ws_bio_policy;
+         Probe.Ws_misalignment_policy_violation;
+       ]
+     = [
+         "handshake transport error: http 403 Forbidden: [redacted]";
+         "handshake transport error: network error: [redacted]";
+         "handshake transport error: request build error: [redacted]";
+         "handshake API error: 401 Unauthorized [redacted]";
+         "handshake stream error: [redacted]";
+         "handshake error: incomplete response: [redacted]";
+         "handshake error: retryable error: [redacted]";
+         "handshake error: rate limit exceeded: [redacted]";
+         "handshake error: rate limit: [redacted]";
+         "handshake error: invalid request: [redacted]";
+         "handshake error: invalid audio input: [redacted]";
+         "handshake error: model not found: [redacted]";
+         "handshake error: invalid prompt: [redacted]";
+         "handshake error: content policy violation";
+         "handshake error: access program not enabled";
+         "handshake error: stronger sign-in required";
+         "handshake error: cyber policy: [redacted]";
+         "handshake error: bio policy: [redacted]";
+         "handshake error: misalignment policy violation: [redacted]";
+       ]
+    && Probe.close_reason_detail "private-close-reason"
+       = "present (redacted)");
+  check "unit redacted_json_report sanitizes details"
+    (let report =
+       Doctor.report_from_checks ~generated_at:"0s since unix epoch"
+         ~codex_version:"0.0.0"
+         [
+           Doctor.with_details
+             (Doctor.check ~id:"system.environment" ~category:"system"
+                ~status:Doctor.Ok_status ~summary:"OS language en-US")
+             [
+               "VISUAL: code --wait";
+               "EDITOR: env AWS_ACCESS_KEY_ID=AKIAEXAMPLE vim";
+               "LESS: -FRX";
+             ];
+           Doctor.with_details
+             (Doctor.check ~id:"mcp.config" ~category:"mcp"
+                ~status:Doctor.Warning
+                ~summary:"MCP configuration has optional issues")
+             [
+               "optional reachability failed: remote: \
+                https://user:pass@example.com/mcp?x=abc (connect \
+                failed)";
+               "duplicate: one";
+               "duplicate: two";
+               "freeform note";
+             ];
+         ]
+     in
+     let json = Doctor.report_to_json report in
+     (not (contains json "user:pass"))
+     && (not (contains json "x=abc"))
+     && (not (contains json "AKIAEXAMPLE"))
+     && (not (contains json "code --wait"))
+     && contains json "https://example.com/mcp"
+     && contains json "\"VISUAL\": \"set\""
+     && contains json "\"duplicate\": ["
+     && contains json "\"notes\": [");
+  let mcp_http ~required ~probe ?bearer () : Probe.mcp_server_descriptor
+      =
+    {
+      Probe.server_name = "srv";
+      enabled = true;
+      disabled_reason = false;
+      required;
+      transport =
+        Probe.Mcp_streamable_http
+          {
+            url = "http://127.0.0.1:9/mcp";
+            bearer_token_env_var = bearer;
+            header_env_vars = [];
+            probe;
+          };
+    }
+  in
+  let mcp_stdio ?(local = true) ?cwd ?(env_vars = [])
+      ?(resolves = Ok ()) ~required command :
+      Probe.mcp_server_descriptor =
+    {
+      Probe.server_name = "srv";
+      enabled = true;
+      disabled_reason = false;
+      required;
+      transport =
+        Probe.Mcp_stdio
+          {
+            command;
+            env_keys = [];
+            env_vars;
+            cwd;
+            local_environment = local;
+            cwd_exists = true;
+            command_resolves = resolves;
+          };
+    }
+  in
+  let no_env _ = false in
+  check "unit mcp_check_ignores_disabled_servers"
+    (let d =
+       Probe.mcp_check_from_servers ~env_present:no_env
+         [
+           {
+             (mcp_http ~required:true ~probe:(Error "connect failed")
+                ~bearer:"CODEX_DOCTOR_DISABLED_MCP_TOKEN" ())
+             with
+             Probe.enabled = false;
+           };
+         ]
+     in
+     d.Probe.mcp_status = Probe.Status_ok
+     && d.Probe.mcp_summary
+        = "MCP configuration is locally consistent"
+     && List.mem "disabled servers: 1" d.Probe.mcp_details
+     && List.for_all
+          (fun detail ->
+            (not (contains detail "CODEX_DOCTOR_DISABLED_MCP_TOKEN"))
+            && not (contains detail "reachability failed"))
+          d.Probe.mcp_details);
+  check "unit mcp_check_warns_for_optional_http_reachability"
+    (let d =
+       Probe.mcp_check_from_servers ~env_present:no_env
+         [ mcp_http ~required:false ~probe:(Error "connect failed") () ]
+     in
+     d.Probe.mcp_status = Probe.Status_warning
+     && d.Probe.mcp_summary = "MCP configuration has optional issues"
+     && d.Probe.mcp_remediation
+        = Some
+            "Check that the MCP server is running and its URL is \
+             reachable. Alternatively, disable the affected server."
+     && List.exists
+          (fun detail ->
+            contains detail "optional reachability failed: srv:")
+          d.Probe.mcp_details);
+  check "unit mcp_check_reports_both_missing_token_and_unreachable"
+    (let d =
+       Probe.mcp_check_from_servers ~env_present:no_env
+         [
+           mcp_http ~required:true ~probe:(Error "connect failed")
+             ~bearer:"CODEX_DOCTOR_MISSING_MCP_TOKEN" ();
+         ]
+     in
+     d.Probe.mcp_status = Probe.Status_fail
+     && d.Probe.mcp_remediation
+        = Some
+            "Set the missing MCP env vars. Check that the MCP server \
+             is running and its URL is reachable. Alternatively, \
+             disable the affected server.");
+  check "unit mcp_check_fails_required_remote_stdio_env_var"
+    (let d =
+       Probe.mcp_check_from_servers ~env_present:no_env
+         [
+           mcp_stdio ~required:true
+             ~env_vars:
+               [
+                 {
+                   Probe.env_var_name = "REMOTE_ONLY_TOKEN";
+                   remote_source = true;
+                 };
+               ]
+             "/bin/echo";
+         ]
+     in
+     d.Probe.mcp_status = Probe.Status_fail
+     && List.exists
+          (fun detail ->
+            contains detail
+              "env_vars entry `REMOTE_ONLY_TOKEN` uses source \
+               `remote`, which requires remote MCP stdio")
+          d.Probe.mcp_details);
+  check "unit mcp_check_does_not_probe_environment_stdio_on_host"
+    (let d =
+       Probe.mcp_check_from_servers ~env_present:no_env
+         [
+           mcp_stdio ~required:true ~local:false
+             ~cwd:"C:\\plugins\\demo"
+             ~env_vars:
+               [
+                 {
+                   Probe.env_var_name = "REMOTE_ONLY_TOKEN";
+                   remote_source = true;
+                 };
+               ]
+             ~resolves:(Error "not found on PATH")
+             "remote-only-command";
+         ]
+     in
+     d.Probe.mcp_status = Probe.Status_ok
+     && d.Probe.mcp_summary
+        = "MCP configuration is locally consistent");
+  check "unit mcp_check_fails_required_missing_stdio_command"
+    (let d =
+       Probe.mcp_check_from_servers ~env_present:no_env
+         [
+           mcp_stdio ~required:true
+             ~resolves:(Error "not found on PATH")
+             "definitely-missing-codex-doctor-mcp";
+         ]
+     in
+     d.Probe.mcp_status = Probe.Status_fail
+     && d.Probe.mcp_summary
+        = "MCP configuration has failing required inputs or \
+           reachability"
+     && d.Probe.mcp_remediation
+        = Some
+            "Correct the listed MCP server configuration errors. \
+             Alternatively, disable the affected server."
+     && List.exists
+          (fun detail ->
+            contains detail
+              "stdio command \"definitely-missing-codex-doctor-mcp\" \
+               is not resolvable")
+          d.Probe.mcp_details);
+  check "unit mcp_check_validates_remote_stdio_cwd"
+    (let missing =
+       {
+         (mcp_stdio ~required:true ~local:false "echo") with
+         Probe.server_name = "missing";
+       }
+     in
+     let relative =
+       {
+         (mcp_stdio ~required:true ~local:false ~cwd:"relative" "echo")
+         with
+         Probe.server_name = "relative";
+       }
+     in
+     let d =
+       Probe.mcp_check_from_servers ~env_present:no_env
+         [ missing; relative ]
+     in
+     d.Probe.mcp_status = Probe.Status_fail
+     && List.mem "missing: remote stdio requires an explicit cwd"
+          d.Probe.mcp_details
+     && List.mem
+          "relative: remote stdio cwd is not absolute (relative)"
+          d.Probe.mcp_details);
+  check "unit stored_auth_validation semantics"
+    (let api_key_auth =
+       {
+         Probe.empty_stored_auth with
+         Probe.auth_mode = Some Probe.Api_key;
+       }
+     in
+     Probe.stored_auth_issues api_key_auth no_env
+     = [ "API key auth is missing an API key" ]
+     && Probe.stored_auth_issues api_key_auth
+          (fun name -> name = "OPENAI_API_KEY")
+        = []
+     && Probe.stored_auth_issues Probe.empty_stored_auth no_env
+        = [
+            "ChatGPT auth is missing token data";
+            "ChatGPT auth is missing refresh metadata";
+          ]
+     && Probe.stored_auth_mode
+          {
+            Probe.empty_stored_auth with
+            Probe.personal_access_token = Some "pat";
+          }
+        = "personal_access_token"
+     && Probe.stored_auth_issues
+          {
+            Probe.empty_stored_auth with
+            Probe.auth_mode = Some Probe.Personal_access_token;
+          }
+          no_env
+        = [
+            "personal access token auth is missing a personal access \
+             token";
+          ]);
+  check "unit provider_reachability mode and plans"
+    (let mode = Probe.provider_auth_reachability_mode_from_auth in
+     let api_key_auth =
+       {
+         Probe.empty_stored_auth with
+         Probe.auth_mode = Some Probe.Api_key;
+       }
+     in
+     let chatgpt_auth =
+       {
+         Probe.empty_stored_auth with
+         Probe.auth_mode = Some Probe.Chatgpt;
+       }
+     in
+     mode ~requires_openai_auth:true ~provider_env_key:None
+       ~provider_base_url:None ~env_present:no_env
+       ~stored_auth:(Some api_key_auth)
+     = Probe.Api_key_mode
+     && mode ~requires_openai_auth:true ~provider_env_key:None
+          ~provider_base_url:(Some "https://custom.example/v1")
+          ~env_present:(fun n -> n = "OPENAI_API_KEY")
+          ~stored_auth:(Some chatgpt_auth)
+        = Probe.Chatgpt_mode
+     && mode ~requires_openai_auth:true
+          ~provider_env_key:(Some "OPENAI_API_KEY")
+          ~provider_base_url:(Some "https://custom.example/v1")
+          ~env_present:(fun n -> n = "OPENAI_API_KEY")
+          ~stored_auth:(Some chatgpt_auth)
+        = Probe.Api_key_mode
+     &&
+     let azure =
+       Probe.provider_reachability_plan_from_parts
+         ~mode:Probe.Not_required ~provider_id:"azure"
+         ~provider_name:"azure"
+         ~provider_base_url:
+           (Some "https://example.openai.azure.com/openai/v1")
+         ~provider_query_params:None ~is_amazon_bedrock:false
+         ~is_azure_responses_provider:true
+         ~chatgpt_base_url:"https://chatgpt.com/backend-api/"
+     in
+     azure.Probe.description = "provider auth"
+     && (match azure.Probe.endpoints with
+        | [ e ] ->
+            e.Probe.label = "azure API"
+            && e.Probe.url
+               = "https://example.openai.azure.com/openai/v1/responses"
+            && e.Probe.required && e.Probe.route_probe_url = None
+        | _ -> false)
+     &&
+     let custom =
+       Probe.provider_reachability_plan_from_parts
+         ~mode:Probe.Chatgpt_mode ~provider_id:"custom"
+         ~provider_name:"Custom"
+         ~provider_base_url:(Some "https://example.com/openai/v1/")
+         ~provider_query_params:(Some [ ("api-version", "2026-01-01") ])
+         ~is_amazon_bedrock:false ~is_azure_responses_provider:false
+         ~chatgpt_base_url:"https://chatgpt.com/backend-api/"
+     in
+     (match custom.Probe.endpoints with
+     | [ e ] ->
+         e.Probe.url
+         = "https://example.com/openai/v1/responses?api-version=2026-01-01"
+         && e.Probe.route_probe_url
+            = Some
+                "https://example.com/openai/v1/models?api-version=2026-01-01"
+     | _ -> false)
+     &&
+     let bedrock =
+       Probe.provider_reachability_plan_from_parts
+         ~mode:Probe.Not_required ~provider_id:"amazon-bedrock"
+         ~provider_name:"Amazon Bedrock"
+         ~provider_base_url:
+           (Some
+              "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1")
+         ~provider_query_params:None ~is_amazon_bedrock:true
+         ~is_azure_responses_provider:false
+         ~chatgpt_base_url:"https://chatgpt.com/backend-api/"
+     in
+     (match bedrock.Probe.endpoints with
+     | [ e ] -> e.Probe.route_probe_url = None
+     | _ -> false)
+     &&
+     let api_key_plan =
+       Probe.provider_reachability_plan_from_parts
+         ~mode:Probe.Api_key_mode ~provider_id:"openai"
+         ~provider_name:"OpenAI" ~provider_base_url:None
+         ~provider_query_params:None ~is_amazon_bedrock:false
+         ~is_azure_responses_provider:false
+         ~chatgpt_base_url:"https://chatgpt.com/backend-api/"
+     in
+     (match api_key_plan.Probe.endpoints with
+     | [ e ] ->
+         e.Probe.url = "https://api.openai.com/v1/responses"
+         && e.Probe.route_probe_url
+            = Some "https://api.openai.com/v1/models"
+     | _ -> false)
+     && (match Probe.default_reachability_plan.Probe.endpoints with
+        | [ e ] ->
+            e.Probe.label = "ChatGPT"
+            && e.Probe.url
+               = "https://chatgpt.com/backend-api/codex/responses"
+            && e.Probe.route_probe_url = None
+        | _ -> false)
+     && Probe.provider_reachability_outcome ~required_failures:0
+          ~warnings:1
+        = ( Probe.Status_warning,
+            "provider endpoint checks returned warnings" )
+     && Probe.provider_reachability_outcome ~required_failures:1
+          ~warnings:0
+        = ( Probe.Status_fail,
+            "one or more required provider endpoints are unreachable \
+             over HTTP" )
+     && Probe.route_probe_outcome_of_status (Ok 404)
+        = Probe.Route_fail "HTTP 404"
+     && Probe.route_probe_outcome_of_status (Ok 401)
+        = Probe.Route_ok "HTTP 401");
+  check "unit rollout_stats plain and compressed files"
+    (Probe.is_rollout_file "rollout-2026-05-13T00-00-00-test.jsonl"
+     && Probe.is_rollout_file
+          "rollout-2026-05-13T00-00-00-test.jsonl.zst"
+     && not (Probe.is_rollout_file "not-a-rollout.jsonl.zst")
+     && not
+          (Probe.is_rollout_file
+             "rollout-2026-05-13T01-00-00-compressed.jsonl.zst.tmp")
+     && Probe.rollout_stats_details
+          ~active:{ Probe.files = 3; total_bytes = 15; error = None }
+          ~archived:{ Probe.files = 1; total_bytes = 4; error = None }
+        = [
+            "active rollout files: 3 files, 15 total bytes, 5 average \
+             bytes";
+            "archived rollout files: 1 files, 4 total bytes, 4 \
+             average bytes";
+          ]);
+  check "unit executable_path_exists rejects non-executable"
+    (Probe.executable_path_exists ~unix:true "/tmp/x"
+       (Probe.Metadata_file 0o600)
+     <> Ok ()
+     && Probe.executable_path_exists ~unix:true "/tmp/x"
+          (Probe.Metadata_file 0o700)
+        = Ok ());
+  check "unit should_enable_color respects terminal inputs"
+    (Probe.should_enable_color ~no_color_flag:false ~no_color_env:false
+       ~term:(Some "xterm-256color") ~stdout_is_tty:true
+       ~stream_supports_color:true
+     && not
+          (Probe.should_enable_color ~no_color_flag:true
+             ~no_color_env:false ~term:(Some "xterm-256color")
+             ~stdout_is_tty:true ~stream_supports_color:true)
+     && not
+          (Probe.should_enable_color ~no_color_flag:false
+             ~no_color_env:true ~term:(Some "xterm-256color")
+             ~stdout_is_tty:true ~stream_supports_color:true)
+     && not
+          (Probe.should_enable_color ~no_color_flag:false
+             ~no_color_env:false ~term:(Some "dumb") ~stdout_is_tty:true
+             ~stream_supports_color:true)
+     && not
+          (Probe.should_enable_color ~no_color_flag:false
+             ~no_color_env:false ~term:(Some "xterm-256color")
+             ~stdout_is_tty:false ~stream_supports_color:true));
+  let term_inputs ?(env = [ ("TERM", "xterm-256color") ]) () :
+      Probe.terminal_check_inputs =
+    {
+      Probe.terminal_name = "unknown";
+      term_is_dumb = false;
+      term_program = None;
+      terminal_version = None;
+      term = Some "xterm-256color";
+      multiplexer = None;
+      env_value = (fun name -> List.assoc_opt name env);
+      env_present = (fun name -> List.mem_assoc name env);
+      no_color_flag = false;
+      stdin_is_terminal = true;
+      stdout_is_terminal = true;
+      stderr_is_terminal = true;
+      stream_supports_color = true;
+      terminal_size = Ok (120, 40);
+      terminfo_details = [];
+      terminfo_unreadable = false;
+      tmux_details = [];
+      windows_console_details = [];
+    }
+  in
+  check "unit terminal_check_dumb_requires_interactive_stream"
+    (let dumb stdin stdout stderr =
+       Probe.terminal_check_from_inputs
+         {
+           (term_inputs ~env:[ ("TERM", "dumb") ] ()) with
+           Probe.term_is_dumb = true;
+           term = Some "dumb";
+           stdin_is_terminal = stdin;
+           stdout_is_terminal = stdout;
+           stderr_is_terminal = stderr;
+         }
+     in
+     (dumb false false false).Probe.terminal_status
+     = Probe.Status_warning
+     && (dumb false false true).Probe.terminal_status
+        = Probe.Status_warning
+     && (dumb false true false).Probe.terminal_status
+        = Probe.Status_fail
+     && (dumb true false false).Probe.terminal_status
+        = Probe.Status_fail
+     && (match (dumb false true false).Probe.terminal_issues with
+        | [ issue ] ->
+            issue.Probe.term_remedy
+            = Some "set TERM to a real value, for example xterm-256color"
+            && issue.Probe.term_expected
+               = Some "TERM=xterm-256color or another real terminal type"
+        | _ -> false)
+     && (match (dumb false false false).Probe.terminal_issues with
+        | [ issue ] -> issue.Probe.term_remedy = None
+        | _ -> false));
+  check "unit terminal_check narrow declared locale terminfo remote"
+    (let narrow =
+       Probe.terminal_check_from_inputs
+         { (term_inputs ()) with Probe.terminal_size = Ok (79, 24) }
+     in
+     narrow.Probe.terminal_status = Probe.Status_warning
+     && narrow.Probe.terminal_summary
+        = "width 79 cols - output may wrap (recommended >=80)"
+     &&
+     let declared =
+       Probe.terminal_check_from_inputs
+         (term_inputs
+            ~env:[ ("TERM", "xterm-256color"); ("COLUMNS", "60") ]
+            ())
+     in
+     declared.Probe.terminal_status = Probe.Status_warning
+     && declared.Probe.terminal_summary
+        = "COLUMNS=60 - output may wrap (recommended >=80)"
+     && List.mem "COLUMNS: 60" declared.Probe.terminal_details
+     &&
+     let locale =
+       Probe.terminal_check_from_inputs
+         (term_inputs
+            ~env:[ ("TERM", "xterm-256color"); ("LANG", "C") ]
+            ())
+     in
+     locale.Probe.terminal_status = Probe.Status_warning
+     && locale.Probe.terminal_summary
+        = "locale is not UTF-8 - unicode glyphs may render incorrectly"
+     && List.mem "effective locale: C" locale.Probe.terminal_details
+     &&
+     let terminfo =
+       Probe.terminal_check_from_inputs
+         {
+           (term_inputs
+              ~env:
+                [
+                  ("TERM", "dumb");
+                  ("LANG", "C");
+                  ("TERMINFO", "/nonexistent-terminfo");
+                ]
+              ())
+           with
+           Probe.term_is_dumb = true;
+           term = Some "dumb";
+           stdin_is_terminal = false;
+           stdout_is_terminal = false;
+           terminfo_details =
+             [ "TERMINFO: /nonexistent-terminfo (missing)" ];
+           terminfo_unreadable = true;
+         }
+     in
+     terminfo.Probe.terminal_status = Probe.Status_fail
+     && terminfo.Probe.terminal_summary
+        = "TERMINFO unreadable - terminal capabilities are unknown"
+     &&
+     let remote =
+       Probe.terminal_check_from_inputs
+         (term_inputs
+            ~env:
+              [
+                ("TERM", "xterm-256color");
+                ("SSH_CONNECTION", "10.0.0.1 1 10.0.0.2 22");
+              ]
+            ())
+     in
+     List.mem "SSH_CONNECTION: present" remote.Probe.terminal_details
+     && List.for_all
+          (fun d -> not (contains d "10.0.0.1"))
+          remote.Probe.terminal_details
+     &&
+     let tmux =
+       Probe.terminal_check_from_inputs
+         { (term_inputs ()) with Probe.multiplexer = Some "tmux" }
+     in
+     tmux.Probe.terminal_status = Probe.Status_ok
+     && tmux.Probe.terminal_summary = "terminal metadata was detected");
+  check "unit color_output_summary disabled reasons"
+    (Probe.color_output_summary_of_inputs
+       { (term_inputs ()) with Probe.no_color_flag = true }
+     = "disabled (--no-color)"
+     && Probe.color_output_summary_of_inputs
+          {
+            (term_inputs ~env:[ ("TERM", "xterm-256color") ] ()) with
+            Probe.env_present =
+              (fun name -> name = "NO_COLOR" || name = "TERM");
+          }
+        = "disabled (NO_COLOR)"
+     && Probe.color_output_summary_of_inputs
+          (term_inputs ~env:[ ("TERM", "dumb") ] ())
+        = "disabled (TERM=dumb)"
+     && Probe.color_output_summary_of_inputs
+          { (term_inputs ()) with Probe.stdout_is_terminal = false }
+        = "disabled (stdout is not a terminal)");
+  check "unit plugin_list broken pipe success other errors kept"
+    (Effect_decisions.plugin_list_write_outcome (Ok ()) = Ok ()
+     && Effect_decisions.plugin_list_write_outcome
+          (Error `Broken_pipe)
+        = Ok ()
+     && Effect_decisions.plugin_list_write_outcome
+          (Error (`Other "output failed"))
+        = Error "output failed");
+  check "unit marketplace sparse before after repeated"
+    (let before =
+       expect_parsed "sparse before"
+         [
+           "plugin";
+           "marketplace";
+           "add";
+           "--sparse";
+           "plugins/foo";
+           "owner/repo";
+         ]
+     in
+     let after =
+       expect_parsed "sparse after"
+         [
+           "plugin";
+           "marketplace";
+           "add";
+           "owner/repo";
+           "--sparse";
+           "plugins/foo";
+         ]
+     in
+     let repeated =
+       expect_parsed "sparse repeated"
+         [
+           "plugin";
+           "marketplace";
+           "add";
+           "--sparse";
+           "plugins/foo";
+           "--sparse";
+           "skills/bar";
+           "owner/repo";
+         ]
+     in
+     Clap.get_positional before "source" = Some "owner/repo"
+     && Clap.get_all before "sparse_paths" = [ "plugins/foo" ]
+     && Clap.get_positional after "source" = Some "owner/repo"
+     && Clap.get_all after "sparse_paths" = [ "plugins/foo" ]
+     && Clap.get_all repeated "sparse_paths"
+        = [ "plugins/foo"; "skills/bar" ]);
+  check "unit marketplace upgrade optional remove name"
+    (let upgrade_all =
+       expect_parsed "upgrade all" [ "plugin"; "marketplace"; "upgrade" ]
+     in
+     let upgrade_one =
+       expect_parsed "upgrade one"
+         [ "plugin"; "marketplace"; "upgrade"; "debug" ]
+     in
+     let remove =
+       expect_parsed "remove one"
+         [ "plugin"; "marketplace"; "remove"; "debug" ]
+     in
+     Clap.get_positional upgrade_all "marketplace_name" = None
+     && Clap.get_positional upgrade_one "marketplace_name" = Some "debug"
+     && Clap.get_positional remove "marketplace_name" = Some "debug");
+  check "unit oauth_client_secret requires url and client id"
+    (match
+       parse
+         [
+           "mcp";
+           "add";
+           "private";
+           "--oauth-client-secret";
+           "cli-secret-marker";
+           "--url";
+           "https://example.com/mcp";
+         ]
+     with
+    | Error msg ->
+        contains msg "--oauth-client-id"
+        && not (contains msg "cli-secret-marker")
+    | _ -> false);
+  check "unit exec resume fork isolation worktree parse"
+    (let resume =
+       expect_parsed "exec resume global flags"
+         [
+           "exec";
+           "resume";
+           "--last";
+           "--json";
+           "--model";
+           "gpt-5.2-codex";
+           "--skip-git-repo-check";
+           "--ephemeral";
+           "--ignore-user-config";
+           "--ignore-rules";
+           "echo prompt";
+         ]
+     in
+     let fork =
+       expect_parsed "exec fork global flags"
+         [
+           "exec";
+           "fork";
+           "session-123";
+           "--json";
+           "--ephemeral";
+           "continue";
+         ]
+     in
+     let isolation =
+       expect_parsed "exec isolation"
+         [ "exec"; "--ignore-user-config"; "--ignore-rules"; "summarize" ]
+     in
+     let worktree_after =
+       expect_parsed "worktree after fork"
+         [ "exec"; "fork"; "session-id"; "--worktree" ]
+     in
+     let worktree_before =
+       expect_parsed "worktree before fork"
+         [ "exec"; "--worktree"; "fork"; "session-id" ]
+     in
+     Clap.get_flag resume "ephemeral"
+     && Clap.get_flag resume "ignore_user_config"
+     && Clap.get_flag fork "json"
+     && Clap.get_flag isolation "ignore_rules"
+     && Clap.get_flag worktree_after "worktree"
+     && Clap.get_flag worktree_before "worktree");
+  expect_error "unit approve_for_me conflicts sandbox"
+    [ "exec"; "--approve-for-me"; "--sandbox"; "read-only"; "summarize" ]
+    "cannot be used with";
+  check "unit main marketplace top-level and responses prompt"
+    ((match parse [ "marketplace"; "list" ] with
+     | Error _ -> true
+     | Parsed m -> Clap.get_positional m "prompt" = Some "marketplace"
+     | _ -> false)
+    &&
+    match parse [ "responses" ] with
+    | Parsed m -> Clap.get_positional m "prompt" = Some "responses"
+    | _ -> false);
+
+  expect_error "unit profile_v2 rejects non-plain names"
+    [ "--profile"; "../evil"; "doctor" ] "pass a plain name";
+  expect_error "unit app_server listen invalid url"
+    [ "app-server"; "--listen"; "bogus://x" ] "unsupported --listen URL";
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
