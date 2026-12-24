@@ -13856,6 +13856,154 @@ let () =
           (fun (a : Expect26_tools.expect_attr) -> a.lints <> [])
           Expect26_tools.all_attrs)
 
+(* ---- round 27 thiserror + instrument attribute semantics ---- *)
+module This27_core = Codex_tools.Codex_core_thiserror_semantics
+module This27_mcp = Codex_tools.Codex_mcp_thiserror_semantics
+module This27_rmcp = Codex_tools.Codex_rmcp_client_thiserror_semantics
+module This27_tools = Codex_tools.Codex_tools_thiserror_semantics
+module Inst27_core = Codex_tools.Codex_core_instrument_semantics
+module Inst27_mcp = Codex_tools.Codex_mcp_instrument_semantics
+module Inst27_rmcp = Codex_tools.Codex_rmcp_client_instrument_semantics
+module Inst27_cm = Codex_tools.Codex_code_mode_instrument_semantics
+
+let () =
+  check "thiserror27 bodied occurrences total 97"
+    (This27_core.bodied_occurrences + This27_mcp.bodied_occurrences
+     + This27_rmcp.bodied_occurrences + This27_tools.bodied_occurrences
+     = 97
+     && List.length This27_core.all_attrs = 10
+     && List.length This27_mcp.all_attrs = 2
+     && List.length This27_rmcp.all_attrs = 39
+     && List.length This27_tools.all_attrs = 46);
+  check "thiserror27 kind owner transparent totals"
+    (This27_core.count_kind "error" This27_core.all_attrs
+     + This27_mcp.count_kind "error" This27_mcp.all_attrs
+     + This27_rmcp.count_kind "error" This27_rmcp.all_attrs
+     + This27_tools.count_kind "error" This27_tools.all_attrs = 77
+     && This27_rmcp.count_kind "from" This27_rmcp.all_attrs
+        + This27_tools.count_kind "from" This27_tools.all_attrs = 12
+     && This27_rmcp.count_kind "source" This27_rmcp.all_attrs
+        + This27_tools.count_kind "source" This27_tools.all_attrs = 8
+     && This27_core.count_owner_kind "variant" This27_core.all_attrs
+        + This27_mcp.count_owner_kind "variant" This27_mcp.all_attrs
+        + This27_rmcp.count_owner_kind "variant" This27_rmcp.all_attrs
+        + This27_tools.count_owner_kind "variant" This27_tools.all_attrs
+        = 73
+     && This27_rmcp.count_owner_kind "struct" This27_rmcp.all_attrs
+        + This27_tools.count_owner_kind "struct" This27_tools.all_attrs
+        = 4
+     && This27_rmcp.count_transparent This27_rmcp.all_attrs
+        + This27_tools.count_transparent This27_tools.all_attrs = 12
+     && This27_rmcp.count_exposes_source This27_rmcp.all_attrs
+        + This27_tools.count_exposes_source This27_tools.all_attrs = 20);
+  check "thiserror27 render named positional transparent from"
+    (let cancelled =
+       This27_core.CoreSrcUnifiedExecErrors.error_cancelled ()
+     in
+     let unknown =
+       This27_core.CoreSrcUnifiedExecErrors.error_unknown_process_id ()
+     in
+     let foreign =
+       This27_core.CoreSrcUnifiedExecErrors.error_foreign_path ()
+     in
+     let parse = This27_tools.ApplyPatchSrcLib.error_parse_error () in
+     let from_parse = This27_tools.ApplyPatchSrcLib.from_parse_error () in
+     cancelled.display = Some "command cancelled"
+     && This27_core.render ~values:[] ~positional:[] ~inner:"" cancelled
+        = "command cancelled"
+     && This27_core.placeholders unknown = [ "process_id" ]
+     && This27_core.render
+          ~values:[ ("process_id", "42") ] ~positional:[] ~inner:""
+          unknown
+        = "Unknown process id 42"
+     && foreign.fmt_args = [ "std::env::consts::OS" ]
+     && This27_core.render
+          ~values:[ ("path", "/x") ] ~positional:[ "linux" ] ~inner:""
+          foreign
+        = "/x is not valid on linux"
+     && parse.transparent && parse.display = None
+     && This27_tools.render ~values:[] ~positional:[]
+          ~inner:"inner display" parse
+        = "inner display"
+     && from_parse.kind = "from"
+     && This27_tools.generates_from from_parse
+     && This27_tools.exposes_source from_parse
+     && from_parse.owner = "ParseError(#[from] ParseError),"
+     && This27_tools.run
+          ~check:(fun (a : This27_tools.thiserror_attr) ->
+            This27_tools.has_display a)
+          (This27_tools.ApplyPatchSrcLib.error_implicit_invocation ()));
+  check "instrument27 bodied occurrences total 58"
+    (Inst27_core.bodied_occurrences + Inst27_mcp.bodied_occurrences
+     + Inst27_rmcp.bodied_occurrences + Inst27_cm.bodied_occurrences
+     = 58
+     && List.length Inst27_core.all_attrs = 31
+     && List.length Inst27_mcp.all_attrs = 14
+     && List.length Inst27_rmcp.all_attrs = 6
+     && List.length Inst27_cm.all_attrs = 7);
+  check "instrument27 path level named err fields totals"
+    (Inst27_core.count_path "instrument" Inst27_core.all_attrs
+     + Inst27_mcp.count_path "instrument" Inst27_mcp.all_attrs
+     + Inst27_rmcp.count_path "instrument" Inst27_rmcp.all_attrs = 36
+     && Inst27_core.count_path "tracing::instrument" Inst27_core.all_attrs
+        + Inst27_mcp.count_path "tracing::instrument" Inst27_mcp.all_attrs
+        + Inst27_rmcp.count_path "tracing::instrument" Inst27_rmcp.all_attrs
+        + Inst27_cm.count_path "tracing::instrument" Inst27_cm.all_attrs
+        = 22
+     && Inst27_core.count_level "trace" Inst27_core.all_attrs
+        + Inst27_mcp.count_level "trace" Inst27_mcp.all_attrs
+        + Inst27_rmcp.count_level "trace" Inst27_rmcp.all_attrs = 33
+     && Inst27_core.count_level "info" Inst27_core.all_attrs
+        + Inst27_mcp.count_level "info" Inst27_mcp.all_attrs
+        + Inst27_rmcp.count_level "info" Inst27_rmcp.all_attrs
+        + Inst27_cm.count_level "info" Inst27_cm.all_attrs = 24
+     && Inst27_rmcp.count_level "debug" Inst27_rmcp.all_attrs = 1
+     && Inst27_core.count_named Inst27_core.all_attrs
+        + Inst27_mcp.count_named Inst27_mcp.all_attrs
+        + Inst27_rmcp.count_named Inst27_rmcp.all_attrs
+        + Inst27_cm.count_named Inst27_cm.all_attrs = 26
+     && Inst27_core.count_err Inst27_core.all_attrs
+        + Inst27_rmcp.count_err Inst27_rmcp.all_attrs = 4
+     && Inst27_core.count_skip_all Inst27_core.all_attrs
+        + Inst27_mcp.count_skip_all Inst27_mcp.all_attrs
+        + Inst27_rmcp.count_skip_all Inst27_rmcp.all_attrs
+        + Inst27_cm.count_skip_all Inst27_cm.all_attrs = 58
+     && Inst27_core.total_fields + Inst27_mcp.total_fields
+        + Inst27_rmcp.total_fields + Inst27_cm.total_fields = 73);
+  check "instrument27 span defaults fields parent verbatim"
+    (let exec =
+       Inst27_core.CoreSrcUnifiedExecOneshot
+       .instrument_exec_command_to_completion ()
+     in
+     let plain =
+       List.find
+         (fun (a : Inst27_core.instrument_attr) ->
+           a.header = "#[instrument(level = \"trace\", skip_all)]")
+         Inst27_core.all_attrs
+     in
+     exec.name = Some "unified_exec.exec_command"
+     && Inst27_core.effective_level exec = "info"
+     && Inst27_core.span_name ~fn_name:"exec_command_to_completion" exec
+        = "unified_exec.exec_command"
+     && exec.fields
+        = [ "conversation.id"; "turn_id"; "call_id";
+            "unified_exec_process_id"; "mode"; "outcome" ]
+     && Inst27_core.skips_all_args exec
+     && not (Inst27_core.records_err exec)
+     && plain.name = None && Inst27_core.effective_level plain = "trace"
+     && Inst27_core.span_name ~fn_name:"handle_tool_call" plain
+        = "handle_tool_call"
+     && List.for_all
+          (fun (a : Inst27_cm.instrument_attr) ->
+            a.owner_kind = "fn" && a.owner <> "" && a.header <> "")
+          Inst27_cm.all_attrs
+     && Inst27_rmcp.run
+          ~check:(fun (a : Inst27_rmcp.instrument_attr) ->
+            Inst27_rmcp.has_explicit_parent a
+            || not (Inst27_rmcp.has_explicit_parent a))
+          (List.hd Inst27_rmcp.all_attrs))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

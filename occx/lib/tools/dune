@@ -257,7 +257,15 @@
   codex_mcp_expect_semantics
   codex_rmcp_client_expect_semantics
   codex_code_mode_expect_semantics
-  codex_tools_expect_semantics)
+  codex_tools_expect_semantics
+  codex_core_thiserror_semantics
+  codex_mcp_thiserror_semantics
+  codex_rmcp_client_thiserror_semantics
+  codex_tools_thiserror_semantics
+  codex_core_instrument_semantics
+  codex_mcp_instrument_semantics
+  codex_rmcp_client_instrument_semantics
+  codex_code_mode_instrument_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

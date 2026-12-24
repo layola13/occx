@@ -1,5 +1,66 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 27 (2026-12-25, tools
+line): named/fn/non-fn/impl/module-declaration/
+re-export/derive/serde/cfg/allow/expect layers are
+closed, so this round opens the next two
+sibling-attribute layers -- thiserror
+#[error]/#[from]/#[source] and tracing
+#[instrument]/#[tracing::instrument].  Masked census
+over the 18 owning crates (string/comment/char-literal
+masked) finds 97 thiserror attributes (error 77,
+from 12, source 8; 16 source files; 12 transparent,
+5 with extra format args; owners variant 73,
+field 20, struct 4) and 58 instrument attributes
+(instrument 36, tracing::instrument 22; 24 source
+files; all fn owners, all skip_all; levels trace 33,
+info 13 explicit + 11 default, debug 1; 26 named,
+4 err, 27 with fields / 73 field slots, 2 explicit
+parent, 0 ret).  This round bodies all 155 semantic
+1:1 (source, header verbatim with whitespace
+collapsed, owner kind and owner declaration line
+verbatim with whitespace collapsed; thiserror adds
+kind, Display template unescaped or transparent
+delegation and extra format arguments -- [render] is
+the derived Display impl, [generates_from]/
+[exposes_source] the From/Error::source surface;
+instrument adds path, optional span name/level/
+parent, skip_all/skip, ordered field names and
+err/ret flags -- [effective_level]/[span_name] apply
+the tracing defaults INFO/fn name; host effects via
+run's check callback):
+- codex_core_thiserror_semantics.ml (207): core 10
+  (all error, unified_exec/errors.rs).
+- codex_mcp_thiserror_semantics.ml (142): codex-mcp 2.
+- codex_rmcp_client_thiserror_semantics.ml (469):
+  rmcp-client 39 (error 29, from 5, source 5).
+- codex_tools_thiserror_semantics.ml (525): remaining
+  crates 46 (error 36, from 7, source 3; apply-patch,
+  execpolicy, git-utils, tools).
+- codex_core_instrument_semantics.ml (423): core 31
+  (instrument 23, tracing::instrument 8).
+- codex_mcp_instrument_semantics.ml (238): codex-mcp
+  14 (instrument 10, tracing::instrument 4).
+- codex_rmcp_client_instrument_semantics.ml (148):
+  rmcp-client 6 (3 + 3).
+- codex_code_mode_instrument_semantics.ml (162):
+  code-mode x4 7 (all tracing::instrument;
+  code-mode-protocol none).
+Recount after this round: thiserror attributes absent
+0 of 97, instrument attributes absent 0 of 58 across
+all 18 owning crates.  Remaining attribute layer by
+the same census: cfg_attr 5 non-derive (10 derive
+ones bodied in round 22); private [use] imports
+(~10,960 rough grep) remain the largest later layer
+and are not claimed.  ococ overlap: ococ formats
+errors ad hoc and has no tracing-instrument surface;
+registered only, no replacement.  No production
+deviation found in this layer (sampled Display
+templates -- unified-exec, apply-patch, execpolicy,
+function-call Fatal, MCP startup/task -- already
+match production bodies verbatim).  Selftest +6
+checks added (1,528 total).
+
 Completeness deepening round 26 (2026-12-25, tools
 line): named/fn/non-fn/impl/module-declaration/
 re-export/derive/serde/cfg/allow layers are closed, so
