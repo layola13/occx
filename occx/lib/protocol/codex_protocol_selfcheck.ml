@@ -3222,6 +3222,15 @@ let () =
     (Codex_protocol.Codex_state_goals_logs_queue_surface_semantics
      .check_count
      = 51);
+  List.iter
+    (fun (name, ok) ->
+      check ("rollout compression metrics surface: " ^ name) ok)
+    Codex_protocol.Codex_rollout_compression_metrics_surface_semantics
+    .checks;
+  check "rollout compression metrics surface pin count"
+    (Codex_protocol.Codex_rollout_compression_metrics_surface_semantics
+     .check_count
+     = 46);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

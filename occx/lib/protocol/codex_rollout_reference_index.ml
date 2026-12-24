@@ -53,17 +53,12 @@ let rollout_file_from_path path =
    payload; unreadable or meta-less rollouts are skipped by
    the scan. *)
 let read_session_meta_payload path =
-  match Fs.read_rollout_lines path with
+  (* read_session_meta_line head semantics: pre-header records
+     and unknown history modes are errors, not skips *)
+  match Fs.read_session_meta_line_result path with
+  | Ok meta_line ->
+      Some (Codex_protocol_types.session_meta_line_to_json meta_line)
   | Error _ -> None
-  | Ok lines ->
-      List.find_map
-        (fun line ->
-          match J.of_string_result (String.trim line) with
-          | Ok value
-            when J.opt_string value "type" = Some "session_meta" ->
-              J.find "payload" value
-          | _ -> None)
-        lines
 
 let history_position_of_json = function
   | Some (J.Object _ as base) -> (

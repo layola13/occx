@@ -439,6 +439,13 @@ let render_rollout_file_name f =
   else Printf.sprintf "rollout-%s-%s_%s.jsonl" f.timestamp f.thread_id f.rollout_id
 
 let parse_rollout_file_name name =
+  (* a compressed physical name parses to the same rollout file
+     name as its plain representation *)
+  let name =
+    if Filename.check_suffix name ".zst" then
+      String.sub name 0 (String.length name - 4)
+    else name
+  in
   let strip_prefix p s =
     let lp = String.length p in
     if String.length s >= lp && String.sub s 0 lp = p then

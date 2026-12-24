@@ -6396,3 +6396,85 @@ goals/logs/queue surface); nothing reused.
 
 Remaining shallow pins: 286 (rollout 94, state 192,
 app-server-protocol 0).
+
+## Round 21 (2026-12-25): rollout compression / reader / persistence metrics
+
+46 shallow pins converted to executable semantic 1:1 pins
+(selfcheck 1380 -> 1427 checks incl. pin-count, all passing,
+built and run with TMPDIR=~/workspace/.tmp-cache, dune -j 2,
+own build dir build-protocol-r21), completing
+compression_tests.rs (31), compression/blocking_reader_tests.rs
+(2), compression/read_diagnostics_tests.rs (1),
+seekable_reader_tests.rs (4) and persistence_metrics_tests.rs
+(8):
+
+- `codex_rollout_compression_reader.ml` (production, new):
+  RolloutLineReader over plain/compressed representations
+  (per-line UTF-8, decoded-byte bound incl. delimiters with
+  FileTooLarge probe, custom-attachment exact-file rule),
+  blocking scan_lines with before/after-pull cancellation
+  (in-flight record discarded, stop before next record),
+  load_rollout_items / get_rollout_history /
+  materialize_for_resume, DiagnosticDecoder (partial decoded
+  bytes delivered before the UnexpectedEof, FailureDetails
+  compressed/first-frame/decoded bytes + file_changed against
+  the opened metadata), seekable reader + rollout_contains_
+  prefix with cancellation checked in 64KiB chunks over both
+  compressed input (skippable frames) and decoded output,
+  snapshot reads surviving representation replacement.
+- Pins: `codex_rollout_compression_metrics_surface_semantics.ml`
+  (46). Modelled deltas: async is its synchronous body,
+  cancellation/abort is a polled flag (interrupted worker
+  cancelled at publication with a shortened coordination
+  wait, completion observed on the immediate retry, marker
+  state restored to upstream's absent), parallel jobs run
+  sequentially, generated UUIDs are fixed from_u128 values,
+  the two macOS-only ACL cases are modelled on Linux by
+  mode/ownership/mtime preservation and a deletion-protected
+  directory owned by nobody (pin process is root).
+
+Production deviations found by the pins and fixed in the
+production bodies (not the pins):
+
+- Whole-file line reads made metadata/preview/search fail on
+  an invalid-UTF8 tail past the header/match: read_session_
+  meta_line now has upstream head semantics (blank/malformed/
+  event pre-header lines skipped, response/inter-agent/image
+  reference before header and unknown history_mode hard
+  errors with verbatim wording, empty-rollout error), thread
+  summary and snippet search stream line by line, and stream
+  errors surface only before a match (InvalidData kind).
+- Compression worker compressed unreadable-metadata rollouts,
+  opened fresh files, counted compressed files as scanned,
+  only cleaned locked-prefix stale temps, and never took
+  writer publication coordination: now cold candidates are
+  metadata-validated first (unreadable skipped without
+  blocking others), fresh files are never opened (atime
+  preserved), compressed representations are not candidates,
+  stale-temp cleanup is locked-prefix at any age plus any
+  *.tmp after 6h (live materialization temps survive),
+  publication goes through WriterLockCoordinator (busy/
+  cancelled leaves plain intact, interrupted pass publishes
+  no run marker), and temp-creation IO failures are a failed
+  outcome instead of an escaping exception.
+- Persistence policy/metrics: should_persist ignored the
+  event table (item_completed/review-mode legacy-vs-paginated,
+  transient events), measure_and_filter never projected
+  (command-output/MCP truncation caps) and reported bare wire
+  types, and turn post-filter totals counted dropped items.
+  Now persisted_rollout_item applies policy.rs, type labels
+  are response.*/event.item_completed.*/event.turn_*, and
+  turn totals count kept items only post-filter.
+- Filename lookup dropped compressed candidates:
+  parse_rollout_file_name now parses the .jsonl.zst physical
+  name to the same rollout file name, so find_thread_path_
+  by_id / find_rollout_path(s)_by_rollout_id resolve
+  compressed, plain-wins, archived and missing cases and
+  still ignore compression temps.
+
+ococ overlap registered only (ococ has no codex rollout
+compression/reader/persistence-metrics surface); nothing
+reused.
+
+Remaining shallow pins: 240 (rollout 48, state 192,
+app-server-protocol 0).

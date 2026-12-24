@@ -21,6 +21,7 @@ module Fs = Codex_rollout_filesystem
 module List_core = Codex_rollout_thread_list
 module State = Codex_state_db
 module Ref_index = Codex_rollout_reference_index
+module Reader = Codex_rollout_compression_reader
 
 let interactive_session_sources =
   [ J.String "cli"; J.String "vscode";
@@ -45,14 +46,35 @@ let file_modified_rfc3339 path =
       with Unix.Unix_error _ -> None)
 
 let build_thread_item_from_path path filters updated_at preview_filter =
-  match Fs.read_rollout_lines path with
+  (* build_thread_item streams the head and stops once the
+     summary is complete: an invalid tail past the preview is
+     never read *)
+  match Reader.open_rollout_line_reader path with
   | Error _ -> None
-  | Ok lines -> (
-      match List_core.read_head_summary lines filters with
-      | Error _ | Ok None -> None
-      | Ok (Some _ as summary) ->
-          List_core.build_thread_item path summary updated_at
-            preview_filter)
+  | Ok reader ->
+      let lines = ref [] in
+      let summary = ref None in
+      let stop = ref false in
+      while not !stop do
+        match Reader.next_line reader with
+        | Ok (Some line) ->
+            lines := !lines @ [ line ];
+            (match List_core.read_head_summary !lines filters with
+             | Ok (Some found) ->
+                 summary := Some found;
+                 if
+                   found.List_core.hs_preview <> None
+                   && found.List_core.hs_first_user_message <> None
+                 then stop := true
+             | Ok None -> stop := true
+             | Error _ -> stop := true)
+        | Ok None | Error _ -> stop := true
+      done;
+      (match !summary with
+       | None -> None
+       | Some summary ->
+           List_core.build_thread_item path (Some summary) updated_at
+             preview_filter)
 
 let read_thread_item_from_rollout path =
   build_thread_item_from_path path
@@ -67,9 +89,17 @@ let read_thread_item_from_rollout path =
    defaulted to null, response_item payloads drop the
    envelope harness metadata. *)
 let read_head_for_summary path =
-  match Fs.read_rollout_lines path with
+  match Reader.open_rollout_line_reader path with
   | Error _ -> None
-  | Ok lines ->
+  | Ok reader -> (
+      let lines = ref [] in
+      let stop = ref false in
+      while not !stop && List.length !lines < 210 do
+        match Reader.next_line reader with
+        | Ok (Some line) -> lines := !lines @ [ line ]
+        | Ok None | Error _ -> stop := true
+      done;
+      let lines = !lines in
       let head = List_core.read_head_for_summary lines in
       Some
         (List.map
@@ -83,7 +113,7 @@ let read_head_for_summary path =
                  else
                    J.Object (fields @ [ ("base_instructions", J.Null) ])
              | _ -> payload)
-           head)
+           head))
 
 (* ---- candidate collection (list_files.rs) ---- *)
 

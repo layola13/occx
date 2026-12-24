@@ -21,6 +21,7 @@ module J = Codex_json
 module R = Codex_rollout
 module Fs = Codex_rollout_filesystem
 module Ref_index = Codex_rollout_reference_index
+module Reader = Codex_rollout_compression_reader
 
 let match_context_before_chars = 48
 let match_context_after_chars = 96
@@ -259,27 +260,26 @@ let snippet_matcher_compile matcher =
   | Error e -> Error e
 
 let snippet_first_match matcher path =
-  (* Open before compiling: per-file IO errors keep priority. *)
-  let exists =
-    Fs.file_exists path
-    || Fs.file_exists (Fs.compressed_rollout_path path)
-  in
-  if not exists then
-    error "not_found" ("rollout not found: " ^ path)
-  else
-    match Fs.read_rollout_lines path with
-    | Error message -> error "other" message
-    | Ok lines -> (
-        match compiled_patterns matcher with
-        | Error e -> Error e
-        | Ok (json_pattern, pattern) ->
-            Ok
-              (List.find_map
-                 (fun line ->
-                   if literal_is_match json_pattern line then
-                     content_match_snippet line pattern
-                   else None)
-                 lines))
+  (* Open before compiling: per-file IO errors keep priority.
+     Lines stream: a match before an unreadable tail wins, and
+     the stream error is reported only when no match precedes
+     it (compressed_search_only_reports_stream_errors_before_a_
+     match). *)
+  match Reader.open_rollout_line_reader path with
+  | Error e -> error e.Fs.io_kind e.Fs.io_message
+  | Ok reader -> (
+      match compiled_patterns matcher with
+      | Error e -> Error e
+      | Ok (json_pattern, pattern) -> (
+          match
+            Reader.find_map_cancellable reader ~cancelled:(ref false)
+              (fun line ->
+                if literal_is_match json_pattern line then
+                  content_match_snippet line pattern
+                else None)
+          with
+          | Ok found -> Ok found
+          | Error e -> error e.Fs.io_kind e.Fs.io_message))
 
 (* ---- progress queue (bounded mpsc, try_send) ---- *)
 

@@ -98,7 +98,7 @@ let existing_rollout_path p =
    both pipe buffers fill (zstd/sqlite3 on real rollouts). Temp files
    are unlinked on every exit path; spawn failure is an Error, not an
    exception (missing zstd/sqlite3 must not crash a read path). *)
-let run_capture argv stdin_data =
+let run_capture_status argv stdin_data =
   let tmp_files = ref [] in
   let make_tmp () =
     let path, oc =
@@ -145,18 +145,27 @@ let run_capture argv stdin_data =
         Unix.close out_fd;
         Unix.close err_fd;
         let _, status = Unix.waitpid [] pid in
+        let stdout = read_tmp out_path in
         match status with
-        | Unix.WEXITED 0 -> Ok (read_tmp out_path)
+        | Unix.WEXITED 0 -> (Ok stdout, stdout)
         | Unix.WEXITED n ->
-            Error
-              (Printf.sprintf "%s exited %d: %s" argv.(0) n
-                 (String.trim (read_tmp err_path)))
+            ( Error
+                (Printf.sprintf "%s exited %d: %s" argv.(0) n
+                   (String.trim (read_tmp err_path))),
+              stdout )
         | Unix.WSIGNALED s ->
-            Error (Printf.sprintf "%s terminated by signal %d" argv.(0) s)
+            ( Error
+                (Printf.sprintf "%s terminated by signal %d" argv.(0) s),
+              stdout )
         | Unix.WSTOPPED s ->
-            Error (Printf.sprintf "%s stopped by signal %d" argv.(0) s)
+            ( Error
+                (Printf.sprintf "%s stopped by signal %d" argv.(0) s),
+              stdout )
       with Unix.Unix_error (e, _, _) ->
-        Error (Printf.sprintf "%s: %s" argv.(0) (Unix.error_message e)))
+        ( Error (Printf.sprintf "%s: %s" argv.(0) (Unix.error_message e)),
+          "" ))
+
+let run_capture argv stdin_data = fst (run_capture_status argv stdin_data)
 
 let zstd_bin () =
   match Sys.getenv_opt "OCCX_ZSTD_PATH" with Some p -> p | None -> "zstd"
@@ -183,6 +192,15 @@ let zstd_compress data =
 let zstd_decompress data =
   run_capture [| zstd_bin (); "-q"; "-d"; "-c" |] (Some data)
 
+(* DiagnosticDecoder partial output: bytes decoded before the
+   stream failure are delivered, then the error (read_diagnostics.rs
+   counts them as decoded_bytes). *)
+let zstd_decompress_partial data =
+  let result, stdout =
+    run_capture_status [| zstd_bin (); "-q"; "-d"; "-c" |] (Some data)
+  in
+  match result with Ok _ -> (stdout, None) | Error e -> (stdout, Some e)
+
 let read_file_bytes path =
   let ic = open_in_bin path in
   let buf = Buffer.create 8192 in
@@ -203,7 +221,7 @@ let write_file_bytes path data =
    lines, a final unterminated line still counts, and invalid UTF-8
    is an error (InvalidData "stream did not contain valid UTF-8"),
    never lossy. Returns lines or the io error wording. *)
-let split_lines_result s =
+let utf8_valid s =
   let valid_utf8 =
     let n = String.length s in
     let rec go i =
@@ -233,7 +251,10 @@ let split_lines_result s =
     in
     go 0
   in
-  if not valid_utf8 then Error "stream did not contain valid UTF-8"
+  valid_utf8
+
+let split_lines_result s =
+  if not (utf8_valid s) then Error "stream did not contain valid UTF-8"
   else if s = "" then Ok []
   else begin
     let parts = String.split_on_char '\n' s in
@@ -420,13 +441,20 @@ let is_cold_rollout ~now mtime =
    byte-comparing (compression.rs verify_zstd), atomically persist
    .zst, then remove plain. Plain is removed only after the .zst is
    durable at its final name. *)
-let compress_rollout_file path =
+(* before_publish runs after encode/verify/metadata/sync, while
+   the locked temp exists: the worker takes writer publication
+   coordination there (compress_rollout_if_cold_blocking), so a
+   busy/cancelled publication leaves the plain file intact and
+   drops the temp. *)
+type publish_decision = Publish_now | Publish_busy | Publish_cancelled
+
+let compress_rollout_file_gen_inner ~before_publish path =
   let plain = plain_rollout_path path in
   let dest = compressed_rollout_path plain in
   if not (file_exists plain) then Error ("rollout not found: " ^ plain)
   else if file_exists dest then
     (* SkippedAlreadyCompressed: never clobber an existing .zst *)
-    Ok dest
+    Ok (`Already_compressed, dest)
   else
     match rollout_file_state plain with
     | None -> Error ("rollout not found: " ^ plain)
@@ -475,24 +503,51 @@ let compress_rollout_file path =
                       Error e
                   | Ok () -> (
                       sync_file tmp;
-                      match persist_noclobber tmp dest with
-                      | Error e -> Error e
-                      | Ok `Already_exists -> Ok dest
-                      | Ok `Published ->
-                          if not (unchanged ()) then begin
-                            (try Sys.remove dest with _ -> ());
-                            Error "rollout changed during compression"
-                          end
-                          else begin
-                            Sys.remove plain;
-                            Ok dest
-                          end)
+                      (match before_publish tmp with
+                       | Publish_busy ->
+                           (try Sys.remove tmp with _ -> ());
+                           Ok (`Skipped_busy, dest)
+                       | Publish_cancelled ->
+                           (* interrupted pass: the locked temp is
+                              left for the next pass's stale-temp
+                              cleanup, plain stays authoritative *)
+                           Ok (`Cancelled, dest)
+                       | Publish_now -> (
+                           match persist_noclobber tmp dest with
+                           | Error e -> Error e
+                           | Ok `Already_exists ->
+                               Ok (`Already_compressed, dest)
+                           | Ok `Published ->
+                               if not (unchanged ()) then begin
+                                 (try Sys.remove dest with _ -> ());
+                                 Error
+                                   "rollout changed during compression"
+                               end
+                               else begin
+                                 Sys.remove plain;
+                                 Ok (`Compressed, dest)
+                               end)))
                 end))
+
+(* create_temp / encode IO failures are a failed outcome, not
+   an exception escaping the worker pass *)
+let compress_rollout_file_gen ~before_publish path =
+  try compress_rollout_file_gen_inner ~before_publish path
+  with
+  | Sys_error message -> Error message
+  | Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+
+let compress_rollout_file path =
+  match
+    compress_rollout_file_gen ~before_publish:(fun _ -> Publish_now) path
+  with
+  | Ok (_, dest) -> Ok dest
+  | Error e -> Error e
 
 (* materialize_rollout_for_append: compressed -> plain before append.
    A corrupt .zst is an explicit Error and the .zst is left in place;
    never silently start an empty plain file over it. *)
-let materialize_rollout_for_append path =
+let materialize_rollout_for_append_inner path =
   let plain = plain_rollout_path path in
   if file_exists plain then Ok plain
   else
@@ -525,6 +580,12 @@ let materialize_rollout_for_append path =
               | Ok _ ->
                   (try Sys.remove comp with Sys_error _ -> ());
                   Ok plain))
+
+let materialize_rollout_for_append path =
+  try materialize_rollout_for_append_inner path
+  with
+  | Sys_error message -> Error message
+  | Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
 
 (* Append one item to a possibly-compressed rollout: materialize
    first (upstream recorder never appends into a .zst frame), then
@@ -873,17 +934,88 @@ let find_archived_thread_path_by_id_str codex_home id =
    partial entry therefore never shadows an older persisted
    rollout with the same name. Allowed sources are the wire
    source strings (SessionSource serde names). *)
-let read_session_meta_line path =
-  match read_rollout_lines path with
-  | Error _ -> None
-  | Ok lines ->
-      List.find_map
-        (fun line ->
-          match R.parse_rollout_line line with
+type io_error = { io_kind : string; io_message : string }
+
+let io_error kind message = Error { io_kind = kind; io_message = message }
+
+(* list.rs read_session_meta_line / session_meta_from_head_line:
+   lines are consumed one at a time (an invalid-UTF8 tail past the
+   header is never read); blank/malformed lines and non-record
+   events before the header are skipped, a response item,
+   inter-agent communication or image reference before the header
+   is a hard error, an unknown history_mode on a session_meta
+   line is a hard error, and no selected record at all is the
+   "is empty" error. *)
+let session_meta_from_head_line path line =
+  match J.of_string_result (String.trim line) with
+  | Error _ -> Ok None
+  | Ok value -> (
+      match R.reject_unknown_history_mode value with
+      | Error e -> io_error "other" e
+      | Ok () -> (
+          match R.decode_rollout_line value with
+          | Error _ -> Ok None
           | Ok { R.item = R.Item_session_meta meta_line; _ } ->
-              Some meta_line
-          | _ -> None)
-        lines
+              Ok (Some meta_line)
+          | Ok { R.item; _ } ->
+              let before_header () =
+                io_error "other"
+                  (Printf.sprintf
+                     "rollout at %s does not start with session metadata"
+                     path)
+              in
+              (match item with
+               | R.Item_response_item _
+               | R.Item_inter_agent_communication _ ->
+                   before_header ()
+               | _ ->
+                   (* rollout_image_references(item) non-empty: a
+                      typed image slot carrying the reference
+                      prefix (image_envelope.rs) *)
+                   let rec contains i =
+                     let needle = "@codex-rollout-image:" in
+                     i + String.length needle <= String.length line
+                     && (String.sub line i (String.length needle)
+                         = needle
+                         || contains (i + 1))
+                   in
+                   if contains 0 then before_header () else Ok None)))
+
+let read_session_meta_line_result path =
+  match read_decoded_rollout_bytes path with
+  | Error e -> io_error "other" e
+  | Ok data ->
+      let raw_lines = String.split_on_char '\n' data in
+      let raw_lines =
+        match List.rev raw_lines with
+        | "" :: rest when data <> "" && data.[String.length data - 1] = '\n' ->
+            List.rev rest
+        | _ -> raw_lines
+      in
+      let rec go = function
+        | [] ->
+            io_error "other"
+              (Printf.sprintf "rollout at %s is empty" path)
+        | raw :: rest ->
+            let line =
+              let n = String.length raw in
+              if n > 0 && raw.[n - 1] = '\r' then String.sub raw 0 (n - 1)
+              else raw
+            in
+            if not (utf8_valid line) then
+              io_error "invalid_data" "stream did not contain valid UTF-8"
+            else
+              (match session_meta_from_head_line path line with
+               | Ok (Some meta_line) -> Ok meta_line
+               | Ok None -> go rest
+               | Error e -> Error e)
+      in
+      go raw_lines
+
+let read_session_meta_line path =
+  match read_session_meta_line_result path with
+  | Ok meta_line -> Some meta_line
+  | Error _ -> None
 
 let find_thread_meta_candidates_by_name_str codex_home name
     allowed_sources allowed_model_providers =
@@ -1035,11 +1167,52 @@ let should_persist_response_item_type = function
       true
   | _ -> false (* compaction_trigger / other *)
 
+(* policy.rs persisted_event_msg decision table, by wire type *)
+let should_persist_event_msg ~paginated event =
+  let j = Codex_protocol_types.event_msg_to_json event in
+  match Option.value (J.opt_string j "type") ~default:"" with
+  | "raw_response_completed" ->
+      (match J.find "guardian" j with
+       | Some J.Null | None -> false
+       | Some _ -> true)
+  | "item_completed" ->
+      if paginated then true
+      else
+        (* legacy keeps only items with no lossless raw/legacy
+           equivalent *)
+        let item =
+          Option.value (J.find "item" j) ~default:(J.Object [])
+        in
+        (match J.opt_string item "type" with
+         | Some ("FunctionCallOutput" | "Plan") -> true
+         | Some "Extension" ->
+             (match J.find "item" item with
+              | Some inner -> J.opt_string inner "type" = Some "Sleep"
+              | None -> false)
+         | Some "ImageView" -> J.opt_string item "environment_id" <> None
+         | Some "SubAgentActivity" ->
+             J.opt_string item "kind" = Some "completed"
+         | _ -> false)
+  | "token_count" | "thread_goal_updated" | "thread_rolled_back"
+  | "turn_aborted" | "task_started" | "task_complete"
+  | "thread_settings_applied" ->
+      true
+  | "mcp_tool_call_end" | "user_message" | "agent_message"
+  | "agent_reasoning" | "agent_reasoning_raw_content"
+  | "entered_review_mode" | "exited_review_mode" | "patch_apply_end"
+  | "context_compacted" | "web_search_end" | "image_generation_end" ->
+      not paginated
+  | "sub_agent_activity" ->
+      (not paginated) && J.opt_string j "kind" <> Some "completed"
+  | _ -> false (* transient, non-durable events *)
+
 let should_persist_rollout_item ~paginated = function
   | R.Item_response_item { item; _ } ->
       let j = Codex_models.response_item_to_json item in
       should_persist_response_item_type
         (Option.value (J.opt_string j "type") ~default:"")
+  | R.Item_event_msg { event; _ } ->
+      should_persist_event_msg ~paginated event
   | R.Item_realtime_item _ -> paginated
   | R.Item_unknown _ -> false
   | _ -> true
@@ -1269,15 +1442,23 @@ let cleanup_stale_temps codex_home trigger stats =
           (fun name ->
             let path = Filename.concat dir name in
             if Sys.is_directory path then walk path
-            else if
-              String.length name >= String.length locked_temp_prefix
-              && String.sub name 0 (String.length locked_temp_prefix)
-                 = locked_temp_prefix
-              && Filename.check_suffix name temp_suffix
-            then
+            else if Filename.check_suffix name temp_suffix then
+              (* worker cleanup_stale_temps_in_root: a locked-prefix
+                 temp is stale at any age (only jobs holding the
+                 maintenance lock through publication use it, and
+                 cleanup runs under that lock); any other *.tmp is
+                 stale only after TEMP_FILE_STALE_AFTER (6h), so a
+                 live materialization temp survives. *)
+              let locked =
+                String.length name >= String.length locked_temp_prefix
+                && String.sub name 0 (String.length locked_temp_prefix)
+                   = locked_temp_prefix
+              in
               match file_mtime path with
               | Some mtime
-                when now -. mtime > float_of_int temp_file_stale_after_secs ->
+                when locked
+                     || now -. mtime
+                        >= float_of_int temp_file_stale_after_secs ->
                   (match Sys.remove path with
                    | () ->
                        record_metric stats metric_temp_cleanup_counter
@@ -1331,7 +1512,23 @@ let collect_rollout_candidates root =
    cooldown (6h), stale-temp cleanup, archived then sessions roots,
    5h time budget, marker published only on completed pass with
    mtime = run start. Returns stats or Error stage wording. *)
-let run_compression_worker codex_home trigger =
+(* Modelled async/cancellation surface (prior-round precedent):
+   the publication coordination wait bound and a polled
+   cancellation flag, exercised by pins at a shortened bound;
+   production defaults are the upstream constants. *)
+type compression_worker_hooks = {
+  publication_wait_secs : float;
+  on_temp_created : string -> unit;
+  worker_cancelled : unit -> bool;
+}
+
+let compression_worker_hooks_default =
+  { publication_wait_secs =
+      Codex_rollout_writer_lock.coordination_wait_secs;
+    on_temp_created = (fun _ -> ());
+    worker_cancelled = (fun () -> false) }
+
+let run_compression_worker_gen ~hooks codex_home trigger =
   let stats = compression_stats_empty () in
   match try_acquire_rollout_maintenance_lock codex_home with
   | None ->
@@ -1370,58 +1567,140 @@ let run_compression_worker codex_home trigger =
         let run_started_at = Unix.time () in
         let started = Unix.gettimeofday () in
         let _ = cleanup_stale_temps codex_home trigger stats in
+        let pass_cancelled = ref false in
         let process_file path =
-          stats_scanned_file stats trigger;
           let t0 = Unix.gettimeofday () in
           let duration_ms () =
             int_of_float ((Unix.gettimeofday () -. t0) *. 1000.0)
           in
-          if is_compressed_path path then
-            stats_measured_file stats trigger ~duration_ms:(duration_ms ())
-              ~outcome:Outcome_skipped_already_compressed ~source_bytes:None
-              ~compressed_bytes:(file_size path)
+          (* compress_rollouts_in_root: compressed representations
+             are not candidates and are not scanned/measured *)
+          if is_compressed_path path then ()
           else
             match file_mtime path with
             | None ->
+                stats.scan_errors <- true;
                 stats.metadata_read_failures <-
                   stats.metadata_read_failures + 1;
-                stats_measured_file stats trigger
-                  ~duration_ms:(duration_ms ()) ~outcome:Outcome_failed
-                  ~source_bytes:None ~compressed_bytes:None
+                stats.skipped <- stats.skipped + 1;
+                record_metric stats metric_file_counter
+                  [ ("outcome", "skipped_unreadable_meta");
+                    ("trigger", compression_trigger_tag trigger) ]
+                  1L
             | Some mtime
               when Unix.time () -. mtime
                    < float_of_int min_rollout_age_secs ->
+                (* recent files are never opened: only the header
+                   of a possible (cold) candidate is read, so a
+                   fresh file's atime is untouched *)
+                stats_scanned_file stats trigger;
                 stats_measured_file stats trigger
                   ~duration_ms:(duration_ms ())
                   ~outcome:Outcome_skipped_not_cold
                   ~source_bytes:(file_size path) ~compressed_bytes:None
-            | Some mtime_before -> (
-                let source_bytes = file_size path in
-                match compress_rollout_file path with
-                | Ok compressed_path ->
-                    (* changed-during-compress guard: source mtime moved *)
-                    let changed =
-                      match file_mtime path with
-                      | Some m -> m <> mtime_before
-                      | None -> false
-                    in
-                    if changed then
-                      stats_measured_file stats trigger
-                        ~duration_ms:(duration_ms ())
-                        ~outcome:Outcome_skipped_changed ~source_bytes
-                        ~compressed_bytes:None
-                    else
-                      stats_measured_file stats trigger
-                        ~duration_ms:(duration_ms ())
-                        ~outcome:Outcome_compressed ~source_bytes
-                        ~compressed_bytes:(file_size compressed_path)
+            | Some _mtime_before -> (
+                match read_session_meta_line_result path with
                 | Error _ ->
-                    record_failure_metric stats ~name:metric_file_counter
-                      ~outcome_key:"outcome" ~stage:"compress"
-                      ~error_kind:"other" ~trigger:(Some trigger);
-                    stats_measured_file stats trigger
-                      ~duration_ms:(duration_ms ()) ~outcome:Outcome_failed
-                      ~source_bytes ~compressed_bytes:None)
+                    (* unreadable metadata skips this rollout
+                       without blocking other compression *)
+                    stats.scan_errors <- true;
+                    stats.metadata_read_failures <-
+                      stats.metadata_read_failures + 1;
+                    stats.skipped <- stats.skipped + 1;
+                    record_metric stats metric_scan_counter
+                      [ ("outcome", "failed");
+                        ("stage", "read_metadata");
+                        ("trigger", compression_trigger_tag trigger) ]
+                      1L;
+                    record_metric stats metric_file_counter
+                      [ ("outcome", "skipped_unreadable_meta");
+                        ("trigger", compression_trigger_tag trigger) ]
+                      1L
+                | Ok meta_line ->
+                    stats_scanned_file stats trigger;
+                    let source_bytes = file_size path in
+                    let thread_id =
+                      meta_line.Codex_protocol_types.meta.id
+                    in
+                    let publication_guard = ref None in
+                    let before_publish tmp =
+                      hooks.on_temp_created tmp;
+                      if hooks.worker_cancelled () then begin
+                        pass_cancelled := true;
+                        Publish_cancelled
+                      end
+                      else begin
+                        let coordinator =
+                          Codex_rollout_writer_lock.coordinator_new
+                            codex_home
+                        in
+                        coordinator
+                          .Codex_rollout_writer_lock.wait_secs <-
+                          hooks.publication_wait_secs;
+                        match
+                          Codex_rollout_writer_lock
+                          .try_acquire_for_publication coordinator
+                            thread_id
+                        with
+                        | Ok (Some guard) ->
+                            publication_guard := Some guard;
+                            Publish_now
+                        | Ok None -> Publish_busy
+                        | Error e ->
+                            if hooks.worker_cancelled () then begin
+                              pass_cancelled := true;
+                              Publish_cancelled
+                            end
+                            else begin
+                              record_failure_metric stats
+                                ~name:metric_file_counter
+                                ~outcome_key:"outcome"
+                                ~stage:"writer_lock"
+                                ~error_kind:"other"
+                                ~trigger:(Some trigger);
+                              ignore e;
+                              Publish_busy
+                            end
+                      end
+                    in
+                    let result =
+                      compress_rollout_file_gen ~before_publish path
+                    in
+                    (match !publication_guard with
+                     | Some guard ->
+                         Codex_rollout_writer_lock.release_publication
+                           guard
+                     | None -> ());
+                    (match result with
+                     | Ok (`Compressed, compressed_path) ->
+                         stats_measured_file stats trigger
+                           ~duration_ms:(duration_ms ())
+                           ~outcome:Outcome_compressed ~source_bytes
+                           ~compressed_bytes:(file_size compressed_path)
+                     | Ok (`Already_compressed, _) ->
+                         stats_measured_file stats trigger
+                           ~duration_ms:(duration_ms ())
+                           ~outcome:Outcome_skipped_already_compressed
+                           ~source_bytes ~compressed_bytes:None
+                     | Ok (`Skipped_busy, _) ->
+                         stats_measured_file stats trigger
+                           ~duration_ms:(duration_ms ())
+                           ~outcome:Outcome_skipped_busy ~source_bytes
+                           ~compressed_bytes:None
+                     | Ok (`Cancelled, _) ->
+                         stats_measured_file stats trigger
+                           ~duration_ms:(duration_ms ())
+                           ~outcome:Outcome_skipped_busy ~source_bytes
+                           ~compressed_bytes:None
+                     | Error _ ->
+                         record_failure_metric stats
+                           ~name:metric_file_counter
+                           ~outcome_key:"outcome" ~stage:"compress"
+                           ~error_kind:"other" ~trigger:(Some trigger);
+                         stats_measured_file stats trigger
+                           ~duration_ms:(duration_ms ())
+                           ~outcome:Outcome_failed ~source_bytes
+                           ~compressed_bytes:None))
         in
         List.iter
           (fun sub ->
@@ -1433,7 +1712,12 @@ let run_compression_worker codex_home trigger =
               if file_exists root then
                 List.iter process_file (collect_rollout_candidates root))
           [ R.archived_sessions_subdir; R.sessions_subdir ];
-        (* publish run marker *)
+        (* publish run marker only on a completed pass: an
+           interrupted pass leaves no marker, so an immediate
+           retry is allowed *)
+        if !pass_cancelled then
+          finish (Error "rollout compression worker cancelled")
+        else
         let marker_result =
           try
             R.mkdir_p (Filename.dirname marker_path);
@@ -1480,6 +1764,10 @@ let run_compression_worker codex_home trigger =
 
 (* spawn: no async runtime in occx; synchronous pass is the worker.
    Kept as entry point with upstream name/semantics. *)
+let run_compression_worker codex_home trigger =
+  run_compression_worker_gen ~hooks:compression_worker_hooks_default
+    codex_home trigger
+
 let spawn_rollout_compression_worker codex_home trigger =
   run_compression_worker codex_home trigger
 
@@ -1521,13 +1809,163 @@ type rollout_persistence_batch_measurement = {
   measurements : rollout_item_measurement list;
 }
 
+(* persistence_metrics.rs rollout_item_type: bounded labels *)
+let turn_item_type_name = function
+  | "UserMessage" -> "user_message"
+  | "FunctionCallOutput" -> "function_call_output"
+  | "HookPrompt" -> "hook_prompt"
+  | "AgentMessage" -> "agent_message"
+  | "Plan" -> "plan"
+  | "Reasoning" -> "reasoning"
+  | "CommandExecution" -> "command_execution"
+  | "DynamicToolCall" -> "dynamic_tool_call"
+  | "CollabAgentToolCall" -> "collab_agent_tool_call"
+  | "SubAgentActivity" -> "sub_agent_activity"
+  | "WebSearch" -> "web_search"
+  | "ImageView" -> "image_view"
+  | "Extension" -> "extension"
+  | "ImageGeneration" -> "image_generation"
+  | "EnteredReviewMode" -> "entered_review_mode"
+  | "ExitedReviewMode" -> "exited_review_mode"
+  | "FileChange" -> "file_change"
+  | "McpToolCall" -> "mcp_tool_call"
+  | "ContextCompaction" -> "context_compaction"
+  | other -> other
+
 let rollout_item_type_name item =
   let j = R.rollout_item_to_json item in
-  Option.value (J.opt_string j "type") ~default:"unknown"
+  let payload = Option.value (J.find "payload" j) ~default:(J.Object []) in
+  match item with
+  | R.Item_response_item _ ->
+      "response."
+      ^ Option.value (J.opt_string payload "type") ~default:"other"
+  | R.Item_event_msg { event; _ } -> (
+      let event_json = Codex_protocol_types.event_msg_to_json event in
+      match J.opt_string event_json "type" with
+      | Some "item_completed" ->
+          let turn_item =
+            Option.value (J.find "item" event_json) ~default:(J.Object [])
+          in
+          "event.item_completed."
+          ^ turn_item_type_name
+              (Option.value (J.opt_string turn_item "type") ~default:"")
+      | Some "task_started" -> "event.turn_started"
+      | Some "task_complete" -> "event.turn_complete"
+      | Some tag -> "event." ^ tag
+      | None -> "event.unknown")
+  | R.Item_realtime_item _ -> (
+      match J.opt_string payload "type" with
+      | Some tag -> "realtime." ^ tag
+      | None -> "realtime_item")
+  | _ -> R.rollout_item_type item
 
 let serialized_rollout_item_len item =
   (* envelope payload serialization length, as upstream serialized_len *)
   String.length (J.to_string (R.rollout_item_to_json item))
+
+(* policy.rs persisted_rollout_item projection: paginated
+   item_completed command output / MCP call fields are truncated
+   to the persistence caps; everything else is borrowed. The
+   projection is applied over the wire JSON and decoded back, so
+   retained items stay byte-identical when unprojected. *)
+let persisted_rollout_item ~paginated item =
+  if not (should_persist_rollout_item ~paginated item) then None
+  else if not paginated then Some item
+  else
+    match item with
+    | R.Item_event_msg { event; _ } -> (
+        let event_json = Codex_protocol_types.event_msg_to_json event in
+        if J.opt_string event_json "type" <> Some "item_completed" then
+          Some item
+        else
+          let turn_item =
+            Option.value (J.find "item" event_json) ~default:(J.Object [])
+          in
+          let projected_turn_item =
+            match J.opt_string turn_item "type" with
+            | Some "CommandExecution" -> (
+                match J.opt_string turn_item "aggregated_output" with
+                | Some output
+                  when String.length output
+                       > persisted_command_output_max_bytes ->
+                    Some
+                      (J.Object
+                         (List.map
+                            (fun (k, v) ->
+                              if k = "aggregated_output" then
+                                ( k,
+                                  J.String
+                                    (truncate_middle_with_marker output
+                                       persisted_command_output_max_bytes
+                                       persisted_command_output_truncation_marker) )
+                              else (k, v))
+                            (match turn_item with
+                             | J.Object fields -> fields
+                             | _ -> [])))
+                | _ -> None)
+            | Some "McpToolCall" ->
+                let fields =
+                  match turn_item with J.Object f -> f | _ -> []
+                in
+                let changed = ref false in
+                let fields =
+                  List.map
+                    (fun (k, v) ->
+                      match k with
+                      | "arguments"
+                        when String.length (J.to_string v)
+                             > persisted_mcp_arguments_max_bytes ->
+                          changed := true;
+                          (k, J.Null)
+                      | "error" -> (
+                          match J.opt_string v "message" with
+                          | Some message
+                            when String.length message
+                                 > persisted_mcp_error_max_bytes ->
+                              changed := true;
+                              ( k,
+                                J.Object
+                                  [ ( "message",
+                                      J.String
+                                        (truncate_middle_with_marker
+                                           message
+                                           persisted_mcp_error_max_bytes
+                                           persisted_mcp_error_truncation_marker) ) ] )
+                          | _ -> (k, v))
+                      | _ -> (k, v))
+                    fields
+                in
+                if !changed then Some (J.Object fields) else None
+            | _ -> None
+          in
+          match projected_turn_item with
+          | None -> Some item
+          | Some projected ->
+              let event_json =
+                match event_json with
+                | J.Object fields ->
+                    J.Object
+                      (List.map
+                         (fun (k, v) ->
+                           if k = "item" then (k, projected) else (k, v))
+                         fields)
+                | other -> other
+              in
+              let item_json =
+                match R.rollout_item_to_json item with
+                | J.Object fields ->
+                    J.Object
+                      (List.map
+                         (fun (k, v) ->
+                           if k = "payload" then (k, event_json)
+                           else (k, v))
+                         fields)
+                | other -> other
+              in
+              (match R.rollout_item_of_json item_json with
+               | Ok projected_item -> Some projected_item
+               | Error _ -> Some item))
+    | _ -> Some item
 
 let measure_and_filter_rollout_items ~paginated items =
   let add totals bytes =
@@ -1538,13 +1976,25 @@ let measure_and_filter_rollout_items ~paginated items =
   let persisted, pre, post, measurements =
     List.fold_left
       (fun (persisted, pre, post, measurements) item ->
-        let kept = should_persist_rollout_item ~paginated item in
-        let decision = if kept then Decision_kept else Decision_dropped in
+        let projected = persisted_rollout_item ~paginated item in
+        let decision =
+          if projected <> None then Decision_kept else Decision_dropped
+        in
         let payload = Some (Int64.of_int (serialized_rollout_item_len item)) in
-        let persisted_bytes = if kept then payload else None in
-        ( (if kept then item :: persisted else persisted),
+        let persisted_bytes =
+          match projected with
+          | None -> None
+          | Some projected_item ->
+              if projected_item == item then payload
+              else
+                Some
+                  (Int64.of_int (serialized_rollout_item_len projected_item))
+        in
+        ( (match projected with
+           | Some projected_item -> projected_item :: persisted
+           | None -> persisted),
           add pre payload,
-          (if kept then add post persisted_bytes else post),
+          (if projected <> None then add post persisted_bytes else post),
           { decision;
             rollout_item_type = rollout_item_type_name item;
             measured_payload_bytes = payload;
@@ -1579,6 +2029,12 @@ let add_measurement totals bytes =
 let update_turn_measurements state items measurement =
   let completed = ref [] and boundary_errors = ref [] in
   let state = ref state in
+  (* add_item_to_turn: post_filter counts kept items only *)
+  let add_post totals m =
+    if m.decision = Decision_kept then
+      add_measurement totals m.persisted_payload_bytes
+    else totals
+  in
   let add_to_active_or_pending m =
     match !state.active with
     | Some (pre, post) ->
@@ -1587,14 +2043,14 @@ let update_turn_measurements state items measurement =
             active =
               Some
                 ( add_measurement pre m.measured_payload_bytes,
-                  add_measurement post m.persisted_payload_bytes ) }
+                  add_post post m ) }
     | None ->
         state :=
           { !state with
             pending_pre =
               add_measurement !state.pending_pre m.measured_payload_bytes;
             pending_post =
-              add_measurement !state.pending_post m.persisted_payload_bytes }
+              add_post !state.pending_post m }
   in
   let finish m outcome boundary =
     match !state.active with
@@ -1606,7 +2062,7 @@ let update_turn_measurements state items measurement =
         boundary_errors := boundary :: !boundary_errors
     | Some (pre, post) ->
         let pre = add_measurement pre m.measured_payload_bytes in
-        let post = add_measurement post m.persisted_payload_bytes in
+        let post = add_post post m in
         completed := (outcome, pre, post) :: !completed;
         state := { !state with active = None }
   in
@@ -1626,7 +2082,7 @@ let update_turn_measurements state items measurement =
             add_measurement !state.pending_pre m.measured_payload_bytes
           in
           let post =
-            add_measurement !state.pending_post m.persisted_payload_bytes
+            add_post !state.pending_post m
           in
           state :=
             { pending_pre = { totals_items = 0L; payload_bytes = 0L };
