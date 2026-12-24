@@ -3449,3 +3449,61 @@ oracle and, where the oracle is older, against source
 rolled back).  Doctor assembly network probes connect only
 to the proxy env endpoint or the provider host on 443 with a
 bounded timeout and never echo proxy values.
+
+## Differential fix round 5 (2026-12-24, T3 cli)
+
+Pass-6 acceptance + cli-side residual fixes.  Full evidence
+and verdict deltas in DIFFERENTIAL_SCAN_VERDICTS.md (fix
+round 5 section): cli true differences 109 -> 52 net
+(58 help entries to 版本漂移 on re-measurement, 3 to 一致,
+4 new true findings, 3 new 一致 findings; registered 379).
+
+Modules touched: codex_cli_doctor_assembly (DNS family-count
+detail via getaddrinfo, per-check durationMs timing,
+--network-only order), codex_clap (smart usage: optional
+positionals, unknown-flag present+suggested, unexpected-value,
+missing-required aggregation), codex_cli_spec
+(responses-api-proxy GitHub OIDC args),
+codex_cli_subcommand_driver (top-level review startup),
+codex_cli_codec_hash_primitives (SHA-256 K[37]),
+codex_cli_cipher_hash_primitives (bn_of_int multi-byte),
+codex_cli_bundle_update (daemon/marketplace JSON quoting),
+codex_cli_tls_record_protection (sha512 golden tail),
+codex_cli_integration_tests (line inventory constant),
+codex_cli_deflate_optimal_parse (match-search early exit),
+codex_cli_selftest (blake3 vector, store fixture, round-5
+checks; 398 checks, 0 failures).
+
+Reuse: no ococ code carried verbatim this round; fixes are
+transcriptions of upstream doctor.rs/clap/responses-api-proxy
+behaviour verified against the oracle and, where the oracle
+is older, against source 52baeae per CONTRACT section 7.
+
+## ococ overlap candidates (registered 2026-12-24, not replaced)
+
+Per the new phase rule (differential convergence first, then
+ococ overlap scan with re-acceptance after any swap), this
+section only registers candidates.  Nothing below has been
+replaced; the summary table occx/OCOC-OVERLAP.md is
+coordinator-maintained.  Strength = how directly the ococ
+implementation covers the same primitive; every swap still
+needs the codex wording/format layer kept cli-side and a
+pass re-run.
+
+| occx cli module / area | ococ counterpart | overlap |
+|---|---|---|
+| codex_cli_codec_hash_primitives (SHA-256, BLAKE3, CRC32, deflate/inflate, gzip/zlib, tar sizes, bignum) | lib/provider_bedrock.ml (sha256/hmac), lib/media_lowering.ml (sha512/384), sqrequest/sqrequest.ml (gzip/deflate), lib/platform.ml | strong for sha256/hmac; deflate/gzip framing in sqrequest; BLAKE3/tar no direct ococ body found |
+| codex_cli_cipher_hash_primitives + codex_cli_ecc_key_exchange + codex_cli_ecdsa_p521 (SHA-512, AES-GCM, ChaCha20-Poly1305, X25519, ECDSA, Ed25519, HKDF) | lib/x25519.ml, sqrequest/bear_chacha.ml, lib/push_crypto.ml (HKDF-SHA256, AES-256-GCM), sqrequest/bear_tls_server.ml (sha512, ed25519), lib/media_lowering.ml (sha512/384) | strong: x25519/chacha/hkdf/sha512 verified bodies exist |
+| codex_cli_tls_* (handshake chain, record protection, post-handshake, deflate/sandbox) | sqrequest/sq_tls.ml, sqrequest/bear_tls_server.ml, sqrequest/sq_dns.ml | strong for TLS client record/handshake primitives; codex rustls wording stays cli-side |
+| codex_cli_websocket_tunnel_auth + tunnel/proxy arms | lib/websocket.ml, lib/responses_ws.ml, lib/proxy_flag.ml, lib/network_guard.ml, sqrequest/sq_dns.ml | medium: ws framing/proxy env/DNS primitives |
+| codex_clap (parser, help rendering, did-you-mean) + codex_cli_spec | lib/cli.ml (opencode arg parsing/help), lib/fuzzy.ml (fuzzysort scoring), lib/completions.ml | medium: parsing/help mechanics only; clap error wording and spec tables are codex-specific |
+| codex_completion (5-shell generators) | lib/completions.ml (byte-aligned opencode scripts) | medium: generator mechanics, codex ordering model stays |
+| codex_doctor + codex_cli_doctor_assembly (probes: os, disk, git, terminal, DNS, proxy) | lib/platform.ml, lib/fs_util.ml, lib/repository.ml, sqrequest/sq_dns.ml, lib/pty_info.ml | medium: system probes; doctor check wording/order stays |
+| codex_cli_bundle_update + daemon_helper_bodies (update, tar unpack, plugin store replace, RSA verify) | lib/release.ml, lib/tool_updates.ml, lib/plugin.ml, lib/private_executable.ml | medium: update/install mechanics; daemon/store wording stays |
+| codex_cli_subcommand_driver / dispatch / main_driver (process spawn, tty, stdin, signals) | lib/platform.ml, lib/pty.ml, lib/run_cmd.ml, lib/shell_registry.ml | medium: spawn/tty primitives |
+| codex_exec_events + exec_run_logic (JSONL events, prompt/stdin) | lib/json.ml, lib/message_json.ml, lib/session_*.ml, lib/stream.ml | medium: JSON encode/decode core (many cli modules hand-roll json_escape) |
+| codex_cli_feedback_bundle (zip/tar bundle, manifest JSON) | lib/blob_store.ml, lib/snapshot.ml, lib/json.ml | weak-medium: archive/blob mechanics |
+| codex_cli_startup_config / utils_options / legacy_fields (config overrides, TOML-ish parsing) | lib/config*.ml, lib/jsonc_edit.ml | weak: config load mechanics; codex override semantics stay |
+| codex_cli_process_terminal_bodies (terminal size, colour, title) | lib/tui_util.ml, lib/pty_info.ml, lib/platform.ml | medium: terminal detection |
+| codex_arg0 (helper dispatch, PATH aliases) | lib/private_executable.ml, lib/bun_path.ml, lib/platform.ml | weak-medium: self-exe/helper layout |
+| scan-registry / census / goldens modules (data tables) | none | no overlap: codex-specific registries |

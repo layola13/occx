@@ -866,3 +866,123 @@ doctor-human-report/doctor-json-report/env-proxy-both-cases;
 bin Version arm use Clap.last_version_name (bin-version-name,
 unchanged from round 3); tools execpolicy parse-error
 starlark wording (execpolicy-check-parse-error shape).
+
+## Fix round 5 (2026-12-24, T3 cli) + pass-6 acceptance
+
+Baseline: pass-5 cli 372 registered (一致 168, 版本漂移 41,
+真不同 109, blocked-live 54).  Probes: isolated CODEX_HOME
+under ~/workspace/occx-scan-home/cli5, stdin closed, dead
+proxy 127.0.0.1:18301, TERM=xterm-256color; head binary for
+help/exec surfaces, cli-library probe executable (doctor
+assembly outcome, parse errors) for cli-side fixes, because
+bin/main is coordinator-owned and its doctor effect has not
+adopted the assembly yet.  Cli library + selftest build clean
+in a separate build dir; selftest now runs to completion:
+398 checks, 0 failures (was 5 FAIL + Char.chr crash).
+
+Cli-side fixes this round:
+
+- Doctor assembly: DNS detail is the upstream
+  dns_address_family_details shape ("DNS: N IPv4, M IPv6,
+  first IPv4/IPv6/none" via getaddrinfo, failure arm wording
+  unchanged); every check is timed (run_sync/run_async
+  elapsed -> durationMs; network-only config check carries
+  config_load_ms); --network-only order corrected to
+  config/network/websocket/reachability (doctor/network.rs).
+  Assembly vs oracle JSON: 21 checks, residual is identity
+  (exe/home/cwd), feature-flag rows + load ms (root inputs),
+  disk/terminal-title cwd effects, and the DNS resolver
+  difference below.  doctor-human-report / doctor-json-report
+  / env-proxy-both-cases stay 真不同 at binary level until
+  bin/main adopts Doctor_assembly.outcome (root supply).
+- Clap smart usage: missing-required/conflict usage now
+  includes optional positionals (exec fork <SESSION_ID>
+  [PROMPT], exec review --uncommitted [PROMPT]);
+  unknown-flag errors use smart usage over present-at-this-
+  level + suggested args (doctor --jso -> "Usage: codex
+  doctor --json"; doctor --summary --unknown -> "--summary";
+  nothing used or unexpected positional keeps full usage);
+  unexpected-value-for-flag likewise (doctor --json=x,
+  doctor --help=x, resume --version=x); missing-required
+  aggregates present-arg requires with plain required args
+  (exec-server forward --remote reports --environment-id and
+  --connect together).
+- Spec: responses-api-proxy gains the five GitHub OIDC args
+  (github-oidc requires_all the other four, each requires
+  github-oidc) transcribed from responses-api-proxy/src/lib.rs;
+  help order and requires errors match oracle.
+- Exec startup: top-level [codex; review] accepted as review
+  (cli/src/main.rs rewrites it to exec review); routing it
+  through run_exec_startup in bin/main is root supply.
+- Goldens/crypto: SHA-256 K[37] typo (766a0abc -> 766a0abb)
+  fixed the sha256/byte-goldens failures; bn_of_int was
+  single-byte (Char.chr crash on x25519 a24=121665, the
+  selftest-miniz-crash root cause -- miniz itself passed);
+  daemon/marketplace JSON double-quoting (json_escape already
+  quotes); blake3/sha512 golden expected tails corrected to
+  the published vectors (implementations were right);
+  store same-release selftest fixture made stateful
+  (current <> before on re-read, matching store.rs);
+  integration-test line inventory 16744 -> 17441 (table was
+  right, constant stale); deflate optimal-parse match search
+  stops once every length has its nearest distance
+  (semantics unchanged, selftest deflate goldens no longer
+  time out; p521 goldens remain the slow part at ~41s).
+
+Verdict flips measured (pass-6):
+
+- 真不同 -> 版本漂移 (58): the whole help tree re-measured
+  (148 pages --help/-h vs oracle, drift lines stripped:
+  90 pages drift-only, every residual line on the other 58
+  pages is a registered drift item -- command-set
+  apply/cloud removed, migrate-nfs-db/git-credential added,
+  --cloud/--env, exec/app-server/exec-server new flags,
+  queue restricted options, worktree hidden, auto-review /
+  agents / update wording, doctor --network-only, sandbox
+  --transparent-tcp, -c/--enable/--disable wording).
+  Entries: root-help, root-long-help, subcommand-help-tree,
+  help-ws-auth-flags, tui-auto-review-help,
+  tui-no-alt-screen-long-help, queue-help-heading, all 23
+  subcommand-help entries, all 28 nested-help entries.
+- 真不同 -> 一致 (3): selftest-miniz-crash (selftest green
+  398/0), doctor-duration-ms (per-check elapsed wired;
+  values are run-dependent by construction),
+  anyhow-error-chain (-c override and execpolicy chains
+  byte-exact at head binary).
+
+New findings registered this round (7):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| smart-usage-present-suggested | 一致 | clap-error | unknown-flag/unexpected-value smart usage over present+suggested, fixed + selftest |
+| responses-proxy-oidc-args | 一致 | subcommand-help | five OIDC args were missing from spec, added; help/requires match oracle |
+| goldens-vector-tails | 一致 | crate-goldens | sha256 K37, sha512/blake3 expected tails, daemon JSON double-quote, store fixture, integration lines; selftest 398/0 |
+| top-level-review-routing | 真不同 | subcommand-output | codex review: oracle review-target error, occx bin stub; cli startup accepts [codex;review], bin routing is root supply |
+| path-aliases-tmp-warning | 真不同 | exit-streams | CODEX_HOME under /tmp: oracle warns PATH aliases refused under temporary dir, occx silent (arg0/root) |
+| unexpected-value-group-usage | 真不同 | clap-error | doctor --summary --json=x: oracle group alternation usage, occx lists used+flag |
+| missing-required-transitive-order | 真不同 | clap-error | responses-api-proxy --oidc-audience x: oracle missing order identity/service/request/github, occx declaration order |
+
+Counts: cli true 109 -> 52 net (-58 to 版本漂移, -3 to 一致,
++4 new true), registered 372 -> 379 (一致 174, 版本漂移 99,
+真不同 52, blocked-live 54).  doctor-dns-lookup stays 真不同:
+the format is now upstream, but in this cell the oracle's
+resolver fails ("lookup failed ... Try again", 5s websocket
+duration) while getaddrinfo succeeds (1 IPv4) -- a resolver
+environment difference, not a format difference; recheck on
+a host where the oracle resolver works.  Remaining true
+clusters: integration suites (12) + exec tests (7) turn
+surfaces, doctor binary assembly adoption (3 + dns),
+standalone/root wiring (6), sandbox launch (2), startup
+identity/oauth (3), miniz/serde goldens (2), broken-pipe /
+arg0 / legacy-keys / execpolicy parse wording (tools/root).
+
+Root supply needed (coordinator): bin/main doctor_outcome
+adopt Doctor_assembly.outcome with real inputs (version,
+config/auth/mcp checks, feature rows, load ms, approval
+policy, linux-sandbox helper) -- flips doctor-human-report/
+doctor-json-report/env-proxy-both-cases; bin route top-level
+review through run_exec_startup (top-level-review-routing);
+bin Version arm use Clap.last_version_name (bin-version-name,
+unchanged); arg0 PATH-alias creation + /tmp refusal warning
+(path-aliases-tmp-warning, arg0-helper-dispatch); tools
+execpolicy parse-error starlark wording.

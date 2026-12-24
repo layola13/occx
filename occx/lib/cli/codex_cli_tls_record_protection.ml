@@ -706,7 +706,7 @@ let crypto_goldens () =
     {
       cg_case = "sha512 abc (FIPS 180-4)";
       cg_expected_hex =
-        "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9edaec";
+        "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee6";
       cg_actual_hex =
         String.sub (hex (C.Sha512.digest "abc")) 0 56;
     };

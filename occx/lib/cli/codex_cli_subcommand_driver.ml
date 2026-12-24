@@ -237,7 +237,12 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
     Exec_exit 1
   in
   let path = m.Clap.command_path in
-  let is_review = path = [ "codex"; "exec"; "review" ] in
+  (* Top-level `codex review` is rewritten to exec review by
+     cli/src/main.rs before run_main; accept both paths so the
+     integrator can route it through this startup directly. *)
+  let is_review =
+    path = [ "codex"; "exec"; "review" ] || path = [ "codex"; "review" ]
+  in
   let is_resume = path = [ "codex"; "exec"; "resume" ] in
   (* Launch-flag guards (exec run_main head). *)
   if Clap.get_one m "output_schema" <> None && is_review then

@@ -34,7 +34,9 @@ module B = P.Bignum
 
 let bn_zero : B.t = [||]
 let bn_one : B.t = [| 1 |]
-let bn_of_int n = if n = 0 then bn_zero else B.of_bytes_be (String.make 1 (Char.chr n))
+let bn_of_int n =
+  if n = 0 then bn_zero
+  else B.normalize [| n land B.limb_mask; n lsr 30 |]
 let bn_of_hex s = B.of_bytes_be (Option.value (P.bytes_of_hex s) ~default:"")
 let bn_to_hex width a = P.hex_of_bytes (B.to_bytes_be a width)
 let bn_is_zero a = Array.length a = 0

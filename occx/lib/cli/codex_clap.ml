@@ -522,11 +522,12 @@ let usage_line ?(has_options = true) ?(inherited = []) cmd =
         else Buffer.add_string buf " [COMMAND]";
       Buffer.contents buf
 
-(* Clap "smart usage" for missing-required and conflict errors:
-   only the required args/positionals (plus [extra] displays the
-   caller names, e.g. the conflict subject or a requires target),
-   in declaration order, no [OPTIONS].  override_usage still
-   wins (root, exec, mcp add). *)
+(* Clap "smart usage" for missing-required, conflict and
+   unknown-flag errors: the required args plus every positional
+   (optional ones included, e.g. exec fork <SESSION_ID>
+   [PROMPT]) plus [extra] displays the caller names (conflict
+   subject, present/suggested args), in declaration order, no
+   [OPTIONS].  override_usage still wins (root, exec, mcp add). *)
 let smart_usage_line ?(inherited = []) ?(extra = []) cmd =
   match cmd.override_usage with
   | Some u -> "Usage: " ^ u
@@ -539,9 +540,7 @@ let smart_usage_line ?(inherited = []) ?(extra = []) cmd =
       List.iter
         (fun a -> if a.required then push (arg_display a))
         cmd.args;
-      List.iter
-        (fun p -> if p.prequired then push (positional_usage p))
-        cmd.positionals;
+      List.iter (fun p -> push (positional_usage p)) cmd.positionals;
       "Usage: " ^ cmd.bin_path
       ^ String.concat ""
           (List.map (fun d -> " " ^ d)
@@ -967,13 +966,35 @@ let error_footer ?(inherited = []) cmd =
   "\n\n" ^ usage_line ~inherited cmd
   ^ "\n\nFor more information, try '--help'.\n"
 
-let err_unexpected_argument ?inherited cmd ~arg_str ?tip () =
+(* Unknown-flag errors carry clap smart usage over the args used
+   so far at this level plus the suggested similar arg; with
+   nothing used (or an unexpected positional) clap falls back to
+   the full usage line. *)
+let err_unexpected_argument ?inherited ?(used = []) cmd ~arg_str ?tip () =
   let tip_part =
     match tip with Some t -> "\n\n  tip: " ^ t | None -> ""
   in
+  let footer =
+    if used = [] then error_footer ?inherited cmd
+    else
+      "\n\n"
+      ^ smart_usage_line ?inherited ~extra:used cmd
+      ^ "\n\nFor more information, try '--help'.\n"
+  in
   Error
     (Printf.sprintf "error: unexpected argument '%s' found%s%s" arg_str
-       tip_part (error_footer ?inherited cmd))
+       tip_part footer)
+
+(* Unexpected value for a flag: smart usage naming the flag
+   (plus any args already used at this level). *)
+let err_unexpected_value ?inherited ?(used = []) cmd ~value ~flag_display =
+  Error
+    (Printf.sprintf
+       "error: unexpected value '%s' for '%s' found; no more were expected%s"
+       value flag_display
+       ("\n\n"
+       ^ smart_usage_line ?inherited ~extra:(used @ [ flag_display ]) cmd
+       ^ "\n\nFor more information, try '--help'.\n"))
 
 let err_unrecognized_subcommand ?inherited cmd name =
   let candidates =
@@ -1860,6 +1881,20 @@ let parse root argv =
           else raise_err (err_invalid_value_reason a v reason)
     in
     let record_values a vs = record a (List.map (check_value a) vs) in
+    (* Displays of args used so far at this level (ancestors'
+       globals do not count), for clap smart usage. *)
+    let used_displays () =
+      List.filter_map
+        (fun o ->
+          Option.map arg_display
+            (List.find_opt (fun a -> a.id = o.arg_id) available))
+        !occurrences
+      @ List.filter_map
+          (fun (pid, _) ->
+            Option.map positional_usage
+              (List.find_opt (fun p -> p.pid = pid) cmd.positionals))
+          !positionals
+    in
     let add_positional v =
       let specs = cmd.positionals in
       let idx = !seen_positional in
@@ -2062,11 +2097,9 @@ let parse root argv =
         match inline_val with
         | Some v ->
             raise_err
-              (Error
-                 (Printf.sprintf
-                    "error: unexpected value '%s' for '--help' found; no \
-                     more were expected%s"
-                    v (error_footer ~inherited:inherited_globals cmd)))
+              (err_unexpected_value ~inherited:inherited_globals
+                 ~used:(used_displays ()) cmd ~value:v
+                 ~flag_display:"--help")
         | None ->
             raise_err
               (Help
@@ -2077,11 +2110,9 @@ let parse root argv =
         match inline_val with
         | Some v ->
             raise_err
-              (Error
-                 (Printf.sprintf
-                    "error: unexpected value '%s' for '--version' found; \
-                     no more were expected%s"
-                    v (error_footer ~inherited:inherited_globals cmd)))
+              (err_unexpected_value ~inherited:inherited_globals
+                 ~used:(used_displays ()) cmd ~value:v
+                 ~flag_display:"--version")
         | None -> raise_err (note_version cmd))
       else
         match find_long available name with
@@ -2094,30 +2125,40 @@ let parse root argv =
               @ [ "help" ]
               @ if cmd.version_flag then [ "version" ] else []
             in
-            let tip =
+            let suggested, tip =
               match did_you_mean candidates name with
               | s :: _ ->
-                  Some (Printf.sprintf "a similar argument exists: '--%s'" s)
-              | [] ->
-                  if cmd.positionals <> [] then
+                  let display =
+                    match find_long available s with
+                    | Some a -> [ arg_display a ]
+                    | None -> [ "--" ^ s ]
+                  in
+                  ( display,
                     Some
-                      (Printf.sprintf
-                         "to pass '--%s' as a value, use '-- --%s'" name name)
-                  else None
+                      (Printf.sprintf "a similar argument exists: '--%s'" s)
+                  )
+              | [] ->
+                  ( [],
+                    if cmd.positionals <> [] then
+                      Some
+                        (Printf.sprintf
+                           "to pass '--%s' as a value, use '-- --%s'" name
+                           name)
+                    else None )
             in
             raise_err
-              (err_unexpected_argument ~inherited:inherited_globals cmd ~arg_str:("--" ^ name) ?tip ())
+              (err_unexpected_argument ~inherited:inherited_globals
+                 ~used:(used_displays () @ suggested) cmd
+                 ~arg_str:("--" ^ name) ?tip ())
         | Some a -> (
             match a.kind with
             | Flag -> (
                 match inline_val with
                 | Some v ->
                     raise_err
-                      (Error
-                         (Printf.sprintf
-                            "error: unexpected value '%s' for '--%s' found; \
-                             no more were expected%s"
-                            v name (error_footer ~inherited:inherited_globals cmd)))
+                      (err_unexpected_value ~inherited:inherited_globals
+                         ~used:(used_displays ()) cmd ~value:v
+                         ~flag_display:("--" ^ name))
                 | None ->
                     record a [];
                     loop rest false)
@@ -2212,7 +2253,8 @@ let parse root argv =
                   else None
                 in
                 raise_err
-                  (err_unexpected_argument ~inherited:inherited_globals cmd
+                  (err_unexpected_argument ~inherited:inherited_globals
+                     ~used:(used_displays ()) cmd
                      ~arg_str:(Printf.sprintf "-%c" c) ?tip ())
             | Some a -> (
                 match a.kind with
@@ -2521,10 +2563,31 @@ let parse root argv =
       closure @ conditional
     in
     let present_missing = missing_displays_of present_requirement_ids in
-    if present_missing <> [] then
+    if present_missing <> [] then begin
+      (* Clap aggregates present-arg requirements with plain
+         required args in one error (exec-server forward
+         --remote reports --environment-id and the required
+         --connect together). *)
+      let required_missing =
+        if !sub_result <> None then []
+        else
+          missing_displays_of
+            (requires_closure_ids
+               ~available:(inherited_globals @ cmd.args) cmd
+               (List.filter_map
+                  (fun a -> if a.required then Some a.id else None)
+                  cmd.args))
+      in
+      let all_missing =
+        present_missing
+        @ List.filter
+            (fun d -> not (List.mem d present_missing))
+            required_missing
+      in
       raise_err
         (err_required ~inherited:inherited_globals
-           ~present:present_displays cmd present_missing);
+           ~present:present_displays cmd all_missing)
+    end;
     (* positional conflicts (clap mut_arg conflicts_with, e.g. resume/fork
        prompt vs --last): positional display is <VALUE_NAME>. *)
     List.iter

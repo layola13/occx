@@ -305,7 +305,19 @@ let () =
          Doctor_assembly.network_only = true;
        }
      in
-     List.length (Doctor_assembly.build_checks inputs) = 4);
+     List.map
+       (fun (c : Doctor.doctor_check) -> c.id)
+       (Doctor_assembly.build_checks inputs)
+     = [
+         "config.load";
+         "network.env";
+         "network.websocket_reachability";
+         "network.provider_reachability";
+       ]);
+  check "doctor dns detail family counts"
+    (let detail = Doctor_assembly.dns_lookup_detail "localhost" in
+     contains detail "DNS: " && contains detail "IPv4"
+     && contains detail "first ");
   check "filename inventory 91"
     (Module_rename_registry.cli_filename_count = 91);
 
@@ -840,10 +852,18 @@ let () =
        [ { Daemon_helper_bodies.sp_offset = 2L; sp_size = 2L } ] "ab"
      = "\x00\x00ab\x00\x00");
   check "store same release fallback"
-    (let effects : Daemon_helper_bodies.store_effects =
+    (let reads = ref 0 in
+     let effects : Daemon_helper_bodies.store_effects =
        {
+         (* Guard read sees [before]; the post-error re-read sees a
+            concurrent same-release install (current <> before),
+            which upstream store.rs recognises as success. *)
          store_read_state =
-           (fun _ -> Ok (Daemon_helper_bodies.Entry_remote ("r1", Some "1")));
+           (fun _ ->
+             incr reads;
+             if !reads = 1 then
+               Ok (Daemon_helper_bodies.Entry_remote ("r1", Some "1"))
+             else Ok (Daemon_helper_bodies.Entry_remote ("r1", Some "2")));
          store_staging_dir = (fun _ -> Ok "/staging");
          store_detach = (fun _ _ -> Ok "/backup");
          store_detached_changed = (fun _ _ -> false);
@@ -909,7 +929,7 @@ let () =
      = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
   check "blake3 abc"
     (Codec_hash_primitives.Blake3.hash_hex "abc"
-     = "6437b3ac38465133ffb63b75273a8db54885f8ecc035c40c0e0a77a2c06b8a5c2");
+     = "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85");
   check "gzip roundtrip"
     (let data = String.make 5000 'x' ^ "hello hello hello" in
      Codec_hash_primitives.gzip_decode (Codec_hash_primitives.gzip_encode data)
@@ -1469,6 +1489,35 @@ let () =
         && contains text "Not inside a trusted directory"
         && not (contains text "Not logged in")
     | _ -> false);
+  exec_log := [];
+  check "top-level review startup target validation"
+    (match
+       Subcommand_driver.run_exec_startup exec_fx
+         (expect_parsed "review parse" [ "review" ])
+     with
+    | Subcommand_driver.Exec_exit 1 ->
+        contains (String.concat "" (List.rev !exec_log))
+          "Error: Specify --uncommitted, --base, --commit"
+    | _ -> false);
+  expect_error "smart usage optional positional"
+    [ "exec"; "fork" ] "Usage: codex exec fork <SESSION_ID> [PROMPT]";
+  expect_error "smart usage conflict optional positional"
+    [ "exec"; "review"; "--uncommitted"; "--base"; "main" ]
+    "Usage: codex exec review --uncommitted [PROMPT]";
+  expect_error "unknown flag suggested smart usage"
+    [ "doctor"; "--jso" ] "Usage: codex doctor --json";
+  expect_error "unknown flag used smart usage"
+    [ "doctor"; "--summary"; "--unknown" ] "Usage: codex doctor --summary";
+  expect_error "unknown flag no used full usage"
+    [ "doctor"; "--unknown" ] "Usage: codex doctor [OPTIONS]";
+  expect_error "unexpected value smart usage"
+    [ "doctor"; "--json=x" ] "Usage: codex doctor --json";
+  expect_error "unknown positional full usage"
+    [ "doctor"; "extra" ] "Usage: codex doctor [OPTIONS]";
+  expect_error "responses proxy oidc requires all"
+    [ "responses-api-proxy"; "--github-oidc" ] "--oidc-audience <AUDIENCE>";
+  expect_error "forward remote aggregates required connect"
+    [ "exec-server"; "forward"; "--remote"; "ws://x" ] "--connect <URL>";
 
 
   (* round-13: executable root, daemon/remote-control entry,

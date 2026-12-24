@@ -205,12 +205,31 @@ let probe_connect ~host =
       Unix.close fd;
       result
 
+(* doctor.rs dns_address_family_details: tokio lookup_host
+   (getaddrinfo) counts by family, first address family named;
+   the failure arm carries the io error Display. *)
 let dns_lookup_detail host =
-  match Unix.gethostbyname host with
-  | entry when Array.length entry.Unix.h_addr_list > 0 ->
-      "DNS: lookup succeeded"
-  | _ -> "DNS: lookup failed (failed to lookup address information: Try again)"
-  | exception Not_found ->
+  match
+    Unix.getaddrinfo host "443" [ Unix.AI_SOCKTYPE Unix.SOCK_STREAM ]
+  with
+  | [] -> "DNS: 0 IPv4, 0 IPv6, first none"
+  | addresses ->
+      let is_v4 (a : Unix.addr_info) =
+        match a.Unix.ai_addr with Unix.ADDR_INET _ -> true | _ -> false
+      in
+      let is_v6 (a : Unix.addr_info) =
+        match a.Unix.ai_family with Unix.PF_INET6 -> true | _ -> false
+      in
+      let ipv4 = List.length (List.filter is_v4 addresses) in
+      let ipv6 = List.length (List.filter is_v6 addresses) in
+      let first =
+        match addresses with
+        | a :: _ when is_v6 a -> "IPv6"
+        | _ :: _ -> "IPv4"
+        | [] -> "none"
+      in
+      Printf.sprintf "DNS: %d IPv4, %d IPv6, first %s" ipv4 ipv6 first
+  | exception Unix.Unix_error _ ->
       "DNS: lookup failed (failed to lookup address information: Try again)"
 
 let proxy_env_present_detail () =
@@ -683,59 +702,81 @@ let background_check inputs =
 
 (* ---------- assembly ---------- *)
 
+(* run_sync_check / run_async_check: every check carries its
+   elapsed wall time as duration_ms (config in the full report
+   is timed on rendering; the network-only config check carries
+   the configuration load time, doctor/network.rs). *)
+let timed f =
+  let start = Unix.gettimeofday () in
+  let check = f () in
+  let elapsed_ms =
+    int_of_float ((Unix.gettimeofday () -. start) *. 1000.0)
+  in
+  { check with Doctor.duration_ms = max 0 elapsed_ms }
+
 let build_checks inputs =
   if inputs.network_only then
+    (* doctor/network.rs order: config, network, websocket,
+       provider reachability. *)
     [
-      config_check inputs;
-      network_check ();
-      reachability_check inputs;
-      websocket_check inputs;
+      {
+        (config_check inputs) with
+        Doctor.duration_ms = max 0 inputs.config_load_ms;
+      };
+      timed network_check;
+      timed (fun () -> websocket_check inputs);
+      timed (fun () -> reachability_check inputs);
     ]
   else
-    [
-      system_check ();
-      Doctor.security_endpoint_check `Not_inspected;
-      installation_check inputs;
-      (let check =
-         Doctor.runtime_provenance_check ~version:inputs.version
-           ~platform:inputs.platform ~install_method:`Other
-           ~commit:"unknown" ~current_exe:(Some inputs.current_exe)
-       in
-       (* summary says "local build"; the detail row is "other". *)
-       {
-         check with
-         Doctor.details =
-           List.map
-             (fun d ->
-               if d = "install method: local build" then
-                 "install method: other"
-               else d)
-             check.Doctor.details;
-       });
-      Doctor.runtime_search_check ();
-      Doctor.disk_check_paths ~codex_home:(Some inputs.codex_home)
-        ~cwd:inputs.cwd;
-      config_check inputs;
-      auth_check inputs;
-      updates_check inputs;
-      network_check ();
-      websocket_check inputs;
-      mcp_check inputs;
-      sandbox_helpers_check inputs;
-      Doctor.with_details
-        (Doctor.check ~id:"sandbox.filesystem_paths" ~category:"sandbox"
-           ~status:Doctor.Ok_status
-           ~summary:"no explicit filesystem paths to probe")
-        [];
-      terminal_check ();
-      Doctor.git_check ~cwd:inputs.cwd;
-      Doctor.terminal_title_check_from_inputs ~configured_items:None
-        ~cwd:inputs.cwd ~project_root:None;
-      state_check inputs;
-      threads_check inputs;
-      background_check inputs;
-      reachability_check inputs;
-    ]
+    List.map timed
+      [
+        system_check;
+        (fun () -> Doctor.security_endpoint_check `Not_inspected);
+        (fun () -> installation_check inputs);
+        (fun () ->
+          let check =
+            Doctor.runtime_provenance_check ~version:inputs.version
+              ~platform:inputs.platform ~install_method:`Other
+              ~commit:"unknown" ~current_exe:(Some inputs.current_exe)
+          in
+          (* summary says "local build"; the detail row is "other". *)
+          {
+            check with
+            Doctor.details =
+              List.map
+                (fun d ->
+                  if d = "install method: local build" then
+                    "install method: other"
+                  else d)
+                check.Doctor.details;
+          });
+        Doctor.runtime_search_check;
+        (fun () ->
+          Doctor.disk_check_paths ~codex_home:(Some inputs.codex_home)
+            ~cwd:inputs.cwd);
+        (fun () -> config_check inputs);
+        (fun () -> auth_check inputs);
+        (fun () -> updates_check inputs);
+        network_check;
+        (fun () -> websocket_check inputs);
+        (fun () -> mcp_check inputs);
+        (fun () -> sandbox_helpers_check inputs);
+        (fun () ->
+          Doctor.with_details
+            (Doctor.check ~id:"sandbox.filesystem_paths"
+               ~category:"sandbox" ~status:Doctor.Ok_status
+               ~summary:"no explicit filesystem paths to probe")
+            []);
+        terminal_check;
+        (fun () -> Doctor.git_check ~cwd:inputs.cwd);
+        (fun () ->
+          Doctor.terminal_title_check_from_inputs ~configured_items:None
+            ~cwd:inputs.cwd ~project_root:None);
+        (fun () -> state_check inputs);
+        (fun () -> threads_check inputs);
+        (fun () -> background_check inputs);
+        (fun () -> reachability_check inputs);
+      ]
 
 let build_report inputs =
   Doctor.report_from_checks

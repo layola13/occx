@@ -472,12 +472,13 @@ type daemon_update_output = {
 }
 
 let daemon_update_output_json output =
+  (* json_escape already returns the quoted JSON string. *)
   let opt = function
-    | Some value -> "\"" ^ Codex_cli_effect_decisions.json_escape value ^ "\""
+    | Some value -> Codex_cli_effect_decisions.json_escape value
     | None -> "null"
   in
   Printf.sprintf
-    "{\"status\":\"%s\",\"managedCodexPath\":\"%s\",\"installedVersion\":%s,\"runningVersion\":%s,\"message\":\"%s\"}"
+    "{\"status\":\"%s\",\"managedCodexPath\":%s,\"installedVersion\":%s,\"runningVersion\":%s,\"message\":%s}"
     (daemon_update_status_wire output.status)
     (Codex_cli_effect_decisions.json_escape output.managed_codex_path)
     (opt output.installed_version) (opt output.running_version)
@@ -1433,9 +1434,7 @@ let marketplace_upgrade_presentation ~json ~marketplace_name outcome =
     let quoted values =
       "["
       ^ String.concat ","
-          (List.map
-             (fun v -> "\"" ^ Codex_cli_effect_decisions.json_escape v ^ "\"")
-             values)
+          (List.map Codex_cli_effect_decisions.json_escape values)
       ^ "]"
     in
     presentation_ok

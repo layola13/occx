@@ -141,8 +141,14 @@ let matches_at ?(max_candidates = 4096) data i =
     let earliest = max 0 (i - Root_interp.miniz_dict_size) in
     let best_by_length = Array.make (max_len + 1) 0 in
     let candidates = ref 0 in
+    let filled = ref 0 in
     let j = ref (i - 1) in
-    while !j >= earliest && !candidates < max_candidates do
+    (* Candidates walk newest-first, so once every length has a
+       distance no later (farther) candidate can improve it. *)
+    while
+      !j >= earliest && !candidates < max_candidates
+      && !filled < max_len - Root_interp.miniz_min_match + 1
+    do
       if data.[!j] = data.[i] && data.[!j + 1] = data.[i + 1]
          && data.[!j + 2] = data.[i + 2]
       then begin
@@ -157,7 +163,10 @@ let matches_at ?(max_candidates = 4096) data i =
            candidate first means the first distance recorded
            for a length is the nearest. *)
         for l = Root_interp.miniz_min_match to !len do
-          if best_by_length.(l) = 0 then best_by_length.(l) <- i - !j
+          if best_by_length.(l) = 0 then begin
+            best_by_length.(l) <- i - !j;
+            incr filled
+          end
         done
       end;
       decr j

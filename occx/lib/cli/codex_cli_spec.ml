@@ -1398,6 +1398,43 @@ let responses_api_proxy_command =
         value ~id:"dump_dir" ~long:"dump-dir" ~value_name:"DIR"
           ~help:"Directory where request/response dumps should be written as JSON."
           ();
+        flag ~id:"github_oidc" ~long:"github-oidc"
+          ~requires:
+            [
+              "oidc_audience";
+              "identity_provider_id";
+              "service_account_id";
+              "github_oidc_request_url";
+            ]
+          ~help:
+            "Authenticate to the OpenAI API using GitHub Actions workload \
+             identity. In this mode stdin supplies the GitHub OIDC request \
+             token, not an API key."
+          ();
+        value ~id:"oidc_audience" ~long:"oidc-audience"
+          ~value_name:"AUDIENCE" ~requires:[ "github_oidc" ]
+          ~help:"Audience configured on the OpenAI workload identity provider."
+          ();
+        value ~id:"identity_provider_id" ~long:"identity-provider-id"
+          ~value_name:"ID" ~requires:[ "github_oidc" ]
+          ~help:"OpenAI workload identity provider ID." ();
+        value ~id:"service_account_id" ~long:"service-account-id"
+          ~value_name:"ID" ~requires:[ "github_oidc" ]
+          ~help:"OpenAI service account ID selected by the provider mapping."
+          ();
+        value ~id:"github_oidc_request_url"
+          ~long:"github-oidc-request-url" ~value_name:"URL"
+          ~requires:[ "github_oidc" ]
+          ~help:
+            "HTTPS token-request URL from GitHub's runner-provided \
+             ACTIONS_ID_TOKEN_REQUEST_URL."
+          ~long_help:
+            "HTTPS token-request URL from GitHub's runner-provided \
+             ACTIONS_ID_TOKEN_REQUEST_URL.\n\nUse the value directly from \
+             the trusted runner environment, never from a workflow input or \
+             repository content. The proxy sends the GitHub request \
+             credential to this URL."
+          ();
       ]
     ()
 

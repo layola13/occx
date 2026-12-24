@@ -4,7 +4,7 @@
 
    Rounds 1-17 transcribed cli/src, exec/src and arg0/src.
    The remaining live-execution surface in this partition
-   is cli/tests: 43 files, 16,744 lines, 288 tests that
+   is cli/tests: 43 files, 17,441 lines, 288 tests that
    drive the real binary.  They are not shipped code, but
    they are the upstream definition of the live bodies'
    observable behaviour (argv, env, streams, exit codes,
@@ -496,7 +496,7 @@ let integration_tests_check () =
   [
     ("43 integration test files", integration_test_file_count = 43);
     ( "integration test lines",
-      integration_test_total_lines = 16744 );
+      integration_test_total_lines = 17441 );
     ("288 integration tests", integration_test_count = 288);
     ( "test inventory matches count",
       List.length integration_tests = integration_test_count );
