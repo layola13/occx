@@ -13738,6 +13738,124 @@ let () =
           Allow25_core.all_attrs)
 
 
+
+(* ---- round 26 expect attribute semantics ---- *)
+module Expect26_core = Codex_tools.Codex_core_expect_semantics
+module Expect26_mcp = Codex_tools.Codex_mcp_expect_semantics
+module Expect26_rmcp = Codex_tools.Codex_rmcp_client_expect_semantics
+module Expect26_cm = Codex_tools.Codex_code_mode_expect_semantics
+module Expect26_tools = Codex_tools.Codex_tools_expect_semantics
+
+let () =
+  check "expect26 bodied occurrences total 45"
+    (Expect26_core.bodied_occurrences + Expect26_mcp.bodied_occurrences
+     + Expect26_rmcp.bodied_occurrences + Expect26_cm.bodied_occurrences
+     + Expect26_tools.bodied_occurrences = 45
+     && List.length Expect26_core.all_attrs = 2
+     && List.length Expect26_mcp.all_attrs = 3
+     && List.length Expect26_rmcp.all_attrs = 31
+     && List.length Expect26_cm.all_attrs = 2
+     && List.length Expect26_tools.all_attrs = 7);
+  check "expect26 kind lint and reason totals"
+    (Expect26_core.count_kind "fn" Expect26_core.all_attrs
+     + Expect26_mcp.count_kind "fn" Expect26_mcp.all_attrs
+     + Expect26_rmcp.count_kind "fn" Expect26_rmcp.all_attrs
+     + Expect26_cm.count_kind "fn" Expect26_cm.all_attrs = 18
+     && Expect26_mcp.count_kind "statement" Expect26_mcp.all_attrs
+        + Expect26_rmcp.count_kind "statement" Expect26_rmcp.all_attrs
+        + Expect26_tools.count_kind "statement" Expect26_tools.all_attrs
+        = 20
+     && Expect26_rmcp.count_kind "expression" Expect26_rmcp.all_attrs
+        + Expect26_tools.count_kind "expression" Expect26_tools.all_attrs
+        = 4
+     && Expect26_tools.count_kind "field" Expect26_tools.all_attrs = 2
+     && Expect26_cm.count_kind "module" Expect26_cm.all_attrs = 1
+     && Expect26_core.total_lints + Expect26_mcp.total_lints
+        + Expect26_rmcp.total_lints + Expect26_cm.total_lints
+        + Expect26_tools.total_lints = 45
+     && Expect26_mcp.count_lint "clippy::expect_used"
+          Expect26_mcp.all_attrs
+        + Expect26_rmcp.count_lint "clippy::expect_used"
+            Expect26_rmcp.all_attrs
+        + Expect26_tools.count_lint "clippy::expect_used"
+            Expect26_tools.all_attrs = 24
+     && Expect26_core.count_lint "clippy::await_holding_invalid_type"
+          Expect26_core.all_attrs
+        + Expect26_rmcp.count_lint "clippy::await_holding_invalid_type"
+            Expect26_rmcp.all_attrs
+        + Expect26_cm.count_lint "clippy::await_holding_invalid_type"
+            Expect26_cm.all_attrs = 16
+     && Expect26_core.count_reason Expect26_core.all_attrs
+        + Expect26_mcp.count_reason Expect26_mcp.all_attrs
+        + Expect26_rmcp.count_reason Expect26_rmcp.all_attrs
+        + Expect26_cm.count_reason Expect26_cm.all_attrs
+        + Expect26_tools.count_reason Expect26_tools.all_attrs = 20);
+  check "expect26 reason verbatim fulfilled and unfulfilled"
+    (let attr =
+       Expect26_core.CoreSrcToolsRegistry
+       .expect_dispatch_any_with_state ()
+     in
+     attr.header
+     = "#[expect( clippy::await_holding_invalid_type, reason = \
+        \"tool dispatch must keep active-turn accounting atomic\" )]"
+     && attr.lints = [ "clippy::await_holding_invalid_type" ]
+     && attr.reason
+        = Some "tool dispatch must keep active-turn accounting atomic"
+     && Expect26_core.has_reason attr
+     && attr.owner_kind = "fn"
+     && attr.owner = "pub(crate) async fn dispatch_any_with_state("
+     && Expect26_core.suppresses
+          ~lint:"clippy::await_holding_invalid_type" attr
+     && Expect26_core.fulfilled
+          ~lint:"clippy::await_holding_invalid_type" ~triggered:true
+          attr
+     && not
+          (Expect26_core.fulfilled
+             ~lint:"clippy::await_holding_invalid_type"
+             ~triggered:false attr)
+     && Expect26_core.warns_unfulfilled
+          ~lint:"clippy::await_holding_invalid_type"
+          ~triggered:false attr
+     && not
+          (Expect26_core.warns_unfulfilled
+             ~lint:"clippy::await_holding_invalid_type"
+             ~triggered:true attr)
+     && Expect26_core.clippy_lints attr
+        = [ "clippy::await_holding_invalid_type" ]
+     && Expect26_core.run
+          ~check:(fun (a : Expect26_core.expect_attr) ->
+            Expect26_core.has_lint
+              "clippy::await_holding_invalid_type" a)
+          attr);
+  check "expect26 module field expression owners no inner"
+    (let module_attr =
+       Expect26_cm.CodeModeHostTestsGrpcTiming
+       .expect_recording_delegate ()
+     in
+     let field = Expect26_tools.FileSearchSrcLib.expect_limit () in
+     let expr = Expect26_tools.ApplyPatchSrcInvocation.expect_query_new () in
+     module_attr.header
+     = "#[expect(dead_code, reason = \
+        \"Other suites use the shared cell_id helper.\")]"
+     && module_attr.owner_kind = "module"
+     && module_attr.owner = "mod recording_delegate;"
+     && Expect26_cm.suppresses ~lint:"dead_code" module_attr
+     && Expect26_cm.clippy_lints module_attr = []
+     && field.owner_kind = "field"
+     && field.owner = "limit: NonZero::new(20).unwrap(),"
+     && field.reason = None
+     && Expect26_tools.suppresses ~lint:"clippy::unwrap_used" field
+     && expr.owner_kind = "expression" && expr.owner = "Query::new("
+     && List.for_all
+          (fun (a : Expect26_rmcp.expect_attr) ->
+            a.source <> "" && a.header <> "" && a.lints <> []
+            && a.owner <> "" && not (Expect26_rmcp.is_inner a)
+            && Expect26_rmcp.scope a = a.owner_kind)
+          Expect26_rmcp.all_attrs
+     && List.for_all
+          (fun (a : Expect26_tools.expect_attr) -> a.lints <> [])
+          Expect26_tools.all_attrs)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

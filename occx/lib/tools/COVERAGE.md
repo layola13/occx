@@ -1,5 +1,68 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 26 (2026-12-25, tools
+line): named/fn/non-fn/impl/module-declaration/
+re-export/derive/serde/cfg/allow layers are closed, so
+the next sibling-attribute layer opened -- #[expect(...)]
+lint expectations, the surface each owning-crate fn,
+statement, expression, field and module declares.
+Masked census over the 18 owning crates (string/comment/
+char-literal masked) finds 45 expect attributes (all
+outer, no inner, 22 source files; lints
+clippy::expect_used 24,
+clippy::await_holding_invalid_type 16,
+clippy::too_many_arguments 2, clippy::unwrap_used 2,
+dead_code 1; owners statement 20, fn 18, expression 4,
+field 2, module 1; 20 carry a reason, 25 do not; 19
+multiline at line start after indent, 26 single-line;
+all 45 headers absent verbatim from prior body text; 3
+duplicate (source, header, owner) triples bodied as
+separate bindings).  This round bodies all 45 semantic
+1:1 as expect scenarios (source, header verbatim with
+whitespace collapsed, ordered expected lints, optional
+reason, owner kind and owner declaration line verbatim
+with whitespace collapsed; [suppresses] is the
+lint-level decision at that scope,
+[fulfilled]/[warns_unfulfilled] the expectation check
+#[allow] does not make -- fulfilled only when the lint
+actually fires; host effects via run's check callback):
+- codex_core_expect_semantics.ml (100):
+  core/tools 2 (core/unified_exec none; both fn, both
+  await_holding_invalid_type with reason).
+- codex_mcp_expect_semantics.ml (112):
+  codex-mcp 3 (2 fn too_many_arguments, 1 statement
+  expect_used; all with reason).
+- codex_rmcp_client_expect_semantics.ml (343):
+  rmcp-client 31 (17 statement, 13 fn, 1 expression;
+  expect_used 18 in the test-server bins,
+  await_holding_invalid_type 13 with reason).
+- codex_code_mode_expect_semantics.ml (102):
+  code-mode x4 2 (code-mode-host 1 module dead_code,
+  code-mode-runtime 1 fn await_holding_invalid_type;
+  code-mode/code-mode-protocol none).
+- codex_tools_expect_semantics.ml (153):
+  remaining crates 7 (apply-patch 3, file-search 2,
+  shell-command 1, execpolicy 1; tools/file-system/
+  file-watcher/exec-server-protocol/git-utils/ext-goal
+  none; 3 expression, 2 statement, 2 field; none with
+  a reason).
+Recount after this round: expect attributes absent
+0 of 45 across all 18 owning crates.  Remaining
+attribute layers by the same census (re-verified this
+round): error/from/source (thiserror) 97 (error 77,
+from 12, source 8), instrument 58 (instrument 36,
+tracing::instrument 22), cfg_attr 5 non-derive (10
+derive ones bodied in round 22); private [use] imports
+(~10,960 rough grep) remain the largest later layer
+and are not claimed.  ococ overlap: ococ has no
+expect-attribute surface; registered only, no
+replacement.  No production deviation found in this
+layer (lint expectation only; owners already bodied in
+earlier layers, e.g. file-search limit 20 / threads 2
+defaults match).  Selftest +4 checks added (1,522
+total; dune not run this round per instruction; the
+five new modules compile standalone under ocamlc).
+
 Completeness deepening round 25 (2026-12-25, tools
 line): named/fn/non-fn/impl/module-declaration/
 re-export/derive/serde/cfg layers are closed, so the
