@@ -3257,6 +3257,12 @@ let () =
     (Codex_protocol.Codex_state_threads_projects_surface_semantics
      .check_count
      = 41);
+  List.iter
+    (fun (name, ok) -> check ("state record stores surface: " ^ name) ok)
+    Codex_protocol.Codex_state_record_stores_surface_semantics.checks;
+  check "state record stores surface pin count"
+    (Codex_protocol.Codex_state_record_stores_surface_semantics.check_count
+     = 40);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

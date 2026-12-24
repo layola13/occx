@@ -173,9 +173,47 @@ let allocate_thread_recency_at runtime candidate_ms =
 let secs_of_ms ms = Int64.div ms 1000L
 
 (* epoch_millis_to_datetime: values older than 2020 read as
-   milliseconds are legacy second-precision rows. *)
+   milliseconds are legacy second-precision rows (saturating
+   multiply upstream); the result must land inside chrono's
+   DateTime range or row decoding fails. *)
 let legacy_millis value =
-  if value < 1_577_836_800_000L then Int64.mul value 1000L else value
+  if value < 1_577_836_800_000L then
+    if value > Int64.div Int64.max_int 1000L then Int64.max_int
+    else if value < Int64.div Int64.min_int 1000L then Int64.min_int
+    else Int64.mul value 1000L
+  else value
+
+let millis_in_chrono_range millis =
+  millis >= -8_334_601_228_800_000L && millis <= 8_210_266_876_799_999L
+
+let epoch_millis_error value =
+  if millis_in_chrono_range (legacy_millis value) then None
+  else Some (Printf.sprintf "invalid unix timestamp millis: %Ld" value)
+
+(* ThreadRow -> ThreadMetadata timestamp decoding (created /
+   updated / recency millis, archived_at seconds, section entry
+   millis): the first out-of-range value is the decode error. *)
+let row_timestamp_error row =
+  let get index =
+    match List.nth_opt row index with Some value -> value | None -> None
+  in
+  let millis_error index =
+    match get index with
+    | Some _ -> epoch_millis_error (cell_i64 (get index))
+    | None -> None
+  in
+  let archived_error =
+    match cell_i64_opt (get 27) with
+    | Some seconds
+      when seconds < -8_334_601_228_800L
+           || seconds > 8_210_266_876_799L ->
+        Some (Printf.sprintf "invalid unix timestamp seconds: %Ld" seconds)
+    | _ -> None
+  in
+  List.find_map
+    (fun error -> error)
+    [ millis_error 3; millis_error 4; millis_error 5; archived_error;
+      millis_error 32 ]
 
 (* ---------- metadata binds / row decoding ---------- *)
 
@@ -322,7 +360,10 @@ let metadata_of_row row =
 
 let get_thread runtime id =
   match run_plan runtime (Workers.get_thread_plan id) with
-  | Ok (row :: _) -> Ok (Some (metadata_of_row row))
+  | Ok (row :: _) -> (
+      match row_timestamp_error row with
+      | Some e -> Error e
+      | None -> Ok (Some (metadata_of_row row)))
   | Ok [] -> Ok None
   | Error e -> Error e
 
@@ -455,7 +496,10 @@ let list_threads_matching runtime ~page_size options relation_filter =
   in
   match run_statement runtime statement with
   | Error e -> Error e
-  | Ok rows ->
+  | Ok rows -> (
+      match List.find_map row_timestamp_error rows with
+      | Some e -> Error e
+      | None ->
       let items =
         List.map
           (fun row ->
@@ -491,7 +535,7 @@ let list_threads_matching runtime ~page_size options relation_filter =
                  kept);
           page_next_anchor = next_anchor;
           page_num_scanned_rows = scanned;
-        }
+        })
 
 let list_threads runtime ~page_size options =
   list_threads_matching runtime ~page_size options None
@@ -510,7 +554,10 @@ let find_thread_by_exact_title runtime ~title ~allowed_sources
       (Workers.find_thread_by_exact_title_plan ~title ~allowed_sources
          ~model_providers ~archived_only ~cwd)
   with
-  | Ok (row :: _) -> Ok (Some (metadata_of_row row))
+  | Ok (row :: _) -> (
+      match row_timestamp_error row with
+      | Some e -> Error e
+      | None -> Ok (Some (metadata_of_row row)))
   | Ok [] -> Ok None
   | Error e -> Error e
 

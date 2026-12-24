@@ -6668,3 +6668,94 @@ threads/projects surface); nothing reused.
 
 Remaining shallow pins: 111 (rollout 0, state 111,
 app-server-protocol 0).
+
+## Round 25 (2026-12-25) — state record stores + recovery
+
+Converted 40 shallow pins to executable semantic pins,
+completing runtime/thread_attachments_tests.rs (9),
+runtime/thread_section_order_tests.rs (5),
+runtime/thread_sections_tests.rs (2),
+runtime/thread_read_state_tests.rs (2),
+runtime/external_agent_config_imports_tests.rs (2),
+runtime/guardian_feedback_tests.rs (2),
+runtime/model_ids_tests.rs (2),
+runtime/thread_metadata_tests.rs (1), the runtime/remote_
+control.rs tests (3), the runtime/backfill.rs tests (4),
+runtime/recovery_tests.rs (5) and the telemetry.rs test (1),
+plus runtime.rs open_state_sqlite_tolerates_newer_applied_
+migrations and init_restores_independent_thread_timestamp_
+maxima (2 of its 4; integrity-check interruption and init-
+phase telemetry remain). New production body
+`codex_state_record_stores_runtime.ml` (1,328 lines): the
+record-store runtime over the round-24 handle executing the
+earlier rounds' exact SQL plans verbatim -- attachment
+copy/add/remove/list/reverse-lookup (identity validation,
+capacity, keyset + owner cursors), section create/rename/
+delete/get/list/ordering and move (upstream check order,
+midpoint positions, renumber-on-exhaustion), read-state
+publish/compare-and-swap, remote-control enrollment CRUD,
+external-agent import history, guardian feedback retention,
+model-facing IDs (BLAKE3 Feistel generator, memory + SQLite
+stores, fork/initialize) and batched get_threads, plus
+recovery backup collection scope, typed RuntimeDbInitError
+corruption classification and init open order (state, logs,
+goals, memories, queue). Pins:
+`codex_state_record_stores_surface_semantics.ml` (1,514
+lines, 40), named by upstream test fns. Modelled deltas:
+async is its synchronous body (concurrent writers sequential,
+each statement atomic in SQLite, Immediate plans one
+transaction script), the backup report is a process-local
+scope ref instead of a tokio task-local, the backfill
+writer-slot holder is a sqlite3 CLI child holding BEGIN
+IMMEDIATE, and generated UUIDs/seeds stay minted where
+upstream mints. Selfcheck wiring +41 checks (40 pins + pin
+count; 1560 -> 1601 expected). Per round instruction dune
+was NOT run: changed files were parse-checked only
+(ocamlc -stop-after parsing), so build/selfcheck results are
+still owed by the coordinator.
+
+Production deviations found by the pins and fixed in the
+production bodies (not the pins):
+
+- Backfill (codex_state_db): get/mark/checkpoint/claim never
+  ensured the singleton row (a deleted row read back as a
+  fabricated default and updates no-opped), try_claim was
+  check-then-update instead of the single guarded UPDATE,
+  and mark_backfill_complete overwrote last_watermark with
+  None instead of COALESCE. Now ensure_backfill_state_row
+  (existence probe first, so a held writer slot never blocks
+  the read) precedes every operation, claim is the guarded
+  UPDATE with rows_affected = 1, complete COALESCEs, and an
+  unknown stored status is the upstream parse error.
+- Guardian feedback record was bound as TEXT; upstream binds
+  Vec<u8> as BLOB, so length(record) in the retention delete
+  counted characters, not bytes. Stores gains Bind_blob
+  (x'<hex>') and the guardian plan uses it; list decodes the
+  quote-mode X'<hex>' cell.
+- Attachment cursor parsing accepted a non-UUID thread_id
+  segment; upstream parses both ids. Move-to-section
+  validation rejected self-moves before thread/section
+  existence; upstream checks section-less anchor, thread
+  existence (missing = false), section registration, then
+  self-move, then anchor membership -- the runtime body now
+  runs that order and the plan validation only keeps the
+  pre-transaction check.
+- Thread row decoding never failed on out-of-range
+  timestamps: created_at_ms = i64::MAX read back as a wrapped
+  date, so get_thread succeeded where upstream errors and
+  get_threads could not skip the row. legacy_millis is now
+  saturating and get/list/find validate created/updated/
+  recency/section-entry millis and archived_at seconds
+  against chrono's DateTime range with upstream wording.
+
+ococ overlap registered only (ococ has no codex state
+record-store surface); nothing reused.
+
+Remaining shallow pins: 71 (rollout 0, state 71,
+app-server-protocol 0): sqlite_tests 13, migrations_tests
+12, sqlite/validation_tests 8, sqlite/rollout_images_tests
+8, runtime/logs_maintenance_tests 7, log_db 6,
+sqlite/retry_tests 4, log_write_telemetry_tests 3,
+sqlite/private_tests 2, sqlite/nfs_tests 2,
+runtime/reclamation_tests 2, runtime.rs 2,
+log_db_filter_tests 1, log_db_failure_tests 1.

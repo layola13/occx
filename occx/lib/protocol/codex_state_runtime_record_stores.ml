@@ -40,6 +40,7 @@ module Db = Codex_state_db
 
 type bind =
   | Bind_text of string
+  | Bind_blob of string
   | Bind_text_opt of string option
   | Bind_int of int64
   | Bind_int_opt of int64 option
@@ -59,6 +60,7 @@ let plan transaction statements = { transaction; statements }
    impossible by construction (ococ sqlite_store pattern). *)
 let render_bind = function
   | Bind_text s -> Db.sql_text s
+  | Bind_blob s -> "x'" ^ Db.hex_encode s ^ "'"
   | Bind_text_opt s -> Db.sql_text_opt s
   | Bind_int n -> Int64.to_string n
   | Bind_int_opt None -> "NULL"
@@ -826,7 +828,9 @@ let parse_attachment_cursor cursor =
   match String.split_on_char '|' cursor with
   | [ thread_id; created_at; attachment_id ] -> (
       match Int64.of_string_opt created_at with
-      | Some created_at when is_canonical_uuid attachment_id ->
+      | Some created_at
+        when is_canonical_uuid thread_id
+             && is_canonical_uuid attachment_id ->
           Ok (thread_id, created_at, attachment_id)
       | _ ->
           Error
@@ -999,12 +1003,11 @@ let renumber_section_positions_plan section excluded_thread_id =
           Bind_text_opt excluded_thread_id;
           Bind_text_opt excluded_thread_id ] ]
 
-let move_thread_to_section_validation thread_id section before_thread_id =
+let move_thread_to_section_validation _thread_id section
+    before_thread_id =
   match section, before_thread_id with
   | None, Some _ ->
       Error "before thread cannot be specified without a section"
-  | Some _, Some before when before = thread_id ->
-      Error (Printf.sprintf "thread %s cannot be moved before itself" thread_id)
   | _ -> Ok ()
 
 let move_thread_to_section_plan thread_id section position now_ms
@@ -1433,7 +1436,7 @@ let record_guardian_review_failure_plan record =
          VALUES (?, ?, ?)"
         [ Bind_text record.guardian_record_id;
           Bind_text record.guardian_thread_id;
-          Bind_text record.guardian_record ];
+          Bind_blob record.guardian_record ];
       stmt
         "DELETE FROM guardian_review_feedback WHERE id IN (SELECT id FROM \
          guardian_review_feedback WHERE thread_id = ? ORDER BY id DESC \

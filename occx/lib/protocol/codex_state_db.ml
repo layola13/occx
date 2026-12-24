@@ -4253,72 +4253,120 @@ type backfill_state = {
   backfill_updated_at : int64;
 }
 
+(* ensure_backfill_state_row_in_pool: the existence probe first,
+   so a held writer slot never blocks a read of the singleton;
+   a missing row is repaired as pending. *)
+let ensure_backfill_state_row db =
+  match query db [ "1" ] "FROM backfill_state WHERE id = 1" with
+  | Error e -> Error e
+  | Ok (_ :: _) -> Ok ()
+  | Ok [] ->
+      exec_unit db
+        (Printf.sprintf
+           "INSERT INTO backfill_state (id, status, last_watermark, \
+            last_success_at, updated_at) VALUES (1, 'pending', NULL, \
+            NULL, %Ld) ON CONFLICT(id) DO NOTHING;"
+           (now_secs ()))
+
 let get_backfill_state ~codex_home =
   with_db ~codex_home Db_state (fun db ->
-      match
-        query_one db
-          [ "status"; "last_watermark"; "last_success_at"; "updated_at" ]
-          "FROM backfill_state WHERE id=1"
-      with
-      | Ok (Some [ status; watermark; success; updated ]) ->
-          Ok
-            { backfill_status = cell_string status;
-              last_watermark = watermark;
-              last_success_at = cell_int64_opt success;
-              backfill_updated_at = cell_int64 updated }
-      | Ok _ ->
-          Ok
-            { backfill_status = "pending"; last_watermark = None;
-              last_success_at = None; backfill_updated_at = 0L }
-      | Error e -> Error e)
+      match ensure_backfill_state_row db with
+      | Error e -> Error e
+      | Ok () -> (
+          match
+            query_one db
+              [ "status"; "last_watermark"; "last_success_at"; "updated_at" ]
+              "FROM backfill_state WHERE id=1"
+          with
+          | Ok (Some [ status; watermark; success; updated ]) ->
+              let status = cell_string status in
+              if
+                status = "pending" || status = "running"
+                || status = "complete"
+              then
+                Ok
+                  { backfill_status = status;
+                    last_watermark = watermark;
+                    last_success_at = cell_int64_opt success;
+                    backfill_updated_at = cell_int64 updated }
+              else Error ("invalid backfill status: " ^ status)
+          | Ok _ -> Error "backfill_state singleton row missing after ensure"
+          | Error e -> Error e))
 
 let update_backfill ~codex_home ~status ~watermark ~success =
   with_db ~codex_home Db_state (fun db ->
-      exec_unit db
-        (Printf.sprintf
-           "UPDATE backfill_state SET status=%s, last_watermark=%s, \
-            last_success_at=%s, updated_at=%Ld WHERE id=1;"
-           (sql_text status) (sql_text_opt watermark)
-           (if success then Int64.to_string (now_secs ()) else "last_success_at")
-           (now_secs ())))
+      match ensure_backfill_state_row db with
+      | Error e -> Error e
+      | Ok () ->
+          exec_unit db
+            (Printf.sprintf
+               "UPDATE backfill_state SET status=%s, last_watermark=%s, \
+                last_success_at=%s, updated_at=%Ld WHERE id=1;"
+               (sql_text status) (sql_text_opt watermark)
+               (if success then Int64.to_string (now_secs ())
+                else "last_success_at")
+               (now_secs ())))
 
-(* runtime/backfill.rs try_claim_backfill (round 18): complete
-   never claims; running claims only once its lease has expired
-   (updated_at <= now - max(lease,0)). *)
+(* runtime/backfill.rs try_claim_backfill: one guarded UPDATE --
+   complete never claims; running claims only once its lease has
+   expired (updated_at <= now - max(lease,0)); rows_affected = 1
+   is the claim. *)
 let try_claim_backfill ~codex_home ~lease_seconds =
-  match get_backfill_state ~codex_home with
-  | Error e -> Error e
-  | Ok state ->
-      let lease_cutoff =
-        Int64.sub (now_secs ()) (Int64.of_int (max lease_seconds 0))
-      in
-      if
-        state.backfill_status = "complete"
-        || (state.backfill_status = "running"
-            && state.backfill_updated_at > lease_cutoff)
-      then Ok false
-      else
-        (match
-           update_backfill ~codex_home ~status:"running"
-             ~watermark:state.last_watermark ~success:false
-         with
-         | Ok () -> Ok true
-         | Error e -> Error e)
+  with_db ~codex_home Db_state (fun db ->
+      match ensure_backfill_state_row db with
+      | Error e -> Error e
+      | Ok () ->
+          let now = now_secs () in
+          let lease_cutoff =
+            Int64.sub now (Int64.of_int (max lease_seconds 0))
+          in
+          (match
+             exec_changes db
+               (Printf.sprintf
+                  "UPDATE backfill_state SET status = 'running', \
+                   updated_at = %Ld WHERE id = 1 AND status != 'complete' \
+                   AND (status != 'running' OR updated_at <= %Ld);"
+                  now lease_cutoff)
+           with
+           | Ok n -> Ok (n = 1)
+           | Error e -> Error e))
 
 let mark_backfill_running ~codex_home =
-  match get_backfill_state ~codex_home with
-  | Error e -> Error e
-  | Ok state ->
-      update_backfill ~codex_home ~status:"running"
-        ~watermark:state.last_watermark ~success:false
+  with_db ~codex_home Db_state (fun db ->
+      match ensure_backfill_state_row db with
+      | Error e -> Error e
+      | Ok () ->
+          exec_unit db
+            (Printf.sprintf
+               "UPDATE backfill_state SET status = 'running', \
+                updated_at = %Ld WHERE id = 1;"
+               (now_secs ())))
 
 let checkpoint_backfill ~codex_home ~watermark =
-  update_backfill ~codex_home ~status:"running" ~watermark:(Some watermark)
-    ~success:false
+  with_db ~codex_home Db_state (fun db ->
+      match ensure_backfill_state_row db with
+      | Error e -> Error e
+      | Ok () ->
+          exec_unit db
+            (Printf.sprintf
+               "UPDATE backfill_state SET status = 'running', \
+                last_watermark = %s, updated_at = %Ld WHERE id = 1;"
+               (sql_text watermark) (now_secs ())))
 
+(* mark_backfill_complete: a None watermark keeps the stored one
+   (COALESCE), it does not clear progress. *)
 let mark_backfill_complete ~codex_home ~last_watermark =
-  update_backfill ~codex_home ~status:"complete" ~watermark:last_watermark
-    ~success:true
+  with_db ~codex_home Db_state (fun db ->
+      match ensure_backfill_state_row db with
+      | Error e -> Error e
+      | Ok () ->
+          let now = now_secs () in
+          exec_unit db
+            (Printf.sprintf
+               "UPDATE backfill_state SET status = 'complete', \
+                last_watermark = COALESCE(%s, last_watermark), \
+                last_success_at = %Ld, updated_at = %Ld WHERE id = 1;"
+               (sql_text_opt last_watermark) now now))
 
 (* runtime/threads.rs set/get_thread_memory_mode *)
 let set_thread_memory_mode ~codex_home thread_id mode =

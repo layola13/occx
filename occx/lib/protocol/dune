@@ -177,7 +177,9 @@
   codex_rollout_state_db_surface_semantics
   codex_state_threads_projects_runtime
   codex_state_threads_projects_surface_semantics
-  codex_state_memories_surface_semantics))
+  codex_state_memories_surface_semantics
+  codex_state_record_stores_runtime
+  codex_state_record_stores_surface_semantics))
 
 (executable
  (name codex_protocol_selfcheck)

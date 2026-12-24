@@ -33,19 +33,53 @@ let random_bytes n =
   close_in ic;
   buf
 
-(* Uuid::now_v7: 48-bit unix millis, version 7, variant 10xx, random rest. *)
-let new_uuid_v7 () =
-  let ms = Int64.of_float (Unix.gettimeofday () *. 1000.0) in
-  let b = random_bytes 10 in
-  let byte i = Char.code (Bytes.get b i) in
-  let hex2 v = Printf.sprintf "%02x" (v land 0xff) in
-  let ms_hex = Printf.sprintf "%012Lx" ms in
-  Printf.sprintf "%s-%s-7%s-%s%s-%s%s%s%s%s%s"
-    (String.sub ms_hex 0 8) (String.sub ms_hex 8 4)
-    (String.sub (hex2 (byte 0) ^ hex2 (byte 1)) 1 3)
-    (hex2 (0x80 lor (byte 2 land 0x3f)))
-    (hex2 (byte 3)) (hex2 (byte 4)) (hex2 (byte 5)) (hex2 (byte 6))
-    (hex2 (byte 7)) (hex2 (byte 8)) (hex2 (byte 9))
+(* Uuid::now_v7: 48-bit unix millis, version 7, variant 10xx, and a
+   74-bit counter (rand_a 12 bits, rand_b 62 bits) reseeded at random
+   each new millisecond and incremented within the millisecond, as
+   the uuid crate's shared ContextV7 does: "All UUIDs generated
+   through this method by the same process are guaranteed to be
+   ordered by their creation." A purely random suffix breaks that
+   guarantee for ids minted in the same millisecond (e.g. attachment
+   copies listed ORDER BY created_at, id), so the counter state is
+   kept here; a clock step backwards reuses the last millisecond,
+   and counter overflow advances it. *)
+let new_uuid_v7 =
+  let v7_last_ms = ref (-1L) in
+  let v7_last_rand_a = ref 0 in
+  let v7_last_rand_b = ref 0L in
+  fun () ->
+    let now_ms = Int64.of_float (Unix.gettimeofday () *. 1000.0) in
+    if now_ms > !v7_last_ms then begin
+      let b = random_bytes 10 in
+      let byte i = Char.code (Bytes.get b i) in
+      v7_last_ms := now_ms;
+      v7_last_rand_a := ((byte 0 land 0x0f) lsl 8) lor byte 1;
+      let rand_b = ref (Int64.of_int (byte 2 land 0x3f)) in
+      for i = 3 to 9 do
+        rand_b :=
+          Int64.logor (Int64.shift_left !rand_b 8) (Int64.of_int (byte i))
+      done;
+      v7_last_rand_b := !rand_b
+    end
+    else begin
+      let rand_b = Int64.succ !v7_last_rand_b in
+      if rand_b < Int64.shift_left 1L 62 then v7_last_rand_b := rand_b
+      else begin
+        v7_last_rand_b := 0L;
+        if !v7_last_rand_a < 0xfff then incr v7_last_rand_a
+        else begin
+          v7_last_ms := Int64.succ !v7_last_ms;
+          v7_last_rand_a := 0
+        end
+      end
+    end;
+    let ms_hex = Printf.sprintf "%012Lx" !v7_last_ms in
+    Printf.sprintf "%s-%s-7%03x-%02x%02x-%012Lx" (String.sub ms_hex 0 8)
+      (String.sub ms_hex 8 4) !v7_last_rand_a
+      (0x80 lor Int64.to_int (Int64.shift_right_logical !v7_last_rand_b 56))
+      (Int64.to_int
+         (Int64.logand (Int64.shift_right_logical !v7_last_rand_b 48) 0xffL))
+      (Int64.logand !v7_last_rand_b 0x0000_ffff_ffff_ffffL)
 
 module type ID = sig
   type t = string
