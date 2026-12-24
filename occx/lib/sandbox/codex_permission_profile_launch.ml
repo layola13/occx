@@ -123,7 +123,22 @@ let builtin_permission_profile_launch ~cwd = function
    materializes per root, glob_scan_max_depth = 0 is the
    verbatim error, and a defined profile name with the
    reserved ':' prefix is rejected before selection. Oracle
-   real-run pass 12 confirmed each wording/shape. *)
+   real-run pass 12 confirmed each wording/shape.
+
+   Pass 13 (fix round 12): inheritance merge now follows
+   merge_permission_profiles / merge_toml_values exactly --
+   workspace_roots entries merge per path (child false
+   disables a parent root, child roots union with parent
+   roots), a child scoped table replaces a parent bare entry
+   for the same key and vice versa, the builtin :workspace
+   parent carries :workspace_roots as a scoped "." entry a
+   child scoped "." overrides, and compiled entries emit in
+   BTreeMap key order. Scoped-entry error order follows
+   compile_filesystem_permission: read/write glob rejection
+   first, then descendant validation, then nested-entry /
+   unknown-special handling (a scoped "." is the bare base).
+   Absolute paths normalize lexically (resolve_path). Oracle
+   real-run pass 13 confirmed each shape. *)
 
 type defined_permission_profile = {
   profile_extends : string option;
@@ -138,8 +153,10 @@ type defined_permission_profile = {
      from a bare path. *)
   profile_scoped_filesystem : (string * string * string) list;
   profile_network_enabled : bool option;
-  (* Enabled workspace_roots entries only. *)
-  profile_workspace_roots : string list;
+  (* workspace_roots entries as (path, enabled) pairs
+     (WorkspaceRootsToml.entries); disabled entries matter
+     for inheritance merge. *)
+  profile_workspace_roots : (string * bool) list;
   (* filesystem.glob_scan_max_depth, when set. *)
   profile_glob_scan_max_depth : int option;
 }
@@ -215,16 +232,43 @@ let permissions_profiles_gate_error ~defined_profile_count
        `default_permissions`"
   else None
 
-(* Builtin parent filesystem entries (extensible_builtin_
-   parent_profile: :read-only and :workspace only;
-   :danger-full-access is not extensible). *)
-let builtin_parent_filesystem = function
-  | ":read-only" -> Some [ (":root", "read") ]
+(* Builtin parent profile (extensible_builtin_parent_profile:
+   :read-only and :workspace only; :danger-full-access is not
+   extensible). The :workspace parent's project-roots entry
+   is a scoped "." entry upstream
+   (insert_special_filesystem_permission_toml), so a child
+   scoped ":workspace_roots" table merges per subpath and a
+   child "." entry overrides the parent write. *)
+let builtin_parent_profile = function
+  | ":read-only" ->
+      Some
+        { empty_defined_permission_profile with
+          profile_filesystem = [ (":root", "read") ] }
   | ":workspace" ->
       Some
-        [ (":root", "read"); (":workspace_roots", "write");
-          (":tmpdir", "write"); (":slash_tmp", "write") ]
+        { empty_defined_permission_profile with
+          profile_filesystem =
+            [ (":root", "read"); (":tmpdir", "write");
+              (":slash_tmp", "write") ];
+          profile_scoped_filesystem =
+            [ (":workspace_roots", ".", "write") ] }
   | _ -> None
+
+(* Lexical absolute-path normalization (ConfigPathContext
+   resolve_path / PathUri): "." and empty segments drop, ".."
+   pops one segment and stops at the root. Glob segments are
+   ordinary segments here. *)
+let normalize_absolute_path path =
+  let segments =
+    List.fold_left
+      (fun acc segment ->
+        match segment with
+        | "" | "." -> acc
+        | ".." -> ( match acc with _ :: rest -> rest | [] -> [])
+        | segment -> segment :: acc)
+      [] (String.split_on_char '/' path)
+  in
+  "/" ^ String.concat "/" (List.rev segments)
 
 (* Filesystem entry compiler (compile_filesystem_permission +
    permission_path.rs), over the flattened key spelling root
@@ -271,11 +315,13 @@ let profile_entry_json ~cwd ~home_dir ~workspace_roots (key, access) =
   in
   (* permission_path::absolute_path: absolute or ~/... only. *)
   let absolute_path path =
-    if starts "/" path then Ok path
+    if starts "/" path then Ok (normalize_absolute_path path)
     else if path = "~" || starts "~/" path then
       match home_dir with
       | Some home ->
-          Ok (home ^ String.sub path 1 (String.length path - 1))
+          Ok
+            (normalize_absolute_path
+               (home ^ String.sub path 1 (String.length path - 1)))
       | None ->
           Error
             (Printf.sprintf
@@ -350,55 +396,96 @@ let profile_entry_json ~cwd ~home_dir ~workspace_roots (key, access) =
       [ ":workspace_roots"; ":project_roots"; ":root"; ":minimal";
         ":tmpdir"; ":slash_tmp" ]
   in
-  match scoped_special with
-  | Some ((":workspace_roots" | ":project_roots"), subpath) -> (
-      if subpath = "." then Ok (List.map path_entry roots)
-      else if subpath = "~" || starts "~/" subpath then
-        (* Scoped home-relative entry compiles as a bare path. *)
-        bare subpath
-      else
-        match relative_subpath subpath with
-        | Error _ as e -> e
-        | Ok subpath ->
-            if contains_glob subpath then
-              if access = "deny" then
-                Ok
-                  (List.map
-                     (fun root -> glob_entry (root ^ "/" ^ subpath))
-                     roots)
-              else
-                let stripped = strip_trailing_glob subpath in
-                if contains_glob stripped then
-                  Error
-                    (Printf.sprintf
-                       "filesystem glob path `%s` only supports \
-                        `deny` access; use an exact path or trailing \
-                        `/**` for `%s` subtree access"
-                       subpath access)
-                else
+  (* compile_filesystem_permission Scoped arm, upstream order:
+     a workspace-roots home-relative subpath compiles as a
+     bare path (descendant-validated first); a deny glob under
+     a pattern-capable base compiles as a pattern
+     (descendant-validated); otherwise the read/write glob
+     rejection fires before descendant validation, which
+     fires before the nested-entry / unknown-special
+     decision. A scoped "." is the bare base. *)
+  let glob_error subpath =
+    Error
+      (Printf.sprintf
+         "filesystem glob path `%s` only supports `deny` access; \
+          use an exact path or trailing `/**` for `%s` subtree \
+          access"
+         subpath access)
+  in
+  let read_write_glob subpath =
+    if not (contains_glob subpath) then Ok subpath
+    else
+      let stripped = strip_trailing_glob subpath in
+      if contains_glob stripped then glob_error subpath
+      else Ok stripped
+  in
+  let scoped base subpath =
+    if subpath = "." then bare base
+    else if
+      (base = ":workspace_roots" || base = ":project_roots")
+      && (subpath = "~" || starts "~/" subpath)
+    then
+      match relative_subpath subpath with
+      | Error _ as e -> e
+      | Ok _ -> bare subpath
+    else if
+      contains_glob subpath && access = "deny"
+      && (base = ":workspace_roots" || base = ":project_roots")
+    then
+      match relative_subpath subpath with
+      | Error _ as e -> e
+      | Ok subpath ->
+          Ok
+            (List.map
+               (fun root ->
+                 glob_entry
+                   (normalize_absolute_path (root ^ "/" ^ subpath)))
+               roots)
+    else
+      match
+        if access = "deny" then Ok subpath
+        else read_write_glob subpath
+      with
+      | Error _ as e -> e
+      | Ok subpath -> (
+          match relative_subpath subpath with
+          | Error _ as e -> e
+          | Ok subpath -> (
+              match base with
+              | ":workspace_roots" | ":project_roots" ->
                   Ok
                     (List.map
-                       (fun root -> path_entry (root ^ "/" ^ stripped))
+                       (fun root ->
+                         path_entry
+                           (normalize_absolute_path
+                              (root ^ "/" ^ subpath)))
                        roots)
-            else
-              Ok
-                (List.map
-                   (fun root -> path_entry (root ^ "/" ^ subpath))
-                   roots))
-  | Some (base, _subpath) ->
-      Error
-        (Printf.sprintf
-           "filesystem path `%s` does not support nested entries" base)
+              | ":root" | ":minimal" | ":tmpdir" | ":slash_tmp" ->
+                  Error
+                    (Printf.sprintf
+                       "filesystem path `%s` does not support \
+                        nested entries"
+                       base)
+              | _ ->
+                  (* Unknown special: warning, ignored. *)
+                  Ok []))
+  in
+  match scoped_special with
+  | Some (base, subpath) -> scoped base subpath
   | None ->
       if starts ":" key && String.contains key '/' then
-        (* Unknown special with a nested entry: warning, ignored. *)
-        Ok []
+        let slash = String.index key '/' in
+        scoped
+          (String.sub key 0 slash)
+          (String.sub key (slash + 1)
+             (String.length key - slash - 1))
       else bare key
 
 (* Scoped entry under an absolute or ~/... base
-   (compile_scoped_filesystem_path / _pattern): the subpath
-   must be a descendant path, a glob subpath is deny-only
-   (trailing /** read/write strips to the exact subtree). *)
+   (compile_scoped_filesystem_path / _pattern), same upstream
+   order: read/write glob rejection, descendant validation,
+   then base absolute-path validation. A scoped "." is the
+   bare base. *)
 let profile_scoped_entry_json ~cwd ~home_dir ~workspace_roots
     (base, subpath, access) =
   if String.length base > 0 && base.[0] = ':' then
@@ -410,79 +497,85 @@ let profile_scoped_entry_json ~cwd ~home_dir ~workspace_roots
       String.contains s '*' || String.contains s '?'
       || String.contains s '[' || String.contains s ']'
     in
-    let base_path =
-      if String.length base > 0 && base.[0] = '/' then Ok base
-      else if base = "~" || (String.length base >= 2 && String.sub base 0 2 = "~/")
+    let entry kind path =
+      Ok
+        [ Printf.sprintf
+            "{\"path\":{\"type\":%S,%S:%S},\"access\":%S}" kind
+            (if kind = "glob_pattern" then "pattern" else "path")
+            path access ]
+    in
+    let base_path () =
+      if String.length base > 0 && base.[0] = '/' then
+        Ok (normalize_absolute_path base)
+      else if
+        base = "~"
+        || (String.length base >= 2 && String.sub base 0 2 = "~/")
       then
         match home_dir with
-        | Some home -> Ok (home ^ String.sub base 1 (String.length base - 1))
+        | Some home ->
+            Ok
+              (normalize_absolute_path
+                 (home ^ String.sub base 1 (String.length base - 1)))
         | None ->
             Error
               (Printf.sprintf
-                 "filesystem path `%s` must be absolute, use `~/...`, \
-                  or start with `:`"
+                 "filesystem path `%s` must be absolute, use \
+                  `~/...`, or start with `:`"
                  base)
       else
         Error
           (Printf.sprintf
-             "filesystem path `%s` must be absolute, use `~/...`, or \
-              start with `:`"
+             "filesystem path `%s` must be absolute, use `~/...`, \
+              or start with `:`"
              base)
     in
-    match base_path with
-    | Error _ as e -> e
-    | Ok base_path ->
-        if subpath = "." then
-          Ok
-            [ Printf.sprintf
-                "{\"path\":{\"type\":\"path\",\"path\":%S},\"access\":%S}"
-                base_path access ]
-        else
+    if subpath = "." then
+      match base_path () with
+      | Error _ as e -> e
+      | Ok base_path -> entry "path" base_path
+    else
+      let checked =
+        if contains_glob subpath && access <> "deny" then
+          let stripped =
+            if
+              String.length subpath >= 3
+              && String.sub subpath (String.length subpath - 3) 3
+                 = "/**"
+            then String.sub subpath 0 (String.length subpath - 3)
+            else subpath
+          in
+          if contains_glob stripped then
+            Error
+              (Printf.sprintf
+                 "filesystem glob path `%s` only supports `deny` \
+                  access; use an exact path or trailing `/**` \
+                  for `%s` subtree access"
+                 subpath access)
+          else Ok stripped
+        else Ok subpath
+      in
+      match checked with
+      | Error _ as e -> e
+      | Ok subpath -> (
           let parts = String.split_on_char '/' subpath in
           match parts with
           | first :: rest
             when subpath <> "" && first <> "" && first <> "."
-                 && first <> ".." && not (List.mem ".." rest) ->
-              if contains_glob subpath && access <> "deny" then
-                let stripped =
-                  if
-                    String.length subpath >= 3
-                    && String.sub subpath (String.length subpath - 3) 3
-                       = "/**"
-                  then String.sub subpath 0 (String.length subpath - 3)
-                  else subpath
-                in
-                if contains_glob stripped then
-                  Error
-                    (Printf.sprintf
-                       "filesystem glob path `%s` only supports \
-                        `deny` access; use an exact path or trailing \
-                        `/**` for `%s` subtree access"
-                       subpath access)
-                else
-                  Ok
-                    [ Printf.sprintf
-                        "{\"path\":{\"type\":\"path\",\"path\":%S},\
-                         \"access\":%S}"
-                        (base_path ^ "/" ^ stripped) access ]
-              else if contains_glob subpath then
-                Ok
-                  [ Printf.sprintf
-                      "{\"path\":{\"type\":\"glob_pattern\",\
-                       \"pattern\":%S},\"access\":%S}"
-                      (base_path ^ "/" ^ subpath) access ]
-              else
-                Ok
-                  [ Printf.sprintf
-                      "{\"path\":{\"type\":\"path\",\"path\":%S},\
-                       \"access\":%S}"
-                      (base_path ^ "/" ^ subpath) access ]
+                 && first <> ".." && not (List.mem ".." rest) -> (
+              match base_path () with
+              | Error _ as e -> e
+              | Ok base_path ->
+                  entry
+                    (if contains_glob subpath then "glob_pattern"
+                     else "path")
+                    (normalize_absolute_path
+                       (base_path ^ "/" ^ subpath)))
           | _ ->
               Error
                 (Printf.sprintf
-                   "filesystem subpath `%s` must be a descendant path \
-                    without `.` or `..` components"
-                   subpath)
+                   "filesystem subpath `%s` must be a descendant \
+                    path without `.` or `..` components"
+                   subpath))
 
 (* validate_user_permission_profile_names: a defined profile
    name may not use the reserved built-in ':' prefix. Checked
@@ -499,6 +592,53 @@ let permissions_reserved_name_error names =
              name)
       else None)
     (List.sort String.compare names)
+
+(* merge_permission_profiles over the extracted records
+   (merge_toml_values): tables merge per key, a non-table
+   overlay replaces. Filesystem: child bare keys override
+   parent bare keys and drop parent scoped tables for the
+   same key; child scoped tables override parent scoped
+   subpaths and drop a parent bare entry for the same key.
+   workspace_roots entries merge per path (child false
+   disables). Network enabled and glob_scan_max_depth take
+   the child's value when present. *)
+let merge_defined_profiles parent child =
+  let child_bare_keys = List.map fst child.profile_filesystem in
+  let child_scoped_bases =
+    List.map (fun (base, _, _) -> base) child.profile_scoped_filesystem
+  in
+  { profile_extends = None;
+    profile_filesystem =
+      List.filter
+        (fun (key, _) ->
+          not (List.mem key child_bare_keys)
+          && not (List.mem key child_scoped_bases))
+        parent.profile_filesystem
+      @ child.profile_filesystem;
+    profile_scoped_filesystem =
+      List.filter
+        (fun (base, subpath, _) ->
+          not (List.mem base child_bare_keys)
+          && not
+               (List.exists
+                  (fun (b, sp, _) -> b = base && sp = subpath)
+                  child.profile_scoped_filesystem))
+        parent.profile_scoped_filesystem
+      @ child.profile_scoped_filesystem;
+    profile_network_enabled =
+      (match child.profile_network_enabled with
+      | Some _ as v -> v
+      | None -> parent.profile_network_enabled);
+    profile_workspace_roots =
+      List.filter
+        (fun (path, _) ->
+          not (List.mem_assoc path child.profile_workspace_roots))
+        parent.profile_workspace_roots
+      @ child.profile_workspace_roots;
+    profile_glob_scan_max_depth =
+      (match child.profile_glob_scan_max_depth with
+      | Some _ as v -> v
+      | None -> parent.profile_glob_scan_max_depth) }
 
 (* Resolve a builtin or defined profile name to a launch.
    [defined_profiles] is None when the effective config has
@@ -570,18 +710,9 @@ let permission_profile_launch ?home_dir ~cwd ~defined_profiles name =
                     match profile.profile_extends with
                     | None -> Ok profile
                     | Some parent -> (
-                        match builtin_parent_filesystem parent with
-                        | Some entries ->
-                            Ok
-                              { profile with
-                                profile_filesystem =
-                                  List.filter
-                                    (fun (key, _) ->
-                                      not
-                                        (List.mem_assoc key
-                                           profile.profile_filesystem))
-                                    entries
-                                  @ profile.profile_filesystem }
+                        match builtin_parent_profile parent with
+                        | Some parent_profile ->
+                            Ok (merge_defined_profiles parent_profile profile)
                         | None ->
                             if
                               String.length parent > 0
@@ -597,116 +728,88 @@ let permission_profile_launch ?home_dir ~cwd ~defined_profiles name =
                               match resolve (visited @ [ name ]) parent with
                               | Error _ as e -> e
                               | Ok parent_profile ->
-                                  let filesystem =
-                                    List.filter
-                                      (fun (key, _) ->
-                                        not
-                                          (List.mem_assoc key
-                                             profile.profile_filesystem))
-                                      parent_profile.profile_filesystem
-                                    @ profile.profile_filesystem
-                                  in
                                   Ok
-                                    { profile_extends = None;
-                                      profile_filesystem = filesystem;
-                                      profile_scoped_filesystem =
-                                        List.filter
-                                          (fun (base, subpath, _) ->
-                                            not
-                                              (List.exists
-                                                 (fun (b, sp, _) ->
-                                                   b = base && sp = subpath)
-                                                 profile
-                                                   .profile_scoped_filesystem))
-                                          parent_profile
-                                            .profile_scoped_filesystem
-                                        @ profile
-                                            .profile_scoped_filesystem;
-                                      profile_glob_scan_max_depth =
-                                        (match
-                                           profile
-                                             .profile_glob_scan_max_depth
-                                         with
-                                        | Some _ as v -> v
-                                        | None ->
-                                            parent_profile
-                                              .profile_glob_scan_max_depth);
-                                      profile_network_enabled =
-                                        (match
-                                           profile.profile_network_enabled
-                                         with
-                                        | Some _ as v -> v
-                                        | None ->
-                                            parent_profile
-                                              .profile_network_enabled);
-                                      profile_workspace_roots =
-                                        (if
-                                           profile.profile_workspace_roots
-                                           <> []
-                                         then
-                                           profile.profile_workspace_roots
-                                         else
-                                           parent_profile
-                                             .profile_workspace_roots) }))
+                                    (merge_defined_profiles
+                                       parent_profile profile)))
             in
             match resolve [] name with
             | Error _ as e -> e
             | Ok profile -> (
                 let workspace_roots =
-                  List.fold_left
-                    (fun acc root ->
-                      let resolved =
-                        if String.length root > 0 && root.[0] = '/' then
-                          root
-                        else if
-                          root = "~"
-                          || (String.length root >= 2
-                             && String.sub root 0 2 = "~/")
-                        then
-                          match home_dir with
-                          | Some home ->
-                              home
-                              ^ String.sub root 1
-                                  (String.length root - 1)
-                          | None -> root
-                        else cwd ^ "/" ^ root
-                      in
-                      if List.mem resolved acc then acc
-                      else acc @ [ resolved ])
-                    [] profile.profile_workspace_roots
+                  profile.profile_workspace_roots
+                  |> List.filter snd
+                  |> List.map fst
+                  |> List.sort String.compare
+                  |> List.fold_left
+                       (fun acc root ->
+                         let resolved =
+                           normalize_absolute_path
+                             (if
+                                String.length root > 0
+                                && root.[0] = '/'
+                              then root
+                              else if
+                                root = "~"
+                                || (String.length root >= 2
+                                   && String.sub root 0 2 = "~/")
+                              then
+                                match home_dir with
+                                | Some home ->
+                                    home
+                                    ^ String.sub root 1
+                                        (String.length root - 1)
+                                | None -> root
+                              else cwd ^ "/" ^ root)
+                         in
+                         if List.mem resolved acc then acc
+                         else acc @ [ resolved ])
+                       []
                 in
-                let compile_all compile entries =
+                (* FilesystemPermissionsToml.entries is a
+                   BTreeMap: compile in key order, scoped
+                   subpaths in BTree order within their base. *)
+                let ordered_entries =
+                  (List.map
+                     (fun (key, access) -> (key, "", `Bare access))
+                     profile.profile_filesystem
+                  @ List.map
+                      (fun (base, subpath, access) ->
+                        (base, subpath, `Scoped access))
+                      profile.profile_scoped_filesystem)
+                  |> List.sort (fun (a, a_sub, _) (b, b_sub, _) ->
+                         match String.compare a b with
+                         | 0 -> String.compare a_sub b_sub
+                         | c -> c)
+                in
+                let compile_ordered =
                   List.fold_left
-                    (fun acc entry ->
+                    (fun acc (key, subpath, kind) ->
                       match acc with
                       | Error _ as e -> e
                       | Ok acc -> (
-                          match compile entry with
+                          let compiled =
+                            match kind with
+                            | `Bare access ->
+                                profile_entry_json ~cwd ~home_dir
+                                  ~workspace_roots (key, access)
+                            | `Scoped access ->
+                                profile_scoped_entry_json ~cwd
+                                  ~home_dir ~workspace_roots
+                                  (key, subpath, access)
+                          in
+                          match compiled with
                           | Ok json -> Ok (acc @ json)
                           | Error _ as e -> e))
-                    (Ok []) entries
+                    (Ok []) ordered_entries
                 in
-                match
-                  compile_all
-                    (profile_entry_json ~cwd ~home_dir ~workspace_roots)
-                    profile.profile_filesystem
-                with
+                match compile_ordered with
                 | Error _ as e -> e
-                | Ok bare_entries -> (
-                    match
-                      compile_all
-                        (profile_scoped_entry_json ~cwd ~home_dir
-                           ~workspace_roots)
-                        profile.profile_scoped_filesystem
-                    with
-                    | Error _ as e -> e
-                    | Ok scoped_entries -> (
+                | Ok entries -> (
                         match profile.profile_glob_scan_max_depth with
                         | Some 0 ->
                             Error
                               "glob_scan_max_depth must be at least 1"
                         | depth ->
-                            let entries = bare_entries @ scoped_entries in
                             let network_enabled =
                               profile.profile_network_enabled = Some true
                             in
@@ -728,4 +831,4 @@ let permission_profile_launch ?home_dir ~cwd ~defined_profiles name =
                                     (if network_enabled then "enabled"
                                      else "restricted");
                                 launch_network_enabled =
-                                  network_enabled })))) )
+                                  network_enabled }))) )

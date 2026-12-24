@@ -15,6 +15,82 @@
 - blocked-platform: 122
 - 合计: 445
 
+## 修复轮十二 + 第十三遍验收 (2026-12-24, T6 sandbox 线)
+
+基线 ae71e179 (fix11 record, root 仍未消费轮十/十一供给:
+main 只消费 builtin -P + config sandbox_mode), 只动
+occx/lib/sandbox/。本线 448 条 (id 1-448 连续, 机器计数):
+一致 289 / 版本漂移 4 (15/34/79/442) / 真不同 5
+(443/444/446/447/448) / blocked-live 28 / blocked-platform
+122。无翻转、无新增登记 (深扫新探针均归 443/447/448 既有
+根因或一致面), 全局真不同仍 225。selftest 238 检查全过
+(237+1 新增 merge/scoped-order 供给检查; workspace scratch
+独立 build dir, /tmp tmpfs 被并发线占满)。隔离 CODEX_HOME
+真跑 oracle 0.164.0-alpha.9 对照预构建 occx 共 31 例 +
+oracle 单跑 8 例。
+
+- dispatch 翻转验收复核 (51/440/441 面): 默认 read-only
+  marker=1/NoNewPrivs=1/Seccomp=2/写拒绝/AF_INET+AF_INET6
+  errno1/AF_UNIX ok; -P :workspace 写通 marker=1;
+  -P :danger-full-access marker 空写通 socket ok;
+  -c sandbox_mode=workspace-write 写通; exit 7 透传;
+  缺失程序两边 panic 101 (行号/后缀残差 N9 既有);
+  state-json managed 条目 .git/.codex 保护两边同
+  (defined :workspace_roots write 与 extends :workspace
+  oracle 亦保护)。除 CODEX_HOME 在 /tmp 时 PATH-aliases
+  警告措辞随树漂移 (19 既有面) 外逐项一致。
+- 443/444/446/448 复核不变: config default_permissions
+  :workspace oracle 写通 occx read-only; ambient
+  sandbox_mode oracle 强制 read-only occx 照用; defined
+  无 default + -P myws oracle 写通 occx load gate exit 1
+  (failed-to-load 包裹, 447); 相对键 oracle 裸 Error
+  exit 1 occx 直跑。
+- 深扫新探针 (oracle 语义, occx 均归 443 忽略面):
+  workspace_roots 继承合并为并集 (parent extra + child
+  extra2 两边写通), child false 禁用 parent root (extra
+  写拒绝, cwd 写通), workspace_roots false-only 不加根;
+  scoped 继承逐 subpath 覆盖 (parent secret deny +
+  child secret read 后可读); bare parent + scoped child
+  :root 替换后 nested-entries 裸 Error; scoped parent +
+  bare child :workspace_roots write 替换 scoped (secret
+  可读写通); extends :workspace + scoped "." read 后 cwd
+  写拒绝 /tmp 写通; network domains-only 与 enabled=false
+  +domains marker=1 socket errno1, enabled=true+domains
+  deny marker 空 socket ok 且无 proxy env 注入 (domains
+  不改变 dispatch 面); credentials mask_files 单独无
+  可观测效应; 未知 :bogus/空 profile/无界 ** deny 均无
+  startup warning 打印 (空 profile/minimal 为 bwrap
+  execvp helper 不可见 exit 1); 未知 profile/network
+  字段两边同接受; extends network enabled=false 覆盖
+  parent true marker=1。
+- 447 扩围: invalid access / glob_scan_max_depth=-1
+  oracle "<path>:2:2: <msg> + Caused by ... in
+  `permissions`" exit 1, occx failed-to-load-bootstrap
+  包裹同 msg; duplicate key oracle TOML parse 全形,
+  occx 包裹 + 编号形。config/root 渲染残差不变。
+- 本线供给修复 (codex_permission_profile_launch, 对照
+  permissions_toml merge_permission_profiles +
+  compile_filesystem_permission 逐条): 继承合并改
+  merge_toml_values 语义 -- workspace_roots 记录改
+  (path, enabled) entries 逐路径合并 (并集/false 禁用,
+  root 提取须传 entries 而非仅 enabled), child scoped
+  表替换 parent bare 条目、child bare 替换 parent
+  scoped 表, builtin :workspace 父的 :workspace_roots
+  改 scoped "." 条目 (child "." 可覆盖 write);
+  编译条目按 BTreeMap 键序发射 (scoped subpath 同序);
+  scoped 错误顺序改上游 (read/write glob 拒绝 ->
+  descendant 校验 -> nested/unknown 判定, scoped "."
+  即 bare base, :bogus/../x 与 :root/../x 均 descendant
+  错误, :root/*.txt read 为 glob 错误); 绝对路径词法
+  规范化 (resolve_path, /ws/../ws/secret deny 生效)。
+  ococ 无 debug-sandbox/permission-profile 重叠, 只登记。
+- 第十三遍 blocked 复核: platform 122 构成与第十二遍
+  逐项相同 (windows-sandbox-rs 48 / network-proxy 23 /
+  windows-sandbox-service 22 / sandboxing 15 /
+  mxc-sandbox 10 / uds 2 / shell-command 1 / utils 1),
+  机器计数复核, seatbelt/windows OCCX-057/058 保留不
+  冒充; live 28 id 集不变。
+
 ## 修复轮十一 + 第十二遍验收 (2026-12-24, T6 sandbox 线)
 
 基线 9d95a25a (fix10 record, root 未消费轮十供给), 只动
@@ -1120,9 +1196,9 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 440 | debug-sandbox -P permission-profile consumption | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 一致 | 第十一遍翻转: root 4eb5cbd9 消费供给后 -P :workspace 写通 marker=1、:danger-full-access marker 空写通、:read-only 写拒绝、-P 与 -c sandbox_mode 冲突时 -P 胜, 与 oracle 逐项一致; defined profile 的 -P 效应归 443/444 |
 | 441 | debug-sandbox sandbox-state-json consumption | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 一致 | 第十一遍翻转: 19 例 serde 电池 (not-json/{}/[]/"x"/123/null/未知字段/duplicate/缺 cwd/bogus type/类型错误列号) 两边逐字相同 exit 1; disabled 写通 marker 空、state cwd=/tmp、disabled+disable-network bail、序列形接受、managed network=enabled+deny secret Permission denied marker 空、+disable-network marker=1、external read-only, 与 oracle 一致 |
 | 442 | debug-sandbox transparent-tcp flag presence | cli/src/lib.rs LinuxSandboxCommand | codex_debug_sandbox_command | 版本漂移 | 树 52baeae 有 --transparent-tcp (occx 接受并 bail requires managed network proxy exit 1), oracle 0.164.0-alpha.9 clap unexpected argument exit 2; occx 随树 |
-| 443 | debug-sandbox default_permissions/defined profile effect | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十一遍扩围: -c 与 config-file default_permissions (:workspace/:danger-full-access/defined myws extends :workspace/network enabled) occx 均忽略仍 read-only marker=1, oracle 写通/marker 按 profile; -P defined (有 default 时) occx 忽略; extends :danger-full-access occx 直跑 hello, oracle exit 1 unsupported built-in; sandbox 供给 permission_profile_launch + select_sandbox_launch_source 待 root 消费 |
+| 443 | debug-sandbox default_permissions/defined profile effect | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十一遍扩围: -c 与 config-file default_permissions (:workspace/:danger-full-access/defined myws extends :workspace/network enabled) occx 均忽略仍 read-only marker=1, oracle 写通/marker 按 profile; -P defined (有 default 时) occx 忽略; extends :danger-full-access occx 直跑 hello, oracle exit 1 unsupported built-in; sandbox 供给 permission_profile_launch + select_sandbox_launch_source 待 root 消费; 第十三遍供给合并语义已按 merge_toml_values 修 (roots entries 并集/false 禁用、bare/scoped 交叉替换、builtin 父 scoped "."), root 提取 workspace_roots 须传 (path,enabled) entries |
 | 444 | debug-sandbox defined profile config load gate | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十一遍: 空 [permissions] 表已一致 (-P nosuch 两边 undefined profile, 无 -P 两边 hello); [permissions.myro/myws] 无 default 时 -P occx 仍 config load 失败 does-not-set exit 1, oracle -P 注入 default_permissions 后运行 (myws 写通; myro minimal-read 时 bwrap execvp helper 不可见 exit 1); sandbox 供给 permissions_profiles_gate_error (effective 选择上判定) 待 root 注入 -P 后消费 |
 | 445 | debug-sandbox spawn io error wording | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 一致 | 第十一遍本线修复: anyhow_io_error 改 io::Error Display 形 "No such file or directory (os error 2)"/"Not a directory (os error 20)"; -C 不存在/-C 文件/disabled 缺失程序/state cwd 不存在 oracle 均为此形 exit 1, occx 修复后同形 (selftest 期望同步) |
 | 446 | debug-sandbox ambient sandbox_mode ignored | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十一遍深扫新发现: config-file sandbox_mode=workspace-write/danger-full-access occx 照用 (写通/marker 空), oracle 强制 read-only (写拒绝/marker=1), 仅 -c sandbox_mode override 或 permission profiles 生效时才用 legacy; ambient+default_permissions=:read-only oracle 仍 read-only, occx 写通; 供给 select_sandbox_launch_source (forced read-only 臂) 待 root 消费 |
 | 447 | debug-sandbox config load error wrapping | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十一遍深扫新发现: sandbox 臂 config 语义错误 (default_permissions requires-table/unknown-builtin/defined 无 default/extends cycle/undefined parent) oracle 裸 "Error: <msg>" exit 1, occx "Error: failed to load configuration\n\nCaused by:\n    <msg>"; root/config 渲染消费待翻转 |
-| 448 | debug-sandbox defined-profile filesystem entry compilation | core/src/config/permissions.rs compile_filesystem_permission + permission_path.rs | codex_permission_profile_launch | 真不同 | 第十二遍深扫新发现: oracle 相对路径键/相对 deny glob must-be-absolute、read/write glob deny-only、scoped :root nested-entries、scoped ../ descendant、reserved ':' profile 名、glob_scan_max_depth=0 均裸 Error exit 1, 未知 :bogus 条目忽略, ~/ 与 scoped workspace deny/glob-deny 按条目生效; occx 全忽略 read-only 直跑; 本线供给编译器已按上游修 (Result 形 + scoped 三元组 + reserved/depth), 待 root 消费翻转 |
+| 448 | debug-sandbox defined-profile filesystem entry compilation | core/src/config/permissions.rs compile_filesystem_permission + permission_path.rs | codex_permission_profile_launch | 真不同 | 第十二遍深扫新发现: oracle 相对路径键/相对 deny glob must-be-absolute、read/write glob deny-only、scoped :root nested-entries、scoped ../ descendant、reserved ':' profile 名、glob_scan_max_depth=0 均裸 Error exit 1, 未知 :bogus 条目忽略, ~/ 与 scoped workspace deny/glob-deny 按条目生效; occx 全忽略 read-only 直跑; 本线供给编译器已按上游修 (Result 形 + scoped 三元组 + reserved/depth; 第十三遍 scoped 错误顺序 glob->descendant->nested、scoped "."=bare、BTree 键序、路径规范化), 待 root 消费翻转 |

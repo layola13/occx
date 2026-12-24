@@ -3787,3 +3787,65 @@ Root supply awaiting flip (integrator, not done here):
    errors bare / with oracle position shapes (447).
 2. Managed-network context production (verdicts 27/105)
    stays network-proxy/core.
+
+## Differential fix round 12 + pass 13 acceptance (2026-12-24, T6 sandbox line)
+
+Pass 13 re-scan: 448 registered surfaces (ids 1-448
+continuous, machine counted): consistent 289, version
+drift 4 (15/34/79/442), true differences 5
+(443/444/446/447/448), blocked-live 28, blocked-platform
+122. No flips and no new registrations: root has not yet
+consumed the round 10/11 launch supply (main still resolves
+only builtin -P + config sandbox_mode), and every new
+probe landed in the existing 443/447/448 root causes or on
+consistent surface. Global true differences stay 225.
+Selftest 238 checks pass (237 + 1 new merge/scoped-order
+supply check), built in a workspace scratch build dir.
+Isolated CODEX_HOME real runs vs oracle 0.164.0-alpha.9:
+31 paired cases + 8 oracle-only probes.
+
+- Dispatch flip surface re-verified: default read-only
+  (marker=1, NoNewPrivs=1, Seccomp=2, writes denied,
+  AF_INET/AF_INET6 errno 1, AF_UNIX ok), -P :workspace
+  writes, -P :danger-full-access marker empty + sockets
+  ok, -c sandbox_mode=workspace-write writes, exit 7
+  passthrough, missing program panic 101 both sides
+  (line/suffix residue pre-existing), .git/.codex
+  protection under managed entries and defined
+  :workspace_roots write. Only the /tmp CODEX_HOME
+  PATH-aliases warning wording drifts with the tree.
+- Oracle semantics probed for the supply: workspace_roots
+  inheritance is a per-path union and child false disables
+  a parent root; scoped inheritance overrides per subpath;
+  a child scoped table replaces a parent bare entry
+  (:root nested-entries error) and a child bare entry
+  replaces a parent scoped table; extends :workspace with
+  scoped "." read denies cwd writes, /tmp still writes;
+  network domains alone or with enabled=false keep
+  marker=1, enabled=true with deny domains clears the
+  marker with no proxy env injected; credentials
+  mask_files alone has no observable dispatch effect;
+  unknown-special/empty-profile/unbounded-globstar
+  warnings are not printed by the debug arm; unknown
+  profile/network fields are accepted by both.
+- Supply fixes in codex_permission_profile_launch:
+  merge_defined_profiles follows merge_toml_values
+  (workspace_roots record is now (path, enabled) entries
+  merged per path; bare/scoped cross-replacement; the
+  builtin :workspace parent carries :workspace_roots as a
+  scoped "." entry a child "." overrides); compiled
+  entries emit in BTreeMap key order; scoped-entry error
+  order is upstream (read/write glob rejection, then
+  descendant validation, then nested/unknown; scoped "."
+  is the bare base); absolute paths normalize lexically.
+  ococ has no debug-sandbox/permission-profile equivalent;
+  overlap registered only.
+- Blocked recheck: platform 122 composition identical to
+  pass 12, machine counted, seatbelt/windows OCCX-057/058
+  kept honest; live 28 id set identical.
+
+Root supply awaiting flip (integrator, not done here):
+1. Same as pass 12, plus: extract workspace_roots as
+   (path, enabled) entries into the defined record.
+2. Managed-network context production (verdicts 27/105)
+   stays network-proxy/core.

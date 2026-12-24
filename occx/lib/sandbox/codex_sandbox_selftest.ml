@@ -2088,7 +2088,7 @@ let () =
              launch.launch_enforcement = Managed
              && not launch.launch_network_enabled
              && launch.launch_profile_json
-                = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"path\",\"path\":\"/ws\"},\"access\":\"write\"},{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"tmpdir\"}},\"access\":\"write\"},{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"slash_tmp\"}},\"access\":\"write\"}]},\"network\":\"restricted\"}"
+                = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"slash_tmp\"}},\"access\":\"write\"},{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"tmpdir\"}},\"access\":\"write\"},{\"path\":{\"type\":\"path\",\"path\":\"/ws\"},\"access\":\"write\"}]},\"network\":\"restricted\"}"
          | Error _ -> false)
      && (match
            permission_profile_launch ~cwd:"/ws"
@@ -2105,7 +2105,7 @@ let () =
          | Ok launch ->
              launch.launch_network_enabled
              && launch.launch_profile_json
-                = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"path\",\"path\":\"/ws/secret.txt\"},\"access\":\"deny\"}]},\"network\":\"enabled\"}"
+                = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"path\",\"path\":\"/ws/secret.txt\"},\"access\":\"deny\"},{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"}]},\"network\":\"enabled\"}"
          | Error _ -> false)
      && permission_profile_launch ~cwd:"/ws" ~defined_profiles:None
           "nosuch"
@@ -2165,7 +2165,7 @@ let () =
          with
          | Ok l ->
              l.launch_profile_json
-             = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"path\",\"path\":\"/home/u/docs\"},\"access\":\"write\"},{\"path\":{\"type\":\"glob_pattern\",\"pattern\":\"/ws/*.txt\"},\"access\":\"deny\"}]},\"network\":\"restricted\"}"
+             = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"glob_pattern\",\"pattern\":\"/ws/*.txt\"},\"access\":\"deny\"},{\"path\":{\"type\":\"path\",\"path\":\"/home/u/docs\"},\"access\":\"write\"}]},\"network\":\"restricted\"}"
          | Error _ -> false)
      && permissions_reserved_name_error [ "a"; ":foo" ]
         = Some
@@ -2181,13 +2181,13 @@ let () =
                         profile_scoped_filesystem =
                           [ ("/ws", "secret.txt", "none");
                             ("~/docs", "*.md", "none") ];
-                        profile_workspace_roots = [ "extra"; "~/shared" ];
+                        profile_workspace_roots = [ ("extra", true); ("~/shared", true) ];
                         profile_glob_scan_max_depth = Some 3 } ) ])
              "a"
          with
          | Ok l ->
              l.launch_profile_json
-             = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"path\",\"path\":\"/ws/secret.txt\"},\"access\":\"deny\"},{\"path\":{\"type\":\"glob_pattern\",\"pattern\":\"/home/u/docs/*.md\"},\"access\":\"deny\"}],\"glob_scan_max_depth\":3},\"network\":\"restricted\"}"
+             = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"path\",\"path\":\"/ws/secret.txt\"},\"access\":\"deny\"},{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"glob_pattern\",\"pattern\":\"/home/u/docs/*.md\"},\"access\":\"deny\"}],\"glob_scan_max_depth\":3},\"network\":\"restricted\"}"
          | Error _ -> false)
      && permission_profile_launch ~cwd:"/ws"
           ~defined_profiles:
@@ -2198,6 +2198,137 @@ let () =
                      profile_glob_scan_max_depth = Some 0 } ) ])
           "a"
         = Error "glob_scan_max_depth must be at least 1");
+  check "pass13 profile merge + scoped order supply"
+    (let open Codex_debug_sandbox_command in
+     let launch profiles name =
+       permission_profile_launch ~home_dir:"/home/u" ~cwd:"/ws"
+         ~defined_profiles:(Some profiles) name
+     in
+     let json_of profiles name =
+       match launch profiles name with
+       | Ok l -> l.launch_profile_json
+       | Error e -> "ERROR:" ^ e
+     in
+     let contains hay needle =
+       let n = String.length needle and h = String.length hay in
+       let rec go i =
+         i + n <= h && (String.sub hay i n = needle || go (i + 1))
+       in
+       go 0
+     in
+     (* workspace_roots merge: union, then child false disables *)
+     (let parent =
+        { empty_defined_permission_profile with
+          profile_filesystem =
+            [ (":root", "read"); (":workspace_roots", "write") ];
+          profile_workspace_roots = [ ("/extra", true) ] }
+      in
+      let union =
+        json_of
+          [ ("parent", parent);
+            ( "child",
+              { empty_defined_permission_profile with
+                profile_extends = Some "parent";
+                profile_workspace_roots = [ ("/extra2", true) ] } ) ]
+          "child"
+      in
+      let disabled =
+        json_of
+          [ ("parent", parent);
+            ( "child",
+              { empty_defined_permission_profile with
+                profile_extends = Some "parent";
+                profile_workspace_roots = [ ("/extra", false) ] } ) ]
+          "child"
+      in
+      contains union "\"path\":\"/extra\"},\"access\":\"write\""
+      && contains union "\"path\":\"/extra2\"},\"access\":\"write\""
+      && contains disabled "\"path\":\"/ws\"},\"access\":\"write\""
+      && not (contains disabled "/extra"))
+     (* extends :workspace, child scoped "." read overrides write *)
+     && (let json =
+           json_of
+             [ ( "child",
+                 { empty_defined_permission_profile with
+                   profile_extends = Some ":workspace";
+                   profile_scoped_filesystem =
+                     [ (":workspace_roots", ".", "read") ] } ) ]
+             "child"
+         in
+         contains json "\"path\":\"/ws\"},\"access\":\"read\""
+         && not (contains json "\"path\":\"/ws\"},\"access\":\"write\"")
+         && contains json "\"kind\":\"tmpdir\"")
+     (* bare parent replaced by child scoped table: nested error *)
+     && launch
+          [ ( "parent",
+              { empty_defined_permission_profile with
+                profile_filesystem = [ (":root", "read") ] } );
+            ( "child",
+              { empty_defined_permission_profile with
+                profile_extends = Some "parent";
+                profile_scoped_filesystem =
+                  [ (":root", "etc", "none") ] } ) ]
+          "child"
+        = Error "filesystem path `:root` does not support nested entries"
+     (* scoped parent replaced by child bare entry *)
+     && (let json =
+           json_of
+             [ ( "parent",
+                 { empty_defined_permission_profile with
+                   profile_filesystem = [ (":root", "read") ];
+                   profile_scoped_filesystem =
+                     [ (":workspace_roots", "secret.txt", "none") ] } );
+               ( "child",
+                 { empty_defined_permission_profile with
+                   profile_extends = Some "parent";
+                   profile_filesystem =
+                     [ (":workspace_roots", "write") ] } ) ]
+             "child"
+         in
+         contains json "\"path\":\"/ws\"},\"access\":\"write\""
+         && not (contains json "secret.txt"))
+     (* scoped error order: glob, then descendant, then nested *)
+     && (let scoped base subpath access =
+           launch
+             [ ( "a",
+                 { empty_defined_permission_profile with
+                   profile_scoped_filesystem =
+                     [ (base, subpath, access) ] } ) ]
+             "a"
+         in
+         scoped ":bogus" "../x" "read"
+         = Error
+             "filesystem subpath `../x` must be a descendant path \
+              without `.` or `..` components"
+         && scoped ":root" "../x" "read"
+            = Error
+                "filesystem subpath `../x` must be a descendant \
+                 path without `.` or `..` components"
+         && scoped ":root" "*.txt" "read"
+            = Error
+                "filesystem glob path `*.txt` only supports `deny` \
+                 access; use an exact path or trailing `/**` for \
+                 `read` subtree access"
+         && scoped "/ws" "../*.txt" "read"
+            = Error
+                "filesystem glob path `../*.txt` only supports \
+                 `deny` access; use an exact path or trailing \
+                 `/**` for `read` subtree access"
+         && (match scoped ":root" "." "read" with
+             | Ok l -> contains l.launch_profile_json "\"kind\":\"root\""
+             | Error _ -> false))
+     (* absolute paths normalize lexically *)
+     && (let json =
+           json_of
+             [ ( "a",
+                 { empty_defined_permission_profile with
+                   profile_filesystem =
+                     [ (":root", "read");
+                       ("/ws/../ws/secret.txt", "none") ] } ) ]
+             "a"
+         in
+         contains json "\"path\":\"/ws/secret.txt\"},\"access\":\"deny\""
+         && not (contains json "..")));
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
