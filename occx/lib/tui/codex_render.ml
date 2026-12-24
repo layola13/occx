@@ -349,7 +349,9 @@ let hint_line_of_app ~width ?warning_label (app : Codex_app.t) =
     then "  ? / esc close"
     else if chat.composer.shell_mode then right_align "Shell mode"
     else if Codex_chatwidget.is_task_running chat then
-      "  esc to interrupt"
+      if Codex_composer.is_empty chat.composer then
+        "  ? for shortcuts"
+      else "  tab to queue message"
     else if Codex_composer.is_empty chat.composer then
       "  ? for shortcuts"
     else ""
@@ -395,7 +397,9 @@ let hint_styled_line ~width ?warning_label (app : Codex_app.t)
       [ span (String.make pad ' ');
         span ~style:(fg (Indexed 9) default_style) label ]
   else if Codex_chatwidget.is_task_running chat then
-    key_rest "esc" " to interrupt"
+    if Codex_composer.is_empty chat.composer then
+      key_rest "?" " for shortcuts"
+    else key_rest "tab" " to queue message"
   else if warning_label = None then key_rest "?" " for shortcuts"
   else
     (* base hint spans + right-aligned warning label;
@@ -907,6 +911,8 @@ let style_diff_lines lines : styled_line list =
 
 let bottom_block_lines ~width ~model_label ~cwd_display
     ?bottom_override ?(vim_label = "") ?warning_label
+    ?(above_composer = []) ?(hint_blank = false)
+    ?(footer_override = [])
     (app : Codex_app.t) =
   match bottom_override with
   | Some lines -> (lines, List.length lines - 1, 0)
@@ -934,8 +940,9 @@ let bottom_block_lines ~width ~model_label ~cwd_display
         in
         let mention_lines = mention_panel_lines ~width chat.composer in
         let above =
-          (if shortcut_lines = [] then []
-           else shortcut_lines @ [ "" ])
+          above_composer
+          @ (if shortcut_lines = [] then []
+             else shortcut_lines @ [ "" ])
           @ (if mention_lines <> [] then mention_lines @ [ "" ]
              else if popup_lines = [] then []
              else popup_lines @ [ "" ])
@@ -959,8 +966,11 @@ let bottom_block_lines ~width ~model_label ~cwd_display
         in
         let lines =
           above @ composer_lines
-          @ [ ""; status_line;
-              hint_line_of_app ~width ?warning_label app ]
+          @ [ ""; status_line ]
+          @ (if footer_override <> [] then footer_override
+             else
+               [ (if hint_blank then ""
+                  else hint_line_of_app ~width ?warning_label app) ])
         in
         (lines, List.length above + crow, ccol)
 
@@ -968,6 +978,8 @@ let bottom_block_lines ~width ~model_label ~cwd_display
    identical (asserted in selftest). *)
 let bottom_styled_lines ~width ~model_label ~cwd_display
     ?bottom_override ?(vim_label = "") ?warning_label
+    ?(above_composer = []) ?(hint_blank = false)
+    ?(footer_override = [])
     (app : Codex_app.t)
     : styled_line list * int * int =
   match bottom_override with
@@ -1030,8 +1042,9 @@ let bottom_styled_lines ~width ~model_label ~cwd_display
           mention_styled_lines ~width chat.composer
         in
         let above =
-          (if shortcut_styled = [] then []
-           else shortcut_styled @ [ pair_of_plain "" ])
+          style_override_lines above_composer
+          @ (if shortcut_styled = [] then []
+             else shortcut_styled @ [ pair_of_plain "" ])
           @ (if mention_styled <> [] then
                mention_styled @ [ pair_of_plain "" ]
              else if popup_styled = [] then []
@@ -1064,8 +1077,12 @@ let bottom_styled_lines ~width ~model_label ~cwd_display
         in
         let lines =
           above @ composer_styled
-          @ [ pair_of_plain ""; status_styled;
-              hint_styled_line ~width ?warning_label app ]
+          @ [ pair_of_plain ""; status_styled ]
+          @ (if footer_override <> [] then
+               style_override_lines footer_override
+             else
+               [ (if hint_blank then pair_of_plain ""
+                  else hint_styled_line ~width ?warning_label app) ])
         in
         (lines, List.length above + crow, ccol)
 
@@ -1148,11 +1165,13 @@ let transcript_styled_lines ~width ~version ~cwd_display
 
 let screen_of_app ~width ~height ~version ~cwd_display ~model_label
     ?bottom_override ?vim_label ?warning_label
-    ?(hide_warnings = false) ?blossom (app : Codex_app.t) =
+    ?(hide_warnings = false) ?blossom ?above_composer
+    ?hint_blank ?footer_override (app : Codex_app.t) =
   let width = max 10 width and height = max 5 height in
   let bottom, cursor_in_bottom, cursor_col =
     bottom_styled_lines ~width ~model_label ~cwd_display
-      ?bottom_override ?vim_label ?warning_label app
+      ?bottom_override ?vim_label ?warning_label
+      ?above_composer ?hint_blank ?footer_override app
   in
   let bottom = take_last (height - 1) bottom in
   let avail = max 0 (height - List.length bottom) in

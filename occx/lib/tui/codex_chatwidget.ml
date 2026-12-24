@@ -78,6 +78,7 @@ type effect =
   | Queue_message of queued_message
   | Interrupt_turn
   | Dispatch_slash of Codex_slash.command * string
+  | Unrecognized_command of string
   | Run_shell of string
   | Quit
   | Approval_decided of Codex_approval.request * Codex_approval.decision
@@ -130,6 +131,8 @@ let handle_input_result t result =
           }
           |> sync_composer,
           [ Start_turn text ] )
+  | Codex_composer.Unknown_command name ->
+      (t, [ Unrecognized_command name ])
   | Codex_composer.Queued (text, action) ->
       let q = { text; action } in
       ({ t with input_queue = t.input_queue @ [ q ] }, [ Queue_message q ])

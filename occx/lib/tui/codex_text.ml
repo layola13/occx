@@ -162,11 +162,19 @@ let wrap_line opts text =
         let rec go i acc =
           if i >= n then List.rev acc
           else
-            match String.index_from_opt word i '/' with
-            | Some j when j + 1 < n ->
+            let next_break =
+              [ String.index_from_opt word i '/';
+                String.index_from_opt word i '-' ]
+              |> List.filter_map (fun x -> x)
+              |> List.filter (fun j -> j + 1 < n)
+              |> List.sort compare
+              |> (function [] -> None | j :: _ -> Some j)
+            in
+            match next_break with
+            | Some j ->
                 go (j + 1)
                   (String.sub word i (j + 1 - i) :: acc)
-            | _ -> List.rev (String.sub word i (n - i) :: acc)
+            | None -> List.rev (String.sub word i (n - i) :: acc)
         in
         go 0 []
     in

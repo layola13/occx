@@ -48,6 +48,7 @@ type input_result =
   | Queued of string * queued_action
   | Command of Codex_slash.command
   | Command_with_args of Codex_slash.command * string
+  | Unknown_command of string
   | Parent_owned_input_blocked
   | None_
 
@@ -341,7 +342,12 @@ let submit ?(queue = false) t =
         match Codex_slash.parse_input trimmed with
         | Codex_slash.Bare c -> Command c
         | Codex_slash.With_args (c, args) -> Command_with_args (c, args)
-        | Codex_slash.Unknown _ | Codex_slash.Not_a_command ->
+        | Codex_slash.Unknown name ->
+            (* oracle: unrecognized-command notice, draft
+               retained as "/ name"; never a model prompt *)
+            if queue then Queued (trimmed, Plain)
+            else Unknown_command name
+        | Codex_slash.Not_a_command ->
             if queue then Queued (trimmed, Plain) else Submitted trimmed
       else if queue then Queued (trimmed, Plain)
       else Submitted trimmed

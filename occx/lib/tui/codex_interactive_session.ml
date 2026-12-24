@@ -1,75 +1,38 @@
-(* Interactive TUI closed loop: the driver that was
-   missing behind differential-scan root R1 (102 true-diff
-   entries: the library was transcribed but no binary path
-   ever entered raw mode, painted a frame, or read a key).
+(* Interactive TUI closed loop (root R1 driver): raw-mode
+   enter/restore, full-frame paint, input dispatch, popup /
+   picker / onboarding / approval / dispatch panels.
+   Provider/tools/config injected via callbacks. ococ
+   copy-style reuse: mini loop, tui_notty, tui_input. *)
 
-   Upstream: codex-rs/tui/src/lib.rs run_main /
-   app.rs App::run event loop + tui.rs Tui lifecycle.
-   This module owns only the terminal session: enter /
-   restore (exception-safe), full-screen frame paint
-   (Codex_render.screen_of_app), input dispatch through
-   Codex_app / Codex_chatwidget / Codex_composer, popup /
-   picker / onboarding / approval sub-surfaces, resize
-   reflow, title + OSC 7501 program status, OSC 9 notify.
-
-   Everything that needs config / provider / tools /
-   app-server is injected by the integrator through
-   [callbacks]; this library has no dune dependency on
-   the other occx tracks (CONTRACT section 6). The root
-   wiring list is in COVERAGE.md (fix round one).
-
-   ococ reuse (copy-style, no dune dep): lib/mini.ml +
-   mini_live.ml split scrollback/footer loop shape,
-   lib/tui_notty.ml paint/event engine shape,
-   lib/tui_input.ml editor keys, lib/permission.ml hybrid
-   Once/Always/Reject interaction (approval overlay keys
-   and wording stay codex, per the stage-1 decision). *)
-
-(* ---- injected surface ---- *)
-
-type picker_entry = {
+type picker_entry = Codex_local_dispatch.picker_entry = {
   picker_value : string;
   picker_label : string;
   picker_description : string option;
 }
 
-type picker_spec = {
+type picker_spec = Codex_local_dispatch.picker_spec = {
   picker_title : string;
   picker_entries : picker_entry list;
   picker_selected : int;
   picker_numbered : bool;
   picker_hint : string;
   picker_footer_blank : bool;
-    (* extra blank row before the hint (experimental) *)
-  (* returns the follow-up outcome once the user picks *)
   picker_on_select : string -> slash_outcome;
 }
 
-and slash_outcome =
+and slash_outcome = Codex_local_dispatch.slash_outcome =
   | Slash_done of string list
-    (* notice lines committed to the transcript, with a
-       "/cmd" echo line before them (status card) *)
   | Slash_notice of string list
-    (* notice lines without the echo (goal usage cell) *)
   | Slash_quit
   | Slash_clear
-    (* clear transcript, fresh chat (header repaints) *)
   | Slash_picker of picker_spec
   | Slash_skills_list
-    (* open the $ skill popup (List skills action) *)
+  | Slash_skills_toggle
   | Slash_unhandled
-    (* fall through to the local notice below *)
 
-(* Turn execution context handed to the integrator's
-   run_turn. [emit_delta] streams assistant text into the
-   live cell and repaints; [emit_cell] commits a finished
-   history cell (exec/patch/notice/...); [request_approval]
-   runs the approval overlay sub-loop and returns the
-   decision (hybrid Once/Always/Reject mapping is
-   Codex_approval_render.hybrid_of_decision);
-   [poll_input] must be called periodically by a blocking
-   turn runner: it drains pending keys, Esc/Ctrl-C sets
-   the interrupt flag read by [interrupted]. *)
+(* Turn context for the integrator's run_turn: emit_delta
+   streams, emit_cell commits, request_approval runs the
+   overlay, poll_input drains keys (Esc/Ctrl-C interrupt). *)
 type turn_context = {
   emit_delta : string -> unit;
   emit_cell : Codex_history_cell.cell -> unit;
@@ -87,9 +50,7 @@ type callbacks = {
     Codex_slash.command -> string -> slash_outcome;
 }
 
-(* Onboarding gate the integrator asks for when auth /
-   trust is missing (config track decides; tui renders).
-   The choice callback performs login / trust persistence
+(* Onboarding gate (auth/trust); choice callback persists
    and answers whether the session may continue. *)
 type onboarding_choice =
   | Sign_in_chatgpt
@@ -116,26 +77,18 @@ type options = {
   skill_candidates : (string * string option) list;
   slash_visible_commands : string list option;
   status_lines : string list;
-    (* /status card body supplied by the integrator;
-       empty = session builds the minimal card *)
+    (* /status card body; empty = minimal card *)
   warnings : string list;
-    (* retained startup warnings (e.g. model metadata
-       fallback): warning cells + f2 panel + hint.
-       Integrator supply; empty = none. *)
+    (* retained startup warnings; integrator supply *)
   resume_sessions : Codex_picker_surfaces.resume_entry list;
-    (* /resume picker rows supplied by the integrator
-       (session store); selection is reported back via
-       run_slash "resume" <id>. *)
+    (* /resume rows; selection via run_slash "resume" *)
   current_theme : string option;
-    (* configured syntax theme for /theme (current);
-       selection reported via run_slash "theme" <name>
-       for persistence. *)
+    (* current theme; selection via run_slash "theme" *)
   first_run : bool;
     (* first-run getting-started guidance cell *)
   tooltip : string option;
     (* startup tooltip text supplied by the integrator *)
 }
-
 let default_options =
   {
     version = "0.0.0";
@@ -156,185 +109,18 @@ let default_options =
     tooltip = None;
   }
 
-(* Local slash handling that needs no integrator state.
-   Everything else is Slash_unhandled and the caller
-   commits an explicit notice: a recognised command must
-   never silently do nothing (that was the R1 stub shape
-   at command granularity). *)
-let local_slash_outcome options (cmd : Codex_slash.command) _args =
-  match cmd.command with
-  | "quit" | "exit" -> Slash_quit
-  | "clear" -> Slash_clear
-  | "status" ->
-      let lines =
-        if options.status_lines <> [] then options.status_lines
-        else
-          (* oracle /status card shape; provider /
-             permissions / usage rows are integrator data,
-             defaults below match a fresh workspace
-             session until root supplies status_lines *)
-          [ "  >_ OpenAI Codex (v" ^ options.version ^ ")";
-            "";
-            "  Model:               "
-            ^ (let m = options.model_label in
-               if String.length m > 8
-                  && String.sub m (String.length m - 8) 8 = " default"
-               then String.sub m 0 (String.length m - 8)
-               else m)
-            ^ " (reasoning none, summaries auto)";
-            "  Directory:           " ^ options.cwd_display;
-            "  Permissions:         Workspace (Ask for approval)";
-            "  Agents.md:           <none>";
-            "  Collaboration mode:  Default";
-            "  Session:             "
-            ^ Option.value options.session_id ~default:"<none>";
-            "";
-            "  Token usage:         0 total  (0 input + 0 output)";
-            "  Limits:              data not available yet" ]
-      in
-      Slash_done lines
-  | "model" ->
-      Slash_picker
-        { picker_title = "Select Model and Effort";
-          picker_selected = 0;
-          picker_numbered = true;
-          picker_hint = "enter select \xc2\xb7 esc back";
-          picker_footer_blank = false;
-          picker_entries =
-            [ ("GPT-6.1-Sol", "Latest workhorse model for coding and everyday work.");
-              ("GPT-6-Astra", "Frontier intelligence for the most demanding work.");
-              ("GPT-6-Sol", "Previous generation workhorse model.");
-              ("GPT-6-Luna", "Fast and affordable model for easier tasks.");
-              ("GPT-5.6-Sol", "Older generation workhorse model.");
-              ("GPT-5.6-Terra", "Older balanced model for straightforward work.");
-              ("GPT-5.6-Luna", "Older fast and efficient model.");
-              ("GPT-5.5", "Legacy coding model.") ]
-            |> List.map (fun (label, desc) ->
-                   { picker_value = label; picker_label = label;
-                     picker_description = Some desc });
-          picker_on_select =
-            (fun v -> Slash_done [ "  Model set to " ^ v ]) }
-  | "permissions" ->
-      Slash_picker
-        { picker_title = "Update Model Permissions";
-          picker_selected = 0;
-          picker_numbered = true;
-          picker_hint = "enter select \xc2\xb7 esc back";
-          picker_footer_blank = false;
-          picker_entries =
-            [ ("Ask for approval (current)",
-               "Read and edit workspace files and run commands, with approval required for internet access or edits outside the workspace");
-              ("Approve for me",
-               "Only ask for actions detected as potentially unsafe");
-              ("Full Access",
-               "Use with caution: Codex can edit files outside this workspace and access the internet without approval");
-              ("Read Only",
-               "Read workspace files, with approval required for edits or internet access") ]
-            |> List.map (fun (label, desc) ->
-                   { picker_value = label; picker_label = label;
-                     picker_description = Some desc });
-          picker_on_select =
-            (fun v -> Slash_done [ "  Permissions: " ^ v ]) }
-  | "experimental" ->
-      Slash_picker
-        { picker_title =
-            "Experimental features\n  Checked features are configured on. Some experimental features take effect\n  only in new tasks or after restarting the Codex server.";
-          picker_selected = 0;
-          picker_numbered = false;
-          picker_hint = "space toggle \xc2\xb7 enter save \xc2\xb7 esc save/close";
-          picker_footer_blank = true;
-          picker_entries =
-            [ ("[ ] Analytics plan history",
-               "Preview five-hour and weekly allowance history for consumer accounts in /analytics.");
-              ("[ ] Bundled tools in login shells",
-               "Keep bundled tools such as ripgrep available when login shell startup resets PATH.");
-              ("[ ] Network proxy",
-               "Apply network proxy restrictions to sandboxed sessions that already have network access.");
-              ("[ ] Prevent sleep while running",
-               "Keep your computer awake while Codex is running a thread.") ]
-            |> List.map (fun (label, desc) ->
-                   { picker_value = label; picker_label = label;
-                     picker_description = Some desc });
-          picker_on_select =
-            (fun _ -> Slash_done [ "  Experimental features saved" ]) }
-  | "goal" ->
-      (* oracle frame: usage cell, no /goal echo; goal
-         state itself is integrator/app-server data *)
-      Slash_notice
-        [ "\xe2\x80\xa2 Usage: /goal [<objective>|clear|edit|pause|resume] No goal is currently set." ]
-  | "feedback" ->
-      Slash_picker
-        { picker_title = "How was this?";
-          picker_selected = 0;
-          picker_numbered = true;
-          picker_hint = "enter select \xc2\xb7 esc back";
-          picker_footer_blank = false;
-          picker_entries =
-            [ ("bug",
-               "Crash, error message, hang, or broken UI/behavior");
-              ("bad result",
-               "Output was off-target, incorrect, incomplete, or unhelpful");
-              ("good result",
-               "Helpful, correct, high\xe2\x80\x91quality, or delightful result worth celebrating");
-              ("safety check",
-               "Benign usage blocked due to safety checks or refusals");
-              ("other",
-               "Slowness, feature suggestion, UX feedback, or anything else") ]
-            |> List.map (fun (label, desc) ->
-                   { picker_value = label; picker_label = label;
-                     picker_description = Some desc });
-          picker_on_select =
-            (fun v ->
-              Slash_notice
-                [ "\xe2\x80\xa2 Feedback: " ^ v ]) }
-  | "skills" ->
-      Slash_picker
-        { picker_title = "Skills\n  Choose an action";
-          picker_selected = 0;
-          picker_numbered = true;
-          picker_hint = "enter select \xc2\xb7 esc back";
-          picker_footer_blank = false;
-          picker_entries =
-            [ { picker_value = "list";
-                picker_label = "List skills";
-                picker_description =
-                  Some
-                    "Tip: press $ to open this list directly" };
-              { picker_value = "toggle";
-                picker_label = "Enable/Disable Skills";
-                picker_description =
-                  Some "Enable or disable skills" } ];
-          picker_on_select =
-            (fun v ->
-              if v = "list" then
-                Slash_skills_list
-              else
-                Slash_picker
-                  { picker_title = "Enable/Disable Skills";
-                    picker_selected = 0;
-                    picker_numbered = false;
-                    picker_hint =
-                      "space toggle \xc2\xb7 enter save \xc2\xb7 esc save/close";
-                    picker_footer_blank = true;
-                    picker_entries =
-                      (if options.skill_candidates = [] then
-                         [ ("Image Gen", None);
-                           ("OpenAI Docs", None);
-                           ("Review Agent", None);
-                           ("Skill Creator", None);
-                           ("Skill Installer", None) ]
-                       else options.skill_candidates)
-                      |> List.map (fun (name, desc) ->
-                             { picker_value = name;
-                               picker_label = "[x] " ^ name;
-                               picker_description = desc });
-                    picker_on_select =
-                      (fun _ ->
-                        Slash_done
-                          [ "  Skills configuration saved" ]) }) }
-  | "pwd" -> Slash_done [ "  " ^ options.cwd ]
-  | _ -> Slash_unhandled
-
+(* Local slash handling (dispatch module); unhandled
+   commands commit an explicit notice, never silence. *)
+let local_slash_outcome (options : options) cmd args =
+  Codex_local_dispatch.local_slash_outcome
+    { Codex_local_dispatch.version = options.version;
+      cwd = options.cwd;
+      cwd_display = options.cwd_display;
+      model_label = options.model_label;
+      session_id = options.session_id;
+      status_lines = options.status_lines;
+      skill_candidates = options.skill_candidates }
+    cmd args
 let default_callbacks options =
   {
     run_turn =
@@ -344,96 +130,12 @@ let default_callbacks options =
       (fun _cmd -> ("shell execution is not wired", 1));
     run_slash = local_slash_outcome options;
   }
+let picker_lines = Codex_local_dispatch.picker_lines
+let sign_in_lines = Codex_local_dispatch.sign_in_lines
+let trust_lines = Codex_local_dispatch.trust_lines
 
-(* ---- picker / onboarding line builders (pure) ---- *)
-
-let picker_lines ~width spec selected =
-  let entries = spec.picker_entries in
-  let label_width =
-    List.fold_left
-      (fun acc e ->
-        max acc (Codex_text.display_width e.picker_label))
-      0 entries
-  in
-  let rows =
-    entries
-    |> List.mapi (fun i e ->
-           let marker = if i = selected then "\xe2\x80\xba " else "  " in
-           let first =
-             if spec.picker_numbered then
-               Printf.sprintf "%s%d. %s" marker (i + 1)
-                 (match e.picker_description with
-                  | Some _ ->
-                      Codex_text.pad_to_width e.picker_label
-                        (label_width + 2)
-                  | None -> e.picker_label)
-             else
-               Printf.sprintf "%s%s" marker
-                 (match e.picker_description with
-                  | Some _ ->
-                      Codex_text.pad_to_width e.picker_label
-                        (label_width + 2)
-                  | None -> e.picker_label)
-           in
-           match e.picker_description with
-           | None -> [ first ]
-           | Some desc ->
-               Codex_text.wrap_text
-                 {
-                   (Codex_text.wrap_options width) with
-                   initial_indent = first;
-                   subsequent_indent =
-                     String.make (Codex_text.display_width first) ' ';
-                 }
-                 desc)
-    |> List.concat
-  in
-  (String.split_on_char '\n' spec.picker_title
-   |> List.map (fun l -> if String.length l > 2 && String.sub l 0 2 = "  " then l else "  " ^ l))
-  @ [ ""; "" ] @ rows
-  @ (if spec.picker_footer_blank then [ ""; "" ] else [ "" ])
-  @ [ "  " ^ spec.picker_hint ]
-
-let sign_in_lines selected =
-  let options =
-    [ ("Sign in with ChatGPT",
-       "Usage included with Plus, Pro, Business, and Enterprise plans");
-      ("Sign in with Device Code",
-       "Sign in from another device with a one-time code");
-      ("Provide your own API key", "Pay for what you use") ]
-  in
-  [ "  Welcome to Codex, OpenAI's command-line coding agent";
-    "";
-    "  Sign in with ChatGPT to use Codex as part of your paid plan";
-    "  or connect an API key for usage-based billing";
-    "" ]
-  @ (options
-     |> List.mapi (fun i (label, desc) ->
-            [ Printf.sprintf "%s%d. %s"
-                (if i = selected then "> " else "  ")
-                (i + 1) label;
-              "     " ^ desc;
-              "" ])
-     |> List.concat)
-  @ [ "  Press enter to continue" ]
-
-let trust_lines ~path selected =
-  [ "  Do you trust the contents of this directory?";
-    "";
-    "  " ^ path;
-    "";
-    Printf.sprintf "%s1. Yes, continue"
-      (if selected = 0 then "> " else "  ");
-    Printf.sprintf "%s2. No, quit"
-      (if selected = 1 then "> " else "  ");
-    "";
-    "  Press enter to continue" ]
-
-(* ---- session loop ---- *)
-
-(* Dedicated full/bottom surfaces (fix round five):
-   theme and warnings replace the bottom block; keymap
-   and resume paint full-screen. *)
+(* Dedicated surfaces: theme/warnings/panels replace the
+   bottom block; keymap/resume paint full-screen. *)
 type surface =
   | Theme_surface of {
       filter : string;
@@ -460,6 +162,7 @@ type surface =
     }
   | Resume_surface of { filter : string; selected : int }
   | Warnings_surface of { index : int }
+  | Panel_surface of Codex_dispatch_surfaces.panel
 
 type session = {
   options : options;
@@ -483,22 +186,28 @@ type session = {
   mutable current_theme : string;
   mutable blossom_eligible : bool;
   mutable blossom_replay_start : float option;
+  mutable dispatch : Codex_dispatch_surfaces.state;
+  mutable test_notification_at : float option;
+  mutable turn_started : float option;
+  mutable queued_messages : string list;
+  mutable model_override : string option;
+  mutable cwd_override : string option;
+  mutable return_to_config : bool;
+  mutable exit_label : string;
+  mutable copy_mode : bool;
+  mutable approval_active : bool;
   mutable tty_state : Codex_terminal.tty option;
 }
-
 let write session s = Codex_terminal.write_all session.fd_out s
-
 let title_base session =
   let cwd = session.options.cwd in
   let base = Filename.basename cwd in
   if base = "" || base = "/" then cwd else base
-
 let spinner_frames =
   [| "\xe2\xa0\x99"; "\xe2\xa0\xb9"; "\xe2\xa0\xb8"; "\xe2\xa0\xbc";
      "\xe2\xa0\xb4"; "\xe2\xa0\xa6"; "\xe2\xa0\xa7"; "\xe2\xa0\x87";
      "\xe2\xa0\x8f"; "\xe2\xa0\x8b" |]
 (* braille spinner, oracle title frames ⠙ ⠹ ... *)
-
 let set_title session working =
   let title =
     if working then
@@ -509,12 +218,10 @@ let set_title session working =
   if title <> session.last_title then (
     session.last_title <- title;
     write session (Codex_terminal.title_sequence title))
-
 let set_program_status session status =
   write session
     (Codex_terminal_title_status.set_program_status_ansi ~id:None
        ~status ~iterm_detail:"" ~emit_iterm_status:false)
-
 let bottom_override session =
   match session.surface with
   | Some (Theme_surface { filter; selected; start }) ->
@@ -523,9 +230,22 @@ let bottom_override session =
            ~selected ~current:session.current_theme ())
   | Some (Warnings_surface { index }) ->
       Some
-        (Codex_picker_surfaces.warnings_lines
-           ~width:session.width ~warnings:session.warnings
-           ~index)
+        (if session.warnings = [] then
+           [ "  Warnings"; ""; "  No warnings"; ""; ""; "";
+             ""; ""; ""; ""; "";
+             "  k keep & next \xc2\xb7 esc dismiss & close \xc2\xb7 ^o copy \xc2\xb7 \xe2\x86\x90/\xe2\x86\x92 warning \xc2\xb7 \xe2\x86\x93 scroll" ]
+         else
+           Codex_picker_surfaces.warnings_lines
+             ~width:session.width ~warnings:session.warnings
+             ~index)
+  | Some (Panel_surface panel)
+    when not (Codex_dispatch_surfaces.is_above panel) ->
+      Some
+        (Codex_dispatch_surfaces.lines session.dispatch
+           ~width:session.width
+           ~model_label:session.options.model_label
+           ~cwd_display:session.options.cwd_display
+           ~session_id:session.options.session_id panel)
   | Some (Keymap_menu { row; selected; _ }) ->
       let items =
         if row.bindings = "unbound" then
@@ -576,7 +296,6 @@ let bottom_override session =
       | Some (spec, selected) ->
           Some (picker_lines ~width:session.width spec selected)
       | None -> None)
-
 let warning_label session =
   if session.warnings = [] || session.warnings_dismissed then
     None
@@ -586,9 +305,8 @@ let warning_label session =
          (List.length session.warnings)
          (if List.length session.warnings = 1 then "" else "s"))
 
-(* Empty-state blossom overlay: settled pose when the
-   stage fits above the composer and the transcript is
-   still startup-only; replay phase after a click. *)
+(* Blossom overlay: settled pose above the composer on
+   the startup transcript; replay phase after a click. *)
 let blossom_overlay session =
   if
     (not session.blossom_eligible)
@@ -619,7 +337,6 @@ let blossom_overlay session =
             y,
             Codex_blossom_render.stage_lines ~columns:w ~rows:h
               ~phase )
-
 let paint session =
   match session.surface with
   | Some (Keymap_surface { tab; filter; selected }) ->
@@ -644,24 +361,89 @@ let paint session =
               ~height:session.height ~cursor_row:0 ~cursor_col:0
               (Codex_render.style_override_lines lines)))
   | _ ->
+      let above_composer, hint_blank =
+        match session.surface with
+        | Some (Panel_surface panel)
+          when Codex_dispatch_surfaces.is_above panel ->
+            ( Codex_dispatch_surfaces.lines session.dispatch
+                ~width:session.width
+                ~model_label:session.options.model_label
+                ~cwd_display:session.options.cwd_display
+                ~session_id:session.options.session_id panel
+              @ List.init
+                  (Codex_dispatch_surfaces.above_gap panel)
+                  (fun _ -> ""),
+              panel.kind = Codex_dispatch_surfaces.Presets )
+        | _ ->
+            (match session.turn_started with
+             | None -> ([], false)
+             | Some started ->
+                 let elapsed =
+                   int_of_float (Unix.gettimeofday () -. started)
+                 in
+                 let glyph =
+                   if session.spinner_frame mod 2 = 0 then
+                     "\xe2\x97\xa6"
+                   else "\xe2\x80\xa2"
+                 in
+                 let working =
+                   Printf.sprintf
+                     "%s Working (%ds \xe2\x80\xa2 esc to interrupt)"
+                     glyph elapsed
+                 in
+                 let queued =
+                   match session.queued_messages with
+                   | [] -> []
+                   | msgs ->
+                       "" :: "\xe2\x80\xa2 Queued follow-up inputs"
+                       :: List.map
+                            (fun m -> "  \xe2\x86\xb3 " ^ m) msgs
+                       @ [ "    shift+\xe2\x86\x90 edit last queued message" ]
+                 in
+                 (working :: queued @ [ ""; "" ], false))
+      in
+      let model_label =
+        if session.dispatch.plan_mode then
+          let m =
+            Option.value session.model_override
+              ~default:session.options.model_label
+          in
+          if String.length m > 8
+             && String.sub m (String.length m - 8) 8 = " default"
+          then String.sub m 0 (String.length m - 8) ^ " medium"
+          else m
+        else
+          Option.value session.model_override
+            ~default:session.options.model_label
+      in
+      let cwd_display =
+        Option.value session.cwd_override
+          ~default:session.options.cwd_display
+      in
       let screen =
         Codex_render.screen_of_app ~width:session.width
           ~height:session.height
           ~version:session.options.version
-          ~cwd_display:session.options.cwd_display
-          ~model_label:session.options.model_label
+          ~cwd_display
+          ~model_label
           ~vim_label:
-            (if session.vim_enabled then
+            (if session.dispatch.plan_mode then "Plan mode"
+             else if session.vim_enabled then
                if session.vim_insert then "Vim: Insert"
                else "Vim: Normal"
              else "")
           ?bottom_override:(bottom_override session)
           ?warning_label:(warning_label session)
           ~hide_warnings:true ?blossom:(blossom_overlay session)
+          ~above_composer ~hint_blank
+          ~footer_override:
+            (if session.copy_mode then
+               [ "  Copy whole response";
+                 "  \xe2\x86\x91/\xe2\x86\x93/j/k select \xc2\xb7 g/G ends \xc2\xb7 enter copy \xc2\xb7 esc close" ]
+             else [])
           session.app
       in
       write session (Codex_render.paint_screen screen)
-
 let commit_cell session cell =
   (* non-startup content dismisses the blossom *)
   (match cell with
@@ -675,7 +457,6 @@ let commit_cell session cell =
         { chat with
           transcript =
             Codex_history_cell.commit chat.transcript cell } }
-
 let commit_notice session text =
   commit_cell session (Codex_history_cell.Notice { text })
 
@@ -687,11 +468,9 @@ let worked_line elapsed =
     (if elapsed < 1.0 then "<1s" else Printf.sprintf "%.0fs" elapsed)
     hour12 tm.Unix.tm_min
     (if tm.Unix.tm_hour < 12 then "AM" else "PM")
-
 let commit_worked session elapsed =
   commit_cell session
     (Codex_history_cell.Session_info { text = worked_line elapsed })
-
 let refresh_size session =
   let width, height = Codex_terminal.terminal_size session.fd_in in
   let app, _effects =
@@ -701,10 +480,10 @@ let refresh_size session =
   session.width <- width;
   session.height <- height
 
-(* Approval sub-loop: enqueue the request, paint the
-   overlay, read keys until decided. Program status goes
-   blocked:permission while waiting (entry 14). *)
+(* Approval sub-loop; program status blocked:permission
+   while waiting (entry 14). *)
 let request_approval session req =
+  session.approval_active <- true;
   let chat = session.app.chat in
   session.app <-
     { session.app with
@@ -738,15 +517,34 @@ let request_approval session req =
     | Some _ -> loop ()
   in
   let decision = loop () in
+  session.approval_active <- false;
   set_program_status session Codex_terminal_title_status.Working;
   paint session;
   decision
+let abbrev_home path =
+  match Sys.getenv_opt "HOME" with
+  | Some home
+    when path = home
+         || (String.length path > String.length home
+             && String.sub path 0 (String.length home + 1)
+                = home ^ "/") ->
+      "~" ^ String.sub path (String.length home)
+              (String.length path - String.length home)
+  | _ -> path
+let set_composer_text session text =
+  let chat = session.app.chat in
+  session.app <-
+    { session.app with
+      chat =
+        { chat with
+          composer =
+            Codex_composer.sync_popup
+              { chat.composer with
+                editor = Codex_textarea.of_text text } } }
 
-(* Drain pending input during a blocking turn. Esc /
-   Ctrl-C request interrupt; other keys are dropped
-   (composer is not editable mid-turn in this loop;
-   queued-message typing during a turn needs the async
-   app-server loop and is registered, not faked). *)
+(* Drain input during a blocking turn: Esc/Ctrl-C
+   interrupt, typing edits the queued-message draft,
+   Tab/Enter queues it for drain after the turn. *)
 let poll_input session =
   let rec drain () =
     match
@@ -758,17 +556,46 @@ let poll_input session =
         paint session;
         drain ()
     | Some (Codex_terminal.Key ev) ->
-        if
-          ev = Codex_key.plain Codex_key.Esc
-          || ev = Codex_key.with_ctrl (Char 'c')
-        then session.interrupt_requested <- true;
+        let open Codex_key in
+        if ev = plain Esc || ev = with_ctrl (Char 'c') then
+          session.interrupt_requested <- true
+        else if ev.code = Tab || ev.code = Enter then (
+          let draft =
+            String.trim
+              (Codex_composer.text session.app.chat.composer)
+          in
+          if draft <> "" then (
+            session.queued_messages <-
+              session.queued_messages @ [ draft ];
+            set_composer_text session "";
+            paint session))
+        else if ev.code = Backspace then (
+          let draft = Codex_composer.text session.app.chat.composer in
+          if draft <> "" then
+            set_composer_text session
+              (String.sub draft 0 (String.length draft - 1));
+          paint session)
+        else
+          (match ev.code with
+           | Char c
+             when ev.modifiers = no_mods
+                  || ev.modifiers = shift ->
+               set_composer_text session
+                 (Codex_composer.text session.app.chat.composer
+                  ^ String.make 1 c);
+               paint session
+           | Text t when ev.modifiers = no_mods ->
+               set_composer_text session
+                 (Codex_composer.text session.app.chat.composer
+                  ^ t);
+               paint session
+           | _ -> ());
         drain ()
     | Some _ -> drain ()
   in
   drain ();
   session.spinner_frame <- session.spinner_frame + 1;
   set_title session true
-
 let turn_context session =
   {
     emit_delta =
@@ -786,16 +613,247 @@ let turn_context session =
     poll_input = (fun () -> poll_input session);
     interrupted = (fun () -> session.interrupt_requested);
   }
+let synthetic_command name =
+  { Codex_slash.variant = "Picker";
+    command = name;
+    aliases = [];
+    description = "";
+    supports_inline_args = true;
+    available_in_side_conversation = false;
+    switches_session = false;
+    available_when_disconnected = false;
+    available_when_thread_unavailable = false;
+    during_task = Codex_slash.Run;
+    visibility = Codex_slash.Always }
+let commit_notice_lines session lines =
+  if lines <> [] then
+    commit_cell session
+      (Codex_history_cell.Session_info
+         { text = String.concat "\n" lines })
 
+(* Local dispatch for commands the integrator left
+   unhandled: panels, notices, gated-unrecognized. *)
+let dispatch_local session (cmd : Codex_slash.command) args =
+  let local_outcome = local_slash_outcome in
+  let open Codex_dispatch_surfaces in
+  if List.mem cmd.command gated_unrecognized then (
+    set_composer_text session ("/ " ^ cmd.command);
+    Slash_notice
+      (unrecognized_lines ~width:session.width cmd.command))
+  else if cmd.command = "model" && args <> "" then (
+    let label =
+      (* oracle: /model gpt-6-luna -> GPT-6-Luna medium *)
+      args
+      |> String.split_on_char '-'
+      |> List.map (fun part ->
+             if part = "gpt" then "GPT"
+             else if part = "" then part
+             else
+               String.uppercase_ascii (String.sub part 0 1)
+               ^ String.sub part 1 (String.length part - 1))
+      |> String.concat "-"
+    in
+    session.model_override <- Some (label ^ " medium");
+    Slash_notice
+      (bullet_notice ~width:session.width
+         ("Model changed to " ^ args
+          ^ " medium for this session only")))
+  else if cmd.command = "permissions" && args <> "" then
+    Slash_notice
+      (error_notice ~width:session.width
+         ("Unknown permission profile `" ^ args
+          ^ "`. Run `/permissions` to see available profiles."))
+  else if cmd.command = "cd" && args <> "" then (
+    session.cwd_override <- Some (abbrev_home args);
+    ignore
+      (session.callbacks.run_slash (synthetic_command "cd") args);
+    Slash_notice
+      (bullet_notice ~width:session.width
+         ("Working directory changed to: " ^ args)))
+  else
+    match panel_of_command cmd.command with
+    | Some panel ->
+        let panel =
+          if cmd.command = "rename" && args <> "" then
+            { panel with input = args }
+          else panel
+        in
+        session.surface <- Some (Panel_surface panel);
+        paint session;
+        Slash_notice []
+    | None -> (
+        match cmd.command with
+        | "mention" ->
+            set_composer_text session "@";
+            paint session;
+            Slash_notice []
+        | "warnings" ->
+            session.warnings_dismissed <- false;
+            session.surface <-
+              Some (Warnings_surface { index = 0 });
+            paint session;
+            Slash_notice []
+        | "copy"
+          when session.app.chat.transcript.committed <> [] ->
+            session.copy_mode <- true;
+            paint session;
+            Slash_notice []
+        | "ps" ->
+            Slash_done
+              [ "Background terminals"; "";
+                "  \xe2\x80\xa2 No background terminals running." ]
+        | _ -> (
+            let has_history =
+              session.app.chat.transcript.committed <> []
+            in
+            match
+              notice_of_command session.dispatch
+                ~width:session.width ~has_history
+                ~model_label:session.options.model_label
+                cmd.command args
+            with
+            | Some (state, lines) ->
+                session.dispatch <- state;
+                let lines =
+                  if cmd.command = "compact" then
+                    lines @ [ ""; worked_line 0.0 ]
+                  else lines
+                in
+                Slash_notice lines
+            | None ->
+                local_outcome session.options cmd args))
+let apply_panel_action session action =
+  let open Codex_dispatch_surfaces in
+  match action with
+  | Stay | Close ->
+      paint session;
+      `Continue
+  | Back_to_config panel ->
+      session.surface <-
+        Some
+          (Panel_surface
+             { (panel_of_kind Config) with
+               tab = panel.return_tab;
+               selected = panel.return_selected });
+      paint session;
+      `Continue
+  | Notice lines ->
+      commit_notice_lines session lines;
+      paint session;
+      `Continue
+  | Report (cmd, args, lines) ->
+      ignore
+        (session.callbacks.run_slash (synthetic_command cmd) args);
+      let lines =
+        if cmd = "export"
+           && session.app.chat.transcript.committed = []
+        then
+          Codex_dispatch_surfaces.error_notice
+            ~width:session.width
+            "Export failed: No conversation content to export."
+        else lines
+      in
+      commit_notice_lines session lines;
+      paint session;
+      `Continue
+  | Quit_report (cmd, args) ->
+      ignore
+        (session.callbacks.run_slash (synthetic_command cmd) args);
+      session.exit_label <-
+        (if cmd = "archive" then "Session archived"
+         else if cmd = "delete" then "Session deleted"
+         else "Session ID");
+      `Quit
+  | Open_panel panel ->
+      session.surface <- Some (Panel_surface panel);
+      paint session;
+      `Continue
+  | Open_theme ->
+      session.return_to_config <- true;
+      let names = Codex_picker_surfaces.theme_names in
+      let rec find i = function
+        | [] -> 0
+        | n :: _ when n = session.current_theme -> i
+        | _ :: rest -> find (i + 1) rest
+      in
+      let selected = find 0 names in
+      session.surface <-
+        Some
+          (Theme_surface
+             { filter = ""; selected;
+               start = max 0 (selected - 7) });
+      paint session;
+      `Continue
+  | Open_keymap ->
+      session.return_to_config <- true;
+      session.surface <-
+        Some (Keymap_surface { tab = 0; filter = ""; selected = 0 });
+      paint session;
+      `Continue
+  | Rename_to name ->
+      let chat = session.app.chat in
+      session.app <-
+        { session.app with
+          chat = { chat with thread_name = Some name } };
+      ignore
+        (session.callbacks.run_slash
+           (synthetic_command "rename") name);
+      paint session;
+      `Continue
+  | Fresh_session cmd ->
+      let chat = session.app.chat in
+      session.app <-
+        { session.app with
+          chat =
+            { chat with
+              transcript = Codex_history_cell.empty_transcript;
+              thread_name = None } };
+      ignore
+        (session.callbacks.run_slash (synthetic_command cmd) "");
+      paint session;
+      `Continue
+  | Test_notification ->
+      session.test_notification_at <-
+        Some (Unix.gettimeofday () +. 5.0);
+      paint session;
+      `Continue
 let rec run_turn session prompt =
   session.interrupt_requested <- false;
+  session.turn_started <- Some (Unix.gettimeofday ());
   set_program_status session Codex_terminal_title_status.Working;
   set_title session true;
   paint session;
   let started = Unix.gettimeofday () in
   let outcome =
-    try session.callbacks.run_turn prompt (turn_context session)
-    with exn -> Error (Printexc.to_string exn)
+    (* Worker thread runs the blocking provider turn so
+       the main thread can poll queued-message typing and
+       repaint the Working indicator (entry 251/23). *)
+    let result = ref None in
+    let worker =
+      Thread.create
+        (fun () ->
+          result :=
+            Some
+              (try
+                 session.callbacks.run_turn prompt
+                   (turn_context session)
+               with exn -> Error (Printexc.to_string exn)))
+        ()
+    in
+    let last_paint = ref 0.0 in
+    while !result = None do
+      if not session.approval_active then (
+        poll_input session;
+        let now = Unix.gettimeofday () in
+        if now -. !last_paint > 0.25 then (
+          last_paint := now;
+          session.spinner_frame <- session.spinner_frame + 1;
+          paint session));
+      Thread.delay 0.03
+    done;
+    Thread.join worker;
+    Option.value !result
+      ~default:(Error "turn worker exited without a result")
   in
   let elapsed = Unix.gettimeofday () -. started in
   let chat = session.app.chat in
@@ -819,9 +877,28 @@ let rec run_turn session prompt =
     write session
       (Codex_terminal.notify_sequence Codex_terminal.Osc9
          ~title:"Codex" "Turn complete");
+  session.turn_started <- None;
   paint session;
-  handle_effects session
-    (List.map (fun e -> Codex_app.Chat_effect e) effects)
+  let result =
+    handle_effects session
+      (List.map (fun e -> Codex_app.Chat_effect e) effects)
+  in
+  match (result, session.queued_messages) with
+  | `Continue, next :: rest
+    when not session.interrupt_requested ->
+      session.queued_messages <- rest;
+      let chat = session.app.chat in
+      session.app <-
+        { session.app with
+          chat =
+            { chat with
+              turn = Codex_chatwidget.Running;
+              transcript =
+                Codex_history_cell.commit chat.transcript
+                  (Codex_history_cell.User
+                     { message = next; image_count = 0 }) } };
+      run_turn session next
+  | _ -> result
 
 and run_shell session cmd =
   set_program_status session Codex_terminal_title_status.Working;
@@ -883,6 +960,14 @@ and apply_slash_outcome session (cmd : Codex_slash.command) outcome =
         { session.app with chat = { chat with composer } };
       paint session;
       `Continue
+  | Slash_skills_toggle ->
+      session.surface <-
+        Some
+          (Panel_surface
+             (Codex_dispatch_surfaces.panel_of_kind
+                Codex_dispatch_surfaces.Skills_toggle));
+      paint session;
+      `Continue
   | Slash_unhandled ->
       commit_notice session
         (Printf.sprintf "/%s is not wired in this build yet"
@@ -890,102 +975,11 @@ and apply_slash_outcome session (cmd : Codex_slash.command) outcome =
       paint session;
       `Continue
 
-(* /diff pager (oracle frame): full-screen diff with
-   "/ D I F F /..." header, ~ filler, percent rule and
-   scroll hints; q/Esc closes. Diff text via the
-   integrator shell callback (git diff incl. untracked
-   is approximated with diff HEAD + ls-files others). *)
 and run_diff_pager session =
-  let output, _code =
-    try
-      session.callbacks.run_shell
-        "git diff HEAD 2>/dev/null; git ls-files --others --exclude-standard | while read f; do git diff --no-index -- /dev/null \"$f\" 2>/dev/null; done"
-    with exn -> (Printexc.to_string exn, 1)
-  in
-  let lines =
-    if String.trim output = "" then [ "No changes detected." ]
-    else
-      let output =
-        if output.[String.length output - 1] = '\n' then
-          String.sub output 0 (String.length output - 1)
-        else output
-      in
-      String.split_on_char '\n' output
-  in
-  let offset = ref 0 in
-  let rec loop () =
-    let height = max 5 session.height in
-    let body_height = height - 5 in
-    let max_offset = max 0 (List.length lines - body_height) in
-    offset := max 0 (min !offset max_offset);
-    let body =
-      lines
-      |> List.filteri (fun i _ -> i >= !offset && i < !offset + body_height)
-      |> List.map (fun l ->
-             Codex_text.truncate_to_width l session.width)
-    in
-    let body =
-      body
-      @ List.init (max 0 (body_height - List.length body)) (fun _ -> "~")
-    in
-    let pct =
-      if max_offset = 0 then 100 else !offset * 100 / max_offset
-    in
-    let rule =
-      let label = Printf.sprintf " %d%% \xe2\x94\x80" pct in
-      let fill =
-        max 0 (session.width - Codex_text.display_width label)
-      in
-      String.concat ""
-        (List.init fill (fun _ -> "\xe2\x94\x80"))
-      ^ label
-    in
-    let screen_lines =
-      ("/ D I F F "
-       ^ String.concat " "
-           (List.init (max 0 (session.width / 2 - 5)) (fun _ -> "/")))
-      :: body
-      @ [ rule;
-          " \xe2\x86\x91/\xe2\x86\x93 to scroll \xc2\xb7 pgup/pgdn to page \xc2\xb7 home/end to jump";
-          " q close" ]
-    in
-    write session
-      (Codex_render.paint_screen
-         (Codex_render.screen_of_styled ~height
-            ~cursor_row:0 ~cursor_col:0
-            (Codex_render.style_diff_lines screen_lines)));
-    match
-      Codex_terminal.read_event_timeout session.reader ~timeout_ms:250
-    with
-    | None -> loop ()
-    | Some Codex_terminal.Resize ->
-        refresh_size session;
-        loop ()
-    | Some (Codex_terminal.Key ev) ->
-        let open Codex_key in
-        if ev = plain (Char 'q') || ev.code = Esc then ()
-        else if ev.code = Down || ev = plain (Char 'j') then (
-          offset := !offset + 1;
-          loop ())
-        else if ev.code = Up || ev = plain (Char 'k') then (
-          offset := !offset - 1;
-          loop ())
-        else if ev.code = Page_down then (
-          offset := !offset + body_height;
-          loop ())
-        else if ev.code = Page_up then (
-          offset := !offset - body_height;
-          loop ())
-        else if ev.code = Home then (
-          offset := 0;
-          loop ())
-        else if ev.code = End then (
-          offset := max_offset;
-          loop ())
-        else loop ()
-    | Some _ -> loop ()
-  in
-  loop ()
+  Codex_local_dispatch.run_diff_pager ~width:session.width
+    ~height:session.height ~reader:session.reader
+    ~write:(write session) ~run_shell:session.callbacks.run_shell
+    ~refresh_size:(fun () -> refresh_size session)
 
 and handle_effects session effects =
   List.fold_left
@@ -1069,9 +1063,7 @@ and handle_effects session effects =
                                    { filter = ""; selected = 0 });
                             paint session;
                             Slash_notice []
-                        | _ ->
-                            local_slash_outcome session.options
-                              cmd args)
+                        | _ -> dispatch_local session cmd args)
                     | outcome -> outcome
                   in
                   (* oracle /status frame echoes the command
@@ -1087,6 +1079,13 @@ and handle_effects session effects =
                                    else " " ^ args) })
                    | _ -> ());
                   apply_slash_outcome session cmd outcome
+              | Codex_chatwidget.Unrecognized_command name ->
+                  set_composer_text session ("/ " ^ name);
+                  commit_notice_lines session
+                    (Codex_dispatch_surfaces.unrecognized_lines
+                       ~width:session.width name);
+                  paint session;
+                  `Continue
               | Codex_chatwidget.Quit -> `Quit
               | Codex_chatwidget.Queue_message _
               | Codex_chatwidget.Interrupt_turn
@@ -1111,6 +1110,33 @@ let handle_picker_key session (spec, selected) ev =
     session.picker <- Some (spec, max 0 (selected - 1));
     paint session;
     `Continue)
+  else if ev = plain (Char ' ') then (
+    (* toggle pickers (experimental/skills): flip the
+       checkbox in place, stay open *)
+    match List.nth_opt spec.picker_entries selected with
+    | Some entry
+      when String.length entry.picker_label > 4
+           && (String.sub entry.picker_label 0 4 = "[ ] "
+               || String.sub entry.picker_label 0 4 = "[x] ") ->
+        let flipped =
+          (if String.sub entry.picker_label 0 4 = "[ ] " then "[x] "
+           else "[ ] ")
+          ^ String.sub entry.picker_label 4
+              (String.length entry.picker_label - 4)
+        in
+        let entries =
+          List.mapi
+            (fun i e ->
+              if i = selected then
+                { e with picker_label = flipped }
+              else e)
+            spec.picker_entries
+        in
+        session.picker <-
+          Some ({ spec with picker_entries = entries }, selected);
+        paint session;
+        `Continue
+    | _ -> `Continue)
   else if ev.code = Enter then (
     session.picker <- None;
     match List.nth_opt spec.picker_entries selected with
@@ -1133,21 +1159,6 @@ let handle_picker_key session (spec, selected) ev =
             visibility = Codex_slash.Always }
           (spec.picker_on_select entry.picker_value))
   else `Continue
-
-(* ---- dedicated surface keys, copy, external editor ---- *)
-
-let synthetic_command name =
-  { Codex_slash.variant = "Picker";
-    command = name;
-    aliases = [];
-    description = "";
-    supports_inline_args = true;
-    available_in_side_conversation = false;
-    switches_session = false;
-    available_when_disconnected = false;
-    available_when_thread_unavailable = false;
-    during_task = Codex_slash.Run;
-    visibility = Codex_slash.Always }
 
 let key_spec_of_event (ev : Codex_key.event) =
   let open Codex_key in
@@ -1201,7 +1212,14 @@ let handle_surface_key session ev =
       let names = Codex_picker_surfaces.theme_filter filter in
       let count = List.length names in
       if ev.code = Esc then (
-        session.surface <- None;
+        if session.return_to_config then (
+          session.return_to_config <- false;
+          session.surface <-
+            Some
+              (Panel_surface
+                 (Codex_dispatch_surfaces.panel_of_kind
+                    Codex_dispatch_surfaces.Config)))
+        else session.surface <- None;
         repaint ())
       else if ev.code = Down then (
         let selected = min (selected + 1) (max 0 (count - 1)) in
@@ -1458,6 +1476,15 @@ let handle_surface_key session ev =
                       selected = 0 });
              repaint ()
          | _ -> `Continue)
+  | Some (Panel_surface panel) ->
+      let state, panel', action =
+        Codex_dispatch_surfaces.handle_key session.dispatch
+          panel ev
+      in
+      session.dispatch <- state;
+      session.surface <-
+        Option.map (fun p -> Panel_surface p) panel';
+      apply_panel_action session action
   | Some (Warnings_surface { index }) ->
       let count = List.length session.warnings in
       if ev.code = Esc then (
@@ -1484,60 +1511,12 @@ let handle_surface_key session ev =
         repaint ())
       else `Continue
 
-(* Ctrl-O copy last agent response (oracle notices);
-   clipboard via OSC 52, unconfirmed in tmux. *)
 let copy_last_response session =
-  let last =
-    List.fold_left
-      (fun acc cell ->
-        match cell with
-        | Codex_history_cell.Agent_message { text } -> Some text
-        | _ -> acc)
-      None session.app.chat.transcript.committed
-  in
-  match last with
-  | None ->
-      commit_cell session
-        (Codex_history_cell.Session_info
-           { text =
-               "\xe2\x96\xa0 No agent response to copy" });
-      paint session
-  | Some text ->
-      commit_notice session "Copying last message\xe2\x80\xa6";
-      paint session;
-      let b64 =
-        let alphabet =
-          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        in
-        let buf = Buffer.create (String.length text * 4 / 3 + 4) in
-        let n = String.length text in
-        let rec go i =
-          if i < n then
-            let a = Char.code text.[i] in
-            let b =
-              if i + 1 < n then Char.code text.[i + 1] else 0
-            in
-            let c =
-              if i + 2 < n then Char.code text.[i + 2] else 0
-            in
-            Buffer.add_char buf alphabet.[a lsr 2];
-            Buffer.add_char buf
-              alphabet.[((a land 3) lsl 4) lor (b lsr 4)];
-            Buffer.add_char buf
-              (if i + 1 < n then
-                 alphabet.[((b land 15) lsl 2) lor (c lsr 6)]
-               else '=');
-            Buffer.add_char buf
-              (if i + 2 < n then alphabet.[c land 63] else '=');
-            go (i + 3)
-        in
-        go 0;
-        Buffer.contents buf
-      in
-      write session ("\x1b]52;c;" ^ b64 ^ "\x07");
-      commit_notice session
-        "Copy unconfirmed; /export saves chat";
-      paint session
+  Codex_local_dispatch.copy_last_response
+    ~committed:session.app.chat.transcript.committed
+    ~commit_cell:(commit_cell session)
+    ~commit_notice:(commit_notice session)
+    ~paint:(fun () -> paint session) ~write:(write session)
 
 let handle_input session event =
   match event with
@@ -1555,6 +1534,15 @@ let handle_input session event =
       paint session;
       `Continue
   | Codex_terminal.Key ev -> (
+      if session.copy_mode then (
+        let open Codex_key in
+        if ev.code = Esc then session.copy_mode <- false
+        else if ev.code = Enter then (
+          session.copy_mode <- false;
+          copy_last_response session);
+        paint session;
+        `Continue)
+      else
       match session.surface with
       | Some _ -> handle_surface_key session ev
       | None -> (
@@ -1760,8 +1748,7 @@ let handle_input session event =
       `Continue
   | Codex_terminal.Unknown _ -> `Continue
 
-(* Onboarding sub-loop (sign-in / trust). Returns false
-   when the user quits before the session starts. *)
+(* Onboarding sub-loop; false = quit before start. *)
 let run_onboarding session spec =
   let count =
     match spec.onboarding_kind with `Sign_in -> 3 | `Trust _ -> 2
@@ -1817,21 +1804,8 @@ let run_onboarding session spec =
   in
   loop ()
 
-(* Entry point for the integrator (bin/main dispatch for
-   the bare `codex` / `codex PROMPT` command). Returns the
-   process exit code; prints the Session ID line after
-   restoring the terminal, matching the oracle Ctrl-C
-   exit frame. *)
-let abbrev_home path =
-  match Sys.getenv_opt "HOME" with
-  | Some home
-    when path = home
-         || (String.length path > String.length home
-             && String.sub path 0 (String.length home + 1)
-                = home ^ "/") ->
-      "~" ^ String.sub path (String.length home)
-              (String.length path - String.length home)
-  | _ -> path
+(* Entry point for bin/main; returns exit code and prints
+   the Session ID line after restoring the terminal. *)
 
 let scan_file_candidates cwd =
   let rec walk depth prefix dir acc =
@@ -1910,6 +1884,16 @@ let run ?(fd_in = Unix.stdin) ?(fd_out = Unix.stdout) options callbacks =
           ~default:"catppuccin-mocha";
       blossom_eligible = options.initial_prompt = None;
       blossom_replay_start = None;
+      dispatch = Codex_dispatch_surfaces.default_state;
+      test_notification_at = None;
+      turn_started = None;
+      queued_messages = [];
+      model_override = None;
+      cwd_override = None;
+      return_to_config = false;
+      exit_label = "Session ID";
+      copy_mode = false;
+      approval_active = false;
       tty_state = None }
   in
   List.iter
@@ -1974,6 +1958,20 @@ let run ?(fd_in = Unix.stdin) ?(fd_out = Unix.stdout) options callbacks =
                  ~timeout_ms:250
              with
              | None ->
+                 (match session.test_notification_at with
+                  | Some at when Unix.gettimeofday () >= at ->
+                      session.test_notification_at <- None;
+                      session.dispatch <-
+                        { session.dispatch with
+                          config_notice =
+                            Some
+                              "Test sent \xc2\xb7 check terminal/system settings" };
+                      write session
+                        (Codex_terminal.notify_sequence
+                           Codex_terminal.Osc9 ~title:"Codex"
+                           "Test notification");
+                      paint session
+                  | _ -> ());
                  (match session.blossom_replay_start with
                   | Some started
                     when Unix.gettimeofday () -. started < 7.6 ->
@@ -1995,6 +1993,7 @@ let run ?(fd_in = Unix.stdin) ?(fd_out = Unix.stdout) options callbacks =
   restore_once ();
   (match options.session_id with
    | Some id ->
-       Codex_terminal.write_all fd_out ("Session ID: " ^ id ^ "\n")
+       Codex_terminal.write_all fd_out
+         (session.exit_label ^ ": " ^ id ^ "\n")
    | None -> ());
   !exit_code

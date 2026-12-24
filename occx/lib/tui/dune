@@ -1,6 +1,6 @@
 (library
  (name codex_tui)
- (libraries unix)
+ (libraries unix threads)
  (modules
   codex_app
   codex_app_event
@@ -182,6 +182,8 @@
   codex_keymap_catalog
   codex_blossom_render
   codex_picker_surfaces
+  codex_dispatch_surfaces
+  codex_local_dispatch
   codex_interactive_session))
 
 (executable

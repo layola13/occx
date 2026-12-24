@@ -806,4 +806,97 @@ let () =
   check "markdown file link label plain"
     (Codex_markdown.inline_plain "[docs](docs/guide.md)"
      = "docs (docs/guide.md)");
+
+  (* --- fix round six: dispatch panels / notices --- *)
+  check "config panel lines"
+    (let open Codex_dispatch_surfaces in
+     let lines =
+       lines default_state ~width:80 ~model_label:"gpt-mock default"
+         ~cwd_display:"~/workdir" ~session_id:None
+         (panel_of_kind Config)
+     in
+     List.length lines = 13
+     && List.nth lines 0 = "  Configuration"
+     && List.exists
+          (fun l ->
+            String.length l > 12
+            && String.sub l 0 12 = "\xe2\x80\xba Theme   ")
+          lines);
+  check "config toggle key"
+    (let open Codex_dispatch_surfaces in
+     let panel =
+       { (panel_of_kind Config) with selected = 2 }
+     in
+     let state, panel', action =
+       handle_key default_state panel
+         (Codex_key.plain Codex_key.Enter)
+     in
+     not (toggle_of state "tips") && panel' <> None
+     && (match action with
+         | Report ("config", "tips=false", []) -> true
+         | _ -> false));
+  check "hooks lines"
+    (let open Codex_dispatch_surfaces in
+     let lines =
+       lines default_state ~width:80 ~model_label:""
+         ~cwd_display:"~/w" ~session_id:None
+         (panel_of_kind Hooks)
+     in
+     List.length lines = 16 && List.nth lines 0 = "  Hooks");
+  check "title checklist toggle"
+    (let open Codex_dispatch_surfaces in
+     let state, _, _ =
+       handle_key default_state (panel_of_kind Title_setup)
+         (Codex_key.plain (Codex_key.Char ' '))
+     in
+     List.assoc "activity" state.title_items = false);
+  check "statusline initial selection"
+    (match Codex_dispatch_surfaces.panel_of_command "statusline" with
+     | Some p -> p.selected = -1
+     | None -> false);
+  check "archive confirm guard"
+    (let open Codex_dispatch_surfaces in
+     let _, _, action =
+       handle_key default_state
+         (panel_of_kind Archive_confirm)
+         (Codex_key.plain Codex_key.Enter)
+     in
+     action = Close);
+  check "gated unrecognized set"
+    (List.mem "dot" Codex_dispatch_surfaces.gated_unrecognized
+     && not
+          (List.mem "daybreak"
+             Codex_dispatch_surfaces.gated_unrecognized));
+  check "unknown command result"
+    (let t = Codex_composer.create () in
+     let t =
+       { t with
+         editor = Codex_textarea.of_text "/frobnicate" }
+     in
+     match Codex_composer.submit t with
+     | Codex_composer.Result
+         (_, Codex_composer.Unknown_command "frobnicate") ->
+         true
+     | _ -> false);
+  check "notice approve wrap hyphen"
+    (match
+       Codex_dispatch_surfaces.notice_of_command
+         Codex_dispatch_surfaces.default_state ~width:80
+         ~has_history:false ~model_label:"gpt-mock default"
+         "approve" ""
+     with
+     | Some (_, first :: _) ->
+         String.length first > 5
+         && String.sub first (String.length first - 5) 5
+            = "auto-"
+     | _ -> false);
+  check "memories confirm lines"
+    (let open Codex_dispatch_surfaces in
+     let lines =
+       lines default_state ~width:80 ~model_label:""
+         ~cwd_display:"~/w" ~session_id:None
+         (panel_of_kind Memories)
+     in
+     List.length lines = 10
+     && List.nth lines 0 = "      Enable memories?");
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks

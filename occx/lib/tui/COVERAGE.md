@@ -3664,3 +3664,60 @@ lib/sqrequest counterpart, verified filenames:
   transport); not applicable to this line.
 No replacement performed this round; each candidate
 needs its own differential re-run after any swap.
+
+## Differential fix round six (2026-12-24, T7)
+
+Only `occx/lib/tui/` touched; no commit/push/relay.
+PTY pass seven vs oracle (evidence
+~/workspace/occx-scan-home/tui6/): consistent
+61 -> 71, version-drift 1, true-diff 70 -> 60,
+blocked-live 137 (flips 21,28,29,153,158,182,247,
+249,251,262; full record in
+DIFFERENTIAL_SCAN_VERDICTS.md fix round six).
+Selftest 184 checks ok; dune build
+occx/lib/tui/codex_tui_selftest.exe and
+occx/bin/main.exe pass (main build briefly blocked
+by a concurrent appserver-track warning-as-error,
+then green; no tui-external files touched).
+
+New modules (semantic names, each <= 2000 lines):
+- codex_dispatch_surfaces (1645): internal-dispatch
+  panels (/config + child editors, /hooks, /title,
+  /statusline, /plugins, /presets, /memories,
+  /archive, /delete, /new, /fork, /worktree, /review,
+  /export, /agents, /subagents, /daemon, /tui, /pets,
+  /rename, skills toggle), notice-only commands,
+  gated-unrecognized set, dispatch state.
+- codex_local_dispatch (445): generic picker/slash
+  outcome types + local slash outcomes, picker/
+  onboarding line builders, /diff pager, Ctrl-O copy
+  (split out of the session loop for the line cap).
+Changed: codex_interactive_session (panel surface +
+above-composer views, dispatch_local, queue typing
+during turns on a worker thread + Working indicator,
+copy footer picker, model/permissions/cd args,
+archive/delete exit labels, test-notification timer;
+1999 lines), codex_render (above_composer/
+footer_override, running hint), codex_composer +
+codex_chatwidget (Unknown_command/Unrecognized_
+command), codex_text (hyphen wrap breaks), dune
+(2 modules + threads library), selftest (+10 checks).
+
+Root supply checklist (integrator): options.warnings,
+options.resume_sessions + resume switch, run_slash
+persistence reports (config/theme/keymap/title/
+statusline/tui/memories/skills/experimental),
+slash_visible gated set, archive/delete/rename/new/
+fork session effects, logout exit, /mcp format,
+/debug-config layers, /goal pursuit, /review turn,
+first_run/tooltip. Until then those frames differ by
+supply, not by tui surface.
+
+### ococ overlap candidates (registered only)
+
+Unchanged from round five, plus: dispatch panels <->
+lib/tui_dialog.ml + lib/tui_dialogs.ml (already
+registered for picker surfaces); queue-during-turn
+worker/poll shape <-> lib/mini_live.ml. No
+replacement performed; differential convergence
+first per standing instruction.

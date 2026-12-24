@@ -848,3 +848,143 @@ image residuals (26,71,87-90,94), mouse/panic
 (46,47), activity/config/internal dispatch
 (146-148,150-154,157,158,179,180,182,238-242,
 247-249,251-258,260,262,264,266,268).
+
+## Fix round six (2026-12-24, T7) PTY pass seven
+
+Only `occx/lib/tui/` touched; no commit/push/relay.
+PTY acceptance vs oracle 0.164.0-alpha.9, isolated
+homes ~/workspace/occx-scan-home/tui6/ (mock Responses
+127.0.0.1:18714, fake env key, no real login; evidence/
+oracle6*/occx6* text+esc frames, ~90 scenarios: every
+slash command enter/down/esc, config tabs/search/child
+editors, hooks/title/statusline scroll+toggle+filter,
+experimental/skills space-toggle, archive/delete/new/
+fork/rename/memories/tui/plugins/presets flows, queue
+typing during a slow turn, copy picker, unknown and
+feature-gated commands, model/permissions/cd args).
+Session id/clock/age, Worked-for and Working elapsed,
+and the root-supplied warning hint normalised when
+diffing. Oracle homes mutated by /tui scrollback and
+config toggles during probing were reset/freshened
+(oracle2-home/occx2-home) before acceptance diffs.
+
+Verdict changes: consistent 61 -> 71, version-drift 1,
+true-diff 70 -> 60, blocked-live 137 (total 269;
+net -10 true-diff).
+Flipped to consistent (10): 21 emoji (oracle :smile
+opens no popup and :smile: submits unexpanded; occx
+matches), 28 session lifecycle (/new /fork worktree
+picker, /archive /delete confirms, /rename input +
+status thread name, new-current fresh frame,
+archive/delete exit labels), 29 multi-agent overview
+(/agents shared-unavailable panel, /subagents panel),
+153 experimental enable (space toggles in place,
+enter/esc saves with no notice cell), 158 footer
+selection routing (panel/copy-footer key routing),
+182 notification test timer (config Test notification:
+"Test scheduled in 5s" -> "Test sent" subtitle + OSC 9),
+247 dispatch dot (/dot and the gated set render the
+unrecognized-command notice with "/ name" draft),
+249 archive/delete guards (default No, esc back,
+yes exits with Session archived/deleted label),
+251 drain/queue (typing during a turn edits the
+composer, tab queues, Queued follow-up inputs cell,
+drain into the next turn; Working indicator),
+262 new session (/new picker default current-worktree
+order + fresh frame).
+No regressions in re-run main/turn/model/help/status/
+queue/copy scenarios (diffs only warning hint, tip
+cell, session id, clock).
+
+Measured same but entry kept true-diff (partial /
+root-supply, not flipped): 20 picker (theme/skills/
+skills-toggle/model/permissions frames match; resume
+rows still root supply), 27 warnings (/warnings empty
+panel matches; retained-warning supply root),
+16 selection/copy (copy footer picker + Ctrl-O;
+rendered selection unmeasured), 23 motion (Working
+spinner/elapsed measured; shimmer/reduced unmeasured),
+148 archived freeze (archive confirm only),
+150 usage hint (/usage notice only), 151/152/154
+config toggle queue/overridden/lock (toggle-in-place
++ run_slash report measured; serialize/adopt/lock
+root), 179 reasoning summary (source row + editor;
+oracle catalog lacks the row, drift below; save root),
+180/238/239/240/241 config adopt/rebuild/permission/
+guardian (surface + report only), 242 memory/
+reasoning/theme/pet (memories/theme/pets surfaces
+match; reasoning row drift + persistence root),
+254 overlay chord (panel routing measured; chord
+matrix unmeasured), 255 side (unavailable notice;
+backtrack root), 17 editor, 22 notifications,
+26/71/87-90/94 hyperlink/image/vis, 31 update,
+37 bidi, 43/53/55 blossom/tooltip, 46/47 mouse/panic,
+58/59/77-80 markdown copy, 72 diff warnings,
+74/75/76/98/100 blossom phases, 146/147 activity,
+157 file-change approval, 248 exit arm, 252/253/
+256/257/258/260/264/266/268 internal routing.
+
+New findings registered this round:
+- Feature-gated dispatch set under default features:
+  apps/rc/dot/persistent/voice/setup-default-sandbox/
+  rollout/test-approval/debug-m-* are unrecognized
+  (notice + "/ name" retained draft, never a model
+  prompt -- occx previously submitted unknowns as
+  turns, fixed); daybreak is popup-hidden but
+  recognized. Root slash_visible must hide the gated
+  set from the popup (currently supplies them).
+- Config catalog drift: upstream 52baeae has Mouse
+  scroll speed (Input) and Model providers + Reasoning
+  summary (Sessions) rows the oracle lacks; occx
+  follows source (keymap precedent). Hooks drift:
+  source inserts Pre/PostModelRequest before
+  SessionStart; oracle omits them in the first window.
+- Config panel: fixed 13-row height (15 searching),
+  label column max(22, longest+2), value column 21,
+  search across sections with "Section - desc",
+  child editors return to the same tab/selection,
+  theme/keymap esc returns to config.
+- Archive/delete exit labels are "Session archived:"/
+  "Session deleted:", not "Session ID:".
+- Queue: hint is "? for shortcuts" idle-running,
+  "tab to queue message" with a draft; Working line
+  sits two blanks above the composer.
+- Skills toggle: search panel, space/enter toggle,
+  esc notice "0 skills enabled, N skills disabled".
+- Args: /model <id> sets "GPT-.. medium" + notice,
+  /permissions <unknown> error notice, /cd <path>
+  changes header/status cwd; /export with no content
+  errors; /raw on/off notices (raw header repaint
+  "OpenAI Codex/model:/directory:" not yet modelled).
+- Oracle /goal <objective> pursues with repeated
+  turns + "Pursuing goal" status; /review runs a turn
+  with >> Code review started/finished markers;
+  /logout exits the TUI. All root-supply semantics.
+
+Root supply pending flips (integrator, outside tui):
+1. options.warnings (model-metadata warning) -- 27
+   and warning parts of most frames.
+2. options.resume_sessions + run_slash "resume" <id>
+   session switch -- 20/28 persistence.
+3. run_slash persistence for config/theme/keymap/
+   title/statusline/tui/memories/skills/experimental
+   reports (synthetic commands already emitted).
+4. slash_visible: hide apps/rc/dot/persistent/voice/
+   setup-default-sandbox/rollout/test-approval/
+   debug-m-*; keep daybreak hidden-but-recognized.
+5. run_slash "archive"/"delete"/"rename"/"new"/"fork"
+   actually switching/archiving the session;
+   "logout" exiting; /mcp server list format
+   (codex_worktrees connected + verbose hint);
+   /debug-config layer stack; /goal pursuit;
+   /review turn; options.first_run/tooltip.
+Remaining true clusters: elicitation (7), selection/
+markdown-copy (16,58,59,77-80), editor (17), picker/
+warnings root supply (20,27), notifications/motion
+(22,23), hyperlink/image/vis (26,71,87-90,94),
+update (31), bidi (37), blossom/tooltip (43,53,55,
+74-76,98,100), mouse/panic (46,47), activity/archive
+(146-148), usage hint (150), config internal
+(151,152,154,179,180,238-242), file-change approval
+(157), internal routing (248,252,253,254,255,256,
+257,258,260,264,266,268).
