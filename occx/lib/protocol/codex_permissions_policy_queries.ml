@@ -61,7 +61,14 @@ type convention = Enforcement.path_convention
 
 let native_convention = Enforcement.Posix
 
+(* AbsolutePathBuf::from_absolute_path absolutizes a relative
+   cwd against the process cwd (legacy relative-cwd pin). *)
+let absolutize_cwd cwd =
+  if String.length cwd > 0 && cwd.[0] = '/' then Aux.normalize_path cwd
+  else Aux.normalize_path (Sys.getcwd () ^ "/" ^ cwd)
+
 let ctx_of_cwd cwd : Aux.policy_context =
+  let cwd = absolutize_cwd cwd in
   { Aux.ctx_cwd = cwd;
     ctx_workspace_roots = [ cwd ];
     ctx_user_home_dir =
@@ -79,11 +86,10 @@ let is_absolute path =
   String.length path > 0 && path.[0] = '/'
 
 (* resolve_candidate_path: absolute stays, relative joins cwd;
-   a non-absolute cwd has no candidate. *)
+   a relative cwd absolutizes against the process cwd. *)
 let resolve_candidate_path path cwd =
   if is_absolute path then Some (Aux.normalize_path path)
-  else if is_absolute cwd then Some (Aux.path_join cwd path)
-  else None
+  else Some (Aux.path_join (absolutize_cwd cwd) path)
 
 let absolute_root_path_for_cwd _cwd = "/"
 
@@ -608,9 +614,8 @@ let workspace_write probe writable_roots exclude_tmpdir_env_var
   { template with Models.fs_entries = entries }
 
 let with_workspace_write_cwd probe (p : policy) cwd =
-  if not (is_absolute cwd) then p
-  else
-    { p with
+  let cwd = absolutize_cwd cwd in
+  { p with
       Models.fs_entries =
         List.fold_left append_default_read_only_path_if_no_explicit_rule
           p.Models.fs_entries
@@ -658,6 +663,10 @@ let sandbox_policy_get_writable_roots_with_cwd probe sandbox_policy cwd =
             wr_protected_metadata_names = [] })
         !roots
 
+(* WritableRoot::is_path_writable (protocol.rs): under the
+   root, outside every read-only subpath, not a protected
+   entry, and the first relative component is not a
+   protected metadata name. *)
 let writable_root_is_path_writable (root : Enforcement.writable_root) path =
   let under root path =
     path = root
@@ -670,6 +679,20 @@ let writable_root_is_path_writable (root : Enforcement.writable_root) path =
        (List.exists
           (fun sub -> under sub path)
           root.wr_read_only_subpaths)
+  && not (List.mem path root.wr_protected_entries)
+  && not
+       (let relative =
+          if path = root.wr_root then ""
+          else if root.wr_root = "/" then
+            String.sub path 1 (String.length path - 1)
+          else
+            String.sub path
+              (String.length root.wr_root + 1)
+              (String.length path - String.length root.wr_root - 1)
+        in
+        match String.split_on_char '/' relative with
+        | first :: _ -> List.mem first root.wr_protected_metadata_names
+        | [] -> false)
 
 let network_sandbox_policy_of_sandbox_policy sandbox_policy =
   if sandbox_policy_has_full_network_access sandbox_policy then
@@ -1366,10 +1389,10 @@ let legacy_runtime_file_system_policy_for_cwd probe sandbox_policy cwd =
       policy_restricted entries
   | _ -> file_system_policy_of_sandbox_policy probe sandbox_policy
 
+(* SandboxPolicy::get_writable_roots_with_cwd: legacy roots
+   carry no protected metadata names or entries. *)
 let sandbox_policy_writable_roots_with_cwd probe sandbox_policy cwd =
-  get_writable_roots_with_cwd
-    (legacy_runtime_file_system_policy_for_cwd probe sandbox_policy cwd)
-    cwd
+  sandbox_policy_get_writable_roots_with_cwd probe sandbox_policy cwd
 
 let protected_metadata_names_need_direct_runtime_enforcement probe
     (p : policy) legacy_policy cwd =

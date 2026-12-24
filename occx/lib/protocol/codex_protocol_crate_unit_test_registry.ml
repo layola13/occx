@@ -11,7 +11,10 @@
    models.rs/openai_models.rs cases, now executable
    semantic 1:1 pins in
    Codex_model_byte_surface_semantics run by the
-   selfcheck; Registered_semantics = assertion
+   selfcheck, all 64 protocol.rs cases in
+   Codex_protocol_event_byte_surface_semantics, and
+   (round 3) all 55 permissions_tests.rs cases in
+   Codex_permissions_byte_surface_semantics; Registered_semantics = assertion
    semantics registered against the transcribed
    production body, correctness verdict deferred per
    redirect. Registry re-verified 2026-12-24 against
@@ -262,61 +265,61 @@ let codex_protocol_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "read_globs_reject_metacharacters_in_home_and_cwd_facts" "read globs reject metacharacters in home and cwd facts" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "workspace_globs_fail_closed_on_literal_root_metacharacters_on_every_host" "workspace globs fail closed on literal root metacharacters on every host" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "materializing_legacy_home_relative_workspace_denials_removes_all_grants" "materializing legacy home relative workspace denials removes all grants" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_protect_gitdir_target_outside_alias_root" "writable roots protect gitdir target outside alias root" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "permission_paths_preserve_native_strings_across_path_conventions" "permission paths preserve native strings across path conventions" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_root_presence_matches_materialized_roots" "writable root presence matches materialized roots" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "permission_paths_preserve_native_slash_unc_strings" "permission paths preserve native slash unc strings" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "native_ambiguous_permission_paths_keep_deny_semantics" "native ambiguous permission paths keep deny semantics" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "uri_matcher_resolves_selected_executor_paths" "uri matcher resolves selected executor paths" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "uri_matcher_uses_validated_native_components_for_precedence" "uri matcher uses validated native components for precedence" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "uri_matcher_fails_closed_without_executor_roots_or_lexical_paths" "uri matcher fails closed without executor roots or lexical paths" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "uri_deny_and_metadata_matcher_use_executor_paths" "uri deny and metadata matcher use executor paths" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "posix_deny_globs_match_literal_backslashes_on_any_host" "posix deny globs match literal backslashes on any host" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "uri_deny_globs_use_executor_home" "uri deny globs use executor home" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "unknown_special_paths_are_ignored_by_legacy_bridge" "unknown special paths are ignored by legacy bridge" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "workspace_write_ignores_slash_tmp_special_path_but_preserves_literal_path" "workspace write ignores slash tmp special path but preserves literal path" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_proactively_protect_missing_dot_codex" "writable roots proactively protect missing dot codex" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "preserving_mutable_paths_normalizes_top_level_aliases_consistently" "preserving mutable paths normalizes top level aliases consistently" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "preserving_writable_roots_cannot_be_rebound_during_projection" "preserving writable roots cannot be rebound during projection" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "legacy_workspace_write_projection_preserves_symbolic_project_root" "legacy workspace write projection preserves symbolic project root" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "legacy_current_working_directory_special_path_deserializes_as_project_roots" "legacy current working directory special path deserializes as project roots" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_skip_default_metadata_when_explicit_user_rule_exists" "writable roots skip default metadata when explicit user rule exists" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "filesystem_policy_blocks_protected_metadata_path_writes_by_default" "filesystem policy blocks protected metadata path writes by default" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "legacy_workspace_write_projection_accepts_relative_cwd" "legacy workspace write projection accepts relative cwd" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "effective_runtime_roots_preserve_symlinked_paths" "effective runtime roots preserve symlinked paths" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "project_roots_special_path_preserves_symlinked_root" "project roots special path preserves symlinked root" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_preserve_symlinked_protected_subpaths" "writable roots preserve symlinked protected subpaths" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "metadata_walk_distinguishes_repeated_links_from_cycles" "metadata walk distinguishes repeated links from cycles" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_preserve_explicit_symlinked_carveouts_under_symlinked_roots" "writable roots preserve explicit symlinked carveouts under symlinked roots" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_preserve_explicit_symlinked_carveouts_that_escape_root" "writable roots preserve explicit symlinked carveouts that escape root" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_preserve_explicit_symlinked_carveouts_that_alias_root" "writable roots preserve explicit symlinked carveouts that alias root" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "tmpdir_special_path_preserves_symlinked_tmpdir" "tmpdir special path preserves symlinked tmpdir" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "resolve_access_for_local_path_with_cwd_uses_most_specific_entry" "resolve access for local path with cwd uses most specific entry" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "split_only_nested_carveouts_need_direct_runtime_enforcement" "split only nested carveouts need direct runtime enforcement" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "legacy_projection_runtime_enforcement_ignores_entry_order" "legacy projection runtime enforcement ignores entry order" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "missing_symbolic_metadata_carveouts_need_direct_runtime_enforcement" "missing symbolic metadata carveouts need direct runtime enforcement" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "compatibility_writable_roots_preserve_the_output_only_fallback" "compatibility writable roots preserve the output only fallback" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "root_write_with_read_only_child_is_not_full_disk_write" "root write with read only child is not full disk write" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "root_deny_does_not_materialize_as_unreadable_root" "root deny does not materialize as unreadable root" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "explicit_readable_roots_are_available_under_full_disk_read" "explicit readable roots are available under full disk read" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "root_deny_covers_windows_drives_but_not_the_reverse" "root deny covers windows drives but not the reverse" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "duplicate_root_deny_prevents_full_disk_write_access" "duplicate root deny prevents full disk write access" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "same_specificity_write_override_keeps_full_disk_write_access" "same specificity write override keeps full disk write access" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "with_additional_readable_roots_skips_existing_effective_access" "with additional readable roots skips existing effective access" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "with_additional_writable_roots_skips_existing_effective_access" "with additional writable roots skips existing effective access" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "with_additional_writable_roots_adds_new_root" "with additional writable roots adds new root" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "materialize_project_roots_with_workspace_roots_expands_exact_and_glob_entries" "materialize project roots with workspace roots expands exact and glob entries" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "workspace_write_with_extra_root_protects_metadata" "workspace write with extra root protects metadata" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "file_system_access_mode_orders_by_conflict_precedence" "file system access mode orders by conflict precedence" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "legacy_bridge_preserves_explicit_deny_entries" "legacy bridge preserves explicit deny entries" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "preserving_deny_entries_keeps_unrestricted_policy_enforceable" "preserving deny entries keeps unrestricted policy enforceable" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "exact_path_and_descendants_are_denied" "exact path and descendants are denied" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "native_read_deny_matching_uses_uri_matcher_semantics" "native read deny matching uses uri matcher semantics" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "literal_patterns_and_globs_are_denied" "literal patterns and globs are denied" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "glob_patterns_deny_matching_paths" "glob patterns deny matching paths" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "glob_patterns_do_not_cross_path_separators" "glob patterns do not cross path separators" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "globstar_patterns_deny_root_and_nested_matches" "globstar patterns deny root and nested matches" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "unclosed_character_classes_match_literal_brackets" "unclosed character classes match literal brackets" Registered_semantics;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_protect_gitdir_target_outside_alias_root" "writable roots protect gitdir target outside alias root" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "permission_paths_preserve_native_strings_across_path_conventions" "permission paths preserve native strings across path conventions" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_root_presence_matches_materialized_roots" "writable root presence matches materialized roots" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "permission_paths_preserve_native_slash_unc_strings" "permission paths preserve native slash unc strings" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "native_ambiguous_permission_paths_keep_deny_semantics" "native ambiguous permission paths keep deny semantics" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "uri_matcher_resolves_selected_executor_paths" "uri matcher resolves selected executor paths" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "uri_matcher_uses_validated_native_components_for_precedence" "uri matcher uses validated native components for precedence" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "uri_matcher_fails_closed_without_executor_roots_or_lexical_paths" "uri matcher fails closed without executor roots or lexical paths" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "uri_deny_and_metadata_matcher_use_executor_paths" "uri deny and metadata matcher use executor paths" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "posix_deny_globs_match_literal_backslashes_on_any_host" "posix deny globs match literal backslashes on any host" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "uri_deny_globs_use_executor_home" "uri deny globs use executor home" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "unknown_special_paths_are_ignored_by_legacy_bridge" "unknown special paths are ignored by legacy bridge" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "workspace_write_ignores_slash_tmp_special_path_but_preserves_literal_path" "workspace write ignores slash tmp special path but preserves literal path" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_proactively_protect_missing_dot_codex" "writable roots proactively protect missing dot codex" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "preserving_mutable_paths_normalizes_top_level_aliases_consistently" "preserving mutable paths normalizes top level aliases consistently" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "preserving_writable_roots_cannot_be_rebound_during_projection" "preserving writable roots cannot be rebound during projection" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "legacy_workspace_write_projection_preserves_symbolic_project_root" "legacy workspace write projection preserves symbolic project root" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "legacy_current_working_directory_special_path_deserializes_as_project_roots" "legacy current working directory special path deserializes as project roots" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_skip_default_metadata_when_explicit_user_rule_exists" "writable roots skip default metadata when explicit user rule exists" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "filesystem_policy_blocks_protected_metadata_path_writes_by_default" "filesystem policy blocks protected metadata path writes by default" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "legacy_workspace_write_projection_accepts_relative_cwd" "legacy workspace write projection accepts relative cwd" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "effective_runtime_roots_preserve_symlinked_paths" "effective runtime roots preserve symlinked paths" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "project_roots_special_path_preserves_symlinked_root" "project roots special path preserves symlinked root" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_preserve_symlinked_protected_subpaths" "writable roots preserve symlinked protected subpaths" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "metadata_walk_distinguishes_repeated_links_from_cycles" "metadata walk distinguishes repeated links from cycles" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_preserve_explicit_symlinked_carveouts_under_symlinked_roots" "writable roots preserve explicit symlinked carveouts under symlinked roots" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_preserve_explicit_symlinked_carveouts_that_escape_root" "writable roots preserve explicit symlinked carveouts that escape root" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_preserve_explicit_symlinked_carveouts_that_alias_root" "writable roots preserve explicit symlinked carveouts that alias root" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "tmpdir_special_path_preserves_symlinked_tmpdir" "tmpdir special path preserves symlinked tmpdir" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "resolve_access_for_local_path_with_cwd_uses_most_specific_entry" "resolve access for local path with cwd uses most specific entry" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "split_only_nested_carveouts_need_direct_runtime_enforcement" "split only nested carveouts need direct runtime enforcement" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "legacy_projection_runtime_enforcement_ignores_entry_order" "legacy projection runtime enforcement ignores entry order" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "missing_symbolic_metadata_carveouts_need_direct_runtime_enforcement" "missing symbolic metadata carveouts need direct runtime enforcement" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "compatibility_writable_roots_preserve_the_output_only_fallback" "compatibility writable roots preserve the output only fallback" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "root_write_with_read_only_child_is_not_full_disk_write" "root write with read only child is not full disk write" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "root_deny_does_not_materialize_as_unreadable_root" "root deny does not materialize as unreadable root" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "explicit_readable_roots_are_available_under_full_disk_read" "explicit readable roots are available under full disk read" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "root_deny_covers_windows_drives_but_not_the_reverse" "root deny covers windows drives but not the reverse" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "duplicate_root_deny_prevents_full_disk_write_access" "duplicate root deny prevents full disk write access" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "same_specificity_write_override_keeps_full_disk_write_access" "same specificity write override keeps full disk write access" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "with_additional_readable_roots_skips_existing_effective_access" "with additional readable roots skips existing effective access" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "with_additional_writable_roots_skips_existing_effective_access" "with additional writable roots skips existing effective access" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "with_additional_writable_roots_adds_new_root" "with additional writable roots adds new root" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "materialize_project_roots_with_workspace_roots_expands_exact_and_glob_entries" "materialize project roots with workspace roots expands exact and glob entries" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "workspace_write_with_extra_root_protects_metadata" "workspace write with extra root protects metadata" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "file_system_access_mode_orders_by_conflict_precedence" "file system access mode orders by conflict precedence" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "legacy_bridge_preserves_explicit_deny_entries" "legacy bridge preserves explicit deny entries" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "preserving_deny_entries_keeps_unrestricted_policy_enforceable" "preserving deny entries keeps unrestricted policy enforceable" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "exact_path_and_descendants_are_denied" "exact path and descendants are denied" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "native_read_deny_matching_uses_uri_matcher_semantics" "native read deny matching uses uri matcher semantics" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "literal_patterns_and_globs_are_denied" "literal patterns and globs are denied" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "glob_patterns_deny_matching_paths" "glob patterns deny matching paths" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "glob_patterns_do_not_cross_path_separators" "glob patterns do not cross path separators" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "globstar_patterns_deny_root_and_nested_matches" "globstar patterns deny root and nested matches" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "unclosed_character_classes_match_literal_brackets" "unclosed character classes match literal brackets" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/protocol.rs" "old_turn_started_records_have_no_root_attribution" "old turn started records have no root attribution" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/protocol.rs" "review_decision_denied_round_trip" "review decision denied round trip" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/protocol.rs" "hook_builtin_classification_stays_internal" "hook builtin classification stays internal" Already_pinned;

@@ -5314,3 +5314,60 @@ accessors; SandboxPolicy::get_writable_roots_with_cwd
 metadata subpaths, .codex protected-when-missing only for
 cwd); legacy user-message event always emits
 local_images/local_audio/text_elements (no skip-empty).
+
+## Completeness deepening round 3: permissions byte surface (2026-12-24)
+
+Shallow pins deepened: all 55 Registered_semantics cases
+from protocol/src/permissions_tests.rs are now executable
+semantic 1:1 pins in codex_permissions_byte_surface_semantics
+(1,211 lines), run by codex_protocol_selfcheck
+(358 -> 414 checks incl. pin-count, all green, dune -j 2),
+and flipped to Already_pinned in
+codex_protocol_crate_unit_test_registry (protocol
+Registered_semantics 172 -> 117; total Already_pinned
+278 -> 333, Registered_semantics 1,286 -> 1,231).
+Platform cfg arms pin the same production semantics through
+convention-parameterized bodies on Linux (Windows slash-tmp,
+macOS system-alias normalization); the racer case pins its
+deterministic core (preserving projection never rebinds
+through a swapped mutable ancestor) and the symlinked
+TMPDIR case sets TMPDIR in-process.
+
+Production-body deviations the pins exposed, fixed 1:1:
+new codex_permissions_uri_matcher (500 lines) transcribes
+path_access.rs PathAccessMatcher + permissions.rs URI
+surface (resolved_entries(context), file_system_root,
+resolve_access/can_write_path PathUri forms, prepared
+read-deny matcher with executor-home glob resolution,
+Windows case-insensitive / POSIX literal-backslash glob
+matching, opaque/encoded-component fail-closed) over
+Codex_path_uri; new codex_permissions_root_projection
+(180 lines) composes enforcement roots with
+protect_ambient_metadata + protect_metadata_symlink_targets
+in upstream writable_roots order (ambient roots, nested
+project exclusion retention, inherited/optional-read
+sources, Linux-mounts existing-root filter), which module
+order had left unwired; canonicalize_preserving_symlinks
+keeps the logical spelling under nested symlinks (was
+resolving every symlink, collapsing symlinked writable /
+readable / unreadable roots to targets);
+resolve_roots keeps policy root order, filters grants
+shadowed at their own specificity (matches_write_access:
+write+deny at one root materializes nothing), adds
+resolved-gitdir read carveouts under the containing root,
+and carveouts use the effective path when the raw spelling
+escapes the root; readable roots keep policy order;
+WritableRoot::is_path_writable honours protected entries
+and protected metadata names; legacy SandboxPolicy
+writable roots carry no metadata names (compatibility
+fallback); relative cwd absolutizes against the process
+cwd in local policy context / candidate resolution /
+workspace-write cwd binding.
+
+Integrator follow-ups: Policy.get_writable_roots_with_cwd_
+preserving_mutable_paths and semantic_signature still use
+the unprotected Enforcement resolve (module order);
+Codex_permissions_root_projection is the protected
+composition to rewire them to. Remaining protocol shallow
+pins: 117 (sanitized_git_url 22, executed_tool_calls 16,
+permissions target/local_aliases/approved 17, rest small).

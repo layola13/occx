@@ -285,10 +285,9 @@ let rec resolve_symlink_chain path hops =
     | exception Unix.Unix_error (err, _, _) ->
         Error (Unix.error_message err)
 
-(* Canonicalize an existing path: resolve each component
-   prefix in turn so intermediate symlinks are followed, the
-   way realpath/dunce do. *)
-let canonicalize_preserving_symlinks path =
+(* Canonicalize an existing path following every symlink
+   component, the way realpath/dunce do. *)
+let canonicalize_following_symlinks path =
   let absolute = Extra.normalize_path path in
   let parts =
     String.split_on_char '/' absolute |> List.filter (fun p -> p <> "")
@@ -302,6 +301,40 @@ let canonicalize_preserving_symlinks path =
         | Ok resolved -> go resolved rest)
   in
   go "" parts
+
+(* canonicalize_preserving_symlinks (utils/absolute-path):
+   keep the logical spelling when a nested symlink (an
+   ancestor below a top-level alias) would rewrite it;
+   canonicalization failure yields the logical path. The
+   round-14 body resolved every symlink, so symlinked
+   writable roots collapsed to their targets (permissions
+   deepening round 3 pins). *)
+let should_preserve_logical_path logical =
+  let rec ancestors p =
+    p
+    :: (match Extra.path_parent p with
+        | Some parent -> ancestors parent
+        | None -> [])
+  in
+  List.exists
+    (fun ancestor ->
+      match Unix.lstat ancestor with
+      | stats ->
+          stats.Unix.st_kind = Unix.S_LNK
+          && (match Extra.path_parent ancestor with
+              | Some parent -> Extra.path_parent parent <> None
+              | None -> false)
+      | exception Unix.Unix_error _ -> false)
+    (ancestors logical)
+
+let canonicalize_preserving_symlinks path =
+  let logical = Extra.normalize_path path in
+  match canonicalize_following_symlinks logical with
+  | Ok canonical when should_preserve_logical_path logical
+                      && canonical <> logical ->
+      Ok logical
+  | Ok canonical -> Ok canonical
+  | Error _ -> Ok logical
 
 let path_exists_lexically path =
   match Unix.lstat path with
@@ -352,7 +385,7 @@ let normalize_system_aliases path =
        | stats ->
            if stats.Unix.st_kind <> Unix.S_LNK then Ok raw
            else
-             canonicalize_preserving_symlinks top_level
+             canonicalize_following_symlinks top_level
              |> Result.map (fun canonical ->
                     List.fold_left Extra.path_join canonical rest)
        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok raw
@@ -597,7 +630,18 @@ let resolve_roots ctx (policy : Models.file_system_sandbox_policy) resolution =
           [] )
     else
       let readable_roots =
-        if has_full_read then [] else Extra.get_readable_roots ctx policy
+        if has_full_read then []
+        else
+          (* readable_roots: policy order, dedup on effective
+             paths (which preserve nested symlink spellings). *)
+          dedup_absolute_paths ~normalize_effective:true
+            (entries
+             |> List.filter (fun (_, access) ->
+                    Models.access_can_read access)
+             |> List.filter (fun (path, _) ->
+                    Models.access_can_read
+                      (Extra.resolve_access ctx policy path))
+             |> List.map fst)
       in
       let writable_roots, unassigned_reads =
         if has_full_write then ([], [])
@@ -605,11 +649,70 @@ let resolve_roots ctx (policy : Models.file_system_sandbox_policy) resolution =
           let effective_cwd =
             projection_resolve_writable_path projection ctx.Extra.ctx_cwd
           in
+          (* Prepared entries: matches_write_access filters a
+             grant shadowed at its own specificity (write+deny
+             at one root materializes no writable root), and
+             resolved gitdirs join as read carveouts so a
+             gitdir target outside its alias root is protected
+             under the root that actually contains it
+             (permissions deepening round 3 pins). Roots keep
+             policy order. *)
+          let prepared =
+            entries
+            |> List.filter (fun (path, access) ->
+                   Models.access_can_write access
+                   = Extra.can_write_path ctx policy path)
+            |> List.map (fun (path, access) ->
+                   (path, projection_resolve_writable_path projection path,
+                    access))
+          in
+          let gitdir_entries =
+            if
+              projection = Projection_native
+              || projection = Projection_linux_mounts
+            then
+              prepared
+              |> List.filter_map (fun (_, effective, access) ->
+                     if not (Models.access_can_write access) then None
+                     else
+                       let dot_git = Extra.path_join effective ".git" in
+                       if host_is_file dot_git then
+                         match host_resolve_gitdir_from_file dot_git with
+                         | Some gitdir
+                           when not
+                                  (List.exists
+                                     (fun (entry_path, _) ->
+                                       entry_path = gitdir)
+                                     entries) ->
+                             let effective_gitdir =
+                               match canonicalize_following_symlinks gitdir with
+                               | Ok canonical -> canonical
+                               | Error _ ->
+                                   normalize_effective_absolute_path gitdir
+                             in
+                             Some
+                               (gitdir, effective_gitdir, Models.Access_read)
+                         | _ -> None
+                       else None)
+            else []
+          in
+          let prepared = prepared @ gitdir_entries in
+          let writable_projected =
+            dedup_absolute_paths ~normalize_effective:false
+              (prepared
+               |> List.filter (fun (_, _, access) ->
+                      Models.access_can_write access)
+               |> List.map (fun (_, effective, _) -> effective))
+          in
           let roots =
-            Extra.get_writable_roots ctx policy
-            |> List.map (fun (root, _round2_subpaths) ->
-                   let projected =
-                     projection_resolve_writable_path projection root
+            writable_projected
+            |> List.map (fun projected ->
+                   let raw_roots =
+                     prepared
+                     |> List.filter (fun (_, effective, access) ->
+                            Models.access_can_write access
+                            && effective = projected)
+                     |> List.map (fun (raw, _, _) -> raw)
                    in
                    let names, subpaths =
                      if projection = Projection_pre_sandbox_executable
@@ -621,9 +724,12 @@ let resolve_roots ctx (policy : Models.file_system_sandbox_policy) resolution =
                              not
                                (Extra.can_write_path ctx policy
                                   (Extra.path_join projected name))
-                             && not
-                                  (Extra.can_write_path ctx policy
-                                     (Extra.path_join root name)))
+                             && List.for_all
+                                  (fun raw ->
+                                    not
+                                      (Extra.can_write_path ctx policy
+                                         (Extra.path_join raw name)))
+                                  raw_roots)
                            Extra.protected_metadata_path_names_full
                        in
                        let defaults =
@@ -638,16 +744,19 @@ let resolve_roots ctx (policy : Models.file_system_sandbox_policy) resolution =
                        in
                        let carveouts =
                          List.filter_map
-                           (fun (entry_path, access) ->
-                             if
-                               Models.access_can_write access
-                               || entry_path = projected
-                               || not
-                                    (Extra.path_starts_with entry_path
-                                       projected)
-                             then None
-                             else Some entry_path)
-                           entries
+                           (fun (entry_path, effective_path, access) ->
+                             if Models.access_can_write access then None
+                             else if
+                               entry_path <> projected
+                               && Extra.path_starts_with entry_path projected
+                             then Some entry_path
+                             else if
+                               effective_path <> projected
+                               && Extra.path_starts_with effective_path
+                                    projected
+                             then Some effective_path
+                             else None)
+                           prepared
                        in
                        ( names,
                          dedup_absolute_paths
