@@ -550,29 +550,61 @@
    codex_tui_image_owned_screen_checks,
    codex_tui_windows_console_input_checks.  Residual is
    5,666.
+   Body round twenty-five (completeness deepening round
+   twenty-four, 2026-12-25): 340 more registered declarations
+   moved to semantic 1:1 bodies -- the whole root
+   resume_picker_color_tests..update_prompt registry cluster
+   (fn 316, const 11, static 6, mod 5, struct 1, type 1:
+   resume/session archive, slash aliases, startup draft/hooks,
+   status/style/shimmer, terminal capabilities/hyperlinks/
+   palette/title, test support/text formatting/theme picker,
+   tooltips/tool output/tui startup, turn-end/unarchive/
+   update), as ordered setup/act/check/snapshot step
+   scenarios plus executable semantic pins for the pure-logic
+   assertions (slash clean/pet/approve aliases, terminal-title
+   sanitization/truncation/OSC, text-formatting truncation/
+   JSON/centre-truncated path/proper_join); that registry is
+   emptied, registry entries removed, residual 5,666 -> 5,326,
+   still entirely inline-test declarations.  Production
+   deviation fixed in codex_text: center_truncate_path was a
+   simplified balanced head/tail search (long single segment
+   fell back to middle truncation); it now delegates to the
+   exact combo-search body in codex_precision_table_text, so
+   the upstream long-segment and desired-suffix cases hold;
+   codex_precision_table_text format_json_compact sorted
+   object keys, now insertion order per serde_json
+   preserve_order in the tui crate.
+   Modules codex_resume_session_archive_checks,
+   codex_startup_draft_hooks_checks,
+   codex_status_style_shimmer_checks,
+   codex_terminal_hyperlink_palette_checks,
+   codex_test_support_text_theme_checks,
+   codex_tooltip_tool_tui_startup_checks,
+   codex_turn_end_unarchive_update_checks.  Residual is
+   5,326.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 7984
-let declarations_registered_residual = 5666
+let declarations_body_implemented_after_registry = 8324
+let declarations_registered_residual = 5326
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (7984 implemented:
-   fn 6497, const 588, struct 583, enum 227, type 39, mod 14,
-   static 29, trait 7): fn 5461, const 85, struct 35,
-   enum 24, mod 41, type 6, static 14, trait 0. *)
+(* Residual by kind after body rounds (8324 implemented:
+   fn 6813, const 599, struct 584, enum 227, type 40, mod 19,
+   static 35, trait 7): fn 5145, const 74, struct 34,
+   enum 24, mod 36, type 5, static 8, trait 0. *)
 let residual_kinds =
-  [ ("fn", 5461); ("const", 85); ("struct", 35);
-    ("enum", 24); ("mod", 41); ("type", 6);
-    ("static", 14); ("trait", 0) ]
+  [ ("fn", 5145); ("const", 74); ("struct", 34);
+    ("enum", 24); ("mod", 36); ("type", 5);
+    ("static", 8); ("trait", 0) ]
 
 let residual_modules =
   [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 522);
     ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 402);
-    ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 340);
+    ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 0);
     ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 0);
     ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 509);
     ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 370);

@@ -405,6 +405,13 @@
   codex_tui_alternate_event_frame_checks
   codex_tui_image_owned_screen_checks
   codex_tui_windows_console_input_checks
+  codex_resume_session_archive_checks
+  codex_startup_draft_hooks_checks
+  codex_status_style_shimmer_checks
+  codex_terminal_hyperlink_palette_checks
+  codex_test_support_text_theme_checks
+  codex_tooltip_tool_tui_startup_checks
+  codex_turn_end_unarchive_update_checks
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests

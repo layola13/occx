@@ -372,11 +372,12 @@ type json_value =
   | J_object of (string * json_value) list
 
 (* Minimal strict JSON parser standing in for
-   serde_json::from_str::<Value>: duplicate keys keep
-   the LAST value but the FIRST position is serde's
-   Map (preserve_order off = BTreeMap: keys sorted).
-   NOTE: serde_json Value without preserve_order sorts
-   object keys; that ordering is transcribed here. *)
+   serde_json::from_str::<Value>: the tui crate enables
+   serde_json preserve_order (tui/Cargo.toml), so object
+   keys keep insertion order (IndexMap); a duplicate key
+   keeps its FIRST position with the LAST value.  The
+   upstream text_formatting tests pin this
+   ({"name": "John", "age": 30} stays in that order). *)
 let parse_json text =
   let n = String.length text in
   let pos = ref 0 in
@@ -500,20 +501,26 @@ let parse_json text =
                     members ((key, value) :: acc)
                 | Some '}' ->
                     incr pos;
-                    (* BTreeMap: sorted keys, last wins *)
-                    let sorted =
-                      List.sort
-                        (fun (a, _) (b, _) -> compare a b)
-                        (List.rev ((key, value) :: acc))
-                    in
-                    let rec dedup = function
-                      | (k, _) :: ((k2, _) :: _ as rest)
-                        when k = k2 ->
-                          dedup rest
-                      | x :: rest -> x :: dedup rest
+                    (* preserve_order IndexMap: insertion
+                       order, duplicate key keeps first
+                       position, last value wins *)
+                    let ordered = List.rev ((key, value) :: acc) in
+                    let rec dedup seen = function
                       | [] -> []
+                      | (k, _) :: rest when List.mem k seen ->
+                          dedup seen rest
+                      | (k, _) :: rest ->
+                          let last_value =
+                            List.fold_left
+                              (fun acc (k2, v2) ->
+                                if k2 = k then v2 else acc)
+                              (List.assoc k ordered)
+                              ordered
+                          in
+                          (k, last_value)
+                          :: dedup (k :: seen) rest
                     in
-                    J_object (dedup sorted)
+                    J_object (dedup [] ordered)
                 | _ ->
                     fail := true;
                     J_object []

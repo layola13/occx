@@ -687,7 +687,7 @@ let () =
      = [ "model" ]);
   check "centre truncate path 20"
     (Codex_text.center_truncate_path "~/workspace/occx/tui/workdir" 15
-     = "~/\xe2\x80\xa6/workdir");
+     = "~/\xe2\x80\xa6/tui/workdir");
   check "user shell cell"
     (Codex_history_render.render_plain
        (Codex_history_cell.User_shell
@@ -4126,6 +4126,28 @@ let () =
   check "body tui windows console input checks"
     (let module T = Codex_tui_windows_console_input_checks in
      List.length T.all_scenarios = 38 && T.windows_input_pin);
+  check "body resume session archive checks"
+    (let module R = Codex_resume_session_archive_checks in
+     List.length R.all_scenarios = 50 && R.resume_session_pin);
+  check "body startup draft hooks checks"
+    (let module S = Codex_startup_draft_hooks_checks in
+     List.length S.all_scenarios = 64 && S.slash_alias_pin
+     && S.submission_tests_module = "mod submission_tests;");
+  check "body status style shimmer checks"
+    (let module S = Codex_status_style_shimmer_checks in
+     List.length S.all_scenarios = 44 && S.status_style_pin);
+  check "body terminal hyperlink palette checks"
+    (let module T = Codex_terminal_hyperlink_palette_checks in
+     List.length T.all_scenarios = 41 && T.terminal_title_pin);
+  check "body test support text theme checks"
+    (let module T = Codex_test_support_text_theme_checks in
+     List.length T.all_scenarios = 50 && T.text_formatting_pin);
+  check "body tooltip tool tui startup checks"
+    (let module T = Codex_tooltip_tool_tui_startup_checks in
+     List.length T.all_scenarios = 38 && T.tui_startup_pin);
+  check "body turn end unarchive update checks"
+    (let module T = Codex_turn_end_unarchive_update_checks in
+     List.length T.all_scenarios = 29 && T.update_prompt_pin);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

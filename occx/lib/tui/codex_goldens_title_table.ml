@@ -205,7 +205,7 @@ let recomputed_pins =
      not (P.is_table_delimiter_line "| -- | -- |"));
     ("json_compact_object",
      P.format_json_compact "{ \"name\": \"John\", \"age\": 30 }"
-     = Some "{\"age\": 30, \"name\": \"John\"}");
+     = Some "{\"name\": \"John\", \"age\": 30}");
     ("truncate_hello_3", P.truncate_text "Hello" 3 = "...");
     ("centre_truncate_24",
      P.center_truncate_path "~/hello/the/fox/is/very/fast" 24

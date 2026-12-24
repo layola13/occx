@@ -5766,3 +5766,80 @@ asserted outcomes follow upstream.  selftest +7 body checks,
 only (mini/tui_input/tui_dialog/tui_notty shapes named in
 module headers); no replacement.  Only occx/lib/tui/ files
 changed; not pushed.
+
+### Body-implementation round twenty-five (tui line, 2026-12-25)
+
+Completeness deepening round twenty-four: 340 more registered
+declarations moved to semantic 1:1 bodies -- the whole root
+resume_picker_color_tests..update_prompt registry cluster,
+transcribed as ordered setup/act/check/snapshot step scenarios
+over the already-transcribed bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow upstream), plus
+executable semantic pins for the pure-logic assertions (slash
+clean/pet/approve aliases and during-task availability,
+terminal-title sanitization/truncation/OSC 0, text-formatting
+grapheme truncation/JSON compacting/centre-truncated path/
+proper_join, panic/startup child markers); registry entries
+removed, residual 5,666 -> 5,326 of 25,710 (12,060 name-present
+before + 8,324 body + 5,326 residual), still entirely
+inline-test declarations.  New modules (semantic names, each
+<= 2000 lines, 6,194 lines total):
+
+- codex_resume_session_archive_checks
+  (resume_picker_color 5, pagination_error 1,
+  transcript_preview 14, screen_reader 7, security_setup 1,
+  session_archive_commands 11, session_logs 1, session_queue
+  1, session_resume 3, session_start 3, sidebar_image 3; 50).
+- codex_startup_draft_hooks_checks (slash_command 5,
+  startup_draft 1 incl. mod submission_tests, draft_layout 3,
+  draft_submission 5, draft_tests 27, hooks_review 7,
+  hooks_review_layout 1, orchestration 3 incl. static
+  RECORDED, preflight 5, presentation 3, recovery 6; 66).
+- codex_status_style_shimmer_checks (status_indicator_widget
+  12, statusline_metrics 3 incl. struct Collector,
+  statusline_provider 5, style 7 incl. const CHILD,
+  summary_shimmer 4, task_mentions 6, temporary_structured_
+  request 9; 46).
+- codex_terminal_hyperlink_palette_checks
+  (terminal_capabilities 9 incl. const CHILD x3,
+  terminal_hyperlinks 19 incl. mod regression_tests,
+  hyperlinks_tests 5, terminal_palette 7 incl. type
+  TestPalette/static TEST_PALETTE, terminal_title 6; 46).
+- codex_test_support_text_theme_checks (test_backend 5,
+  test_support 14 incl. statics/const COMMAND_AUTH_PROXY,
+  text_formatting 18, theme_picker 13 incl. mod model_tests,
+  theme_picker_model 1, thread_color 3, thread_links 2; 56).
+- codex_tooltip_tool_tui_startup_checks (tool_output 8,
+  tooltips 14, transcript_image 2, transcript_reflow 1, tui 9
+  incl. mod panic_tests/startup_tests, tui_panic 6 incl. consts
+  BEFORE_PANIC/BEFORE_RECOVERY/BEFORE_VISIBLE_FRAME/
+  AFTER_VISIBLE_FRAME, tui_startup 7 incl. consts
+  STARTUP_INPUT_CHILD_TEST/PASTE_BOUNDARY/UNREAD_ACTION; 47).
+- codex_turn_end_unarchive_update_checks (turn_end_questions
+  11, unarchive_prompt 7, update_action 3, update_prompt 8;
+  29).
+
+The resume_picker_color_tests..update_prompt residual registry
+module is emptied (0 entries).  Production deviation fixed in
+codex_text (found via text_formatting tests):
+center_truncate_path was a simplified balanced head/tail
+search whose long-single-segment fallback was middle
+truncation; it now delegates to the exact combo-search body
+in codex_precision_table_text (desired two-segment suffix,
+front-truncate suffix then prefix, whole-path fallback), and
+the stale centre-truncate selftest expectation was corrected
+to the upstream result (~/.../tui/workdir at width 15).
+Second production deviation fixed in
+codex_precision_table_text (same tests): format_json_compact
+sorted object keys (BTreeMap assumption), but the tui crate
+enables serde_json preserve_order, so keys now keep insertion
+order with duplicate keys keeping first position / last value;
+the stale goldens pin was corrected to match.  Host
+effects are explicit ordered steps; guard order, wording,
+constants and asserted outcomes follow upstream.  selftest +7
+body checks, 451 checks ok.  Remaining residual by kind: fn
+5,145, const 74, struct 34, enum 24, mod 36, type 5, static
+8, trait 0 -- all inline-test declarations.  ococ overlap
+registered only (mini/tui_input/tui_dialog/tui_notty shapes
+named in module headers); no replacement.  Only occx/lib/tui/
+files changed; not pushed.
