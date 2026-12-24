@@ -266,7 +266,7 @@ let () =
       "# Hi\n\nSome **bold** and `code`.\n\n- one\n- two\n" in
   check "md heading" (List.hd md = "# Hi");
   check "md inline plain" (Codex_markdown.inline_plain "a **b** [x](http://y)"
-                           = "a b x");
+                           = "a b x (http://y)");
   let tbl = Codex_markdown.render_plain ~width:60
       "| A | B |\n|---|---|\n| 1 | 22 |\n" in
   check "md table rows" (List.length tbl >= 3);
@@ -607,7 +607,7 @@ let () =
        (Codex_history_cell.Exec
           { command = "touch x"; output = "";
             status = Codex_history_cell.Completed 0 })
-     = [ "\xe2\x80\xa2 Ran touch x" ]);
+     = [ "\xe2\x80\xa2 Ran touch x"; "  (no output)" ]);
   check "session label dim value plain"
     (let l =
        Codex_history_render.session_info_line
@@ -654,4 +654,68 @@ let () =
     (List.mem "  \xe2\x80\xa6 resize to see all"
        (Codex_status.shortcut_overlay_lines ~width:80));
 
+  (* fix round four *)
+  check "bash highlight spans"
+    (let ansi =
+       Codex_style.render_line_ansi
+         (Codex_bash_highlight.highlight_line
+            "ls -la | grep foo && echo \"x $HOME\" # c")
+     in
+     contains ansi "38;2;137;180;250"
+     && contains ansi "38;2;235;160;172"
+     && contains ansi "38;2;243;139;168"
+     && Codex_style.line_text
+          (Codex_bash_highlight.highlight_line
+             "ls -la | grep foo")
+        = "ls -la | grep foo");
+  check "markdown link table list code"
+    (Codex_markdown.render_plain
+       "see [link](https://example.com).\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n- item\n\n```bash\necho hi\n```"
+     = [ "see link (https://example.com)."; "";
+          " A      B   ";
+          "\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81  \xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81";
+          " 1      2   "; ""; "\xe2\x80\xa2 item"; "";
+         "echo hi" ]);
+  check "wrap breaks after slash"
+    (Codex_text.wrap_line
+       { (Codex_text.wrap_options 20) with
+         subsequent_indent = "  " }
+       "history for consumer accounts in /analytics."
+     |> List.exists (fun l ->
+            String.length l > 2
+            && String.sub l (String.length l - 2) 2 = " /"));
+  check "goal local outcome"
+    (match
+       Codex_interactive_session.local_slash_outcome
+         Codex_interactive_session.default_options
+         (List.find
+            (fun (c : Codex_slash.command) ->
+              c.command = "goal")
+            (Codex_slash.built_in ()))
+         ""
+     with
+     | Codex_interactive_session.Slash_notice [ _ ] -> true
+     | _ -> false);
+  check "exec empty output line"
+    (Codex_exec_cell.render ~command:"true" ~output:""
+       ~status:(Codex_exec_cell.Completed 0) ~user_shell:true
+     = [ "\xe2\x80\xa2 You ran true";
+         "  \xe2\x94\x94 (no output)" ]);
+
+  check "shell dollar home typed"
+    (let t =
+       List.fold_left
+         (fun t c ->
+           fst
+             (Codex_composer.handle_key t
+                { Codex_key.code = Codex_key.Char c;
+                  modifiers =
+                    (if c >= 'A' && c <= 'Z' then Codex_key.shift
+                     else Codex_key.no_mods) }))
+         (Codex_composer.create ())
+         (List.init
+            (String.length "!echo \"x $HOME\" # c")
+            (String.get "!echo \"x $HOME\" # c"))
+     in
+     Codex_composer.text t = "!echo \"x $HOME\" # c");
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks

@@ -222,7 +222,8 @@ let parse_inline text =
       match find_sub "**" (i + 2) with
       | Some j ->
           go (j + 2)
-            (span ~style:(bold default_style)
+            (span
+               ~style:(bold (fg (Indexed 211) default_style))
                (String.sub text (i + 2) (j - i - 2))
              :: acc)
       | None -> go (i + 1) (span "*" :: acc)
@@ -239,7 +240,9 @@ let parse_inline text =
       match String.index_from_opt text (i + 1) '`' with
       | Some j ->
           go (j + 1)
-            (span ~style:(fg Cyan default_style)
+            (span
+               ~style:
+                 (fg (Rgb (166, 227, 161)) default_style)
                (String.sub text (i + 1) (j - i - 1))
              :: acc)
       | None -> go (i + 1) (span "`" :: acc)
@@ -258,11 +261,24 @@ let parse_inline text =
           String.index_from_opt text i ')' )
       with
       | Some rb, Some rp when rb + 1 < n && text.[rb + 1] = '(' && rp > rb ->
-          go (rp + 1)
-            (span
-               ~style:(add Underlined (fg Blue default_style))
-               (String.sub text (i + 1) (rb - i - 1))
-             :: acc)
+          (* oracle mdturn frame: label underlined 111,
+             destination shown as " (url)" also underlined
+             when it differs from the label *)
+          let label = String.sub text (i + 1) (rb - i - 1) in
+          let url = String.sub text (rb + 2) (rp - rb - 2) in
+          let link_style =
+            add Underlined (fg (Indexed 111) default_style)
+          in
+          let spans =
+            if url = "" || url = label then
+              [ span ~style:link_style ~link:url label ]
+            else
+              [ span ~style:link_style ~link:url label;
+                span " (";
+                span ~style:link_style ~link:url url;
+                span ")" ]
+          in
+          go (rp + 1) (List.rev_append spans acc)
       | _ -> go (i + 1) (span "[" :: acc)
     else
       (* plain run until next special *)
@@ -281,7 +297,8 @@ let parse_inline text =
   |> List.fold_left
        (fun acc s ->
          match acc with
-         | prev :: rest when prev.style = s.style ->
+         | prev :: rest
+           when prev.style = s.style && prev.link = s.link ->
              { prev with text = prev.text ^ s.text } :: rest
          | _ -> s :: acc)
        []
@@ -310,17 +327,40 @@ let render ?(width = 80) text =
     | Blank -> [ [] ]
     | Heading (lvl, t) ->
         let prefix = String.make lvl '#' ^ " " in
-        [ [ span ~style:(bold (fg Blue default_style)) (prefix ^ t) ] ]
+        [ [ span
+              ~style:
+                (add Underlined
+                   (bold (fg (Indexed 211) default_style)))
+              (prefix ^ t) ] ]
     | Paragraph t -> wrap_spans "" (parse_inline t)
-    | Code_block (_lang, body) ->
-        List.map
-          (fun l -> [ span ~style:(dim default_style) ("  " ^ l) ])
-          body
+    | Code_block (lang, body) ->
+        (match lang with
+         | Some ("bash" | "sh" | "shell" | "zsh") ->
+             Codex_bash_highlight.highlight_block body
+         | _ ->
+             List.map
+               (fun l ->
+                 [ span ~style:(dim default_style) l ])
+               body)
     | Bullet_list items ->
         List.concat_map
           (fun (depth, t) ->
-            wrap_spans (String.make (depth * 2) ' ' ^ "- ")
-              (parse_inline t))
+            let marker =
+              [ span
+                  ~style:(fg (Indexed 116) default_style)
+                  "\xe2\x80\xa2 " ]
+            in
+            let indent = String.make (depth * 2) ' ' in
+            (match
+               wrap_spans (indent ^ "  ") (parse_inline t)
+             with
+             | [] -> []
+             | first :: rest ->
+                 (span indent :: marker
+                  @ (match first with
+                      | _ :: tl -> tl
+                      | [] -> []))
+                 :: rest))
           items
     | Ordered_list items ->
         List.concat_map
@@ -348,8 +388,10 @@ let render ?(width = 80) text =
           List.init cols (fun i ->
               List.fold_left
                 (fun acc row -> max acc (Codex_text.display_width (cell row i)))
-                (Codex_text.display_width (cell header i))
-                rows)
+                (max 3
+                   (Codex_text.display_width (cell header i)))
+                rows
+              |> max 3)
         in
         let render_row row style =
           let parts =
@@ -372,11 +414,15 @@ let render ?(width = 80) text =
                           (List.init (w + 2 * table_cell_padding) (fun _ -> ch)))
                       widths)) ] ]
         in
-        render_row header (bold default_style)
+        render_row header
+          (bold (fg (Rgb (249, 226, 175)) default_style))
         @ sep table_header_separator_char
-        @ List.concat_map
-            (fun row -> render_row row default_style @ sep table_body_separator_char)
-            rows
+        @ (rows
+           |> List.mapi (fun i row ->
+                  (if i = 0 then []
+                   else sep table_body_separator_char)
+                  @ render_row row default_style)
+           |> List.concat)
   in
   parse_blocks text |> List.concat_map render_block
 

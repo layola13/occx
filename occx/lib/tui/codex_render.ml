@@ -504,15 +504,68 @@ let mention_styled_lines ~width (composer : Codex_composer.t)
       else pair_of_plain line)
     plain
 
-(* Popup row styling: selected reverse+bold whole row;
-   unselected label plain, description dim (split at the
-   label-column gap); wrapped description continuations
-   dim. *)
-let popup_styled_line line : styled_line =
+(* Selected row styling (oracle esc frames): label
+   bold+reverse, description reverse only; wrapped
+   description continuations reverse only. Split at the
+   label-column gap (2+ spaces). *)
+let reversed_style = add Reversed default_style
+
+let selected_row_spans line =
+  let n = String.length line in
+  let rec find_gap i =
+    if i + 2 >= n then None
+    else if
+      line.[i] = ' ' && line.[i + 1] = ' ' && line.[i + 2] <> ' '
+    then Some i
+    else find_gap (i + 1)
+  in
+  let rec first_nonspace i =
+    if i >= n || line.[i] <> ' ' then i else first_nonspace (i + 1)
+  in
+  if first_nonspace 0 >= 10 then
+    (* wrapped description continuation *)
+    [ span (String.sub line 0 (first_nonspace 0));
+      span ~style:reversed_style
+        (String.sub line (first_nonspace 0)
+           (n - first_nonspace 0)) ]
+  else
+    match find_gap 2 with
+    | Some j ->
+        [ span ~style:selected_style (String.sub line 0 (j + 2));
+          span ~style:reversed_style
+            (String.sub line (j + 2) (n - j - 2)) ]
+    | None -> [ span ~style:selected_style line ]
+
+(* Popup row styling: selected label bold+reverse +
+   description reverse; unselected label plain with the
+   matched query prefix bold (oracle /stat frame:
+   "/stat" bold in /statusline), description dim;
+   wrapped description continuations dim. *)
+let selected_continuation_spans line =
+  let n = String.length line in
+  let rec first_nonspace i =
+    if i >= n || line.[i] <> ' ' then i else first_nonspace (i + 1)
+  in
+  let j = first_nonspace 0 in
+  [ span ~style:bold_style (String.sub line 0 j);
+    span ~style:reversed_style (String.sub line j (n - j)) ]
+
+let is_continuation line =
+  let n = String.length line in
+  let rec go i =
+    if i >= n || line.[i] <> ' ' then i else go (i + 1)
+  in
+  go 0 >= 10 && go 0 < n
+
+let popup_styled_line ?(query = "") ?(selected_continuation = false)
+    line : styled_line =
+  if selected_continuation && is_continuation line then
+    pair_of_spans (selected_continuation_spans line)
+  else
   if
     String.length line >= 4
     && String.sub line 0 4 = "\xe2\x80\xba "
-  then pair_of_spans [ span ~style:selected_style line ]
+  then pair_of_spans (selected_row_spans line)
   else
     let n = String.length line in
     let rec find_gap i =
@@ -531,10 +584,30 @@ let popup_styled_line line : styled_line =
     else
       match find_gap 2 with
       | Some j ->
+          let label = String.sub line 0 (j + 2) in
+          (* "  /name   " label: bold the "/"+query prefix *)
+          let label_spans =
+            if
+              query <> "" && String.length label > 3
+              && String.sub label 0 3 = "  /"
+              && String.length label >= 3 + String.length query
+              && String.lowercase_ascii
+                   (String.sub label 3 (String.length query))
+                 = String.lowercase_ascii query
+            then
+              [ span "  /";
+                span ~style:bold_style query;
+                span
+                  (String.sub label
+                     (3 + String.length query)
+                     (String.length label - 3
+                      - String.length query)) ]
+            else [ span label ]
+          in
           pair_of_spans
-            [ span (String.sub line 0 (j + 2));
-              span ~style:dim_style
-                (String.sub line (j + 2) (n - j - 2)) ]
+            (label_spans
+             @ [ span ~style:dim_style
+                   (String.sub line (j + 2) (n - j - 2)) ])
       | None -> pair_of_plain line
 
 (* Approval overlay styling (hybrid surface, codex
@@ -544,7 +617,7 @@ let approval_styled_line is_first line : styled_line =
   if
     String.length line >= 4
     && String.sub line 0 4 = "\xe2\x80\xba "
-  then pair_of_spans [ span ~style:selected_style line ]
+  then pair_of_spans (selected_row_spans line)
   else if is_first && line <> "" then
     pair_of_spans [ span ~style:bold_style line ]
   else pair_of_plain line
@@ -554,24 +627,37 @@ let approval_styled_line is_first line : styled_line =
    reverse+bold, hint line keys bold / rest dim. *)
 let style_override_lines lines : styled_line list =
   let seen_blank = ref false in
+  let prev_selected = ref false in
+  let title_index = ref 0 in
   let n = List.length lines in
   List.mapi
     (fun i line ->
       if line = "" then (
         seen_blank := true;
+        prev_selected := false;
         pair_of_plain line)
       else if
         String.length line >= 4
         && String.sub line 0 4 = "\xe2\x80\xba "
-      then pair_of_spans [ span ~style:selected_style line ]
+      then (
+        prev_selected := true;
+        pair_of_spans (selected_row_spans line))
+      else if !prev_selected && is_continuation line then
+        pair_of_spans (selected_continuation_spans line)
       else if not !seen_blank then
-        (* title: indent plain, text bold (oracle picker) *)
+        (* title first line bold, subtitle lines dim
+           (oracle experimental picker) *)
+        let style =
+          if !title_index = 0 then bold_style else dim_style
+        in
+        incr title_index;
+        prev_selected := false;
         if String.length line > 2 && String.sub line 0 2 = "  " then
           pair_of_spans
             [ span "  ";
-              span ~style:bold_style
+              span ~style
                 (String.sub line 2 (String.length line - 2)) ]
-        else pair_of_spans [ span ~style:bold_style line ]
+        else pair_of_spans [ span ~style line ]
       else if i = n - 1 && String.length line > 2 then
         (* hint: keys bold, rest dim, per " · " segment *)
         let body = String.sub line 2 (String.length line - 2) in
@@ -607,7 +693,9 @@ let style_override_lines lines : styled_line list =
               @ [ span ~style:dim_style sep ] @ join rest
         in
         pair_of_spans (span "  " :: join segments)
-      else popup_styled_line line)
+      else (
+        prev_selected := false;
+        popup_styled_line line))
     lines
 
 (* Onboarding styling (oracle esc frame): bold Codex in
@@ -747,7 +835,8 @@ let bottom_block_lines ~width ~model_label ~cwd_display
           if vim_label <> "" && status_line <> "" then
             let pad =
               max 1
-                (width - Codex_text.display_width status_line
+                (width - 2
+                 - Codex_text.display_width status_line
                  - Codex_text.display_width vim_label)
             in
             status_line ^ String.make pad ' ' ^ vim_label
@@ -792,8 +881,27 @@ let bottom_styled_lines ~width ~model_label ~cwd_display
           match chat.composer.popup with
           | Some { popup_kind = Codex_mentions.File_popup; _ } -> []
           | _ ->
+              let query =
+                match chat.composer.popup with
+                | Some p -> p.popup_query
+                | None -> ""
+              in
+              let prev_selected = ref false in
               Codex_composer.popup_lines ~width chat.composer
-              |> List.map popup_styled_line
+              |> List.map (fun line ->
+                     let selected =
+                       String.length line >= 4
+                       && String.sub line 0 4
+                          = "\xe2\x80\xba "
+                     in
+                     let cont =
+                       !prev_selected && is_continuation line
+                     in
+                     if selected then prev_selected := true
+                     else if not cont then
+                       prev_selected := false;
+                     popup_styled_line ~query
+                       ~selected_continuation:cont line)
         in
         let shortcut_styled =
           if chat.footer_mode = Codex_status.Shortcut_overlay then
@@ -825,13 +933,16 @@ let bottom_styled_lines ~width ~model_label ~cwd_display
               let plain, spans = base in
               let pad =
                 max 1
-                  (width - Codex_text.display_width plain
+                  (width - 2 - Codex_text.display_width plain
                    - Codex_text.display_width vim_label)
               in
               ( plain ^ String.make pad ' ' ^ vim_label,
                 spans
                 @ [ span (String.make pad ' ');
-                    span ~style:dim_style vim_label ] )
+                    span
+                      ~style:
+                        (fg (Indexed 5) default_style)
+                      vim_label ] )
             else base
         in
         let lines =

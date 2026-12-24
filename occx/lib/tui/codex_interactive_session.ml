@@ -39,13 +39,18 @@ type picker_spec = {
   picker_selected : int;
   picker_numbered : bool;
   picker_hint : string;
+  picker_footer_blank : bool;
+    (* extra blank row before the hint (experimental) *)
   (* returns the follow-up outcome once the user picks *)
   picker_on_select : string -> slash_outcome;
 }
 
 and slash_outcome =
   | Slash_done of string list
-    (* notice lines committed to the transcript *)
+    (* notice lines committed to the transcript, with a
+       "/cmd" echo line before them (status card) *)
+  | Slash_notice of string list
+    (* notice lines without the echo (goal usage cell) *)
   | Slash_quit
   | Slash_clear
     (* clear transcript, fresh chat (header repaints) *)
@@ -171,6 +176,7 @@ let local_slash_outcome options (cmd : Codex_slash.command) _args =
           picker_selected = 0;
           picker_numbered = true;
           picker_hint = "enter select \xc2\xb7 esc back";
+          picker_footer_blank = false;
           picker_entries =
             [ ("GPT-6.1-Sol", "Latest workhorse model for coding and everyday work.");
               ("GPT-6-Astra", "Frontier intelligence for the most demanding work.");
@@ -191,6 +197,7 @@ let local_slash_outcome options (cmd : Codex_slash.command) _args =
           picker_selected = 0;
           picker_numbered = true;
           picker_hint = "enter select \xc2\xb7 esc back";
+          picker_footer_blank = false;
           picker_entries =
             [ ("Ask for approval (current)",
                "Read and edit workspace files and run commands, with approval required for internet access or edits outside the workspace");
@@ -212,6 +219,7 @@ let local_slash_outcome options (cmd : Codex_slash.command) _args =
           picker_selected = 0;
           picker_numbered = false;
           picker_hint = "space toggle \xc2\xb7 enter save \xc2\xb7 esc save/close";
+          picker_footer_blank = true;
           picker_entries =
             [ ("[ ] Analytics plan history",
                "Preview five-hour and weekly allowance history for consumer accounts in /analytics.");
@@ -226,6 +234,36 @@ let local_slash_outcome options (cmd : Codex_slash.command) _args =
                      picker_description = Some desc });
           picker_on_select =
             (fun _ -> Slash_done [ "  Experimental features saved" ]) }
+  | "goal" ->
+      (* oracle frame: usage cell, no /goal echo; goal
+         state itself is integrator/app-server data *)
+      Slash_notice
+        [ "\xe2\x80\xa2 Usage: /goal [<objective>|clear|edit|pause|resume] No goal is currently set." ]
+  | "feedback" ->
+      Slash_picker
+        { picker_title = "How was this?";
+          picker_selected = 0;
+          picker_numbered = true;
+          picker_hint = "enter select \xc2\xb7 esc back";
+          picker_footer_blank = false;
+          picker_entries =
+            [ ("bug",
+               "Crash, error message, hang, or broken UI/behavior");
+              ("bad result",
+               "Output was off-target, incorrect, incomplete, or unhelpful");
+              ("good result",
+               "Helpful, correct, high\xe2\x80\x91quality, or delightful result worth celebrating");
+              ("safety check",
+               "Benign usage blocked due to safety checks or refusals");
+              ("other",
+               "Slowness, feature suggestion, UX feedback, or anything else") ]
+            |> List.map (fun (label, desc) ->
+                   { picker_value = label; picker_label = label;
+                     picker_description = Some desc });
+          picker_on_select =
+            (fun v ->
+              Slash_notice
+                [ "\xe2\x80\xa2 Feedback: " ^ v ]) }
   | "pwd" -> Slash_done [ "  " ^ options.cwd ]
   | _ -> Slash_unhandled
 
@@ -285,7 +323,8 @@ let picker_lines ~width spec selected =
   (String.split_on_char '\n' spec.picker_title
    |> List.map (fun l -> if String.length l > 2 && String.sub l 0 2 = "  " then l else "  " ^ l))
   @ [ ""; "" ] @ rows
-  @ [ ""; "  " ^ spec.picker_hint ]
+  @ (if spec.picker_footer_blank then [ ""; "" ] else [ "" ])
+  @ [ "  " ^ spec.picker_hint ]
 
 let sign_in_lines selected =
   let options =
@@ -574,7 +613,7 @@ and apply_slash_outcome session (cmd : Codex_slash.command) outcome =
               transcript = Codex_history_cell.empty_transcript } };
       paint session;
       `Continue
-  | Slash_done lines ->
+  | Slash_done lines | Slash_notice lines ->
       commit_cell session
         (Codex_history_cell.Session_info
            { text = String.concat "\n" lines });

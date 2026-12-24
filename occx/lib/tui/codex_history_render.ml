@@ -56,9 +56,10 @@ let exec_styled ~command ~output ~status ~user_shell =
   in
   let bullet_style =
     match status with
-    | Codex_exec_cell.Completed 0 -> bold (fg Green default_style)
+    | Codex_exec_cell.Completed 0 ->
+        bold (fg (Indexed 2) default_style)
     | Codex_exec_cell.Running -> dim default_style
-    | _ -> bold (fg Red default_style)
+    | _ -> bold (fg (Indexed 1) default_style)
   in
   List.mapi
     (fun i l ->
@@ -83,7 +84,35 @@ let exec_styled ~command ~output ~status ~user_shell =
           | None -> (rest, "")
         in
         [ span ~style:bullet_style bullet; span " ";
-          span ~style:(bold default_style) title; span cmd ]
+          span ~style:(bold default_style) title ]
+        @ (if cmd = "" then []
+           else if String.length cmd > 0 && cmd.[0] = ' ' then
+             (* bash highlighting (catppuccin-mocha spans,
+                oracle shellhl frame); the leading space
+                takes the text color *)
+             let body =
+               String.sub cmd 1 (String.length cmd - 1)
+             in
+             let command, suffix =
+               let rec find i =
+                 if i + 9 > String.length body then None
+                 else if
+                   String.sub body i 9 = " (Failed "
+                   || String.sub body i 9 = " (Complet"
+                 then Some i
+                 else find (i + 1)
+               in
+               match find 0 with
+               | Some i ->
+                   ( String.sub body 0 i,
+                     String.sub body i
+                       (String.length body - i) )
+               | None -> (body, "")
+             in
+             span " "
+             :: Codex_bash_highlight.highlight_line command
+             @ (if suffix = "" then [] else [ span suffix ])
+           else [ span cmd ])
       else [ span ~style:(dim default_style) l ])
     lines
 
@@ -98,6 +127,28 @@ let accent_style =
 
 let session_info_line l =
   let dim_span t = span ~style:(dim default_style) t in
+  if
+    String.length l > 4
+    && String.sub l 0 4 = "\xe2\x80\xa2 "
+  then
+    (* info cell (goal/vim/...): dim bullet, plain body,
+       gray "No goal is currently set." tail (oracle) *)
+    let rest = String.sub l 4 (String.length l - 4) in
+    let tail = "No goal is currently set." in
+    if
+      String.length rest > String.length tail
+      && String.sub rest
+           (String.length rest - String.length tail)
+           (String.length tail)
+         = tail
+    then
+      [ dim_span "\xe2\x80\xa2 ";
+        span
+          (String.sub rest 0
+             (String.length rest - String.length tail));
+        span ~style:(fg (Indexed 8) default_style) tail ]
+    else [ dim_span "\xe2\x80\xa2 "; span rest ]
+  else
   if String.length l > 0 && l.[0] = '/' then
     [ span ~style:(fg (Indexed 5) default_style) l ]
   else if
@@ -209,7 +260,9 @@ let render_cell ?(width = 80) cell =
   | Interruption_notice _ ->
       [ [ span
             "\xe2\x96\xa0 Conversation interrupted - use /feedback if something went wrong" ] ]
-  | Notice { text } -> wrap_plain ~width agent_prefix text
+  | Notice { text } ->
+      wrap_plain ~prefix_style:agent_prefix_style ~width
+        agent_prefix text
   | Warning { text } ->
       wrap_plain ~width agent_prefix text
       |> List.map (List.map (fun s -> { s with style = fg Yellow s.style }))

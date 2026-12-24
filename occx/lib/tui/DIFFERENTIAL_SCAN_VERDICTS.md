@@ -674,3 +674,72 @@ New findings / remaining clusters:
   overlay/mouse/panic (27,46,47 partial), markdown
   streaming table/code (11, not re-measured: mock
   reply was plain text this pass).
+
+## Fix round four (2026-12-24, T7) PTY pass five
+
+Root supply from fix3 record (721ecc94: status Model
+provider row + ~ directory, slash_visible feature gate)
+accepted by PTY re-scan vs oracle 0.164.0-alpha.9,
+isolated homes ~/workspace/occx-scan-home/tui4/ (mock
+Responses 127.0.0.1:18713, fake env key, no real login;
+evidence/ oracle4*/occx4* ~170 frames: main/status/
+turn/shell/shell-highlight/narrow-resize/model/diff/
+help/onboard/goal/feedback/permissions/theme/
+experimental/keymap/vim/resume/markdown-turn/
+transcript at 80x24). Status card text+esc identical
+modulo session id; slash popup text identical, esc
+differs only in tmux reset placement. Flips 4 and 12
+back to consistent.
+
+Tui-side fixes this round: bash highlighting
+(codex_bash_highlight, catppuccin-mocha RGB spans in
+exec headers + markdown bash fences), exec header exit
+suffix removed (red bullet only) + "(no output)" line,
+selected-row label bold+reverse / description reverse
+(popup/picker/approval, incl. wrapped continuations),
+slash matched-prefix bold, markdown link "(url)" +
+OSC 8 target, table min column width 3 + header color
++ separator between rows only, list bullet, heading/
+bold/code colors, shell-mode popup suspension,
+uppercase shift-key text input (textarea dropped
+shift+Char: "$HOME" lost its name), wrap break after
+'/', vim label alignment/magenta, info-cell dim bullet,
+local /goal usage cell and /feedback picker,
+experimental subtitle dim + footer blank. Selftest
+161 checks ok; dune build occx/bin/main.exe passes.
+
+Verdict changes: consistent 45 -> 52, true-diff
+87 -> 80, blocked-live 137, drift 0.
+Flipped to consistent: 4 slash popup (root gate +
+styling), 12 status card (root provider/~ supply),
+9 exec cell (bash highlight frames text-identical),
+11 markdown (markdown-turn frame text-identical modulo
+warning/clock), 25 hyperlinks (OSC 8 link spans),
+34 goal (usage cell text+esc identical), 40 feedback
+(picker text-identical), 48 config panel
+(permissions/experimental text-identical).
+Regressed to true: 20 picker (measured this pass:
+theme and resume pickers are not wired; model picker
+matches).
+
+New findings / remaining clusters:
+- Dedicated picker surfaces not wired: /theme
+  (filter + live preview), /keymap (154-action table),
+  /resume (session list; needs root session supply).
+  Entries 20/18/28 stay true.
+- Warning cell + "1 warning - f2 to view" hint after a
+  turn: oracle text is "Model metadata for `gpt-mock`
+  not found. Defaulting to fallback metadata; this can
+  degrade performance and cause issues." Root must
+  supply warning state; tui has no warning_line option
+  yet.
+- Transcript overlay (27): oracle ctrl-t frame stayed
+  on main view with warning cell; occx opens overlay
+  without header. Partial, stays true.
+- Unchanged true clusters: blossom/tooltip
+  (43,52-55,73-76,97-100), images (26,67-71,87-90),
+  bidi/markdown-copy (37,58,59,77-80),
+  elicitation/editor/emoji/update (7,17,21,31),
+  activity/config toggles (146-148,151-154), internal
+  dispatch unmeasured (179-182,238-242,247-249,
+  251-258,260,262,264,268), mouse/panic (46,47 partial).

@@ -71,15 +71,13 @@ let render ~command ~output ~status ~user_shell =
     | Running -> "Running"
     | _ -> if user_shell then "You ran" else "Ran"
   in
-  let header =
-    "\xe2\x80\xa2 " ^ title ^ " " ^ command
-    ^ (match status with
-       | Running -> ""
-       | Completed 0 -> ""
-       | s -> " (" ^ status_label s ^ ")")
-  in
+  (* header carries no exit suffix upstream; failure is
+     the red bullet (activity label adds " (exit N)") *)
+  let header = "\xe2\x80\xa2 " ^ title ^ " " ^ command in
   header
-  :: (if output = "" then []
+  :: (if output = "" then
+        [ if user_shell then "  \xe2\x94\x94 (no output)"
+          else "  (no output)" ]
       else
         truncate_output ~max_lines output
         |> List.mapi (fun i l ->

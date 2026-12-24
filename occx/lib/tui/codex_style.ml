@@ -41,10 +41,15 @@ let bold s = add Bold s
 let dim s = add Dim s
 let italic s = add Italic s
 
-type span = { text : string; style : style }
+type span = {
+  text : string;
+  style : style;
+  link : string option; (* OSC 8 hyperlink target *)
+}
 type line = span list
 
-let span ?(style = default_style) text = { text; style }
+let span ?(style = default_style) ?link text =
+  { text; style; link }
 let plain_line text = [ span text ]
 let line_text l = String.concat "" (List.map (fun s -> s.text) l)
 let lines_text ls = List.map line_text ls
@@ -179,9 +184,17 @@ let sgr_params s =
   @ (match s.bg with None -> [] | Some c -> bg_params c)
 
 let render_span_ansi s =
-  match sgr_params s.style with
-  | [] -> s.text
-  | ps -> "\x1b[" ^ String.concat ";" ps ^ "m" ^ s.text ^ "\x1b[0m"
+  let body =
+    match sgr_params s.style with
+    | [] -> s.text
+    | ps ->
+        "\x1b[" ^ String.concat ";" ps ^ "m" ^ s.text
+        ^ "\x1b[0m"
+  in
+  match s.link with
+  | None -> body
+  | Some url ->
+      "\x1b]8;;" ^ url ^ "\x1b\\" ^ body ^ "\x1b]8;;\x1b\\"
 
 let render_line_ansi l = String.concat "" (List.map render_span_ansi l)
 let render_lines_ansi ls = List.map render_line_ansi ls

@@ -3546,3 +3546,25 @@ RGB spans, root supply (slash_visible, status card
 provider/directory, warning/f2), blossom/tooltip,
 hyperlinks/images, bidi/markdown-copy, internal
 dispatch unmeasured.
+
+## Differential fix round four (2026-12-24, T7)
+
+Only `occx/lib/tui/` touched; no commit/push. Root
+status/slash supply (721ecc94) PTY-accepted: entries
+4/12 flipped back to consistent. Bash highlighting
+cluster closed (new codex_bash_highlight, catppuccin
+RGB spans), exec/markdown/link/table/list rendering,
+selected-row and matched-prefix styling, shell-mode
+popup suspension, shift-uppercase textarea input,
+wrap-after-slash, local /goal + /feedback. PTY pass
+five vs oracle (evidence ~/workspace/occx-scan-home/
+tui4/): consistent 45 -> 52, true-diff 87 -> 80,
+blocked-live 137 (flips 4,9,11,12,25,34,40,48;
+regression 20 theme/resume picker; full record in
+DIFFERENTIAL_SCAN_VERDICTS.md fix round four).
+Selftest 161 checks ok; dune build occx/bin/main.exe
+passes. Root supply still needed: warning cell/f2
+hint state, resume session list, theme/keymap picker
+data or dispatch. Remaining clusters: dedicated
+pickers, blossom/tooltip, hyperlinks/images residual,
+bidi/markdown-copy, internal dispatch unmeasured.

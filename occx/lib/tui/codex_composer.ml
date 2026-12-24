@@ -404,7 +404,13 @@ let popup_entries_for t (trig : Codex_mentions.trigger) =
       |> List.map snd
 
 let sync_popup t =
-  if not t.config.popups_enabled || t.history_search <> None then
+  (* upstream sync_popup_state: completion suspended
+     during shell input (oracle: "$HOME" in a ! command
+     must not open the skill popup and eat the name) *)
+  if
+    (not t.config.popups_enabled)
+    || t.history_search <> None || t.shell_mode
+  then
     { t with popup = None }
   else
     match

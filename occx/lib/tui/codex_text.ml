@@ -150,8 +150,32 @@ let split_long_word word width =
 let wrap_line opts text =
   if opts.width <= 0 then [ text ]
   else
+    (* textwrap break opportunities after '/': "/analytics."
+       may wrap as "/" + "analytics." (oracle experimental
+       picker frame); URLs keep their slashes unbroken *)
+    let fragments word =
+      if String.length word > 3
+         && (String.sub word 0 4 = "http" || String.sub word 0 4 = "www.")
+      then [ word ]
+      else
+        let n = String.length word in
+        let rec go i acc =
+          if i >= n then List.rev acc
+          else
+            match String.index_from_opt word i '/' with
+            | Some j when j + 1 < n ->
+                go (j + 1)
+                  (String.sub word i (j + 1 - i) :: acc)
+            | _ -> List.rev (String.sub word i (n - i) :: acc)
+        in
+        go 0 []
+    in
     let words =
-      String.split_on_char ' ' text |> List.filter (fun w -> w <> "")
+      String.split_on_char ' ' text
+      |> List.filter (fun w -> w <> "")
+      |> List.concat_map (fun w ->
+             fragments w
+             |> List.mapi (fun i f -> (f, i = 0)))
     in
     match words with
     | [] -> [ opts.initial_indent ]
@@ -162,8 +186,9 @@ let wrap_line opts text =
         let avail first = max 1 (opts.width - display_width (indent first)) in
         let rec go lines cur first = function
           | [] -> List.rev ((indent first ^ cur) :: lines)
-          | word :: rest ->
+          | (word, space_before) :: rest ->
               let ww = display_width word in
+              let sep = if space_before then 1 else 0 in
               if cur = "" then
                 if ww <= avail first then go lines word first rest
                 else if opts.break_words then
@@ -178,9 +203,13 @@ let wrap_line opts text =
                       in
                       emit lines first chunks
                 else go lines word first rest
-              else if display_width cur + 1 + ww <= avail first then
-                go lines (cur ^ " " ^ word) first rest
-              else go ((indent first ^ cur) :: lines) "" false (word :: rest)
+              else if display_width cur + sep + ww <= avail first then
+                go lines
+                  (cur ^ (if space_before then " " else "") ^ word)
+                  first rest
+              else
+                go ((indent first ^ cur) :: lines) "" false
+                  ((word, true) :: rest)
         in
         go [] "" true words
 

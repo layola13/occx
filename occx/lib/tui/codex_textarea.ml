@@ -561,6 +561,11 @@ let handle_key t (ev : Codex_key.event) =
     | Down -> Some (extend_selection t move_down)
     | Home -> Some (extend_selection t move_line_start)
     | End -> Some (extend_selection t move_line_end)
+    (* shifted printable chars are text input (uppercase
+       letters arrive with the shift modifier from the
+       terminal reader; dropping them ate "$HOME") *)
+    | Char c -> Some (insert_char t c)
+    | Text s -> Some (insert t s)
     | _ -> None
   else
   (* typing/deleting over a selection replaces it *)
