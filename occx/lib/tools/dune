@@ -22,7 +22,12 @@
   codex_request_permissions
   codex_mcp_dispatch
   codex_multi_agent_handlers
+  codex_json_schema_typescript_body
   codex_code_mode_runtime
+  codex_code_mode_description_body
+  codex_tools_surface_body
+  codex_shell_parse_command_body
+  codex_tools_remaining_surface_body
   codex_spec_plan
   codex_parallel_call_scheduler
   codex_session_trace

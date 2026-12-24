@@ -82,7 +82,15 @@ let code_mode_name_for_tool_name (tool_name : Spec.tool_name) =
   match tool_name.Spec.namespace with
   | None -> tool_name.Spec.name
   | Some ns when ns = Spec.default_function_namespace -> tool_name.Spec.name
-  | Some ns -> ns ^ "__" ^ tool_name.Spec.name
+  | Some ns ->
+      (* tools/src/code_mode.rs: a namespace already ending in
+         [_] or a name starting with [_] joins directly *)
+      if
+        (String.length ns > 0 && ns.[String.length ns - 1] = '_')
+        || (String.length tool_name.Spec.name > 0
+            && tool_name.Spec.name.[0] = '_')
+      then ns ^ tool_name.Spec.name
+      else ns ^ "__" ^ tool_name.Spec.name
 
 (* test_sync_spec.rs *)
 let create_test_sync_tool () =

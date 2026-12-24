@@ -1,5 +1,25 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness round (2026-12-24, user redirect: transcribe
+the remaining upstream surface first, no acceptance):
+registered 2,295 upstream test fns + 1,337 pub fns across
+the 18 owning areas; see UPSTREAM_SURFACE_REGISTRY.md.
+New named bodies: codex_json_schema_typescript_body
+(json_schema_types renderer + budgets),
+codex_code_mode_description_body (exec/wait description
+composition), codex_tools_surface_body (responses_api /
+code_mode spec conversion, plugin-install meta, output
+schema, image detail, response history),
+codex_shell_parse_command_body (parse_command
+classification), codex_tools_remaining_surface_body
+(smaller-crate named surface).  Runtime collect/augment/
+signature, code_mode_name underscore join, json_schema
+code_mode_hints + mcp_input_schema_max_bytes fields and
+available-modes order transcribed to upstream shape.
+Remaining named pub fns 482, concentrated in codex-mcp /
+rmcp-client / core-tools / ext-goal state-manager methods
+(decision bodies under renamed modules).
+
 Differential fix round 10 / pass 11 (2026-12-24,
 tools partition only, no commit/push/relay):
 verdicts 398 = 一致 298 / 漂移 12 / 真不同 52 /

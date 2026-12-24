@@ -554,7 +554,7 @@ let apply_root_supply (host : Assembly.host) supply =
       supply.supply_request_permissions_enabled;
     request_user_input_available_modes =
       (if supply.supply_default_mode_request_user_input then
-         [ Extra.Plan_mode; Extra.Default_mode ]
+         [ Extra.Default_mode; Extra.Plan_mode ]
        else [ Extra.Plan_mode ]);
     in_plan_mode = supply.supply_in_plan_mode;
     multi_agent_enabled = supply.supply_multi_agent_enabled;

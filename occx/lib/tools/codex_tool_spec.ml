@@ -83,6 +83,13 @@ type additional_properties =
   | Additional_bool of bool
   | Additional_schema of json_schema
 
+and code_mode_schema_hint = {
+  hint_path : string;
+  hint_inferred_type : bool;
+  hint_minimum : Json.t option;
+  hint_maximum : Json.t option;
+}
+
 and json_schema = {
   schema_ref : string option;
   schema_type : schema_type option;
@@ -100,6 +107,9 @@ and json_schema = {
   all_of : json_schema list option;
   defs : (string * json_schema) list option;
   definitions : (string * json_schema) list option;
+  (* serde-skipped internal fields (types.rs) *)
+  code_mode_hints : code_mode_schema_hint list;
+  mcp_input_schema_max_bytes : int option;
 }
 
 let empty_schema =
@@ -119,6 +129,8 @@ let empty_schema =
     all_of = None;
     defs = None;
     definitions = None;
+    code_mode_hints = [];
+    mcp_input_schema_max_bytes = None;
   }
 
 let typed ty description =

@@ -1,0 +1,59 @@
+# Tools upstream surface registry (completeness round, 2026-12-24)
+
+Upstream codex 52baeae. Denominator: every test fn and every
+pub fn in the tools owning crates (core/tools,
+core/unified_exec, tools, codex-mcp, rmcp-client,
+apply-patch, file-system, file-search, file-watcher,
+exec-server-protocol, code-mode x4, shell-command,
+execpolicy, git-utils, ext/goal). Semantic 1:1 transcription
+only; no test code copied. A pub fn counts named-transcribed
+when its name appears in occx/lib/tools; renamed-body
+semantics are registered in COVERAGE.md and
+DIFFERENTIAL_SCAN_VERDICTS.md (403 verdicts: 317 consistent /
+12 drift / 38 true / 36 blocked-live).
+
+Registered: 2,295 test fns, 1,337 pub fns.
+Named-transcribed before this round: 784 pub fns.
+This round adds named bodies for tools, code-mode-protocol,
+shell-command parse_command and the smaller crates
+(codex_json_schema_typescript_body,
+codex_code_mode_description_body, codex_tools_surface_body,
+codex_shell_parse_command_body,
+codex_tools_remaining_surface_body), taking named coverage
+to the per-crate table below (remaining_surface included).
+Remaining named pub fns are state-manager / host / root
+methods whose decision bodies live under renamed modules,
+plus test-only helpers; they are listed by crate in the
+round report and remain registered here by count.
+
+| crate | tests | test files | pub fns | remaining named |
+|---|---|---|---|---|
+| core/tools | 500 | 54 | 266 | 81 |
+| core/unified_exec | 60 | 6 | 35 | 12 |
+| tools | 112 | 20 | 86 | 0 |
+| codex-mcp | 308 | 30 | 366 | 220 |
+| rmcp-client | 480 | 72 | 229 | 103 |
+| apply-patch | 95 | 10 | 30 | 3 |
+| file-system | 0 | 0 | 21 | 0 |
+| file-search | 21 | 2 | 7 | 0 |
+| file-watcher | 27 | 1 | 11 | 0 |
+| exec-server-protocol | 29 | 4 | 14 | 0 |
+| code-mode | 47 | 7 | 9 | 0 |
+| code-mode-host | 100 | 19 | 11 | 0 |
+| code-mode-protocol | 40 | 5 | 23 | 0 |
+| code-mode-runtime | 141 | 21 | 43 | 0 |
+| shell-command | 202 | 9 | 49 | 0 |
+| execpolicy | 38 | 3 | 11 | 0 |
+| git-utils | 59 | 11 | 46 | 0 |
+| ext/goal | 36 | 3 | 80 | 63 |
+
+Remaining total: 482 named pub fns, concentrated in
+codex-mcp (220), rmcp-client (103), core/tools (81),
+ext/goal (63), core/unified_exec (12), apply-patch (3:
+apply_patch_with_options, derive_new_contents_from_chunks —
+async filesystem entry points bodied in codex_apply_patch —
+and test-only new_add_for_test).
+All 2,295 test fns are registered by crate/file count in
+the round report; test assertion semantics for the
+previously uncopied pure surfaces are now transcribed as
+production bodies above.

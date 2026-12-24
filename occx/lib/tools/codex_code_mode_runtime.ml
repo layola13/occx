@@ -154,6 +154,8 @@ type tool_definition = {
   kind : tool_kind;
   signature : string option;
   input_schema : Json.t option;
+  (* internal rendering budget, never serialized *)
+  input_schema_max_bytes : int option;
   output_schema : Json.t option;
 }
 
@@ -176,64 +178,80 @@ let tool_definition_to_json definition =
           | Some schema -> schema );
       ])
 
-(* normalize_code_mode_identifier: JS identifier projection *)
-let normalize_code_mode_identifier name =
-  let buf = Buffer.create (String.length name) in
-  String.iteri
-    (fun i c ->
-      if
-        (c >= 'a' && c <= 'z')
-        || (c >= 'A' && c <= 'Z')
-        || c = '_' || c = '$'
-        || (i > 0 && c >= '0' && c <= '9')
-      then Buffer.add_char buf c
-      else Buffer.add_char buf '_')
-    name;
-  Buffer.contents buf
+let normalize_code_mode_identifier =
+  Codex_json_schema_typescript_body.normalize_code_mode_identifier
 
 type catalog_format = Legacy | Structured
 
 type schema_options = {
   input_schema_max_bytes : int option;
-  composition : [ `Legacy | `Intersect_siblings ];
+  composition : Codex_json_schema_typescript_body.schema_composition;
 }
+
+let default_schema_options =
+  {
+    input_schema_max_bytes = None;
+    composition = Codex_json_schema_typescript_body.Legacy;
+  }
+
+(* effective_input_schema_max_bytes (tools/src/code_mode.rs):
+   the larger of the default, code-mode and MCP budgets *)
+let effective_input_schema_max_bytes mcp_max_bytes code_mode_max_bytes =
+  max
+    Codex_json_schema_typescript_body.default_input_schema_max_bytes
+    (max (Option.value code_mode_max_bytes ~default:0)
+       (Option.value mcp_max_bytes ~default:0))
+
+let tool_search_guidance =
+  "Use `await tools.tool_search({query: \"...\", limit: 8})` for \
+   BM25-ranked discovery of deferred tools (up to `limit` matches; 8 by \
+   default). It returns `{tools: [{name, description}]}` with callable \
+   names and full TypeScript declarations. Print results with `text()` \
+   and inspect unfamiliar declarations before calling \
+   `tools[result.name](arguments)` in a later execution."
 
 let code_mode_schema_options ~input_schema_max_bytes
     ~schema_composition_feature =
   {
     input_schema_max_bytes;
     composition =
-      (if schema_composition_feature then `Intersect_siblings else `Legacy);
+      (if schema_composition_feature then
+         Codex_json_schema_typescript_body.Intersect_siblings
+       else Codex_json_schema_typescript_body.Legacy);
   }
 
 (* collect_code_mode_tool_definitions over specs: flatten
    namespaces, drop exec/wait themselves, sort + dedup by
    code-mode name (first wins after sort) *)
-let definitions_for_spec spec : tool_definition list =
+let definitions_for_spec_with_options options spec : tool_definition list =
+  let budget =
+    Some
+      (effective_input_schema_max_bytes None options.input_schema_max_bytes)
+  in
   match spec with
   | Spec.Function tool ->
       [
         {
-          name =
-            normalize_code_mode_identifier
-              (Tools.code_mode_name_for_tool_name (Spec.plain tool.Spec.name));
+          name = tool.Spec.name;
           tool_name = Spec.plain tool.Spec.name;
           description = tool.Spec.description;
           kind = Function_kind;
           signature = None;
           input_schema = Some (Spec.schema_to_json tool.Spec.parameters);
+          input_schema_max_bytes = budget;
           output_schema = tool.Spec.output_schema;
         };
       ]
   | Spec.Freeform tool ->
       [
         {
-          name = normalize_code_mode_identifier tool.Spec.name;
+          name = tool.Spec.name;
           tool_name = Spec.plain tool.Spec.name;
           description = tool.Spec.description;
           kind = Freeform_kind;
           signature = None;
           input_schema = None;
+          input_schema_max_bytes = None;
           output_schema = None;
         };
       ]
@@ -245,14 +263,13 @@ let definitions_for_spec spec : tool_definition list =
                 Spec.namespaced namespace.Spec.name tool.Spec.name
               in
               {
-                name =
-                  normalize_code_mode_identifier
-                    (Tools.code_mode_name_for_tool_name tool_name);
+                name = Tools.code_mode_name_for_tool_name tool_name;
                 tool_name;
                 description = tool.Spec.description;
                 kind = Function_kind;
                 signature = None;
                 input_schema = Some (Spec.schema_to_json tool.Spec.parameters);
+                input_schema_max_bytes = budget;
                 output_schema = tool.Spec.output_schema;
               }
           | Spec.Namespace_custom tool ->
@@ -260,18 +277,62 @@ let definitions_for_spec spec : tool_definition list =
                 Spec.namespaced namespace.Spec.name tool.Spec.name
               in
               {
-                name =
-                  normalize_code_mode_identifier
-                    (Tools.code_mode_name_for_tool_name tool_name);
+                name = Tools.code_mode_name_for_tool_name tool_name;
                 tool_name;
                 description = tool.Spec.description;
                 kind = Freeform_kind;
                 signature = None;
                 input_schema = None;
+                input_schema_max_bytes = None;
                 output_schema = None;
               })
         namespace.Spec.tools
-  | Spec.Web_search _ | Spec.Tool_search _ -> []
+  | Spec.Tool_search { parameters; _ } ->
+      [
+        {
+          name = Spec.tool_search_tool_name;
+          tool_name = Spec.plain Spec.tool_search_tool_name;
+          description = tool_search_guidance;
+          kind = Function_kind;
+          signature = None;
+          input_schema = Some (Spec.schema_to_json parameters);
+          input_schema_max_bytes = budget;
+          output_schema =
+            Some
+              (Json.Object
+                 [
+                   ("type", Json.String "object");
+                   ( "properties",
+                     Json.Object
+                       [
+                         ( "tools",
+                           Json.Object
+                             [
+                               ("type", Json.String "array");
+                               ( "items",
+                                 Json.Object
+                                   [
+                                     ("type", Json.String "object");
+                                     ( "properties",
+                                       Json.Object
+                                         [
+                                           ("name", Json.Object [ ("type", Json.String "string") ]);
+                                           ("description", Json.Object [ ("type", Json.String "string") ]);
+                                         ] );
+                                     ( "required",
+                                       Json.Array
+                                         [ Json.String "name"; Json.String "description" ] );
+                                   ] );
+                             ] );
+                       ] );
+                   ("required", Json.Array [ Json.String "tools" ]);
+                 ]);
+        };
+      ]
+  | Spec.Web_search _ -> []
+
+let definitions_for_spec spec =
+  definitions_for_spec_with_options default_schema_options spec
 
 let sort_dedup_definitions definitions =
   let sorted =
@@ -288,11 +349,166 @@ let sort_dedup_definitions definitions =
   in
   dedup [] sorted
 
-let collect_code_mode_tool_definitions specs =
+(* mcp_structured_content_schema (description.rs): an output
+   schema shaped like CallToolResult exposes structuredContent *)
+let mcp_structured_content_schema output_schema =
+  let object_member name value =
+    match Json.member name value with
+    | Some (Json.Object _ as member) -> Some member
+    | _ -> None
+  in
+  let type_is expected value =
+    Json.member "type" value = Some (Json.String expected)
+  in
+  match output_schema with
+  | None -> None
+  | Some schema -> (
+      match object_member "properties" schema with
+      | None -> None
+      | Some properties -> (
+          match object_member "content" properties with
+          | Some content when type_is "array" content -> (
+              let items_ok =
+                match object_member "items" content with
+                | Some items -> type_is "object" items
+                | None -> false
+              in
+              let flag_ok name expected =
+                match object_member name properties with
+                | Some flag -> type_is expected flag
+                | None -> false
+              in
+              if
+                items_ok && flag_ok "isError" "boolean"
+                && flag_ok "_meta" "object"
+              then
+                Some
+                  (match Json.member "structuredContent" properties with
+                   | Some structured -> structured
+                   | None -> Json.Bool true)
+              else None)
+          | _ -> None))
+
+let render_method_signature tool_name input_name input_type output_type =
+  Printf.sprintf "%s(%s: %s): Promise<%s>;"
+    (normalize_code_mode_identifier tool_name)
+    input_name input_type output_type
+
+(* render_code_mode_signature (description.rs) *)
+let render_code_mode_signature definition composition =
+  let module Ts = Codex_json_schema_typescript_body in
+  let input_name =
+    match definition.kind with
+    | Function_kind -> "args"
+    | Freeform_kind -> "input"
+  in
+  let input_type =
+    match definition.kind with
+    | Function_kind -> (
+        match definition.input_schema with
+        | Some schema ->
+            Ts.render_json_schema_to_typescript_with_budget schema
+              (Option.value definition.input_schema_max_bytes
+                 ~default:Ts.default_input_schema_max_bytes)
+              composition ~show_numeric_bounds:true
+        | None -> "unknown")
+    | Freeform_kind -> "string"
+  in
+  let render_output schema =
+    Ts.render_json_schema_to_typescript_with_budget schema
+      Ts.default_input_schema_max_bytes composition
+      ~show_numeric_bounds:false
+  in
+  let output_type =
+    match mcp_structured_content_schema definition.output_schema with
+    | Some structured ->
+        let structured_type = render_output structured in
+        if structured_type = "unknown" then "CallToolResult"
+        else Printf.sprintf "CallToolResult<%s>" structured_type
+    | None -> (
+        match definition.output_schema with
+        | Some schema -> render_output schema
+        | None -> "unknown")
+  in
+  render_method_signature definition.name input_name input_type output_type
+
+let declaration_header = "\n\nexec tool declaration:\n```ts\ndeclare const tools: "
+
+let render_description_with_signature description signature =
+  Printf.sprintf "%s%s{ %s };\n```" description declaration_header signature
+
+(* render_code_mode_sample (description.rs) *)
+let render_code_mode_sample description tool_name input_name input_type
+    output_type =
+  render_description_with_signature description
+    (render_method_signature tool_name input_name input_type output_type)
+
+let render_code_mode_sample_for_definition definition composition =
+  render_description_with_signature definition.description
+    (render_code_mode_signature definition composition)
+
+(* augment_tool_definition (description.rs): exec itself is
+   never augmented *)
+let augment_tool_definition definition composition =
+  if definition.name <> public_tool_name then
+    {
+      definition with
+      description =
+        render_code_mode_sample_for_definition definition composition;
+    }
+  else definition
+
+type enabled_tool_metadata = {
+  metadata_signature : string option;
+  metadata_tool_name : Spec.tool_name;
+  global_name : string;
+  namespace_instructions : string option;
+  metadata_description : string;
+  metadata_kind : tool_kind;
+}
+
+let enabled_tool_metadata definition =
+  {
+    metadata_signature = definition.signature;
+    metadata_tool_name = definition.tool_name;
+    global_name = normalize_code_mode_identifier definition.name;
+    namespace_instructions = None;
+    metadata_description = definition.description;
+    metadata_kind = definition.kind;
+  }
+
+(* collect_code_mode_tool_definitions (tools/src/code_mode.rs):
+   Legacy embeds the declaration in the description, Structured
+   carries it as the signature field *)
+let collect_code_mode_tool_definitions_with_options specs options
+    catalog_format =
   specs
-  |> List.concat_map definitions_for_spec
+  |> List.concat_map (definitions_for_spec_with_options options)
+  |> List.filter (fun definition -> is_code_mode_nested_tool definition.name)
+  |> List.map (fun definition ->
+         match catalog_format with
+         | Legacy -> augment_tool_definition definition options.composition
+         | Structured ->
+             {
+               definition with
+               signature =
+                 Some
+                   (render_code_mode_signature definition
+                      options.composition);
+             })
+  |> sort_dedup_definitions
+
+(* collect_code_mode_exec_prompt_tool_definitions: no
+   augmentation, the exec prompt renders samples itself *)
+let collect_code_mode_exec_prompt_tool_definitions specs options =
+  specs
+  |> List.concat_map (definitions_for_spec_with_options options)
   |> List.filter (fun definition -> is_code_mode_nested_tool definition.name)
   |> sort_dedup_definitions
+
+let collect_code_mode_tool_definitions specs =
+  collect_code_mode_tool_definitions_with_options specs
+    default_schema_options Legacy
 
 (* prepare_code_mode_tool_definitions: cached definitions stay
    borrowed; rendered schemas are dropped after augmentation *)
@@ -306,20 +522,23 @@ let prepare_definitions (definitions : tool_definition list) : tool_definition l
    before the declaration block *)
 let split_tool_declaration description signature =
   match signature with
-  | None -> (description, "")
-  | Some _ -> (
-      let marker = "\n```ts\n" in
-      let rec find i =
-        if i + String.length marker > String.length description then None
-        else if String.sub description i (String.length marker) = marker then
-          Some i
-        else find (i + 1)
+  | Some _ -> (description, "")
+  | None ->
+      let header = declaration_header in
+      let rec find_last i found =
+        if i + String.length header > String.length description then found
+        else
+          find_last (i + 1)
+            (if String.sub description i (String.length header) = header
+             then Some i
+             else found)
       in
-      match find 0 with
-      | Some index ->
-          ( String.sub description 0 index,
-            String.sub description index (String.length description - index) )
-      | None -> (description, ""))
+      (match find_last 0 None with
+       | Some index ->
+           ( String.sub description 0 index,
+             String.sub description index
+               (String.length description - index) )
+       | None -> (description, ""))
 
 let description_with_instructions description signature instructions =
   let text, declaration = split_tool_declaration description signature in

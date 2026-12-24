@@ -699,6 +699,8 @@ let rec schema_of_json (value : Json.t) : Spec.json_schema =
         all_of = variants "allOf";
         defs = table "$defs";
         definitions = table "definitions";
+        code_mode_hints = [];
+        mcp_input_schema_max_bytes = None;
       }
   | _ -> Spec.empty_schema
 
@@ -876,10 +878,22 @@ let parse_external_tool_input_schema_result ?max_bytes input_schema =
   in
   if not (schema_deserialize_ok value) then Error unsupported_schema_error
   else
-    match
-      validate_tool_input_schema input_schema (schema_of_json value)
-        (Some budget)
-    with
+    let schema =
+      {
+        (schema_of_json value) with
+        Spec.code_mode_hints =
+          List.map
+            (fun hint ->
+              {
+                Spec.hint_path = hint_pointer hint;
+                hint_inferred_type = hint.inferred_type;
+                hint_minimum = hint.minimum;
+                hint_maximum = hint.maximum;
+              })
+            hints;
+      }
+    in
+    match validate_tool_input_schema input_schema schema (Some budget) with
     | Ok schema -> Ok (schema, hints)
     | Error e -> Error e
 
