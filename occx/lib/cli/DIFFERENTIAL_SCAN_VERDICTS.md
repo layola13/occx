@@ -1452,3 +1452,111 @@ os-error suffix (sandbox track); apply_patch argv0 no-arg
 two-line usage exit 2 (Daemon_helper_bodies supply exists,
 bin prints one line exit 1); tools/sandbox execpolicy
 parse-error starlark wording (unchanged).
+
+## Fix round 10 (2026-12-24, T3 cli) + pass-11 acceptance
+
+Baseline: pass-10 cli 397 registered (一致 198, 版本漂移 101,
+真不同 44, blocked-live 54), head fc540bd5.  Probes: isolated
+CODEX_HOME under ~/workspace/occx-scan-home/cli10 (fresh home
+per case in matrix 2), stdin closed, dead proxy 127.0.0.1:18301,
+TERM=xterm-256color, cwd /tmp; oracle 0.164.0-alpha.9 vs occx
+main.exe at fc540bd5 for the acceptance matrix, cli selftest
+for the new arms (467 checks).
+
+Pass-11 acceptance measured:
+
+- startup-print-ok 真不同 -> 一致: app-server
+  --print-startup-config byte-exact (119B JSON line, rc0), and
+  with --startup-sign-out likewise.  Root wiring landed.
+- sandbox empty command reclassified: oracle panics rc101
+  ("No command specified to execute.", linux_run_main.rs:152)
+  but source 52baeae debug_sandbox.rs:594 contexts the empty
+  command ("sandbox command must not be empty", anyhow rc1),
+  which is exactly occx.  That component is 版本漂移, not a
+  true diff; do not add a panic shape (it would regress the
+  source).  sandbox-launch-entries stays 真不同 only for the
+  unknown-command execvp panic: occx line 1826 matches source,
+  but the "(os error 2)" suffix is missing (sandbox track).
+- Integration/exec surfaces re-measured byte-exact: login
+  status/logout, mcp list/list --json/get/remove/login/logout,
+  plugin list/list --json/marketplace list, queue/archive/
+  delete not-found, update refusal, features enable/disable,
+  review --uncommitted trust error, exec resume/fork trust
+  error, remote-control pair/stop, app-server proxy connect
+  error, responses-api-proxy empty key, migrate-rollouts
+  --json empty, sandbox echo.  Suite entries stay 真不同:
+  features list and debug models catalogs are source-newer
+  (drift, config/provider), doctor binary still subset
+  (3293B vs 14766B JSON), debug prompt-input still stub
+  (root/provider prompt construction), exec turn still
+  auth-preempted (root/provider), unarchive oracle hangs
+  >6s on a fresh home where occx errors immediately
+  (daemon-start behaviour, appserver/root).
+
+Cli-side fixes this round (deep-scan guard matrix):
+
+- Exec -C canonicalize (exec/src/lib.rs run_main): after -c
+  override parsing, before config load/prompt/trust, a missing
+  -C path bails "Error: No such file or directory (os error
+  2)" for plain/resume/fork/review; a regular file
+  canonicalises and proceeds to the trust check.  Previously
+  occx printed the stdin notice + trust error (or the resume
+  stdin-prompt error).
+- exec-server --listen validation (transport.rs
+  parse_listen_url): bogus/http URLs bail unsupported, ws://
+  non-socket-addr bails invalid websocket, stdio/stdio:///
+  stdio-mux and ws://IP:PORT delegate to serving.  Source
+  wording includes stdio-mux; oracle predates it (drift).
+  Previously the stub message.
+- Plugin marketplace remove/upgrade unknown-name arms
+  (marketplace_remove.rs / manager.rs): remove bails
+  "marketplace `X` is not configured or installed", upgrade
+  bails "marketplace `X` is not configured as a Git
+  marketplace", upgrade with none configured prints the empty
+  human line / pretty JSON.  Configured names delegate.
+  Previously the stub message.
+- execpolicy check rules-file read via Unix errno: a
+  directory now causes "Is a directory (os error 21)" (was
+  "Invalid argument"); missing file unchanged byte-exact.
+- debug models compact JSON: driver minifies the provider
+  catalog (serde_json::to_writer + newline, string contents
+  untouched); catalog content remains provider drift.
+
+Verdict flips measured (pass-11):
+
+- 真不同 -> 一致 (1): startup-print-ok.
+
+New findings registered this round (5, all fixed same round):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| exec-cd-canonicalize | 一致 | exec-tests | missing -C bails io error pre-trust, plain/resume/review byte-exact vs oracle |
+| exec-server-listen-parse | 一致 | exec-server-cli | unsupported/invalid listen wording; stdio-mux suffix is source drift |
+| marketplace-remove-upgrade-unknown | 一致 | subcommand-output | unknown remove/upgrade + empty upgrade byte-exact vs oracle |
+| execpolicy-rules-directory-read | 一致 | execpolicy | --rules /tmp cause Is a directory (os error 21) byte-exact |
+| debug-models-compact-json | 一致 | subcommand-output | compact to_writer shape; catalog content drift remains provider |
+
+Counts: cli true 44 -> 43 net (-1 to 一致, +0 new true),
+registered 397 -> 402 (一致 204, 版本漂移 101, 真不同 43,
+blocked-live 54).  Remaining true clusters: integration
+suites (12) + exec tests (7) turn surfaces, doctor binary
+assembly adoption (3 + dns), standalone/root wiring (6),
+sandbox launch (2; empty-command component now drift,
+execvp suffix sandbox-owned), startup identity/oauth (2,
+print-ok flipped), miniz/serde goldens (2), broken-pipe /
+arg0 / legacy-keys / execpolicy parse wording
+(tools/root/sandbox).  Registry .ml tables not synced this
+round (verdict md is the record, as in rounds 1-9).
+
+Root supply needed (coordinator): bin doctor effect adopt
+Doctor_assembly.outcome_of_matches_supplied (unchanged) --
+flips doctor-human-report/doctor-json-report/
+env-proxy-both-cases; exec auth_ready should not pre-empt
+the turn for unauthenticated exec/review (unchanged);
+debug prompt-input arm needs the prompt-construction effect
+(stub today, oracle 63368B pretty JSON); sandbox execvp
+panic "(os error N)" suffix (sandbox track; empty-command
+panic is oracle drift, do not implement); apply_patch argv0
+two-line usage exit 2 (unchanged); tools/sandbox execpolicy
+parse-error starlark wording (unchanged); unarchive fresh-
+home daemon-start hang vs occx immediate error (appserver).

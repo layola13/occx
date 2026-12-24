@@ -53,6 +53,32 @@ let anyhow_error msg = ran ~stderr:("Error: " ^ msg ^ "\n") 1
 let anyhow_error_caused msg cause =
   ran ~stderr:("Error: " ^ msg ^ "\n\nCaused by:\n    " ^ cause ^ "\n") 1
 
+(* Rust io::Error Display: "<strerror> (os error <errno>)". *)
+let os_error_display err =
+  let errno =
+    match err with
+    | Unix.ENOENT -> 2
+    | Unix.EACCES -> 13
+    | Unix.ECONNREFUSED -> 111
+    | Unix.ENOTDIR -> 20
+    | Unix.EISDIR -> 21
+    | Unix.EINVAL -> 22
+    | Unix.ENAMETOOLONG -> 36
+    | Unix.EPIPE -> 32
+    | Unix.ENOTCONN -> 107
+    | Unix.ELOOP -> 40
+    | _ -> 0
+  in
+  let msg = Unix.error_message err in
+  let msg =
+    if msg = "" then msg
+    else
+      String.make 1 (Char.uppercase_ascii msg.[0])
+      ^ String.sub msg 1 (String.length msg - 1)
+  in
+  if errno = 0 then msg
+  else Printf.sprintf "%s (os error %d)" msg errno
+
 type login_status =
   [ `Chatgpt
   | `Access_token
@@ -404,6 +430,19 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
     with
     | Error err -> bare_exit (Logic.error_parsing_overrides err)
     | Ok _ -> (
+        (* canonicalize cwd after -c parse, before config load;
+           missing -C bails bare io error, a file canonicalises. *)
+        match
+          match Clap.get_one m "cwd" with
+          | None -> Ok ()
+          | Some dir -> (
+              match Unix.stat dir with
+              | _ -> Ok ()
+              | exception Unix.Unix_error (err, _, _) ->
+                  Error (os_error_display err))
+        with
+        | Error msg -> bail msg
+        | Ok () -> (
         match fx.load_config m with
         | Error err -> bare_exit err
         | Ok warnings -> (
@@ -623,7 +662,7 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
                           else (
                             match fx.auth_ready () with
                             | Error msg -> bail msg
-                            | Ok () -> Exec_proceed { prompt; cwd })))
+                            | Ok () -> Exec_proceed { prompt; cwd }))))
 
 (* ---- root dispatch guards (cli/src/main.rs dispatch_cli) ----
 
@@ -843,14 +882,27 @@ let run_execpolicy_check (effects : effects) (m : Clap.matches) =
   let command = Clap.get_positionals m "command" in
   let pretty = Clap.get_flag m "pretty" in
   let read_rules path =
-    try
-      let ic = open_in_bin path in
-      let len = in_channel_length ic in
-      let buf = Bytes.create len in
-      really_input ic buf 0 len;
-      close_in ic;
-      Ok (path, Bytes.to_string buf)
-    with Sys_error msg -> Error (path, msg)
+    (* fs::read: directory read fails EISDIR, bare io cause. *)
+    match Unix.openfile path [ Unix.O_RDONLY ] 0 with
+    | exception Unix.Unix_error (err, _, _) ->
+        Error (path, os_error_display err)
+    | fd -> (
+        let buf = Buffer.create 4096 in
+        let chunk = Bytes.create 8192 in
+        let rec loop () =
+          match Unix.read fd chunk 0 (Bytes.length chunk) with
+          | 0 -> Ok (path, Buffer.contents buf)
+          | n ->
+              Buffer.add_subbytes buf chunk 0 n;
+              loop ()
+        in
+        match loop () with
+        | result ->
+            Unix.close fd;
+            result
+        | exception Unix.Unix_error (err, _, _) ->
+            Unix.close fd;
+            Error (path, os_error_display err))
   in
   let rec read_all acc = function
     | [] -> Ok (List.rev acc)
@@ -860,21 +912,7 @@ let run_execpolicy_check (effects : effects) (m : Clap.matches) =
         | Error e -> Error e)
   in
   match read_all [] rules with
-  | Error (path, msg) ->
-      (* Sys_error carries "<path>: No such file or directory";
-         upstream cause is the bare OS error. *)
-      let cause =
-        match String.index_opt msg ':' with
-        | Some i when String.sub msg 0 i = path ->
-            let rest =
-              String.trim
-                (String.sub msg (i + 1) (String.length msg - i - 1))
-            in
-            if rest = "No such file or directory" then
-              "No such file or directory (os error 2)"
-            else rest
-        | _ -> msg
-      in
+  | Error (path, cause) ->
       anyhow_error_caused ("failed to read policy at " ^ path) cause
   | Ok rule_files -> (
       match
@@ -969,6 +1007,37 @@ let run_plugin (effects : effects) (m : Clap.matches) =
         match effects.marketplace_list_output ~json:(Clap.get_flag m "json") with
         | Ok out -> ran ~stdout:out 0
         | Error msg -> anyhow_error msg)
+  | [ "codex"; "plugin"; "marketplace"; "remove" ] -> (
+      (* marketplace_remove.rs: unconfigured bails, else delegate. *)
+      let name =
+        Option.value (Clap.get_positional m "marketplace_name") ~default:""
+      in
+      if List.mem name (effects.marketplace_names ()) then Not_cli_owned
+      else
+        anyhow_error
+          (Printf.sprintf
+             "marketplace `%s` is not configured or installed" name))
+  | [ "codex"; "plugin"; "marketplace"; "upgrade" ] -> (
+      (* manager.rs upgrade: unknown / empty-configured arms. *)
+      match Clap.get_positional m "marketplace_name" with
+      | Some name ->
+          if List.mem name (effects.marketplace_names ()) then
+            Not_cli_owned
+          else
+            anyhow_error
+              (Printf.sprintf
+                 "marketplace `%s` is not configured as a Git marketplace"
+                 name)
+      | None ->
+          if effects.marketplace_names () <> [] then Not_cli_owned
+          else if Clap.get_flag m "json" then
+            ran
+              ~stdout:
+                "{\n  \"selectedMarketplaces\": [],\n  \
+                 \"upgradedRoots\": [],\n  \"errors\": []\n}\n"
+              0
+          else
+            ran ~stdout:"No configured Git marketplaces to upgrade.\n" 0)
   | [ "codex"; "plugin"; ("add" | "remove") ] -> (
       (* parse_plugin_selection (plugin_cmd.rs): the selector
          validation is cli-owned; a valid selection needs the
@@ -1414,30 +1483,6 @@ let websocket_auth_guard (m : Clap.matches) =
    app-server-control.sock) and relay bytes stdio <-> socket.
    Connect failure is the anyhow chain; the relay itself streams
    (outcome stdout stays empty, bytes go straight to stdout). *)
-let os_error_display err =
-  let errno =
-    match err with
-    | Unix.ENOENT -> 2
-    | Unix.EACCES -> 13
-    | Unix.ECONNREFUSED -> 111
-    | Unix.ENOTDIR -> 20
-    | Unix.EISDIR -> 21
-    | Unix.EINVAL -> 22
-    | Unix.ENAMETOOLONG -> 36
-    | Unix.EPIPE -> 32
-    | Unix.ENOTCONN -> 107
-    | _ -> 0
-  in
-  let msg = Unix.error_message err in
-  let msg =
-    if msg = "" then msg
-    else
-      String.make 1 (Char.uppercase_ascii msg.[0])
-      ^ String.sub msg 1 (String.length msg - 1)
-  in
-  if errno = 0 then msg
-  else Printf.sprintf "%s (os error %d)" msg errno
-
 let run_app_server_proxy (effects : effects) (m : Clap.matches) =
   let socket_path =
     match Clap.get_one m "socket_path" with
@@ -1703,6 +1748,77 @@ let run_git_credential (effects : effects) (m : Clap.matches) =
           | Ok out -> ran ~stdout:out 0
           | Error msg -> anyhow_error msg)
 
+(* exec-server --listen parse (transport.rs parse_listen_url):
+   stdio/stdio:///stdio-mux and ws://IP:PORT serve; else bail.
+   Oracle predates stdio-mux (unsupported wording drift). *)
+let exec_server_listen_guard (m : Clap.matches) =
+  let valid_socket_addr addr =
+    let host, port =
+      if String.length addr > 0 && addr.[0] = '[' then
+        match String.index_opt addr ']' with
+        | Some i
+          when i + 1 < String.length addr && addr.[i + 1] = ':' ->
+            ( String.sub addr 1 (i - 1),
+              String.sub addr (i + 2) (String.length addr - i - 2) )
+        | _ -> ("", "")
+      else
+        match String.rindex_opt addr ':' with
+        | Some i ->
+            ( String.sub addr 0 i,
+              String.sub addr (i + 1) (String.length addr - i - 1) )
+        | None -> ("", "")
+    in
+    let port_ok =
+      port <> "" && String.for_all (fun c -> c >= '0' && c <= '9') port
+      && (match int_of_string_opt port with Some p -> p <= 65535 | None -> false)
+    in
+    let host_ok =
+      match Unix.inet_addr_of_string host with _ -> true | exception _ -> false
+    in
+    host_ok && port_ok
+  in
+  match Clap.get_one m "listen" with
+  | None | Some ("stdio" | "stdio://" | "stdio-mux") -> Not_cli_owned
+  | Some url
+    when String.length url >= 5 && String.sub url 0 5 = "ws://" ->
+      if valid_socket_addr (String.sub url 5 (String.length url - 5))
+      then Not_cli_owned
+      else
+        anyhow_error
+          (Printf.sprintf
+             "invalid websocket --listen URL `%s`; expected \
+              `ws://IP:PORT`"
+             url)
+  | Some url ->
+      anyhow_error
+        (Printf.sprintf
+           "unsupported --listen URL `%s`; expected `ws://IP:PORT`, \
+            `stdio`, or `stdio-mux`"
+           url)
+
+(* debug models: serde_json::to_writer compact + newline;
+   minify a pretty catalog, string contents untouched. *)
+let compact_json text =
+  let buf = Buffer.create (String.length text) in
+  let n = String.length text in
+  let rec go i in_string escaped =
+    if i < n then
+      let c = text.[i] in
+      if in_string then (
+        Buffer.add_char buf c;
+        go (i + 1) (not (c = '"' && not escaped)) (c = '\\' && not escaped))
+      else if c = '"' then (
+        Buffer.add_char buf c;
+        go (i + 1) true false)
+      else if c = ' ' || c = '\t' || c = '\n' || c = '\r' then
+        go (i + 1) false false
+      else (
+        Buffer.add_char buf c;
+        go (i + 1) false false)
+  in
+  go 0 false false;
+  Buffer.contents buf
+
 let run (effects : effects) ~os (m : Clap.matches) =
   match m.Clap.command_path with
   | [ "codex"; "sandbox"; "uninstall" ] ->
@@ -1735,13 +1851,14 @@ let run (effects : effects) ~os (m : Clap.matches) =
   | [ "codex"; "queue" ] -> run_session_action effects Queue m
   | "codex" :: "remote-control" :: _ -> run_remote_control effects m
   | "codex" :: "app-server" :: _ -> run_app_server effects m
+  | [ "codex"; "exec-server" ] -> exec_server_listen_guard m
   | [ "codex"; "debug"; "clear-memories" ] -> (
       match effects.clear_memories () with
       | Ok out -> ran ~stdout:out 0
       | Error msg -> anyhow_error msg)
   | [ "codex"; "debug"; "models" ] -> (
       match effects.debug_models ~bundled:(Clap.get_flag m "bundled") with
-      | Ok out -> ran ~stdout:out 0
+      | Ok out -> ran ~stdout:(compact_json out ^ "\n") 0
       | Error msg -> anyhow_error msg)
   | [ "codex"; "doctor" ] -> (
       match effects.doctor m with

@@ -1816,6 +1816,63 @@ let () =
      stderr = "" && contains stdout "\"network.env\""
      && not (contains stdout "\"auth.credentials\""));
 
+  (* fix round 10: exec -C canonicalize, exec-server listen,
+     marketplace remove/upgrade, execpolicy directory read,
+     debug models compact JSON *)
+  check "exec missing -C bails before trust"
+    (exits [ "exec"; "-C"; "/nonexistent-occx-dir"; "hi" ]
+       "Error: No such file or directory (os error 2)");
+  check "exec missing -C review bails"
+    (exits
+       [ "exec"; "-C"; "/nonexistent-occx-dir"; "review"; "--uncommitted" ]
+       "Error: No such file or directory (os error 2)");
+  check "exec -C file canonicalises"
+    (match startup [ "exec"; "-C"; "/etc/hosts"; "hi" ] with
+     | Subcommand_driver.Exec_proceed { prompt = "hi"; _ }, _ -> true
+     | _ -> false);
+  check "driver round10 arms"
+    (let run argv =
+       Subcommand_driver.run Subcommand_driver.default_effects ~os:"linux"
+         (expect_parsed "round10 parse" argv) in
+     let is_error argv needle =
+       match run argv with
+       | Subcommand_driver.Ran o ->
+           o.exit_code = 1 && contains o.stderr needle
+       | Not_cli_owned -> false in
+     is_error [ "exec-server"; "--listen"; "bogus" ]
+       "unsupported --listen URL `bogus`; expected `ws://IP:PORT`, \
+        `stdio`, or `stdio-mux`"
+     && is_error [ "exec-server"; "--listen"; "ws://bogus" ]
+          "invalid websocket --listen URL `ws://bogus`"
+     && (match run [ "exec-server"; "--listen"; "stdio" ] with
+         | Not_cli_owned -> true
+         | Ran _ -> false)
+     && is_error [ "plugin"; "marketplace"; "remove"; "nope" ]
+          "marketplace `nope` is not configured or installed"
+     && is_error [ "plugin"; "marketplace"; "upgrade"; "nope" ]
+          "marketplace `nope` is not configured as a Git marketplace"
+     && (match run [ "plugin"; "marketplace"; "upgrade" ] with
+         | Subcommand_driver.Ran o ->
+             o.exit_code = 0
+             && o.stdout = "No configured Git marketplaces to upgrade.\n"
+         | Not_cli_owned -> false)
+     && is_error
+          [ "execpolicy"; "check"; "--rules"; "/tmp"; "--"; "ls" ]
+          "Is a directory (os error 21)");
+  check "debug models compact json"
+    (let effects =
+       { Subcommand_driver.default_effects with
+         Subcommand_driver.debug_models =
+           (fun ~bundled:_ ->
+             Ok "{\n  \"models\": [{\"slug\": \"a b\"}]\n}\n") } in
+     match
+       Subcommand_driver.run effects ~os:"linux"
+         (expect_parsed "debug models parse" [ "debug"; "models" ])
+     with
+     | Subcommand_driver.Ran o ->
+         o.stdout = "{\"models\":[{\"slug\":\"a b\"}]}\n"
+     | Not_cli_owned -> false);
+
   check "git-credential capability/store/ineligible"
     (let run stdin argv =
        let effects =

@@ -3621,3 +3621,32 @@ fork-ephemeral) and against source 52baeae where the oracle
 is older (subagents/cloud/memory flags, bound-open,
 git-credential), per CONTRACT section 7 (drift registered,
 spec not rolled back).
+
+## Differential fix round 10 (2026-12-24, T3 cli)
+
+Pass-11 acceptance + cli-side guard fixes.  Full evidence
+and verdict deltas in DIFFERENTIAL_SCAN_VERDICTS.md (fix
+round 10 section): cli true differences 44 -> 43 net
+(startup-print-ok to 一致 on root wiring, 5 new 一致
+findings fixed same round; registered 402).  Sandbox
+empty-command panic reclassified as oracle drift (source
+debug_sandbox.rs contexts it, occx matches source).
+Selftest 467 checks.
+
+Modules touched: codex_cli_subcommand_driver (exec -C
+canonicalize before config load, exec-server --listen
+parse guard, plugin marketplace remove/upgrade unknown +
+empty arms, execpolicy rules read via Unix errno, debug
+models compact-JSON minify, os_error_display hoisted),
+codex_cli_selftest (round-10 checks).
+
+Reuse: no ococ code carried verbatim this round; fixes are
+transcriptions of upstream exec/src/lib.rs,
+exec-server transport.rs parse_listen_url,
+marketplace_remove.rs / manager.rs upgrade arms and
+debug-models to_writer shape, verified byte-wise against
+the oracle where it has the surface and against source
+52baeae where the oracle is older (stdio-mux wording,
+sandbox empty command), per CONTRACT section 7 (drift
+registered, spec not rolled back).  ococ overlap remains
+registered only, nothing replaced.
