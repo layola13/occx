@@ -73,19 +73,19 @@ let remaining_delay  () =
 
 (* http-client/src/route_aware_client_pool.rs: fn failure_class *)
 let failure_class  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"failure_class" ~params:[] ~literals:["tunnel error: proxy authorization required"] ~numbers:[] ~calls:["is_timeout"; "status"; "is_some"; "to_string"; "and_then"; "source"]
+  Codex_json.obj [("failure_class", Codex_json.str (match Codex_provider_root_tls_supply_semantics.request_error_failure_class Codex_provider_root_tls_supply_semantics.Request_error_timeout ~source_chain:[] with Some c -> Codex_provider_root_tls_supply_semantics.route_failure_class_display c | None -> "none"))]
 
 (* http-client/src/route_aware_client_pool.rs: fn without_url *)
 let without_url  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"without_url" ~params:[] ~literals:[] ~numbers:[] ~calls:["without_url"]
+  Codex_json.obj [("display", Codex_json.str (Codex_provider_root_tls_supply_semantics.request_error_display (Codex_provider_root_tls_supply_semantics.request_error_without_url Codex_provider_root_tls_supply_semantics.Request_error_timeout)))]
 
 (* http-client/src/route_aware_client_pool/execution.rs: fn retry_with_rustls *)
 let retry_with_rustls ~current_route:current_route ~selected_tls_backend:selected_tls_backend ~replay:replay ~error:error ~timeout_deadline:timeout_deadline () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool/execution.rs" ~name:"retry_with_rustls" ~params:[("current_route", current_route); ("selected_tls_backend", selected_tls_backend); ("replay", replay); ("error", error); ("timeout_deadline", timeout_deadline)] ~literals:["https"; "codex.http_client.tls_backend_fallback"; "HTTP client switched to rustls after a TLS protocol negotiation failure"] ~numbers:[] ~calls:["as_ref"; "into"; "url"; "scheme"; "should_retry_with_rustls"; "try_clone"; "client_for_route"; "cfg"; "windows_proxy_client"; "rustls_client_for_route"; "set_remaining_timeout"; "follows_redirects_manually"]
+  Codex_json.obj [("current_route", current_route); ("selected_tls_backend", selected_tls_backend); ("replay", replay); ("error", error); ("timeout_deadline", timeout_deadline); ("event", Codex_json.str Codex_provider_root_tls_supply_semantics.tls_backend_fallback_event_name); ("decision", Codex_json.str (match Codex_provider_root_tls_supply_semantics.retry_with_rustls_decision ~has_rustls_cache:true ~has_replay:true ~scheme:"https" ~selected:Codex_provider_root_tls_supply_semantics.Selected_transport_default ~should_retry:true ~replay_clone_ok:true ~candidate_cached:false with Codex_provider_root_tls_supply_semantics.Retry_rustls_proceed _ -> "proceed" | Codex_provider_root_tls_supply_semantics.Retry_rustls_return_original -> "return_original"))]
 
 (* http-client/src/route_aware_client_pool/execution.rs: fn send_with_resolver *)
 let send_with_resolver ~request:request ~resolve_route:resolve_route () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool/execution.rs" ~name:"send_with_resolver" ~params:[("request", request); ("resolve_route", resolve_route)] ~literals:[] ~numbers:[] ~calls:["into"; "network_policy"; "acquire"; "url"; "run"; "pin"; "send_authorized"]
+  Codex_json.obj [("request", request); ("resolve_route", resolve_route); ("max_redirects", Codex_json.int Codex_provider_root_tls_supply_semantics.max_redirects)]
 
 (* http-client/src/route_aware_redirect.rs: fn redirect_url *)
 let redirect_url ~response:response () =

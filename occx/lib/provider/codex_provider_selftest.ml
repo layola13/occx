@@ -4198,6 +4198,216 @@ let () =
      && T.codex_provider_plugin_root_semantics_registry_count = 32);
 
 
+  check "root tls supply rustls provider and factory reuse key"
+    (let module T = P.Codex_provider_root_tls_supply_semantics in
+     let once = T.rustls_provider_once_create () in
+     T.ensure_rustls_crypto_provider once ~install_result:(Ok ())
+       ~installed_schemes:(Some [ T.required_signature_scheme ])
+     = T.Ensure_installed_aws_lc_rs
+     && T.ensure_rustls_crypto_provider once ~install_result:(Ok ())
+          ~installed_schemes:None
+        = T.Ensure_already_ran
+     && T.ensure_rustls_crypto_provider_once ~install_result:(Error ())
+          ~installed_schemes:None
+        = T.Ensure_preserved_preinstalled
+     && T.ensure_rustls_crypto_provider_once ~install_result:(Ok ())
+          ~installed_schemes:(Some [])
+        = T.Ensure_panic
+            "installed rustls crypto provider must support \
+             ECDSA_NISTP521_SHA512"
+     && T.reusable_default_proxy
+          [ ("HTTP_PROXY", "http://p:1"); ("HTTPS_PROXY", "http://p:2") ]
+          ~manual_proxies_disabled:None
+        = Some T.Proxy_transport_default
+     && T.reusable_default_proxy
+          [ ("ALL_PROXY", "http://p:1") ]
+          ~manual_proxies_disabled:(Some true)
+        = None
+     && T.factory_reuse_key
+          (T.http_client_factory_new T.Respect_system_proxy)
+          ~has_custom_trust:false ~env:[]
+          ~platform:T.Reuse_platform_other
+        = None
+     && T.factory_allows_system_proxy_fallback
+          (T.factory_with_system_proxy_fallback
+             (T.http_client_factory_new T.Reqwest_default))
+     && not
+          (T.factory_allows_system_proxy_fallback
+             (T.factory_with_system_proxy_fallback
+                (T.http_client_factory_new T.Respect_system_proxy))));
+  check "root tls supply route resolution and env precedence"
+    (let module T = P.Codex_provider_root_tls_supply_semantics in
+     T.proxy_resolution_url "wss://example.com/x"
+     = "https://example.com/x"
+     && T.env_proxy_kind_of_request_url "wss://example.com"
+        = T.Env_secure_websocket
+     && (match T.request_origin_parse "https://Example.COM:8443/x" with
+         | Some o ->
+             o.T.origin_host = "example.com" && o.T.origin_port = 8443
+         | None -> false)
+     && (match
+           T.resolve_env_proxy_route
+             [ ("http_proxy", "http://lower:1") ]
+             T.Env_secure_websocket
+         with
+         | T.Route_proxy { url; no_proxy } ->
+             url = "http://lower:1" && no_proxy = None
+         | _ -> false)
+     && T.resolve_proxy_route_with []
+          ~request_url:"https://example.com" ~policy:T.Reqwest_default
+          ~resolve_system:(fun _ _ -> T.System_direct)
+        = T.Route_transport_default
+     && T.resolve_proxy_route_with []
+          ~request_url:"not a url" ~policy:T.Respect_system_proxy
+          ~resolve_system:(fun _ _ -> T.System_proxy "http://p:1")
+        = T.Route_direct
+     && T.outbound_proxy_route_debug
+          (T.Route_proxy { url = "http://u:p@h"; no_proxy = None })
+        = "Proxy { url: \"<redacted>\", no_proxy: \"<redacted>\" }");
+  check "root tls supply proxy cache and no_proxy grammar"
+    (let module T = P.Codex_provider_root_tls_supply_semantics in
+     let key = T.system_proxy_cache_key "https://example.com" in
+     String.length key = 64
+     && T.system_proxy_cache_key "https://example.com" = key
+     && (let cache =
+           T.insert_system_proxy_cache_entry [] ~key
+             ~decision:(T.System_unavailable T.Proxy_resolution_unavailable)
+             ~now:100.
+         in
+         snd
+           (T.cached_system_proxy_decision_from_cache cache ~key
+              ~now:104.)
+         <> None
+         && snd
+              (T.cached_system_proxy_decision_from_cache cache ~key
+                 ~now:106.)
+            = None)
+     && (match T.request_origin_parse "https://api.example.com" with
+         | Some origin ->
+             T.no_proxy_matches_origin ".example.com" origin
+             && T.no_proxy_matches_origin "*.example.com:443" origin
+             && not (T.no_proxy_matches_origin "example.com:8443" origin)
+             && T.no_proxy_matches_origin "*" origin
+         | None -> false)
+     && T.parse_proxy_list "SOCKS5 h:1080; DIRECT" ~target_scheme:"https"
+        = T.Parsed_direct
+     && T.parse_proxy_list "https=proxy.example:8080"
+          ~target_scheme:"https"
+        = T.Parsed_proxy "http://proxy.example:8080"
+     && T.parse_proxy_list "SOCKS h:1080" ~target_scheme:"https"
+        = T.Parsed_unsupported_scheme);
+  check "root tls supply builder arms and terminals"
+    (let module T = P.Codex_provider_root_tls_supply_semantics in
+     let b =
+       T.http_client_builder_new |> T.builder_http2_prior_knowledge
+       |> T.builder_without_pool_idle_timeout
+       |> fun b ->
+       T.builder_build_with_tls b ~root_certificate:true
+         ~client_identity:true
+     in
+     T.base_reqwest_builder_plan b
+     = [
+         "pool_idle_timeout:none";
+         "http2_prior_knowledge";
+         "ensure_rustls_crypto_provider";
+         "use_rustls_tls";
+         "tls_built_in_root_certs:false";
+         "add_root_certificate";
+         "identity";
+         "https_only:true";
+       ]
+     && T.base_reqwest_builder_plan
+          (T.builder_build_with_tls T.http_client_builder_new
+             ~root_certificate:false ~client_identity:true)
+        = [
+            "ensure_rustls_crypto_provider";
+            "use_rustls_tls";
+            "identity";
+            "https_only:true";
+          ]
+     && T.base_reqwest_builder_plan T.http_client_builder_new = []
+     && T.build_for_resolved_route_plan b = T.Resolved_explicit_tls
+     && T.build_for_resolved_route_plan T.http_client_builder_new
+        = T.Resolved_custom_ca_route
+     && (let key =
+           {
+             T.reuse_proxy = T.Proxy_direct;
+             T.reuse_trust = None;
+             T.reuse_fallback_set = false;
+           }
+         in
+         let b = T.builder_with_reuse_key T.http_client_builder_new key in
+         T.build_with_custom_ca_fallback_outcome b ~custom_ca_ok:false
+           ~system_roots_ok:false
+         = T.Fallback_plain_reqwest_new { reuse_key_marked = true }
+         && key.T.reuse_fallback_set));
+  check "root tls supply pool selection and build matrix"
+    (let module T = P.Codex_provider_root_tls_supply_semantics in
+     let pool =
+       T.pool_new
+         (T.http_client_factory_new T.Respect_system_proxy)
+         T.Api
+       |> T.pool_with_tls_backend_fallback
+     in
+     T.pool_follows_redirects_manually pool ~network_policy_managed:false
+     && T.pool_build_kind pool = T.Pool_build_resolved_route
+     && T.pool_build_kind
+          (T.pool_with_legacy_direct_proxy_and_custom_ca_fallback pool)
+        = T.Pool_build_legacy_direct_fallback
+     && T.pool_route_pin
+          (T.pool_with_legacy_direct_proxy_and_custom_ca_fallback pool)
+        = Some T.Route_direct
+     && T.pool_client_selection pool ~route:T.Route_direct
+          ~requires_rustls:true ~rustls_client_cached:true
+        = T.Select_rustls_cached
+     && (let pool =
+           List.fold_left T.pool_insert_client pool
+             (List.init 20 (fun i ->
+                  T.Route_proxy
+                    {
+                      url = "http://p" ^ string_of_int i;
+                      no_proxy = None;
+                    }))
+         in
+         List.length pool.T.pool_clients <= T.max_cached_routes)
+     && T.pool_socket_identity_decision ~stored:(Some (1, 2, 3, 4))
+          ~current:None
+        = `Clear_cache);
+  check "root tls supply execution gates and delegation"
+    (let module T = P.Codex_provider_root_tls_supply_semantics in
+     T.retry_with_rustls_decision ~has_rustls_cache:true
+       ~has_replay:true ~scheme:"https"
+       ~selected:T.Selected_rustls_fallback ~should_retry:true
+       ~replay_clone_ok:true ~candidate_cached:false
+     = T.Retry_rustls_return_original
+     && T.retry_with_rustls_decision ~has_rustls_cache:true
+          ~has_replay:true ~scheme:"https"
+          ~selected:T.Selected_transport_default ~should_retry:true
+          ~replay_clone_ok:true ~candidate_cached:true
+        = T.Retry_rustls_proceed { candidate_cached = true }
+     && not (T.retry_with_rustls_remember ~windows_proxy_pipe:true)
+     && T.set_remaining_timeout ~deadline:(Some 10.) ~now:10.
+        = Error T.Request_error_timeout
+     && T.redirect_loop_decision ~next_scheme:"ftp" ~redirects:0
+          ~same_origin_redirects_only:false ~same_origin:true
+        = T.Redirect_unsupported_scheme "ftp"
+     && T.redirect_loop_decision ~next_scheme:"https"
+          ~redirects:T.max_redirects ~same_origin_redirects_only:false
+          ~same_origin:true
+        = T.Redirect_too_many
+     && T.request_error_failure_class T.Request_error_timeout
+          ~source_chain:[]
+        = Some T.Connect_timeout
+     && T.build_route_aware_error_display
+          (T.Build_error_invalid_proxy_config T.Auth)
+        = "Failed to configure outbound proxy selected for auth"
+     && P.Codex_provider_surface_http.follows_redirects ()
+        = J.bool true
+     && P.Codex_provider_census_transport.failure_class ()
+        = J.obj [ ("failure_class", J.str "connect_timeout") ]
+     && T.codex_provider_root_tls_supply_semantics_registry_count = 40);
+
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

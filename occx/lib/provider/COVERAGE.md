@@ -4189,3 +4189,89 @@ Overlap registered only: SHA-256 reused from
 Codex_encoding_utilities; plugin fetch scope/id validation
 also exists in codex_plugin_fetch; nothing replaced.  ococ
 overlap unchanged.
+
+## Completeness deepening round 5: root supply + TLS supply chain (2026-12-24)
+
+Semantic deepening: new codex_provider_root_tls_supply_semantics
+(1,673 lines, semantic name, <=2000) transcribes the root-supply /
+TLS supply chain the generic engine only pinned, 40 registry
+entries.  utils/rustls-provider ensure_rustls_crypto_provider
+Once state machine (aws-lc-rs install, preinstalled provider
+preserved silently, required ECDSA_NISTP521_SHA512 scheme
+assertion with verbatim panic wording); outbound_proxy root
+supply (ClientRouteClass/RouteFailureClass Display,
+OutboundProxyRoute Debug redaction, HttpClientFactory
+construction/mutators/cookie-aware equality/Debug field set,
+reuse_key gate ladder incl. Windows env completeness and macOS
+reusable_default_proxy + platform trust, resolve_proxy_route /
+async plan / cached route, EnvProxyKind + ws/wss resolution URL,
+env proxy precedence per kind, RequestOrigin parse, system-proxy
+decision cache with 60s/5s TTLs, 256 cap, expiry-first eviction
+and sha256("system-proxy-cache-v1\0" ^ url) key, no_proxy
+matching incl. dot-suffix/port/wildcard, proxy-list token grammar
+incl. DIRECT/directive/socks-unsupported/key=value arms,
+proxy_env_value upper-then-lower empty-ignored,
+BuildRouteAwareHttpClientError wording + io-kind conversion,
+configure_builder_for_resolved_route / concrete-proxy /
+build_reqwest_client_for_route plans); client_builder full state
+and Default, every with_* arm, base_reqwest_builder arm order
+(reuse-key no_proxy, unix socket, windows pipe, pool idle, h2
+prior knowledge, keepalive, TLS backend arm with identity
+forcing rustls + ensure provider, explicit root replacing
+built-in roots, identity https_only, redirect policy incl.
+observed-flag custom policy, connect timeout, cookie store
+factory-vs-new), into_reqwest_parts, reqwest_builder routing,
+terminal methods (build_client, without-request-logging,
+build_with_tls pool+fallback, macOS platform verifier ALPN
+h2/http1.1 no fallback, build_respecting_outbound_proxy_policy
+managed/protected/windows-auth/direct arms,
+build_for_resolved_route explicit-TLS vs custom-CA split,
+build_direct, both deprecated custom-CA fallback terminals with
+verbatim deprecation notes, fallback ladder with reuse-key
+marking and plain reqwest::Client::new() last resort);
+route_aware_client_pool state/constructors, CustomCaFallback and
+SelectedTlsBackend, MAX_CACHED_ROUTES=16 eviction, route pin for
+direct/legacy-direct, unix-socket identity cache clear,
+rustls-cache/route-cache/build selection order, policy x
+fallback build matrix, follows_redirects_manually,
+client_builder_for_route, rustls client builder, pool/request
+error wording, failure_class (timeout, 407, source-chain
+rustls/native-tls + tunnel-authorization scan, route-build arm),
+status/timeout/connect/builder/body/request predicates,
+without_url; execution.rs per-hop decisions (proxy-authorization
+removal on unix socket / route change, private-body redirect
+prevention hop 0 only, manual-redirect logging split), redirect
+gates (scheme, MAX_REDIRECTS=10, same-origin-only),
+retry_with_rustls gate ladder + remember rule (Windows pipe
+destinations never cached), retry_windows_proxy gates incl.
+TimedOut mapping, windows_proxy_client builder,
+set_remaining_timeout.  Thirty-seven registered surface_http /
+census_transport functions now delegate here instead of the
+generic engine (build_client and without-logging variant,
+without_pool_idle_timeout, with_reuse_key, with_redirect_
+tracking, follows_redirects, with_chatgpt_cookies,
+build_respecting_outbound_proxy_policy, build_for_resolved_
+route, with_windows_proxy_pipe, build_direct,
+build_reqwest_client_for_subprocess_tests, reuse_key, the five
+factory mutators/accessors, resolve_proxy_route_async,
+build_reqwest_client_for_route, is_builder, url_mut,
+for_unix_socket, new_without_redirects_or_request_logging,
+with_builder, with_builder_and_initial_route, with_direct_proxy,
+with_legacy_direct_proxy_and_custom_ca_fallback, the four
+chatgpt-cookie pool constructors, failure_class, without_url,
+retry_with_rustls, send_with_resolver).  Missing remains 0: no
+registry entry was removed or renamed, counts unchanged.
+
+Verification: dune build -j 2 (provider selftest target,
+separate build dir under ~/.cache, TMPDIR under ~/.cache; the
+/tmp tmpfs was full) passes; codex_provider_selftest 230 checks
+pass (6 new root/TLS supply checks).  Remaining shallow surface:
+the other registered functions still run through the generic
+engine as computed plans; struct/enum field types remain
+Codex_json.t at the JSON boundary; platform system-proxy
+resolvers (macOS/Windows PAC/WPAD bodies), reqwest Proxy::all /
+NoProxy parsing, and the OpenSSL-vs-rustls ClientHello
+fingerprint remain environment residuals.  Overlap registered
+only: SHA-256 reused from Codex_encoding_utilities; endpoint URL
+validation already lives in codex_http_client; nothing replaced.
+ococ overlap unchanged.

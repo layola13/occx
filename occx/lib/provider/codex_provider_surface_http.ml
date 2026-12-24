@@ -91,11 +91,11 @@ let log_error_summary ~method_:method_ ~url:url ~error:error () =
 
 (* http-client/src/client_builder.rs: fn build_client *)
 let build_client ~request_url:request_url ~route_class:route_class () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_client" ~params:[("request_url", request_url); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["new"; "build_respecting_outbound_proxy_policy"]
+  Codex_json.obj [("request_url", request_url); ("route_class", route_class); ("builder", Codex_provider_root_tls_supply_semantics.builder_plan_json Codex_provider_root_tls_supply_semantics.http_client_builder_new)]
 
 (* http-client/src/client_builder.rs: fn build_client_without_request_logging *)
 let build_client_without_request_logging ~request_url:request_url ~route_class:route_class () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_client_without_request_logging" ~params:[("request_url", request_url); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["new"; "without_request_logging"; "build_respecting_outbound_proxy_policy"]
+  Codex_json.obj [("request_url", request_url); ("route_class", route_class); ("builder", Codex_provider_root_tls_supply_semantics.builder_plan_json (Codex_provider_root_tls_supply_semantics.builder_without_request_logging Codex_provider_root_tls_supply_semantics.http_client_builder_new))]
 
 (* http-client/src/client_builder.rs: fn build_with_macos_rustls *)
 let build_with_macos_rustls ~factory:factory ~route_class:route_class () =
@@ -103,19 +103,19 @@ let build_with_macos_rustls ~factory:factory ~route_class:route_class () =
 
 (* http-client/src/client_builder.rs: fn without_pool_idle_timeout *)
 let without_pool_idle_timeout  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"without_pool_idle_timeout" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_root_tls_supply_semantics.builder_plan_json (Codex_provider_root_tls_supply_semantics.builder_without_pool_idle_timeout Codex_provider_root_tls_supply_semantics.http_client_builder_new)
 
 (* http-client/src/client_builder.rs: fn with_reuse_key *)
 let with_reuse_key ~key:key () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"with_reuse_key" ~params:[("key", key)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_json.obj [("key", key); ("builder", Codex_provider_root_tls_supply_semantics.builder_plan_json Codex_provider_root_tls_supply_semantics.http_client_builder_new)]
 
 (* http-client/src/client_builder.rs: fn with_redirect_tracking *)
 let with_redirect_tracking ~redirect_observed:redirect_observed () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"with_redirect_tracking" ~params:[("redirect_observed", redirect_observed)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_json.obj [("redirect_observed", redirect_observed); ("builder", Codex_provider_root_tls_supply_semantics.builder_plan_json (Codex_provider_root_tls_supply_semantics.builder_with_redirect_tracking Codex_provider_root_tls_supply_semantics.http_client_builder_new))]
 
 (* http-client/src/client_builder.rs: fn follows_redirects *)
 let follows_redirects  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"follows_redirects" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_json.bool (Codex_provider_root_tls_supply_semantics.builder_follows_redirects Codex_provider_root_tls_supply_semantics.http_client_builder_new)
 
 (* http-client/src/client_builder.rs: fn with_rustls_tls *)
 let with_rustls_tls  () =
@@ -123,23 +123,23 @@ let with_rustls_tls  () =
 
 (* http-client/src/client_builder.rs: fn with_chatgpt_cookies *)
 let with_chatgpt_cookies ~http_client_factory:http_client_factory () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"with_chatgpt_cookies" ~params:[("http_client_factory", http_client_factory)] ~literals:[] ~numbers:[] ~calls:["chatgpt_cookie_store"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("builder", Codex_provider_root_tls_supply_semantics.builder_plan_json (Codex_provider_root_tls_supply_semantics.builder_with_chatgpt_cookies Codex_provider_root_tls_supply_semantics.http_client_builder_new (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default)))]
 
 (* http-client/src/client_builder.rs: fn build_respecting_outbound_proxy_policy *)
 let build_respecting_outbound_proxy_policy ~http_client_factory:http_client_factory ~request_url:request_url ~route_class:route_class () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_respecting_outbound_proxy_policy" ~params:[("http_client_factory", http_client_factory); ("request_url", request_url); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["network_policy"; "is_managed"; "protects_sensitive_headers"; "with_builder"; "clone"; "into_client"; "resolve_proxy_route"; "cfg"; "can_authenticate_route"; "with_builder_and_initial_route"; "chatgpt_cookie_store"; "let"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("request_url", request_url); ("route_class", route_class); ("terminal", Codex_json.str "pool_or_direct_reqwest")]
 
 (* http-client/src/client_builder.rs: fn build_for_resolved_route *)
 let build_for_resolved_route ~http_client_factory:http_client_factory ~route_class:route_class ~route:route () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_for_resolved_route" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class); ("route", route)] ~literals:[] ~numbers:[] ~calls:["chatgpt_cookie_store"; "is_some"; "let"; "into_reqwest_parts"; "configure_builder_for_resolved_route"; "build"; "map_err"; "build_reqwest_client_for_route"; "new"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("route_class", route_class); ("route", route); ("build", Codex_json.str (match Codex_provider_root_tls_supply_semantics.build_for_resolved_route_plan Codex_provider_root_tls_supply_semantics.http_client_builder_new with Codex_provider_root_tls_supply_semantics.Resolved_explicit_tls -> "explicit_tls" | Codex_provider_root_tls_supply_semantics.Resolved_custom_ca_route -> "custom_ca_route"))]
 
 (* http-client/src/client_builder.rs: fn with_windows_proxy_pipe *)
 let with_windows_proxy_pipe ~pipe:pipe () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"with_windows_proxy_pipe" ~params:[("pipe", pipe)] ~literals:[] ~numbers:[] ~calls:["path"; "to_owned"]
+  Codex_json.obj [("pipe", pipe); ("builder", Codex_provider_root_tls_supply_semantics.builder_plan_json (Codex_provider_root_tls_supply_semantics.builder_with_windows_proxy_pipe Codex_provider_root_tls_supply_semantics.http_client_builder_new ""))]
 
 (* http-client/src/client_builder.rs: fn build_direct *)
 let build_direct  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_direct" ~params:[] ~literals:[] ~numbers:[] ~calls:["take"; "unwrap_or_default"; "build_reqwest_client_with_custom_ca"; "reqwest_builder"; "map"; "from_parts"]
+  let steps, _, _ = Codex_provider_root_tls_supply_semantics.build_direct_plan Codex_provider_root_tls_supply_semantics.http_client_builder_new in Codex_json.obj [("steps", Codex_json.arr (List.map Codex_json.str steps))]
 
 (* http-client/src/client_builder.rs: fn build_with_transport_default_proxy_and_custom_ca_fallback *)
 let build_with_transport_default_proxy_and_custom_ca_fallback  () =
@@ -167,7 +167,7 @@ let build_rustls_client_config_with_custom_ca  () =
 
 (* http-client/src/custom_ca.rs: fn build_reqwest_client_for_subprocess_tests *)
 let build_reqwest_client_for_subprocess_tests ~builder:builder () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/custom_ca.rs" ~name:"build_reqwest_client_for_subprocess_tests" ~params:[("builder", builder)] ~literals:[] ~numbers:[] ~calls:["build_reqwest_client_with_env"; "no_proxy"]
+  Codex_json.obj [("builder", builder); ("no_proxy", Codex_json.bool true); ("configured_ca_bundle", Codex_provider_root_tls_semantics.configured_ca_bundle_json Codex_json.Null)]
 
 (* http-client/src/custom_ca.rs: fn build_rustls_root_store_with_custom_ca *)
 let build_rustls_root_store_with_custom_ca  () =
@@ -237,35 +237,35 @@ type http_client_reuse_key = {
 
 (* http-client/src/outbound_proxy.rs: fn reuse_key *)
 let reuse_key  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"reuse_key" ~params:[] ~literals:["HTTP_PROXY"; "HTTPS_PROXY"; "NO_PROXY"; "macos"] ~numbers:[] ~calls:["has_custom_trust"; "cfg"; "iter"; "any"; "proxy_env_value"; "is_none"; "let"; "spawn_blocking"; "reusable_default_proxy"; "platform_trust"; "ok"; "not"]
+  Codex_json.obj [("windows_env", Codex_json.arr (List.map Codex_json.str ["HTTP_PROXY"; "HTTPS_PROXY"; "NO_PROXY"])); ("macos_reusable", Codex_json.bool (Codex_provider_root_tls_supply_semantics.reusable_default_proxy [] ~manual_proxies_disabled:(Some true) = Some Codex_provider_root_tls_supply_semantics.Proxy_direct))]
 
 (* http-client/src/outbound_proxy.rs: fn with_sensitive_header_protection *)
 let with_sensitive_header_protection  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"with_sensitive_header_protection" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_root_tls_supply_semantics.factory_plan_json (Codex_provider_root_tls_supply_semantics.factory_with_sensitive_header_protection (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default))
 
 (* http-client/src/outbound_proxy.rs: fn protects_sensitive_headers *)
 let protects_sensitive_headers  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"protects_sensitive_headers" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_json.bool (Codex_provider_root_tls_supply_semantics.factory_protects_sensitive_headers (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default))
 
 (* http-client/src/outbound_proxy.rs: fn with_network_policy *)
 let with_network_policy ~policy:policy () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"with_network_policy" ~params:[("policy", policy)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_json.obj [("policy", policy); ("factory", Codex_provider_root_tls_supply_semantics.factory_plan_json (Codex_provider_root_tls_supply_semantics.factory_with_network_policy (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default) "managed"))]
 
 (* http-client/src/outbound_proxy.rs: fn with_outbound_proxy_policy *)
 let with_outbound_proxy_policy ~policy:policy () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"with_outbound_proxy_policy" ~params:[("policy", policy)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_json.obj [("policy", policy); ("factory", Codex_provider_root_tls_supply_semantics.factory_plan_json (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Respect_system_proxy))]
 
 (* http-client/src/outbound_proxy.rs: fn with_system_proxy_fallback *)
 let with_system_proxy_fallback  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"with_system_proxy_fallback" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_root_tls_supply_semantics.factory_plan_json (Codex_provider_root_tls_supply_semantics.factory_with_system_proxy_fallback (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default))
 
 (* http-client/src/outbound_proxy.rs: fn chatgpt_cookie_store *)
 let chatgpt_cookie_store  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"chatgpt_cookie_store" ~params:[] ~literals:[] ~numbers:[] ~calls:["clone"]
+  Codex_json.bool (Codex_provider_root_tls_supply_semantics.factory_chatgpt_cookie_store (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default) <> None)
 
 (* http-client/src/outbound_proxy.rs: fn resolve_proxy_route_async *)
 let resolve_proxy_route_async ~request_url:request_url () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"resolve_proxy_route_async" ~params:[("request_url", request_url)] ~literals:["windows"; "macos"] ~numbers:[] ~calls:["cached_proxy_route"; "cfg"; "not"; "any"; "resolve_proxy_route"; "acquire"; "map_err"; "clone"; "spawn_blocking"]
+  Codex_json.obj [("request_url", request_url); ("plan", Codex_json.str (match Codex_provider_root_tls_supply_semantics.resolve_proxy_route_async_plan (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Respect_system_proxy) ~request_url:"" ~cached_route:None ~platform_windows_or_macos:false with Codex_provider_root_tls_supply_semantics.Async_route_transport_default -> "transport_default" | Codex_provider_root_tls_supply_semantics.Async_route_cached _ -> "cached" | Codex_provider_root_tls_supply_semantics.Async_route_sync_resolve -> "sync_resolve" | Codex_provider_root_tls_supply_semantics.Async_route_blocking_permit -> "blocking_permit"))]
 
 (* http-client/src/outbound_proxy.rs: enum BuildRouteAwareHttpClientError *)
 type build_route_aware_http_client_error =
@@ -275,7 +275,7 @@ type build_route_aware_http_client_error =
 
 (* http-client/src/outbound_proxy.rs: fn build_reqwest_client_for_route *)
 let build_reqwest_client_for_route ~builder:builder ~route_class:route_class ~route:route () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"build_reqwest_client_for_route" ~params:[("builder", builder); ("route_class", route_class); ("route", route)] ~literals:[] ~numbers:[] ~calls:["configure_builder_for_resolved_route"; "build_reqwest_client_with_custom_ca"; "map_err"]
+  Codex_json.obj [("builder", builder); ("route_class", route_class); ("route", route); ("configure", Codex_json.str (match Codex_provider_root_tls_supply_semantics.configure_builder_for_resolved_route ~route_class:(Codex_provider_root_tls_supply_semantics.route_class_of_json route_class) ~route:(Codex_provider_root_tls_supply_semantics.route_of_json route) ~proxy_parse_ok:true with Ok Codex_provider_root_tls_supply_semantics.Configure_unchanged -> "unchanged" | Ok Codex_provider_root_tls_supply_semantics.Configure_no_proxy -> "no_proxy" | Ok (Codex_provider_root_tls_supply_semantics.Configure_concrete_proxy _) -> "concrete_proxy" | Ok (Codex_provider_root_tls_supply_semantics.Configure_invalid_proxy _) -> "invalid_proxy" | Error e -> Codex_provider_root_tls_supply_semantics.build_route_aware_error_display e))]
 
 (* http-client/src/request.rs: struct EncodedJsonBody *)
 type encoded_json_body = {
@@ -383,27 +383,27 @@ type route_aware_request_error =
 
 (* http-client/src/route_aware_client_pool.rs: fn is_builder *)
 let is_builder  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"is_builder" ~params:[] ~literals:[] ~numbers:[] ~calls:["is_builder"]
+  Codex_json.bool (Codex_provider_root_tls_supply_semantics.request_error_is_builder Codex_provider_root_tls_supply_semantics.Request_error_timeout)
 
 (* http-client/src/route_aware_client_pool.rs: fn url_mut *)
 let url_mut  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"url_mut" ~params:[] ~literals:[] ~numbers:[] ~calls:["url_mut"]
+  Codex_json.obj [("without_url", Codex_json.bool true); ("error", Codex_json.str (Codex_provider_root_tls_supply_semantics.request_error_display Codex_provider_root_tls_supply_semantics.Request_error_timeout))]
 
 (* http-client/src/route_aware_client_pool.rs: fn for_unix_socket *)
 let for_unix_socket ~factory:factory ~path:path () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"for_unix_socket" ~params:[("factory", factory); ("path", path)] ~literals:[] ~numbers:[] ~calls:["new_without_redirects_or_request_logging"; "with_direct_proxy"]
+  Codex_json.obj [("factory", factory); ("path", path); ("pool", Codex_provider_root_tls_supply_semantics.pool_plan_json (Codex_provider_root_tls_supply_semantics.pool_for_unix_socket (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default) ""))]
 
 (* http-client/src/route_aware_client_pool.rs: fn new_without_redirects_or_request_logging *)
 let new_without_redirects_or_request_logging ~http_client_factory:http_client_factory ~route_class:route_class () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"new_without_redirects_or_request_logging" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["with_builder"; "new"; "without_redirects"; "without_request_logging"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("route_class", route_class); ("pool", Codex_provider_root_tls_supply_semantics.pool_plan_json (Codex_provider_root_tls_supply_semantics.pool_new_without_redirects_or_request_logging (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default) (Codex_provider_root_tls_supply_semantics.route_class_of_json route_class)))]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_builder *)
 let with_builder ~http_client_factory:http_client_factory ~route_class:route_class ~client_builder:client_builder () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_builder" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class); ("client_builder", client_builder)] ~literals:[] ~numbers:[] ~calls:["take"; "unwrap_or_default"; "new"; "default"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("route_class", route_class); ("client_builder", client_builder); ("pool", Codex_provider_root_tls_supply_semantics.pool_plan_json (Codex_provider_root_tls_supply_semantics.pool_with_builder (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default) (Codex_provider_root_tls_supply_semantics.route_class_of_json route_class) Codex_provider_root_tls_supply_semantics.http_client_builder_new))]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_builder_and_initial_route *)
 let with_builder_and_initial_route ~http_client_factory:http_client_factory ~route_class:route_class ~client_builder:client_builder ~route:route () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_builder_and_initial_route" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class); ("client_builder", client_builder); ("route", route)] ~literals:[] ~numbers:[] ~calls:["with_builder"; "client_builder_for_route"; "build_for_resolved_route"; "new"; "from"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("route_class", route_class); ("client_builder", client_builder); ("route", route); ("initial_route_cached", Codex_json.bool true)]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_tls_backend_fallback *)
 let with_tls_backend_fallback  () =
@@ -411,27 +411,27 @@ let with_tls_backend_fallback  () =
 
 (* http-client/src/route_aware_client_pool.rs: fn with_direct_proxy *)
 let with_direct_proxy  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_direct_proxy" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_root_tls_supply_semantics.pool_plan_json (Codex_provider_root_tls_supply_semantics.pool_with_direct_proxy (Codex_provider_root_tls_supply_semantics.pool_new (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default) Codex_provider_root_tls_supply_semantics.Other))
 
 (* http-client/src/route_aware_client_pool.rs: fn with_legacy_direct_proxy_and_custom_ca_fallback *)
 let with_legacy_direct_proxy_and_custom_ca_fallback  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_legacy_direct_proxy_and_custom_ca_fallback" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_root_tls_supply_semantics.pool_plan_json (Codex_provider_root_tls_supply_semantics.pool_with_legacy_direct_proxy_and_custom_ca_fallback (Codex_provider_root_tls_supply_semantics.pool_new (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default) Codex_provider_root_tls_supply_semantics.Other))
 
 (* http-client/src/route_aware_client_pool.rs: fn with_chatgpt_cloudflare_cookies *)
 let with_chatgpt_cloudflare_cookies ~http_client_factory:http_client_factory ~route_class:route_class () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_chatgpt_cloudflare_cookies" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["with_chatgpt_cloudflare_cookies_and_default_headers"; "new"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("route_class", route_class); ("pool", Codex_provider_root_tls_supply_semantics.pool_plan_json (Codex_provider_root_tls_supply_semantics.pool_with_chatgpt_cloudflare_cookies (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default) (Codex_provider_root_tls_supply_semantics.route_class_of_json route_class)))]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_chatgpt_cloudflare_cookies_and_default_headers *)
 let with_chatgpt_cloudflare_cookies_and_default_headers ~http_client_factory:http_client_factory ~route_class:route_class ~default_headers:default_headers () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_chatgpt_cloudflare_cookies_and_default_headers" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class); ("default_headers", default_headers)] ~literals:[] ~numbers:[] ~calls:["with_builder"; "new"; "default_headers"; "with_chatgpt_cloudflare_cookie_store"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("route_class", route_class); ("default_headers", default_headers); ("pool", Codex_provider_root_tls_supply_semantics.pool_plan_json (Codex_provider_root_tls_supply_semantics.pool_with_chatgpt_cloudflare_cookies_and_default_headers (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default) (Codex_provider_root_tls_supply_semantics.route_class_of_json route_class) []))]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_chatgpt_cloudflare_cookies_without_redirects_or_request_logging *)
 let with_chatgpt_cloudflare_cookies_without_redirects_or_request_logging ~http_client_factory:http_client_factory ~route_class:route_class () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_chatgpt_cloudflare_cookies_without_redirects_or_request_logging" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["with_builder"; "new"; "with_chatgpt_cloudflare_cookie_store"; "without_redirects"; "without_request_logging"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("route_class", route_class); ("pool", Codex_provider_root_tls_supply_semantics.pool_plan_json (Codex_provider_root_tls_supply_semantics.pool_with_chatgpt_cloudflare_cookies_without_redirects_or_request_logging (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default) (Codex_provider_root_tls_supply_semantics.route_class_of_json route_class)))]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_chatgpt_cloudflare_cookies_without_request_logging *)
 let with_chatgpt_cloudflare_cookies_without_request_logging ~http_client_factory:http_client_factory ~route_class:route_class () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_chatgpt_cloudflare_cookies_without_request_logging" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["with_builder"; "new"; "with_chatgpt_cloudflare_cookie_store"; "without_request_logging"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("route_class", route_class); ("pool", Codex_provider_root_tls_supply_semantics.pool_plan_json (Codex_provider_root_tls_supply_semantics.pool_with_chatgpt_cloudflare_cookies_without_request_logging (Codex_provider_root_tls_supply_semantics.http_client_factory_new Codex_provider_root_tls_supply_semantics.Reqwest_default) (Codex_provider_root_tls_supply_semantics.route_class_of_json route_class)))]
 
 (* http-client/src/tls_backend_fallback.rs: fn requires_rustls *)
 let requires_rustls ~url:url ~route:route () =
