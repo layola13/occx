@@ -203,6 +203,20 @@
   codex_markdown_table_fence_checks
   codex_activation_key_guard
   codex_additional_dirs_warning
+  codex_safety_buffering_state
+  codex_interrupt_queue
+  codex_turn_lifecycle_state
+  codex_async_question_state
+  codex_service_tier_state
+  codex_model_popup_state
+  codex_composer_edit_history
+  codex_composer_layout_rows
+  codex_bottom_pane_view_contract
+  codex_effort_status_line_transition
+  codex_shortcut_hud_layout
+  codex_app_history_ui
+  codex_markdown_table_key_value
+  codex_style_semantic_surface
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests

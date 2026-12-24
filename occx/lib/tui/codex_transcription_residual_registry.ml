@@ -30,45 +30,65 @@
    codex_activation_key_guard,
    codex_additional_dirs_warning; their registry entries
    are removed, residual is 13,461.
+   Body round two (2026-12-24): 257 more registered
+   declarations moved to semantic 1:1 bodies, main-path
+   whole files, no test-form copying (inline-test
+   declarations stay registered): chatwidget
+   safety_buffering 20, interrupts 15, turn_lifecycle 16,
+   questions 19, service_tiers 18, model_popup_state 17;
+   bottom_pane chat_composer/edit_history 17,
+   chat_composer/composer_layout 13, bottom_pane_view 18,
+   effort_status_line 18, shortcut_hud 13; app/history_ui
+   27; markdown_render/table_key_value 19; style 27.
+   Modules codex_safety_buffering_state,
+   codex_interrupt_queue, codex_turn_lifecycle_state,
+   codex_async_question_state, codex_service_tier_state,
+   codex_model_popup_state, codex_composer_edit_history,
+   codex_composer_layout_rows,
+   codex_bottom_pane_view_contract,
+   codex_effort_status_line_transition,
+   codex_shortcut_hud_layout, codex_app_history_ui,
+   codex_markdown_table_key_value,
+   codex_style_semantic_surface.  Residual is 13,204.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 189
-let declarations_registered_residual = 13461
+let declarations_body_implemented_after_registry = 446
+let declarations_registered_residual = 13204
 let declarations_unregistered = 0
 
-(* Residual by kind after body round (189 implemented:
-   fn 162, const 11, struct 10, enum 6): fn 11796,
-   const 662, struct 608, enum 245, mod 55, type 45,
-   static 43, trait 7. *)
+(* Residual by kind after body rounds (446 implemented:
+   fn 366, const 43, struct 21, enum 15, trait 1):
+   fn 11592, const 630, struct 597, enum 236, mod 55,
+   type 45, static 43, trait 6. *)
 let residual_kinds =
-  [ ("fn", 11796); ("const", 662); ("struct", 608);
-    ("enum", 245); ("mod", 55); ("type", 45);
-    ("static", 43); ("trait", 7) ]
+  [ ("fn", 11592); ("const", 630); ("struct", 597);
+    ("enum", 236); ("mod", 55); ("type", 45);
+    ("static", 43); ("trait", 6) ]
 
 let residual_modules =
   [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 914);
     ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 931);
-    ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 827);
+    ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 800);
     ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 167);
-    ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 853);
-    ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 802);
-    ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 857);
+    ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 805);
+    ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 784);
+    ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 844);
     ("codex_transcription_residual_bottom_pane_unified_exec_footer_to_warnings_view_tests", 49);
-    ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 851);
+    ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 824);
     ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 850);
     ("codex_transcription_residual_app_new_session_tests_to_warnings_tests", 697);
-    ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 895);
+    ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 806);
     ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 902);
-    ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 499);
+    ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 483);
     ("codex_transcription_residual_transcript_history", 725);
     ("codex_transcription_residual_analytics_status", 636);
     ("codex_transcription_residual_terminal_render", 609);
     ("codex_transcription_residual_onboarding_keymap", 463);
-    ("codex_transcription_residual_streaming_markdown", 464);
+    ("codex_transcription_residual_streaming_markdown", 445);
     ("codex_transcription_residual_session_backend", 470) ]
 
 let registered_residual_total =

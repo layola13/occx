@@ -2084,6 +2084,346 @@ let () =
   check "body additional dirs upstream tests"
     (List.for_all (fun (_, f) -> f ())
        Codex_additional_dirs_warning.upstream_tests);
+  check "body safety buffering prompt and hide"
+    (let open Codex_safety_buffering_state in
+     let host =
+       { agent_turn_running = true; last_turn_id = Some "t1";
+         safety_recourse_present = false;
+         side_conversation_active = false;
+         thread_id = Some "thread"; daybreak_enabled = false;
+         daybreak_account_eligible = false;
+         catalog_requires_daybreak = (fun _ -> false);
+         model_display_name = (fun _ -> None) }
+     in
+     let state = safety_buffering_state_default () in
+     record_safety_buffering_turn state ~turn_id:"t1" "turn";
+     state.safety_buffering_prompt <- Some "prompt";
+     let effects =
+       on_model_safety_buffering_updated host state
+         { turn_id = "t1"; show_buffering_ui = true;
+           faster_model = Some "fast" }
+         None
+     in
+     safety_buffering_is_waiting state
+     && List.exists
+          (function
+            | Show_buffering_prompt { items; _ } ->
+                List.map (fun i -> i.name) items
+                = [ "Retry with a faster model";
+                    "Dismiss and keep waiting"; "Learn more" ]
+            | _ -> false)
+          effects
+     && on_model_safety_buffering_updated host state
+          { turn_id = "t1"; show_buffering_ui = false;
+            faster_model = None }
+          None
+        = [ Dismiss_view safety_buffering_prompt_view_id;
+            Restore_reasoning_status_header ]
+     && not (safety_buffering_is_waiting state));
+  check "body interrupt queue flush and resolve"
+    (let open Codex_interrupt_queue in
+     let manager = interrupt_manager_new () in
+     push_user_input manager
+       { user_input_request_id = String_id "a" };
+     push_item_completed manager { item_id = "i1" };
+     let handled = ref [] in
+     let handlers =
+       { handle_exec_approval_now = (fun _ -> ());
+         handle_apply_patch_approval_now = (fun _ -> ());
+         handle_elicitation_request_now = (fun _ _ -> ());
+         handle_request_permissions_now = (fun _ -> ());
+         handle_request_user_input_now =
+           (fun _ -> handled := "prompt" :: !handled);
+         handle_queued_item_started_now = (fun _ -> ());
+         handle_queued_item_completed_now =
+           (fun _ -> handled := "item" :: !handled) }
+     in
+     flush_activity manager handlers;
+     !handled = [ "item" ] && has_pending_prompt manager
+     && has_item_completion manager "i1" = false
+     && remove_resolved_prompt manager
+          (Resolved_user_input { request_id = String_id "a" })
+     && is_empty manager);
+  check "body turn lifecycle question owner"
+    (let open Codex_turn_lifecycle_state in
+     let state = turn_lifecycle_state_new false in
+     record_question_turn state
+       { id = "new"; started_at = Some 200; status = In_progress };
+     record_question_completion state
+       { id = "old"; started_at = Some 100; status = Completed };
+     question_status state "new" = Some In_progress
+     && (mark_budget_limited state "new";
+         take_budget_limited state "new"
+         && not (take_budget_limited state "new"))
+     && (start state 1000; is_running_or_admitted state)
+     && (finish state; not state.agent_turn_running));
+  check "body async questions reconcile"
+    (let open Codex_async_question_state in
+     let editor =
+       { expanded = true; editor_turn_id = Some "t1";
+         unanswered = [ "q1" ]; editor_submission = None;
+         drafts = [];
+         prune_settled_answers =
+           (fun text -> !text = "settled");
+         handles_key_as_editing = (fun _ -> false);
+         skip_would_submit = (fun () -> false);
+         navigate = (fun _ -> false);
+         turn_completed = (fun _ -> true) }
+     in
+     let queue =
+       { queued_user_messages =
+           [ { text = "settled"; source = Question_answer;
+               delivery = Unsent; unconfirmed = false;
+               history_record = None };
+             { text = "keep"; source = Other_source;
+               delivery = Unsent; unconfirmed = false;
+               history_record = None } ];
+         rejected_steers_queue = []; rejected_steer_sources = [];
+         recovered_answers = false; recovered_queue = true;
+         pending_steers = []; user_turn_pending_start = false;
+         submissions_paused = false }
+     in
+     let host =
+       { blocks_direct_input = false; fork_in_progress = false;
+         blocked_thread_view = false;
+         question_input_enabled = true; has_active_modal = false;
+         has_active_view = false; no_modal_or_popup_active = true;
+         last_turn_id = Some "t1"; pending_notification = None;
+         key_chord_reset_requested = false;
+         protects_cloud_draft = false; cloud_input_waiting = false;
+         plan_streaming_in_tui = false; persistent_turn = false;
+         agent_turn_running = true;
+         only_user_shell_commands_running = false;
+         read_only_history = false;
+         has_misalignment_policy_violation = false;
+         question_esc_back = false; block_recovered_recall = false;
+         thread_stream_disconnected = false;
+         edit_queued_message_pressed = (fun _ -> false);
+         prompt_stack_back_pressed = (fun _ -> false);
+         skip_question_pressed = (fun _ -> false);
+         interrupt_turn_pressed = (fun _ -> false);
+         question_turn = None }
+     in
+     can_show_question_editor host
+     && owns_questions host (Some editor) "t1"
+     && needs_question_answer_history (Some editor) queue
+     && (ignore
+           (reconcile_recovered_answers host (Some editor) queue
+              Prune_settled);
+         List.map (fun m -> m.text) queue.queued_user_messages
+         = [ "keep" ]));
+  check "body service tier toggle and speeds"
+    (let open Codex_service_tier_state in
+     let preset =
+       { model = "m1"; display_name = "M1"; show_in_picker = true;
+         service_tiers =
+           [ { tier_id = "priority"; tier_name = "Fast";
+               tier_description = "fast" } ] }
+     in
+     let state =
+       { config_service_tier = None; effective_service_tier = None;
+         model_provider_id = "openai"; fast_default_opt_out = false;
+         fast_mode_feature_enabled = true;
+         service_tier_feature_enabled = (fun _ -> true);
+         current_model_name = "m1"; accepted_effort = Some High;
+         cloud_picker_selection = None; pending_cloud_model = None;
+         thread_id = Some "t"; thread_params_mode = Local;
+         active_mode_kind = Default_mode;
+         status_account_display = Some Api_key;
+         user_turn_pending_or_running = false;
+         no_modal_or_popup_active = true; models = [ preset ];
+         effort_before_persistent = [];
+         persistent_command_description = None;
+         model_display_name_for = (fun m -> m);
+         resolve_effective_service_tier =
+           (fun ~configured ~fast_default_opt_out:_ ~model:_
+                ~models:_ -> configured);
+         resolve_service_tier_update_for_core =
+           (fun ~configured ~fast_default_opt_out:_ ~model:_
+                ~models:_ -> Some configured) }
+     in
+     allows_unadvertised_speed state "flex"
+     && can_toggle_fast_mode_from_keybinding state
+     && (ignore (toggle_fast_mode_from_ui state);
+         current_service_tier state = Some "priority")
+     && (ignore (toggle_fast_mode_from_ui state);
+         current_service_tier state = Some "default")
+     && selected_model state = "m1");
+  check "body model popup slug preservation"
+    (let open Codex_model_popup_state in
+     let catalog =
+       { provider = Some "openai"; catalog_models = [];
+         snapshot_current = true; retained_for_routing = false;
+         shares_cache = true; provider_may_have_changed = false;
+         affected_by_provider_edit = (fun _ -> false);
+         provider_write_locked = false;
+         provider_write_blocks = false }
+     in
+     let state =
+       { config_model_provider_id = "openai";
+         thread_params_mode = Codex_service_tier_state.Local;
+         thread_id = Some "t"; backend = None;
+         provider_revision = 0; model_popup_request_id = Some "r1";
+         daybreak_refresh_pending = false;
+         pending_safety_rewrite = None;
+         cloud_picker_selection_present = false;
+         present_views = [ (model_selection_view_id, 1) ];
+         active_view_id = Some model_selection_view_id;
+         model_popup_model_ids = [ "a"; "b" ];
+         daybreak_enabled = false;
+         restrict_model_picker_to_luna_reserve = false;
+         daybreak_uses_api_key_auth = false;
+         daybreak_account_eligible = false;
+         current_model_name = "a"; persistent_models = [];
+         catalog; new_request_id = (fun () -> "r2") }
+     in
+     let params =
+       { view_id = Some model_selection_view_id; header = "h";
+         items = []; initial_selected_idx = None }
+     in
+     ignore (show_model_selection_view state [ "b"; "a" ] params);
+     params.initial_selected_idx = Some 0
+     && fst (on_models_loaded state "stale" (Ok [])) = false
+     && model_picker_unavailable state = None);
+  check "body composer edit history undo redo"
+    (let open Codex_composer_edit_history in
+     let draft text =
+       { text; cursor = String.length text; text_elements = [];
+         mention_ranges = []; local_image_paths = [];
+         remote_image_urls = []; mention_bindings = [];
+         pending_pastes = [] }
+     in
+     let history = edit_history_default () in
+     history.undo <- [ draft "a" ];
+     (match step history Undo (fun () -> draft "ab") with
+      | Some snapshot -> snapshot.text = "a"
+      | None -> false)
+     && (match step history Redo (fun () -> draft "a") with
+         | Some snapshot -> snapshot.text = "ab"
+         | None -> false)
+     && history_bytes (draft "abc") = 3
+     && max_undo_steps = 64);
+  check "body composer layout footer allocation"
+    (let open Codex_composer_layout_rows in
+     let layout = footer_layout_new (Some 16) 2 1 in
+     let rows = allocate layout 4 2 in
+     rows.status + rows.hints <= 4 && rows.hints >= 1
+     && status_bounds layout 40 4 = (38, status_budget layout 4)
+     && cols_with_margin = 3);
+  check "body bottom pane view defaults"
+    (let open Codex_bottom_pane_view_contract in
+     let view = default_view () in
+     view.presentation () = Inline
+     && not (view.accepts_input_when_disconnected ())
+     && view.try_consume_approval_request { approval_id = "x" }
+        = Some { approval_id = "x" }
+     && view.on_ctrl_c () = Not_handled);
+  check "body effort status transition"
+    (let open Codex_effort_status_line_transition in
+     let transition =
+       transition_new Max
+         (hyperlink_line_of_line (Codex_style.plain_line "status"))
+         ~default_bg:(Some (0, 0, 0))
+         ~default_fg:(Some (255, 255, 255))
+         ~best_color:(fun rgb -> Codex_style.Rgb rgb)
+     in
+     total_ms = 2500
+     && (match
+           render_line transition
+             (Some
+                (hyperlink_line_of_line
+                   (Codex_style.plain_line "new")))
+             20 0
+         with
+         | Some frame -> line_width frame.line <= 20
+         | None -> false)
+     && not (is_finished transition)
+     && ease_out_cubic 1.0 = 1.0);
+  check "body shortcut hud grid"
+    (let open Codex_shortcut_hud_layout in
+     let hud =
+       hud_new ~accent:Codex_style.Blue
+         ~secondary:Codex_style.default_style "Keys"
+         (List.init 6 (fun i ->
+              Codex_style.plain_line
+                (Printf.sprintf "k%d label" i)))
+         [ Codex_style.plain_line "Esc cancel" ]
+     in
+     column_count 70 2 = 2
+     && List.length (body_lines hud 70) = 4
+     && desired_height hud 70 > 4);
+  check "body app history ui dedupe and clear"
+    (let open Codex_app_history_ui in
+     let state =
+       { transcript_cells = []; has_emitted_history_lines = true;
+         overlay_present = true;
+         initial_history_replay_buffer = false;
+         deferred_history_lines = [];
+         scrollback_has_older_history = true;
+         backtrack_render_pending = true;
+         skill_load_warnings = [ "w" ]; warning_dismissed = [];
+         warning_synced_cells = Some 1;
+         usage_history_insertion_blocked = false;
+         pending_rate_limit_reset_hint = None;
+         model_display_name = "m"; current_reasoning_effort = None;
+         cwd = "/tmp"; yolo_mode = false;
+         codex_cli_version = "0"; history_render_mode = "native";
+         only_local_environments = true; ssh_session = false;
+         thread_params_mode = Embedded }
+     in
+     let output =
+       { overlay_transcript = false; redraw = false;
+         print_cell = None; native_width = None;
+         native_inserted = [] }
+     in
+     let notice =
+       { kind = Deprecation_notice "n"; image_linked = false }
+     in
+     ignore (insert_history_cell state output notice);
+     ignore
+       (insert_history_cell state output
+          { kind = Deprecation_notice "n"; image_linked = false });
+     List.length state.transcript_cells = 1
+     && powershell_single_quoted_string "a'b" = "'a''b'"
+     && (ignore (reset_app_ui_state_after_clear state);
+         state.transcript_cells = []
+         && not state.has_emitted_history_lines));
+  check "body markdown kv records"
+    (let open Codex_markdown_table_key_value in
+     let cell text =
+       { lines =
+           [ { line = Codex_style.plain_line text;
+               hyperlinks = []; record_row = None } ] }
+     in
+     should_render_records
+       [ [ cell "averylongtoken" ] ] [ 4 ]
+       [ { kind = Compact } ]
+     && (let lines =
+           render_records [ cell "Name" ]
+             [ [ cell "value" ]; [ cell "other" ] ]
+             [ { kind = Compact } ] (Some 40)
+             Codex_style.default_style Codex_style.default_style
+         in
+         List.length lines = 3
+         && (List.nth lines 0).record_row = Some 1
+         && (List.nth lines 2).record_row = Some 2));
+  check "body style semantic surface"
+    (let open Codex_style_semantic_surface in
+     let env =
+       { default_bg = Some (0, 0, 0);
+         default_fg = Some (255, 255, 255);
+         level = Codex_style.True_color;
+         stdout_level = Codex_style.True_color;
+         themed_accent = None }
+     in
+     accent_color env = Codex_style.Rgb Codex_style.ui_accent
+     && (table_separator_style env).fg
+        = Some (Codex_style.Rgb (51, 51, 51))
+     && (selection_style env).bg <> None
+     && hover_foreground env
+          (Codex_style.Rgb Codex_style.ui_accent)
+          (Codex_style.Rgb (0, 0, 0))
+        <> None);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

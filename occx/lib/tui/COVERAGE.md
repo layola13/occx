@@ -4191,3 +4191,49 @@ markdown_render.rs, keymap.rs,
 bottom_pane/list_selection_view.rs, app_server_session.rs,
 wrapping.rs, diff_render.rs. ococ overlap registered
 only; no replacement.
+
+### Body-implementation round two (tui line, 2026-12-24)
+
+257 more registered declarations moved to semantic 1:1
+bodies (main-path whole files first, completeness before
+correctness, no test-form copying: inline-test declarations
+stay registered); registry entries removed, residual
+13,461 -> 13,204 of 25,710 (12,060 name-present before +
+446 body + 13,204 residual). New modules (semantic names,
+each <= 2000 lines, 4,722 lines total):
+
+- codex_safety_buffering_state (chatwidget/
+  safety_buffering.rs, 20), codex_interrupt_queue
+  (chatwidget/interrupts.rs body, 15),
+  codex_turn_lifecycle_state (chatwidget/turn_lifecycle.rs
+  body, 16), codex_async_question_state (chatwidget/
+  questions.rs, 19), codex_service_tier_state (chatwidget/
+  service_tiers.rs, 18), codex_model_popup_state
+  (chatwidget/model_popup_state.rs, 17).
+- codex_composer_edit_history (bottom_pane/chat_composer/
+  edit_history.rs, 17), codex_composer_layout_rows
+  (bottom_pane/chat_composer/composer_layout.rs, 13),
+  codex_bottom_pane_view_contract (bottom_pane/
+  bottom_pane_view.rs trait defaults, 18),
+  codex_effort_status_line_transition (bottom_pane/
+  effort_status_line.rs, 18), codex_shortcut_hud_layout
+  (bottom_pane/shortcut_hud.rs, 13).
+- codex_app_history_ui (app/history_ui.rs, 27, incl.
+  platform desktop-launch variants),
+  codex_markdown_table_key_value (markdown_render/
+  table_key_value.rs, 19), codex_style_semantic_surface
+  (style.rs body, 27, plus contrast foreground/selection
+  dependency bodies).
+
+Host/widget effects are explicit state records plus ordered
+effect lists; guard order, wording, constants and state
+transitions follow upstream. selftest +14 body checks.
+Remaining residual by kind: fn 11,592, const 630, struct
+597, enum 236, mod 55, type 45, static 43, trait 6.
+Largest remaining main-path clusters: bottom_pane/
+chat_composer.rs, resume_picker.rs, bottom_pane/textarea.rs,
+bottom_pane/mod.rs, markdown_render.rs, keymap.rs,
+bottom_pane/list_selection_view.rs, app_server_session.rs,
+wrapping.rs, diff_render.rs. ococ overlap registered only
+(tui_dialog/tui_input/tui_message/mini/tui_theme shapes
+named in module headers); no replacement.
