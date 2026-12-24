@@ -16,15 +16,15 @@ type chat_gpt_cookie_store = {
 
 (* http-client/src/chatgpt_cloudflare_cookies.rs: fn configured_cookies *)
 let configured_cookies  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/chatgpt_cloudflare_cookies.rs" ~name:"configured_cookies" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_aws_keyring_websocket_root_semantics.configured_cookies_json ()
 
 (* http-client/src/chatgpt_cloudflare_cookies.rs: fn chatgpt_cookie_header *)
 let chatgpt_cookie_header ~uri:uri () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/chatgpt_cloudflare_cookies.rs" ~name:"chatgpt_cookie_header" ~params:[("uri", uri)] ~literals:[] ~numbers:[] ~calls:["chatgpt_cookie_url"; "chatgpt_cookie_store"; "cookies"; "set_sensitive"]
+  Codex_provider_aws_keyring_websocket_root_semantics.chatgpt_cookie_header_json uri
 
 (* http-client/src/chatgpt_cloudflare_cookies.rs: fn store_chatgpt_response_cookies *)
 let store_chatgpt_response_cookies ~uri:uri ~headers:headers () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/chatgpt_cloudflare_cookies.rs" ~name:"store_chatgpt_response_cookies" ~params:[("uri", uri); ("headers", headers)] ~literals:[] ~numbers:[] ~calls:["chatgpt_cookie_url"; "set_cookies"; "get_all"; "iter"]
+  Codex_provider_aws_keyring_websocket_root_semantics.store_chatgpt_response_cookies_json ~uri ~headers
 
 (* http-client/src/chatgpt_cloudflare_cookies.rs: fn chatgpt_cookie_url *)
 let chatgpt_cookie_url ~uri:uri () =
@@ -37,7 +37,7 @@ let chatgpt_cookie_url ~uri:uri () =
 
 (* http-client/src/chatgpt_cloudflare_cookies.rs: fn with_chatgpt_cloudflare_cookie_store *)
 let with_chatgpt_cloudflare_cookie_store ~builder:builder () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/chatgpt_cloudflare_cookies.rs" ~name:"with_chatgpt_cloudflare_cookie_store" ~params:[("builder", builder)] ~literals:[] ~numbers:[] ~calls:["cookie_provider"; "clone"]
+  Codex_provider_aws_keyring_websocket_root_semantics.with_chatgpt_cloudflare_cookie_store_json builder
 
 (* http-client/src/chatgpt_routing_affinity.rs: struct ChatGptRoutingAffinity *)
 type chat_gpt_routing_affinity = {
@@ -47,7 +47,7 @@ type chat_gpt_routing_affinity = {
 
 (* http-client/src/chatgpt_routing_affinity.rs: fn merge_cookie_header *)
 let merge_cookie_header ~uri:uri ~existing:existing () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/chatgpt_routing_affinity.rs" ~name:"merge_cookie_header" ~params:[("uri", uri); ("existing", existing)] ~literals:["; "] ~numbers:[] ~calls:["cookie_header"; "and_then"; "to_str"; "ok"; "into_iter"; "flat_map"; "split"; "map"; "filter"; "is_empty"; "split_once"; "is_some_and"]
+  Codex_provider_aws_keyring_websocket_root_semantics.merge_cookie_header_json ~uri ~existing
 
 (* http-client/src/client.rs: enum HttpClientBackend *)
 type http_client_backend =
@@ -63,31 +63,31 @@ type transport_client = {
 
 (* http-client/src/client.rs: fn new_without_request_logging *)
 let new_without_request_logging ~inner:inner () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"new_without_request_logging" ~params:[("inner", inner)] ~literals:[] ~numbers:[] ~calls:["new"; "without_request_logging"]
+  Codex_provider_aws_keyring_websocket_root_semantics.new_without_request_logging_json inner
 
 (* http-client/src/client.rs: fn has_default_headers *)
 let has_default_headers ~headers:headers () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"has_default_headers" ~params:[("headers", headers)] ~literals:[] ~numbers:[] ~calls:["as_ref"]
+  Codex_provider_aws_keyring_websocket_root_semantics.has_default_headers_json headers
 
 (* http-client/src/client.rs: fn request_logging_enabled *)
 let request_logging_enabled  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"request_logging_enabled" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_aws_keyring_websocket_root_semantics.request_logging_enabled_json ()
 
 (* http-client/src/client.rs: fn apply_default_headers *)
 let apply_default_headers ~headers:headers ~defaults:defaults () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"apply_default_headers" ~params:[("headers", headers); ("defaults", defaults)] ~literals:[] ~numbers:[] ~calls:["keys"; "contains_key"; "get_all"; "append"; "clone"]
+  Codex_provider_aws_keyring_websocket_root_semantics.apply_default_headers_json ~headers ~defaults
 
 (* http-client/src/client.rs: fn execute_without_request_logging *)
 let execute_without_request_logging ~request:request () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"execute_without_request_logging" ~params:[("request", request)] ~literals:[] ~numbers:[] ~calls:["apply_default_headers"; "headers_mut"; "extend"; "trace_headers"; "execute"]
+  Codex_provider_aws_keyring_websocket_root_semantics.execute_without_request_logging_json request
 
 (* http-client/src/client.rs: fn log_response *)
 let log_response ~method_:method_ ~url:url ~response:response () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"log_response" ~params:[("method_", method_); ("url", url); ("response", response)] ~literals:["Request completed"] ~numbers:[] ~calls:["status"; "headers"; "version"]
+  Codex_provider_aws_keyring_websocket_root_semantics.log_response_json ~method_ ~url ~response
 
 (* http-client/src/client.rs: fn log_error_summary *)
 let log_error_summary ~method_:method_ ~url:url ~error:error () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"log_error_summary" ~params:[("method_", method_); ("url", url); ("error", error)] ~literals:["Request failed"] ~numbers:[] ~calls:["status"; "map"; "as_u16"; "is_timeout"; "is_connect"]
+  Codex_provider_aws_keyring_websocket_root_semantics.log_error_summary_json ~method_ ~url ~error
 
 (* http-client/src/client_builder.rs: fn build_client *)
 let build_client ~request_url:request_url ~route_class:route_class () =
@@ -175,15 +175,15 @@ let build_rustls_root_store_with_custom_ca  () =
 
 (* http-client/src/header_map.rs: fn from_http *)
 let from_http ~headers:headers () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/header_map.rs" ~name:"from_http" ~params:[("headers", headers)] ~literals:[] ~numbers:[] ~calls:["ref_cast"]
+  Codex_provider_aws_keyring_websocket_root_semantics.from_http_json headers
 
 (* http-client/src/header_map.rs: fn into_http *)
 let into_http  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/header_map.rs" ~name:"into_http" ~params:[] ~literals:[] ~numbers:["0"] ~calls:[]
+  Codex_provider_aws_keyring_websocket_root_semantics.into_http_json ()
 
 (* http-client/src/header_map.rs: fn record_on *)
 let record_on ~span:span () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/header_map.rs" ~name:"record_on" ~params:[("span", span)] ~literals:[] ~numbers:[] ~calls:["for"; "entries"; "record"]
+  Codex_provider_aws_keyring_websocket_root_semantics.record_on_json span
 
 (* http-client/src/native_roots.rs: struct PlatformTrust *)
 type platform_trust = {
@@ -212,15 +212,15 @@ type network_policy_revision = {
 
 (* http-client/src/network_policy.rs: fn restrict_to_endpoints *)
 let restrict_to_endpoints ~endpoints:endpoints () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/network_policy.rs" ~name:"restrict_to_endpoints" ~params:[("endpoints", endpoints)] ~literals:[] ~numbers:[] ~calls:["new"; "intersection"; "cloned"; "collect"]
+  Codex_provider_aws_keyring_websocket_root_semantics.restrict_to_endpoints_json endpoints
 
 (* http-client/src/network_policy.rs: fn for_current_account *)
 let for_current_account  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/network_policy.rs" ~name:"for_current_account" ~params:[] ~literals:[] ~numbers:[] ~calls:["as_ref"; "map"; "lock_state"]
+  Codex_provider_aws_keyring_websocket_root_semantics.for_current_account_json ()
 
 (* http-client/src/network_policy.rs: fn acquire_for_unsupported_sdk *)
 let acquire_for_unsupported_sdk  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/network_policy.rs" ~name:"acquire_for_unsupported_sdk" ~params:[] ~literals:[] ~numbers:[] ~calls:["is_some"; "acquire_destination"]
+  Codex_provider_aws_keyring_websocket_root_semantics.acquire_for_unsupported_sdk_json ()
 
 (* http-client/src/openai_endpoints.rs: enum OpenAiDestination *)
 type open_ai_destination =
@@ -288,23 +288,23 @@ type encoded_json_body = {
 
 (* http-client/src/request.rs: fn as_bytes *)
 let as_bytes  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"as_bytes" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_aws_keyring_websocket_root_semantics.as_bytes_json ()
 
 (* http-client/src/request.rs: fn shared_bytes *)
 let shared_bytes  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"shared_bytes" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_aws_keyring_websocket_root_semantics.shared_bytes_json ()
 
 (* http-client/src/request.rs: fn with_private_json *)
 let with_private_json ~json:json () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"with_private_json" ~params:[("json", json)] ~literals:[] ~numbers:[] ~calls:["from"; "clone"]
+  Codex_provider_aws_keyring_websocket_root_semantics.with_private_json_json json
 
 (* http-client/src/request.rs: fn omit_from_logs *)
 let omit_from_logs  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"omit_from_logs" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_aws_keyring_websocket_root_semantics.omit_from_logs_json ()
 
 (* http-client/src/request.rs: fn trace_bytes *)
 let trace_bytes  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"trace_bytes" ~params:[] ~literals:["<redacted>"] ~numbers:[] ~calls:["as_ref"; "unwrap_or"]
+  Codex_provider_aws_keyring_websocket_root_semantics.trace_bytes_json ()
 
 (* http-client/src/request.rs: struct PreparedRequestBody *)
 type prepared_request_body = {
@@ -314,27 +314,27 @@ type prepared_request_body = {
 
 (* http-client/src/request.rs: fn with_compression *)
 let with_compression ~compression:compression () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"with_compression" ~params:[("compression", compression)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_aws_keyring_websocket_root_semantics.with_compression_json compression
 
 (* http-client/src/request.rs: fn into_prepared *)
 let into_prepared  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"into_prepared" ~params:[] ~literals:["codex_http_client::transport"] ~numbers:[] ~calls:["clone"; "is_some"; "as_ref"; "from"; "to_vec"; "map_err"; "to_string"; "prepare_wire_body"]
+  Codex_provider_aws_keyring_websocket_root_semantics.into_prepared_json ()
 
 (* http-client/src/request.rs: fn has_private_body *)
 let has_private_body  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"has_private_body" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_aws_keyring_websocket_root_semantics.has_private_body_json ()
 
 (* http-client/src/request.rs: fn prepare_wire_body *)
 let prepare_wire_body  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"prepare_wire_body" ~params:[] ~literals:["request compression cannot be used with raw bodies"] ~numbers:[] ~calls:["clone"; "as_ref"; "to_string"; "encode"; "map_err"; "prepare_encoded_json"]
+  Codex_provider_aws_keyring_websocket_root_semantics.prepare_wire_body_json ()
 
 (* http-client/src/request_builder.rs: fn same_origin_redirects_only *)
 let same_origin_redirects_only  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request_builder.rs" ~name:"same_origin_redirects_only" ~params:[] ~literals:["same-origin redirects require sensitive header protection"] ~numbers:[] ~calls:["protects_sensitive_headers"; "map"; "into"]
+  Codex_provider_aws_keyring_websocket_root_semantics.same_origin_redirects_only_json ()
 
 (* http-client/src/request_builder.rs: fn body_stream *)
 let body_stream ~stream:stream () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request_builder.rs" ~name:"body_stream" ~params:[("stream", stream)] ~literals:[] ~numbers:[] ~calls:["body"; "wrap_stream"]
+  Codex_provider_aws_keyring_websocket_root_semantics.body_stream_json stream
 
 (* http-client/src/request_draft.rs: struct RequestDraft *)
 type request_draft = {
@@ -351,19 +351,19 @@ type header_update =
 
 (* http-client/src/response.rs: fn codex_headers *)
 let codex_headers  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/response.rs" ~name:"codex_headers" ~params:[] ~literals:[] ~numbers:[] ~calls:["from_http"; "headers"]
+  Codex_provider_aws_keyring_websocket_root_semantics.codex_headers_json ()
 
 (* http-client/src/response.rs: fn into_http_response *)
 let into_http_response  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/response.rs" ~name:"into_http_response" ~params:[] ~literals:[] ~numbers:[] ~calls:["into"; "clone"; "map"; "pin"; "revoked"; "boxed"]
+  Codex_provider_aws_keyring_websocket_root_semantics.into_http_response_json ()
 
 (* http-client/src/response.rs: fn error_for_status_ref *)
 let error_for_status_ref  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/response.rs" ~name:"error_for_status_ref" ~params:[] ~literals:[] ~numbers:[] ~calls:["check"; "error_for_status_ref"]
+  Codex_provider_aws_keyring_websocket_root_semantics.error_for_status_ref_json ()
 
 (* http-client/src/response.rs: fn bytes_stream *)
 let bytes_stream  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/response.rs" ~name:"bytes_stream" ~params:[] ~literals:[] ~numbers:[] ~calls:["pin"; "try_unfold"; "bytes_stream"; "run"; "next"; "transpose"; "map"; "map_err"]
+  Codex_provider_aws_keyring_websocket_root_semantics.bytes_stream_json ()
 
 (* http-client/src/route_aware_client_pool.rs: enum RouteAwareClientPoolError *)
 type route_aware_client_pool_error =
@@ -446,27 +446,27 @@ type byte_stream = Codex_json.t
 
 (* http-client/src/transport.rs: fn from_http_client *)
 let from_http_client ~client:client () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/transport.rs" ~name:"from_http_client" ~params:[("client", client)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_aws_keyring_websocket_root_semantics.from_http_client_json client
 
 (* http-client/src/transport.rs: fn from_route_aware_client_pool *)
 let from_route_aware_client_pool ~client:client () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/transport.rs" ~name:"from_route_aware_client_pool" ~params:[("client", client)] ~literals:[] ~numbers:[] ~calls:["new"]
+  Codex_provider_aws_keyring_websocket_root_semantics.from_route_aware_client_pool_json client
 
 (* aws-auth/src/config.rs: fn load_sdk_config *)
 let load_sdk_config ~config:config ~factory:factory () =
-  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/config.rs" ~name:"load_sdk_config" ~params:[("config", config); ("factory", factory)] ~literals:[] ~numbers:[] ~calls:["trim"; "is_empty"; "defaults"; "latest"; "http_client"; "clone"; "as_ref"; "profile_name"; "region"; "new"; "load"]
+  Codex_provider_aws_keyring_websocket_root_semantics.load_sdk_config_json ~config ~factory
 
 (* aws-auth/src/config.rs: fn resolved_region *)
 let resolved_region ~sdk_config:sdk_config () =
-  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/config.rs" ~name:"resolved_region" ~params:[("sdk_config", sdk_config)] ~literals:[] ~numbers:[] ~calls:["region"; "map"; "ok_or"]
+  Codex_provider_aws_keyring_websocket_root_semantics.resolved_region_json sdk_config
 
 (* aws-auth/src/discovery.rs: fn validate_aws_profile *)
 let validate_aws_profile ~profile:profile ~region:region ~factory:factory () =
-  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/discovery.rs" ~name:"validate_aws_profile" ~params:[("profile", profile); ("region", region); ("factory", factory)] ~literals:[] ~numbers:[] ~calls:["profile_credentials_provider"; "provide_credentials"]
+  Codex_provider_aws_keyring_websocket_root_semantics.validate_aws_profile_json ~profile ~region ~factory
 
 (* aws-auth/src/discovery.rs: fn profile_credentials_provider *)
 let profile_credentials_provider ~profile:profile ~region:region ~factory:factory () =
-  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/discovery.rs" ~name:"profile_credentials_provider" ~params:[("profile", profile); ("region", region); ("factory", factory)] ~literals:[] ~numbers:[] ~calls:["without_region"; "with_region"; "new"; "to_string"; "with_http_client"; "http_client"; "builder"; "configure"; "profile_name"; "build"]
+  Codex_provider_aws_keyring_websocket_root_semantics.profile_credentials_provider_json ~profile ~region ~factory
 
 (* aws-auth/src/lib.rs: trait AwsCredentialsProvider *)
 let aws_credentials_provider_methods = [ "credentials" ]
@@ -496,27 +496,27 @@ type aws_auth_context = {
 
 (* aws-auth/src/lib.rs: fn load_with_access_keys *)
 let load_with_access_keys ~config:config ~access_keys:access_keys ~factory:factory () =
-  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/lib.rs" ~name:"load_with_access_keys" ~params:[("config", config); ("access_keys", access_keys); ("factory", factory)] ~literals:["codex-managed-bedrock-access-keys"] ~numbers:[] ~calls:["trim"; "is_empty"; "as_ref"; "clone"; "resolved_region"; "load_sdk_config"; "network_policy"; "new"; "to_string"]
+  Codex_provider_aws_keyring_websocket_root_semantics.load_with_access_keys_json ~config ~access_keys ~factory
 
 (* aws-auth/src/lib.rs: fn load_with_credentials_provider *)
 let load_with_credentials_provider ~config:config ~provider:provider ~factory:factory () =
-  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/lib.rs" ~name:"load_with_credentials_provider" ~params:[("config", config); ("provider", provider); ("factory", factory)] ~literals:[] ~numbers:[] ~calls:["load"; "new"; "clone"]
+  Codex_provider_aws_keyring_websocket_root_semantics.load_with_credentials_provider_json ~config ~provider ~factory
 
 (* aws-auth/src/lib.rs: fn load_profile *)
 let load_profile ~config:config ~factory:factory () =
-  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/lib.rs" ~name:"load_profile" ~params:[("config", config); ("factory", factory)] ~literals:[] ~numbers:[] ~calls:["clone"; "ok_or"; "load"; "new"; "profile_credentials_provider"]
+  Codex_provider_aws_keyring_websocket_root_semantics.load_profile_json ~config ~factory
 
 (* aws-auth/src/lib.rs: fn credentials_provider_error *)
 let credentials_provider_error  () =
-  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/lib.rs" ~name:"credentials_provider_error" ~params:[] ~literals:[] ~numbers:["0"] ~calls:["source"; "map"]
+  Codex_provider_aws_keyring_websocket_root_semantics.credentials_provider_error_json ()
 
 (* aws-auth/src/signing.rs: fn sign_request *)
 let sign_request ~credentials:credentials ~region:region ~service:service ~request:request ~time:time () =
-  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/signing.rs" ~name:"sign_request" ~params:[("credentials", credentials); ("region", region); ("service", service); ("request", request); ("time", time)] ~literals:[] ~numbers:[] ~calls:["iter"; "map"; "as_str"; "to_str"; "map_err"; "new"; "into_iter"; "as_ref"; "clone"; "into"; "builder"; "identity"]
+  Codex_provider_aws_keyring_websocket_root_semantics.sign_request_json ~credentials ~region ~service ~request ~time
 
 (* keyring-store/src/lib.rs: fn into_error *)
 let into_error  () =
-  Codex_provider_surface_semantics.apply ~crate:"keyring-store" ~file:"keyring-store/src/lib.rs" ~name:"into_error" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_aws_keyring_websocket_root_semantics.into_error_json ()
 
 (* websocket-client/src/lib.rs: type ConnectionInner *)
 type connection_inner = Codex_json.t

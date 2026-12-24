@@ -4808,6 +4808,318 @@ let () =
      && T.codex_provider_backend_local_root_semantics_registry_count = 34);
 
 
+  check "http root tls cookies routing and header ids"
+    (let module T = P.Codex_provider_http_root_tls_execution_semantics in
+     T.is_allowed_chatgpt_host "foo.chatgpt.com"
+     && not (T.is_allowed_chatgpt_host "evilchatgpt.com")
+     && not (T.is_allowed_chatgpt_host "foo.chat.openai.com")
+     && (match T.chatgpt_cookie_url "wss://chatgpt.com/backend-api" with
+         | Some url -> T.url_to_string url = "https://chatgpt.com/backend-api"
+         | None -> false)
+     && T.chatgpt_cookie_url "ws://chatgpt.com/backend-api" = None
+     && T.is_allowed_cloudflare_cookie_name "cf_chl_rc_i"
+     && not (T.is_allowed_cloudflare_cookie_name "chatgpt_session")
+     && (let store = T.cloudflare_store_new () in
+         let url =
+           match T.parse_url "https://chatgpt.com/backend-api" with
+           | Some url -> url
+           | None -> assert false
+         in
+         T.cloudflare_set_cookies ~now:0. store url
+           [ "__cflb=west; Path=/; Secure"; "session=secret; Path=/" ];
+         T.cloudflare_cookies ~now:0. store url = Some "__cflb=west"
+         && T.cloudflare_cookies ~now:0. store
+              { url with T.url_scheme = "http" }
+            = None)
+     && (let headers =
+           [ ("set-cookie", T.header_value "__oailb=pin; Path=/api; Secure");
+             ("set-cookie", T.header_value "__cflb=edge; Path=/api; Secure") ]
+         in
+         match
+           T.routing_affinity_from_response ~now:0.
+             "https://chatgpt.com/api" headers
+         with
+         | None -> false
+         | Some affinity ->
+             (match
+                T.merge_cookie_header ~now:0. affinity
+                  "https://chatgpt.com/api"
+                  (Some (T.header_value "__oailb=old; theme=dark"))
+              with
+              | Some merged ->
+                  merged.T.header_sensitive
+                  && T.contains_sub merged.T.header_text "theme=dark"
+                  && not (T.contains_sub merged.T.header_text "__oailb=old")
+              | None -> false)
+             && T.routing_affinity_cookie_header ~now:0. affinity
+                  "https://chatgpt.com/other"
+                = None)
+     && (let headers =
+           [ ("x-request-id", T.header_value "");
+             ("x-oai-request-id", T.header_value "oai-1");
+             ("cf-ray", T.header_value ~sensitive:true "ray-1") ]
+         in
+         T.preferred_request_id headers = Some "oai-1"
+         && T.request_id_summary_display headers = "x-oai-request-id: oai-1"
+         && T.copy_request_id_headers headers
+            = [ ("x-request-id", T.header_value "");
+                ("x-oai-request-id", T.header_value "oai-1");
+                ("cf-ray", T.header_value ~sensitive:true "ray-1") ]));
+  check "http root tls network policy lifecycle"
+    (let module T = P.Codex_provider_http_root_tls_execution_semantics in
+     let controller = T.network_policy_controller_new () in
+     let policy = T.controller_policy controller in
+     let url =
+       match T.parse_url "https://api.example.com/v1" with
+       | Some url -> url
+       | None -> assert false
+     in
+     T.network_policy_acquire policy url = Error T.Denied_unavailable
+     && not (T.controller_publish controller 9L T.Destination_unrestricted)
+     && T.controller_publish controller 0L
+          (T.Destination_restricted [ "api.example.com" ])
+     && (match T.network_policy_acquire policy url with
+         | Error _ -> false
+         | Ok permit ->
+             T.permit_check permit = Ok ()
+             && T.controller_publish controller 0L
+                  (T.Destination_restricted [ "other.example.com" ])
+             && T.permit_check permit = Error T.Denied_revoked)
+     && T.acquire_for_unsupported_sdk policy
+        = Error T.Denied_unsupported_transport
+     && (let narrowed =
+           T.restrict_to_endpoints T.network_policy_unmanaged
+             [ "https://a.example.com/"; "https://b.example.com/" ]
+         in
+         let narrowed =
+           T.restrict_to_endpoints narrowed [ "https://b.example.com/" ]
+         in
+         narrowed.T.policy_endpoints = Some [ "https://b.example.com/" ])
+     && T.network_policy_denied_display T.Denied_revoked
+        = "application network permission was revoked");
+  check "http root tls client request and builder"
+    (let module T = P.Codex_provider_http_root_tls_execution_semantics in
+     let client =
+       T.transport_client_new "reqwest" T.Logging_enabled
+         [ ("x-default", T.header_value "d"); ("x-keep", T.header_value "k") ]
+     in
+     T.apply_default_headers
+       [ ("x-keep", T.header_value "mine") ]
+       client.T.transport_default_headers
+     = [ ("x-keep", T.header_value "mine");
+         ("x-default", T.header_value "d") ]
+     && T.log_response
+          { client with T.transport_logging = T.Logging_disabled }
+          ~method_:"GET" ~url:"https://x.test" ~status:200 ~headers:[]
+          ~version:"HTTP/1.1"
+        = None
+     && (let body =
+           T.with_private_json
+             (T.encoded_json_body_encode (J.obj [ ("a", J.int 1) ]))
+             "{\"a\":1,\"secret\":2}"
+         in
+         T.trace_bytes body = "{\"a\":1}"
+         && T.contains_sub (T.encoded_json_body_debug body) "byte_len"
+         && T.trace_bytes (T.omit_from_logs body) = "<redacted>")
+     && (let request =
+           T.with_compression
+             (T.with_json
+                (T.http_request_new "POST" "https://example.com")
+                (Some (J.obj [ ("model", J.str "test") ])))
+             T.Compression_zstd
+         in
+         match T.into_prepared ~trace_enabled:true request with
+         | Error _ -> false
+         | Ok prepared ->
+             prepared.T.request_compression = T.Compression_none
+             && T.headers_contains prepared.T.request_headers
+                  "content-encoding"
+             && T.headers_contains prepared.T.request_headers "content-type")
+     && T.prepare_wire_body
+          (T.with_compression
+             { (T.http_request_new "POST" "https://example.com") with
+               T.request_body = Some (T.Body_raw "raw") }
+             T.Compression_zstd)
+        = Error "request compression cannot be used with raw bodies"
+     && (let builder =
+           T.builder_direct client "GET" "https://example.com"
+         in
+         (match (T.same_origin_redirects_only builder).T.builder_draft with
+          | Error message ->
+              message
+              = "same-origin redirects require sensitive header protection"
+          | Ok _ -> false)
+         && (match (T.bearer_auth builder "tok").T.builder_draft with
+             | Ok draft ->
+                 (match T.headers_get (T.draft_built_headers draft)
+                          "authorization" with
+                  | Some value ->
+                      value.T.header_text = "Bearer tok"
+                      && value.T.header_sensitive
+                  | None -> false)
+             | Error _ -> false)));
+  check "http root tls transport redirect and retry"
+    (let module T = P.Codex_provider_http_root_tls_execution_semantics in
+     T.retry_after_from_header ~now_wall:0. ~received_at:100. " 30 "
+     = Some 130.
+     && T.retry_after_from_header ~now_wall:0. ~received_at:0.
+          "Thu, 01 Jan 1970 00:01:00 GMT"
+        = Some 60.
+     && T.retry_after_from_header ~now_wall:120. ~received_at:5.
+          "Thu, 01 Jan 1970 00:01:00 GMT"
+        = Some 5.
+     && T.redirect_url ~response_url:"https://a.example.com/x/y"
+          [ ("location", T.header_value "../z?q=1") ]
+        = Some "https://a.example.com/z?q=1"
+     && (match
+           T.redirect_request ~status:303 ~method_:"POST"
+             ~headers:
+               [ ("content-type", T.header_value "application/json");
+                 ("x-keep", T.header_value "1") ]
+             ~version:"HTTP/1.1" ~timeout_ms:None ~replay:None
+             ~next_url:"https://a.example.com/next"
+         with
+         | Some draft ->
+             draft.T.draft_method = "GET"
+             && draft.T.draft_body = None
+             && not
+                  (T.headers_contains (T.draft_built_headers draft)
+                     "content-type")
+         | None -> false)
+     && T.remove_sensitive_headers
+          [ ("authorization", T.header_value "Bearer x");
+            ("x-secret", T.header_value ~sensitive:true "s");
+            ("x-open", T.header_value "o") ]
+          ~previous:"https://a.example.com/" ~next:"https://b.example.com/"
+          ~protect:true
+        = [ ("x-open", T.header_value "o") ]
+     && (match
+           T.insert_referer [] ~previous:"https://a.example.com/p?q=1"
+             ~next:"https://b.example.com/"
+         with
+         | [ ("referer", value) ] -> value.T.header_text = "https://a.example.com/"
+         | _ -> false)
+     && T.bounded_response_bytes ~max_bytes:3 ~content_length:(Some 4) []
+        = Error (T.Transport_too_large 3)
+     && T.bounded_response_bytes ~max_bytes:5 ~content_length:None
+          [ Ok "ab"; Ok "cde" ]
+        = Ok "abcde"
+     && (match
+           T.transport_execute_decision ~status:401 ~url:"https://x.test"
+             ~headers:[] ~retry_after:(Some 9.) ~limit:(Some 10)
+             (Error (T.Transport_network "boom"))
+         with
+         | Error
+             (T.Transport_http
+                { http_status; http_body; http_retry_after; _ }) ->
+             http_status = 401 && http_body = None
+             && http_retry_after = Some 9.
+         | _ -> false)
+     && T.transport_error_display (T.Transport_too_large 7)
+        = "response body exceeds the 7 byte limit");
+  check "aws keyring root supply semantics"
+    (let module T = P.Codex_provider_aws_keyring_websocket_root_semantics in
+     let module H = P.Codex_provider_http_root_tls_execution_semantics in
+     T.aws_auth_error_display T.Aws_empty_service
+     = "AWS service name must not be empty"
+     && T.aws_is_retryable (T.Aws_credentials ("x", Some "provider_error"))
+     && not (T.aws_is_retryable T.Aws_missing_region)
+     && T.discover_aws_profiles ~selected:"work"
+          [ ("default", `Region (Some "us-east-1"));
+            ("work", `Region None); ("gone", `Missing) ]
+        = [ { T.profile_name = "work"; T.profile_region = None };
+            { T.profile_name = "default";
+              T.profile_region = Some "us-east-1" } ]
+     && (let keys =
+           { T.keys_access_key_id = "AKIDEXAMPLE";
+             T.keys_secret_access_key =
+               "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
+             T.keys_session_token = None }
+         in
+         let request =
+           { T.sign_method = "GET";
+             T.sign_url = "https://example.amazonaws.com/?b=2&a=1";
+             T.sign_headers = []; T.sign_body = "" }
+         in
+         match
+           ( T.sign_request ~credentials:keys ~region:"us-east-1"
+               ~service:"service" ~amz_date:"20150830T123600Z"
+               ~date_stamp:"20150830" request,
+             T.sign_request ~credentials:keys ~region:"us-east-1"
+               ~service:"service" ~amz_date:"20150830T123600Z"
+               ~date_stamp:"20150830" request )
+         with
+         | Ok signed, Ok again ->
+             signed = again
+             && (match H.headers_get signed.T.signed_headers "authorization" with
+                 | Some value ->
+                     H.starts_with
+                       "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature="
+                       value.H.header_text
+                 | None -> false)
+         | _ -> false)
+     && T.keyring_error_display (T.Keyring_ambiguous 3)
+        = "Entry is matched by 3 credentials"
+     && T.credential_store_error_source (T.Keyring_bad_encoding "x") = None
+     && T.keyring_failure_reason ~platform:"macos"
+          (T.Keyring_platform_failure ("x", Some (-128)))
+        = Some "user_canceled"
+     && T.keyring_io_kind ~platform:"windows" ~chain:[]
+          (T.Keyring_platform_failure ("x", Some 1460))
+        = "TimedOut"
+     && (let store = T.mock_keyring_new () in
+         T.mock_load store "acct" = Ok None
+         && T.mock_save store "acct" "secret" = Ok ()
+         && T.mock_saved_value store "acct" = Some "secret"
+         && T.mock_delete store "acct" = Ok true
+         && T.mock_delete store "acct" = Ok false)
+     && T.secret_service_read_plan ~has_display:true ~is_ss_credential:true
+          ~target:(Some "default") ~unlocked_count:0 ~locked_count:0
+        = `Entry_get_password);
+  check "websocket tls root supply and delegation"
+    (let module T = P.Codex_provider_aws_keyring_websocket_root_semantics in
+     let module H = P.Codex_provider_http_root_tls_execution_semantics in
+     (match
+        T.new_with_tls_mode ~factory_id:"f" ~explicit_config:(Error "ca")
+          T.Ws_tls_explicit_codex
+      with
+      | Error "ca" -> true
+      | _ -> false)
+     && (match
+           T.new_with_tls_mode ~factory_id:"f" ~explicit_config:(Error "ca")
+             T.Ws_tls_tungstenite_default
+         with
+         | Ok connector -> connector.T.ws_tls_config = None
+         | Error _ -> false)
+     && T.is_loopback_destination "ws://localhost:8080/ws"
+     && T.is_loopback_destination "ws://127.0.0.1/ws"
+     && not (T.is_loopback_destination "wss://example.com/ws")
+     && T.websocket_port "wss://example.com/ws" = Ok 443
+     && T.host_port "::1" 443 = "[::1]:443"
+     && T.proxy_endpoint_parse "https://proxy.example.com"
+        = Ok ("http://proxy.example.com:443/", true)
+     && (match
+           T.happy_eyeballs_order
+             [ ("10.0.0.1", 443); ("10.0.0.2", 443); ("::1", 443);
+               ("10.0.0.3", 443) ]
+         with
+         | Ok ordered ->
+             List.map fst ordered
+             = [ "10.0.0.1"; "::1"; "10.0.0.2"; "10.0.0.3" ]
+         | Error _ -> false)
+     && T.validate_assertion "  token  " = Ok "token"
+     && T.validate_assertion "   " = Error T.Invalid_assertion
+     && P.Codex_provider_surface_http.has_default_headers
+          ~headers:(J.arr []) ()
+        = J.obj [ ("has_default_headers", J.bool true) ]
+     && P.Codex_provider_census_transport.is_retryable ()
+        = J.obj [ ("retryable", J.bool true) ]
+     && P.Codex_provider_surface_http.chatgpt_cookie_header
+          ~uri:(J.str "ws://chatgpt.com/api") ()
+        = J.obj [ ("cookie", J.Null); ("url_allowed", J.bool false) ]
+     && T.codex_provider_http_root_tls_execution_registry_count = 42
+     && H.max_redirects = 10);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

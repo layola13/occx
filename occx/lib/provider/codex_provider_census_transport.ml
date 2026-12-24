@@ -11,18 +11,18 @@
 
 (* aws-auth/src/config.rs: fn credentials_provider *)
 let credentials_provider ~sdk_config:sdk_config () =
-  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/config.rs" ~name:"credentials_provider" ~params:[("sdk_config", sdk_config)] ~literals:[] ~numbers:[] ~calls:["credentials_provider"; "ok_or"]
+  Codex_provider_aws_keyring_websocket_root_semantics.credentials_provider_json sdk_config
 
 (* aws-auth/src/lib.rs: fn is_retryable *)
 let is_retryable  () =
-  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/lib.rs" ~name:"is_retryable" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_aws_keyring_websocket_root_semantics.is_retryable_json ()
 
 (* http-client/src/client.rs: type HttpError *)
 type http_error = Codex_json.t
 
 (* http-client/src/client.rs: fn log_error *)
 let log_error ~method_:method_ ~url:url ~error:error () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"log_error" ~params:[("method_", method_); ("url", url); ("error", error)] ~literals:["Request failed"] ~numbers:[] ~calls:["status"; "map"; "as_u16"]
+  Codex_provider_aws_keyring_websocket_root_semantics.log_error_json ~method_ ~url ~error
 
 (* http-client/src/client_tls.rs: struct HttpClientTlsConfig *)
 type http_client_tls_config = {
@@ -53,23 +53,23 @@ let network_permit_make ~inner () = Codex_json.Obj [("inner", inner)]
 
 (* http-client/src/request.rs: fn body_bytes *)
 let body_bytes  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"body_bytes" ~params:[] ~literals:[] ~numbers:[] ~calls:["clone"; "unwrap_or_default"]
+  Codex_provider_aws_keyring_websocket_root_semantics.body_bytes_json ()
 
 (* http-client/src/request.rs: fn with_json *)
 let with_json ~body:body () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"with_json" ~params:[("body", body)] ~literals:[] ~numbers:[] ~calls:["to_value"; "ok"; "map"]
+  Codex_provider_aws_keyring_websocket_root_semantics.with_json_json body
 
 (* http-client/src/request_builder.rs: fn bearer_auth *)
 let bearer_auth ~token:token () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request_builder.rs" ~name:"bearer_auth" ~params:[("token", token)] ~literals:["Bearer {token}"] ~numbers:[] ~calls:["map"; "from_str"; "map_err"; "to_string"; "set_sensitive"; "push"]
+  Codex_provider_aws_keyring_websocket_root_semantics.bearer_auth_json token
 
 (* http-client/src/retry_after.rs: fn from_header *)
 let from_header ~value:value () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/retry_after.rs" ~name:"from_header" ~params:[("value", value)] ~literals:[] ~numbers:[] ~calls:["now"; "trim"; "is_empty"; "bytes"; "all"; "is_ascii_digit"; "from_secs"; "parse"; "ok"; "parse_http_date"; "duration_since"; "unwrap_or_default"]
+  Codex_provider_aws_keyring_websocket_root_semantics.from_header_json value
 
 (* http-client/src/retry_after.rs: fn remaining_delay *)
 let remaining_delay  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/retry_after.rs" ~name:"remaining_delay" ~params:[] ~literals:[] ~numbers:["0"] ~calls:["saturating_duration_since"; "now"]
+  Codex_provider_aws_keyring_websocket_root_semantics.remaining_delay_json ()
 
 (* http-client/src/route_aware_client_pool.rs: fn failure_class *)
 let failure_class  () =
@@ -89,7 +89,7 @@ let send_with_resolver ~request:request ~resolve_route:resolve_route () =
 
 (* http-client/src/route_aware_redirect.rs: fn redirect_url *)
 let redirect_url ~response:response () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_redirect.rs" ~name:"redirect_url" ~params:[("response", response)] ~literals:[] ~numbers:[] ~calls:["headers"; "get"; "to_str"; "ok"; "url"; "join"]
+  Codex_provider_aws_keyring_websocket_root_semantics.redirect_url_json response
 
 (* http-client/src/transport.rs: struct ReqwestTransport *)
 type reqwest_transport = {
@@ -116,15 +116,15 @@ let mock_keyring_store_make ~credentials () = Codex_json.Obj [("credentials", cr
 
 (* keyring-store/src/lib.rs: fn saved_value *)
 let saved_value ~account:account () =
-  Codex_provider_surface_semantics.apply ~crate:"keyring-store" ~file:"keyring-store/src/lib.rs" ~name:"saved_value" ~params:[("account", account)] ~literals:[] ~numbers:[] ~calls:["lock"; "unwrap_or_else"; "get"; "cloned"; "get_password"; "ok"]
+  Codex_provider_aws_keyring_websocket_root_semantics.saved_value_json account
 
 (* keyring-store/src/lib.rs: fn set_error *)
 let set_error ~account:account ~error:error () =
-  Codex_provider_surface_semantics.apply ~crate:"keyring-store" ~file:"keyring-store/src/lib.rs" ~name:"set_error" ~params:[("account", account); ("error", error)] ~literals:[] ~numbers:[] ~calls:["credential"; "set_error"]
+  Codex_provider_aws_keyring_websocket_root_semantics.set_error_json ~account ~error
 
 (* keyring-store/src/secret_service_read.rs: fn get_password *)
 let get_password ~entry:entry ~service:service ~account:account () =
-  Codex_provider_surface_semantics.apply ~crate:"keyring-store" ~file:"keyring-store/src/secret_service_read.rs" ~name:"get_password" ~params:[("entry", entry); ("service", service); ("account", account)] ~literals:["DISPLAY"; "WAYLAND_DISPLAY"; "target"; "default"; "service"; "username"] ~numbers:[] ~calls:["iter"; "any"; "var_os"; "is_some_and"; "is_empty"; "get_credential"; "get_password"; "get"; "map"; "connect"; "map_err"; "new"]
+  Codex_provider_aws_keyring_websocket_root_semantics.get_password_json ~entry ~service ~account
 
 (* lmstudio/src/lib.rs: const DEFAULT_OSS_MODEL *)
 let default_oss_model = "openai/gpt-oss-20b"
@@ -210,19 +210,19 @@ let web_socket_tls_mode_variants = ["ExplicitCodexTls"; "Rustls"; "TungsteniteDe
 
 (* websocket-client/src/lib.rs: fn new_with_tls_mode *)
 let new_with_tls_mode ~http_client_factory:http_client_factory ~tls_mode:tls_mode () =
-  Codex_provider_surface_semantics.apply ~crate:"websocket-client" ~file:"websocket-client/src/lib.rs" ~name:"new_with_tls_mode" ~params:[("http_client_factory", http_client_factory); ("tls_mode", tls_mode)] ~literals:[] ~numbers:[] ~calls:["build_rustls_client_config_with_custom_ca"; "clone"]
+  Codex_provider_aws_keyring_websocket_root_semantics.new_with_tls_mode_json ~http_client_factory ~tls_mode
 
 (* websocket-client/src/lib.rs: fn routing_affinity *)
 let routing_affinity  () =
-  Codex_provider_surface_semantics.apply ~crate:"websocket-client" ~file:"websocket-client/src/lib.rs" ~name:"routing_affinity" ~params:[] ~literals:[] ~numbers:[] ~calls:["as_ref"]
+  Codex_provider_aws_keyring_websocket_root_semantics.routing_affinity_json ()
 
 (* websocket-client/src/lib.rs: fn with_tcp_nodelay *)
 let with_tcp_nodelay  () =
-  Codex_provider_surface_semantics.apply ~crate:"websocket-client" ~file:"websocket-client/src/lib.rs" ~name:"with_tcp_nodelay" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_aws_keyring_websocket_root_semantics.with_tcp_nodelay_json ()
 
 (* workload-identity/src/assertion.rs: fn read_assertion *)
 let read_assertion ~path:path () =
-  Codex_provider_surface_semantics.apply ~crate:"workload-identity" ~file:"workload-identity/src/assertion.rs" ~name:"read_assertion" ~params:[("path", path)] ~literals:[] ~numbers:["1"] ~calls:["open"; "map_err"; "to_path_buf"; "into"; "new"; "take"; "read_to_end"; "len"; "from_utf8"; "validate_assertion"]
+  Codex_provider_aws_keyring_websocket_root_semantics.read_assertion_json path
 
 let codex_provider_census_transport_registry =
   [

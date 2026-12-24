@@ -4515,3 +4515,110 @@ codes this surface renders.  Overlap registered only: endpoint URL
 and header decisions also exist in codex_backend / codex_http_client,
 semver comparison in the plugin root module; nothing replaced.
 ococ overlap unchanged.
+
+## Completeness deepening round 8: http root supply + TLS execution (2026-12-24)
+
+Semantic deepening: two new modules (semantic names, each
+<=2000 lines: codex_provider_http_root_tls_execution_semantics
+1,939, codex_provider_aws_keyring_websocket_root_semantics
+1,552) transcribe the root-supplied client execution / TLS
+shallow surface the generic engine only pinned, 42 registry
+clusters.  chatgpt_hosts / cloudflare cookies (exact + subdomain
+host allowlist, wss-to-https cookie scope, infrastructure
+cookie allowlist incl. cf_chl_ prefix, scoped jar Domain/Path/
+Secure/Max-Age replacement and path-length ordering, factory
+configured-vs-shared store with sensitive marking) and routing
+affinity (one-of-each 8192-byte pin capture, same-origin +
+same-path replay, merge dropping old routing cookies);
+header_map request-id table, empty/sensitive filtering,
+preferred-id ladder, copy-all-occurrences and summary
+Display/Debug/record fields; network_policy in full
+(destination allows with trailing-dot host, controller
+unavailable/publish stale-revision arms, permit revocation on
+publish/invalidate, restrict-to-endpoints intersection,
+for-current-account, with-account-binding controller/account/
+endpoint non-widening, acquire vs acquire-for-unsupported-sdk
+denial split, permit check/run); client.rs direct/routed
+backend, without-request-logging on both arms, has_default_
+headers equality, apply_default_headers name-suppression,
+trace-header injector drop-invalid/insert, execute log arms
+(Request completed/failed, summary timeout/connect fields);
+request.rs encoded/private/omit-from-logs bodies and Debug
+redaction, prepare_wire_body raw-compression and content-
+encoding conflict wordings, zstd level-3 preparation with
+content-type default, into_prepared private/trace retention
+ladder and compression reset; request_draft header-update
+replay with URL-userinfo Basic auth and prevent-body-redirects,
+request_builder same-origin gate wording, bearer sensitive
+append, json content-type detection, query empty-clearing,
+body/body_stream and send routing; response.rs permit-checked
+error_for_status, permit.run body reads, bytes_stream and
+PolicyBody poll/end/size-hint; retry_after digit vs HTTP-date
+with past-date clamp, route_aware_redirect status/method/body-
+drop table, sensitive-header removal with protection, referer
+downgrade/origin rules; transport.rs/error.rs TransportError
+and StreamError Display, retry_after extraction, map_error /
+map_route_aware_error classification, trace body shapes,
+ReqwestTransport fixed/route-aware send plan, before_deadline,
+bounded response length/chunk limits, execute/stream non-
+success diagnostic-body ladders; aws-auth error Display and
+retryable split, SDK config loader ladder, profile discovery
+selected-first ordering, context loaders (access-keys region
+short-circuit, credentials-provider and profile arms),
+provider-adapter permit + io-kind mapping, SigV4 signing
+(canonical request/query/headers, payload hash, session token,
+derived-key HMAC chain, Authorization assembly) and Smithy
+connector cache/builder/error-kind plan; keyring-store error
+Display/Debug/source hiding, failure_reason incl. macOS codes,
+io-kind classification per platform, load/save/delete trace
+ladders, mock store semantics, headless secret-service read
+ladder; websocket-client TLS mode selection with explicit-CA
+failure propagation, tcp-nodelay, account binding, loopback
+gate wording, connect step order with cookie store on accepted
+and rejected upgrades, connection poll policy/read/write arms,
+dialer route selection, host/port defaults, https proxy
+endpoint 443 capture, proxy TLS config source, Windows 407
+retry gate, loopback address filtering and happy-eyeballs
+family interleaving; workload-identity assertion 16KiB cap,
+trim/NUL validation and read ladder.  All 45 remaining generic
+surface_http functions and all 16 generic census_transport
+functions now delegate here instead of the generic engine
+(configured_cookies, chatgpt_cookie_header, store_chatgpt_
+response_cookies, with_chatgpt_cloudflare_cookie_store,
+merge_cookie_header, new_without_request_logging,
+has_default_headers, request_logging_enabled,
+apply_default_headers, execute_without_request_logging,
+log_response, log_error_summary, from_http, into_http,
+record_on, restrict_to_endpoints, for_current_account,
+acquire_for_unsupported_sdk, as_bytes, shared_bytes,
+with_private_json, omit_from_logs, trace_bytes,
+with_compression, into_prepared, has_private_body,
+prepare_wire_body, same_origin_redirects_only, body_stream,
+codex_headers, into_http_response, error_for_status_ref,
+bytes_stream, from_http_client, from_route_aware_client_pool,
+load_sdk_config, resolved_region, validate_aws_profile,
+profile_credentials_provider, load_with_access_keys,
+load_with_credentials_provider, load_profile,
+credentials_provider_error, sign_request, into_error;
+credentials_provider, is_retryable, log_error, body_bytes,
+with_json, bearer_auth, from_header, remaining_delay,
+redirect_url, saved_value, set_error, get_password,
+new_with_tls_mode, routing_affinity, with_tcp_nodelay,
+read_assertion); surface_http and census_transport now carry
+zero generic-engine bodies.  Missing remains 0: no registry
+entry was removed or renamed, counts unchanged (121 / 42).
+
+Verification: dune build -j 2 (provider selftest target,
+separate build dir under ~/.cache, TMPDIR under ~/.cache)
+passes; codex_provider_selftest 248 checks pass (6 new http
+root/TLS execution checks).  Remaining shallow surface: the
+other registered functions still run through the generic
+engine as computed plans; struct/enum field types remain
+Codex_json.t at the JSON boundary; live effects (HTTP sends,
+socket dials, SDK loads, OS keyring calls, cookie Expires
+parsing) remain decisions over supplied state.  Overlap
+registered only: cookie/header decisions also exist in
+codex_provider_shallow_semantics, zstd encoding in
+codex_compress (reused), base64 in codex_age (reused), SHA-256
+in codex_encoding_utilities (reused); nothing replaced.
+ococ overlap unchanged.
