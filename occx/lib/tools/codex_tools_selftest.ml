@@ -12809,6 +12809,58 @@ let () =
           ~continuation_without_update_plan:"without-plan" 10 None true
         = "10,none,unbounded")
 
+
+(* ---- round 13 test-layer semantics ---- *)
+module Test13_fs =
+  Codex_tools.Codex_file_search_watcher_test_semantics
+module Test13_ep =
+  Codex_tools.Codex_exec_protocol_policy_test_semantics
+module Test13_cm = Codex_tools.Codex_code_mode_test_semantics
+module Test13_goal =
+  Codex_tools.Codex_goal_extension_test_semantics
+module Test13_ue = Codex_tools.Codex_unified_exec_test_semantics
+module Test13_git = Codex_tools.Codex_git_utils_test_semantics
+
+let () =
+  check "test13 bodied occurrences total 367"
+    (Test13_fs.bodied_occurrences + Test13_ep.bodied_occurrences
+     + Test13_cm.bodied_occurrences
+     + Test13_goal.bodied_occurrences
+     + Test13_ue.bodied_occurrences
+     + Test13_git.bodied_occurrences
+     = 367
+     && List.length Test13_fs.all_scenarios = 51
+     && List.length Test13_git.all_scenarios = 70);
+  check "test13 assertion steps total 1476"
+    (Test13_fs.total_steps + Test13_ep.total_steps
+     + Test13_cm.total_steps + Test13_goal.total_steps
+     + Test13_ue.total_steps + Test13_git.total_steps
+     = 1476);
+  check "test13 file-search score scenario verbatim"
+    (let s =
+       Test13_fs.FileSearchSrcLibTests
+       .verify_score_is_none_for_non_match ()
+     in
+     s.is_test && (not s.is_async)
+     && s.steps = [ (Test13_fs.Assert_eq, "score, None") ]
+     && Test13_fs.run ~check:(fun _ _ -> true) s
+     && Test13_fs.count_kind Test13_fs.Assert_eq s = 1);
+  check "test13 every scenario named with source"
+    (List.for_all
+       (fun (s : Test13_cm.scenario) ->
+         s.name <> "" && s.source <> "")
+       Test13_cm.all_scenarios
+     && List.for_all
+          (fun (s : Test13_goal.scenario) ->
+            s.name <> "" && s.source <> "")
+          Test13_goal.all_scenarios
+     && List.exists
+          (fun (s : Test13_ue.scenario) -> s.is_async)
+          Test13_ue.all_scenarios
+     && List.exists
+          (fun (s : Test13_ep.scenario) -> s.is_test)
+          Test13_ep.all_scenarios)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

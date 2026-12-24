@@ -194,3 +194,21 @@ patch/file 39, code-mode 87, shell/git/goal 92); private
 fn absent is now 0.  No private layer remains by this
 census.  ococ overlap registered only, no replacement.
 Selftest 1,466/1,466 (+8).
+
+Deepening round 13 (2026-12-24): test layer opened.
+Fn census over the 18 owning crates: non-test absent
+0; absent fn occurrences are all test/bin/bench/
+test-support, 2,737 entering the round.  Round 13
+bodies 367 (the eight smallest crates complete:
+file-search 23, file-watcher 28, exec-server-protocol
+29, execpolicy 44, code-mode 47, ext/goal 57,
+core/unified_exec 69, git-utils 70) as
+assertion-semantics scenarios, 1,476 ordered steps
+with upstream argument text verbatim.  Absent after:
+2,366 (rmcp-client 664, core/tools 591, codex-mcp
+360, shell-command 205, code-mode-runtime 158, tools
+120, apply-patch 113, code-mode-host 113,
+code-mode-protocol 42; bin 39 / test-support 7 /
+bench 3 included in those crate counts).  ococ
+overlap registered only, no replacement.  Selftest
+1,470/1,470 (+4).

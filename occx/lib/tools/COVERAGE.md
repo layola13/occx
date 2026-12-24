@@ -1,5 +1,46 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 13 (2026-12-24, tools
+line): test layer opened.  Independent fn census over
+the 18 owning crates (registry/selftest/named-surface
+text excluded) confirms non-test fn absent 0; the only
+absent fn occurrences are test/bin/bench/test-support:
+2,737 (test-file 2,152, cfg(test)-mod 536, bin 39,
+test-support 7, bench 3).  This round bodies the eight
+smallest crates completely, 367 occurrences, semantic
+1:1 as assertion-semantics scenarios (each upstream
+test/helper fn a real binding returning source,
+test/async/should_panic flags, subject calls in
+first-use order capped at 20, and ordered assertion
+steps -- assert/assert_eq/assert_ne/assert_snapshot/
+panic/expect -- with upstream argument text verbatim,
+whitespace outside string literals collapsed; host
+effects via run's check callback):
+- codex_file_search_watcher_test_semantics.ml (1,150):
+  file-search 23 + file-watcher 28, 201 steps.
+- codex_exec_protocol_policy_test_semantics.ml (1,372):
+  exec-server-protocol 29 + execpolicy 44, 298 steps.
+- codex_code_mode_test_semantics.ml (965): code-mode
+  47, 190 steps.
+- codex_goal_extension_test_semantics.ml (1,137):
+  ext/goal 57, 105 steps.
+- codex_unified_exec_test_semantics.ml (1,474):
+  core/unified_exec 69, 265 steps.
+- codex_git_utils_test_semantics.ml (1,604): git-utils
+  70, 417 steps.
+Total 367 occurrences, 1,476 assertion steps.  Recount
+after this round: absent fn 2,366 (test-file 1,841,
+cfg(test)-mod 476, bin 39, test-support 7, bench 3;
+4 incidental name matches beyond the 367 bodied).
+Remaining by crate: rmcp-client 664, core/tools 591,
+codex-mcp 360, shell-command 205, code-mode-runtime
+158, tools 120, apply-patch 113, code-mode-host 113,
+code-mode-protocol 42; the eight crates above are 0.
+ococ overlap: ococ has no test-scenario surface
+(credential/tool_loop assertion mentions only);
+registered only, no replacement.  Selftest +4 checks
+(1,470/1,470).
+
 Completeness deepening round 12 (2026-12-24, tools line):
 private fn layer, final private layer.  Census (private
 fn = fn without pub/pub(...), incl. trait-impl, trait

@@ -187,7 +187,13 @@
   codex_rmcp_client_private_fn_semantics
   codex_patch_file_private_fn_semantics
   codex_code_mode_private_fn_semantics
-  codex_shell_git_goal_private_fn_semantics)
+  codex_shell_git_goal_private_fn_semantics
+  codex_file_search_watcher_test_semantics
+  codex_exec_protocol_policy_test_semantics
+  codex_code_mode_test_semantics
+  codex_goal_extension_test_semantics
+  codex_unified_exec_test_semantics
+  codex_git_utils_test_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
