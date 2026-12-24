@@ -4764,6 +4764,108 @@ projection entries, thread_list/find filesystem
 entries, generate default entries, host fact entries,
 image loader entries, model/list (already wired).
 
+## Differential fix round 11 (T2 protocol, pass 12 acceptance)
+
+Pass 12 probes (binary rebuilt in ~/.cache/occx-build-
+protocol-r11 at baseline 9d95a25a + this round's protocol
+fixes + parallel tracks' in-progress fix11 edits; /tmp
+tmpfs was full under parallel builds so TMPDIR and the
+build dir live under ~/.cache//dev/shm, isolated
+CODEX_HOME under ~/.cache/pass12-protocol, mock SSE
+oracle 18901 / occx 18902, dummy env key): exec request
+input 4 = oracle 4 (message ids still absent), tools 6
+vs 9 (request_user_input absent; goals namespace =
+source shape, drift #344), client_metadata = oracle key
+set + originator (drift #343); rollout 10 vs oracle 14
+(initial developer/user-context items, world_state,
+thread_settings_applied still missing; session_meta
+base_instructions null #350, task_started trigger null /
+model_context_window null #351, turn_context missing
+permission_profile/active/multi_agent/realtime/summary
+root inputs); threads row title/preview/thread_source
+user, model null, approval on-request vs oracle
+never/gpt-mock, history.jsonl still written (#345);
+thread_history 1 turn / 2 items = oracle; thread/list
+data [] + readStates {} vs oracle 1 row with readStates
+(appserver consumption); model/list 12 picker / 15
+includeHidden vs oracle 8/11 (catalog drift), single
+default; config/read 109 keys, origins 6 = oracle
+origins (oracle 106 keys, source-newer); generate-ts
+810/1059, generate-json-schema 333/498,
+generate-internal-json-schema exits 1 (#348); login
+status Not logged in exit 1 = oracle. No new findings;
+pass 12 numbers are identical to pass 11, so remaining
+gaps are consumption, not protocol bodies.
+
+Fixes (protocol lib only):
+- Request assembly one-call supply:
+  assemble_request_tools_entry (request_user_input
+  namespace spec appended in core-utility position when
+  enabled and absent flat or namespaced, never
+  duplicated, disabled untouched),
+  request_tool_names_entry (flattened namespace.name),
+  assemble_request_entry (id-stamped input + assembled
+  tools in one call, #4/#39/#42/#58).
+- Rollout sequence one-call supply:
+  record_turn_with_initial_entry (developer sections +
+  environment_context + prompt items + world sections
+  assembled into record_turn inputs; explicit initial/
+  world inputs win; sequence selfcheck meta/
+  task_started/initial/world/prompt/completion/
+  complete, #5/#7/#350/#351).
+- Generate one-call supply: generate_dispatch_entry
+  (CLI kind verbatim generate-ts/generate-json-schema/
+  generate-internal-json-schema to the default-options
+  entries, unknown kind errors, #12-14/#335/#341/#346/
+  #348).
+- Audit flips: Codex_json.float Ryu accept-interval
+  digit generation exact (copy-style from cover
+  trainer; printf search dropped, ties to even,
+  asymmetric interval, #18); rfc3339_valid chrono exact
+  (offset seconds, FixedOffset <24h, fraction digits,
+  #86); codex_utils_template parse/render exact in
+  permissions composition (escapes, byte-offset parse
+  errors, duplicate/missing/extra wording; bundled
+  sandbox templates render through it, catalog literal
+  replace, #206).
+Selfcheck 133 checks pass (6 new: tools assembly,
+rfc3339 offset seconds, template exact, ryu digits,
+generate dispatch, rollout initial sequence; run with
+TMPDIR on tmpfs -- on the relatime cache fs the zstd
+compress check flakes on ctime/atime, and with /tmp
+full the generate checks fail on archive temp files,
+both environmental, pre-existing).
+
+Pass 12 verdicts: 355 total (no new findings);
+consistent 250 (was 247, flips #18/#86/#206),
+version-drift 20, true-diff 75 (was 78, 3 flips out),
+blocked-live 10. Density drops: #39/#42/#58 30->25,
+#4 25->20, #5 18->14, #0 18->16, #348 10->8, #7/#12
+8->6, #334 6->5, #18/#86/#206 ->0 (flips). Remaining
+true cluster: host-probe consumption (#298/#307/#310
+35, #311 30, #308/#309 25), zstd modelled bytes (#9
+28), request tools consumption (#39/#42/#58 25, #4
+20), image pixel codec (#241 18), rollout initial/
+world/settings live inputs (#7/#350/#351), live
+notifications root wiring (#135/#149-151), generate
+consumption (#12-14/#335/#341/#346/#348), thread/list
+consumption (#8/#138), modelled-byte long tail
+(IDNA/pydantic/chardet detector).
+
+Root supply pending flip (protocol entry ready, root/
+appserver/provider rebuild + wiring decides):
+assemble_request_entry (input ids + request_user_input
+tool in one call), record_turn_with_initial_entry
+(initial/world block; still needs turn_context
+permission_profile, base_instructions text, trigger/
+context-window values from root/provider),
+generate_dispatch_entry (ts 851/1041, json 335/501,
+internal 1), stamp/initial/client_metadata/world_state
+entries, thread_settings_applied synthesis, live
+notification/projection entries, thread_list/find
+filesystem entries, host fact entries, image loader
+entries, model/list (already wired).
+
 ## ococ overlap candidates (registered only, no replacement)
 
 Per the staged instruction (differential convergence

@@ -1967,3 +1967,31 @@ let world_state_item_entry ~full sections =
     |> List.sort (fun (a, _) (b, _) -> String.compare a b)
   in
   { Proto.full; state = merged }
+
+(* One-call generate dispatch (fix round 11, #12-14/#335/#341/#346/#348):
+   CLI kind verbatim; unknown kinds error, never silent. *)
+let generate_dispatch_entry ~kind ~out_dir ~experimental ~prettier =
+  match kind with
+  | "generate-ts" -> generate_ts_default_entry ~out_dir ~experimental ~prettier
+  | "generate-json-schema" -> generate_json_default_entry ~out_dir ~experimental
+  | "generate-internal-json-schema" -> generate_internal_json_default_entry ~out_dir
+  | other -> Error ("unknown generate kind: " ^ other)
+
+(* One-call turn recording with initial block (fix round 11, #5/#7/#350/#351):
+   section texts + prompt + world sections assembled here; explicit inputs win. *)
+let record_turn_with_initial_entry recorder ~turn_id ~developer_sections
+    ~environment_context ~prompt_items ~world_sections inputs =
+  let initial =
+    if inputs.initial_response_items <> [] then inputs.initial_response_items
+    else
+      List.map (fun item -> (item, None))
+        (initial_input_items_entry ~turn_id ~developer_sections
+           ~environment_context ~prompt_items)
+  in
+  let world_state =
+    match (inputs.world_state, world_sections) with
+    | Some _ as supplied, _ -> supplied
+    | None, Some sections -> Some (world_state_item_entry ~full:true sections)
+    | None, None -> None
+  in
+  record_turn recorder { inputs with initial_response_items = initial; world_state }

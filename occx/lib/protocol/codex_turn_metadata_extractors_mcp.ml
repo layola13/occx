@@ -838,10 +838,14 @@ let dec_list dec j =
       in
       go xs
 
-(* chrono DateTime::parse_from_rfc3339 shape check:
-   YYYY-MM-DDTHH:MM:SS[.frac](Z|+-HH:MM), real calendar
-   date, leap-second 60 rejected by caller pre-checks
-   for the seconds field spelling. *)
+(* chrono DateTime::parse_from_rfc3339 shape check
+   (fix round 11, #86): YYYY-MM-DDTHH:MM:SS[.frac]
+   (Z|+-HH:MM[:SS]), real calendar date, leap-second 60
+   rejected by caller pre-checks for the seconds field
+   spelling. Chrono's %:z offset accepts optional offset
+   seconds and any fraction digit count (truncated to
+   nanoseconds); FixedOffset range is strictly inside
+   +-24h, so 23:59:59 is the largest valid offset. *)
 let rfc3339_valid s =
   let n = String.length s in
   let digit i = i < n && s.[i] >= '0' && s.[i] <= '9' in
@@ -885,9 +889,18 @@ let rfc3339_valid s =
           if !i < 0 || !i >= n then false
           else if s.[!i] = 'Z' || s.[!i] = 'z' then !i = n - 1
           else if s.[!i] = '+' || s.[!i] = '-' then
-            !i + 6 = n && s.[!i + 3] = ':'
+            (* +-HH:MM with chrono's optional :SS offset
+               seconds; no other trailing bytes. *)
+            (!i + 6 = n
+             || (!i + 9 = n && s.[!i + 6] = ':'))
+            && s.[!i + 3] = ':'
             && (match (num (!i + 1) 2, num (!i + 4) 2) with
-                | Some h, Some m -> h <= 23 && m <= 59
+                | Some h, Some m ->
+                    h <= 23 && m <= 59
+                    && (!i + 6 = n
+                        || (match num (!i + 7) 2 with
+                            | Some sec -> sec <= 59
+                            | None -> false))
                 | _ -> false)
           else false
     | _ -> false

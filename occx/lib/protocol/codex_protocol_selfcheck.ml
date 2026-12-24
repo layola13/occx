@@ -1579,6 +1579,177 @@ let () =
          && J.opt_string second "id" = Some "msg_keep"
          && J.find "id" third = None
      | _ -> false);
+  check "request tools assembly entry"
+    (let module Assembly = Codex_protocol.Codex_request_input_assembly in
+     let exec_tool =
+       J.obj
+         [ ("type", J.some (J.String "function"));
+           ("name", J.some (J.String "exec_command")) ]
+     in
+     let assembled =
+       Assembly.assemble_request_tools_entry ~enabled:true
+         ~description:"Ask." [ exec_tool ]
+     in
+     Assembly.request_tool_names_entry assembled
+     = [ "exec_command"; "message_user.request_user_input" ]
+     && Assembly.assemble_request_tools_entry ~enabled:true
+          ~description:"Ask." assembled
+        = assembled
+     && Assembly.assemble_request_tools_entry ~enabled:false
+          ~description:"Ask." [ exec_tool ]
+        = [ exec_tool ]
+     && (let flat =
+           J.obj
+             [ ("type", J.some (J.String "function"));
+               ("name", J.some (J.String "request_user_input")) ]
+         in
+         Assembly.assemble_request_tools_entry ~enabled:true
+           ~description:"Ask." [ flat ]
+         = [ flat ]));
+  check "rfc3339 chrono offset seconds"
+    (let module M = Codex_protocol.Codex_turn_metadata_extractors_mcp in
+     M.rfc3339_valid "2026-12-24T10:00:00+05:30:15"
+     && M.rfc3339_valid "2026-12-24T10:00:00.123456789012-23:59:59"
+     && not (M.rfc3339_valid "2026-12-24T10:00:00+24:00:00")
+     && not (M.rfc3339_valid "2026-12-24T10:00:00+05:60")
+     && not (M.rfc3339_valid "2026-12-24T10:00:00+05:30:60")
+     && not (M.rfc3339_valid "2026-02-29T10:00:00Z")
+     && M.rfc3339_valid "2024-02-29T10:00:00Z");
+  check "template parse render exact"
+    (let module C =
+       Codex_protocol.Codex_permissions_instructions_composition
+     in
+     C.template_render_source
+       "literal open: {{{{, literal close: }}}}, value: {{ name }}"
+       [ ("name", "Codex") ]
+     = Ok "literal open: {{, literal close: }}, value: Codex"
+     && C.template_render_source "Hello, {{   }}." []
+        = Error "template placeholder at byte 7 is empty"
+     && C.template_render_source "Hello, }} world." []
+        = Error "template contains an unmatched `}}` at byte 7"
+     && C.template_render_source "Hello, {{ outer {{ inner }} }}." []
+        = Error
+            "template placeholder starting at byte 7 contains a nested `{{`"
+     && C.template_render_source "{{ b }} {{ a }}" [ ("a", "1") ]
+        = Error "template placeholder `b` is missing a value"
+     && C.template_render_source "{{ a }}"
+          [ ("a", "1"); ("a", "2") ]
+        = Error "template value `a` was provided more than once"
+     && C.template_render_source "{{ a }}"
+          [ ("a", "1"); ("unused", "x") ]
+        = Error "template value `unused` is not used by this template");
+  check "ryu float exact digits"
+    (let render f =
+       match J.float f with J.Number s -> s | _ -> "null"
+     in
+     render 0.1 = "0.1"
+     && render 100.0 = "100.0"
+     && render 1e16 = "1e16"
+     && render 1e15 = "1000000000000000.0"
+     && render 0.0001 = "0.0001"
+     && render 0.00001 = "1e-5"
+     && render 5e-324 = "5e-324"
+     && render 1.7976931348623157e308 = "1.7976931348623157e308"
+     && render 2.2250738585072014e-308 = "2.2250738585072014e-308"
+     && render (-0.0) = "-0.0"
+     && render 123456789.123456789 = "123456789.12345679");
+  check "generate dispatch entry"
+    (Entry.generate_dispatch_entry ~kind:"generate-bogus"
+       ~out_dir:(Filename.concat tmp "gen-bogus")
+       ~experimental:false ~prettier:None
+     = Error "unknown generate kind: generate-bogus"
+     && (match
+           Entry.generate_dispatch_entry
+             ~kind:"generate-internal-json-schema"
+             ~out_dir:(Filename.concat tmp "gen-internal")
+             ~experimental:false ~prettier:None
+         with
+         | Ok count -> count >= 1
+         | Error _ -> false));
+  (let initial_thread_id = Ids.Thread_id.new_id () in
+   let initial_meta =
+     { meta with
+       Proto.id = initial_thread_id;
+       session_id = initial_thread_id }
+   in
+   match
+     Entry.recorder_create ~codex_home:tmp
+       ~thread_id:initial_thread_id
+       ~meta_line:{ Proto.meta = initial_meta; git = None }
+       ~ephemeral:false
+       ~base_instructions_text:"You are Codex." ()
+   with
+   | Error e -> check ("initial recorder_create: " ^ e) false
+   | Ok recorder ->
+       let prompt_item =
+         Models.Message
+           { encrypted_content = None; status = None; id = None;
+             role = "user";
+             content = [ Models.Input_text { text = "initial prompt" } ];
+             phase = None; passthrough = None }
+       in
+       let inputs =
+         { Entry.turn_record_inputs_empty with
+           Entry.turn_started =
+             Some
+               { Proto.turn_id = "turn-initial";
+                 client_turn_id = None;
+                 root_turn_id = Some "turn-initial";
+                 trace_id = None; started_at = Some 1798076786L;
+                 model_context_window = Some 258400L;
+                 collaboration_mode_kind = Cfg.Mode_default;
+                 turn_attribution = None };
+           turn_complete =
+             Some
+               { Proto.root_turn_id = Some "turn-initial";
+                 turn_id = "turn-initial"; client_turn_id = None;
+                 last_agent_message = None; error = None;
+                 started_at = Some 1798076786L;
+                 completed_at = Some 1798076787L;
+                 duration_ms = Some 1000L;
+                 time_to_first_token_ms = None } }
+       in
+       (match
+          Entry.record_turn_with_initial_entry recorder
+            ~turn_id:"turn-initial"
+            ~developer_sections:
+              [ Entry.skills_instructions_section "skills text";
+                Entry.permissions_instructions_section "perms text" ]
+            ~environment_context:
+              (Some
+                 (Entry.environment_context_text_entry ~cwd:"/tmp/work"
+                    ~shell:"bash" ~current_date:"2026-12-24"
+                    ~timezone:"Asia/Shanghai" ~filesystem_text:None))
+            ~prompt_items:[ prompt_item ]
+            ~world_sections:(Some [ ("model", J.String "gpt-mock") ])
+            inputs
+        with
+        | Ok () -> ()
+        | Error e -> check ("record_turn_with_initial: " ^ e) false);
+       Entry.recorder_close recorder;
+       let lines, _ =
+         Rollout.read_rollout_lines (Entry.recorder_path recorder)
+       in
+       let shapes =
+         List.map
+           (fun line ->
+             match line.Rollout.item with
+             | Rollout.Item_event_msg { event; _ } ->
+                 "event:"
+                 ^ (match
+                      J.opt_string (Proto.event_msg_to_json event)
+                        "type"
+                    with
+                    | Some t -> t
+                    | None -> "?")
+             | item -> Rollout.rollout_item_type item)
+           lines
+       in
+       check "rollout initial block sequence entry"
+         (shapes
+          = [ "session_meta"; "event:task_started"; "response_item";
+              "response_item"; "world_state"; "response_item";
+              "event:item_completed"; "event:task_complete" ]));
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

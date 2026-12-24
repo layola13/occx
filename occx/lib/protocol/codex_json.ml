@@ -212,41 +212,225 @@ let int64 i = Number (Int64.to_string i)
    that round-trip; plain decimal when the scientific
    exponent e satisfies -4 <= e < 16 (integral plain forms
    get ".0"), otherwise scientific "d[.ddd]e<e>" with no
-   plus sign or leading zeros. Copy-style reuse of
-   Codex_export_goldens_number_rendering.ryu_format_f64
-   (this base module cannot depend on it). Fix round 5:
-   the previous %g rendering emitted e+21 / 1e-07 shapes
-   serde_json never produces. *)
+   plus sign or leading zeros. Fix round 5 replaced %g
+   (e+21 / 1e-07 shapes serde_json never produces) with a
+   printf precision search; fix round 11 (#18) replaces
+   that search with Ryu's own accept-interval digit
+   generation, copy-style reused from
+   Codex_ryu_table_cover_trainer.ryu_digits_of_m2_e2
+   (this base module cannot depend on it): the printf
+   search picks the closest shortest candidate and fails
+   to the next precision when the interval is asymmetric,
+   Ryu picks the in-interval candidate, ties to even. *)
+type ryu_bignum = int array
+
+let ryu_bn_zero : ryu_bignum = [||]
+let ryu_bn_is_zero a = Array.length a = 0
+
+let ryu_bn_normalize a =
+  let n = ref (Array.length a) in
+  while !n > 0 && a.(!n - 1) = 0 do
+    decr n
+  done;
+  if !n = Array.length a then a else Array.sub a 0 !n
+
+let ryu_bn_of_int64 v =
+  if v = 0L then ryu_bn_zero
+  else
+    let limbs = ref [] in
+    let x = ref v in
+    while !x <> 0L do
+      limbs :=
+        Int64.to_int (Int64.logand !x 0x3FFFFFFFL) :: !limbs;
+      x := Int64.shift_right_logical !x 30
+    done;
+    Array.of_list (List.rev !limbs)
+
+let ryu_bn_compare a b =
+  let la = Array.length a and lb = Array.length b in
+  if la <> lb then compare la lb
+  else begin
+    let result = ref 0 in
+    let i = ref (la - 1) in
+    while !i >= 0 && !result = 0 do
+      if a.(!i) <> b.(!i) then result := compare a.(!i) b.(!i);
+      decr i
+    done;
+    !result
+  end
+
+let ryu_bn_mul_small a m =
+  if m = 0 || ryu_bn_is_zero a then ryu_bn_zero
+  else if m = 1 then a
+  else begin
+    let out = Array.make (Array.length a + 2) 0 in
+    let carry = ref 0L in
+    for i = 0 to Array.length a - 1 do
+      let cur =
+        Int64.add
+          (Int64.mul (Int64.of_int a.(i)) (Int64.of_int m))
+          !carry
+      in
+      out.(i) <- Int64.to_int (Int64.logand cur 0x3FFFFFFFL);
+      carry := Int64.shift_right_logical cur 30
+    done;
+    let i = ref (Array.length a) in
+    while !carry <> 0L do
+      out.(!i) <- Int64.to_int (Int64.logand !carry 0x3FFFFFFFL);
+      carry := Int64.shift_right_logical !carry 30;
+      incr i
+    done;
+    ryu_bn_normalize out
+  end
+
+let ryu_bn_shift_left a bits =
+  if ryu_bn_is_zero a || bits = 0 then a
+  else
+    let limb_shift = bits / 30 and bit_shift = bits mod 30 in
+    let shifted =
+      if bit_shift = 0 then a
+      else ryu_bn_mul_small a (1 lsl bit_shift)
+    in
+    if limb_shift = 0 then shifted
+    else Array.append (Array.make limb_shift 0) shifted
+
+let ryu_bn_sub a b =
+  let out = Array.make (Array.length a) 0 in
+  let borrow = ref 0 in
+  for i = 0 to Array.length a - 1 do
+    let bi = if i < Array.length b then b.(i) else 0 in
+    let cur = a.(i) - bi - !borrow in
+    if cur < 0 then begin
+      out.(i) <- cur + (1 lsl 30);
+      borrow := 1
+    end
+    else begin
+      out.(i) <- cur;
+      borrow := 0
+    end
+  done;
+  ryu_bn_normalize out
+
+let ryu_digits_f64 f =
+  let bits = Int64.bits_of_float f in
+  let exponent_field =
+    Int64.to_int
+      (Int64.logand (Int64.shift_right_logical bits 52) 0x7FFL)
+  in
+  let mantissa = Int64.logand bits 0xFFFFFFFFFFFFFL in
+  let m2, e2, lower_closer =
+    if exponent_field = 0 then
+      (mantissa, 1 - 1023 - 52, false)
+    else
+      ( Int64.add mantissa 0x10000000000000L,
+        exponent_field - 1023 - 52,
+        mantissa = 0L && exponent_field > 1 )
+  in
+  let even = Int64.logand m2 1L = 0L in
+  let mv = Int64.mul 4L m2 in
+  let mm = Int64.sub mv (if lower_closer then 1L else 2L) in
+  let mp = Int64.add mv 2L in
+  let shift = e2 - 2 in
+  let num_lo, num_v, num_hi, den =
+    if shift >= 0 then
+      ( ryu_bn_shift_left (ryu_bn_of_int64 mm) shift,
+        ryu_bn_shift_left (ryu_bn_of_int64 mv) shift,
+        ryu_bn_shift_left (ryu_bn_of_int64 mp) shift,
+        ryu_bn_of_int64 1L )
+    else
+      ( ryu_bn_of_int64 mm,
+        ryu_bn_of_int64 mv,
+        ryu_bn_of_int64 mp,
+        ryu_bn_shift_left (ryu_bn_of_int64 1L) (-shift) )
+  in
+  let num_lo = ref num_lo and num_v = ref num_v
+  and num_hi = ref num_hi and den = ref den in
+  let exponent = ref 0 in
+  while ryu_bn_compare !num_v (ryu_bn_mul_small !den 10) >= 0 do
+    den := ryu_bn_mul_small !den 10;
+    incr exponent
+  done;
+  while ryu_bn_compare !num_v !den < 0 do
+    num_lo := ryu_bn_mul_small !num_lo 10;
+    num_v := ryu_bn_mul_small !num_v 10;
+    num_hi := ryu_bn_mul_small !num_hi 10;
+    decr exponent
+  done;
+  let digits = ref [] in
+  let finished = ref false in
+  let append_digit d =
+    if d = 10 then begin
+      let rec carry = function
+        | [] -> [ 1 ]
+        | 9 :: rest -> 0 :: carry rest
+        | x :: rest -> (x + 1) :: rest
+      in
+      match carry (List.rev !digits) with
+      | [ 1 ] ->
+          digits := [ 1 ];
+          incr exponent
+      | carried -> digits := List.rev carried
+    end
+    else digits := !digits @ [ d ]
+  in
+  let iterations = ref 0 in
+  while not !finished && !iterations < 25 do
+    incr iterations;
+    let d = ref 0 in
+    while
+      !d < 9
+      && ryu_bn_compare !num_v (ryu_bn_mul_small !den (!d + 1)) >= 0
+    do
+      incr d
+    done;
+    let d = !d in
+    let d_den = ryu_bn_mul_small !den d in
+    let d1_den = ryu_bn_mul_small !den (d + 1) in
+    let low_ok =
+      ryu_bn_compare !num_lo d_den < 0
+      || (even && ryu_bn_compare !num_lo d_den = 0)
+    in
+    let high_ok =
+      ryu_bn_compare !num_hi d1_den > 0
+      || (even && ryu_bn_compare !num_hi d1_den = 0)
+    in
+    if low_ok || high_ok then begin
+      let chosen =
+        if low_ok && high_ok then begin
+          let twice_v = ryu_bn_mul_small !num_v 2 in
+          let midpoint = ryu_bn_mul_small !den (2 * d + 1) in
+          match ryu_bn_compare twice_v midpoint with
+          | c when c < 0 -> d
+          | c when c > 0 -> d + 1
+          | _ -> if d mod 2 = 0 then d else d + 1
+        end
+        else if low_ok then d
+        else d + 1
+      in
+      append_digit chosen;
+      finished := true
+    end
+    else begin
+      append_digit d;
+      num_lo := ryu_bn_mul_small (ryu_bn_sub !num_lo d_den) 10;
+      num_v := ryu_bn_mul_small (ryu_bn_sub !num_v d_den) 10;
+      num_hi := ryu_bn_mul_small (ryu_bn_sub !num_hi d_den) 10
+    end
+  done;
+  let rec strip ds =
+    match List.rev ds with
+    | 0 :: rest when rest <> [] -> strip (List.rev rest)
+    | _ -> ds
+  in
+  ( String.concat "" (List.map string_of_int (strip !digits)),
+    !exponent )
+
 let float f =
   if Float.is_nan f || Float.is_infinite f then Null
   else if f = 0.0 then
     Number (if copysign 1.0 f < 0.0 then "-0.0" else "0.0")
   else
-    let a = abs_float f in
-    let rec search prec =
-      let rendered = Printf.sprintf "%.*e" prec a in
-      if float_of_string rendered = a || prec >= 16 then rendered
-      else search (prec + 1)
-    in
-    let rendered = search 0 in
-    let epos = String.index rendered 'e' in
-    let exponent =
-      int_of_string
-        (String.sub rendered (epos + 1)
-           (String.length rendered - epos - 1))
-    in
-    let digits =
-      String.sub rendered 0 epos
-      |> String.to_seq
-      |> Seq.filter (fun c -> c >= '0' && c <= '9')
-      |> String.of_seq
-    in
-    let rec strip_trailing s =
-      if String.length s > 1 && s.[String.length s - 1] = '0' then
-        strip_trailing (String.sub s 0 (String.length s - 1))
-      else s
-    in
-    let digits = strip_trailing digits in
+    let digits, exponent = ryu_digits_f64 (abs_float f) in
     let k = String.length digits in
     let sign = if f < 0.0 then "-" else "" in
     let text =

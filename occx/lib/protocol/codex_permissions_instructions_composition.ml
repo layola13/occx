@@ -33,10 +33,10 @@
    PermissionsRenderContext borrows them; the derivation of
    sandbox mode / network access / sorting / dedup from those
    facts is transcribed in [prepare_render_context]. Bundled
-   sandbox templates are parsed/cached upstream via
-   codex_utils_template; here the single {{ network_access }}
-   substitution is literal after trim_end, matching the
-   catalog path. *)
+   sandbox templates render through the exact
+   codex_utils_template parse/render transcribed below
+   (fix round 11); catalog text keeps upstream's literal
+   {{ network_access }} replace. *)
 
 module Catalog = Codex_openai_models
 module Config = Codex_config_types
@@ -379,6 +379,164 @@ let approved_command_prefixes_text prefixes template =
 
 (* ---- sandbox / approval section text ---- *)
 
+(* codex_utils_template Template::parse/render exact
+   (fix round 11, #206; utils/template/src/lib.rs):
+   {{ name }} placeholders (trimmed), {{{{ / }}}} literal
+   escapes, empty/nested/unterminated/unmatched parse
+   errors with byte offsets and upstream wording, render
+   duplicate/missing/extra value errors (missing checked
+   in sorted placeholder order, extra in sorted value
+   order, as BTreeSet/BTreeMap upstream). Bundled sandbox
+   templates go through this; catalog text stays the
+   literal replace upstream uses. *)
+type template_segment =
+  | Template_literal of string
+  | Template_placeholder of string
+
+type template = {
+  template_placeholders : string list;
+  template_segments : template_segment list;
+}
+
+let template_parse source =
+  let n = String.length source in
+  let starts_at i prefix =
+    let len = String.length prefix in
+    i + len <= n && String.sub source i len = prefix
+  in
+  let push_literal segments literal =
+    if literal = "" then segments
+    else
+      match segments with
+      | Template_literal existing :: rest ->
+          Template_literal (existing ^ literal) :: rest
+      | _ -> Template_literal literal :: segments
+  in
+  let parse_placeholder start =
+    let placeholder_start = start + 2 in
+    let rec scan cursor =
+      if cursor >= n then
+        Error
+          (Printf.sprintf
+             "template placeholder starting at byte %d is missing `}}`"
+             start)
+      else if starts_at cursor "{{" then
+        Error
+          (Printf.sprintf
+             "template placeholder starting at byte %d contains a nested `{{`"
+             start)
+      else if starts_at cursor "}}" then
+        let placeholder =
+          Json.rust_trim
+            (String.sub source placeholder_start
+               (cursor - placeholder_start))
+        in
+        if placeholder = "" then
+          Error
+            (Printf.sprintf "template placeholder at byte %d is empty"
+               start)
+        else Ok (placeholder, cursor + 2)
+      else scan (cursor + 1)
+    in
+    scan placeholder_start
+  in
+  let rec go cursor literal_start segments placeholders =
+    if cursor >= n then
+      let segments =
+        push_literal segments
+          (String.sub source literal_start (n - literal_start))
+      in
+      Ok
+        { template_placeholders =
+            List.sort_uniq String.compare placeholders;
+          template_segments = List.rev segments }
+    else if starts_at cursor "{{{{" then
+      let segments =
+        push_literal
+          (push_literal segments
+             (String.sub source literal_start (cursor - literal_start)))
+          "{{"
+      in
+      go (cursor + 4) (cursor + 4) segments placeholders
+    else if starts_at cursor "}}}}" then
+      let segments =
+        push_literal
+          (push_literal segments
+             (String.sub source literal_start (cursor - literal_start)))
+          "}}"
+      in
+      go (cursor + 4) (cursor + 4) segments placeholders
+    else if starts_at cursor "{{" then
+      let segments =
+        push_literal segments
+          (String.sub source literal_start (cursor - literal_start))
+      in
+      match parse_placeholder cursor with
+      | Error _ as e -> e
+      | Ok (placeholder, next) ->
+          go next next
+            (Template_placeholder placeholder :: segments)
+            (placeholder :: placeholders)
+    else if starts_at cursor "}}" then
+      Error
+        (Printf.sprintf
+           "template contains an unmatched `}}` at byte %d" cursor)
+    else go (cursor + 1) literal_start segments placeholders
+  in
+  go 0 0 [] []
+
+let template_render template variables =
+  let rec build seen = function
+    | [] -> Ok (List.rev seen)
+    | (name, value) :: rest ->
+        if List.mem_assoc name seen then
+          Error
+            (Printf.sprintf
+               "template value `%s` was provided more than once" name)
+        else build ((name, value) :: seen) rest
+  in
+  match build [] variables with
+  | Error _ as e -> e
+  | Ok values -> (
+      match
+        List.find_opt
+          (fun name -> not (List.mem_assoc name values))
+          template.template_placeholders
+      with
+      | Some name ->
+          Error
+            (Printf.sprintf
+               "template placeholder `%s` is missing a value" name)
+      | None -> (
+          let sorted_names =
+            List.sort String.compare (List.map fst values)
+          in
+          match
+            List.find_opt
+              (fun name ->
+                not (List.mem name template.template_placeholders))
+              sorted_names
+          with
+          | Some name ->
+              Error
+                (Printf.sprintf
+                   "template value `%s` is not used by this template"
+                   name)
+          | None ->
+              Ok
+                (String.concat ""
+                   (List.map
+                      (function
+                        | Template_literal literal -> literal
+                        | Template_placeholder name ->
+                            List.assoc name values)
+                      template.template_segments))))
+
+let template_render_source source variables =
+  match template_parse source with
+  | Error _ as e -> e
+  | Ok template -> template_render template variables
+
 let sandbox_text mode network_access
     (messages : Families.resolved_permission_messages) =
   let selected =
@@ -392,9 +550,16 @@ let sandbox_text mode network_access
   match selected with
   | Prompts.Catalog text ->
       Families.replace_all text "{{ network_access }}" network
-  | Prompts.Bundled template ->
-      Families.replace_all (Prompts.trim_end template)
-        "{{ network_access }}" network
+  | Prompts.Bundled template -> (
+      (* upstream panics on a bundled template that does
+         not render; mirror with the same wording. *)
+      match
+        template_render_source (Prompts.trim_end template)
+          [ ("network_access", network) ]
+      with
+      | Ok rendered -> rendered
+      | Error err ->
+          failwith ("sandbox template must render: " ^ err))
 
 let granular_instructions (config : Config.granular_approval_config) context
     approved_prefixes exec_permission_approvals_enabled
