@@ -300,14 +300,24 @@ let () =
      P.set_managed_residency_requirement None;
      let unmanaged = P.to_api_provider info None in
      P.set_managed_residency_requirement previous;
-     List.assoc_opt P.residency_header_name managed.P.api_headers
-     = Some "us"
-     && List.assoc_opt "x-provider-header" managed.P.api_headers
-        = Some "preserved"
-     && List.assoc_opt P.residency_header_name unmanaged.P.api_headers
-        = Some "eu"
-     && List.assoc_opt "x-provider-header" unmanaged.P.api_headers
-        = Some "preserved");
+     List.sort compare managed.P.api_headers
+     = List.sort compare
+         [
+           (P.residency_header_name, "us");
+           ("x-provider-header", "preserved");
+         ]
+     && List.sort compare unmanaged.P.api_headers
+        = List.sort compare
+            [
+              (P.residency_header_name, "eu");
+              ("x-provider-header", "preserved");
+            ]
+     && info.P.http_headers
+        = Some
+            [
+              ("X-OpenAI-Internal-Codex-Residency", "eu");
+              ("x-provider-header", "preserved");
+            ]);
 
   check "test_deserialize_ollama_model_provider_toml"
     (let provider =
@@ -908,7 +918,7 @@ let () =
          ( "  ",
            Error "provider aws.credential_export.command must not be empty" );
          ("aws-vault", Ok ());
-         ("/usr/bin/aws-vault", Ok ());
+         (Sys.executable_name, Ok ());
          ( "./scripts/export-credentials",
            Error
              "provider aws.credential_export.command must be an absolute \

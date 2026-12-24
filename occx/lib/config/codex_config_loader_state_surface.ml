@@ -72,7 +72,8 @@ let catalog_layout_from_layers layers =
   go (List.rev layers)
 
 let validate_catalog_layout layout =
-  if List.mem layout [ "grouped"; "legacy" ] then Ok layout
+  if List.mem layout [ "legacy"; "descriptions"; "descriptions_and_names" ]
+  then Ok layout
   else err "unknown variant `%s` for catalog_layout" layout
 
 (* ---------- hook_config.rs / protocol hooks ---------- *)

@@ -710,9 +710,25 @@ let () =
        | Ok req -> req
        | Error e -> failwith e
      in
-     (Req.apply_remote_sandbox_config req (Some "laptop.example.com"))
-       .Req.allowed_sandbox_modes
-     = Some [ Req.Req_read_only ]);
+     let applied =
+       Req.apply_remote_sandbox_config req (Some "laptop.example.com")
+     in
+     applied.Req.allowed_sandbox_modes = Some [ Req.Req_read_only ]
+     &&
+     match Req.constrained_requirements_of applied with
+     | Ok constrained ->
+         Req.constrained_can_set
+           constrained.Req.sandbox_mode.Req.constrained
+           Ty.Danger_full_access
+         = Error
+             (Req.Invalid_value
+                {
+                  field_name = "sandbox_mode";
+                  candidate = "DangerFullAccess";
+                  allowed = "[ReadOnly]";
+                  requirement_source = Req.Unknown;
+                })
+     | Error _ -> false);
 
   check "remote_sandbox_config_does_not_override_higher_precedence_sandbox_modes"
     (let high_source = Req.Legacy_managed_config_toml_from_mdm in
@@ -765,17 +781,43 @@ let () =
 
   check "single_or_empty_web_search_allowlist"
     (List.for_all
-       (fun (src, default) ->
-         match view src with
-         | Some v ->
-             v.Typed.web_search_default = default
-             && List.mem "disabled" v.Typed.web_search_allowed
-         | None -> false)
+       (fun (modes, default, allowed) ->
+         match
+           Req.decode_requirements ~source:Req.Unknown
+             (parse ("allowed_web_search_modes = " ^ modes ^ "\n"))
+         with
+         | Error _ -> false
+         | Ok req -> (
+             match Req.constrained_requirements_of req with
+             | Error _ -> false
+             | Ok constrained ->
+                 let mode = constrained.Req.web_search_mode.Req.constrained in
+                 Req.constrained_get mode = default
+                 && Req.constrained_can_set mode Ty.Disabled = Ok ()
+                 && List.for_all
+                      (fun (candidate, name) ->
+                        Req.constrained_can_set mode candidate
+                        =
+                        if candidate = default then Ok ()
+                        else
+                          Error
+                            (Req.Invalid_value
+                               {
+                                 field_name = "web_search_mode";
+                                 candidate = name;
+                                 allowed;
+                                 requirement_source = Req.Unknown;
+                               }))
+                      [
+                        (Ty.Cached, "Cached");
+                        (Ty.Indexed, "Indexed");
+                        (Ty.Live, "Live");
+                      ]))
        [
-         ("allowed_web_search_modes = ['cached']\n", "cached");
-         ("allowed_web_search_modes = ['indexed']\n", "indexed");
-         ("allowed_web_search_modes = ['disabled']\n", "disabled");
-         ("allowed_web_search_modes = []\n", "disabled");
+         ("['cached']", Ty.Cached, "[Disabled, Cached]");
+         ("['indexed']", Ty.Indexed, "[Disabled, Indexed]");
+         ("['disabled']", Ty.Disabled, "[Disabled]");
+         ("[]", Ty.Disabled, "[Disabled]");
        ]);
 
   check "deserialize_feature_requirements"
@@ -1081,7 +1123,10 @@ let () =
              url = { match = 'regex', expression = '[' }\n")
      with
     | Error e ->
-        contains e "broken_rule" && contains e "invalid regex `[`"
+        contains e
+          "invalid requirement for MCP server `broken_rule` (set by \
+           <unspecified>):"
+        && contains e "invalid regex `[`"
     | Ok () -> false);
   check "deserialize_plugin_mcp_server_requirements"
     (let contents =
@@ -1725,19 +1770,24 @@ let () =
   check "command_matcher_matches_exact_positional_arguments"
     (match
        identity
-         "[identity]\ncommand = { executable = 'mcp-cli', args = [\
-          { match = 'exact', value = 'serve' }, \
-          { match = 'regex', expression = '--port=[0-9]+' }] }\n"
+         "[identity]\ncommand = { executable = 'company-cli', args = [\
+          { match = 'exact', value = 'mcp' }, \
+          { match = 'regex', expression = 'https://[a-z]+\\.example\\.com' }] }\n"
      with
     | Ok id ->
-        Typed.mcp_identity_matches id ~command:(Some "mcp-cli")
-          ~args:[ "serve"; "--port=8080" ] ~url:None
+        Typed.mcp_identity_matches id ~command:(Some "company-cli")
+          ~args:[ "mcp"; "https://pricing.example.com" ] ~url:None
         && not
-             (Typed.mcp_identity_matches id ~command:(Some "mcp-cli")
-                ~args:[ "serve" ] ~url:None)
+             (Typed.mcp_identity_matches id ~command:(Some "company-cli")
+                ~args:[ "https://pricing.example.com"; "mcp" ] ~url:None)
         && not
-             (Typed.mcp_identity_matches id ~command:(Some "mcp-cli")
-                ~args:[ "--port=8080"; "serve" ] ~url:None)
+             (Typed.mcp_identity_matches id ~command:(Some "company-cli")
+                ~args:[ "mcp"; "https://pricing.example.com"; "--verbose" ]
+                ~url:None)
+        && not
+             (Typed.mcp_identity_matches id
+                ~command:(Some "/usr/local/bin/company-cli")
+                ~args:[ "mcp"; "https://pricing.example.com" ] ~url:None)
     | Error _ -> false);
   check "regex_matcher_requires_a_full_value_match"
     (Typed.matcher_matches (Typed.Regex "mcp") "mcp"
@@ -1762,7 +1812,7 @@ let () =
     (match identity "[identity]\ncommand = 'company-cli'\n" with
     | Ok id ->
         Typed.mcp_identity_matches id ~command:(Some "company-cli")
-          ~args:[ "anything" ] ~url:None
+          ~args:[ "any"; "arguments"; "remain"; "allowed" ] ~url:None
         && not
              (Typed.mcp_identity_matches id ~command:(Some "different-cli")
                 ~args:[] ~url:None)
@@ -2290,7 +2340,88 @@ let () =
                       review_domains = ['SECOND.TEST.', '?*.first.test', \
                       '*.first.test', '2001:0db8:0:0:0:0:0:2']\n");
               ]
-            = Some (T.String "allow"))
+            = Some (T.String "allow")
+         (* all four legacy/nested spellings agree and publish the
+            legacy domains + review list *)
+         && List.for_all
+              (fun legacy ->
+                List.for_all
+                  (fun nested ->
+                    let layers =
+                      [
+                        layer "same"
+                          (dual
+                             (legacy
+                             ^ "review_domains = ['*.First.Test.', \
+                                'second.test', '2001:db8::2']\n")
+                             (nested
+                             ^ "review_domains = ['SECOND.TEST.', \
+                                '?*.first.test', '*.first.test', \
+                                '2001:0db8:0:0:0:0:0:2']\n"));
+                      ]
+                    in
+                    composed_get
+                      [ "permissions"; "network"; "domains"; "MANAGED.TEST." ]
+                      layers
+                    = Some (T.String "allow")
+                    && composed_get
+                         [ "permissions"; "network"; "domains"; "2001:db8::1" ]
+                         layers
+                       = Some (T.String "deny")
+                    && composed_get
+                         [ "permissions"; "network"; "review_domains" ]
+                         layers
+                       = Some
+                           (T.Array
+                              [
+                                T.String "*.First.Test.";
+                                T.String "second.test";
+                                T.String "2001:db8::2";
+                              ]))
+                  [
+                    "allowed_domains = ['managed.test']\n\
+                     denied_domains = ['2001:0db8:0:0:0:0:0:1']\n";
+                    "domains = { 'managed.test' = 'allow', \
+                     '2001:0db8:0:0:0:0:0:1' = 'deny' }\n";
+                  ])
+              [
+                "allowed_domains = ['MANAGED.TEST.']\n\
+                 denied_domains = ['2001:db8::1']\n";
+                "domains = { 'MANAGED.TEST.' = 'allow', \
+                 '2001:db8::1' = 'deny' }\n";
+              ]
+         (* exact allow/deny pair stays a single denial, published
+            with the legacy text *)
+         && List.for_all
+              (fun (left, right, published) ->
+                composed_get [ "permissions"; "network"; "domains" ]
+                  [ layer "same" (dual left right) ]
+                = Some (T.Table [ (published, T.String "deny") ]))
+              [
+                ( "allowed_domains = ['ONE.TEST.']\n\
+                   denied_domains = ['ONE.TEST.']\n",
+                  "denied_domains = ['one.test']\n",
+                  "ONE.TEST." );
+                ( "denied_domains = ['one.test']\n",
+                  "allowed_domains = ['ONE.TEST.']\n\
+                   denied_domains = ['ONE.TEST.']\n",
+                  "one.test" );
+              ]
+         (* empty / description-only legacy table composes to an
+            empty network policy; allowed_domains = [] keeps an
+            explicit empty domains map *)
+         && List.for_all
+              (fun fields ->
+                composed_get [ "permissions"; "network" ]
+                  [ layer "device" ("[" ^ table ^ "]\n" ^ fields) ]
+                = Some (T.Table []))
+              [ ""; "description = 'device policy'\n" ]
+         && composed_get [ "permissions"; "network"; "domains" ]
+              [
+                layer "device"
+                  ("[" ^ table ^ "]\nallowed_domains = []\n");
+              ]
+            = Some (T.Table []))
        [ "network_proxy"; "experimental_network" ]);
   check "remote_sandbox_config_is_applied_per_layer"
     (* hostname matching is case-insensitive and trailing-dot
@@ -2333,12 +2464,17 @@ let () =
          ~hostname_resolver:(fun () ->
            incr calls;
            Some "build-01.example.com")
-         [ layer "req" "allowed_sandbox_modes = ['read-only']\n" ]
+         [
+           named_layer "req" "No remote selector"
+             "allowed_sandbox_modes = ['read-only']\n";
+         ]
      with
      | Ok (Some req) ->
          !calls = 0
          && req.Req.allowed_sandbox_modes
             = Some [ Req.Req_read_only ]
+         && canon req.Req.raw
+            = canon (parse "allowed_sandbox_modes = ['read-only']\n")
      | _ -> false);
   check "hostname_resolver_is_called_once_for_multiple_remote_sandbox_layers"
     (let calls = ref 0 in
@@ -2348,11 +2484,11 @@ let () =
            incr calls;
            Some "build-01.example.com")
          [
-           layer "low"
+           named_layer "req_low" "Low"
              "[[remote_sandbox_config]]\n\
               hostname_patterns = ['build-*.example.com']\n\
               allowed_sandbox_modes = ['read-only']\n";
-           layer "high"
+           named_layer "req_high" "High"
              "[[remote_sandbox_config]]\n\
               hostname_patterns = ['build-*.example.com']\n\
               allowed_sandbox_modes = ['workspace-write']\n";
@@ -2362,6 +2498,8 @@ let () =
          !calls = 1
          && req.Req.allowed_sandbox_modes
             = Some [ Req.Req_workspace_write ]
+         && canon req.Req.raw
+            = canon (parse "allowed_sandbox_modes = ['workspace-write']\n")
      | _ -> false);
   check "rules_are_appended_in_priority_order"
     (composed_eq
@@ -2606,8 +2744,10 @@ let () =
   check "deny_read_only_layers_do_not_leave_empty_permissions_tables"
     (match
        compose
-         [ layer "req_high"
-             "[permissions.filesystem]\ndeny_read = ['/secret']\n" ]
+         [
+           named_layer "req_high" "High"
+             "[permissions.filesystem]\ndeny_read = ['/secret']\n";
+         ]
      with
      | Ok (Some req) ->
          T.get_path [ "permissions"; "filesystem"; "deny_read" ] req.Req.raw
@@ -2685,8 +2825,9 @@ let () =
          match
            compose
              [
-               layer "baseline" contents;
-               layer "other" "allow_remote_control = false\n";
+               named_layer "baseline" "Baseline" contents;
+               named_layer "other" "Other settings"
+                 "allow_remote_control = false\n";
              ]
          with
          | Ok (Some req) ->
@@ -2699,7 +2840,7 @@ let () =
                 | Some _ ->
                     Req.field_source req "allow_local"
                     = Req.Enterprise_managed
-                        { id = "baseline"; name = "Layer baseline" })
+                        { id = "baseline"; name = "Baseline" })
          | _ -> false)
        [ ("", None, true); ("allow_local = true\n", Some true, true);
          ("allow_local = false\n", Some false, false) ]);
@@ -3100,14 +3241,20 @@ let () =
                 }
      | _ -> false);
   check "single_regular_layer_keeps_enterprise_managed_source"
-    (match compose [ layer "req_1" "allow_managed_hooks_only = true\n" ] with
+    (match
+       compose
+         [
+           named_layer "req_1" "Security baseline"
+             "allow_managed_hooks_only = true\n";
+         ]
+     with
      | Ok (Some req) ->
          req.Req.source
          = Req.Enterprise_managed
-             { id = "req_1"; name = "Layer req_1" }
+             { id = "req_1"; name = "Security baseline" }
          && Req.field_source req "allow_managed_hooks_only"
             = Req.Enterprise_managed
-                { id = "req_1"; name = "Layer req_1" }
+                { id = "req_1"; name = "Security baseline" }
          && T.get "allow_managed_hooks_only" req.Req.raw
             = Some (T.Boolean true)
      | _ -> false);
@@ -3308,15 +3455,11 @@ let () =
        "[windows]\nallowed_sandbox_implementations = ['elevated']\n");
   check "parse_error_names_layer"
     (composed_err_contains
-       [ layer "req_bad" "allowed_approval_policies = [1]\n" ]
-       "Layer req_bad (req_bad)"
+       [ named_layer "req_bad" "Bad layer" "allowed_approval_policies = [1]\n" ]
+       "Bad layer (req_bad)"
     && composed_err_contains
-         [ layer "req_bad" "allowed_approval_policies = [1]\n" ]
-         "allowed_approval_policies"
-    && composed_err_contains
-         [ layer "good" "allow_local = false\n";
-           layer "req_bad" "allowed_approval_policies = [1]\n" ]
-         "Layer req_bad (req_bad)");
+         [ named_layer "req_bad" "Bad layer" "allowed_approval_policies = [1]\n" ]
+         "allowed_approval_policies");
 
   check "marketplace_allowed_sources_use_default_toml_merge"
     (let low =
@@ -3365,8 +3508,11 @@ let () =
         url = 'https://github.com/example/plugins.git'\nreff = 'main'\n"
      in
      invalid_contains bad "unknown field `reff`"
-     && composed_err_contains [ layer "req_bad" bad ] "Layer req_bad (req_bad)"
-     && composed_err_contains [ layer "req_bad" bad ]
+     && composed_err_contains
+          [ named_layer "req_bad" "Bad marketplace layer" bad ]
+          "Bad marketplace layer (req_bad)"
+     && composed_err_contains
+          [ named_layer "req_bad" "Bad marketplace layer" bad ]
           "unknown field `reff`"
      && valid
           "[marketplaces]\nrestrict_to_allowed_sources = true\n\
@@ -3433,17 +3579,12 @@ let () =
          ]
      with
      | Ok (Some req) ->
-         T.get_path [ "marketplaces"; "restrict_to_allowed_sources" ]
-           req.Req.raw
-         = Some (T.Boolean true)
-         && T.get_path
-              [ "marketplaces"; "allowed_sources"; "local"; "source" ]
-              req.Req.raw
-            = Some (T.String "local")
-         && T.get_path
-              [ "marketplaces"; "allowed_sources"; "local"; "path" ]
-              req.Req.raw
-            = Some (T.String "../plugins")
+         canon req.Req.raw
+         = canon
+             (parse
+                "[marketplaces]\nrestrict_to_allowed_sources = true\n\
+                 [marketplaces.allowed_sources.local]\nsource = 'local'\n\
+                 path = '../plugins'\n")
      | _ -> false);
   check "extension_headers_replace_lower_priority_lists_including_explicit_empty"
     (List.for_all

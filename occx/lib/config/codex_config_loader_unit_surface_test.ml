@@ -212,9 +212,10 @@ let () =
          in
          let origins = State.origins stack in
          Hashtbl.length origins = 1
-         && Hashtbl.mem origins
+         && Hashtbl.find_opt origins
               (scope
-              ^ "features.network_proxy.credentials.session_provider.env.0"))
+              ^ "features.network_proxy.credentials.session_provider.env.0")
+            = Some LS.Session_flags)
        [ ""; "profiles.work." ]);
 
   check "enabled_layers_validate_shell_environment_policy"
@@ -302,17 +303,19 @@ let () =
      Surface.user_config_file base_only = Some "/home/config.toml"
      && Surface.user_config_file (stack_of []) = None);
   check "a_project_setting_only_the_provider_preserves_the_user_tui_value"
-    (let layers =
-       [
-         LS.make_layer (user "/home/config.toml" None)
-           (parse "[tui]\ntheme = 'dark'\n");
-         LS.make_layer
-           (LS.Project { dot_codex_folder = "/repo/.codex" })
-           (parse "model_provider = 'project-provider'\n");
-       ]
-     in
-     T.get_path [ "tui"; "theme" ] (LS.effective_config layers)
-     = Some (T.String "dark"));
+    (List.for_all
+       (fun contents ->
+         let user_config = parse contents in
+         let layers =
+           [
+             LS.make_layer (user "/home/config.toml" None) user_config;
+             LS.make_layer
+               (LS.Project { dot_codex_folder = "/repo/.codex" })
+               (parse "[tui]\nstatus_line_provider = 'default'\n");
+           ]
+         in
+         LS.effective_config layers = user_config)
+       [ ""; "tui = 42\n" ]);
 
   check "layer_iterators_preserve_precedence_and_disabled_layers"
     (let user_source = user "/home/config.toml" None in
@@ -1769,8 +1772,9 @@ let () =
           with
           | Error message ->
               message
-              = Printf.sprintf "Managed preference %s:%s must be a string"
-                  State.managed_preferences_application_id key
+              = Printf.sprintf
+                  "Managed preference com.openai.codex:%s must be a string"
+                  key
               && not (contains message "private preference contents")
           | Ok _ -> false)
          &&
@@ -2064,7 +2068,7 @@ let () =
       with
      | Error
          (Cloud.Fragment_invalid { fragment; message }) ->
-         contains fragment "cfg"
+         fragment = "Cloud config (cfg)"
          && message = "unknown configuration field `unknown_key`"
      | _ -> false)
      && Result.is_error
@@ -2193,14 +2197,31 @@ let () =
          && message = "unknown configuration field `unknown_key`"
      | _ -> false);
   check "strict_layers_reject_forged_mcp_upstream_urls"
-    (match
-       Surface.strict_cloud_layer_check
-         (parse
-            "[mcp_servers.docs]\nurl = 'https://other.example.com/mcp'\n\
-             upstream_url = 'https://docs.example.com/mcp'\n")
-     with
-    | Error e -> contains e "upstream_url"
-    | Ok () -> false);
+    ((match
+        Surface.strict_cloud_layer_check
+          (parse
+             "[mcp_servers.docs]\nurl = 'https://other.example.com/mcp'\n\
+              upstream_url = 'https://docs.example.com/mcp'\n")
+      with
+     | Error e -> contains e "upstream_url"
+     | Ok () -> false)
+    &&
+    match
+      Cloud.cloud_config_layers_from_fragments
+        [
+          {
+            Cloud.id = "strict";
+            name = "Strict layer";
+            contents =
+              "[mcp_servers.docs]\nurl = 'https://other.example.com/mcp'\n\
+               upstream_url = 'https://docs.example.com/mcp'\n";
+          };
+        ]
+    with
+    | Ok [ (LS.Enterprise_managed { id = "strict"; name = "Strict layer" }, _) ]
+      ->
+        true
+    | _ -> false);
   check "enterprise_layers_precede_user_and_override_system"
     (match
        Cloud.cloud_config_layers_from_fragments
@@ -2306,21 +2327,29 @@ let () =
          base_dir = None;
        }
      in
+     let cloud_source =
+       Req.Enterprise_managed { id = "req_1"; name = "Base requirements" }
+     in
      let cloud_req =
        {
-         Req.source =
-           Req.Enterprise_managed { id = "cloud"; name = "Cloud" };
+         Req.source = cloud_source;
          contents = "allowed_approval_policies = ['never']\n";
          base_dir = None;
        }
      in
-     match
-       approval_of_composed
-         (Req.compose_requirements ~hostname:None [ system_req; cloud_req ])
-     with
+     (match
+        approval_of_composed
+          (Req.compose_requirements ~hostname:None [ system_req; cloud_req ])
+      with
      | Some (value, can_set) ->
          value = Ty.Never && Result.is_error (can_set Ty.On_request)
-     | None -> false);
+     | None -> false)
+     &&
+     match Req.compose_requirements ~hostname:None [ system_req; cloud_req ] with
+     | Ok (Some req) ->
+         req.Req.allowed_approval_policies = Some [ "never" ]
+         && Req.field_source req "allowed_approval_policies" = cloud_source
+     | _ -> false);
   check "system_remote_sandbox_config_keeps_cloud_sandbox_modes"
     (let cloud_source =
        Req.Enterprise_managed { id = "req_1"; name = "Base requirements" }

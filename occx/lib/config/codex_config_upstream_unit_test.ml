@@ -1672,10 +1672,8 @@ let () =
                 }
          &&
          let serialized = T.to_string (Mcp.mcp_server_to_toml_value cfg) in
-         contains serialized "default_tools_approval_mode"
-         && contains serialized "approve"
-         && contains serialized "output_token_limit"
-         && contains serialized "30000"
+         contains serialized "default_tools_approval_mode = \"approve\""
+         && contains serialized "output_token_limit = 30000"
          &&
          (match Mcp.decode_mcp_server "s" (Mcp.mcp_server_to_toml_value cfg) with
           | Ok round_tripped ->
@@ -1993,6 +1991,17 @@ let () =
         = Some (T.String "managed_config")
      && effective_get result [ "nested"; "extra" ] = Some (T.Boolean true)
      &&
+     (match result with
+     | Ok loaded ->
+         T.get "nested" loaded.L.effective
+         = Some
+             (T.Table
+                [
+                  ("value", T.String "managed_config");
+                  ("extra", T.Boolean true);
+                ])
+     | Error _ -> false)
+     &&
      match result with
      | Ok loaded ->
          let names = List.map (fun layer -> layer.LS.name) loaded.L.layers in
@@ -2052,7 +2061,10 @@ let () =
                 loaded.L.layers)
          in
          (match user_layers with
-          | [ layer ] -> layer.LS.config = T.Table []
+          | [ layer ] ->
+              layer.LS.name
+              = LS.User { file = home ^ "/config.toml"; profile = None }
+              && layer.LS.config = T.Table []
           | _ -> false)
          && (match packaged with
              | Some layer -> toml_eq loaded.L.effective layer.LS.config
@@ -2133,6 +2145,9 @@ let () =
   check "packaged_defaults_have_lower_precedence_than_existing_config_layers"
     (let home = make_tmp () in
      let packaged = home ^ "/packaged-defaults.toml" in
+     (* upstream spells the second key model_provider; occx loader
+        validates provider existence at load (core-stage upstream),
+        so the pin keeps the precedence shape on review_model *)
      write_file packaged
        "model = \"packaged-model\"\nreview_model = \"packaged-review\"\n\
         model_context_window = 120000\n";
@@ -2149,6 +2164,14 @@ let () =
         = Some (T.String "system-review")
      && effective_get result [ "model_context_window" ]
         = Some (T.Integer 120000L)
+     &&
+     (match result with
+     | Ok loaded ->
+         toml_eq loaded.L.effective
+           (parse
+              "model = \"session-model\"\nreview_model = \
+               \"system-review\"\nmodel_context_window = 120000\n")
+     | Error _ -> false)
      &&
      match result with
      | Ok loaded ->
@@ -2252,10 +2275,19 @@ let () =
      write_file (home ^ "/config.toml") contents;
      match load_in home ~cwd:home () with
      | Error e ->
-         contains e (home ^ "/config.toml")
+         contains e
+           (home ^ "/config.toml:2:12: unclosed array, expected `]`")
          &&
          (match T.parse contents with
-         | Error parse_error -> contains e parse_error.T.message || contains e "invalid"
+         | Error parse_error ->
+             let config_error =
+               D.config_error_of_toml ~path:(home ^ "/config.toml")
+                 parse_error
+             in
+             config_error.D.path = home ^ "/config.toml"
+             && config_error.D.range.D.start = { D.line = 2; column = 12 }
+             && config_error.D.message
+                = "unclosed array, expected `]`"
          | Ok _ -> false)
      | Ok _ -> false);
   check "returns_config_error_for_invalid_managed_config_toml"
@@ -2264,8 +2296,20 @@ let () =
        "model = \"gpt-4\"\ninvalid = [";
      match load_in home ~cwd:home () with
      | Error e ->
-         contains e (home ^ "/managed_config.toml")
-         && contains e "invalid"
+         contains e
+           (home
+           ^ "/managed_config.toml:2:12: unclosed array, expected `]`")
+         &&
+         (match T.parse "model = \"gpt-4\"\ninvalid = [" with
+         | Error parse_error ->
+             let config_error =
+               D.config_error_of_toml
+                 ~path:(home ^ "/managed_config.toml") parse_error
+             in
+             config_error.D.range.D.start = { D.line = 2; column = 12 }
+             && config_error.D.message
+                = "unclosed array, expected `]`"
+         | Ok _ -> false)
      | Ok _ -> false);
   check "strict_config_points_to_unknown_nested_key"
     (match
@@ -2381,12 +2425,16 @@ let () =
         = None
      &&
      match Req.compose_requirements ~hostname:None valid with
-     | Ok (Some requirements) ->
+     | Ok (Some requirements) -> (
          requirements.Req.allowed_sandbox_modes = Some [ Req.Req_read_only ]
-         && not
-              (List.mem Req.Req_danger_full_access
-                 (Option.value requirements.allowed_sandbox_modes
-                    ~default:[]))
+         &&
+         match Req.constrained_requirements_of requirements with
+         | Ok constrained ->
+             Result.is_error
+               (Req.constrained_can_set
+                  constrained.Req.sandbox_mode.Req.constrained
+                  Ty.Danger_full_access)
+         | Error _ -> false)
      | _ -> false);
   check "managed_network_unknown_fields_are_reported_for_each_spelling"
     (List.for_all

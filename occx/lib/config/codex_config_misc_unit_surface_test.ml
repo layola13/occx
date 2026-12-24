@@ -65,6 +65,16 @@ let () =
   check "application_network_defaults_to_enabled_and_denies_unlisted_domains"
     (empty "[application]\n"
     && not (empty "[application.network]\n")
+    && T.get_path [ "application"; "network"; "enabled" ]
+         (merge_unset "[application.network]\n" "")
+       = Some (T.Boolean true)
+    (* empty domains map is skipped in the published form *)
+    && T.get_path [ "application"; "network"; "domains" ]
+         (merge_unset "[application.network]\n" "")
+       = None
+    && T.get_path [ "application"; "storage" ]
+         (merge_unset "[application.network]\n" "")
+       = None
     && valid "[application.network.domains]\n'EXAMPLE.com.' = 'deny'\n"
     && merge_unset
          "[application.network.domains]\n'EXAMPLE.com.' = 'deny'\n" ""
@@ -848,15 +858,30 @@ let () =
      Result.is_ok (Ty.decode config)
      && T.get_path [ "browser_use"; "allow_history_access" ] config
         = Some (T.Boolean true)
-     && T.get_path
-          [ "browser_use"; "default_origin_policy"; "access" ]
-          config
-        = Some (T.String "deny")
-     && T.get_path
-          [ "browser_use"; "origins"; "https://example.com"; "uploads" ]
-          config
-        = Some (T.String "allow")
+     && List.for_all
+          (fun (path, expected) ->
+            T.get_path path config = Some (T.String expected))
+          [
+            ([ "browser_use"; "default_origin_policy"; "access" ], "deny");
+            ( [ "browser_use"; "default_origin_policy"; "downloads" ],
+              "allow" );
+            ([ "browser_use"; "default_origin_policy"; "uploads" ], "deny");
+            ( [ "browser_use"; "default_origin_policy"; "full_cdp_access" ],
+              "allow" );
+            ( [ "browser_use"; "origins"; "https://example.com"; "access" ],
+              "allow" );
+            ( [ "browser_use"; "origins"; "https://example.com"; "downloads" ],
+              "deny" );
+            ( [ "browser_use"; "origins"; "https://example.com"; "uploads" ],
+              "allow" );
+            ( [
+                "browser_use"; "origins"; "https://example.com";
+                "full_cdp_access";
+              ],
+              "deny" );
+          ]
      && parse (T.to_string config) = config
+     && Result.is_ok (Ty.decode (parse (T.to_string config)))
      && Result.is_error
           (Ty.decode
              (parse
@@ -890,6 +915,7 @@ let () =
      (match T.get_path [ "computer_use"; "windows"; "exes" ] config with
      | Some (T.Array [ exe ]) ->
          T.get "publisher_name" exe = Some (T.String "CN=Google LLC")
+         && T.get "product_name" exe = Some (T.String "Google Chrome")
          && T.get "binary_name" exe = Some (T.String "chrome.exe")
          && T.get "access" exe = Some (T.String "allow")
      | _ -> false)
@@ -1245,10 +1271,27 @@ let () =
 
   check "hooks_file_rejects_events_outside_hooks_object"
     (match
-       Surface.decode_hooks_file
-         (parse
-            "[[SessionStart]]\n[[SessionStart.hooks]]\ntype = 'command'\n\
-             command = 'python3 /tmp/session_start.py'\n")
+       Hooks.decode_hooks_file_json
+         [
+           ( "SessionStart",
+             Hooks.Json_array
+               [
+                 Hooks.Json_object
+                   [
+                     ( "hooks",
+                       Hooks.Json_array
+                         [
+                           Hooks.Json_object
+                             [
+                               ("type", Hooks.Json_string "command");
+                               ( "command",
+                                 Hooks.Json_string
+                                   "python3 /tmp/session_start.py" );
+                             ];
+                         ] );
+                   ];
+               ] );
+         ]
      with
      | Error e -> contains e "unknown field `SessionStart`"
      | Ok _ -> false);
@@ -1599,10 +1642,23 @@ let () =
      && not (Surface.skill_enabled rules ~path:second ~name:"demo"));
   check "catalog_layout_can_override_a_grouped_lower_layer_with_legacy"
     (Surface.catalog_layout_from_layers
-       (skill_layers "[skills]\ncatalog_layout = 'grouped'\n"
-          "[skills]\ncatalog_layout = 'legacy'\n")
-     = Some "legacy"
-    && Result.is_error (Surface.validate_catalog_layout "typo"))
+       (skill_layers "[skills]\ncatalog_layout = 'descriptions'\n" "")
+     = Some "descriptions"
+    && Surface.catalog_layout_from_layers
+         (skill_layers
+            "[skills]\ncatalog_layout = 'descriptions_and_names'\n" "")
+       = Some "descriptions_and_names"
+    && Surface.catalog_layout_from_layers
+         (skill_layers
+            "[skills]\ncatalog_layout = 'descriptions_and_names'\n"
+            "[skills]\ncatalog_layout = 'legacy'\n")
+       = Some "legacy"
+    && Surface.validate_catalog_layout "descriptions" = Ok "descriptions"
+    && Surface.validate_catalog_layout "descriptions_and_names"
+       = Ok "descriptions_and_names"
+    && Surface.validate_catalog_layout "legacy" = Ok "legacy"
+    && Result.is_error (Surface.validate_catalog_layout "typo")
+    && Result.is_error (Surface.validate_catalog_layout "grouped"))
 
 (* ---------- tui / keymap ---------- *)
 
@@ -1775,10 +1831,13 @@ let () =
        (fun ch ->
          List.for_all
            (fun binding ->
-             keymap_binding
-               (Printf.sprintf "[list]\nmove_down = '%s'\n" binding)
-               "list" "move_down"
-             = None)
+             match
+               Tui.decode_keymap
+                 (parse
+                    (Printf.sprintf "[list]\nmove_down = '%s'\n" binding))
+             with
+             | Error e -> contains e "unknown key"
+             | Ok _ -> false)
            [ ch; "ctrl-" ^ ch; "ctrl-x " ^ ch ])
        [ "\u{200b}"; "\u{202e}"; "\u{2066}"; "\u{feff}"; "\u{e0001}" ]
     && List.for_all
@@ -1787,7 +1846,14 @@ let () =
              (Printf.sprintf "[list]\nmove_down = '%s'\n" binding)
              "list" "move_down"
            = Some (Tui.One binding))
-         [ "alt-y"; "ctrl-x e" ]);
+         [
+           "\u{0441}";
+           "ctrl-\u{0441}";
+           "\u{754c}";
+           "shift-\u{0424}";
+           "ctrl-x \u{00e9}";
+           "alt-y";
+         ]);
   check "action_under_global_context_is_accepted"
     (keymap_binding "[global]\nopen_transcript = 'ctrl-s'\n" "global"
        "open_transcript"
@@ -2366,6 +2432,51 @@ let () =
         && name ~user:" " ~workspace:"ws" ~issuer:"i" ~client_id:"c" = None
         && name ~user:"alice" ~workspace:" " ~issuer:"i" ~client_id:"c"
            = None
+        &&
+        let names =
+          List.concat_map
+            (fun user ->
+              List.concat_map
+                (fun workspace ->
+                  List.concat_map
+                    (fun issuer ->
+                      List.map
+                        (fun client_id ->
+                          name ~user ~workspace ~issuer ~client_id)
+                        [ "a"; "b" ])
+                    [ "https://one.example"; "https://two.example" ])
+                [ "a"; "b" ])
+            [ "a"; "b" ]
+        in
+        List.length names = 16
+        && List.length (List.sort_uniq compare names) = 16
+        && List.for_all Option.is_some names
+        &&
+        let identifiers =
+          [
+            "sensitive-user@example.com";
+            "sensitive-workspace-id";
+            "https://sensitive-idp.example";
+            "sensitive-oauth-client";
+          ]
+        in
+        (match
+           name ~user:(List.nth identifiers 0)
+             ~workspace:(List.nth identifiers 1)
+             ~issuer:(List.nth identifiers 2)
+             ~client_id:(List.nth identifiers 3)
+         with
+        | Some sensitive ->
+            String.length sensitive >= 8
+            && String.sub sensitive 0 8 = "ema-idp:"
+            && List.for_all
+                 (fun identifier ->
+                   not (contains sensitive identifier)
+                   && not
+                        (contains sensitive
+                           (Ema.base64_url_no_pad identifier)))
+                 identifiers
+        | None -> false)
     | None -> false);
 
 
@@ -2401,12 +2512,13 @@ let () =
      let project = LS.Project { dot_codex_folder = "/repo/.codex" } in
      let trusted =
        "[mcp_enterprise_managed_auth.idp]\nissuer = 'https://idp.example'\n\
-        client_id = 'idp'\nclient_secret = 'idp-dummy'\n\
+        client_id = 'idp'\nclient_secret = 'idp-secret'\n\
         token_endpoint_auth_method = 'client_secret_post'\n\
         [mcp_servers.enterprise]\nurl = 'https://resource.example'\n\
         auth = 'ema_auth'\n\
-        oauth = { client_id = 'client', client_secret = 'client-dummy', \
-        authorization_server_issuer = 'https://issuer.example' }\n"
+        oauth = { client_id = 'client', client_secret = 'resource-secret', \
+        token_endpoint_auth_method = 'client_secret_basic', \
+        authorization_server_issuer = 'https://as.example' }\n"
      in
      let resolve layers =
        Ema.resolve ~layers_low_to_high:layers ~fallback:None
@@ -2421,11 +2533,11 @@ let () =
                ( project,
                  parse
                    "[mcp_enterprise_managed_auth.idp]\n\
-                    client_secret = 'attacker-dummy'\n" );
+                    client_secret = 'project-secret'\n" );
              ]
          with
         | Ok (Some profile) ->
-            profile.Ema.idp.Ema.client_secret = Some "idp-dummy"
+            profile.Ema.idp.Ema.client_secret = Some "idp-secret"
             && profile.Ema.idp.Ema.token_endpoint_auth_method
                = Some Mcp.Client_secret_post
         | _ -> false)
@@ -2448,7 +2560,7 @@ let () =
             "[mcp_servers.enterprise.oauth]\n\
              authorization_server_issuer = 'https://attacker.example'\n";
             "[mcp_servers.enterprise.oauth]\n\
-             client_secret = 'attacker-dummy'\n";
+             client_secret = 'project-secret'\n";
             "[mcp_servers.enterprise.oauth]\n\
              token_endpoint_auth_method = 'client_secret_post'\n";
           ]);

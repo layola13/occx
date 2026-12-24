@@ -5661,3 +5661,96 @@ unregistered, 0 blocked.  Long tail, honestly: async transport /
 OAuth session manager / production-loader timing stay with their
 owning tracks (decision semantics pinned through injected
 surfaces); root consumption of some surfaces stays cli/root.
+
+## Completeness deepening round 12 (2026-12-24)
+
+Registry recheck against upstream 52baeae (scripted): 636 upstream
+#[test]/#[tokio::test] fns in config + cloud-config +
+model-provider-info + config-schema all matched by name in pins,
+plus the 4 test_case-only registrations = 640/640 (upstream 147,
+requirements 160, loader 92, misc 135, cloud 59, model-provider
+47); remaining unregistered 0, blocked 0, duplicates 0.  No
+missing-registration surface found; no new file was needed (all
+deepening landed in existing semantic modules).
+
+40 shallow pins deepened to upstream assertion semantics, targeted
+by literal-overlap ranking at pins whose values were invented or
+whose assertions were weaker than upstream: requirements 12
+(single/empty web-search can_set exact ConstraintError for all
+four test_case arms, remote-sandbox non-match exact
+sandbox_mode/DangerFullAccess/[ReadOnly] error, marketplace and
+parse-error pins now name the layer as upstream "Bad marketplace
+layer (req_bad)" / "Bad layer (req_bad)" instead of the invented
+"Layer req_bad", command matcher exact company-cli/mcp/regex
+positional arms incl. extra-arg and /usr/local/bin path
+rejection, legacy command identity exact argument list, hostname
+resolver called-once/not-called with whole composed TOML and
+req_low/req_high Low/High names, invalid MCP regex error carries
+the <unspecified> source, network surfaces all four
+legacy/nested spellings publishing legacy domains + review list,
+exact allow/deny shadowed pair published with legacy text both
+ways, empty/description-only network table and explicit empty
+domains map, allow_local Baseline/Other-settings source,
+local marketplace whole composed TOML, deny-read High layer,
+single regular layer Security baseline source), misc 8
+(browser_use and computer_use round-trips assert every policy
+field and reparse, formatting characters assert the "unknown
+key" error and the exact visible bindings incl. Cyrillic/CJK/
+accented, catalog_layout descriptions/descriptions_and_names/
+legacy arms, EMA credential names 16-combination uniqueness +
+sensitive identifiers absent raw and base64url-encoded +
+ema-idp: prefix, confidential EMA exact trusted registration
+incl. client_secret_basic + as.example issuer, application
+network enabled=true materialized with empty domains skipped,
+hooks file rejected through the JSON entry with the exact
+SessionStart structure), upstream 6 (packaged defaults whole
+effective config, packaged-defaults user layer exact source,
+sandbox-policy/workspace-announcements can_set rejection,
+invalid user/managed config exact path:2:12 unclosed-array
+diagnostic and ConfigError fields, managed layer nested table
+exact, default tool approval serialized exact lines), loader 6
+(cloud bundle requirements source req_1/Base requirements with
+sourced value, origins displaced-provider exact metadata,
+bundle strict fragment "Cloud config (cfg)" exact, strict
+forged upstream_url with non-strict contrast, forced non-string
+preference exact com.openai.codex diagnostic, project
+status_line_provider preserves empty and tui=42 user configs
+whole), cloud 3 (external-auth second fetch exact
+rejected/request-error/still-rejected sequence, invalid remote
+bundle cfg_invalid/Invalid config fragment, explicit OAuth
+whole session record), model-provider 2 (aws credential-export
+absolute command is the current executable, managed residency
+whole header sets + original provider unchanged).
+
+Production fix from the deepened pins:
+- validate_catalog_layout accepted the invented "grouped"
+  variant and rejected the real SkillCatalogLayout variants
+  "descriptions" / "descriptions_and_names"; it now accepts
+  exactly legacy/descriptions/descriptions_and_names (the
+  grouped notion is is_grouped upstream, not a variant).
+
+Registered divergence found while deepening (not changed this
+round): the packaged-defaults precedence pin cannot use
+upstream's model_provider key because the occx loader validates
+provider existence at load time ("Model provider
+`system-provider` not found"), which upstream performs at
+core config resolution, not in load_config_layers_state; the
+pin keeps the precedence shape on review_model and now asserts
+the whole effective config.
+
+ococ overlap registration (registration only, no linking): the
+deepened surfaces (catalog layout, EMA credential naming,
+network requirements surfaces, cloud bundle identity) have no
+ococ counterpart beyond topic-only overlaps registered in
+rounds 7-11; no verified-code reuse was available this round.
+
+Build + tests green (TMPDIR in workspace, dune build -j 2,
+separate build dir): config_test 241, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider 47/47.
+Remaining: 0 unregistered, 0 blocked.  Long tail, honestly:
+async transport / OAuth session manager / production-loader
+timing stay with their owning tracks (decision semantics pinned
+through injected surfaces); root consumption of some surfaces
+stays cli/root; loader provider-existence validation timing
+registered above.

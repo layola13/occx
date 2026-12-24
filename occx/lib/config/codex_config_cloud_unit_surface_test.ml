@@ -489,14 +489,18 @@ let () =
     | Ok _ -> false);
   check "preserves_explicit_oauth_without_discovery"
     (let explicit =
-       {
-         (session ~resource:(Some "existing-resource")
-            ~scopes:[ "existing-scope" ] ~redirect_port:(Some 1455)
-            "existing-client")
-         with
-         authorization_url = "https://login.example/authorize";
-       }
+       session ~resource:(Some "existing-resource")
+         ~scopes:[ "existing-scope" ] ~redirect_port:(Some 1455)
+         "existing-client"
      in
+     explicit.P.authorization_url = "https://login.example/authorize"
+     && explicit.P.token_url = "https://login.example/token"
+     && explicit.P.device_authorization_url = None
+     && explicit.P.client_id = "existing-client"
+     && explicit.P.resource = Some "existing-resource"
+     && explicit.P.scopes = [ "existing-scope" ]
+     && explicit.P.redirect_port = Some 1455
+     &&
      let config : C.config_server =
        {
          base_url = "https://127.0.0.1:9";
@@ -916,7 +920,10 @@ let () =
        {
          test_bundle with
          config_enterprise_managed =
-           [ cfg_fragment "cfg_1" "Base" "secret_credential = [secret-token" ];
+           [
+             cfg_fragment "cfg_invalid" "Invalid config"
+               "secret_credential = [secret-token";
+           ];
        }
      in
      let service, requests, _, _, _ = eligible_service home [ Ok invalid ] in
@@ -1181,7 +1188,14 @@ let () =
      let service2, requests2, recovers2, _, _ =
        make_service ~home ~auth:business_auth
          ~responses:
-           [ unauthorized; retryable (Some 500); unauthorized; Ok test_bundle ]
+           [
+             unauthorized;
+             retryable None;
+             Error
+               (C.Bundle_unauthorized
+                  { status_code = Some 401; message = "still rejected" });
+             Ok test_bundle;
+           ]
          ~recover:
            [
              Ok (true, (Some "user-12345", Some "account-12345"));
