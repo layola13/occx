@@ -1,0 +1,52 @@
+name: occx-test
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-and-selftest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OCaml toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ocaml ocaml-dune ocaml-findlib libuutf-ocaml-dev
+          ocaml -version
+          dune --version
+
+      - name: Build occx binary
+        run: dune build -j 2 occx/bin/main.exe
+
+      - name: Build selftests
+        run: |
+          dune build -j 2 \
+            occx/lib/config/codex_config_test.exe \
+            occx/lib/protocol/codex_protocol_selfcheck.exe \
+            occx/lib/cli/codex_cli_selftest.exe \
+            occx/lib/provider/codex_provider_selftest.exe \
+            occx/lib/tools/codex_tools_selftest.exe \
+            occx/lib/sandbox/codex_sandbox_selftest.exe \
+            occx/lib/tui/codex_tui_selftest.exe \
+            occx/lib/appserver/codex_selftest.exe
+
+      - name: Run eight-track selftests
+        run: |
+          set -e
+          for exe in \
+            _build/default/occx/lib/config/codex_config_test.exe \
+            _build/default/occx/lib/protocol/codex_protocol_selfcheck.exe \
+            _build/default/occx/lib/cli/codex_cli_selftest.exe \
+            _build/default/occx/lib/provider/codex_provider_selftest.exe \
+            _build/default/occx/lib/tools/codex_tools_selftest.exe \
+            _build/default/occx/lib/sandbox/codex_sandbox_selftest.exe \
+            _build/default/occx/lib/tui/codex_tui_selftest.exe \
+            _build/default/occx/lib/appserver/codex_selftest.exe
+          do
+            echo "=== $exe ==="
+            "$exe"
+          done
