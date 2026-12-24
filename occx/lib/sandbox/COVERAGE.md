@@ -4971,3 +4971,58 @@ occx modules. Build: TMPDIR=~/workspace/.tmp-cache dune
 build -j2 --build-dir ~/workspace/.build-sandbox selftest
 exe green; selftest 345 checks, all pass (340 + 5 new). No
 commit/push (integrator).
+
+## Completeness deepening round 17: shell-command summary parsing (2026-12-25)
+
+Census at 8175b317 vs upstream 52baeae: remaining plan-only 0
+(round 4); a filename-mention sweep over the sandbox crates
+found shell-command/src/parse_command.rs (2,787) named by no
+sandbox module except the differential-goldens registry, and
+shell-command/src/powershell.rs (291) only through plan
+projections, while the credential-broker environment/registry/
+configured cluster and brokered-tunnel/transaction bodies were
+already deep (live-table / audit-transaction modules).
+Deepened 46 bodies semantic 1:1 in two semantic-named modules
+each <= 2,000 lines: codex_parse_command_summary_semantics.ml
+(782; parse_command.rs 30: shlex_join NUL wording,
+tokenize_powershell_command backslash normalization + reader
+alias rewrite + shlex-rewrite refusal, extract_shell_command,
+single_unknown_for_command, is_valid_sed_n_arg, sed_read_path
+in-place/-n/range-script/candidate arms, normalize_tokens
+yes/no/bash-zsh prefixes, connector contains/split/trim,
+short_display_path build/dist/node_modules/src elision,
+skip_flag_values/positional_operands flag-value + --flag=value
++ double-dash arms, first/single non-flag operand,
+parse_grep_like -e/-f pattern + context-flag skipping,
+awk_data_file_operand, python_walks_files marker table,
+is_python_command, cd_target, is_pathish, fd/find query+path,
+is_small_formatting_command head/tail/sed/xargs arms,
+xargs subcommand/mutating classification, has/sed in-place
+flag scans, drop_small_formatting_commands; powershell.rs 8:
+UTF8_OUTPUT_PREFIX + prefix idempotence, extract flag table
+order, plain-command lowering entries, pwsh $PSHOME-then-PATH
+vs powershell.exe PATH-only discovery, availability argv);
+codex_parse_command_summarize_semantics.ml (570;
+parse_command.rs 8: summarize_main_tokens ls/eza/exa/tree/du/
+rg/git/fd/find/grep/ag/cat/Get-Content/bat/less/more/head/
+tail/awk/nl/sed/python arms with verbatim flag tables,
+parse_shell_script formatting-drop + cd tracking + true/
+simplify + single-command cmd attribution incl. pipe+sed-n,
+parse_shell_lc_commands, parse_command_impl PowerShell
+Get-Content read carve-out + connector parts + cd join,
+parse_command consecutive dedupe + any-Unknown collapse,
+simplify_once echo/cd/true/nl arms, is_abs_like/join_paths).
+Host effects (which::which, $PSHOME cmd probe, Write-Output
+availability probe) enter as injected inputs; no process is
+spawned. Windows drive/UNC, $PSHOME and PowerShell-wrapper
+arms remain unverified on this Linux host
+(platform_verified = false; on_windows is a parameter);
+shlex split/join, word-only scan, detect_shell_type,
+extract_bash_command and PowerShell lowering reused copy-style
+from existing occx modules, Get-Content alphanumeric modelled
+ASCII + non-ASCII bytes, PathBuf join as string join,
+registered in module headers. ococ overlap registered only:
+no ococ command-summary parser. Build: TMPDIR=
+~/workspace/.tmp-cache dune build -j2 --build-dir
+~/workspace/.build-sandbox selftest exe green; selftest 348
+checks, all pass (345 + 3 new). No commit/push (integrator).

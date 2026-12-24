@@ -8197,6 +8197,96 @@ let () =
         = 73);
 
 
+  check "round17 parse command summarize search list read"
+    (let module Z = Codex_parse_command_summarize_semantics in
+     let module S = Codex_parse_command_summary_semantics in
+     Z.parse_command ~on_windows:false [ "git"; "grep"; "-l"; "TODO"; "src" ]
+     = [ S.Search
+           { cmd = "git grep -l TODO src"; query = Some "TODO";
+             path = Some "src" } ]
+     && Z.parse_command ~on_windows:false [ "git"; "ls-files" ]
+        = [ S.List_files { cmd = "git ls-files"; path = None } ]
+     && Z.parse_command ~on_windows:false [ "git"; "status" ]
+        = [ S.Unknown { cmd = "git status" } ]
+     && Z.parse_command ~on_windows:false
+          [ "rg"; "--files"; "webview/src" ]
+        = [ S.List_files
+              { cmd = "rg --files webview/src"; path = Some "webview" } ]
+     && Z.parse_command ~on_windows:false [ "cat"; "foo/src/bar.rs" ]
+        = [ S.Read
+              { cmd = "cat foo/src/bar.rs"; name = "bar.rs";
+                path = "foo/src/bar.rs" } ]
+     && Z.parse_command ~on_windows:false
+          [ "sed"; "-n"; "10,20p"; "a/b.txt" ]
+        = [ S.Read
+              { cmd = "sed -n 10,20p a/b.txt"; name = "b.txt";
+                path = "a/b.txt" } ]
+     && Z.parse_command ~on_windows:false
+          [ "grep"; "-e"; "pat"; "-m"; "3"; "dir/file" ]
+        = [ S.Search
+              { cmd = "grep -e pat -m 3 dir/file"; query = Some "pat";
+                path = Some "file" } ]
+     && Z.parse_command ~on_windows:false [ "fd"; "query"; "src" ]
+        = [ S.Search
+              { cmd = "fd query src"; query = Some "query";
+                path = Some "src" } ]
+     && Z.parse_command ~on_windows:false [ "ls"; "-la"; "packages/app/node_modules/" ]
+        = [ S.List_files
+              { cmd = "ls -la packages/app/node_modules/";
+                path = Some "app" } ]
+     && S.deepened_count + Z.deepened_count = 46
+     && not S.platform_verified && not Z.platform_verified);
+  check "round17 parse shell script cd simplify formatting"
+    (let module Z = Codex_parse_command_summarize_semantics in
+     let module S = Codex_parse_command_summary_semantics in
+     Z.parse_command ~on_windows:false
+       [ "bash"; "-lc"; "cd sub && cat file.txt" ]
+     = [ S.Read
+           { cmd = "cat file.txt"; name = "file.txt";
+             path = "sub/file.txt" } ]
+     && Z.parse_shell_script "rg TODO src | head -n 5"
+        = [ S.Search
+              { cmd = "rg TODO src"; query = Some "TODO";
+                path = Some "src" } ]
+     && Z.parse_shell_script "echo hi && ls docs"
+        = [ S.List_files { cmd = "ls docs"; path = Some "docs" } ]
+     && S.is_small_formatting_command [ "wc"; "-l" ]
+     && not (S.is_small_formatting_command [ "head"; "-n"; "5"; "f" ])
+     && S.is_mutating_xargs_command [ "xargs"; "sed"; "-i"; "s/a/b/" ]
+     && not (S.is_mutating_xargs_command [ "xargs"; "echo" ])
+     && S.sed_read_path [ "-n"; "1p"; "x.txt" ] = Some "x.txt"
+     && S.sed_read_path [ "-i"; "-n"; "1p"; "x.txt" ] = None
+     && Z.join_paths "a" "C:\\x" = "C:\\x"
+     && Z.join_paths "a/" "b" = "a/b");
+  check "round17 powershell extract prefix tokenize discovery"
+    (let module S = Codex_parse_command_summary_semantics in
+     let module Z = Codex_parse_command_summarize_semantics in
+     S.extract_powershell_command ~on_windows:false
+       [ "pwsh"; "-NoProfile"; "-c"; "Get-ChildItem" ]
+     = Some ("pwsh", "Get-ChildItem")
+     && S.extract_powershell_command ~on_windows:false
+          [ "pwsh"; "-Bogus"; "-c"; "x" ]
+        = None
+     && S.prefix_powershell_script_with_utf8 ~on_windows:false
+          [ "powershell"; "-Command"; "Write-Host hi" ]
+        = [ "powershell"; "-Command";
+            S.utf8_output_prefix ^ "Write-Host hi" ]
+     && S.tokenize_powershell_command "gc C:\\docs\\a.txt"
+        = [ "Get-Content"; "C:/docs/a.txt" ]
+     && Z.parse_command ~on_windows:false
+          [ "powershell"; "-Command"; "Get-Content docs/a.txt" ]
+        = [ S.Read
+              { cmd = "Get-Content docs/a.txt"; name = "a.txt";
+                path = "docs/a.txt" } ]
+     && S.try_find_pwsh_executable_blocking
+          { S.which = (fun _ -> Some "/usr/bin/pwsh.exe");
+            is_available = (fun _ -> true);
+            pshome_probe = (fun () -> Some "C:\\PS") }
+        = Some "C:\\PS\\pwsh.exe"
+     && S.shlex_join [ "a\000b" ] = "<command included NUL byte>");
+
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
