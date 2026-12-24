@@ -4110,3 +4110,27 @@ standing instruction.
   initial selection = current effort row.
 - codex_tui_selftest: +1 check (218 total); harness
   exec branches pass ~duration_ms:707 supply.
+
+
+### Unit-test surface scan (tui line)
+
+Upstream 52baeae: 7,407 tests / 717 files. Selected
+main-path pure clusters + true clusters (elicitation,
+exec, table, fuzzy); 61 upstream tests mapped
+semantically onto 16 new selftest checks (218 -> 234),
+verdicts in `codex_unit_test_verdicts.ml` (13 clusters:
+2 consistent, 8 true-diff-fixed, 3 not-mapped).
+True roots fixed: wrap leading spaces + subsequent-indent
+re-wrap; table escaped pipe + delimiter >=3 dashes
+(markdown + streaming); paste-burst idle timeout 8ms
+non-Windows, suppression deadline from last burst char,
+flush_before_modified_input/decide_begin_buffer added;
+chunking empty-queue immediate Smooth; history search
+case-insensitive; textarea replace_range cursor/boundary;
+keymap f13-f24/page-up/minus/alt--; elicitation OTHER
+label kept (prior uncommitted fix reviewed and kept,
+stale check updated). Not mapped: mention_codec history
+encode/decode (21), diff_render detect_lang/snapshots,
+chatwidget/app snapshot+suite (PTY/differential route).
+ococ overlap registered only (tui_input, tui_dialog,
+tui_message, mini); no replacement.

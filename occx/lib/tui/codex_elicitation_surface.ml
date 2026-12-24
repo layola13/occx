@@ -279,8 +279,11 @@ let handle_key state (ev : Codex_key.event) : outcome =
         (* notes encode as "user_note: <text>" entries
            (request_user_input/mod.rs answer_list) *)
         if row.option_label = none_label then
-          if state.notes = "" then []
-          else [ "user_note: " ^ state.notes ]
+          (* upstream answer_list keeps the OTHER label
+             itself, note appended (oracle askother17:
+             answer: None of the above + note line) *)
+          if state.notes = "" then [ none_label ]
+          else [ none_label; "user_note: " ^ state.notes ]
         else if state.notes = "" then [ row.option_label ]
         else [ row.option_label; "user_note: " ^ state.notes ]
       in

@@ -175,12 +175,30 @@ let wrap_line opts text =
         in
         go 0 []
     in
+    (* wrapping.rs leading_spaces_preserved_on_first_line:
+       the leading run is a first fragment glued to the
+       first word (no extra separator). *)
+    let leading =
+      let rec go i =
+        if i < String.length text && text.[i] = ' ' then go (i + 1)
+        else i
+      in
+      go 0
+    in
     let words =
       String.split_on_char ' ' text
       |> List.filter (fun w -> w <> "")
       |> List.concat_map (fun w ->
              fragments w
              |> List.mapi (fun i f -> (f, i = 0)))
+    in
+    let words =
+      if leading = 0 || words = [] then words
+      else
+        (String.make leading ' ', false)
+        :: (match words with
+            | (w, _) :: rest -> (w, false) :: rest
+            | [] -> [])
     in
     match words with
     | [] -> [ opts.initial_indent ]
@@ -197,16 +215,18 @@ let wrap_line opts text =
               if cur = "" then
                 if ww <= avail first then go lines word first rest
                 else if opts.break_words then
+                  (* split only the first chunk at this line's
+                     available width; the remainder re-wraps
+                     at the subsequent indent width
+                     (indent_consumes_width_leaving_one_char) *)
                   match split_long_word word (avail first) with
                   | [] -> go lines cur first rest
-                  | chunks ->
-                      let rec emit lines first = function
-                        | [ last ] -> go lines last first rest
-                        | c :: cs ->
-                            emit ((indent first ^ c) :: lines) false cs
-                        | [] -> go lines "" first rest
-                      in
-                      emit lines first chunks
+                  | [ only ] -> go lines only first rest
+                  | chunk :: more ->
+                      go
+                        ((indent first ^ chunk) :: lines)
+                        "" false
+                        ((String.concat "" more, false) :: rest)
                 else go lines word first rest
               else if display_width cur + sep + ww <= avail first then
                 go lines

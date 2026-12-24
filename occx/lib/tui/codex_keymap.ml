@@ -257,7 +257,7 @@ let known_keys =
   [ "enter"; "tab"; "esc"; "backspace"; "delete"; "left"; "right";
     "up"; "down"; "home"; "end"; "pageup"; "pagedown"; "insert";
     "space" ]
-  @ List.init 12 (fun i -> "f" ^ string_of_int (i + 1))
+  @ List.init 24 (fun i -> "f" ^ string_of_int (i + 1))
 
 let canonical_key k =
   match String.lowercase_ascii k with
@@ -267,6 +267,9 @@ let canonical_key k =
   | "pgdn" | "pgdown" -> Some "PageDown"
   | "del" -> Some "Delete"
   | "space" -> Some " "
+  | "minus" -> Some "-"
+  | "page-up" -> Some "PageUp"
+  | "page-down" -> Some "PageDown"
   | lower when List.mem lower known_keys ->
       Some
         (String.capitalize_ascii lower
@@ -281,26 +284,31 @@ let canonical_key k =
 (* Parse "ctrl-shift-enter" / "alt-." / "?" into a binding.
    Errors carry upstream-style wording. *)
 let parse_spec spec =
+  (* keymap.rs parse_keybinding: consume modifier prefixes,
+     the remainder rejoined with '-' is the key name, so
+     "page-up", "alt-minus", "alt--" and "-" all parse. *)
   let parts = String.split_on_char '-' (String.trim spec) in
   let rec mods acc = function
     | [] -> Error ("empty keybinding: " ^ spec)
-    | [ key ] -> (
-        match canonical_key key with
-        | None -> Error ("unknown key: " ^ key)
-        | Some k ->
-            let modifiers =
-              match List.rev acc with
-              | [] -> "plain"
-              | ms -> String.concat "+" ms
-            in
-            Ok { modifiers; key = k })
     | m :: rest -> (
         match String.lowercase_ascii m with
-        | "ctrl" | "control" -> mods ("control" :: acc) rest
-        | "alt" | "option" -> mods ("alt" :: acc) rest
-        | "shift" -> mods ("shift" :: acc) rest
-        | "super" | "cmd" | "command" -> mods ("super" :: acc) rest
-        | other -> Error ("unknown modifier: " ^ other))
+        | "ctrl" | "control" when rest <> [] ->
+            mods ("control" :: acc) rest
+        | "alt" | "option" when rest <> [] -> mods ("alt" :: acc) rest
+        | "shift" when rest <> [] -> mods ("shift" :: acc) rest
+        | "super" | "cmd" | "command" when rest <> [] ->
+            mods ("super" :: acc) rest
+        | _ ->
+            let key = String.concat "-" (m :: rest) in
+            match canonical_key key with
+            | None -> Error ("unknown key: " ^ key)
+            | Some k ->
+                let modifiers =
+                  match List.rev acc with
+                  | [] -> "plain"
+                  | ms -> String.concat "+" ms
+                in
+                Ok { modifiers; key = k })
   in
   match mods [] parts with
   | Ok b when spec_of_binding b = "ctrl-z"

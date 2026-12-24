@@ -75,6 +75,18 @@ let reentry_hold_active p now_ms =
    needs the below-threshold condition held for exit_hold;
    re-entry is held after an exit unless severe. *)
 let chunking_decide p snapshot now_ms =
+  if snapshot.queued_lines = 0 then
+    (* upstream decide: empty queue resets to Smooth at
+       once, noting the exit time only from CatchUp so the
+       re-entry hold still applies *)
+    ( { mode = Smooth;
+        below_exit_threshold_since_ms = None;
+        last_catch_up_exit_at_ms =
+          (if p.mode = Catch_up then Some now_ms
+           else p.last_catch_up_exit_at_ms) },
+      { mode = Smooth; entered_catch_up = false;
+        drain_plan = Single } )
+  else
   match p.mode with
   | Smooth ->
       if
@@ -225,12 +237,10 @@ let table_candidate_text line =
     Some (String.trim line)
   else None
 
+(* table_detect.rs is_table_delimiter_line via the
+   markdown module's segment rule (>= 3 dashes). *)
 let is_table_separator line =
-  let t = String.trim line in
-  String.contains t '-'
-  && String.for_all
-       (fun c -> c = '|' || c = '-' || c = ':' || c = ' ')
-       t
+  Codex_markdown.is_table_separator line
 
 (* Scan completed lines outside fences: candidate followed
    by separator confirms a table; trailing candidate alone

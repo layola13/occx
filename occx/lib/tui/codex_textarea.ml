@@ -191,14 +191,35 @@ let shift_elements elements a b inserted_len =
       else None)
     elements
 
+(* textarea.rs replace_range / insert_str_at: range ends
+   clamp down to a char boundary; cursor before the range
+   stays, inside lands after the insertion, after shifts
+   by the length delta. *)
+let clamp_boundary s i =
+  let i = max 0 (min i (String.length s)) in
+  let rec go i =
+    if i <= 0 || i >= String.length s then i
+    else if Char.code s.[i] land 0xC0 = 0x80 then go (i - 1)
+    else i
+  in
+  go i
+
 let replace_range t a b inserted =
+  let a = clamp_boundary t.text a in
+  let b = max a (clamp_boundary t.text b) in
   let t = push_undo t in
   let text =
     sub t.text 0 a ^ inserted ^ sub t.text b (String.length t.text)
   in
+  let cursor =
+    if t.cursor < a then t.cursor
+    else if t.cursor > b then
+      t.cursor + String.length inserted - (b - a)
+    else a + String.length inserted
+  in
   { t with
     text;
-    cursor = a + String.length inserted;
+    cursor;
     preferred_col = None;
     elements = shift_elements t.elements a b (String.length inserted);
     selection_anchor = None }

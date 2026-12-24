@@ -80,6 +80,25 @@ let pty_harness () =
             Codex_root_supply.on_command ~duration_ms:707 ctx "true" "" (Some 0);
             ctx.emit_delta "Got your answer, thanks.";
             Ok ())
+          else if contains "explore please" then (
+            Codex_root_supply.on_command ~duration_ms:707 ctx "ls -la"
+              "total 0\ndrwxr-xr-x 2 user user 4096 . " (Some 0);
+            ctx.emit_delta "Got your answer, thanks.";
+            Ok ())
+          else if contains "ansiexec please" then (
+            Codex_root_supply.on_command ~duration_ms:707 ctx
+              "printf '\\027[31mred\\027[0m plain\\ttabbed\\n'"
+              "\027[31mred\027[0m plain\ttabbed" (Some 0);
+            ctx.emit_delta "Got your answer, thanks.";
+            Ok ())
+          else if contains "longline please" then (
+            Codex_root_supply.on_command ~duration_ms:707 ctx
+              "printf '%s\\n' \
+               'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-end'"
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-end"
+              (Some 0);
+            ctx.emit_delta "Got your answer, thanks.";
+            Ok ())
           else if contains "exec please" then (
             Codex_root_supply.on_command ~duration_ms:707 ctx "echo hello-exec"
               "hello-exec" (Some 0);
@@ -1455,7 +1474,8 @@ let () =
                                      with
                                      | Submit
                                          [ { answer_id = "color";
-                                             answer_values = [] } ] ->
+                                             answer_values =
+                                              [ "None of the above" ] } ] ->
                                          true
                                      | _ -> false)
                                  | _ -> false)
@@ -1740,4 +1760,310 @@ let () =
           (Codex_root_supply.approve_exec ctx
              ~thread_id:"thread-1" ~command:"echo hi"
              ~reason:None ~prefix:[ "echo" ]));
+
+  (* --- unit-test surface scan (upstream 52baeae test
+     assertions, semantic mapping; verdict registry in
+     codex_unit_test_verdicts.ml) --- *)
+  let w width = Codex_text.wrap_line (Codex_text.wrap_options width) in
+  check "unit wrap trivial narrow empty"
+    (w 10 "hello" = [ "hello" ]
+     && w 5 "hello world" = [ "hello"; "world" ]
+     && w 10 "" = [ "" ]);
+  check "unit wrap leading and multiple spaces"
+    (w 8 "   hello" = [ "   hello" ]
+     && w 8 "hello   world" = [ "hello"; "world" ]);
+  check "unit wrap hyphen and break_words false"
+    (w 7 "hello-world" = [ "hello-"; "world" ]
+     && Codex_text.wrap_line
+          { (Codex_text.wrap_options 5) with break_words = false }
+          "supercalifragilistic"
+        = [ "supercalifragilistic" ]);
+  check "unit wrap indents"
+    (Codex_text.wrap_line
+       { (Codex_text.wrap_options 8) with
+         initial_indent = "- "; subsequent_indent = "  " }
+       "hello world foo"
+     = [ "- hello"; "  world"; "  foo" ]
+     && Codex_text.wrap_line
+          { (Codex_text.wrap_options 4) with
+            initial_indent = ">>>>"; subsequent_indent = "--" }
+          "hello"
+        = [ ">>>>h"; "--el"; "--lo" ]);
+  check "unit wrap wide unicode"
+    (let e = "\xf0\x9f\x98\x80" in
+     w 4 (e ^ e ^ e) = [ e ^ e; e ]);
+  check "unit table_detect segments and delimiter"
+    (let open Codex_markdown in
+     split_table_row "| A | B | C |" = [ "A"; "B"; "C" ]
+     && split_table_row "A | B | C" = [ "A"; "B"; "C" ]
+     && split_table_row "A | B | C |" = [ "A"; "B"; "C" ]
+     && split_table_row "| A | B | C" = [ "A"; "B"; "C" ]
+     && split_table_row "| only |" = [ "only" ]
+     && split_table_row "| A \\| B | C |" = [ "A \\| B"; "C" ]
+     && split_table_row "| | |" = [ ""; "" ]
+     && List.for_all is_table_delimiter_segment
+          [ "---"; ":---"; "---:"; ":---:"; ":-------:" ]
+     && not
+          (List.exists is_table_delimiter_segment
+             [ ""; "--"; "abc"; ":--" ])
+     && is_table_separator "| --- | --- |"
+     && is_table_separator "|:---:|---:|"
+     && is_table_separator "--- | --- | ---"
+     && not (is_table_separator "| A | B |")
+     && not (is_table_separator "| -- | -- |")
+     && Codex_streaming_chunking_holdback.is_table_separator
+          "| --- | --- |"
+     && not
+          (Codex_streaming_chunking_holdback.is_table_separator
+             "| -- | -- |"));
+  check "unit slash_command upstream five"
+    (let cmd name = Codex_slash.of_string name in
+     (match cmd "stop" with
+      | Some c -> c.command = "stop"
+      | None -> false)
+     && (match cmd "clean" with
+         | Some c -> c.command = "stop"
+         | None -> false)
+     && (match cmd "pet" with
+         | Some c -> c.command = "pets"
+         | None -> false)
+     && (match cmd "approve" with
+         | Some c -> c.variant = "AutoReview" && c.command = "approve"
+         | None -> false)
+     && List.for_all
+          (fun name ->
+            match cmd name with
+            | Some c -> Codex_slash.available_during_task c
+            | None -> false)
+          [ "goal"; "ide"; "title"; "statusline"; "raw"; "app" ]
+     && (match cmd "raw" with
+         | Some c ->
+             c.available_in_side_conversation
+             && c.supports_inline_args
+         | None -> false));
+  check "unit paste_burst upstream five"
+    (let open Codex_paste_burst in
+     let pb, d = on_plain_char empty ~now_ms:0 'a' in
+     let _, flushed = flush_if_due pb ~now_ms:10 in
+     let pb2, d2 = on_plain_char pb ~now_ms:1 'b' in
+     let pb3, flushed2 = flush_if_due pb2 ~now_ms:11 in
+     let _, before_modified = flush_before_modified_input pb in
+     let pb4, grab =
+       decide_begin_buffer empty ~now_ms:0 ~before:"ab" ~retro_chars:2
+     in
+     let pb5, grab2 =
+       decide_begin_buffer empty ~now_ms:0 ~before:"a b" ~retro_chars:2
+     in
+     d = Hold_first_char && flushed = Typed 'a'
+     && d2 = Begin_buffer_from_pending
+     && flushed2 = Paste "ab"
+     && enter_is_newline pb3 ~now_ms:11
+     && not (enter_is_newline pb3 ~now_ms:122)
+     && before_modified = Some "a"
+     && grab = None && not (is_active pb4)
+     && grab2 = Some (1, " b") && is_active pb5
+     && paste_burst_active_idle_timeout_ms = 8);
+  check "unit streaming chunking upstream nine"
+    (let open Codex_streaming_chunking_holdback in
+     let snap q age = { queued_lines = q; oldest_age_ms = age } in
+     let decide p q age now = chunking_decide p (snap q age) now in
+     let _, d = decide chunking_policy_new 1 (Some 10) 0 in
+     let _, d_depth = decide chunking_policy_new 8 (Some 10) 0 in
+     let _, d_age = decide chunking_policy_new 2 (Some 120) 0 in
+     let p, _ = decide chunking_policy_new 9 (Some 10) 0 in
+     let _, d_severe = decide p 64 (Some 10) 5 in
+     let _, d_batch = decide chunking_policy_new 512 (Some 400) 0 in
+     let p, d_pre = decide p 2 (Some 40) 200 in
+     let _, d_post = decide p 2 (Some 40) 460 in
+     let p, _ = decide chunking_policy_new 9 (Some 10) 0 in
+     let _, d_idle = decide p 0 None 20 in
+     let p, _ = decide chunking_policy_new 8 (Some 20) 0 in
+     let p, d_drained = decide p 0 None 20 in
+     let _, d_held = decide p 8 (Some 20) 120 in
+     let _, d_reentered = decide p 8 (Some 20) 320 in
+     let _, d_severe_reenter = decide p 64 (Some 20) 120 in
+     d.mode = Smooth && not d.entered_catch_up
+     && d.drain_plan = Single
+     && d_depth.mode = Catch_up && d_depth.entered_catch_up
+     && d_depth.drain_plan = Batch 8
+     && d_age.mode = Catch_up && d_age.drain_plan = Batch 2
+     && d_severe.drain_plan = Batch 64
+     && d_batch.drain_plan = Batch 512
+     && d_pre.mode = Catch_up && d_post.mode = Smooth
+     && d_post.drain_plan = Single
+     && d_idle.mode = Smooth && d_idle.drain_plan = Single
+     && d_drained.mode = Smooth && d_held.mode = Smooth
+     && d_held.drain_plan = Single
+     && d_reentered.mode = Catch_up
+     && d_reentered.drain_plan = Batch 8
+     && d_severe_reenter.mode = Catch_up
+     && d_severe_reenter.drain_plan = Batch 64);
+  check "unit composer history dup search case"
+    (let c = Codex_composer.create () in
+     let c = Codex_composer.record_history c "" in
+     let c = Codex_composer.record_history c "hello" in
+     let c = Codex_composer.record_history c "hello" in
+     let c = Codex_composer.record_history c "world" in
+     let c2 = Codex_composer.create () in
+     let c2 =
+       List.fold_left Codex_composer.record_history c2
+         [ "git status"; "cargo test"; "git status"; "cargo fmt";
+           "git diff" ]
+     in
+     let c3 =
+       Codex_composer.record_history (Codex_composer.create ())
+         "Build Release"
+     in
+     c.history = [ "world"; "hello" ]
+     && Codex_composer.hs_matches c2 "git"
+        = [ "git diff"; "git status" ]
+     && Codex_composer.hs_matches c3 "release"
+        = [ "Build Release" ]);
+  check "unit textarea insert replace cursor"
+    (let open Codex_textarea in
+     let t = { (of_text "hello") with cursor = 5 } in
+     let t = insert t "!" in
+     let t = replace_range t 0 0 "X" in
+     let t2 = { t with cursor = 1 } in
+     let t2 = replace_range t2 8 8 "Y" in
+     let a = { (of_text "abcd") with cursor = 1 } in
+     let a = replace_range a 2 3 "Z" in
+     let b = { (of_text "abcd") with cursor = 2 } in
+     let b = replace_range b 1 3 "Q" in
+     let c = { (of_text "abcd") with cursor = 4 } in
+     let c = replace_range c 0 1 "AA" in
+     t.text = "Xhello!" && t.cursor = 7
+     && t2.text = "Xhello!Y" && t2.cursor = 1
+     && a.text = "abZd" && a.cursor = 1
+     && b.text = "aQd" && b.cursor = 2
+     && c.text = "AAbcd" && c.cursor = 5);
+  check "unit textarea delete grapheme element"
+    (let open Codex_textarea in
+     let d = { (of_text "abc") with cursor = 1 } in
+     let d = delete_backward d in
+     let d = delete_backward d in
+     let d = { d with cursor = 1 } in
+     let d = delete_forward d in
+     let thai = "\xe0\xb8\x97\xe0\xb8\xb5\xe0\xb9\x88" in
+     let thai1 = delete_backward (of_text thai) in
+     let thai2 = delete_backward thai1 in
+     let decomposed = delete_backward (of_text "e\xcc\x81") in
+     let el = insert_element (of_text "a") Mention_chip "<element>" in
+     let el = insert el "b" in
+     let el = { el with cursor = 1 } in
+     let el = delete_forward el in
+     d.text = "b" && d.cursor = 1
+     && thai1.text = "\xe0\xb8\x97\xe0\xb8\xb5"
+     && thai2.text = "\xe0\xb8\x97"
+     && decomposed.text = ""
+     && el.text = "ab" && el.cursor = 1
+     && (let t =
+           replace_range
+             { (of_text "\xe4\xbd\xa0") with cursor = 0 } 1 1 "A"
+         in
+         t.text = "A\xe4\xbd\xa0" && t.cursor = 1));
+  check "unit keymap parse upstream"
+    (let parse = Codex_keymap.parse_spec in
+     let ok spec modifiers key =
+       parse spec = Ok { Codex_keymap.modifiers; key }
+     in
+     ok "f1" "plain" "F1" && ok "f24" "plain" "F24"
+     && Result.is_error (parse "f25")
+     && List.for_all
+          (fun (spec, key) -> ok spec "plain" key)
+          [ ("tab", "Tab"); ("backspace", "Backspace");
+            ("esc", "Esc"); ("delete", "Delete"); ("up", "Up");
+            ("down", "Down"); ("left", "Left"); ("right", "Right");
+            ("home", "Home"); ("end", "End");
+            ("page-up", "PageUp"); ("page-down", "PageDown");
+            ("space", " "); ("minus", "-") ]
+     && Result.is_error (parse "ctrl")
+     && Result.is_error (parse "ff")
+     && ok "alt-minus" "alt" "-" && ok "alt--" "alt" "-"
+     && ok "-" "plain" "-"
+     && Codex_keymap.is_bound "app" "toggle_raw_output" "alt" "r"
+     && (match Codex_keymap.bindings_for "composer" "submit" with
+         | b :: _ -> b.key = "Enter" || b.key = "enter"
+         | [] -> false));
+  check "unit elicitation notes and other answers"
+    (let open Codex_elicitation_surface in
+     let request =
+       { request_questions =
+           [ { question_id = "q1"; question_header = "Pick";
+               question_text = "Pick one"; question_is_other = true;
+               question_is_secret = false;
+               question_options =
+                 [ { option_label = "Option 1";
+                     option_description = "" };
+                   { option_label = "Option 2";
+                     option_description = "" } ] } ];
+         request_is_blocking = true }
+     in
+     let key state code = handle_key state (Codex_key.plain code) in
+     let type_text state text =
+       String.fold_left
+         (fun state c ->
+           match key state (Codex_key.Char c) with
+           | Continue state -> state
+           | _ -> state)
+         state text
+     in
+     let run keys =
+       List.fold_left
+         (fun outcome code ->
+           match outcome with
+           | Continue state -> key state code
+           | other -> other)
+         (Continue (create request)) keys
+     in
+     let selected_notes =
+       match run [ Codex_key.Down; Codex_key.Tab ] with
+       | Continue state ->
+           key (type_text state "Notes") Codex_key.Enter
+       | other -> other
+     in
+     let other_notes =
+       match
+         run [ Codex_key.Down; Codex_key.Down; Codex_key.Enter ]
+       with
+       | Continue state ->
+           key (type_text state "Custom") Codex_key.Enter
+       | other -> other
+     in
+     (match selected_notes with
+      | Submit
+          [ { answer_id = "q1";
+              answer_values =
+                [ "Option 2"; "user_note: Notes" ] } ] -> true
+      | _ -> false)
+     && (match other_notes with
+         | Submit
+             [ { answer_id = "q1";
+                 answer_values =
+                   [ "None of the above";
+                     "user_note: Custom" ] } ] -> true
+         | _ -> false));
+  check "unit exec truncate preview parsed labels"
+    (Codex_exec_cell.truncate_output ~max_lines:5
+       "1\n2\n3\n4\n5\n6\n7"
+     = [ "1"; "2";
+         "\xe2\x80\xa6 +3 lines (^t to view transcript)"; "6"; "7" ]
+     && Codex_exec_cell.preview_output "1\n2\n3\n4\n5"
+        = [ "3"; "4"; "5"; "    + 2 lines (^t to expand)" ]
+     && Codex_exec_cell.parsed_label "ls -la src"
+        = Some ("List", "src")
+     && Codex_exec_cell.parsed_label "cat src/main.rs"
+        = Some ("Read", "main.rs")
+     && Codex_exec_cell.parsed_label "grep needle src"
+        = Some ("Search", "needle in src")
+     && Codex_exec_cell.parsed_label "cargo test" = None);
+  check "unit fuzzy rank fold nomatch"
+    (List.map (fun (c, _, _) -> c)
+       (Codex_fuzzy_match.rank "mod"
+          [ "model"; "memories"; "theme"; "mold" ])
+     = [ "model"; "mold" ]
+     && Codex_fuzzy_match.fuzzy_match "Model" "mod" <> None
+     && Codex_fuzzy_match.fuzzy_match "model" "xyz" = None
+     && Codex_fuzzy_match.fuzzy_match "model" ""
+        = Some ([], Codex_fuzzy_match.i32_max));
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

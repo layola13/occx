@@ -195,7 +195,8 @@
   codex_session_entry
   codex_blocking_prompts
   codex_interactive_session
-  codex_root_supply))
+  codex_root_supply
+  codex_unit_test_verdicts))
 
 (executable
  (name codex_tui_selftest)

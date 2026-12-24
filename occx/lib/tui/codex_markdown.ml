@@ -106,6 +106,9 @@ let ordered_item line =
         trim (String.sub t (i + 2) (String.length t - i - 2)) )
   else None
 
+(* table_detect.rs parse_table_segments: split on unescaped
+   pipes only (\| stays in the segment), outer pipes
+   stripped, segments trimmed. *)
 let split_table_row line =
   let t = trim line in
   let t =
@@ -116,17 +119,35 @@ let split_table_row line =
       String.sub t 0 (String.length t - 1)
     else t
   in
-  String.split_on_char '|' t |> List.map trim
+  let n = String.length t in
+  let rec go start i acc =
+    if i >= n then List.rev (String.sub t start (n - start) :: acc)
+    else if t.[i] = '\\' then go start (i + 2) acc
+    else if t.[i] = '|' then
+      go (i + 1) (i + 1) (String.sub t start (i - start) :: acc)
+    else go start (i + 1) acc
+  in
+  go 0 0 [] |> List.map trim
+
+(* table_detect.rs is_table_delimiter_segment: optional
+   alignment colons around at least three dashes. *)
+let is_table_delimiter_segment segment =
+  let c = trim segment in
+  let c =
+    if starts_with c ":" then String.sub c 1 (String.length c - 1)
+    else c
+  in
+  let c =
+    if String.length c > 0 && c.[String.length c - 1] = ':' then
+      String.sub c 0 (String.length c - 1)
+    else c
+  in
+  String.length c >= 3 && String.for_all (fun ch -> ch = '-') c
 
 let is_table_separator line =
-  let cells = split_table_row line in
-  cells <> []
-  && List.for_all
-       (fun c ->
-         c <> ""
-         && String.for_all (fun ch -> ch = '-' || ch = ':' || ch = ' ') c
-         && String.contains c '-')
-       cells
+  let t = trim line in
+  t <> "" && String.contains t '|'
+  && List.for_all is_table_delimiter_segment (split_table_row line)
 
 (* Inline visualization directive rewrite
    (inline_visualization.rs): a standalone

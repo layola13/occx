@@ -649,12 +649,16 @@ let popup_lines ?(width = 80) t =
 let hs_matches t query =
   if query = "" then []
   else
+    (* chat_composer_history search: case-insensitive
+       substring (upstream unicode lowercase; ascii here) *)
+    let query = String.lowercase_ascii query in
     let seen = ref [] in
     List.filter
       (fun entry ->
         if List.mem entry !seen then false
         else (
           seen := entry :: !seen;
+          let entry = String.lowercase_ascii entry in
           let rec contains i =
             i + String.length query <= String.length entry
             && (String.sub entry i (String.length query) = query
