@@ -50,6 +50,18 @@ CAMLprim value codex_flock_shared_nb(value fd) {
   CAMLreturn(Val_false);
 }
 
+/* flock(fd, LOCK_EX): blocking exclusive lock, the
+   std File::lock() of git-utils baseline.rs
+   with_baseline_lock.  Retries on EINTR like flock(2)
+   callers in std do. */
+CAMLprim value codex_flock_exclusive(value fd) {
+  CAMLparam1(fd);
+  while (flock(Int_val(fd), LOCK_EX) != 0) {
+    if (errno != EINTR) unix_error(errno, "flock", Nothing);
+  }
+  CAMLreturn(Val_unit);
+}
+
 CAMLprim value codex_inotify_init(value unit) {
   CAMLparam1(unit);
   int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);

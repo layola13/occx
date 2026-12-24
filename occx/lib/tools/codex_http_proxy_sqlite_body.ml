@@ -506,6 +506,192 @@ let no_proxy_matches no_proxy origin =
   |> List.filter (fun e -> e <> "")
   |> List.exists (fun e -> no_proxy_entry_matches e origin)
 
+(* ---- reqwest NoProxy matching (the env-route matcher) ----
+   reqwest 0.12 NoProxy::from_string: comma-separated,
+   whitespace ignored; a domain entry matches the domain
+   and every subdomain, with or without a leading dot;
+   IPv4/IPv6 addresses and CIDR ranges match IP-literal
+   hosts only; a single * matches every hostname.  This
+   is the matcher configure_concrete_proxy attaches via
+   Proxy::no_proxy, distinct from the windows/test
+   matcher above. *)
+
+let parse_ipv4 text =
+  match String.split_on_char '.' text with
+  | [ a; b; c; d ] -> (
+      let octet s =
+        if
+          s = ""
+          || not
+               (String.for_all
+                  (fun ch -> ch >= '0' && ch <= '9')
+                  s)
+        then None
+        else
+          match int_of_string_opt s with
+          | Some n when n <= 255 -> Some n
+          | _ -> None
+      in
+      match (octet a, octet b, octet c, octet d) with
+      | Some a, Some b, Some c, Some d ->
+          Some
+            (Int32.logor
+               (Int32.shift_left (Int32.of_int a) 24)
+               (Int32.logor
+                  (Int32.shift_left (Int32.of_int b) 16)
+                  (Int32.logor
+                     (Int32.shift_left (Int32.of_int c) 8)
+                     (Int32.of_int d))))
+      | _ -> None)
+  | _ -> None
+
+let parse_ipv6 text =
+  let group s =
+    if
+      s = "" || String.length s > 4
+      || not
+           (String.for_all
+              (fun ch ->
+                (ch >= '0' && ch <= '9')
+                || (ch >= 'a' && ch <= 'f')
+                || (ch >= 'A' && ch <= 'F'))
+              s)
+    then None
+    else int_of_string_opt ("0x" ^ s)
+  in
+  let split_groups s =
+    if s = "" then Some []
+    else
+      let parts = String.split_on_char ':' s in
+      let rec go acc = function
+        | [] -> Some (List.rev acc)
+        | part :: rest -> (
+            (* trailing embedded IPv4 *)
+            match parse_ipv4 part with
+            | Some v4 when rest = [] ->
+                let hi =
+                  Int32.to_int
+                    (Int32.shift_right_logical v4 16)
+                in
+                let lo =
+                  Int32.to_int (Int32.logand v4 0xffffl)
+                in
+                Some (List.rev acc @ [ hi; lo ])
+            | _ -> (
+                match group part with
+                | Some g -> go (g :: acc) rest
+                | None -> None))
+      in
+      go [] parts
+  in
+  let find_double_colon s =
+    let n = String.length s in
+    let rec go i =
+      if i + 1 >= n then None
+      else if s.[i] = ':' && s.[i + 1] = ':' then Some i
+      else go (i + 1)
+    in
+    go 0
+  in
+  let groups =
+    match find_double_colon text with
+    | None -> (
+        match split_groups text with
+        | Some groups when List.length groups = 8 -> Some groups
+        | _ -> None)
+    | Some i -> (
+        let left = String.sub text 0 i in
+        let right =
+          String.sub text (i + 2) (String.length text - i - 2)
+        in
+        match (split_groups left, split_groups right) with
+        | Some left, Some right
+          when List.length left + List.length right < 8 ->
+            Some
+              (left
+              @ List.init
+                  (8 - List.length left - List.length right)
+                  (fun _ -> 0)
+              @ right)
+        | _ -> None)
+  in
+  Option.map
+    (fun groups ->
+      let bytes = Bytes.create 16 in
+      List.iteri
+        (fun i g ->
+          Bytes.set bytes (i * 2) (Char.chr (g lsr 8));
+          Bytes.set bytes ((i * 2) + 1) (Char.chr (g land 0xff)))
+        groups;
+      Bytes.to_string bytes)
+    groups
+
+let cidr_matches entry host =
+  match String.split_on_char '/' entry with
+  | [ network; prefix ] -> (
+      match int_of_string_opt prefix with
+      | None -> false
+      | Some prefix -> (
+          match (parse_ipv4 network, parse_ipv4 host) with
+          | Some network, Some host ->
+              prefix >= 0 && prefix <= 32
+              &&
+              let mask =
+                if prefix = 0 then 0l
+                else Int32.shift_left (-1l) (32 - prefix)
+              in
+              Int32.logand network mask = Int32.logand host mask
+          | _ -> (
+              match (parse_ipv6 network, parse_ipv6 host) with
+              | Some network, Some host ->
+                  prefix >= 0 && prefix <= 128
+                  &&
+                  let rec go byte =
+                    if byte >= 16 then true
+                    else
+                      let bits = prefix - (byte * 8) in
+                      if bits <= 0 then true
+                      else if bits >= 8 then
+                        network.[byte] = host.[byte]
+                        && go (byte + 1)
+                      else
+                        let mask = 0xff lsl (8 - bits) land 0xff in
+                        Char.code network.[byte] land mask
+                        = Char.code host.[byte] land mask
+                  in
+                  go 0
+              | _ -> false)))
+  | _ -> false
+
+let reqwest_no_proxy_entry_matches entry host =
+  let host = String.lowercase_ascii host in
+  if entry = "*" then true
+  else if String.contains entry '/' then cidr_matches entry host
+  else
+    match (parse_ipv4 entry, parse_ipv6 entry) with
+    | Some _, _ | _, Some _ ->
+        (* IP entries match IP-literal hosts only *)
+        String.lowercase_ascii entry = host
+        || (match (parse_ipv6 entry, parse_ipv6 host) with
+            | Some a, Some b -> a = b
+            | _ -> false)
+    | None, None ->
+        let domain =
+          let entry = String.lowercase_ascii entry in
+          if String.starts_with ~prefix:"." entry then
+            String.sub entry 1 (String.length entry - 1)
+          else entry
+        in
+        domain <> ""
+        && (host = domain
+            || String.ends_with ~suffix:("." ^ domain) host)
+
+let reqwest_no_proxy_matches no_proxy host =
+  no_proxy |> String.split_on_char ','
+  |> List.map String.trim
+  |> List.filter (fun e -> e <> "")
+  |> List.exists (fun e -> reqwest_no_proxy_entry_matches e host)
+
 (* ---- PAC proxy-list parsing ---- *)
 
 type proxy_list_decision =

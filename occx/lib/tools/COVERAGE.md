@@ -2449,3 +2449,37 @@ overlap: tui codex_nucleo_fold, ococ
 lib/unicode_norm.ml + lib/fuzzy_accents.ml registered
 only; no replacement, no commit/push/relay this
 round.
+
+## Fix round 11 / pass 12 (2026-12-24)
+
+Differential verdicts: 一致 306 / 版本漂移 12 /
+真不同 44 / blocked-live 36 / total 398 (8 flips:
+goals SQLite 24/240, proxy 27/239, git remotes
+119/120, git baseline 124/126; see
+DIFFERENTIAL_SCAN_VERDICTS.md pass 12 section).
+Selftest 1002 -> 1067/1067.  New modules, all
+semantic names under the 2000-line cap:
+codex_sanitized_git_url.ml (protocol
+sanitized_git_url.rs 1:1 + gix-url parse model),
+codex_git_remotes_effect.ml (remotes.rs vs real
+git), codex_git_baseline_effect.ml (baseline.rs:
+lock, loose objects, git read-tree index, similar
+diff render), codex_goals_sqlite_effect.ml
+(GoalStore on real goals_1.sqlite via sqlite3 CLI
+driver, sqlx _sqlx_migrations with SHA-384
+checksums).  Proxy effect landed inside
+codex_mcp_http_client.ml (env route, reqwest
+NO_PROXY matcher added to
+codex_http_proxy_sqlite_body.ml, absolute-form,
+CONNECT tunnel with origin TLS pumped over a unix
+socket, https proxy, 407/socks wordings); assembly
+goal tools accept host goal_sqlite_home and run on
+the SQLite store.  flock exclusive stub added to
+codex_unix_effect_stubs.c.  Root wiring unchanged
+(rechecked: dispatch text, interactive
+request_user_input gate, no call-meta/agent-host/
+goal supply); 391 supply is now goal_thread_id +
+goal_sqlite_home.  ococ overlap: protocol
+sanitized-url, ococ repository/sqlite_store,
+sqrequest TLS registered only; no replacement,
+no commit/push/relay this round.

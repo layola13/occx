@@ -1,5 +1,125 @@
 # T5 tools differential scan verdicts (pass 1, 2026-12-23)
 
+## Fix round 11 / pass 12 (2026-12-24, T5 tools partition only)
+
+Counts after this round: 一致 306 / 版本漂移 12 /
+真不同 44 / blocked-live 36 / total 398.  Flips
+真不同 -> 一致: 8 (24 goals SQLite statements, 27
+http-client proxy/TLS/cookie decisions, 119 remote urls
+config parse + publish, 120 empty fetch url reset
+probe, 124 baseline ensure/reset/version gate, 126
+baseline diff entries + mode labels, 239 effect wiring
+http tls proxy, 240 effect wiring sqlite goals).
+No new entries.  Selftest 1002 -> 1067/1067 (build
+--build-dir /tmp/occx-build-tools; /tmp tmpfs was full
+from parallel tracks, so iteration ran in an isolated
+home build dir with TMPDIR redirected, final /tmp
+attempt recorded in the round report).  No
+commit/push/relay.  Evidence: upstream source 52baeae
++ live local effects (real git binary, sqlite3 CLI
+driver, python proxy/TLS mock MCP servers).  Oracle
+live surfaces for these remain unreachable from the
+CLI; source+effect-verified, not live-probed.
+
+Fixed: (27/239) outbound proxy effect in
+codex_mcp_http_client.ml: environment route resolution
+reused from codex_http_proxy_sqlite_body (scheme env
+order, upper-then-lower, empty unset), reqwest
+NoProxy matching added to that body (domain+subdomains
+with/without leading dot, IP/CIDR literal-only, *),
+absolute-form + Proxy-Authorization (Basic from
+percent-decoded userinfo, wire only) for http origins,
+CONNECT tunnel for https origins with origin TLS over
+a 0600 unix socket pumped through the tunnel (proxy
+credentials never in openssl argv), https proxy scheme
+(TLS to proxy, then CONNECT), socks/other schemes ->
+upstream InvalidProxyConfig wording for route class
+other, 407 -> proxy authentication required.  Selftest:
+absolute-form + Basic auth recorded by mock proxy,
+NO_PROXY bypass leaves no proxy record, CONNECT
+authority + tools/list through tunnel, socks wording.
+Cookie store remains ChatGPT-cloudflare-scoped
+upstream (not MCP); no MCP cookie behavior to wire.
+(24/240) new codex_goals_sqlite_effect.ml: real
+goals_1.sqlite via sqlite3 CLI driver subprocess,
+upstream migrations verbatim in sqlx _sqlx_migrations
+(SHA-384 checksums, opposite-line-ending acceptance,
+ignore_missing for newer versions, VersionMismatch /
+dirty wordings), pool init order (empty-db auto_vacuum
+INCREMENTAL + journal adoption, synchronous matched,
+foreign_keys on, busy_timeout, 100/200ms busy-retry
+ladder), all GoalStore operations on the transcribed
+statement bodies (hex-encoded text binds/columns so
+arbitrary objective bytes round-trip), snapshot +
+deferral in BEGIN IMMEDIATE.  Assembly goal tools now
+run on this store when the host supplies
+goal_sqlite_home (new host field, default None =
+in-memory unchanged).  Selftest: replace/insert-conflict/
+accounting budget-limit/update guards/deferral/delete
+RETURNING/reopen persistence/migration rows, SHA-384
+abc vector, assembly create+get through dispatch.
+(119/120) new codex_sanitized_git_url.ml (protocol
+sanitized_git_url.rs 1:1: helper peel + command-payload
+rejection, SCP IPv6 fallback, http/https-only authority
+terminators, preserve-original rule; upstream test
+vectors ported) and codex_git_remotes_effect.ml
+(remotes.rs against real git: NUL config query with
+GIT_CONFIG cleared, disposition/pending order reused,
+publish callback, ls-remote --get-url native
+resolution, reset probe with nulled global config;
+valueless-entry whole-collection abort preserved).
+VM note: the hatch-git wrapper strips url.*.insteadOf
+from config files, so the selftest injects the rewrite
+via env config (same git expansion path); on a stock
+git the config-file form takes the identical route.
+(124/126) new codex_git_baseline_effect.ml: baseline
+lock (flock exclusive stub added), control-dir gates,
+discard/init/write-tree/commit/version-last order,
+loose git objects (SHA-1 + zlib via deflate body),
+index via real git read-tree with pinned env exactly
+as upstream, HEAD entries/blobs via git plumbing with
+useReplaceRefs=false, bounded walk with excluded-set
+reset, diff entries + similar unified render at
+context 3 with mode labels.  Selftest: reset clean
+diff, ls-files excludes oversized, M/A/D/mode-change
+changes + unified sections, ensure-after-version-loss
+re-adds as additions.
+
+Held (evidence updated, still 真不同): root-owned
+wiring unchanged (bin/ + lib/codex_tools_runtime.ml
+still dispatch_model_call text, request_user_input_
+enabled=interactive, no mcp_call_meta/multi_agent_host/
+goal_thread_id supply; rechecked pass 12).  391 supply
+is now one host record away: goal_thread_id +
+goal_sqlite_home.  Tree-sitter (12/97/246/373/375/377/
+378), miniz (34/98/248/385), code-mode/V8 (19/20/281),
+guardian/elicitation (21/23), image/audio (31/241),
+plugin bundle (32/245), starlark (170/171/244),
+shell snapshot (10), exec-server RPC (25), EMA/legacy
+refresh (341/369/372), goldens drift (37/39), unicode
+residuals (379; 381 tui), 398 cross-partition.
+Remaining main clusters (真不同 44): root wiring,
+tree-sitter, miniz, and the effect clusters above.
+
+Root supply list: dispatch_model_call_output_json
+consumption; multi_agent_host + feature/depth gate;
+web_search config; mcp_call_meta; request_user_input
+exec gate; goals thread id + goal_sqlite_home (new,
+sqlite persistence ready); CLI subcommands/guardian/
+code-mode/exec-server wiring; OAuth login/store + EMA
+exchange effect execution behind the verified
+decisions.  New supply: proxy routing is automatic
+from the environment in the MCP http transport;
+remotes/baseline/goals-sqlite effects are callable
+from the tools partition.
+
+ococ overlap candidates: protocol sanitized-url shapes
+(now copy-style duplicated in tools, registered),
+ococ lib/repository.ml remotes, lib/sqlite_store.ml,
+sqrequest sq_tls vs openssl transport, tui
+codex_nucleo_fold, ococ unicode_norm/fuzzy_accents --
+all registered, not replaced.
+
 ## Fix round 10 / pass 11 (2026-12-24, T5 tools partition only)
 
 Counts after this round: 一致 298 / 版本漂移 12 /
@@ -1205,10 +1325,10 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 21 | request_permissions grant round-trip | 真不同 | hybrid approval popup is a stage-1 deviation | source+binary: known deviation "hybrid approval popup is a stage-1 deviation"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 22 | request_user_input registry | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 23 | guardian elicitation + review decision | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
-| 24 | goals SQLite statements + accounting | 真不同 | sqlx driver is host injection | source+binary: known deviation "sqlx driver is host injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 24 | goals SQLite statements + accounting | 一致 | host-injection | pass12: codex_goals_sqlite_effect.ml real goals_1.sqlite, sqlx migrations+SHA-384, GoalStore ops; selftest |
 | 25 | exec-server RPC dispatch + fs handles | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 26 | exec-server client reconnect + noise relay | blocked-live | clatter Noise crypto is host injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 27 | http-client proxy/TLS/cookie decisions | 真不同 | reqwest transport is host injection | source+binary: known deviation "reqwest transport is host injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 27 | http-client proxy/TLS/cookie decisions | 一致 | host-injection | pass12: env proxy route + reqwest NO_PROXY + absolute-form/CONNECT in MCP http client; selftest mock proxy |
 | 28 | outbound proxy resolution + NO_PROXY | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 29 | websocket frame codec + close codes | 一致 | none-known | pass10: tungstenite Error/Capacity/Protocol/Url/Tls/SubProtocol Display added, wordings verified vs oracle strings (git 4fffad3 fork variants); close-code table pass8 |
 | 30 | spawn env/PATH/wait-status | 一致 | none-known | pass4: exec handler wired; signal 128+sig, PATH resolution, spawn-failure pipe selftest (round1) + probe exit codes match oracle |
@@ -1300,14 +1420,14 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 116 | recent commits log parse | 一致 | none-known | pass4: recent_commits gate+parse implemented, selftest subject |
 | 117 | default branch + branch ancestry | 一致 | none-known | pass7: default branch/ancestry verified; selftest 777/777 |
 | 118 | closest remote sha + diff to remote | 一致 | none-known | pass7: closest remote sha verified; selftest 777/777 |
-| 119 | remote urls config parse + publish | 真不同 | sanitizer-oracle | pass7: remotes config parse/disposition verified; sanitizer byte parity open |
-| 120 | empty fetch url reset probe | 真不同 | git-version-dependent | pass7: reset probe decision verified; git-version dependence open |
+| 119 | remote urls config parse + publish | 一致 | host-injection | pass12: sanitized_git_url 1:1 + remotes effect vs real git, publish order; selftest |
+| 120 | empty fetch url reset probe | 一致 | host-injection | pass12: reset probe executed against installed git, ambiguous-pending decision wired; selftest |
 | 121 | git apply argv + cfg env + log render | 一致 | none-known | pass7: git apply argv/cfg env/log render verified (quote_shell = quoting); selftest 777/777 |
 | 122 | extract paths from patch headers | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 123 | parse git apply output precedence | 一致 | none-known | pass5: parse_git_apply_output rewritten to upstream pattern table + precedence (conflicts>applied>skipped), all families incl rejects/binary/skip; mixed-output selftest |
-| 124 | baseline ensure/reset/version gate | 真不同 | gix-oracle | pass7: baseline ensure/discard/mode verified; gix oracle open |
+| 124 | baseline ensure/reset/version gate | 一致 | host-injection | pass12: codex_git_baseline_effect.ml lock/discard/init/commit/version-last, loose objects + git read-tree index; selftest |
 | 125 | baseline lock + discard order | 一致 | none-known | pass7: baseline lock/discard order verified; selftest 777/777 |
-| 126 | baseline diff entries + mode labels | 真不同 | similar-diff-oracle | pass7: baseline diff entries/render verified; similar-diff oracle open |
+| 126 | baseline diff entries + mode labels | 一致 | host-injection | pass12: diff entries + similar unified render context 3, mode labels; selftest M/A/D/mode |
 | 127 | file-system option/metadata serde shapes | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 128 | exec permission profile serde tagging | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 129 | sandbox context wire legacy cwd rule | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
@@ -1420,8 +1540,8 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 236 | git apply patterns full grammar | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 237 | effect wiring git spawn | 一致 | none-known | pass4: git spawn effect landed (own process group, env scrub, timeout kill-tree), selftest real repo |
 | 238 | effect wiring filesystem notify | 一致 | host-injection | pass11: inotify notify effect + missing_watch transcription; selftest invalidation |
-| 239 | effect wiring http tls proxy | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
-| 240 | effect wiring sqlite goals | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 239 | effect wiring http tls proxy | 一致 | host-injection | pass12: see 27 (CONNECT tunnel + https proxy + 407/socks wordings) |
+| 240 | effect wiring sqlite goals | 一致 | host-injection | pass12: see 24 (assembly goal_sqlite_home supply) |
 | 241 | effect wiring image audio codecs | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 242 | effect wiring v8 isolate | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 243 | effect wiring noise tunnel | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |

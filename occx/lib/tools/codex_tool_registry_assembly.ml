@@ -42,6 +42,7 @@ module Multi_agent_handlers = Codex_multi_agent_handlers
 module Stdio = Codex_mcp_stdio_client
 module Http = Codex_mcp_http_client
 module Goals = Codex_goals
+module Goals_sqlite = Codex_goals_sqlite_effect
 
 (* ---- MCP approval mode (config AppToolApproval) ---- *)
 
@@ -206,6 +207,11 @@ type host = {
   goals_enabled : bool;
   goal_thread_id : string;
   goal_store : Goals.store;
+  (* when set, goal tools run against the real
+     goals_1.sqlite under this home (state DB upstream)
+     instead of the in-memory store; the root supplies
+     the sqlite home alongside the thread id *)
+  goal_sqlite_home : string option;
   exec_options : Exec.exec_command_handler_options;
   (* MCP tools deferred behind tool_search when true
      (can_defer_tools); direct otherwise *)
@@ -278,6 +284,7 @@ let default_host ~cwd =
     goals_enabled = true;
     goal_thread_id = "";
     goal_store = Goals.create_store ();
+    goal_sqlite_home = None;
     exec_options =
       { Exec.default_exec_command_options with allow_tty = true };
     defer_mcp_tools = false;
@@ -572,6 +579,63 @@ let request_permissions_handler _host ask : Registry.handler =
 
 let goal_now_ms () = int_of_float (Unix.gettimeofday () *. 1000.0)
 
+(* Goal backend: in-memory store, or the live SQLite
+   GoalStore when the host supplies a sqlite home.  The
+   sqlite store opens lazily once per handler and is
+   shared across the three goal tools via the host. *)
+let goal_sqlite_store_cache :
+    (string * (Goals_sqlite.store, string) result) option ref =
+  ref None
+
+let goal_backend host =
+  match host.goal_sqlite_home with
+  | None -> Ok None
+  | Some home -> (
+      match !goal_sqlite_store_cache with
+      | Some (cached_home, result) when cached_home = home ->
+          Result.map Option.some result
+      | _ ->
+          let result = Goals_sqlite.open_store ~sqlite_home:home () in
+          goal_sqlite_store_cache := Some (home, result);
+          Result.map Option.some result)
+
+let goal_get host =
+  match goal_backend host with
+  | Error e -> Error e
+  | Ok None ->
+      Ok (Goals.get_thread_goal host.goal_store host.goal_thread_id)
+  | Ok (Some store) ->
+      Goals_sqlite.get_thread_goal store host.goal_thread_id
+
+let goal_replace host ~objective ~token_budget =
+  match goal_backend host with
+  | Error e -> Error e
+  | Ok None ->
+      Ok
+        (Goals.replace_thread_goal host.goal_store
+           ~thread_id:host.goal_thread_id ~objective
+           ~status:Goals.Active ~token_budget
+           ~now_ms:(goal_now_ms ()))
+  | Ok (Some store) ->
+      Goals_sqlite.replace_thread_goal store
+        ~thread_id:host.goal_thread_id ~objective
+        ~status:Goals.Active ~token_budget ()
+
+let goal_update_status host status =
+  match goal_backend host with
+  | Error e -> Error e
+  | Ok None ->
+      Ok
+        (Goals.update_thread_goal host.goal_store
+           host.goal_thread_id
+           { Goals.empty_goal_update with status = Some status }
+           ~now_ms:(goal_now_ms ()))
+  | Ok (Some store) ->
+      Goals_sqlite.update_thread_goal store host.goal_thread_id
+        { Goals_sqlite.empty_goal_update with
+          status = Some status }
+        ()
+
 let goal_handler host kind : Registry.handler =
   let name = Goals.goal_tool_name kind in
   let spec =
@@ -602,11 +666,10 @@ let goal_handler host kind : Registry.handler =
                   }
               in
               (match kind with
-               | Goals.Get_goal ->
-                   respond
-                     (Goals.get_thread_goal host.goal_store
-                        host.goal_thread_id)
-                     false
+               | Goals.Get_goal -> (
+                   match goal_get host with
+                   | Error e -> Error e
+                   | Ok goal -> respond goal false)
                | Goals.Create_goal -> (
                    match Json.of_string arguments with
                    | Error err ->
@@ -636,24 +699,21 @@ let goal_handler host kind : Registry.handler =
                          | None -> false
                        then Error "goal budgets must be positive when provided"
                        else
-                         match
-                           Goals.get_thread_goal host.goal_store
-                             host.goal_thread_id
-                         with
-                         | Some existing
+                         match goal_get host with
+                         | Error e -> Error e
+                         | Ok (Some existing)
                            when existing.Goals.status <> Goals.Complete ->
                              Error
                                "cannot create a new goal because this \
                                 thread has an unfinished goal; complete \
                                 the existing goal first"
-                         | _ ->
-                             let goal =
-                               Goals.replace_thread_goal host.goal_store
-                                 ~thread_id:host.goal_thread_id ~objective
-                                 ~status:Goals.Active ~token_budget
-                                 ~now_ms:(goal_now_ms ())
-                             in
-                             respond (Some goal) false))
+                         | Ok _ -> (
+                             match
+                               goal_replace host ~objective
+                                 ~token_budget
+                             with
+                             | Error e -> Error e
+                             | Ok goal -> respond (Some goal) false)))
                | Goals.Update_goal -> (
                    match Json.of_string arguments with
                    | Error err ->
@@ -681,20 +741,13 @@ let goal_handler host kind : Registry.handler =
                                 and usage-limited status changes are \
                                 controlled by the user or system"
                        | Ok status -> (
-                           match
-                             Goals.update_thread_goal host.goal_store
-                               host.goal_thread_id
-                               {
-                                 Goals.empty_goal_update with
-                                 status = Some status;
-                               }
-                               ~now_ms:(goal_now_ms ())
-                           with
-                           | None ->
+                           match goal_update_status host status with
+                           | Error e -> Error e
+                           | Ok None ->
                                Error
                                  "cannot update goal because this thread \
                                   has no goal"
-                           | Some goal ->
+                           | Ok (Some goal) ->
                                respond (Some goal) (status = Goals.Complete)))))
         | _ -> Error (name ^ " handler received unsupported payload"));
   }

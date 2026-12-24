@@ -21,10 +21,15 @@
    session expiry; 401 with WWW-Authenticate is auth
    required; close DELETEs the session (405 tolerated).
 
-   Scope: plain http:// only.  https:// needs the TLS
-   transport (reqwest upstream), which is host injection in
-   this partition; it fails explicitly instead of silently
-   downgrading.  OAuth bearer acquisition is likewise not
+   https:// runs over an openssl s_client TLS transport
+   (fix round 10); outbound proxy routing (fix round 11)
+   resolves the environment route through
+   Codex_http_proxy_sqlite_body (scheme-specific env
+   order, NO_PROXY reqwest matching), speaks absolute-form
+   for http origins and CONNECT tunnels for https origins,
+   with Basic proxy authorization from the proxy URL
+   userinfo sent only on the wire, never argv or logs.
+   OAuth bearer acquisition is likewise not
    performed here: a configured bearer token env var /
    static Authorization header is sent verbatim, and a 401
    challenge surfaces as Auth_required for the caller.
@@ -40,6 +45,7 @@ module Rmcp = Codex_mcp_rmcp
 module Adapter = Codex_rmcp_http_adapter_body
 module Dispatch = Codex_mcp_dispatch
 module Stdio = Codex_mcp_stdio_client
+module Proxy_body = Codex_http_proxy_sqlite_body
 
 type server_config = {
   url : string;
@@ -295,7 +301,16 @@ type transport = {
   write_fd : Unix.file_descr;
   close_transport : unit -> unit;
   stderr_text : unit -> string;
+  (* set when this transport is a plain-http exchange
+     through a proxy: absolute-form request target plus
+     Proxy-Authorization header *)
+  absolute_form : bool;
+  proxy_authorization : string option;
 }
+
+let direct_transport read_fd write_fd close_transport stderr_text =
+  { read_fd; write_fd; close_transport; stderr_text;
+    absolute_form = false; proxy_authorization = None }
 
 let ca_cert_hint =
   "If you set CODEX_CA_CERTIFICATE or SSL_CERT_FILE, ensure it \
@@ -377,17 +392,27 @@ let is_ip_literal host =
    request (which may carry credentials) travels only
    over the child's stdin pipe, never argv or logs;
    stderr is drained for error reporting only. *)
-let connect_tls parsed =
+(* [parsed] is the TLS server identity (origin, or the
+   proxy itself for an https proxy); [via_unix] redirects
+   the TCP endpoint to a local unix socket whose bytes we
+   pump through a CONNECT tunnel, so proxy credentials
+   never reach openssl argv. *)
+let connect_tls ?via_unix parsed =
   match custom_ca_file () with
   | Error error -> Error (`Failed error)
   | Ok ca_file ->
       let args = ref [ "s_client" ] in
       let add arg = args := !args @ [ arg ] in
-      add "-connect";
-      add
-        (if String.contains parsed.host ':' then
-           Printf.sprintf "[%s]:%d" parsed.host parsed.port
-         else Printf.sprintf "%s:%d" parsed.host parsed.port);
+      (match via_unix with
+       | Some path ->
+           add "-unix";
+           add path
+       | None ->
+           add "-connect";
+           add
+             (if String.contains parsed.host ':' then
+                Printf.sprintf "[%s]:%d" parsed.host parsed.port
+              else Printf.sprintf "%s:%d" parsed.host parsed.port));
       if not (is_ip_literal parsed.host) then begin
         add "-servername";
         add parsed.host
@@ -470,27 +495,399 @@ let connect_tls parsed =
                 ());
            let closed = ref false in
            Ok
-             {
-               read_fd = stdout_r;
-               write_fd = stdin_w;
-               stderr_text =
-                 (fun () ->
-                   Mutex.lock stderr_mutex;
-                   let text = Buffer.contents stderr_buffer in
-                   Mutex.unlock stderr_mutex;
-                   text);
-               close_transport =
-                 (fun () ->
-                   if not !closed then begin
-                     closed := true;
-                     (try Unix.close stdin_w with _ -> ());
-                     (try Unix.close stdout_r with _ -> ());
-                     (try Unix.kill pid Sys.sigterm with _ -> ());
-                     (try ignore (Unix.waitpid [] pid) with _ -> ())
-                   end);
-             })
+             (direct_transport stdout_r stdin_w
+                (fun () ->
+                  if not !closed then begin
+                    closed := true;
+                    (try Unix.close stdin_w with _ -> ());
+                    (try Unix.close stdout_r with _ -> ());
+                    (try Unix.kill pid Sys.sigterm with _ -> ());
+                    (try ignore (Unix.waitpid [] pid) with _ -> ())
+                  end)
+                (fun () ->
+                  Mutex.lock stderr_mutex;
+                  let text = Buffer.contents stderr_buffer in
+                  Mutex.unlock stderr_mutex;
+                  text)))
 
-let connect_transport parsed ~deadline =
+(* ---- outbound proxy (http-client outbound_proxy.rs) ---- *)
+
+type proxy_config = {
+  proxy_scheme : string;
+  proxy_host : string;
+  proxy_port : int;
+  proxy_authorization : string option;
+}
+
+let percent_decode text =
+  let buf = Buffer.create (String.length text) in
+  let rec go i =
+    if i < String.length text then
+      if
+        text.[i] = '%' && i + 2 < String.length text
+        && (match
+              int_of_string_opt
+                ("0x" ^ String.sub text (i + 1) 2)
+            with
+            | Some _ -> true
+            | None -> false)
+      then begin
+        Buffer.add_char buf
+          (Char.chr
+             (int_of_string
+                ("0x" ^ String.sub text (i + 1) 2)));
+        go (i + 3)
+      end
+      else begin
+        Buffer.add_char buf text.[i];
+        go (i + 1)
+      end
+  in
+  go 0;
+  Buffer.contents buf
+
+(* reqwest Proxy::all: http/https proxy schemes only in
+   this build (no socks feature), so socks and other
+   schemes are InvalidProxyConfig for the route class,
+   with the upstream wording and no URL echoed.  A
+   scheme-less env value is read as http:// (reqwest
+   environment parsing). *)
+let parse_proxy_url url =
+  let invalid =
+    Error
+      (Connect_error
+         (Proxy_body.invalid_proxy_config_message
+            Proxy_body.Route_other))
+  in
+  let url =
+    if starts_with "http://" url || starts_with "https://" url
+       || String.contains url ':'
+         && (let colon = String.index url ':' in
+             colon + 2 < String.length url
+             && String.sub url colon 3 = "://")
+    then url
+    else "http://" ^ url
+  in
+  match String.index_opt url ':' with
+  | None -> invalid
+  | Some colon ->
+      let scheme =
+        String.lowercase_ascii (String.sub url 0 colon)
+      in
+      if scheme <> "http" && scheme <> "https" then invalid
+      else
+        let rest =
+          String.sub url (colon + 3)
+            (String.length url - colon - 3)
+        in
+        let authority =
+          let rec go i =
+            if i >= String.length rest then rest
+            else if
+              rest.[i] = '/' || rest.[i] = '?' || rest.[i] = '#'
+            then String.sub rest 0 i
+            else go (i + 1)
+          in
+          go 0
+        in
+        let userinfo, host_port =
+          match String.rindex_opt authority '@' with
+          | Some at ->
+              ( Some (String.sub authority 0 at),
+                String.sub authority (at + 1)
+                  (String.length authority - at - 1) )
+          | None -> (None, authority)
+        in
+        let host, port =
+          if starts_with "[" host_port then
+            match String.index_opt host_port ']' with
+            | Some close ->
+                let host = String.sub host_port 1 (close - 1) in
+                let port =
+                  if
+                    close + 1 < String.length host_port
+                    && host_port.[close + 1] = ':'
+                  then
+                    int_of_string_opt
+                      (String.sub host_port (close + 2)
+                         (String.length host_port - close - 2))
+                  else Some (default_port scheme)
+                in
+                (host, port)
+            | None -> (host_port, None)
+          else
+            match String.rindex_opt host_port ':' with
+            | Some colon ->
+                ( String.sub host_port 0 colon,
+                  int_of_string_opt
+                    (String.sub host_port (colon + 1)
+                       (String.length host_port - colon - 1)) )
+            | None -> (host_port, Some (default_port scheme))
+        in
+        (match (host, port) with
+         | "", _ | _, None -> invalid
+         | host, Some port ->
+             let proxy_authorization =
+               Option.map
+                 (fun userinfo ->
+                   let user, password =
+                     match String.index_opt userinfo ':' with
+                     | Some colon ->
+                         ( String.sub userinfo 0 colon,
+                           String.sub userinfo (colon + 1)
+                             (String.length userinfo - colon - 1)
+                         )
+                     | None -> (userinfo, "")
+                   in
+                   "Basic "
+                   ^ Codex_fs_helper_image_codec_body
+                     .base64_encode
+                       (percent_decode user ^ ":"
+                        ^ percent_decode password))
+                 userinfo
+             in
+             Ok
+               { proxy_scheme = scheme;
+                 proxy_host = host;
+                 proxy_port = port;
+                 proxy_authorization })
+
+(* Environment route resolution: scheme-specific variable
+   first (upper then lower, empty unset), then ALL_PROXY;
+   NO_PROXY reqwest matching bypasses.  On Linux the
+   system-proxy decision is unavailable and falls back to
+   exactly this env route under either policy. *)
+let resolve_proxy parsed =
+  let kind =
+    if parsed.scheme = "https" then Proxy_body.Env_https
+    else Proxy_body.Env_http
+  in
+  match
+    Proxy_body.resolve_env_proxy_route Sys.getenv_opt kind
+  with
+  | Proxy_body.Route_direct | Proxy_body.Route_transport_default ->
+      Ok None
+  | Proxy_body.Route_proxy { url; no_proxy } ->
+      let bypassed =
+        match no_proxy with
+        | Some no_proxy ->
+            Proxy_body.reqwest_no_proxy_matches no_proxy
+              parsed.host
+        | None -> false
+      in
+      if bypassed then Ok None
+      else
+        (match parse_proxy_url url with
+         | Ok proxy -> Ok (Some proxy)
+         | Error error -> Error error)
+
+let write_all_raw fd text ~deadline =
+  let bytes = Bytes.of_string text in
+  let rec go offset =
+    if offset >= Bytes.length bytes then Ok ()
+    else
+      let remaining = deadline -. Unix.gettimeofday () in
+      if remaining <= 0.0 then Error `Timeout
+      else
+        match Unix.select [] [ fd ] [] remaining with
+        | _, [], _ -> Error `Timeout
+        | _ -> (
+            try
+              let written =
+                Unix.write fd bytes offset
+                  (Bytes.length bytes - offset)
+              in
+              go (offset + written)
+            with
+            | Unix.Unix_error (Unix.EINTR, _, _) -> go offset
+            | Unix.Unix_error (err, _, _) ->
+                Error (`Failed (Connect_error (Unix.error_message err))))
+  in
+  Unix.set_nonblock fd;
+  let result = go 0 in
+  (try Unix.clear_nonblock fd with _ -> ());
+  result
+
+(* CONNECT tunnel establishment over an established proxy
+   stream: 2xx opens the tunnel, 407 is proxy
+   authentication required, anything else fails with the
+   status.  Returns bytes already read past the response
+   head (the start of the origin TLS stream). *)
+let connect_tunnel base parsed proxy ~deadline =
+  let authority =
+    if String.contains parsed.host ':' then
+      Printf.sprintf "[%s]:%d" parsed.host parsed.port
+    else Printf.sprintf "%s:%d" parsed.host parsed.port
+  in
+  let request =
+    let buf = Buffer.create 256 in
+    Printf.bprintf buf "CONNECT %s HTTP/1.1\r\n" authority;
+    Printf.bprintf buf "host: %s\r\n" authority;
+    (match proxy.proxy_authorization with
+     | Some authorization ->
+         Printf.bprintf buf "proxy-authorization: %s\r\n"
+           authorization
+     | None -> ());
+    Buffer.add_string buf "\r\n";
+    Buffer.contents buf
+  in
+  match write_all_raw base.write_fd request ~deadline with
+  | Error e -> Error e
+  | Ok () ->
+      Unix.set_nonblock base.read_fd;
+      let buffer = Buffer.create 1024 in
+      let chunk = Bytes.create 4096 in
+      let rec read_head () =
+        let text = Buffer.contents buffer in
+        let rec find i =
+          if
+            i + 3 < String.length text
+            && String.sub text i 4 = "\r\n\r\n"
+          then Some (i, 4)
+          else if
+            i + 1 < String.length text
+            && String.sub text i 2 = "\n\n"
+          then Some (i, 2)
+          else if i < String.length text then find (i + 1)
+          else None
+        in
+        match find 0 with
+        | Some (split, sep_len) ->
+            Ok
+              ( String.sub text 0 split,
+                String.sub text (split + sep_len)
+                  (String.length text - split - sep_len) )
+        | None ->
+            if Buffer.length buffer > 65536 then
+              Error
+                (`Failed
+                   (Connect_error
+                      "proxy CONNECT response too large"))
+            else
+              let remaining =
+                deadline -. Unix.gettimeofday ()
+              in
+              if remaining <= 0.0 then Error `Timeout
+              else
+                match
+                  Unix.select [ base.read_fd ] [] [] remaining
+                with
+                | [], _, _ -> Error `Timeout
+                | _ -> (
+                    try
+                      let read =
+                        Unix.read base.read_fd chunk 0
+                          (Bytes.length chunk)
+                      in
+                      if read = 0 then
+                        Error
+                          (`Failed
+                             (Connect_error
+                                "proxy closed CONNECT tunnel"))
+                      else begin
+                        Buffer.add_subbytes buffer chunk 0 read;
+                        read_head ()
+                      end
+                    with
+                    | Unix.Unix_error (Unix.EINTR, _, _) ->
+                        read_head ()
+                    | Unix.Unix_error (Unix.EAGAIN, _, _) ->
+                        read_head ()
+                    | Unix.Unix_error (err, _, _) ->
+                        Error
+                          (`Failed
+                             (Connect_error
+                                (Unix.error_message err))))
+      in
+      let result = read_head () in
+      (try Unix.clear_nonblock base.read_fd with _ -> ());
+      (match result with
+       | Error e -> Error e
+       | Ok (head, leftover) ->
+           let status =
+             match
+               String.split_on_char ' '
+                 (trim
+                    (match String.split_on_char '\n' head with
+                     | first :: _ -> first
+                     | [] -> ""))
+             with
+             | _ :: code :: _ -> int_of_string_opt code
+             | _ -> None
+           in
+           (match status with
+            | Some code when code >= 200 && code < 300 ->
+                Ok leftover
+            | Some 407 ->
+                Error
+                  (`Failed
+                     (Connect_error
+                        "proxy authentication required (HTTP \
+                         407)"))
+            | Some code ->
+                Error
+                  (`Failed
+                     (Connect_error
+                        (Printf.sprintf
+                           "proxy CONNECT failed with HTTP %d"
+                           code)))
+            | None ->
+                Error
+                  (`Failed
+                     (Connect_error
+                        "malformed proxy CONNECT response"))))
+
+(* Byte pump between the accepted unix socket (openssl's
+   endpoint) and the tunnel stream. *)
+let start_pump ~accepted ~upstream_read ~upstream_write ~prefix =
+  let closed = ref false in
+  let copy ~from_fd ~to_fd ~initial =
+    (try
+       if initial <> "" then
+         ignore
+           (write_all_raw to_fd initial
+              ~deadline:(Unix.gettimeofday () +. 30.0));
+       let chunk = Bytes.create 16384 in
+       let rec go () =
+         match
+           (try Unix.read from_fd chunk 0 (Bytes.length chunk)
+            with _ -> 0)
+         with
+         | 0 -> ()
+         | read ->
+             let rec write_all offset =
+               if offset < read then
+                 let written =
+                   Unix.write to_fd chunk offset (read - offset)
+                 in
+                 write_all (offset + written)
+             in
+             write_all 0;
+             go ()
+       in
+       go ()
+     with _ -> ());
+    (try Unix.shutdown to_fd Unix.SHUTDOWN_SEND with _ -> ())
+  in
+  ignore
+    (Thread.create
+       (fun () ->
+         copy ~from_fd:accepted ~to_fd:upstream_write
+           ~initial:"")
+       ());
+  ignore
+    (Thread.create
+       (fun () ->
+         copy ~from_fd:upstream_read ~to_fd:accepted
+           ~initial:prefix)
+       ());
+  fun () ->
+    if not !closed then begin
+      closed := true;
+      (try Unix.close accepted with _ -> ())
+    end
+
+let connect_transport_direct parsed ~deadline =
   if parsed.scheme = "https" then connect_tls parsed
   else
     match connect_socket parsed ~deadline with
@@ -498,17 +895,114 @@ let connect_transport parsed ~deadline =
     | Ok fd ->
         let closed = ref false in
         Ok
-          {
-            read_fd = fd;
-            write_fd = fd;
-            stderr_text = (fun () -> "");
-            close_transport =
-              (fun () ->
-                if not !closed then begin
-                  closed := true;
-                  try Unix.close fd with _ -> ()
-                end);
-          }
+          (direct_transport fd fd
+             (fun () ->
+               if not !closed then begin
+                 closed := true;
+                 try Unix.close fd with _ -> ()
+               end)
+             (fun () -> ""))
+
+let connect_transport parsed ~deadline =
+  match resolve_proxy parsed with
+  | Error error -> Error (`Failed error)
+  | Ok None -> connect_transport_direct parsed ~deadline
+  | Ok (Some proxy) -> (
+      let proxy_parsed =
+        { scheme = proxy.proxy_scheme;
+          host = proxy.proxy_host;
+          port = proxy.proxy_port;
+          path_query = "/";
+          origin =
+            Printf.sprintf "%s://%s:%d" proxy.proxy_scheme
+              proxy.proxy_host proxy.proxy_port }
+      in
+      (* stream to the proxy itself: TLS when the proxy
+         scheme is https, plain socket otherwise *)
+      let base_result =
+        if proxy.proxy_scheme = "https" then
+          connect_tls proxy_parsed
+        else
+          match connect_socket proxy_parsed ~deadline with
+          | Error e -> Error e
+          | Ok fd ->
+              let closed = ref false in
+              Ok
+                (direct_transport fd fd
+                   (fun () ->
+                     if not !closed then begin
+                       closed := true;
+                       try Unix.close fd with _ -> ()
+                     end)
+                   (fun () -> ""))
+      in
+      match base_result with
+      | Error e -> Error e
+      | Ok base ->
+          if parsed.scheme = "http" then
+            (* absolute-form over the proxy stream *)
+            Ok
+              { base with
+                absolute_form = true;
+                proxy_authorization =
+                  proxy.proxy_authorization }
+          else
+            (* https origin: CONNECT, then origin TLS over
+               a unix socket pumped through the tunnel *)
+            (match
+               connect_tunnel base parsed proxy ~deadline
+             with
+             | Error e ->
+                 base.close_transport ();
+                 Error e
+             | Ok leftover ->
+                 let socket_path =
+                   Filename.concat
+                     (Filename.get_temp_dir_name ())
+                     (Printf.sprintf "occx-mcp-proxy-%d-%d.sock"
+                        (Unix.getpid ())
+                        (Random.int 1_000_000_000))
+                 in
+                 let listener =
+                   Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0
+                 in
+                 (try Unix.unlink socket_path with _ -> ());
+                 Unix.bind listener
+                   (Unix.ADDR_UNIX socket_path);
+                 (try Unix.chmod socket_path 0o600 with _ -> ());
+                 Unix.listen listener 1;
+                 (match
+                    connect_tls ~via_unix:socket_path parsed
+                  with
+                  | Error e ->
+                      Unix.close listener;
+                      (try Unix.unlink socket_path with _ -> ());
+                      base.close_transport ();
+                      Error e
+                  | Ok origin_tls ->
+                      let accepted, _ =
+                        Unix.accept listener
+                      in
+                      Unix.close listener;
+                      let close_pump =
+                        start_pump ~accepted
+                          ~upstream_read:base.read_fd
+                          ~upstream_write:base.write_fd
+                          ~prefix:leftover
+                      in
+                      let closed = ref false in
+                      Ok
+                        { origin_tls with
+                          close_transport =
+                            (fun () ->
+                              if not !closed then begin
+                                closed := true;
+                                origin_tls.close_transport ();
+                                close_pump ();
+                                base.close_transport ();
+                                (try Unix.unlink socket_path
+                                 with _ -> ())
+                              end) })))
 
 (* Last meaningful TLS stderr line, for connect errors.
    Never contains request data (openssl diagnostics). *)
@@ -840,8 +1334,15 @@ let rec http_exchange client ~method_ ~headers ~body ~deadline ~hops =
       let request =
         let buffer = Buffer.create 1024 in
         Printf.bprintf buffer "%s %s HTTP/1.1\r\n" method_
-          client.parsed.path_query;
+          (if transport.absolute_form then
+             client.parsed.origin ^ client.parsed.path_query
+           else client.parsed.path_query);
         Printf.bprintf buffer "host: %s\r\n" host_header;
+        (match transport.proxy_authorization with
+         | Some authorization ->
+             Printf.bprintf buffer "proxy-authorization: %s\r\n"
+               authorization
+         | None -> ());
         List.iter
           (fun (name, value) -> Printf.bprintf buffer "%s: %s\r\n" name value)
           headers;
@@ -1407,8 +1908,16 @@ let get_stream_probe client =
       in
       let request =
         let buffer = Buffer.create 512 in
-        Printf.bprintf buffer "GET %s HTTP/1.1\r\n" client.parsed.path_query;
+        Printf.bprintf buffer "GET %s HTTP/1.1\r\n"
+          (if transport.absolute_form then
+             client.parsed.origin ^ client.parsed.path_query
+           else client.parsed.path_query);
         Printf.bprintf buffer "host: %s\r\n" host_header;
+        (match transport.proxy_authorization with
+         | Some authorization ->
+             Printf.bprintf buffer "proxy-authorization: %s\r\n"
+               authorization
+         | None -> ());
         List.iter
           (fun (name, value) -> Printf.bprintf buffer "%s: %s\r\n" name value)
           headers;

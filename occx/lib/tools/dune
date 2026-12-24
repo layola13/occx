@@ -128,6 +128,10 @@
   codex_unicode_tables_body
   codex_nucleo_normalize_body
   codex_unicode_delta_body
+  codex_sanitized_git_url
+  codex_git_remotes_effect
+  codex_git_baseline_effect
+  codex_goals_sqlite_effect
   codex_tool_registry_assembly)
  (libraries unix threads)
  (foreign_stubs

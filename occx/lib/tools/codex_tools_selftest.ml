@@ -5761,6 +5761,571 @@ let () =
   (try Unix.kill pid Sys.sigterm with _ -> ());
   ignore (Unix.waitpid [] pid)
 
+
+(* ---- fix round 11 / pass 12: sanitizer, remotes,
+   baseline, goals sqlite, proxy ---- *)
+let () =
+  let module Sanitized = Codex_tools.Codex_sanitized_git_url in
+  let expect name input expected =
+    check_eq name expected
+      (match Sanitized.try_from input with
+       | Ok url -> url
+       | Error e -> "ERROR:" ^ e)
+  in
+  expect "sanitize https creds"
+    "https://alice:secret@github.com/org/repo.git"
+    "https://github.com/org/repo.git";
+  expect "sanitize https token user"
+    "https://secret-token@github.com/org/repo.git"
+    "https://github.com/org/repo.git";
+  expect "sanitize percent creds"
+    "https://alice%40example.com:secret%3Atoken@github.com/org/repo.git"
+    "https://github.com/org/repo.git";
+  expect "sanitize file creds"
+    "file://alice:secret@localhost/repo.git"
+    "file://localhost/repo.git";
+  expect "sanitize helper"
+    "hg::https://alice:secret@example.invalid/org/repo.git"
+    "hg::https://example.invalid/org/repo.git";
+  expect "sanitize helper scp git"
+    "remote-hg::git@github.com:org/repo.git"
+    "remote-hg::git@github.com:org/repo.git";
+  expect "sanitize scp git preserved" "git@github.com:org/repo.git"
+    "git@github.com:org/repo.git";
+  expect "sanitize scp alice" "alice@github.com:org/repo.git"
+    "github.com:org/repo.git";
+  expect "sanitize ssh git preserved"
+    "ssh://git@github.com/org/repo.git"
+    "ssh://git@github.com/org/repo.git";
+  expect "sanitize ssh git password"
+    "ssh://git:secret@github.com/org/repo.git"
+    "ssh://git@github.com/org/repo.git";
+  expect "sanitize https git user"
+    "https://git@github.com/org/repo.git"
+    "https://github.com/org/repo.git";
+  expect "sanitize scp ipv6 git" "git@[2001:db8::1]:org/repo.git"
+    "git@[2001:db8::1]:org/repo.git";
+  expect "sanitize scp ipv6 alice"
+    "alice@[2001:db8::1]:org/repo.git" "[2001:db8::1]:org/repo.git";
+  expect "sanitize scp ipv6 opaque path" "alice@[::1]:dir name/repo"
+    "[::1]:dir name/repo";
+  expect "sanitize query authority"
+    "https://user:password@example.com#@github.com/a/b"
+    "https://example.com#@github.com/a/b";
+  expect "sanitize non-http ? in password"
+    "ssh://user:synthetic?value@example.com/org/repo"
+    "ssh://example.com/org/repo";
+  expect "sanitize malformed" "https://alice:secret-token@[invalid"
+    "ERROR:invalid git remote URL";
+  expect "sanitize helper command rejected"
+    "ext::sshpass -p secret-token ssh alice@example.com \
+     git-upload-pack /repo"
+    "ERROR:invalid git remote URL";
+  expect "sanitize plain https preserved"
+    "https://github.com/org/repo.git"
+    "https://github.com/org/repo.git";
+  expect "sanitize local path" "/srv/repos/x.git" "/srv/repos/x.git"
+
+let () =
+  Unix.putenv "GIT_CONFIG_GLOBAL" "/dev/null";
+  Unix.putenv "GIT_CONFIG_NOSYSTEM" "1";
+  let module Remotes = Codex_tools.Codex_git_remotes_effect in
+  let dir = temp_dir "occx-remotes11" in
+  let git args =
+    Sys.command
+      (Printf.sprintf "git -C %s %s" dir args)
+  in
+  check "remotes init" (git "init -q" = 0);
+  ignore
+    (git
+       "config remote.origin.url \
+        https://alice:secret@github.com/org/repo.git");
+  ignore (git "config remote.upstream.url git@github.com:org/repo.git");
+  ignore (git "config remote.mirror.url gh:org/repo.git");
+  (* the VM git wrapper strips url.*.insteadOf from config
+     files; env config carries the same rewrite into both
+     the config query and ls-remote --get-url *)
+  Unix.putenv "GIT_CONFIG_COUNT" "1";
+  Unix.putenv "GIT_CONFIG_KEY_0" "url.https://github.com/.insteadOf";
+  Unix.putenv "GIT_CONFIG_VALUE_0" "gh:";
+  ignore (git "config remote.gone.url https://example.com/x.git");
+  ignore (git "config --add remote.gone.url ''");
+  let publishes = ref [] in
+  (match
+     Remotes.get_git_remote_urls_with_progress ~cwd:dir
+       ~publish:(fun update -> publishes := update :: !publishes)
+   with
+   | None -> check "remotes collected" false
+   | Some remotes ->
+       check_eq "remotes origin sanitized"
+         "https://github.com/org/repo.git"
+         (Option.value (List.assoc_opt "origin" remotes)
+            ~default:"missing");
+       check_eq "remotes upstream scp preserved"
+         "git@github.com:org/repo.git"
+         (Option.value (List.assoc_opt "upstream" remotes)
+            ~default:"missing");
+       check_eq "remotes mirror rewritten"
+         "https://github.com/org/repo.git"
+         (Option.value (List.assoc_opt "mirror" remotes)
+            ~default:"missing");
+       (match Remotes.git_resets_empty_fetch_url ~cwd:dir with
+        | Some true ->
+            check "remotes empty-reset dropped"
+              (List.assoc_opt "gone" remotes = None)
+        | Some false ->
+            check_eq "remotes empty-reset legacy resolves"
+              "https://example.com/x.git"
+              (Option.value (List.assoc_opt "gone" remotes)
+                 ~default:"missing")
+        | None -> check "remotes reset probe answered" false);
+       check "remotes published" (!publishes <> []));
+  Unix.putenv "GIT_CONFIG_COUNT" "0";
+  let plain = temp_dir "occx-remotes11-plain" in
+  check "remotes non-repo none"
+    (Remotes.get_git_remote_urls ~cwd:plain = None)
+
+let () =
+  let module Baseline = Codex_tools.Codex_git_baseline_effect in
+  let module Body = Codex_tools.Codex_git_apply_baseline_body in
+  let root = Filename.concat (temp_dir "occx-baseline11") "repo" in
+  Unix.mkdir root 0o755;
+  write_text (Filename.concat root "MEMORY.md") "baseline\n";
+  Unix.mkdir (Filename.concat root "sub") 0o755;
+  write_text (Filename.concat root "sub/file.txt") "one\ntwo\n";
+  write_text (Filename.concat root "run.sh") "#!/bin/sh\n";
+  Unix.chmod (Filename.concat root "run.sh") 0o755;
+  Unix.symlink "MEMORY.md" (Filename.concat root "link");
+  let oversized = Filename.concat root "large-output" in
+  let oc = open_out_bin oversized in
+  seek_out oc (10 * 1024 * 1024);
+  output_char oc 'x';
+  close_out oc;
+  (match Baseline.reset_git_repository root with
+   | Error e -> check ("baseline reset: " ^ e) false
+   | Ok () ->
+       check "baseline index exists"
+         (Sys.file_exists (Filename.concat root ".git/index"));
+       check "baseline version marker"
+         (let ic =
+            open_in_bin
+              (Filename.concat root ".git/codex-baseline-version")
+          in
+          let text = really_input_string ic (in_channel_length ic) in
+          close_in ic;
+          text = "1\n");
+       (match Baseline.diff_since_latest_init root with
+        | Error e -> check ("baseline diff clean: " ^ e) false
+        | Ok diff ->
+            check "baseline diff clean" (not (Body.baseline_has_changes diff));
+            check_eq "baseline diff clean text" "" diff.unified_diff);
+       let module Git = Codex_tools.Codex_git_process_effect in
+       (match Git.run_git ~cwd:root [ "ls-files" ] with
+        | Ok files ->
+            check "baseline ls-files"
+              (contains files "MEMORY.md"
+               && contains files "sub/file.txt"
+               && not (contains files "large-output"))
+        | Error _ -> check "baseline ls-files" false);
+       (* modify, add, delete, mode change *)
+       write_text (Filename.concat root "MEMORY.md") "edited\n";
+       write_text (Filename.concat root "new.md") "fresh\n";
+       Sys.remove (Filename.concat root "sub/file.txt");
+       Unix.chmod (Filename.concat root "run.sh") 0o644;
+       (match Baseline.diff_since_latest_init root with
+        | Error e -> check ("baseline diff changes: " ^ e) false
+        | Ok diff ->
+            let labels =
+              List.map
+                (fun (c : Body.baseline_change) ->
+                  Body.baseline_status_label c.status ^ " " ^ c.path)
+                diff.changes
+            in
+            check "baseline changes"
+              (labels
+               = [ "M MEMORY.md"; "A new.md"; "M run.sh";
+                   "D sub/file.txt" ]);
+            check "baseline unified edited"
+              (contains diff.unified_diff "-baseline"
+               && contains diff.unified_diff "+edited");
+            check "baseline unified new file"
+              (contains diff.unified_diff "new file mode 100644"
+               && contains diff.unified_diff "--- /dev/null");
+            check "baseline unified deleted"
+              (contains diff.unified_diff "deleted file mode 100644");
+            check "baseline unified mode change"
+              (contains diff.unified_diff "old mode 100755"
+               && contains diff.unified_diff "new mode 100644"));
+       (* ensure recovers a legacy/unversioned baseline empty *)
+       Sys.remove
+         (Filename.concat root ".git/codex-baseline-version");
+       (match Baseline.ensure_git_baseline_repository root with
+        | Error e -> check ("baseline ensure: " ^ e) false
+        | Ok () -> (
+            match Baseline.diff_since_latest_init root with
+            | Error e -> check ("baseline ensure diff: " ^ e) false
+            | Ok diff ->
+                check "baseline ensure empty re-adds"
+                  (List.exists
+                     (fun (c : Body.baseline_change) ->
+                       c.path = "MEMORY.md"
+                       && c.status = Body.Added)
+                     diff.changes))))
+
+let () =
+  let module Store = Codex_tools.Codex_goals_sqlite_effect in
+  let module Goals = Codex_tools.Codex_goals in
+  check_eq "sha384 abc"
+    "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed\
+     8086072ba1e7cc2358baeca134c825a7"
+    (Store.sha384_hex "abc");
+  let home = temp_dir "occx-goals11" in
+  (match Store.open_store ~sqlite_home:home () with
+   | Error e -> check ("goals open: " ^ e) false
+   | Ok store ->
+       check "goals db file"
+         (Sys.file_exists (Filename.concat home "goals_1.sqlite"));
+       let objective = "ship 'it'\nnow\000please" in
+       (match
+          Store.replace_thread_goal store ~thread_id:"t1"
+            ~objective ~status:Goals.Active
+            ~token_budget:(Some 100) ~goal_id:"g1" ~now:1000 ()
+        with
+        | Error e -> check ("goals replace: " ^ e) false
+        | Ok goal ->
+            check "goals replace objective bytes"
+              (goal.objective = objective);
+            check "goals replace counters"
+              (goal.tokens_used = 0 && goal.created_at_ms = 1000));
+       (match
+          Store.insert_thread_goal store ~thread_id:"t1"
+            ~objective:"other" ~status:Goals.Active
+            ~token_budget:None ~goal_id:"g2" ~now:2000 ()
+        with
+        | Ok None -> check "goals insert live conflict none" true
+        | _ -> check "goals insert live conflict none" false);
+       (match
+          Store.account_thread_goal_usage store "t1"
+            ~time_delta_seconds:5 ~token_delta:150
+            ~mode:Goals.Active_only ~now:3000 ()
+        with
+        | Ok (Store.Updated goal) ->
+            check "goals accounting budget limited"
+              (goal.status = Goals.Budget_limited
+               && goal.tokens_used = 150
+               && goal.time_used_seconds = 5)
+        | _ -> check "goals accounting budget limited" false);
+       (match
+          Store.update_thread_goal store "t1"
+            { Store.empty_goal_update with
+              status = Some Goals.Paused }
+            ~now:4000 ()
+        with
+        | Ok (Some goal) ->
+            check "goals budget-limited keeps on pause"
+              (goal.status = Goals.Budget_limited)
+        | _ -> check "goals budget-limited keeps on pause" false);
+       (match
+          Store.update_thread_goal store "t1"
+            { Store.empty_goal_update with
+              status = Some Goals.Complete;
+              expected_goal_id = Some "wrong" }
+            ~now:5000 ()
+        with
+        | Ok None -> check "goals expected id guard" true
+        | _ -> check "goals expected id guard" false);
+       (match Store.get_thread_goal store "t1" with
+        | Ok (Some goal) ->
+            (match Store.replace_thread_goal_snapshot store goal with
+             | Ok () -> check "goals snapshot" true
+             | Error e -> check ("goals snapshot: " ^ e) false)
+        | _ -> check "goals get for snapshot" false);
+       (match
+          Store.has_thread_goal_continuation_deferral store "t1"
+        with
+        | Ok true -> check "goals deferral recorded" true
+        | _ -> check "goals deferral recorded" false);
+       ignore
+         (Store.clear_thread_goal_continuation_deferral store "t1");
+       (match
+          Store.has_thread_goal_continuation_deferral store "t1"
+        with
+        | Ok false -> check "goals deferral cleared" true
+        | _ -> check "goals deferral cleared" false);
+       Store.close_store store;
+       (* reopen: migrations idempotent, data persists *)
+       (match Store.open_store ~sqlite_home:home () with
+        | Error e -> check ("goals reopen: " ^ e) false
+        | Ok store -> (
+            (match Store.get_thread_goal store "t1" with
+             | Ok (Some goal) ->
+                 check "goals persisted" (goal.goal_id = "g1")
+             | _ -> check "goals persisted" false);
+            (match Store.delete_thread_goal store "t1" with
+             | Ok (Some goal) ->
+                 check "goals delete returning" (goal.goal_id = "g1")
+             | _ -> check "goals delete returning" false);
+            Store.close_store store));
+       let versions_file = Filename.concat home "versions" in
+       ignore
+         (Sys.command
+            (Printf.sprintf
+               "sqlite3 %s \"SELECT group_concat(version) FROM \
+                _sqlx_migrations\" > %s"
+               (Filename.concat home "goals_1.sqlite") versions_file));
+       let ic = open_in versions_file in
+       let versions = String.trim (really_input_string ic (in_channel_length ic)) in
+       close_in ic;
+       check_eq "goals migrations recorded" "1,2" versions)
+
+let () =
+  let module Http = Codex_tools.Codex_mcp_http_client in
+  let dir = temp_dir "occx-proxy11" in
+  let record = Filename.concat dir "record" in
+  let port_file = Filename.concat dir "ports" in
+  let script = Filename.concat dir "proxy_mock.py" in
+  write_text script
+    "import socket, threading, json, sys, ssl\n\
+     from http.server import BaseHTTPRequestHandler, HTTPServer\n\
+     record_path, port_path, cert, key = sys.argv[1:5]\n\
+     def log(line):\n\
+     \    with open(record_path, 'a') as f: f.write(line + '\\n')\n\
+     class H(BaseHTTPRequestHandler):\n\
+     \    def log_message(self, *a): pass\n\
+     \    def do_GET(self): self.send_response(405); self.end_headers()\n\
+     \    def do_DELETE(self): self.send_response(200); self.end_headers()\n\
+     \    def do_POST(self):\n\
+     \        body = self.rfile.read(int(self.headers.get('Content-Length', 0)))\n\
+     \        req = json.loads(body or b'{}')\n\
+     \        if 'id' not in req:\n\
+     \            self.send_response(202); self.end_headers(); return\n\
+     \        method = req.get('method', '')\n\
+     \        result = {'protocolVersion': '2025-06-18', 'capabilities': {}, 'serverInfo': {'name': 'mock', 'version': '1'}} if method == 'initialize' else ({'tools': [{'name': 'echo', 'description': 'echo', 'inputSchema': {'type': 'object'}}]} if method == 'tools/list' else {})\n\
+     \        payload = json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': result}).encode()\n\
+     \        self.send_response(200)\n\
+     \        self.send_header('Content-Type', 'application/json')\n\
+     \        self.send_header('Content-Length', str(len(payload)))\n\
+     \        self.send_header('Mcp-Session-Id', 'sess')\n\
+     \        self.end_headers()\n\
+     \        self.wfile.write(payload)\n\
+     plain = HTTPServer(('127.0.0.1', 0), H)\n\
+     threading.Thread(target=plain.serve_forever, daemon=True).start()\n\
+     tls = HTTPServer(('127.0.0.1', 0), H)\n\
+     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)\n\
+     ctx.load_cert_chain(cert, key)\n\
+     tls.socket = ctx.wrap_socket(tls.socket, server_side=True)\n\
+     threading.Thread(target=tls.serve_forever, daemon=True).start()\n\
+     def relay(a, b):\n\
+     \    try:\n\
+     \        while True:\n\
+     \            data = a.recv(16384)\n\
+     \            if not data: break\n\
+     \            b.sendall(data)\n\
+     \    except OSError: pass\n\
+     \    try: b.shutdown(socket.SHUT_WR)\n\
+     \    except OSError: pass\n\
+     def handle(client):\n\
+     \    head = b''\n\
+     \    while b'\\r\\n\\r\\n' not in head:\n\
+     \        chunk = client.recv(4096)\n\
+     \        if not chunk: return\n\
+     \        head += chunk\n\
+     \    lines = head.decode('latin1').split('\\r\\n')\n\
+     \    log(lines[0])\n\
+     \    for line in lines:\n\
+     \        if line.lower().startswith('proxy-authorization:'): log(line)\n\
+     \    parts = lines[0].split(' ')\n\
+     \    if parts[0] == 'CONNECT':\n\
+     \        host, port = parts[1].rsplit(':', 1)\n\
+     \        upstream = socket.create_connection((host, int(port)))\n\
+     \        client.sendall(b'HTTP/1.1 200 Connection Established\\r\\n\\r\\n')\n\
+     \        threading.Thread(target=relay, args=(client, upstream), daemon=True).start()\n\
+     \        relay(upstream, client)\n\
+     \    else:\n\
+     \        from urllib.parse import urlparse\n\
+     \        u = urlparse(parts[1])\n\
+     \        upstream = socket.create_connection((u.hostname, u.port))\n\
+     \        length = 0\n\
+     \        for line in lines:\n\
+     \            if line.lower().startswith('content-length:'): length = int(line.split(':')[1])\n\
+     \        body = head.split(b'\\r\\n\\r\\n', 1)[1]\n\
+     \        while len(body) < length: body += client.recv(4096)\n\
+     \        new_head = (parts[0] + ' ' + (u.path or '/') + ' HTTP/1.1\\r\\n' + '\\r\\n'.join(lines[1:])).encode('latin1')\n\
+     \        upstream.sendall(new_head + body)\n\
+     \        relay(upstream, client)\n\
+     proxy = socket.socket()\n\
+     proxy.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n\
+     proxy.bind(('127.0.0.1', 0))\n\
+     proxy.listen(50)\n\
+     with open(port_path, 'w') as f:\n\
+     \    f.write('%d %d %d' % (plain.server_address[1], tls.server_address[1], proxy.getsockname()[1]))\n\
+     while True:\n\
+     \    client, _ = proxy.accept()\n\
+     \    threading.Thread(target=handle, args=(client,), daemon=True).start()\n";
+  let cert = Filename.concat dir "cert.pem" in
+  let key = Filename.concat dir "key.pem" in
+  ignore
+    (Sys.command
+       (Printf.sprintf
+          "openssl req -x509 -newkey rsa:2048 -keyout %s -out %s \
+           -days 1 -nodes -subj /CN=localhost -addext \
+           subjectAltName=DNS:localhost,IP:127.0.0.1 2>/dev/null"
+          key cert));
+  let pid =
+    Unix.create_process "python3"
+      [| "python3"; script; record; port_file; cert; key |]
+      Unix.stdin Unix.stdout Unix.stderr
+  in
+  let rec await_ports tries =
+    if Sys.file_exists port_file then
+      let ic = open_in port_file in
+      let text = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      match
+        List.map int_of_string_opt
+          (String.split_on_char ' ' (String.trim text))
+      with
+      | [ Some a; Some b; Some c ] -> (a, b, c)
+      | _ -> (0, 0, 0)
+    else if tries = 0 then (0, 0, 0)
+    else begin
+      Unix.sleepf 0.1;
+      await_ports (tries - 1)
+    end
+  in
+  let plain_port, tls_port, proxy_port = await_ports 50 in
+  check "proxy mock listening" (proxy_port > 0);
+  let read_record () =
+    if Sys.file_exists record then
+      let ic = open_in record in
+      let text = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      text
+    else ""
+  in
+  List.iter
+    (fun name -> Unix.putenv name "")
+    [ "HTTP_PROXY"; "http_proxy"; "HTTPS_PROXY"; "https_proxy";
+      "ALL_PROXY"; "all_proxy"; "NO_PROXY"; "no_proxy" ];
+  Unix.putenv "HTTP_PROXY"
+    (Printf.sprintf "http://user:pass@127.0.0.1:%d" proxy_port);
+  (match
+     Http.connect
+       (Http.server_config
+          ~url:(Printf.sprintf "http://127.0.0.1:%d/mcp" plain_port)
+          ())
+   with
+   | Error error ->
+       check ("proxy http connect: " ^ Http.error_to_string error)
+         false
+   | Ok client ->
+       check "proxy http session"
+         (Http.session_id client = Some "sess");
+       Http.terminate client);
+  let recorded = read_record () in
+  check "proxy absolute-form"
+    (contains recorded
+       (Printf.sprintf "POST http://127.0.0.1:%d/mcp HTTP/1.1"
+          plain_port));
+  check "proxy basic auth"
+    (contains recorded "proxy-authorization: Basic dXNlcjpwYXNz");
+  (* NO_PROXY bypass: no new proxy records *)
+  Unix.putenv "NO_PROXY" "127.0.0.1";
+  (match
+     Http.connect
+       (Http.server_config
+          ~url:(Printf.sprintf "http://127.0.0.1:%d/mcp" plain_port)
+          ())
+   with
+   | Error error ->
+       check ("proxy bypass connect: " ^ Http.error_to_string error)
+         false
+   | Ok client ->
+       check "proxy bypass session"
+         (Http.session_id client = Some "sess");
+       Http.terminate client);
+  check "proxy bypass no record" (read_record () = recorded);
+  Unix.putenv "NO_PROXY" "";
+  Unix.putenv "HTTP_PROXY" "";
+  (* https origin through CONNECT tunnel *)
+  Unix.putenv "HTTPS_PROXY"
+    (Printf.sprintf "http://127.0.0.1:%d" proxy_port);
+  Unix.putenv "CODEX_CA_CERTIFICATE" cert;
+  (match
+     Http.connect
+       (Http.server_config
+          ~url:(Printf.sprintf "https://127.0.0.1:%d/mcp" tls_port)
+          ())
+   with
+   | Error error ->
+       check ("proxy https connect: " ^ Http.error_to_string error)
+         false
+   | Ok client ->
+       check "proxy https session"
+         (Http.session_id client = Some "sess");
+       (match Http.list_tools client () with
+        | Ok tools ->
+            check "proxy https tools"
+              (contains (Json.to_string (Json.Array tools)) "\"echo\"")
+        | Error error ->
+            check ("proxy https tools: " ^ Http.error_to_string error)
+              false);
+       Http.terminate client);
+  check "proxy CONNECT authority"
+    (contains (read_record ())
+       (Printf.sprintf "CONNECT 127.0.0.1:%d HTTP/1.1" tls_port));
+  Unix.putenv "HTTPS_PROXY" "";
+  Unix.putenv "CODEX_CA_CERTIFICATE" "";
+  (* unsupported proxy scheme: InvalidProxyConfig wording *)
+  Unix.putenv "HTTP_PROXY" "socks5://127.0.0.1:1080";
+  (match
+     Http.connect
+       (Http.server_config
+          ~url:(Printf.sprintf "http://127.0.0.1:%d/mcp" plain_port)
+          ())
+   with
+   | Ok client ->
+       check "proxy socks rejected" false;
+       Http.terminate client
+   | Error error ->
+       check "proxy socks wording"
+         (contains (Http.error_to_string error)
+            "Failed to configure outbound proxy selected for other"));
+  Unix.putenv "HTTP_PROXY" "";
+  (try Unix.kill pid Sys.sigterm with _ -> ());
+  ignore (Unix.waitpid [] pid)
+
+
+let () =
+  let module Assembly = Codex_tools.Codex_tool_registry_assembly in
+  let home = temp_dir "occx-goals-assembly11" in
+  let host =
+    { (Assembly.default_host ~cwd:home) with
+      goal_thread_id = "thread-assembly";
+      goal_sqlite_home = Some home }
+  in
+  let assembly = Assembly.build host in
+  let call name arguments =
+    Assembly.dispatch_model_call assembly
+      { Assembly.call_id = "c1";
+        namespace = Some "goals";
+        name;
+        arguments;
+        custom_input = None }
+  in
+  let created =
+    call "create_goal" "{\"objective\":\"assembly goal\"}"
+  in
+  check "assembly goals sqlite create"
+    (contains created "assembly goal");
+  check "assembly goals sqlite file"
+    (Sys.file_exists (Filename.concat home "goals_1.sqlite"));
+  let fetched = call "get_goal" "{}" in
+  check "assembly goals sqlite get"
+    (contains fetched "assembly goal"
+     && contains fetched "thread-assembly");
+  assembly.close ()
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
