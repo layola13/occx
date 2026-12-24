@@ -434,23 +434,52 @@
    codex_chatwidget_settings_panel_checks,
    codex_chatwidget_composer_submission_checks,
    codex_chatwidget_permissions_checks.  Residual is 7,101.
+   Body round twenty-one (completeness deepening round
+   twenty, 2026-12-25): 377 more registered declarations
+   moved to semantic 1:1 bodies -- whole inline-test files
+   chatwidget/tests/sparkle_submission_tests.rs 1,
+   startup_submission_tests.rs 13, status_command_tests.rs
+   20, status_surface_command_tests.rs 5,
+   statusline_state_tests.rs 3, subagent_activity_tests.rs
+   9 (fn 5, const PREFIX/SUFFIX/ACTIVITY, enum
+   FinalizedEvent), terminal_program_status.rs 2,
+   terminal_title.rs 7, tool_activity_tests.rs 10,
+   usage.rs 46 (fn 45, const TEST_OVERLAY_VIEW_ID),
+   worktree_picker_tests.rs 5, thread_usage_tests.rs 23,
+   transcript.rs 1, turn_lifecycle.rs 2,
+   usage_notice_tests.rs 13, plan_mode.rs 70,
+   exec_flow.rs 54, questions_tests.rs 48 and
+   review_mode.rs 45 (fn 44, const TINY_PNG_BYTES), as
+   ordered setup/act/check/snapshot step scenarios; the
+   sparkle..worktree_picker registry is emptied, registry
+   entries removed, residual 7,101 -> 6,724, still
+   entirely inline-test declarations.  Modules
+   codex_chatwidget_startup_status_checks,
+   codex_chatwidget_activity_terminal_checks,
+   codex_chatwidget_usage_checks,
+   codex_chatwidget_thread_usage_checks,
+   codex_chatwidget_plan_mode_checks,
+   codex_chatwidget_exec_flow_checks,
+   codex_chatwidget_questions_checks,
+   codex_chatwidget_review_mode_checks.  Residual is
+   6,724.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 6549
-let declarations_registered_residual = 7101
+let declarations_body_implemented_after_registry = 6926
+let declarations_registered_residual = 6724
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (6549 implemented:
-   fn 5109, const 574, struct 564, enum 224, type 37, mod 7,
-   static 27, trait 7): fn 6849, const 99, struct 54,
-   enum 27, mod 48, type 8, static 16, trait 0. *)
+(* Residual by kind after body rounds (6926 implemented:
+   fn 5480, const 579, struct 564, enum 225, type 37, mod 7,
+   static 27, trait 7): fn 6478, const 94, struct 54,
+   enum 26, mod 48, type 8, static 16, trait 0. *)
 let residual_kinds =
-  [ ("fn", 6849); ("const", 99); ("struct", 54);
-    ("enum", 27); ("mod", 48); ("type", 8);
+  [ ("fn", 6478); ("const", 94); ("struct", 54);
+    ("enum", 26); ("mod", 48); ("type", 8);
     ("static", 16); ("trait", 0) ]
 
 let residual_modules =
@@ -466,8 +495,8 @@ let residual_modules =
     ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 698);
     ("codex_transcription_residual_app_new_session_tests_to_warnings_tests", 624);
     ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 356);
-    ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 466);
-    ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 160);
+    ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 249);
+    ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 0);
     ("codex_transcription_residual_transcript_history", 233);
     ("codex_transcription_residual_analytics_status", 314);
     ("codex_transcription_residual_terminal_render", 350);

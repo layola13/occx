@@ -5530,3 +5530,53 @@ static 16, trait 0 -- all inline-test declarations.
 ococ overlap registered only (mini/tui_input/tui_dialog
 shapes named in module headers); no replacement.  Only
 occx/lib/tui/ files changed.
+
+### Body-implementation round twenty-one (tui line, 2026-12-25)
+
+Completeness deepening round twenty: 377 more registered
+declarations moved to semantic 1:1 bodies -- whole
+inline-test files, transcribed as ordered setup/act/check/
+snapshot step scenarios over the already-transcribed
+chatwidget/composer/status bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow upstream);
+registry entries removed, residual 7,101 -> 6,724 of
+25,710 (12,060 name-present before + 6,926 body + 6,724
+residual), still entirely inline-test declarations.  New
+modules (semantic names, each <= 2000 lines, 7,322 lines
+total):
+
+- codex_chatwidget_startup_status_checks
+  (chatwidget/tests/sparkle_submission_tests.rs 1,
+  startup_submission_tests.rs 13, status_command_tests.rs
+  20, status_surface_command_tests.rs 5,
+  statusline_state_tests.rs 3).
+- codex_chatwidget_activity_terminal_checks
+  (subagent_activity_tests.rs 9: fn 5, const
+  PREFIX/SUFFIX/ACTIVITY, enum FinalizedEvent;
+  terminal_program_status.rs 2, terminal_title.rs 7,
+  tool_activity_tests.rs 10, worktree_picker_tests.rs 5).
+- codex_chatwidget_usage_checks (usage.rs 46: fn 45,
+  const TEST_OVERLAY_VIEW_ID; usage_notice_tests.rs 13).
+- codex_chatwidget_thread_usage_checks
+  (thread_usage_tests.rs 23, transcript.rs 1,
+  turn_lifecycle.rs 2).
+- codex_chatwidget_plan_mode_checks
+  (chatwidget/tests/plan_mode.rs 70).
+- codex_chatwidget_exec_flow_checks
+  (chatwidget/tests/exec_flow.rs 54).
+- codex_chatwidget_questions_checks
+  (chatwidget/tests/questions_tests.rs 48).
+- codex_chatwidget_review_mode_checks
+  (chatwidget/tests/review_mode.rs 45: fn 44, const
+  TINY_PNG_BYTES).
+
+The sparkle..worktree_picker residual registry module is
+emptied (0 entries).  Host effects are explicit ordered
+steps; guard order, wording, constants and asserted
+outcomes follow upstream.  selftest +8 body checks, 423
+checks ok.  Remaining residual by kind: fn 6,478, const
+94, struct 54, enum 26, mod 48, type 8, static 16, trait
+0 -- all inline-test declarations.  ococ overlap
+registered only (mini/tui_input/tui_dialog shapes named in
+module headers); no replacement.  Only occx/lib/tui/
+files changed.

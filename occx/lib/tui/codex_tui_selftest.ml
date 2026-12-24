@@ -3997,6 +3997,35 @@ let () =
   check "body chatwidget permissions checks"
     (let module P = Codex_chatwidget_permissions_checks in
      List.length P.all_scenarios = 56);
+  check "body chatwidget startup status checks"
+    (let module S = Codex_chatwidget_startup_status_checks in
+     List.length S.all_scenarios = 42);
+  check "body chatwidget activity terminal checks"
+    (let module A = Codex_chatwidget_activity_terminal_checks in
+     List.length A.all_scenarios = 29
+     && A.prefix = "The top is PR #42.\n\n"
+     && A.activity = "\u{2022} Completed `/root/stack_tip`\n");
+  check "body chatwidget usage checks"
+    (let module U = Codex_chatwidget_usage_checks in
+     List.length U.all_scenarios = 58
+     && U.test_overlay_view_id = "usage-test-overlay");
+  check "body chatwidget thread usage checks"
+    (let module T = Codex_chatwidget_thread_usage_checks in
+     List.length T.all_scenarios = 26);
+  check "body chatwidget plan mode checks"
+    (let module P = Codex_chatwidget_plan_mode_checks in
+     List.length P.all_scenarios = 70);
+  check "body chatwidget exec flow checks"
+    (let module E = Codex_chatwidget_exec_flow_checks in
+     List.length E.all_scenarios = 54);
+  check "body chatwidget questions checks"
+    (let module Q = Codex_chatwidget_questions_checks in
+     List.length Q.all_scenarios = 48);
+  check "body chatwidget review mode checks"
+    (let module R = Codex_chatwidget_review_mode_checks in
+     List.length R.all_scenarios = 44
+     && List.length R.tiny_png_bytes = 68
+     && List.hd R.tiny_png_bytes = 137);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
