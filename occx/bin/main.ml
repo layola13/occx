@@ -1861,6 +1861,63 @@ let run_login (m : Clap.matches) =
        --with-api-key` or `codex login --device-auth` (owner: provider \
        login flow)"
 
+(* ---- codex sandbox arm (debug-sandbox dispatch) ---- *)
+
+let run_sandbox (m : Clap.matches) =
+  run_driver m;
+  let loaded = load_config m in
+  let config = config_of loaded in
+  let cwd = cwd_of m in
+  let command = Clap.get_positionals m "command" in
+  let mode =
+    Option.value config.sandbox_mode ~default:Cfg.Read_only
+  in
+  let module Debug = Codex_integration.Sandbox_debug_command in
+  let ws =
+    Option.value config.sandbox_workspace_write
+      ~default:Cfg.default_sandbox_workspace_write
+  in
+  let enforcement, profile_json, network_enabled =
+    match mode with
+    | Cfg.Read_only ->
+        ( Debug.Managed,
+          "{\"type\":\"read-only\",\"network_access\":false}",
+          false )
+    | Cfg.Workspace_write ->
+        let roots =
+          String.concat ","
+            (List.map (Printf.sprintf "%S") (cwd :: ws.writable_roots))
+        in
+        ( Debug.Managed,
+          Printf.sprintf
+            "{\"type\":\"workspace-write\",\"writable_roots\":[%s],\
+             \"network_access\":%b,\"exclude_tmpdir_env_var\":%b,\
+             \"exclude_slash_tmp\":%b}"
+            roots ws.network_access ws.exclude_tmpdir_env_var
+            ws.exclude_slash_tmp,
+          ws.network_access )
+    | Cfg.Danger_full_access ->
+        (Debug.Disabled, "{\"type\":\"danger-full-access\"}", true)
+  in
+  Debug.run_sandbox_arm ~os:"linux"
+    ~sandbox_state_disable_network:
+      (Clap.get_flag m "sandbox_state_disable_network")
+    {
+      Debug.sandbox_exe = Some Sys.executable_name;
+      sandbox_policy_cwd = cwd;
+      command_cwd = cwd;
+      permission_profile_json = profile_json;
+      enforcement;
+      network_enabled;
+      env = [];
+      transparent_tcp = Clap.get_flag m "transparent_tcp";
+      use_legacy_landlock = false;
+      managed_network_json = None;
+      expected_cwd_identity = None;
+      inherit_pid_namespace = false;
+      command;
+    }
+
 (* ---- dispatch ---- *)
 
 let dispatch (m : Clap.matches) =
@@ -1909,6 +1966,7 @@ let dispatch (m : Clap.matches) =
   | [ "codex"; "app-server"; "daemon"; "version" ] ->
       run_app_server_daemon m
         Codex_integration.Appserver_daemon_lifecycle.Version
+  | [ "codex"; "sandbox" ] -> run_sandbox m
   | [ "codex"; "exec" ] | [ "codex"; "exec"; "resume" ]
   | [ "codex"; "exec"; "fork" ] | [ "codex"; "exec"; "review" ] ->
       run_exec m
@@ -1960,11 +2018,12 @@ let () =
      (upstream arg0 dispatch order). *)
   Codex_integration.Sandbox_linux.dispatch_arg0 ();
   dispatch_apply_patch ();
+  ignore (Cli.prepare_path_env_at_startup ());
   Codex_turn.resolve_sqrequest_companion ();
   let argv = List.tl (Array.to_list Sys.argv) in
   match Cli.parse argv with
   | Cli.Help text -> print_string text
-  | Cli.Version -> print_endline Codex_version.version_line
+  | Cli.Version -> print_endline (Cli.version_line Codex_version.version_line)
   | Cli.Error msg ->
       prerr_string msg;
       exit 2
