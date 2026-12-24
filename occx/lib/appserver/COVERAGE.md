@@ -4923,3 +4923,63 @@ wire semantics):
   build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
   --build-dir ~/workspace/.tmp-cache/appserver-build-r14
   occx/lib/appserver/codex_selftest.exe` (independent build dir).
+
+### Completeness deepening round 15 (thread-history projection, catalog/filesystem)
+
+- 12 formerly backend/long-tail-note Partial modules (1,739
+  upstream lines) now have behavioral transcription in
+  `codex_appserver_thread_history_projection_semantics.ml`
+  (protocol thread_history_projection + turn_items_view, with
+  precision rules for thread_history, live_thread_projection,
+  item_builders, common client-response JSON-RPC parts and
+  schema_fixtures) and
+  `codex_appserver_catalog_filesystem_request_semantics.ml`
+  (fs_watch, models_refresh_worker, experimental_api, lib,
+  precomputed_exports, rpc, protocol v2 collaboration_mode /
+  experimental_feature / fs / mod, with catalog-processor
+  pagination/enablement, model-catalog routing and fs-processor
+  admission rules): history event/rollout dispatch, legacy
+  admission (hook-prompt-only response items, implicit-turn
+  closing, reasoning split, materialized-lifecycle upsert
+  table, idless-legacy timestamps), guardian/collab status
+  mapping and terminal-wait preservation, review-mode opening,
+  abort/complete exact-then-fallback targeting, embedded-error
+  status preservation, rollback reseeding, compaction-only
+  retention, ordered legacy image/audio reconstruction,
+  stateless per-line projection, summary-view opening/final
+  selection and delivered-prompt envelopes, live retention /
+  eviction / indexed-text cap / 20,000-char command-output cap,
+  guardian item admission, patch move-trailer stripping,
+  rename owner inheritance, interrupt JSON-RPC-only payload,
+  schema canonicalization and fixture normalization; rpc
+  untagged ids and omitted fields, experimental reason
+  containers, precomputed bundle selection/path validation/
+  whitespace trimming, shared offset-cursor pagination,
+  hidden-model filtering and catalog-order conditions, named
+  provider routing, reload invalidation, gateway-auth failure
+  wording, 270s refresh worker with kind-only error logging,
+  feature stage/display/compact shaping, enablement filtering
+  and reload scope, collaboration double-option wire, fs wire
+  defaults, base64/copy admission, and connection-scoped
+  fs-watch registry with 200ms debounce.  Live rollout
+  storage, notification streaming, schema generation, provider
+  catalogs, config layers, executor filesystem and file
+  watcher backends remain pending.  ococ overlap registered
+  only (lib/json.ml shapes; no linking).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 12 of them
+  moved to deepening-round-15 behavioral notes; 63
+  backend/long-tail-note modules (7,837 upstream lines) remain.
+- Census verdicts: 2,599 -> 2,761 of 3,419 registered (1,006
+  consistent via selftest pins, 1,755 blocked with concrete
+  live-backend/platform reasons, 0 real differences); 162 new
+  this round (113 consistent, 49 blocked), clearing every
+  thread-history, thread-history-projection, live-projection,
+  item-builder, common, schema-fixture, model-list,
+  experimental-feature, fs, fs-watch, models-refresh,
+  permission-profile and collaboration-mode census entry in
+  scope.  The remaining 658 census entries stay verdict-less.
+- Selftest: 455 checks, 0 failures (18 new deepening15 pins);
+  build `TMPDIR=~/workspace/.tmp-cache-appserver dune build -j 2
+  --build-dir ~/workspace/.build-appserver
+  occx/lib/appserver/codex_selftest.exe` (independent build dir).

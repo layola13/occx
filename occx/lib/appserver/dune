@@ -70,6 +70,8 @@
   codex_appserver_feedback_migration_semantics
   codex_appserver_realtime_voice_semantics
   codex_appserver_user_verification_semantics
+  codex_appserver_thread_history_projection_semantics
+  codex_appserver_catalog_filesystem_request_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

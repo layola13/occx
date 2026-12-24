@@ -116,13 +116,14 @@ Deepening round 8 (thread_processor, protocol common): the last
 modules 2 (12,197 lines) -> 0.
 
 - The 3,419 tests registered here have assertion class only;
-  deepening rounds 2-14 registered 2,599 verdicts in
-  `codex_appserver_census_verdict_registry.ml` (893 consistent via
-  selftest pins, 1,706 blocked with concrete live-backend/platform
-  reasons, 0 real differences; round 14 added 139: 59 consistent,
-  80 blocked, clearing realtime, voice-backend, audio and
-  user-verification entries).  The remaining 820 entries have no
-  verdict yet.
+  deepening rounds 2-15 registered 2,761 verdicts in
+  `codex_appserver_census_verdict_registry.ml` (1,006 consistent via
+  selftest pins, 1,755 blocked with concrete live-backend/platform
+  reasons, 0 real differences; round 15 added 162: 113 consistent,
+  49 blocked, clearing thread-history/projection, live, item-builder,
+  common, schema, model-list, experimental-feature, fs, fs-watch,
+  models-refresh, permission-profile and collaboration entries).
+  The remaining 658 entries have no verdict yet.
 Deepening round 9 (remote-control transport, protocol v2 wire):
 12 backend/long-tail-note Partial modules (5,616 lines)
 transcribed in
@@ -180,3 +181,9 @@ in `codex_appserver_realtime_voice_semantics.ml` +
 `codex_appserver_user_verification_semantics.ml`; generic-note
 modules stay 0, all 300 inventory modules stay Partial, 75
 backend/long-tail-note modules (9,576 lines) remain.
+Deepening round 15 (thread-history projection, catalog/filesystem):
+12 backend/long-tail-note Partial modules (1,739 lines) transcribed
+in `codex_appserver_thread_history_projection_semantics.ml` +
+`codex_appserver_catalog_filesystem_request_semantics.ml`;
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, 63 backend/long-tail-note modules (7,837 lines) remain.

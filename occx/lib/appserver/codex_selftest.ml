@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "2599"
+   check_eq "census verdicts registered" "2761"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 893 && V.blocked_count = 1706
+     (V.consistent_count = 1006 && V.blocked_count = 1755
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -8266,6 +8266,385 @@ for line in sys.stdin:
                J.Object [ ("keep", J.Bool true) ];
              ])
         = J.Array [ J.Object [ ("keep", J.Bool true) ] ]));
+
+  (* deepening round 15: thread-history projection and
+     catalog/filesystem Partial modules; census verdicts clear
+     thread-history, projection, live, item-builder, common,
+     schema, model-list, experimental-feature, fs, fs-watch,
+     models-refresh, permission-profile and collaboration
+     entries in scope *)
+  (let module H =
+     Codex_appserver.Codex_appserver_thread_history_projection_semantics
+   in
+   let module C =
+     Codex_appserver.Codex_appserver_catalog_filesystem_request_semantics
+   in
+   check_eq "deepening15 modules transcribed" "12"
+     (string_of_int
+        (List.length H.transcribed_modules
+        + List.length C.transcribed_modules));
+   check_eq "deepening15 upstream lines transcribed" "1739"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0
+           H.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0
+            C.transcribed_modules));
+   check "history dispatch and legacy admission"
+     (H.history_event_handled "turnComplete"
+     && not (H.history_event_handled "tokenCount")
+     && H.rollout_item_dispatch "turnContext" = `Ignored
+     && H.response_item_rebuilds ~role:"user" ~is_hook_prompt:true
+     && not
+          (H.response_item_rebuilds ~role:"user"
+             ~is_hook_prompt:false)
+     && H.user_message_closes_current ~opened_explicitly:false
+          ~saw_compaction:false ~items_empty:false
+     && not
+          (H.user_message_closes_current ~opened_explicitly:false
+             ~saw_compaction:true ~items_empty:true)
+     && H.reasoning_append_target ~last_item_kind:(Some "reasoning")
+        = `Append_last
+     && H.reasoning_append_target ~last_item_kind:(Some "agentMessage")
+        = `New_item
+     && H.materialized_lifecycle_upserts ~kind:"plan"
+          ~plan_text_empty:false ~has_environment:false
+     && not
+          (H.materialized_lifecycle_upserts ~kind:"userMessage"
+             ~plan_text_empty:false ~has_environment:true)
+     && not
+          (H.record_item_times_admitted ~kind:"agentMessage"
+             ~turn_known:true)
+     && H.canonical_completed_at_ms 0 = None);
+   check "history status mapping and collab ends"
+     (H.guardian_history_status "denied" = Some "declined"
+     && H.guardian_history_status "approved" = None
+     && H.collab_spawn_status ~agent_status:"completed"
+          ~has_receiver:false
+        = "failed"
+     && H.collab_wait_status [ "completed"; "errored" ] = "failed"
+     && H.collab_wait_end_ignored ~existing_tool:(Some "wait")
+          ~existing_status:(Some "failed")
+     && H.collab_wait_receivers [ "b"; "a" ] = [ "a"; "b" ]
+     && H.review_entered_text None = "Review requested."
+     && H.review_exited_text None
+        = "Reviewer failed to output a response."
+     && H.review_upsert_target ~turn_id:(Some "t")
+          ~current_matches:false ~known_turn:false
+        = `Open_named);
+   check "history turn targeting rollback and finish"
+     (H.abort_target ~abort_turn_id:(Some "old")
+        ~current_id:(Some "active") ~current_generated:false
+        ~finished_ids:[ "old" ]
+      = H.Target_finished
+     && H.abort_target ~abort_turn_id:(Some "other")
+          ~current_id:(Some "active") ~current_generated:false
+          ~finished_ids:[]
+        = H.Target_none
+     && H.complete_target ~complete_turn_id:"old"
+          ~current_id:(Some "active") ~finished_ids:[ "old" ]
+        = H.Target_finished
+     && H.completed_turn_status ~has_error:true ~status:"inProgress"
+        = "failed"
+     && H.completed_turn_status ~has_error:false
+          ~status:"interrupted"
+        = "interrupted"
+     && H.rollback_removed_ids ~turn_ids:[ "a"; "b"; "c" ]
+          ~num_turns:2
+        = [ "b"; "c" ]
+     && H.rollback_removed_ids ~turn_ids:[ "a" ] ~num_turns:5
+        = [ "a" ]
+     && H.rollback_next_item_index ~remaining_item_count:4 = 5
+     && H.finish_keeps_turn ~items_empty:true
+          ~opened_explicitly:false ~saw_compaction:true
+     && H.upsert_target ~turn_id:(Some "ghost") ~known_turn:false
+        = `Dropped
+     && H.scoped_turn_id "" = None);
+   check "legacy user input reconstruction order"
+     (H.user_text_included ~message:"  " ~has_text_elements:true
+     && not (H.user_text_included ~message:"  " ~has_text_elements:false)
+     && H.user_image_order ~complete_order:true
+          ~order:[ `File; `Inline; `File ] ~inline_count:1
+          ~file_count:2
+        = [ H.File_image 0; H.Inline_image 0; H.File_image 1 ]
+     && H.user_image_order ~complete_order:false ~order:[]
+          ~inline_count:1 ~file_count:1
+        = [ H.Inline_image 0; H.File_image 0 ]
+     && H.user_audio_source ~complete_order:false
+          ~has_references:true ~has_inline:true
+        = `References
+     && H.dynamic_content_kind "inputAudio" = Some "inputAudio");
+   check "stateless rollout projection"
+     (H.project_rollout_line ~item_kind:"eventMsg"
+        ~event_kind:"turnStarted" ~has_error:false ~has_turn_id:true
+      = H.Project_turn "inProgress"
+     && H.project_rollout_line ~item_kind:"eventMsg"
+          ~event_kind:"turnComplete" ~has_error:true ~has_turn_id:true
+        = H.Project_turn "failed"
+     && H.project_rollout_line ~item_kind:"eventMsg"
+          ~event_kind:"turnAborted" ~has_error:false
+          ~has_turn_id:false
+        = H.Project_empty
+     && H.project_rollout_line ~item_kind:"eventMsg"
+          ~event_kind:"itemCompleted" ~has_error:false
+          ~has_turn_id:true
+        = H.Project_item
+     && H.project_rollout_line ~item_kind:"turnContext"
+          ~event_kind:"" ~has_error:false ~has_turn_id:false
+        = H.Project_empty);
+   check "summary view and delivered prompt envelopes"
+     (let item id kind delivered =
+        {
+          H.summary_id = id;
+          summary_kind = kind;
+          summary_delivered_prompt = delivered;
+        }
+      in
+      List.map
+        (fun i -> i.H.summary_id)
+        (H.project_summary_items `Summary
+           [
+             item "c" "contextCompaction" false;
+             item "p" "functionCallOutput" true;
+             item "u" "userMessage" false;
+             item "a1" "agentMessage" false;
+             item "a2" "agentMessage" false;
+           ])
+      = [ "p"; "a2" ]
+     && H.project_summary_items `Not_loaded
+          [ item "u" "userMessage" false ]
+        = []
+     && H.is_delivered_prompt ~kind_is_prompt:false ~has_kind:false
+          ~namespace:(Some "agent") ~name:"automation_run"
+          ~text:" run " ~is_steer:false
+     && not
+          (H.is_delivered_prompt ~kind_is_prompt:true ~has_kind:true
+             ~namespace:None ~name:"x" ~text:"  " ~is_steer:false)
+     && H.is_delivered_prompt ~kind_is_prompt:false ~has_kind:false
+          ~namespace:(Some "codex_app") ~name:"send_message_to_thread"
+          ~text:
+            "<codex_delegation><source_thread_id>s</source_thread_id><input>i</input></codex_delegation>"
+          ~is_steer:false);
+   check "live projection retention eviction and caps"
+     (H.live_snapshot_view ~in_progress_only:true ~requested:`Full
+      = `Not_loaded
+     && H.live_observe_effect "itemCompleted" = `Upsert_completed
+     && H.live_error_fails ~will_retry:false ~turn_matches:true
+     && H.live_replay_includes ~started_at_ms:(Some 1)
+          ~completed_at_ms:None
+     && H.live_eviction ~corrected:true
+          ~previous_has_text_or_ui:true
+        = `Keep_corrected
+     && H.append_indexed_text [ "a" ] 2 "x" = [ "a"; ""; "x" ]
+     && H.append_indexed_text [ "a" ] 1024 "x" = [ "a" ]
+     && H.append_capped_command_output (Some "ab") "cd"
+        = Some "abcd"
+     &&
+     (match
+        H.append_capped_command_output None
+          (String.make 20001 'x')
+      with
+     | Some s ->
+         String.length s
+         = String.length H.truncated_output_prefix + 20000
+     | None -> false)
+     && H.release_saved_mcp_result ~entry_turn_matches:true
+          ~entry_completed:true ~live_completed:true
+          ~results_equal:true);
+   check "item builders guardian patch and display paths"
+     (H.guardian_item_admitted ~action:"command"
+        ~assessment_id:"sandbox-retry:1" ~has_target:true
+      = false
+     && H.guardian_item_admitted ~action:"writeStdin"
+          ~assessment_id:"g" ~has_target:true
+        = false
+     && H.guardian_execve_argv ~program:"ls" ~argv:[ "ls"; "-l" ]
+        = [ "ls"; "-l" ]
+     && H.guardian_review_notification ~status:"denied" = `Completed
+     && H.guardian_review_turn_id ~assessment_turn_id:""
+          ~event_turn_id:"evt"
+        = "evt"
+     && H.diff_body ~diff:"@@\n\nMoved to: /tmp/new"
+          ~move_path:(Some "/tmp/new")
+        = "@@"
+     && H.diff_body ~diff:"@@ tail" ~move_path:(Some "/tmp/new")
+        = "@@ tail"
+     && H.display_path_needs_quoting "a\"b"
+     && H.rename_owner ~path_owner:None ~move_owner:(Some "remote")
+        = Some "remote"
+     && H.command_end_output "" = None);
+   check "client response parts and schema canonicalization"
+     (H.payload_into_client_response "interruptConversation" = None
+     && H.payload_into_client_response "fsReadFileBytes"
+        = Some "fs/readFile"
+     && H.canonicalize_json
+          (J.Array [ J.String "b"; J.String "a" ])
+        = J.Array [ J.String "a"; J.String "b" ]
+     && H.canonicalize_json
+          (J.Array
+             [
+               J.Object [ ("$ref", J.String "#/definitions/B") ];
+               J.Object [ ("$ref", J.String "#/definitions/A") ];
+             ])
+        = J.Array
+            [
+              J.Object [ ("$ref", J.String "#/definitions/A") ];
+              J.Object [ ("$ref", J.String "#/definitions/B") ];
+            ]
+     && H.schema_experimental_of_env (Some "2")
+        = Error
+            "CODEX_APP_SERVER_SCHEMA_EXPERIMENTAL must be 0 or 1, \
+             got \"2\""
+     && H.normalize_ts_fixture
+          (H.generated_ts_header ^ "a\r\nb\r")
+        = "a\nb\n");
+   check "rpc experimental and precomputed export rules"
+     (C.jsonrpc_version = "2.0"
+     && not C.jsonrpc_field_sent
+     && C.request_id_display (C.Id_integer 7) = "7"
+     && C.rpc_request_fields ~has_params:false ~has_trace:true
+        = [ "id"; "method"; "trace" ]
+     && C.experimental_required_message "thread/fork"
+        = "thread/fork requires experimentalApi capability"
+     && C.experimental_reason_of_list [ None; Some "x" ] = Some "x"
+     && List.length C.v2_modules = C.v2_module_count
+     && C.default_generate_ts_options.C.run_prettier
+     && C.export_set_of_experimental true = `Experimental
+     && C.validated_export_path "v2/Thread.ts"
+        = Ok "v2/Thread.ts"
+     && (match C.validated_export_path "../escape.ts" with
+        | Error _ -> true
+        | Ok _ -> false)
+     && C.trim_trailing_line_whitespace "a  \nb\t" = "a\nb");
+   check "catalog pagination shared rules"
+     ((match C.model_page ~total:5 ~limit:(Some 2) ~cursor:None with
+      | Ok page ->
+          page.C.page_start = 0 && page.C.page_end = 2
+          && page.C.next_cursor = Some "2"
+      | Error _ -> false)
+     && (match
+           C.model_page ~total:5 ~limit:(Some 0)
+             ~cursor:(Some "4")
+         with
+        | Ok page -> page.C.page_end = 5 && page.C.next_cursor = None
+        | Error _ -> false)
+     && C.model_page ~total:5 ~limit:None ~cursor:(Some "x")
+        = Error "invalid cursor: x"
+     && C.feature_page ~total:3 ~limit:None ~cursor:(Some "9")
+        = Error "cursor 9 exceeds total feature flags 3"
+     && (match C.model_page ~total:0 ~limit:None ~cursor:(Some "x") with
+        | Ok page -> page.C.next_cursor = None
+        | Error _ -> false));
+   check "model catalog routing and refresh worker"
+     (C.supported_models [ ("a", false); ("b", true) ]
+        ~include_hidden:false
+      = [ ("a", false) ]
+     && C.use_catalog_order ~provider_id:"openai"
+          ~supports_backend_routes:true ~has_catalog_url:false
+          ~all_provider_origin:true
+     && not
+          (C.use_catalog_order ~provider_id:"custom"
+             ~supports_backend_routes:true ~has_catalog_url:true
+             ~all_provider_origin:true)
+     && C.named_provider_route ~needs_reload:false
+          ~active_provider_id:"openai" ~provider_id:"custom"
+          ~reload_ok:true ~reloaded_provider_id:None
+        = `Temporary_manager
+     && C.catalog_needs_reload_after ~used_defaults:true
+     && C.gateway_auth_failure ~definition_changed:true
+          ~explicit_provider:false ~default_changed:false
+          ~auth_error:"auth"
+        = "Model provider settings changed. Restart Codex to apply \
+           them, then retry fetching the model list"
+     && C.models_refresh_interval_secs = 270
+     && C.refresh_worker_step ~cancelled:false ~catalog_alive:true
+        = `Refresh
+     && not C.refresh_log_includes_error_detail);
+   check "experimental feature list and enablement"
+     (C.feature_stage_wire `Under_development = "underDevelopment"
+     && C.feature_display_fields ~stage:`Stable = `Null
+     && C.feature_included ~audience_allowed:true
+          ~names:(Some [ "a" ]) ~name:"b"
+        = false
+     && C.compact_feature_row ~has_display:true = `Full
+     && C.compact_feature_row ~has_display:false = `State_tuple
+     && not (C.feature_states_serialized ~compact:true ~page_empty:true)
+     && C.feature_list_thread_error (`Not_found "t")
+        = "thread not found: t"
+     &&
+     (let kept, invalid =
+        C.enablement_filter
+          [ ("known", true); ("bogus", false) ]
+          ~is_canonical:(fun k -> k = "known")
+          ~is_supported:(fun _ -> true)
+      in
+      kept = [ ("known", true) ] && invalid = [ ("bogus", false) ])
+     && C.enablement_noop []
+     && C.enablement_reload_scope ~changed:false = `Unapplied
+     && C.background_migration_starts ~requested:true
+          ~already_enabled:false ~now_enabled:true);
+   check "permission collaboration and fs wire defaults"
+     (C.permission_profile_fields = [ "id"; "description"; "allowed" ]
+     && C.collaboration_mask_fields
+        = [ "name"; "mode"; "model"; "reasoning_effort" ]
+     && C.collaboration_reasoning_serialized (Some None) = `Null
+     && C.fs_create_directory_recursive None
+     && C.fs_remove_defaults ~recursive:None ~force:(Some false)
+        = (true, false)
+     && not (C.fs_copy_recursive_serialized false)
+     && C.fs_metadata_size ~is_file:false ~size:9 = None
+     && C.fs_metadata_time None = 0
+     && List.length C.fs_methods = 10);
+   check "fs admission base64 and copy decisions"
+     (C.fs_path_absolute "/tmp/x"
+     && not (C.fs_path_absolute "tmp/x")
+     && C.valid_base64 "aGk="
+     && not (C.valid_base64 "aGk")
+     && not (C.valid_base64 "aG!=")
+     && C.fs_write_base64_error "bad"
+        = "fs/writeFile requires valid base64 dataBase64: bad"
+     && C.fs_error_kind `Invalid_input = `Invalid_request
+     && C.fs_copy_admission ~source_kind:`Directory
+          ~recursive:false ~into_descendant:false
+        = `Reject_needs_recursive
+     && C.fs_copy_admission ~source_kind:`Special ~recursive:true
+          ~into_descendant:false
+        = `Reject_special
+     && C.fs_copy_child_action `Symlink = `Preserve_link
+     && C.fs_copy_child_action `Special = `Ignore);
+   check "fs watch registry scoping and debounce"
+     (C.fs_changed_debounce_ms = 200
+     &&
+     (let key =
+        { C.watch_connection = 1; C.watch_id = "watch-head" }
+      in
+      match C.watch_register [] key with
+      | Error _ -> false
+      | Ok keys ->
+          C.watch_register keys key
+          = Error "watchId already exists: watch-head"
+          && C.watch_unregister keys
+               { C.watch_connection = 2; C.watch_id = "watch-head" }
+             = keys
+          && C.watch_connection_closed
+               (key
+               :: [
+                    {
+                      C.watch_connection = 2;
+                      C.watch_id = "watch-packed-refs";
+                    };
+                  ])
+               1
+             = [
+                 {
+                   C.watch_connection = 2;
+                   C.watch_id = "watch-packed-refs";
+                 };
+               ])
+     && C.watch_changed_paths ~root:"/repo" [ "b"; "a" ]
+        = [ "/repo/a"; "/repo/b" ]
+     && not (C.watch_notify [])
+     && C.watch_missing_target_allowed
+     && C.unwatch_waits_for_task));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
