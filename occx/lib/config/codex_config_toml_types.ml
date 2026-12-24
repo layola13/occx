@@ -115,6 +115,69 @@ let tools_web_search_config raw =
             WebSearchToolConfig"
            (T.type_name v))
 
+(* ToolsToml typed view (config_toml.rs ToolsToml +
+   ExperimentalRequestUserInput/UpdatePlanToolConfig/
+   ImageGenerationToolConfig/NotesToolConfig): presence of a
+   sub-table is significant; enabled defaults differ per tool
+   (experimental_request_user_input default_true, update_plan
+   default false), image_generation.storage defaults to
+   codex_home, notes fields stay optional. *)
+type tools_toml = {
+  web_search : T.value option;
+  experimental_request_user_input : bool option;
+  update_plan : bool option;
+  image_generation_storage : string option;
+  history : bool option;
+  notes : (bool option * string option) option;
+}
+
+let tools_toml_of_raw raw =
+  match tools_web_search_config raw with
+  | Error e -> Error e
+  | Ok web_search ->
+      let table key =
+        match T.get_path [ "tools"; key ] raw with
+        | Some (T.Table _ as t) -> Some t
+        | _ -> None
+      in
+      let enabled_default key default =
+        match table key with
+        | None -> None
+        | Some t -> (
+            match T.get "enabled" t with
+            | Some (T.Boolean b) -> Some b
+            | _ -> Some default)
+      in
+      Ok
+        {
+          web_search;
+          experimental_request_user_input =
+            enabled_default "experimental_request_user_input" true;
+          update_plan = enabled_default "update_plan" false;
+          image_generation_storage =
+            (match table "image_generation" with
+            | None -> None
+            | Some t -> (
+                match T.get "storage" t with
+                | Some (T.String storage) -> Some storage
+                | _ -> Some "codex_home"));
+          history =
+            (match T.get_path [ "tools"; "history" ] raw with
+            | Some (T.Boolean b) -> Some b
+            | _ -> None);
+          notes =
+            (match table "notes" with
+            | None -> None
+            | Some t ->
+                Some
+                  ( (match T.get "enabled" t with
+                    | Some (T.Boolean b) -> Some b
+                    | _ -> None),
+                    match T.get "recent" t with
+                    | Some (T.String recent) -> Some recent
+                    | _ -> None ));
+        }
+
 (* upstream WebSearchMode::restrict_to *)
 let web_search_restrict_to a b =
   match (a, b) with

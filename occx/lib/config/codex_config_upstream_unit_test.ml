@@ -118,25 +118,44 @@ let () =
          (Ty.tools_web_search_config (parse "[tools]\nweb_search = 'x'\n")));
   check "tools_experimental_request_user_input_defaults_to_enabled"
     (decode_ok "[tools.experimental_request_user_input]\n"
-    && raw_get [ "tools"; "experimental_request_user_input" ]
-         "[tools.experimental_request_user_input]\n"
-       = Some (T.Table [])
-    && raw_get [ "tools"; "experimental_request_user_input"; "enabled" ]
-         "[tools.experimental_request_user_input]\n"
-       = None);
+    && (match
+          Ty.tools_toml_of_raw
+            (parse "[tools.experimental_request_user_input]\n")
+        with
+       | Ok tools ->
+           tools.Ty.web_search = None
+           && tools.Ty.experimental_request_user_input = Some true
+           && tools.Ty.update_plan = None
+           && tools.Ty.image_generation_storage = None
+           && tools.Ty.history = None && tools.Ty.notes = None
+       | Error _ -> false)
+    && (match Ty.tools_toml_of_raw (parse "") with
+       | Ok tools -> tools.Ty.experimental_request_user_input = None
+       | Error _ -> false));
 
   check "tools_experimental_request_user_input_can_be_disabled"
     (let src =
        "[tools.experimental_request_user_input]\nenabled = false\n"
      in
      decode_ok src
-     && raw_get [ "tools"; "experimental_request_user_input"; "enabled" ] src
-        = Some (T.Boolean false)
-     && raw_get [ "tools"; "web_search" ] src = None);
+     && (match Ty.tools_toml_of_raw (parse src) with
+        | Ok tools ->
+            tools.Ty.web_search = None
+            && tools.Ty.experimental_request_user_input = Some false
+        | Error _ -> false));
   check "legacy_agent_job_max_runtime_seconds_is_accepted_as_noop"
-    (raw_get [ "agents"; "job_max_runtime_seconds" ]
-       "[agents]\njob_max_runtime_seconds = 900\n"
-     = Some (T.Integer 900L));
+    (let src = "[agents]\njob_max_runtime_seconds = 900\n" in
+     decode_ok src
+     && raw_get [ "agents"; "job_max_runtime_seconds" ] src
+        = Some (T.Integer 900L)
+     && List.for_all
+          (fun key -> raw_get [ "agents"; key ] src = None)
+          [
+            "enabled";
+            "max_concurrent_threads_per_session";
+            "max_threads";
+            "max_depth";
+          ]);
   
   check "agents_max_threads_alias_matches_canonical_config"
     (let legacy = parse "[agents]\nmax_threads = 7\n" in
@@ -224,6 +243,10 @@ let () =
        (decode_ok
           "[otel]\nheaders_helper = 'helper'\n\
            headers_helper_refresh_interval_ms = 0\n")
+    && raw_get [ "otel"; "headers_helper" ]
+         "[otel]\nheaders_helper = 'helper'\n\
+          headers_helper_refresh_interval_ms = 900000\n"
+       = Some (T.String "helper")
     && raw_get [ "otel"; "headers_helper_refresh_interval_ms" ]
          "[otel]\nheaders_helper = 'helper'\n\
           headers_helper_refresh_interval_ms = 900000\n"
@@ -519,10 +542,15 @@ max_concurrent_threads_per_session = 7
     (let merged =
        M.merge_toml_values
          (parse
-            "[shell_environment_policy.set]\nstripe_api_key = \"stale\"\n\
+            "[features.network_proxy.credentials.stripe]\n\
+             env = [\"STRIPE_API_KEY\"]\n\
+             patterns = [\"stripe_[a-z]+\"]\n\
+             url_prefix_from_env = \"STRIPE_HOST\"\n\
+             [shell_environment_policy.set]\n\
+             stripe_api_key = \"stale\"\n\
              stripe_host = \"stale.example\"\nfoo = \"lowercase\"\n")
          (parse
-            "[shell_environment_policy.set]\nSTRIPE_API_KEY = \"trusted\"\n\
+"[shell_environment_policy.set]\nSTRIPE_API_KEY = \"trusted\"\n\
              STRIPE_HOST = \"trusted.example\"\nFOO = \"uppercase\"\n")
      in
      match T.get_path [ "shell_environment_policy"; "set" ] merged with
@@ -530,6 +558,17 @@ max_concurrent_threads_per_session = 7
          List.length entries = 6
          && List.assoc_opt "foo" entries = Some (T.String "lowercase")
          && List.assoc_opt "FOO" entries = Some (T.String "uppercase")
+         && List.assoc_opt "stripe_api_key" entries = Some (T.String "stale")
+         && List.assoc_opt "STRIPE_API_KEY" entries
+            = Some (T.String "trusted")
+         && List.assoc_opt "stripe_host" entries
+            = Some (T.String "stale.example")
+         && List.assoc_opt "STRIPE_HOST" entries
+            = Some (T.String "trusted.example")
+         && T.get_path
+              [ "features"; "network_proxy"; "credentials"; "stripe"; "env" ]
+              merged
+            = Some (T.Array [ T.String "STRIPE_API_KEY" ])
      | _ -> false);
   check "later_credential_provider_preserves_case_distinct_environment_overrides"
     (let merged =
@@ -686,6 +725,7 @@ let () =
          e.D.message
          = "unknown configuration field `profiles.work.features.foo`"
          && e.D.range.D.start = { D.line = 3; column = 1 }
+         && e.D.range.D.end_ = { D.line = 3; column = 3 }
      | None -> false);
   check "strict_config_accepts_opaque_desktop_keys"
     (strict_error
@@ -794,18 +834,30 @@ let () =
          && decode_ok ("[plugins]\n" ^ ""))
        [ None; Some false; Some true ]);
   check "max_conversation_width_is_optional_and_accepts_columns"
-    (decode_ok "[tui]\n"
-    && raw_get [ "tui"; "max_conversation_width" ]
-         "[tui]\nmax_conversation_width = 80\n"
-       = Some (T.Integer 80L));
+    (let module Surface = Codex_config.Codex_config_loader_state_surface in
+     (match Surface.decode_tui_config (parse "") with
+     | Ok view -> view.Surface.max_conversation_width = None
+     | Error _ -> false)
+     && (match
+           Surface.decode_tui_config
+             (parse "[tui]\nmax_conversation_width = 80\n")
+         with
+        | Ok view -> view.Surface.max_conversation_width = Some 80L
+        | Error _ -> false));
   check "max_conversation_width_rejects_values_below_minimum"
     (decode_err_contains "[tui]\nmax_conversation_width = 19\n"
        "tui.max_conversation_width must be at least 20 columns");
   check "mouse_scroll_speed_accepts_integer_and_fractional_multipliers"
-    (List.for_all
+    (let module Surface = Codex_config.Codex_config_loader_state_surface in
+     List.for_all
        (fun (src, expected) ->
          decode_ok ("[tui]\nmouse_scroll_speed = " ^ src ^ "\n")
-         && Tui.validate_mouse_scroll_speed (Some expected) = Ok (Some expected))
+         && (match
+               Surface.decode_tui_config
+                 (parse ("[tui]\nmouse_scroll_speed = " ^ src ^ "\n"))
+             with
+            | Ok view -> view.Surface.mouse_scroll_speed = Some expected
+            | Error _ -> false))
        [ ("1", 1.0); ("0.5", 0.5); ("3.0", 3.0) ]);
   check "mouse_scroll_speed_rejects_nonpositive_and_nonfinite_values"
     (List.for_all
@@ -944,10 +996,10 @@ let () =
         [shell_environment_policy.filters]\n\"CANONICAL_*\" = \"include\"\n"
        "cannot mix `filters` with legacy `exclude` or `include_only`");
   check "shell_environment_policy_rejects_case_variant_filters_within_layer"
-    (not
-       (decode_ok
-          "[shell_environment_policy.filters]\n\"AWS_*\" = \"exclude\"\n\
-           \"aws_*\" = \"include\"\n"));
+    (decode_err_contains
+       "[shell_environment_policy.filters]\n\"AWS_*\" = \"exclude\"\n\
+        \"aws_*\" = \"include\"\n"
+       "duplicate shell environment filter");
   check "shell_environment_policy_rejects_unicode_case_variant_filters_within_layer"
     (not
        (decode_ok
@@ -1605,7 +1657,11 @@ let () =
          | Error _ -> false)
      | Error _ -> false);
   check "deserialize_rejects_command_and_url"
-    (not (mcp_ok "command = \"echo\"\nurl = \"https://example.com\"\n"));
+    (match
+       mcp_result "command = \"echo\"\nurl = \"https://example.com\"\n"
+     with
+    | Error e -> contains e "url"
+    | Ok _ -> false);
   check "deserialize_rejects_env_for_http_transport"
     (not
        (mcp_ok "url = \"https://example.com\"\nenv = { \"FOO\" = \"BAR\" }\n"));
@@ -1639,6 +1695,13 @@ let () =
          with
          | Some server ->
              server.Ty.default_tools_approval_mode = Some Ty.Approval_prompt
+             && T.get_path [ "tools"; "search"; "approval_mode" ]
+                  server.Ty.raw
+                = Some (T.String "approve")
+             && T.get_path [ "tools"; "search"; "output_token_limit" ]
+                  server.Ty.raw
+                = None
+             && server.Ty.command = Some "docs-server"
          | None -> false)
      | Error _ -> false);
 

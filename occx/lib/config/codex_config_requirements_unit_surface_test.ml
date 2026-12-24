@@ -92,6 +92,29 @@ let composed_get path layers =
 
 let composed_ok layers = Result.is_ok (compose layers)
 
+let rec canon = function
+  | T.Table entries ->
+      T.Table
+        (List.sort
+           (fun (a, _) (b, _) -> String.compare a b)
+           (List.map (fun (k, v) -> (k, canon v)) entries))
+  | T.Array xs -> T.Array (List.map canon xs)
+  | v -> v
+
+(* upstream assert_composed / expected_requirements: the whole
+   composed TOML, not one leaf *)
+let composed_eq layers expected =
+  match compose layers with
+  | Ok (Some req) -> canon req.Req.raw = canon (parse expected)
+  | _ -> false
+
+let named_layer id name contents : Req.requirements_layer_entry =
+  {
+    Req.source = Req.Enterprise_managed { id; name };
+    contents;
+    base_dir = None;
+  }
+
 let composed_err_contains layers needle =
   match compose layers with
   | Error e -> contains (Req.composition_error_to_string e) needle
@@ -189,9 +212,15 @@ let () =
      && empty "[otel.span_attributes]\n"
      && empty "[otel.tracestate.empty]\n");
   check "deserialize_allow_managed_hooks_only"
-    (get [ "allow_managed_hooks_only" ] "allow_managed_hooks_only = true\n"
-     = Some (T.Boolean true)
-    && not (empty "allow_managed_hooks_only = true\n"));
+    (match
+       Req.decode_requirements ~source:Req.Unknown
+         (parse "allow_managed_hooks_only = true\n")
+     with
+    | Ok req ->
+        req.Req.allow_managed_hooks_only = Some true
+        && not (empty "allow_managed_hooks_only = true\n")
+        && empty ""
+    | Error _ -> false);
   check "allow_managed_hooks_only_false_is_still_configured"
     (get [ "allow_managed_hooks_only" ] "allow_managed_hooks_only = false\n"
      = Some (T.Boolean false)
@@ -254,7 +283,10 @@ let () =
   check "allow_remote_control_false_is_still_configured"
     (get [ "allow_remote_control" ] "allow_remote_control = false\n"
      = Some (T.Boolean false)
-    && not (empty "allow_remote_control = false\n"));
+    && not (empty "allow_remote_control = false\n")
+    && composed_get [ "allow_remote_control" ]
+         [ layer "a" "allow_remote_control = false\n" ]
+       = Some (T.Boolean false));
   check "deserialize_browser_and_computer_use_requirements"
     (let src =
        "allow_browser_and_computer_use = false\n[browser_use]\n\
@@ -380,9 +412,11 @@ let () =
         = Some (T.String "Use the cloud-managed extra policy.\n")
      && not (empty src));
   check "blank_guardian_policy_config_is_empty"
-    (empty "guardian_policy_config = ''\n"
-    && empty "guardian_extra_policy = '  '\n"
-    && not (empty "guardian_policy_config = 'Use the managed policy.'\n"));
+    (List.for_all
+       (fun key ->
+         empty (key ^ " = \"\"\"\n\n\"\"\"\n")
+         && not (empty (key ^ " = 'Use the managed policy.'\n")))
+       [ "guardian_policy_config"; "guardian_extra_policy" ]);
   check "allowed_approvals_reviewers_is_not_empty"
     (not (empty "allowed_approvals_reviewers = ['user']\n")
     && (match view "allowed_approvals_reviewers = ['user']\n" with
@@ -420,19 +454,30 @@ let () =
            = Req.Unknown
     | _ -> false);
   check "deserialize_allowed_approval_policies"
-    (match view "allowed_approval_policies = ['on-request', 'never']\n" with
-     | Some v ->
-         v.Typed.approval_default = "on-request"
-         && v.Typed.approval_allowed = Some [ "on-request"; "never" ]
-         && Typed.approval_debug "untrusted" = "UnlessTrusted"
-         && Typed.approval_debug "on-request" = "OnRequest"
-         && Typed.approval_debug "never" = "Never"
-         && List.mem v.Typed.approval_default
-              (Option.value v.Typed.approval_allowed ~default:[])
-         && not
-              (List.mem "untrusted"
-                 (Option.value v.Typed.approval_allowed ~default:[]))
-     | None -> false);
+    (match
+       Req.decode_requirements ~source:Req.Unknown
+         (parse "allowed_approval_policies = ['on-request', 'never']\n")
+     with
+    | Ok req -> (
+        match Req.constrained_requirements_of req with
+        | Ok constrained ->
+            let approval = constrained.Req.approval_policy.Req.constrained in
+            Req.constrained_get approval = Ty.On_request
+            && Req.constrained_can_set approval Ty.On_request = Ok ()
+            && Req.constrained_can_set approval Ty.Unless_trusted
+               = Error
+                   (Req.Invalid_value
+                      {
+                        field_name = "approval_policy";
+                        candidate = "UnlessTrusted";
+                        allowed = "[OnRequest, Never]";
+                        requirement_source = Req.Unknown;
+                      })
+            && Req.constrained_can_set
+                 constrained.Req.sandbox_mode.Req.constrained Ty.Read_only
+               = Ok ()
+        | Error _ -> false)
+    | Error _ -> false);
   check "deserialize_allowed_approvals_reviewers"
     (match view "allowed_approvals_reviewers = ['auto_review', 'user']\n" with
      | Some v ->
@@ -716,14 +761,29 @@ let () =
                    [ ("apps", T.Boolean false); ("personality", T.Boolean true) ])
      | _ -> false);
   check "deserialize_managed_hooks_requirements"
-    (valid
+    (let src =
        "[hooks]\nmanaged_dir = '/enterprise/hooks'\n\
-        windows_managed_dir = 'C:\\\\enterprise\\\\hooks'\n\
+        windows_managed_dir = 'C:\\enterprise\\hooks'\n\
         [[hooks.PreToolUse]]\nmatcher = '^Bash$'\n\
         [[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
         command = 'python3 /enterprise/hooks/pre.py'\ntimeout = 10\n\
-        statusMessage = 'checking'\n");
-
+        statusMessage = 'checking'\n"
+     in
+     valid src
+     && (match
+           Typed.managed_hooks_of_raw ~source:Req.Unknown (parse src)
+         with
+        | Some sourced ->
+            let hooks = Req.constrained_get sourced.Req.constrained in
+            hooks.Typed.managed_dir = Some "/enterprise/hooks"
+            && hooks.Typed.windows_managed_dir
+               = Some "C:\\enterprise\\hooks"
+            && Typed.managed_hooks_handler_count hooks.Typed.hook_events
+               = 1
+            && (match T.get "PreToolUse" hooks.Typed.hook_events with
+               | Some (T.Array groups) -> List.length groups = 1
+               | _ -> false)
+        | None -> false));
   check "managed_hooks_constraint_rejects_drift"
     (let raw =
        parse
@@ -958,10 +1018,10 @@ let () =
        Typed.validate_mcp_requirements ~source:Req.Unknown
          (parse
             "[mcp_servers.broken_rule.identity]\n\
-             command = { executable = 'company-cli', args = [\
-             { match = 'regex', expression = '[' }] }\n")
+             url = { match = 'regex', expression = '[' }\n")
      with
-    | Error e -> contains e "broken_rule" && contains e "invalid regex"
+    | Error e ->
+        contains e "broken_rule" && contains e "invalid regex `[`"
     | Ok () -> false);
   check "deserialize_plugin_mcp_server_requirements"
     (let raw =
@@ -1024,26 +1084,34 @@ let () =
              }
      | Error _ -> false);
   check "exec_policy_error_includes_requirement_source"
-    (match
-       Typed.decode_exec_policy
-         ~source:(Req.System_requirements_toml { file = "/req.toml" })
-         (parse
-            "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
-             decision = 'allow' }]\n")
+    (let source =
+       Req.System_requirements_toml { file = "/req.toml" }
+     in
+     match
+       Typed.decode_exec_policy ~source
+         (parse "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }] }]\n")
      with
-    | Error e -> contains e "/req.toml"
-    | Ok _ -> false)
-
-(* ---------- requirements_merge_tests ---------- *)
-
-let () =
+    | Error e ->
+        e
+        = Req.constraint_error_to_string
+            (Req.Exec_policy_parse
+               {
+                 requirement_source = source;
+                 reason =
+                   "rules prefix_rule at index 0 is missing a decision";
+               })
+    | Ok _ -> false);
   check "composite_requirement_source_flattens_and_deduplicates_sources"
-    (Req.composite_source
+    (let mdm =
+       Req.Mdm_managed_preferences
+         { domain = "com.openai.codex"; key = "requirements_toml_base64" }
+     in
+     Req.composite_source
        [
-         Req.Composite [ Req.Unknown; Req.Legacy_managed_config_toml_from_mdm ];
-         Req.Unknown;
+         mdm;
+         Req.Composite [ Req.Legacy_managed_config_toml_from_mdm; mdm ];
        ]
-     = Req.Composite [ Req.Unknown; Req.Legacy_managed_config_toml_from_mdm ]);
+     = Req.Composite [ mdm; Req.Legacy_managed_config_toml_from_mdm ]);
   check "merge_unset_fields_copies_every_field_and_sets_sources"
     (let source = Req.Legacy_managed_config_toml_from_mdm in
      let other =
@@ -1198,8 +1266,17 @@ let () =
   check "deserialize_apps_requirements"
     (let src = "[apps.connector_123123]\nenabled = false\n" in
      valid src
-     && get [ "apps"; "connector_123123"; "enabled" ] src
-        = Some (T.Boolean false)
+     && canon (parse src)
+        = canon
+            (T.Table
+               [
+                 ( "apps",
+                   T.Table
+                     [
+                       ( "connector_123123",
+                         T.Table [ ("enabled", T.Boolean false) ] );
+                     ] );
+               ])
      && get [ "apps"; "connector_123123"; "tools" ] src = None
      && not (valid "[apps.gmail]\nenabled = 'no'\n"));
   check "deserialize_apps_tool_requirements"
@@ -1278,9 +1355,9 @@ let () =
      T.get_path [ "a"; "enabled" ] merged = Some (T.Boolean true)
      && T.get_path [ "b"; "enabled" ] merged = Some (T.Boolean false));
   check "merge_app_requirements_descending_prefers_false_from_lower_precedence"
-    (T.get_path [ "a"; "enabled" ]
-       (apps_merge "a = { enabled = true }\n" "a = { enabled = false }\n")
-     = Some (T.Boolean false));
+    (apps_merge "connector_123123 = { enabled = true }\n"
+       "connector_123123 = { enabled = false }\n"
+     = parse "connector_123123 = { enabled = false }\n");
   check "merge_app_requirements_descending_keeps_higher_true_when_lower_is_unset"
     (T.get_path [ "a"; "enabled" ]
        (apps_merge "a = { enabled = true }\n" "a = {}\n")
@@ -1304,10 +1381,12 @@ let () =
          "connector_123123 = { tools = { 'calendar/list_events' = { \
           approval_mode = 'approve' } } }\n");
   check "merge_app_requirements_descending_uses_lower_tool_approval_when_higher_missing"
-    (T.get_path [ "a"; "tools"; "t"; "approval_mode" ]
-       (apps_merge "a = { tools = { t = {} } }\n"
-          "a = { tools = { t = { approval_mode = 'prompt' } } }\n")
-     = Some (T.String "prompt"));
+    (apps_merge "connector_123123 = {}\n"
+       "connector_123123 = { tools = { 'calendar/list_events' = { \
+        approval_mode = 'approve' } } }\n"
+     = parse
+         "connector_123123 = { tools = { 'calendar/list_events' = { \
+          approval_mode = 'approve' } } }\n");
 
   check "merge_unset_fields_merges_apps_across_sources_with_enabled_evaluation"
     (let higher =
@@ -1410,19 +1489,47 @@ let () =
      | _ -> false);
 
   check "constraint_error_includes_composite_requirement_source"
-    (contains
-       (Req.constraint_error_to_string
-          (Req.Invalid_value
+    (let source_location =
+       Req.composite_source
+         [
+           Req.Mdm_managed_preferences
              {
-               field_name = "approval_policy";
-               candidate = "Never";
-               allowed = "[OnRequest]";
-               requirement_source =
-                 Req.composite_source
-                   [ Req.Unknown; Req.Legacy_managed_config_toml_from_mdm ];
-             }))
-       "requirements layers:");
-  
+               domain = "com.openai.codex";
+               key = "requirements_toml_base64";
+             };
+           Req.Legacy_managed_config_toml_from_mdm;
+         ]
+     in
+     let sourced =
+       Typed.merge_unset_fields [] ~source:source_location
+         (parse "allowed_approval_policies = ['on-request']\n")
+     in
+     let field_source =
+       match sourced with
+       | [ ("allowed_approval_policies", _, source) ] -> source
+       | _ -> Req.Unknown
+     in
+     field_source = source_location
+     &&
+     match
+       Req.decode_requirements ~source:field_source
+         (Typed.into_toml sourced)
+     with
+     | Ok req -> (
+         match Req.constrained_requirements_of req with
+         | Ok constrained ->
+             Req.constrained_can_set
+               constrained.Req.approval_policy.Req.constrained Ty.Never
+             = Error
+                 (Req.Invalid_value
+                    {
+                      field_name = "approval_policy";
+                      candidate = "Never";
+                      allowed = "[OnRequest]";
+                      requirement_source = source_location;
+                    })
+         | Error _ -> false)
+     | Error _ -> false);
   check "constrained_fields_store_requirement_source"
     (let source = Req.Legacy_managed_config_toml_from_mdm in
      let sourced =
@@ -1690,10 +1797,13 @@ let () =
      | Error e -> contains e "index 0" && contains e "missing a decision"
      | Ok _ -> false);
   check "allow_decision_is_rejected"
-    (Result.is_error
-       (exec_rules
-          "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
-           decision = 'allow' }]\n"));
+    (match
+       exec_rules
+         "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
+          decision = 'allow' }]\n"
+     with
+    | Error e -> contains e "index 0" && contains e "allow"
+    | Ok _ -> false);
   check "empty_prefix_rules_is_rejected"
     (Result.is_error (exec_rules "[rules]\nprefix_rules = []\n"))
 
@@ -1941,11 +2051,27 @@ let () =
           allow_unix_sockets = []\n";
        ]);
   check "shadowed_allows_agree_across_network_spellings"
-    (composed_ok
+    (let legacy =
+       "[experimental_network]\nallowed_domains = ['a.test', 'b.test']\n\
+        denied_domains = ['a.test', 'b.test']\n"
+     in
+     List.for_all
+       (fun nested ->
+         (* both hosts remain denied: the shadowed allows do not
+            resurrect either host, in either spelling *)
+         let layers = [ layer "same" (legacy ^ nested) ] in
+         composed_get [ "permissions"; "network"; "domains" ] layers
+         = Some
+             (T.Table
+                [ ("a.test", T.String "deny"); ("b.test", T.String "deny") ])
+         && composed_get [ "network"; "domains" ] layers
+            = composed_get [ "permissions"; "network"; "domains" ] layers
+         && composed_get [ "experimental_network" ] layers = None)
        [
-         layer "a"
-           "[network_proxy.domains]\n'a.example.com' = 'allow'\n\
-            [permissions.network.domains]\n'a.example.com' = 'allow'\n";
+         "[permissions.network]\nallowed_domains = ['a.test']\n\
+          denied_domains = ['a.test', 'b.test']\n";
+         "[permissions.network.domains]\n'a.test' = 'deny'\n\
+          'b.test' = 'deny'\n";
        ]);
   check "empty_network_allowlist_clears_inherited_allows"
     (composed_ok
@@ -2007,33 +2133,38 @@ let () =
             = Some (T.String "allow"))
        [ "network_proxy"; "experimental_network" ]);
   check "remote_sandbox_config_is_applied_per_layer"
+    (* hostname matching is case-insensitive and trailing-dot
+       tolerant; the remote entry replaces the layer's modes *)
     (match
-       Req.compose_requirements ~hostname:(Some "build-01.example.com")
+       Req.compose_requirements ~hostname:(Some "BUILD-01.EXAMPLE.COM.")
          [
-           layer "low" "allowed_sandbox_modes = ['read-only']\n";
-           layer "high"
-             "[[remote_sandbox_config]]\n\
-              hostname_patterns = ['build-*.example.com']\n\
-              allowed_sandbox_modes = ['read-only', 'workspace-write']\n";
-         ]
-     with
-    | Ok (Some req) ->
-        req.Req.allowed_sandbox_modes
-        = Some [ Req.Req_read_only; Req.Req_workspace_write ]
-    | _ -> false);
-  check "unmatched_remote_sandbox_config_does_not_shadow_lower_layers"
-    (match
-       Req.compose_requirements ~hostname:(Some "laptop.example.com")
-         [
-           layer "low" "allowed_sandbox_modes = ['read-only']\n";
-           layer "high"
+           named_layer "req_low" "Low"
+             "allowed_sandbox_modes = ['read-only']\n";
+           named_layer "req_high" "High"
              "[[remote_sandbox_config]]\n\
               hostname_patterns = ['build-*.example.com']\n\
               allowed_sandbox_modes = ['workspace-write']\n";
          ]
      with
     | Ok (Some req) ->
-        req.Req.allowed_sandbox_modes = Some [ Req.Req_read_only ]
+        canon req.Req.raw
+        = canon (parse "allowed_sandbox_modes = ['workspace-write']\n")
+    | _ -> false);
+  check "unmatched_remote_sandbox_config_does_not_shadow_lower_layers"
+    (match
+       Req.compose_requirements ~hostname:(Some "linux-01.example.com")
+         [
+           named_layer "req_low" "Low"
+             "allowed_sandbox_modes = ['read-only']\n";
+           named_layer "req_high" "High"
+             "[[remote_sandbox_config]]\n\
+              hostname_patterns = ['mac-*.example.com']\n\
+              allowed_sandbox_modes = ['workspace-write']\n";
+         ]
+     with
+    | Ok (Some req) ->
+        canon req.Req.raw
+        = canon (parse "allowed_sandbox_modes = ['read-only']\n")
     | _ -> false);
   check "hostname_resolver_is_not_called_without_remote_sandbox_config"
     (let calls = ref 0 in
@@ -2135,23 +2266,22 @@ let () =
      && composed_err_contains err_layers "req_high"
      && composed_err_contains err_layers "req_low");
   check "active_windows_managed_dir_conflicts_fail_closed"
-    (* windows_managed_dir is inactive on this host (first-filled
-       from the highest layer, no conflict); the active
-       managed_dir conflict fails closed with the same code path
-       upstream forces for windows_managed_dir *)
-    (composed_get [ "hooks"; "windows_managed_dir" ]
-       [
-         layer "low" "[hooks]\nwindows_managed_dir = 'C:\\managed\\low'\n";
-         layer "high"
-           "[hooks]\nwindows_managed_dir = 'C:\\managed\\high'\n";
-       ]
-     = Some (T.String "C:\\managed\\high")
-    && composed_err_contains
+    (match
+       Req.compose_requirements ~hostname:None
+         ~hook_directory_field:Req.Windows_managed_dir
          [
-           layer "low" "[hooks]\nmanaged_dir = '/managed/low'\n";
-           layer "high" "[hooks]\nmanaged_dir = '/managed/high'\n";
+           named_layer "req_low" "Low"
+             "[hooks]\nwindows_managed_dir = 'C:\\managed\\low'\n";
+           named_layer "req_high" "High"
+             "[hooks]\nwindows_managed_dir = 'C:\\managed\\high'\n";
          ]
-         "hooks.managed_dir");
+     with
+    | Error e ->
+        let message = Req.composition_error_to_string e in
+        contains message "hooks.windows_managed_dir"
+        && contains message "High (req_high)"
+        && contains message "Low (req_low)"
+    | Ok _ -> false);
 
 
   check "inactive_hook_dir_conflicts_do_not_fail_composition"
@@ -2416,7 +2546,10 @@ let () =
        [ ("", None, true); ("allow_local = true\n", Some true, true);
          ("allow_local = false\n", Some false, false) ]);
   check "allow_local_rejects_non_boolean_requirements"
-    (invalid_contains "allow_local = 'yes'\n" "allow_local");
+    (composed_err_contains
+       [ named_layer "invalid" "Invalid" "allow_local = \"false\"\n" ]
+       "allow_local"
+    && invalid_contains "allow_local = 'yes'\n" "allow_local");
 
   check "cloud_auth_requirements_do_not_override_local_or_discard_other_policy"
     (let local =
@@ -2506,13 +2639,17 @@ let () =
      | _ -> false);
 
   check "new_thread_model_defaults_use_toml_priority"
-    (composed_get
-       [ "models"; "new_thread"; "model" ]
+    (composed_eq
        [
-         layer "low" "[models.new_thread]\nmodel = 'low'\n";
-         layer "high" "[models.new_thread]\nmodel = 'high'\n";
+         layer "low"
+           "[models.new_thread]\nmodel = 'low-priority-model'\n\
+            model_reasoning_effort = 'low'\nservice_tier = 'flex'\n";
+         layer "high"
+           "[models.new_thread]\nmodel = 'high-priority-model'\n\
+            model_reasoning_effort = 'high'\nservice_tier = 'fast'\n";
        ]
-     = Some (T.String "high"));
+       "[models.new_thread]\nmodel = 'high-priority-model'\n\
+        model_reasoning_effort = 'high'\nservice_tier = 'fast'\n");
 
   check "auto_review_required_models_are_unioned_without_overwriting_new_thread_defaults"
     (let layers =
@@ -2842,14 +2979,24 @@ let () =
           [ "apps"; "connector_1"; "tools"; "search"; "approval_mode" ] layers
         = Some (T.String "approve"));
   check "feature_aliases_merge_with_layer_precedence"
-    (composed_get
-       [ "features"; "personality" ]
+    (List.for_all
+       (fun (low_key, high_key) ->
+         composed_eq
+           [
+             named_layer "req_low" "Low"
+               (Printf.sprintf
+                  "[%s]\nchronicle = true\nshell_snapshot = false\n"
+                  low_key);
+             named_layer "req_high" "High"
+               (Printf.sprintf "[%s]\nchronicle = false\napps = false\n"
+                  high_key);
+           ]
+           "[features]\nchronicle = false\nshell_snapshot = false\n\
+            apps = false\n")
        [
-         layer "low" "[feature_requirements]\napps = false\n";
-         layer "high" "[features]\npersonality = true\n";
-       ]
-     = Some (T.Boolean true));
-
+         ("features", "feature_requirements");
+         ("feature_requirements", "features");
+       ]);
   check "merged_table_source_is_composite_in_priority_order"
     (let high_source =
        Req.Enterprise_managed { id = "req_high"; name = "High" }
@@ -3031,13 +3178,22 @@ let () =
      && get [ "marketplaces"; "allowed_sources"; "other"; "url" ]
         = Some (T.String "https://github.com/example/other.git"));
   check "marketplace_source_switch_uses_default_toml_merge"
-    (composed_get
-       [ "marketplaces"; "restrict_to_allowed_sources" ]
+    (* default TOML merge: switching source to host_pattern keeps
+       the lower git url/ref leaves (no source-kind replacement) *)
+    (composed_eq
        [
-         layer "low" "[marketplaces]\nrestrict_to_allowed_sources = false\n";
-         layer "high" "[marketplaces]\nrestrict_to_allowed_sources = true\n";
+         layer "low"
+           "[marketplaces.allowed_sources.company]\nsource = 'git'\n\
+            url = 'https://github.com/example/plugins.git'\nref = 'main'\n";
+         layer "high"
+           "[marketplaces.allowed_sources.company]\n\
+            source = 'host_pattern'\n\
+            host_pattern = '^github\\.example\\.com$'\n";
        ]
-     = Some (T.Boolean true));
+       "[marketplaces.allowed_sources.company]\n\
+        source = 'host_pattern'\n\
+        url = 'https://github.com/example/plugins.git'\nref = 'main'\n\
+        host_pattern = '^github\\.example\\.com$'\n");
   check "marketplace_allowed_source_rejects_unknown_fields"
     (let bad =
        "[marketplaces]\nrestrict_to_allowed_sources = true\n\
@@ -3126,15 +3282,22 @@ let () =
             = Some (T.String "../plugins")
      | _ -> false);
   check "extension_headers_replace_lower_priority_lists_including_explicit_empty"
-    (composed_get
-       [ "browser_use"; "extension"; "request_headers" ]
+    (List.for_all
+       (fun higher ->
+         composed_eq
+           [
+             layer "low"
+               "[browser_use.extension]\n\
+                request_headers = [{ name = 'x-old', value = 'old' }]\n";
+             layer "high" higher;
+           ]
+           higher)
        [
-         layer "low"
-           "[[browser_use.extension.request_headers]]\nname = 'x-a'\n\
-            value = '1'\n";
-         layer "high" "[browser_use.extension]\nrequest_headers = []\n";
-       ]
-     = Some (T.Array []));
+         "[browser_use.extension]\nrequest_headers = []\n";
+         "[browser_use.extension]\n\
+          request_headers = [{ name = 'x-managed', \
+          value = '{{session_id}}' }]\n";
+       ]);
   check "mdm_gateway_replaces_system_enrollment_as_a_unit"
     (let system =
        system_layer
@@ -3420,18 +3583,19 @@ let () =
      with
     | Ok loaded -> (
         match loaded.Loader.requirements with
-        | Some req ->
-            (match
-               T.get_path [ "permissions"; "filesystem"; "deny_read" ]
-                 req.Req.raw
-             with
-            | Some (T.Array [ T.String pattern ]) ->
-                contains pattern "/sensitive/**/*.txt"
-                && not (contains pattern "./sensitive")
+        | Some req -> (
+            match
+              ( T.get_path [ "permissions"; "filesystem"; "deny_read" ]
+                  req.Req.raw,
+                Req.field_source req "permissions" )
+            with
+            | ( Some (T.Array [ T.String pattern ]),
+                Req.System_requirements_toml { file } ) ->
+                (* resolved against the requirements file's parent
+                   directory, glob segments preserved verbatim *)
+                pattern
+                = Filename.dirname file ^ "/sensitive/**/*.txt"
             | _ -> false)
-            && (match Req.field_source req "permissions" with
-               | Req.System_requirements_toml _ -> true
-               | _ -> false)
         | None -> false)
     | Error _ -> false);
   check "load_requirements_toml_resolves_deny_read_against_parent"

@@ -80,7 +80,8 @@ let thread_config_source_to_layer = function
                 (List.map
                    (fun (id, provider) ->
                      ( id,
-                       provider.Codex_config_model_provider.raw ))
+                       Codex_config_model_provider.provider_to_toml_value
+                         provider ))
                    session.model_providers) );
           ]
       in

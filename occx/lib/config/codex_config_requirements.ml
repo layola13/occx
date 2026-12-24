@@ -2898,6 +2898,32 @@ let validate_and_normalize_application_layer value =
    would override them.  Marketplace source rules are
    deny-unknown-fields tables keyed by name. *)
 let requirements_layer_typed_error value =
+  (* ConfigRequirementsToml top-level Option<bool> fields: a
+     non-boolean is a typed deserialize error naming the field,
+     even when a higher layer would override it *)
+  let bool_field_error =
+    List.find_map
+      (fun key ->
+        match T.get key value with
+        | None | Some (T.Boolean _) -> None
+        | Some v ->
+            Some
+              (Printf.sprintf "%s: invalid type: %s, expected a boolean"
+                 key (T.type_name v)))
+      [
+        "unsafe_enforce_sqlite_journal_mode";
+        "check_for_update_on_startup";
+        "allow_login_shell";
+        "allow_managed_hooks_only";
+        "allow_browser_and_computer_use";
+        "allow_appshots";
+        "allow_local";
+        "allow_remote_control";
+      ]
+  in
+  match bool_field_error with
+  | Some _ as e -> e
+  | None ->
   let without_providers = table_remove_key "model_providers" value in
   match decode_requirements ~source:Unknown without_providers with
   | Error message -> Some message

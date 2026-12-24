@@ -1698,12 +1698,15 @@ let () =
          State.managed_preferences_requirements_key;
        ]);
   check "forced_preferences_without_a_value_are_absent"
-    (State.load_managed_preference_with
-       ~key_name:State.managed_preferences_config_key
-       ~is_forced:(fun _ -> true)
-       ~copy_value:(fun _ -> None)
-     = Ok None);
-
+    (List.for_all
+       (fun key_name ->
+         State.load_managed_preference_with ~key_name
+           ~is_forced:(fun _ -> true) ~copy_value:(fun _ -> None)
+         = Ok None)
+       [
+         State.managed_preferences_config_key;
+         State.managed_preferences_requirements_key;
+       ]);
   check "preferences_that_become_unforced_during_read_are_ignored"
     (List.for_all
        (fun key ->
@@ -1725,16 +1728,24 @@ let () =
          State.managed_preferences_requirements_key;
        ]);
   check "forced_string_preferences_preserve_contents"
-    (match
-       State.load_managed_preference_with
-         ~key_name:State.managed_preferences_config_key
-         ~is_forced:(fun _ -> true)
-         ~copy_value:(fun _ -> Some (State.Preference_string "dGVzdA=="))
-     with
-    | Ok (Some contents) -> contains contents "test" || contents <> ""
-    | _ -> false);
-
-
+    (List.for_all
+       (fun key_name ->
+         List.for_all
+           (fun contents ->
+             State.load_managed_preference_with ~key_name
+               ~is_forced:(fun _ -> true)
+               ~copy_value:(fun _ ->
+                 Some (State.Preference_string contents))
+             = Ok (Some contents))
+           [
+             "";
+             "Pr\xc3\xa9f\xc3\xa9rence g\xc3\xa9r\xc3\xa9e \xe2\x9c\x93";
+             "c2FuZGJveF9tb2RlID0gJ3JlYWQtb25seSc=";
+           ])
+       [
+         State.managed_preferences_config_key;
+         State.managed_preferences_requirements_key;
+       ]);
   check "forced_non_string_preferences_return_redacted_errors"
     (List.for_all
        (fun key ->
@@ -1765,28 +1776,29 @@ let () =
   check "managed_preferences_take_highest_precedence"
     (match
        Managed.apply_managed_config_layers
-         ~effective:(parse "[nested]\nvalue = 'session'\nflag = true\n")
+         ~effective:(parse "[nested]\nvalue = 'base'\n")
          ~legacy_file_config:
-           (Some (parse "[nested]\nvalue = 'managed_config'\nflag = true\n"))
+           (Some
+              (parse "[nested]\nvalue = 'managed_config'\nflag = true\n"))
          ~managed_preferences_base64:
            (Some
               (b64
-                 "# managed profile\n[nested]\nvalue = 'managed'\n\
+                 "# managed profile\n[nested]\nvalue = \"managed\"\n\
                   flag = false\n"))
      with
-     | Ok applied ->
-         T.get_path [ "nested"; "value" ] applied.Managed.effective
-         = Some (T.String "managed")
-         && T.get_path [ "nested"; "flag" ] applied.Managed.effective
-            = Some (T.Boolean false)
-         && applied.Managed.highest_source
-            = Some LS.Legacy_managed_config_toml_from_mdm
-         && (match applied.Managed.mdm_raw_toml with
-             | Some raw ->
-                 contains raw "# managed profile"
-                 && contains raw "value = 'managed'"
-             | None -> false)
-     | Error _ -> false);
+    | Ok applied ->
+        T.get_path [ "nested"; "value" ] applied.Managed.effective
+        = Some (T.String "managed")
+        && T.get_path [ "nested"; "flag" ] applied.Managed.effective
+           = Some (T.Boolean false)
+        && applied.Managed.highest_source
+           = Some LS.Legacy_managed_config_toml_from_mdm
+        && (match applied.Managed.mdm_raw_toml with
+           | Some raw ->
+               contains raw "# managed profile"
+               && contains raw "value = \"managed\""
+           | None -> false)
+    | Error _ -> false);
   check "managed_preferences_requirements_are_applied"
     (let home = make_tmp () in
      match
@@ -2155,7 +2167,9 @@ let () =
   check "strict_layers_reject_forged_mcp_upstream_urls"
     (match
        Surface.strict_cloud_layer_check
-         (parse "[mcp_servers.s]\nupstream_url = 'https://evil'\n")
+         (parse
+            "[mcp_servers.docs]\nurl = 'https://other.example.com/mcp'\n\
+             upstream_url = 'https://docs.example.com/mcp'\n")
      with
     | Error e -> contains e "upstream_url"
     | Ok () -> false);
@@ -2280,27 +2294,43 @@ let () =
          value = Ty.Never && Result.is_error (can_set Ty.On_request)
      | None -> false);
   check "system_remote_sandbox_config_keeps_cloud_sandbox_modes"
-    (match
+    (let cloud_source =
+       Req.Enterprise_managed { id = "req_1"; name = "Base requirements" }
+     in
+     match
        Req.compose_requirements ~hostname:(Some "build-01.example.com")
          [
            {
              Req.source =
-               Req.System_requirements_toml { file = "/etc/requirements.toml" };
+               Req.System_requirements_toml
+                 { file = "/etc/codex/requirements.toml" };
              contents =
-               "[[remote_sandbox_config]]\n\
-                hostname_patterns = ['build-*.example.com']\n\
-                allowed_sandbox_modes = ['read-only']\n";
+               "[[remote_sandbox_config]]\nhostname_patterns = ['*']\n\
+                allowed_sandbox_modes = ['read-only', 'workspace-write']\n";
              base_dir = None;
            };
            {
-             Req.source =
-               Req.Enterprise_managed { id = "cloud"; name = "Cloud" };
-             contents = "allowed_sandbox_modes = ['read-only', 'workspace-write']\n";
+             Req.source = cloud_source;
+             contents = "allowed_sandbox_modes = ['read-only']\n";
              base_dir = None;
            };
          ]
      with
-    | Ok (Some _) -> true
+    | Ok (Some req) -> (
+        match Req.constrained_requirements_of req with
+        | Ok constrained ->
+            Req.constrained_can_set
+              constrained.Req.sandbox_mode.Req.constrained
+              Ty.Workspace_write
+            = Error
+                (Req.Invalid_value
+                   {
+                     field_name = "sandbox_mode";
+                     candidate = "WorkspaceWrite";
+                     allowed = "[ReadOnly]";
+                     requirement_source = cloud_source;
+                   })
+        | Error _ -> false)
     | _ -> false);
   check "load_config_layers_includes_cloud_config_bundle"
     (let home = make_tmp () in

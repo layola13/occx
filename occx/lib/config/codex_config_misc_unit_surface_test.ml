@@ -1445,14 +1445,19 @@ let () =
           "[[skills.config]]\nname = 'github:yeet'\nenabled = false\n" "")
      = [ { Ext.selector = Ext.By_name "github:yeet"; enabled = false } ]);
   check "preserves_order_across_path_and_name_selectors"
-    (let rules =
-       Surface.skill_rules_from_layers
-         (skill_layers
-            "[[skills.config]]\nname = 'a'\nenabled = false\n\
-             [[skills.config]]\npath = '/skills/a'\nenabled = true\n"
-            "")
-     in
-     Surface.skill_enabled rules ~path:"/skills/a" ~name:"a");
+    (Surface.skill_rules_from_layers
+       (skill_layers
+          "[[skills.config]]\n\
+           path = '/codex-home/skills/demo/SKILL.md'\nenabled = false\n"
+          "[[skills.config]]\nname = 'github:yeet'\nenabled = true\n")
+     = [
+         {
+           Ext.selector =
+             Ext.By_path "/codex-home/skills/demo/SKILL.md";
+           enabled = false;
+         };
+         { Ext.selector = Ext.By_name "github:yeet"; enabled = true };
+       ]);
   check "path_rule_disables_selected_path"
     (let rules =
        Surface.skill_rules_from_layers
@@ -1608,8 +1613,21 @@ let () =
     | Some view -> view.Surface.notification_condition = "always"
     | None -> false);
   check "test_tui_notification_condition_rejects_unknown_value"
-    (tui_view "[tui]\nnotification_condition = 'sometimes'\n" = None);
-  
+    ((match
+        Surface.decode_tui_config
+          (parse "[tui]\nnotification_condition = 'background'\n")
+      with
+     | Error e ->
+         contains e "unknown variant `background`"
+         && contains e "unfocused" && contains e "always"
+     | Ok _ -> false)
+    && tui_view "[tui]\nnotification_condition = 'never'\n" = None
+    && (match tui_view "[tui]\nnotification_condition = 'always'\n" with
+       | Some view -> view.Surface.notification_condition = "always"
+       | None -> false)
+    && (match tui_view "" with
+       | Some view -> view.Surface.notification_condition = "unfocused"
+       | None -> false));
   check "formatting_characters_cannot_replace_list_shortcuts"
     (List.for_all
        (fun ch ->
@@ -1675,19 +1693,18 @@ let () =
          Tui.normalize_keybinding_spec spec = Ok "super-left")
        [ "cmd-left"; "command-left"; "super-left" ]);
   check "normalizes_each_stroke_in_a_key_chord"
-    (Tui.normalize_keybinding_spec "CTRL-X CTRL-S" = Ok "ctrl-x ctrl-s");
+    (Tui.normalize_keybinding_spec "  CONTROL-X   Option-Return  "
+     = Ok "ctrl-x alt-enter");
 
   check "deserializes_a_two_stroke_global_key_chord"
     (keymap_binding "[global]\nopen_transcript = 'ctrl-x ctrl-t'\n" "global"
        "open_transcript"
      = Some (Tui.One "ctrl-x ctrl-t"));
   check "keeps_single_keys_and_chords_as_alternative_bindings"
-    (match
-       Tui.decode_keybindings
-         (T.Array [ T.String "ctrl-s"; T.String "ctrl-x ctrl-s" ])
-     with
-    | Ok (Tui.Many bindings) -> List.length bindings = 2
-    | _ -> false);
+    (keymap_binding
+       "[global]\nopen_transcript = ['ctrl-t', 'ctrl-x ctrl-t']\n" "global"
+       "open_transcript"
+     = Some (Tui.Many [ "ctrl-t"; "ctrl-x ctrl-t" ]));
   check "rejects_chords_longer_than_two_strokes"
     (match Tui.normalize_keybinding_spec "ctrl-x ctrl-s ctrl-q" with
     | Error e -> contains e "at most 2 strokes"
@@ -1733,20 +1750,23 @@ let () =
   check "constrained_allow_only_rejects_different_values"
     (let c = Req.constrained_allow_only ~show:string_of_int 5 in
      Req.constrained_set c 5 = Ok ()
-     && Req.constrained_get c = 5
-     && (match Req.constrained_set c 6 with
-        | Error e ->
-            contains (Req.constraint_error_to_string e) "6"
-            && contains (Req.constraint_error_to_string e) "[5]"
-        | Ok () -> false)
+     && Req.constrained_set c 6
+        = Error
+            (Req.Invalid_value
+               {
+                 field_name = "<unknown>";
+                 candidate = "6";
+                 allowed = "[5]";
+                 requirement_source = Req.Unknown;
+               })
      && Req.constrained_get c = 5);
   check "constrained_normalizer_applies_on_init_and_set"
-    (match
-       Req.constrained_normalized (-5) (fun v -> max 0 v)
-     with
+    (match Req.constrained_normalized (-1) (fun v -> max 0 v) with
     | Ok c ->
         Req.constrained_get c = 0
-        && Result.is_ok (Req.constrained_set c 10)
+        && Req.constrained_set c (-5) = Ok ()
+        && Req.constrained_get c = 0
+        && Req.constrained_set c 10 = Ok ()
         && Req.constrained_get c = 10
     | Error _ -> false);
   check "constrained_add_validator_composes_with_existing_validator"
@@ -1780,18 +1800,25 @@ let () =
         && Result.is_error (Req.constrained_can_set c 20)
     | Error _ -> false);
   check "constrained_new_rejects_invalid_initial_value"
-    (Result.is_error
-       (Req.constrained_new 0 (fun v ->
-            if v > 0 then Ok ()
-            else
-              Error
-                (Req.Invalid_value
-                   {
-                     field_name = "<unknown>";
-                     candidate = "0";
-                     allowed = "positive values";
-                     requirement_source = Req.Unknown;
-                   }))));
+    (Req.constrained_new 0 (fun v ->
+         if v > 0 then Ok ()
+         else
+           Error
+             (Req.Invalid_value
+                {
+                  field_name = "<unknown>";
+                  candidate = string_of_int v;
+                  allowed = "positive values";
+                  requirement_source = Req.Unknown;
+                }))
+     = Error
+         (Req.Invalid_value
+            {
+              field_name = "<unknown>";
+              candidate = "0";
+              allowed = "positive values";
+              requirement_source = Req.Unknown;
+            }));
   check "constrained_set_rejects_invalid_value_and_leaves_previous"
     (match
        Req.constrained_new 1 (fun v ->
@@ -1829,12 +1856,12 @@ let () =
         && Req.constrained_get c = 1
     | Error _ -> false);
   check "os_host_name_matches_normalized_kernel_hostname"
-    (match Codex_config.Codex_config_layer_stack_state.os_host_name () with
-    | Some name -> name <> ""
-    | None -> true);
+    (Codex_config.Codex_config_layer_stack_state.os_host_name ()
+     = Codex_config.Codex_config_layer_stack_state.normalize_host_name
+         (Unix.gethostname ()));
   check "normalize_fqdn_candidate_accepts_dns_qualified_name"
-    (Surface.normalize_fqdn_candidate "runner-01.example.com"
-     = Some "runner-01.example.com");
+    (Surface.normalize_fqdn_candidate "runner-01.ci.example.com"
+     = Some "runner-01.ci.example.com");
   check "normalize_fqdn_candidate_rejects_short_name"
     (List.for_all
        (fun name -> Surface.normalize_fqdn_candidate name = None)
@@ -1842,8 +1869,8 @@ let () =
     && Surface.normalize_fqdn_candidate "Runner-01.Example.COM.."
        = Some "runner-01.example.com");
   check "normalize_fqdn_candidate_trims_trailing_dot_and_normalizes_case"
-    (Surface.normalize_fqdn_candidate "Runner-01.Example.COM."
-     = Some "runner-01.example.com");
+    (Surface.normalize_fqdn_candidate "RUNNER-01.CI.EXAMPLE.COM."
+     = Some "runner-01.ci.example.com");
   check "sandbox_mode_uses_executor_platform_and_sandbox_level"
     (List.for_all
        (fun (mode, platform, level, expected) ->
@@ -2670,10 +2697,9 @@ let () =
            Perm.Named { id = ":workspace" } );
        ]);
   check "permission_config_translation_uses_executor_sandbox_availability"
-    (Surface.permission_selector_precedence ~explicit:None ~legacy:None
-       ~executor_available:false
-     = ":read-only");
-
+    (Perm.translate_legacy_permissions Ty.Workspace_write None
+       ~platform:Ty.Windows ~windows_sandbox_disabled:true
+     = Perm.Profile_read_only);
   check "set_user_plugin_enabled_writes_plugin_entry"
     (Surface.set_user_plugin_enabled (parse "") "demo@market" true
      = parse "[plugins.'demo@market']\nenabled = true\n");
@@ -2762,23 +2788,51 @@ let () =
      | Ok sources -> List.length sources = 2
      | Error _ -> false);
   check "loader_translates_sources_to_config_layers"
-    (let loader =
+    (let provider =
+       {
+         Prov.default_provider with
+         Prov.name = "local";
+         base_url = Some "http://127.0.0.1:8061/api/codex";
+         supports_websockets = true;
+         supports_standalone_web_search = true;
+       }
+     in
+     let loader =
        Thread.static_thread_config_loader
          [
+           Thread.User ();
            Thread.Session
              {
-               Thread.empty_session_thread_config with
-               model_provider = Some "managed";
+               Thread.model_provider = Some "local";
+               model_providers = [ ("local", provider) ];
+               features = [ ("plugins", false) ];
              };
-           Thread.User ();
          ]
      in
      match
        Thread.load_config_layers loader
-         { Thread.thread_id = None; cwd = None }
+         { Thread.thread_id = None; cwd = Some "/tmp/project" }
      with
     | Ok [ layer ] ->
-        T.get "model_provider" layer = Some (T.String "managed")
+        let rec canon = function
+          | T.Table entries ->
+              T.Table
+                (List.sort
+                   (fun (a, _) (b, _) -> String.compare a b)
+                   (List.map (fun (k, v) -> (k, canon v)) entries))
+          | T.Array xs -> T.Array (List.map canon xs)
+          | v -> v
+        in
+        canon layer
+        = canon
+            (parse
+               "model_provider = 'local'\n\
+                [model_providers.local]\nname = 'local'\n\
+                base_url = 'http://127.0.0.1:8061/api/codex'\n\
+                wire_api = 'responses'\nrequires_openai_auth = false\n\
+                supports_websockets = true\n\
+                supports_standalone_web_search = true\n\
+                [features]\nplugins = false\n")
     | _ -> false);
   check "load_thread_config_calls_remote_service"
     (let provider =
@@ -2863,8 +2917,19 @@ let () =
          | _ -> false)
      | Error _ -> false);
   check "load_thread_config_request_sets_timeout"
-    (Thread.remote_thread_config_load_timeout_secs = 5
-    && Thread.remote_thread_config_grpc_timeout = "5000000u");
+    (let captured = ref None in
+     let loader =
+       Thread.remote_thread_config_loader_with_call
+         ~call:(fun ~endpoint:_ ~path:_ ~timeout ~framed_request:_ ->
+           captured := Some timeout;
+           Error (Thread.Grpc_unavailable, "unavailable"))
+         (Thread.remote_thread_config_loader_new "http://127.0.0.1:8061")
+     in
+     let _ =
+       loader.Thread.load { Thread.thread_id = None; cwd = None }
+     in
+     !captured = Some "5000000u"
+     && Thread.remote_thread_config_load_timeout_secs = 5);
   check "model_provider_proto_roundtrips_through_domain_type"
     (let expected =
        {

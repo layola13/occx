@@ -180,6 +180,8 @@ type tui_config_view = {
   pet_anchor : string option;
   status_line_use_colors : bool;
   terminal_resize_reflow_max_rows : int64 option;
+  max_conversation_width : int64 option;
+  mouse_scroll_speed : float option;
   model_availability_nux : (string * int64) list;
 }
 
@@ -201,11 +203,12 @@ let decode_tui_config raw =
   let* notification_condition =
     match string_opt "notification_condition" with
     | None -> Ok "unfocused"
-    | Some condition
-      when List.mem condition [ "always"; "unfocused"; "never" ] ->
+    | Some condition when List.mem condition [ "always"; "unfocused" ] ->
         Ok condition
     | Some condition ->
-        err "unknown variant `%s` for notification_condition" condition
+        err
+          "unknown variant `%s`, expected `unfocused` or `always`"
+          condition
   in
   let notifications =
     match get "notifications" tui with
@@ -268,6 +271,15 @@ let decode_tui_config raw =
       terminal_resize_reflow_max_rows =
         (match get "terminal_resize_reflow_max_rows" tui with
         | Some (T.Integer rows) -> Some rows
+        | _ -> None);
+      max_conversation_width =
+        (match get "max_conversation_width" tui with
+        | Some (T.Integer columns) -> Some columns
+        | _ -> None);
+      mouse_scroll_speed =
+        (match get "mouse_scroll_speed" tui with
+        | Some (T.Float speed) -> Some speed
+        | Some (T.Integer speed) -> Some (Int64.to_float speed)
         | _ -> None);
       model_availability_nux =
         List.filter_map

@@ -183,6 +183,15 @@ type credential_export_config = {
   timeout_ms : int64; (* NonZeroU64, default 30_000 *)
 }
 
+(* CredentialExportConfig Debug (model-provider-info): args are
+   RedactedString, whose Debug is the literal <redacted> marker *)
+let credential_export_debug (c : credential_export_config) =
+  Printf.sprintf
+    "CredentialExportConfig { command: %S, args: [%s], timeout_ms: %Ld }"
+    c.command
+    (String.concat ", " (List.map (fun _ -> "<redacted>") c.args))
+    c.timeout_ms
+
 type aws_auth_refresh_config = {
   command : string;
   args : string list;

@@ -853,6 +853,12 @@ let () =
                 })
          in
          P.validate provider = expected
+         && (match provider.P.aws with
+            | Some { P.credential_export = Some export; _ } ->
+                not (contains (P.credential_export_debug export)
+                       "--secret-argument")
+                && contains (P.credential_export_debug export) "<redacted>"
+            | _ -> false)
          &&
          if Result.is_ok expected then
            match provider.P.aws with

@@ -5402,3 +5402,88 @@ semantics pinned through injected surfaces); root consumption of
 some surfaces stays cli/root; the weakest-ratio tail is now
 mostly pins whose upstream body is setup-heavy but whose
 assertions are already exact.
+
+## Completeness deepening round 9 (2026-12-24)
+
+Registry recheck against upstream 52baeae (scripted): 637/637
+upstream test fns matched by name in pins, plus the 3 test_case-only
+registrations = 640/640 (upstream 147, requirements 160, loader 92,
+misc 135, cloud 59, model-provider 47); remaining unregistered 0,
+blocked 0.
+
+56 shallow pins deepened to upstream assertion semantics (pins whose
+input values, expected values, or error text differed from upstream,
+found by literal-level diffing rather than body-length ratio):
+requirements 23 (marketplace source switch whole-table merge,
+new-thread defaults all fields, extension headers both higher forms,
+shadowed allows both spellings, app descending exact ids/approval,
+blank guardian both keys, allow_local string through compose,
+composite source exact MDM+legacy order, remote sandbox exact
+hostname case/trailing-dot + whole composed TOML, unmatched remote
+sandbox, active windows managed-dir conflict via
+hook_directory_field with exact source names, deny_read glob exact
+parent resolution + source file, allowed approval policies exact
+can_set error, managed hooks handler count/dirs, invalid MCP regex
+url form, exec-policy missing-decision exact error+source,
+composite-source can_set error, feature aliases both orders whole
+table, allow decision index, apps/allow-managed-hooks/remote-control
+exact), upstream 11 (tools experimental typed defaults, legacy
+agents defaults absent, otel headers_helper value, shell set overlay
+all six case-distinct values + credentials table, strict profile
+span end, max-conversation-width / mouse-scroll typed tui view,
+shell case-variant duplicate error text, per-tool approval exact,
+MCP command+url error), misc 13 (skills order path-then-name exact,
+key chord alternatives exact values, chord normalization exact
+input, notification condition exact variants, constrained normalizer
+-1/-5, constrained allow-only/new exact errors, FQDN ci names,
+os_host_name = normalize(kernel), permission translation exact
+read-only profile, thread loader exact session layer, grpc-timeout
+captured from the request call), loader 5 (forced preferences both
+keys x empty/unicode/base64 contents, forced-absent both keys,
+strict forged MCP upstream exact fragment, managed preferences
+base/managed_config/MDM precedence + raw TOML, system remote
+sandbox exact can_set error with cloud source), cloud 3 (cache
+payload identity/cached_at, refreshed fragment id/name + request
+counts), model-provider 1 (credential-export Debug redaction).
+
+Production fixes from the deepened pins:
+- notification_condition accepts only unfocused/always (was also
+  accepting "never"); error is the serde unknown-variant form
+  naming both variants.  Tui view gains typed
+  max_conversation_width / mouse_scroll_speed (integer multipliers
+  decode to float).
+- New ToolsToml typed view (tools_toml_of_raw): web_search table
+  presence, experimental_request_user_input enabled default true,
+  update_plan default false, image_generation storage default
+  codex_home, history, notes enabled/recent optionals.
+- compose_requirements rejects non-boolean top-level
+  ConfigRequirementsToml bool fields (allow_local,
+  allow_managed_hooks_only, allow_remote_control, allow_login_shell,
+  check_for_update_on_startup, unsafe_enforce_sqlite_journal_mode,
+  allow_browser_and_computer_use, allow_appshots) per layer with a
+  field-naming typed error, even when overridden.
+- Thread session layer serializes model providers via
+  provider_to_toml_value (upstream toml::Value::try_from) instead
+  of the retained raw table, so programmatically constructed
+  providers keep name/base_url/wire_api/flags.
+- credential_export_debug: CredentialExportConfig Debug with args
+  redacted as <redacted> (RedactedString).
+
+ococ overlap registration (registration only, no linking): the
+deepened surfaces (ToolsToml defaults, notification variants,
+requirements bool typing, thread provider serialization,
+credential-export redaction) have no ococ counterpart beyond the
+topic-only overlaps registered in rounds 7-8; no verified-code
+reuse was available this round.
+
+Build + tests green (dune -j 2, separate build dir + TMPDIR in
+workspace): config_test 241, upstream 147 (146 consistent / 1
+drift / 0 blocked), requirements 160/160, loader 92/92, misc
+135/135, cloud 59/59, model-provider 47/47.  Remaining: 0
+unregistered, 0 blocked.  Long tail, honestly: async transport /
+OAuth session manager / production-loader timing stay with their
+owning tracks (decision semantics pinned through injected
+surfaces); root consumption of some surfaces stays cli/root; the
+weakest remaining pin by body ratio is the async
+policy-fetch credential replacement test, whose decision semantics
+are pinned through the injected config-server surface.

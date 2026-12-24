@@ -190,6 +190,9 @@ let () =
              match load cache with
              | Ok payload ->
                  payload.bundle = test_bundle
+                 && payload.chatgpt_user_id = Some "user-12345"
+                 && payload.account_id = Some "account-12345"
+                 && payload.cached_at = C.rfc3339_of_unix_time now0
                  && payload.version = C.cloud_config_bundle_cache_version
                  && C.rfc3339_compare payload.expires_at payload.cached_at > 0
                  && C.rfc3339_compare payload.expires_at
@@ -1293,7 +1296,10 @@ let () =
        {
          test_bundle with
          config_enterprise_managed =
-           [ cfg_fragment "cfg_1" "Base config" "model = \"gpt-5-refreshed\"" ];
+           [
+             cfg_fragment "cfg_refreshed" "Refreshed config"
+               "model = \"gpt-5-refreshed\"";
+           ];
        }
      in
      let service, requests, _, _, _ =
@@ -1307,8 +1313,10 @@ let () =
      first = Ok (Some test_bundle) && second = first && !requests = 1
      && C.service_refresh_once service
      && C.service_get_latest service = Ok (Some refreshed)
+     && !requests = 2
      && C.service_refresh_once service
-     && C.service_get_latest service = Ok (Some refreshed));
+     && C.service_get_latest service = Ok (Some refreshed)
+     && !requests = 2 + C.cloud_config_bundle_max_attempts);
   check "each_loader_owns_refresh_until_its_last_clone_is_dropped"
     ((* ownership decision surface: independent services refresh
         independently; a retired policy stops publishing *)
