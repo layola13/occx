@@ -124,11 +124,15 @@ let () =
     && raw_get [ "tools"; "experimental_request_user_input"; "enabled" ]
          "[tools.experimental_request_user_input]\n"
        = None);
+
   check "tools_experimental_request_user_input_can_be_disabled"
-    (raw_get
-       [ "tools"; "experimental_request_user_input"; "enabled" ]
+    (let src =
        "[tools.experimental_request_user_input]\nenabled = false\n"
-     = Some (T.Boolean false));
+     in
+     decode_ok src
+     && raw_get [ "tools"; "experimental_request_user_input"; "enabled" ] src
+        = Some (T.Boolean false)
+     && raw_get [ "tools"; "web_search" ] src = None);
   check "legacy_agent_job_max_runtime_seconds_is_accepted_as_noop"
     (raw_get [ "agents"; "job_max_runtime_seconds" ]
        "[agents]\njob_max_runtime_seconds = 900\n"
@@ -153,16 +157,19 @@ let () =
      in
      contains serialized "max_concurrent_threads_per_session = 7"
      && not (contains serialized "max_threads"));
+
   check "rejects_provider_auth_with_env_key"
     (decode_err_contains
        "[model_providers.corp]\nname = \"Corp\"\nenv_key = \"CORP_TOKEN\"\n\
         [model_providers.corp.auth]\ncommand = \"print-token\"\n"
-       "provider auth cannot be combined with env_key");
+       "model_providers.corp: provider auth cannot be combined with env_key");
+
   check "rejects_provider_aws_for_custom_provider"
     (decode_err_contains
        "[model_providers.custom]\nname = \"Custom Provider\"\n\
         [model_providers.custom.aws]\nprofile = \"codex-bedrock\"\n"
-       "provider aws is only supported for `amazon-bedrock`");
+       "model_providers.custom: provider aws is only supported for \
+        `amazon-bedrock`");
   check "accepts_amazon_bedrock_aws_profile_override"
     (let src =
        "[model_providers.amazon-bedrock.aws]\nprofile = \"codex-bedrock\"\n\
@@ -225,33 +232,67 @@ let () =
 (* ---------- merge_tests ---------- *)
 
 let () =
+
   check "merge_toml_values_normalizes_legacy_key_from_base_layer"
-    (merge_eq "[memories]\nno_memories_if_mcp_or_web_search = false\n"
-       "[memories]\ndisable_on_external_context = true\n"
-       "[memories]\ndisable_on_external_context = true\n"
-    && decode_ok "[memories]\ndisable_on_external_context = true\n"
-    && raw_get ["memories"; "disable_on_external_context"] "[memories]\ndisable_on_external_context = true\n" = Some (T.Boolean true));
+    (let merged = M.merge_toml_values (parse "[memories]
+no_memories_if_mcp_or_web_search = false
+") (parse "[memories]
+disable_on_external_context = true
+") in
+     toml_eq merged (parse "[memories]
+disable_on_external_context = true
+")
+     &&
+     match Ty.decode merged with
+     | Ok cfg -> T.get_path ["memories"; "disable_on_external_context"] cfg.Ty.raw = Some (T.Boolean true)
+     | Error _ -> false);
+
   check "merge_toml_values_normalizes_legacy_key_from_overlay_layer"
-    (merge_eq "[memories]\ndisable_on_external_context = false\n"
-       "[memories]\nno_memories_if_mcp_or_web_search = true\n"
-       "[memories]\ndisable_on_external_context = true\n"
-    && decode_ok "[memories]\ndisable_on_external_context = true\n"
-    && raw_get ["memories"; "disable_on_external_context"] "[memories]\ndisable_on_external_context = true\n" = Some (T.Boolean true));
+    (let merged = M.merge_toml_values (parse "[memories]
+disable_on_external_context = false
+") (parse "[memories]
+no_memories_if_mcp_or_web_search = true
+") in
+     toml_eq merged (parse "[memories]
+disable_on_external_context = true
+")
+     &&
+     match Ty.decode merged with
+     | Ok cfg -> T.get_path ["memories"; "disable_on_external_context"] cfg.Ty.raw = Some (T.Boolean true)
+     | Error _ -> false);
   check "merge_toml_values_prefers_canonical_key_when_one_layer_has_both_names"
     (merge_eq ""
        "[memories]\ndisable_on_external_context = true\n\
         no_memories_if_mcp_or_web_search = false\n"
        "[memories]\ndisable_on_external_context = true\n");
+
   check "merge_toml_values_normalizes_legacy_agents_key_across_layers"
-    (merge_eq "[agents]\nmax_threads = 4\n"
-       "[agents]\nmax_concurrent_threads_per_session = 7\n"
-       "[agents]\nmax_concurrent_threads_per_session = 7\n"
-    && decode_ok "[agents]\nmax_concurrent_threads_per_session = 7\n"
-    && raw_get ["agents"; "max_concurrent_threads_per_session"] "[agents]\nmax_concurrent_threads_per_session = 7\n" = Some (T.Integer 7L));
+    (let merged = M.merge_toml_values (parse "[agents]
+max_threads = 4
+") (parse "[agents]
+max_concurrent_threads_per_session = 7
+") in
+     toml_eq merged (parse "[agents]
+max_concurrent_threads_per_session = 7
+")
+     &&
+     match Ty.decode merged with
+     | Ok cfg -> T.get_path ["agents"; "max_concurrent_threads_per_session"] cfg.Ty.raw = Some (T.Integer 7L)
+     | Error _ -> false);
+
   check "merge_toml_values_normalizes_legacy_agents_key_from_overlay"
-    (merge_eq "[agents]\nmax_concurrent_threads_per_session = 4\n"
-       "[agents]\nmax_threads = 7\n"
-       "[agents]\nmax_concurrent_threads_per_session = 7\n");
+    (let merged = M.merge_toml_values (parse "[agents]
+max_concurrent_threads_per_session = 4
+") (parse "[agents]
+max_threads = 7
+") in
+     toml_eq merged (parse "[agents]
+max_concurrent_threads_per_session = 7
+")
+     &&
+     match Ty.decode merged with
+     | Ok cfg -> T.get_path ["agents"; "max_concurrent_threads_per_session"] cfg.Ty.raw = Some (T.Integer 7L)
+     | Error _ -> false);
   check "merge_multi_agent_v2_table_preserves_legacy_boolean_toggle"
     (List.for_all
        (fun path ->
@@ -808,15 +849,15 @@ let () =
      && cfg = { (Ext.memories_config_of_toml (parse "")) with
                 Ext.max_raw_memories_for_consolidation = 1;
                 max_rollouts_per_startup = 1 });
+
   check "memories_config_clamps_rate_limit_remaining_threshold"
-    ((Ext.memories_config_of_toml
-        (parse "min_rate_limit_remaining_percent = 101\n"))
-       .Ext.min_rate_limit_remaining_percent
-     = 100L
-    && (Ext.memories_config_of_toml
-          (parse "min_rate_limit_remaining_percent = -1\n"))
-         .Ext.min_rate_limit_remaining_percent
-       = 0L);
+    (let default = Ext.memories_config_of_toml (T.Table []) in
+     Ext.memories_config_of_toml
+       (parse "min_rate_limit_remaining_percent = 101\n")
+     = { default with Ext.min_rate_limit_remaining_percent = 100L }
+     && Ext.memories_config_of_toml
+          (parse "min_rate_limit_remaining_percent = -1\n")
+        = { default with Ext.min_rate_limit_remaining_percent = 0L });
   check "memories_version_selects_pipeline_without_changing_other_defaults"
     (let defaults = Ext.memories_config_of_toml (parse "") in
      defaults.Ext.version = "v1"
@@ -896,11 +937,12 @@ let () =
          converted.Shell.policy_exclude = [ "FLIP_TO_EXCLUDE" ]
          && converted.Shell.policy_include_only = [ "FLIP_TO_INCLUDE" ]
      | None -> false);
+
   check "shell_environment_policy_rejects_mixed_legacy_lists_and_filters"
-    (not
-       (decode_ok
-          "[shell_environment_policy]\nexclude = [\"LEGACY_*\"]\n\
-           [shell_environment_policy.filters]\n\"CANONICAL_*\" = \"include\"\n"));
+    (decode_err_contains
+       "[shell_environment_policy]\nexclude = [\"LEGACY_*\"]\n\
+        [shell_environment_policy.filters]\n\"CANONICAL_*\" = \"include\"\n"
+       "cannot mix `filters` with legacy `exclude` or `include_only`");
   check "shell_environment_policy_rejects_case_variant_filters_within_layer"
     (not
        (decode_ok

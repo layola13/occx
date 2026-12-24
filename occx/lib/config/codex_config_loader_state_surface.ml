@@ -193,7 +193,10 @@ let decode_tui_config raw =
     | None -> Ok (Some "composer")
     | Some anchor when List.mem anchor [ "composer"; "screen-bottom" ] ->
         Ok (Some anchor)
-    | Some anchor -> err "unknown variant `%s` for pet_anchor" anchor
+    | Some anchor ->
+        err
+          "unknown variant `%s`, expected `composer` or `screen-bottom`"
+          anchor
   in
   let* notification_condition =
     match string_opt "notification_condition" with
@@ -425,6 +428,39 @@ let normalize_project_key ~windows key =
    entry for the normalized key wins; on windows, otherwise the
    smallest alias key that normalizes to it.  POSIX matching is
    case-sensitive. *)
+(* ProjectTrustLookup::from_paths + get_active_project_for_lookup
+   (project_trust.rs): cwd keys before repo-root keys, canonical
+   spelling before original within each, windows ASCII-case-folded,
+   posix case-sensitive; an entry without a trust level still
+   wins over later keys.  [projects] values are trust levels. *)
+let project_trust_lookup_from_paths ~windows ~cwd ~repo_root ~projects =
+  let normalize key =
+    if windows then String.lowercase_ascii key else key
+  in
+  let keys =
+    List.concat_map
+      (fun (original, canonical) ->
+        let original = normalize original in
+        let canonical =
+          match canonical with
+          | Some canonical -> normalize canonical
+          | None -> original
+        in
+        if canonical <> original then [ canonical; original ]
+        else [ original ])
+      (cwd :: Option.to_list repo_root)
+  in
+  List.find_map
+    (fun key ->
+      match List.assoc_opt key projects with
+      | Some _ as hit -> hit
+      | None ->
+          projects
+          |> List.filter (fun (candidate, _) -> normalize candidate = key)
+          |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+          |> function (_, trust) :: _ -> Some trust | [] -> None)
+    keys
+
 let project_trust_lookup ~windows ~projects ~cwd =
   let is_sep c = c = '/' || (windows && c = '\\') in
   let rec ancestors path =

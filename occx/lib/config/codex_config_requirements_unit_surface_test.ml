@@ -13,6 +13,7 @@ module Guardian = Codex_config.Codex_config_guardian_policy_refresh
 module LS = Codex_config.Codex_config_layer_source
 module Ty = Codex_config.Codex_config_toml_types
 module Otel = Codex_config.Codex_config_plugin_archive_download
+module Mcp = Codex_config.Codex_config_mcp
 
 let results : (string, bool) Hashtbl.t = Hashtbl.create 256
 
@@ -95,14 +96,6 @@ let composed_err_contains layers needle =
   match compose layers with
   | Error e -> contains (Req.composition_error_to_string e) needle
   | Ok _ -> false
-
-let merge_unset base_src other_src =
-  let sourced =
-    Typed.merge_unset_fields [] ~source:Req.Unknown (parse base_src)
-  in
-  Typed.merge_unset_fields sourced
-    ~source:(Req.System_requirements_toml { file = "/req.toml" })
-    (parse other_src)
 
 let into_get path sourced = T.get_path path (Typed.into_toml sourced)
 
@@ -304,18 +297,37 @@ let () =
           (valid
              "[browser_use.default_origin_policy]\naccess = 'maybe'\n")
      && not (valid "[computer_use]\ndefault_app_access = 'maybe'\n"));
+
   check "browser_and_computer_use_leaf_requirements_are_not_empty"
     (List.for_all
-       (fun src -> not (empty src))
+       (fun src -> valid src && not (empty src))
        [
          "[browser_use]\nallow_history_access = false\n";
          "[browser_use]\ndisable_auto_review = true\n";
+         "[browser_use]\nallow_global_persistent_approval = false\n";
          "[browser_use.default_origin_policy]\naccess = 'deny'\n";
+         "[browser_use.default_origin_policy]\ndownloads = 'deny'\n";
+         "[browser_use.default_origin_policy]\nuploads = 'deny'\n";
+         "[browser_use.default_origin_policy]\nfull_cdp_access = 'deny'\n";
+         "[browser_use.default_origin_policy]\nauto_review = 'deny'\n";
+         "[browser_use.default_origin_policy]\npersistent_approval = false\n";
+         "[browser_use.default_origin_policy]\n\
+          access_approval_lifetime = 'turn'\n";
          "[browser_use.origins.'https://example.com']\naccess = 'deny'\n";
+         "[browser_use.origins.'https://example.com']\ndownloads = 'deny'\n";
+         "[browser_use.origins.'https://example.com']\nuploads = 'deny'\n";
+         "[browser_use.origins.'https://example.com']\n\
+          full_cdp_access = 'deny'\n";
+         "[browser_use.origins.'https://example.com']\nauto_review = 'deny'\n";
+         "[browser_use.origins.'https://example.com']\n\
+          persistent_approval = false\n";
+         "[browser_use.origins.'https://example.com']\n\
+          access_approval_lifetime = 'turn'\n";
          "[computer_use]\nallow_persistent_approval = false\n";
          "[computer_use]\ndefault_app_access = 'deny'\n";
          "[computer_use.macos.bundle_ids]\n'com.example.App' = 'deny'\n";
-         "[[computer_use.windows.exes]]\npublisher_name = 'CN=Example'\n\
+         "[computer_use.windows.aumids]\n'Example.App_123!Main' = 'deny'\n";
+         "[[computer_use.windows.exes]]\npublisher_name = 'CN=Example Corp'\n\
           product_name = 'Example App'\naccess = 'deny'\n";
        ]);
   check "deserialize_new_thread_model_defaults"
@@ -539,19 +551,39 @@ let () =
         | Error _ -> false)
     | _ -> false);
 
+
   check "deserialize_remote_sandbox_config_requires_hostname_patterns_list"
-    (valid
+    (let src =
        "[[remote_sandbox_config]]\nhostname_patterns = ['*.org', \
         'runner-??.ci']\nallowed_sandbox_modes = ['read-only', \
         'workspace-write']\n"
-    && invalid_contains
-         "[[remote_sandbox_config]]\nhostname_patterns = '*.org'\n\
-          allowed_sandbox_modes = ['read-only']\n"
-         "invalid type: string");
+     in
+     valid src
+     && get [ "remote_sandbox_config" ] src
+        = Some
+            (T.Array
+               [
+                 T.Table
+                   [
+                     ( "hostname_patterns",
+                       T.Array [ T.String "*.org"; T.String "runner-??.ci" ]
+                     );
+                     ( "allowed_sandbox_modes",
+                       T.Array
+                         [ T.String "read-only"; T.String "workspace-write" ]
+                     );
+                   ];
+               ])
+     && invalid_contains
+          "[[remote_sandbox_config]]\nhostname_patterns = '*.org'\n\
+           allowed_sandbox_modes = ['read-only']\n"
+          "invalid type: string");
+
   check "remote_sandbox_config_first_match_overrides_top_level"
-    (let req =
+    (let source = Req.Legacy_managed_config_toml_from_mdm in
+     let req =
        match
-         Req.decode_requirements ~source:Req.Unknown
+         Req.decode_requirements ~source
            (parse
               "allowed_sandbox_modes = ['read-only']\n\
                [[remote_sandbox_config]]\n\
@@ -568,7 +600,25 @@ let () =
        Req.apply_remote_sandbox_config req (Some "BUILD-01.EXAMPLE.COM.")
      in
      applied.Req.allowed_sandbox_modes
-     = Some [ Req.Req_read_only; Req.Req_workspace_write ]);
+     = Some [ Req.Req_read_only; Req.Req_workspace_write ]
+     &&
+     match Req.constrained_requirements_of applied with
+     | Ok constrained ->
+         let can_set mode =
+           Req.constrained_can_set constrained.Req.sandbox_mode.Req.constrained
+             mode
+         in
+         can_set Ty.Workspace_write = Ok ()
+         && can_set Ty.Danger_full_access
+            = Error
+                (Req.Invalid_value
+                   {
+                     field_name = "sandbox_mode";
+                     candidate = "DangerFullAccess";
+                     allowed = "[ReadOnly, WorkspaceWrite]";
+                     requirement_source = source;
+                   })
+     | Error _ -> false);
   check "remote_sandbox_config_non_match_preserves_top_level"
     (let req =
        match
@@ -649,10 +699,22 @@ let () =
          ("allowed_web_search_modes = ['disabled']\n", "disabled");
          ("allowed_web_search_modes = []\n", "disabled");
        ]);
+
   check "deserialize_feature_requirements"
-    (valid "[features]\napps = false\npersonality = true\n"
-    && get [ "features"; "apps" ] "[features]\napps = false\n"
-       = Some (T.Boolean false));
+    (let src = "[features]\napps = false\npersonality = true\n" in
+     valid src && not (empty src)
+     &&
+     match
+       compose
+         [ { Req.source = Req.Unknown; contents = src; base_dir = None } ]
+     with
+     | Ok (Some req) ->
+         Req.field_source req "features" = Req.Unknown
+         && T.get_path [ "features" ] req.Req.raw
+            = Some
+                (T.Table
+                   [ ("apps", T.Boolean false); ("personality", T.Boolean true) ])
+     | _ -> false);
   check "deserialize_managed_hooks_requirements"
     (valid
        "[hooks]\nmanaged_dir = '/enterprise/hooks'\n\
@@ -661,13 +723,37 @@ let () =
         [[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
         command = 'python3 /enterprise/hooks/pre.py'\ntimeout = 10\n\
         statusMessage = 'checking'\n");
+
   check "managed_hooks_constraint_rejects_drift"
-    (let sourced =
-       merge_unset "[hooks]\nmanaged_dir = '/enterprise/hooks'\n"
-         "[hooks]\nmanaged_dir = '/other/hooks'\n"
+    (let raw =
+       parse
+         "[hooks]\nmanaged_dir = '/enterprise/hooks'\n\
+          [[hooks.PreToolUse]]\nmatcher = '^Bash$'\n\
+          [[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
+          command = 'python3 /enterprise/hooks/pre.py'\n"
      in
-     into_get [ "hooks"; "managed_dir" ] sourced
-     = Some (T.String "/enterprise/hooks"));
+     match Typed.managed_hooks_of_raw ~source:Req.Unknown raw with
+     | Some managed ->
+         managed.Req.source = Some Req.Unknown
+         && (Req.constrained_get managed.Req.constrained).Typed.managed_dir
+            = Some "/enterprise/hooks"
+         &&
+         (match
+            Req.constrained_set managed.Req.constrained
+              {
+                Typed.managed_dir = Some "/other/hooks";
+                windows_managed_dir = None;
+                hook_events = T.Table [];
+              }
+          with
+          | Error
+              (Req.Invalid_value
+                 { field_name; requirement_source; _ }) ->
+              field_name = "hooks" && requirement_source = Req.Unknown
+          | _ -> false)
+         && (Req.constrained_get managed.Req.constrained).Typed.managed_dir
+            = Some "/enterprise/hooks"
+     | None -> false);
   check "network_proxy_and_experimental_network_are_equivalent_aliases"
     (valid
        "[network_proxy]\nenabled = true\n[network_proxy.domains]\n\
@@ -920,6 +1006,7 @@ let () =
          contains e "sample@test/broken_rule"
          && contains e "invalid regex `[`"
      | Ok () -> false);
+
   check "deserialize_exec_policy_requirements"
     (match
        Typed.decode_exec_policy ~source:Req.Unknown
@@ -927,9 +1014,15 @@ let () =
             "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
              decision = 'forbidden' }]\n")
      with
-    | Ok [ rule ] ->
-        rule.Typed.pattern = [ "rm" ] && rule.Typed.decision = "forbidden"
-    | _ -> false);
+     | Ok rules ->
+         Typed.exec_policy_check rules [ "rm"; "-rf" ]
+         = Some
+             {
+               Typed.matched_decision = "forbidden";
+               matched_prefix = [ "rm" ];
+               matched_justification = None;
+             }
+     | Error _ -> false);
   check "exec_policy_error_includes_requirement_source"
     (match
        Typed.decode_exec_policy
@@ -1071,15 +1164,37 @@ let () =
         = Some (T.Array [ T.String "never" ])
      && into_get [ "guardian_extra_policy" ] merged
         = Some (T.String "Use the managed extra policy."));
+
   check "merge_unset_fields_ignores_blank_guardian_override"
-    (into_get [ "guardian_policy_config" ]
-       (merge_unset "guardian_policy_config = 'managed'\n"
-          "guardian_policy_config = ''\n")
-     = Some (T.String "managed")
-    && into_get [ "guardian_policy_config" ]
-         (Typed.merge_unset_fields [] ~source:Req.Unknown
-            (parse "guardian_policy_config = ''\n"))
-       = None);
+    (let blank =
+       "guardian_policy_config = \"   \\n\\t\"\n\
+        guardian_extra_policy = \"   \\n\\t\"\n"
+     in
+     let system =
+       "guardian_policy_config = 'Use the system guardian policy.'\n\
+        guardian_extra_policy = 'Use the system extra policy.'\n"
+     in
+     let sourced =
+       Typed.merge_unset_fields
+         (Typed.merge_unset_fields []
+            ~source:Req.Legacy_managed_config_toml_from_mdm (parse blank))
+         ~source:(Req.System_requirements_toml { file = "/req.toml" })
+         (parse system)
+     in
+     into_get [ "guardian_policy_config" ] sourced
+     = Some (T.String "Use the system guardian policy.")
+     && into_get [ "guardian_extra_policy" ] sourced
+        = Some (T.String "Use the system extra policy.")
+     && List.mem
+          ( "guardian_policy_config",
+            T.String "Use the system guardian policy.",
+            Req.System_requirements_toml { file = "/req.toml" } )
+          sourced
+     && List.mem
+          ( "guardian_extra_policy",
+            T.String "Use the system extra policy.",
+            Req.System_requirements_toml { file = "/req.toml" } )
+          sourced);
   check "deserialize_apps_requirements"
     (let src = "[apps.connector_123123]\nenabled = false\n" in
      valid src
@@ -1170,20 +1285,24 @@ let () =
     (T.get_path [ "a"; "enabled" ]
        (apps_merge "a = { enabled = true }\n" "a = {}\n")
      = Some (T.Boolean true));
+
   check "merge_app_requirements_descending_uses_lower_value_when_higher_missing"
-    (T.get_path [ "a"; "enabled" ]
-       (apps_merge "a = {}\n" "a = { enabled = true }\n")
-     = Some (T.Boolean true));
+    (apps_merge "" "connector_123123 = { enabled = true }\n"
+     = parse "connector_123123 = { enabled = true }\n");
   check "merge_app_requirements_descending_preserves_higher_false_when_lower_missing_app"
     (T.get_path [ "a"; "enabled" ]
        (apps_merge "a = { enabled = false }\n" "b = { enabled = true }\n")
      = Some (T.Boolean false));
+
   check "merge_app_requirements_descending_preserves_higher_tool_approval_mode"
-    (T.get_path [ "a"; "tools"; "t"; "approval_mode" ]
-       (apps_merge
-          "a = { tools = { t = { approval_mode = 'approve' } } }\n"
-          "a = { tools = { t = { approval_mode = 'prompt' } } }\n")
-     = Some (T.String "approve"));
+    (apps_merge
+       "connector_123123 = { tools = { 'calendar/list_events' = { \
+        approval_mode = 'approve' } } }\n"
+       "connector_123123 = { tools = { 'calendar/list_events' = { \
+        approval_mode = 'prompt' } } }\n"
+     = parse
+         "connector_123123 = { tools = { 'calendar/list_events' = { \
+          approval_mode = 'approve' } } }\n");
   check "merge_app_requirements_descending_uses_lower_tool_approval_when_higher_missing"
     (T.get_path [ "a"; "tools"; "t"; "approval_mode" ]
        (apps_merge "a = { tools = { t = {} } }\n"
@@ -1335,11 +1454,30 @@ let () =
             "allowed_sandbox_modes"; "allowed_web_search_modes";
             "features"; "enforce_residency";
           ]);
+
   check "merge_unset_fields_does_not_overwrite_existing_hooks"
-    (into_get [ "hooks"; "managed_dir" ]
-       (merge_unset "[hooks]\nmanaged_dir = '/enterprise/hooks'\n"
-          "[hooks]\nmanaged_dir = '/other/hooks'\n")
-     = Some (T.String "/enterprise/hooks"))
+    (let hooks_src dir =
+       Printf.sprintf
+         "[hooks]\nmanaged_dir = '%s'\n[[hooks.PreToolUse]]\n\
+          matcher = '^Bash$'\n[[hooks.PreToolUse.hooks]]\n\
+          type = 'command'\ncommand = 'python3 %s/pre.py'\n"
+         dir dir
+     in
+     let sourced =
+       Typed.merge_unset_fields
+         (Typed.merge_unset_fields []
+            ~source:Req.Legacy_managed_config_toml_from_mdm
+            (parse (hooks_src "/cloud/hooks")))
+         ~source:(Req.System_requirements_toml { file = "/req.toml" })
+         (parse (hooks_src "/system/hooks"))
+     in
+     into_get [ "hooks"; "managed_dir" ] sourced
+     = Some (T.String "/cloud/hooks")
+     && List.exists
+          (fun (key, _value, source) ->
+            key = "hooks"
+            && source = Req.Legacy_managed_config_toml_from_mdm)
+          sourced)
 
 (* ---------- mcp_requirements_tests ---------- *)
 
@@ -1347,7 +1485,6 @@ let identity src =
   Typed.decode_mcp_identity "s" (parse src)
 
 let () =
-  
   check "only_the_host_can_supply_the_url_for_proxied_http_requirements"
     (let module Mcp = Codex_config.Codex_config_mcp in
      let upstream = "https://docs.example.com/mcp" in
@@ -1407,9 +1544,14 @@ let () =
     (Typed.matcher_matches
        (Typed.Regex "https://api\\.example\\.com/.*\\|https://api\\.example\\.com/mcp")
        "https://api.example.com/mcp");
+
   check "regex_matcher_validation_rejects_expression_that_cannot_be_wrapped"
-    (not (Typed.regex_valid "[")
-    && not (Typed.regex_valid "\\(a\\)\\1"));
+    (match
+       Mcp.validate_value_matcher
+         (Mcp.Regex { expression = "(?x)mcp # trailing comment" })
+     with
+     | Error e -> contains e "cannot be used for full-value matching"
+     | Ok () -> false);
   check "legacy_command_identity_keeps_ignoring_arguments"
     (match identity "[identity]\ncommand = 'company-cli'\n" with
     | Ok id ->
@@ -1475,18 +1617,36 @@ let () =
      with
     | Ok [ rule ] -> rule.Typed.pattern = [ "rm" ]
     | _ -> false);
+
+
+
+
   check "parses_multiple_prefix_rules_from_raw_toml"
-    (match
-       exec_rules
-         "[rules]\nprefix_rules = [\n\
-          { pattern = [{ token = 'rm' }], decision = 'forbidden' },\n\
-          { pattern = [{ token = 'git' }, { any_of = ['push', 'commit'] }], \
-          decision = 'prompt', justification = 'review changes' }]\n"
-     with
-    | Ok [ _; rule ] ->
-        rule.Typed.decision = "prompt"
-        && rule.Typed.justification = Some "review changes"
-    | _ -> false);
+    (Typed.decode_exec_policy_toml
+       (parse
+          "prefix_rules = [{ pattern = [{ token = 'rm' }], decision = \
+           'forbidden' }, { pattern = [{ token = 'git' }, { any_of = \
+           ['push', 'commit'] }], decision = 'prompt', justification = \
+           'review changes before push or commit' }]\n")
+     = Ok
+         [
+           {
+             Typed.canonical_matching = false;
+             toml_pattern = [ { Typed.token = Some "rm"; any_of = None } ];
+             toml_decision = Some "forbidden";
+             toml_justification = None;
+           };
+           {
+             Typed.canonical_matching = false;
+             toml_pattern =
+               [
+                 { Typed.token = Some "git"; any_of = None };
+                 { Typed.token = None; any_of = Some [ "push"; "commit" ] };
+               ];
+             toml_decision = Some "prompt";
+             toml_justification = Some "review changes before push or commit";
+           };
+         ]);
   check "converts_rules_toml_into_internal_policy_representation"
     (match
        exec_rules
@@ -1521,10 +1681,14 @@ let () =
          && Typed.exec_policy_check rules [ "git"; "push" ] = None
          && Typed.exec_policy_check rules [ "svn"; "status" ] = None
      | Error _ -> false);
+
   check "missing_decision_is_rejected"
-    (Result.is_error
-       (exec_rules
-          "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }] }]\n"));
+    (match
+       exec_rules
+         "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }] }]\n"
+     with
+     | Error e -> contains e "index 0" && contains e "missing a decision"
+     | Ok _ -> false);
   check "allow_decision_is_rejected"
     (Result.is_error
        (exec_rules
@@ -1536,14 +1700,37 @@ let () =
 (* ---------- requirements_layers/policy_tests ---------- *)
 
 let () =
+
   check "network_maps_use_regular_toml_merge"
-    (composed_get
-       [ "network"; "domains"; "b.example.com" ]
-       [
-         layer "low" "[permissions.network.domains]\n'a.example.com' = 'allow'\n";
-         layer "high" "[permissions.network.domains]\n'b.example.com' = 'deny'\n";
-       ]
-     = Some (T.String "deny"));
+    (let low =
+       "[experimental_network.domains]\n'example.com' = 'deny'\n\
+        'low.example.com' = 'deny'\n'internal.example.com' = 'allow'\n\
+        'PROTECTED.TEST.' = 'deny'\n\
+        [experimental_network.unix_sockets]\n'/tmp/shared.sock' = 'deny'\n\
+        '/tmp/low.sock' = 'allow'\n'/tmp/admin.sock' = 'allow'\n"
+     in
+     let high =
+       "[experimental_network.domains]\n'example.com' = 'allow'\n\
+        'high.example.com' = 'allow'\n'internal.example.com' = 'deny'\n\
+        'protected.test' = 'allow'\n\
+        [experimental_network.unix_sockets]\n'/tmp/shared.sock' = 'allow'\n\
+        '/tmp/high.sock' = 'allow'\n'/tmp/admin.sock' = 'deny'\n"
+     in
+     let layers = [ layer "low" low; layer "high" high ] in
+     let dom d = composed_get [ "permissions"; "network"; "domains"; d ] layers in
+     let sock s =
+       composed_get [ "permissions"; "network"; "unix_sockets"; s ] layers
+     in
+     dom "example.com" = Some (T.String "allow")
+     && dom "high.example.com" = Some (T.String "allow")
+     && dom "internal.example.com" = Some (T.String "deny")
+     && dom "low.example.com" = Some (T.String "deny")
+     && dom "PROTECTED.TEST." = Some (T.String "deny")
+     && dom "protected.test" = Some (T.String "allow")
+     && sock "/tmp/admin.sock" = Some (T.String "deny")
+     && sock "/tmp/high.sock" = Some (T.String "allow")
+     && sock "/tmp/low.sock" = Some (T.String "allow")
+     && sock "/tmp/shared.sock" = Some (T.String "allow"));
   check "network_aliases_merge_with_layer_precedence_and_sources"
     (List.for_all
        (fun (low_key, high_key) ->
@@ -1584,13 +1771,53 @@ let () =
          ("network_proxy", "experimental_network");
          ("experimental_network", "network_proxy");
        ]);
+
+
   check "list_replacements_preserve_unrelated_keyed_hosts"
-    (composed_ok
+    (let old =
+       "allowed_domains = ['old.test']\ndenied_domains = ['retired.test']\n"
+     in
+     let mirror = "[network_proxy]\n" ^ old ^ "[permissions.network]\n" ^ old in
+     let cloud =
+       "[permissions.network]\ndangerously_allow_all_unix_sockets = true\n"
+     in
+     let device =
+       "[experimental_network]\nallowed_domains = ['new.test']\n\
+        denied_domains = ['shared.test']\n"
+     in
+     List.for_all
+       (fun (domains, allowed) ->
+         let layers =
+           [
+             layer "old" mirror;
+             layer "cloud" (cloud ^ "domains = " ^ domains ^ "\n");
+             layer "device" device;
+           ]
+         in
+         composed_get
+           [ "permissions"; "network"; "dangerously_allow_all_unix_sockets" ]
+           layers
+         = Some (T.Boolean true)
+         && List.for_all
+              (fun host ->
+                composed_get
+                  [ "permissions"; "network"; "domains"; host ] layers
+                = Some (T.String "allow"))
+              allowed
+         && composed_get
+              [ "permissions"; "network"; "domains"; "shared.test" ] layers
+            = Some (T.String "deny")
+         && composed_get
+              [ "permissions"; "network"; "domains"; "old.test" ] layers
+            = None
+         && composed_get
+              [ "permissions"; "network"; "domains"; "retired.test" ] layers
+            = None)
        [
-         layer "low"
-           "[permissions.network.domains]\n'a.example.com' = 'allow'\n\
-            'b.example.com' = 'allow'\n";
-         layer "high" "[permissions.network]\nallowed_domains = ['a.example.com']\n";
+         ("{}", [ "new.test" ]);
+         ( "{ 'cloud.test' = 'allow', 'shared.test' = 'allow', \
+            'NEW.TEST.' = 'deny' }",
+           [ "cloud.test"; "new.test" ] );
        ]);
 
   check "only_a_surviving_empty_allowlist_clears_keyed_grants"
@@ -1726,44 +1953,58 @@ let () =
          layer "low" "[permissions.network]\nallowed_domains = ['a.example.com']\n";
          layer "high" "[permissions.network]\nallowed_domains = []\n";
        ]);
+
   check "network_surfaces_in_one_layer_must_agree"
     (List.for_all
        (fun table ->
+         let dual legacy nested =
+           "[" ^ table ^ "]\n" ^ legacy ^ "[permissions.network]\n" ^ nested
+         in
+         (* conflicting surfaces in one layer are parse errors *)
          List.for_all
-           (fun fields ->
-             composed_ok [ layer "device" ("[" ^ table ^ "]\n" ^ fields) ])
-           [ ""; "allowed_domains = []\n"; "description = 'device policy'\n" ]
-         &&
-         let legacy_lists =
-           "allowed_domains = ['MANAGED.TEST.']\n\
-            denied_domains = ['2001:db8::1']\n"
-         in
-         let legacy_map =
-           "domains = { 'MANAGED.TEST.' = 'allow', '2001:db8::1' = 'deny' }\n"
-         in
-         let nested_lists =
-           "allowed_domains = ['managed.test']\n\
-            denied_domains = ['2001:0db8:0:0:0:0:0:1']\n"
-         in
-         let nested_map =
-           "domains = { 'managed.test' = 'allow', \
-            '2001:0db8:0:0:0:0:0:1' = 'deny' }\n"
-         in
-         List.for_all
-           (fun legacy ->
-             List.for_all
-               (fun nested ->
-                 composed_ok
-                   [
-                     layer "same"
-                       ("[" ^ table ^ "]\n" ^ legacy
-                      ^ "review_domains = ['*.First.Test.', 'second.test', \
-                         '2001:db8::2']\n[permissions.network]\n" ^ nested
-                      ^ "review_domains = ['SECOND.TEST.', '?*.first.test', \
-                         '*.first.test', '2001:0db8:0:0:0:0:0:2']\n");
-                   ])
-               [ nested_lists; nested_map ])
-           [ legacy_lists; legacy_map ])
+           (fun (legacy, nested) ->
+             match compose [ layer "conflict" (dual legacy nested) ] with
+             | Error (Req.Parse_error _) -> true
+             | _ -> false)
+           [
+             ( "allowed_domains = ['127.0.0.1:*']\n",
+               "allowed_domains = ['127.0.0.1']\n" );
+             ( "allowed_domains = ['one.test']\n",
+               "allowed_domains = ['one.test:443/path']\n" );
+             ( "review_domains = ['*.one.test']\n",
+               "review_domains = ['**.ONE.TEST.']\n" );
+             ( "allowed_domains = ['ONE.TEST.']\n\
+                denied_domains = ['one.test']\n",
+               "denied_domains = ['one.test']\n" );
+           ]
+         && composed_err_contains
+              [
+                layer "dual"
+                  (dual
+                     "allowed_domains = ['host.test']\n\
+                      denied_domains = ['host.test']\n"
+                     "allowed_domains = []\ndenied_domains = ['host.test']\n");
+              ]
+              "different allowed_domains replacements"
+         && composed_err_contains
+              [ layer "invalid" ("[" ^ table ^ "]\n[permissions.network]\nenabled = false\n") ]
+              "same network policy"
+         (* equivalent copies compose to the legacy spelling *)
+         && composed_get
+              [ "permissions"; "network"; "domains"; "MANAGED.TEST." ]
+              [
+                layer "same"
+                  (dual
+                     "allowed_domains = ['MANAGED.TEST.']\n\
+                      denied_domains = ['2001:db8::1']\n\
+                      review_domains = ['*.First.Test.', 'second.test', \
+                      '2001:db8::2']\n"
+                     "allowed_domains = ['managed.test']\n\
+                      denied_domains = ['2001:0db8:0:0:0:0:0:1']\n\
+                      review_domains = ['SECOND.TEST.', '?*.first.test', \
+                      '*.first.test', '2001:0db8:0:0:0:0:0:2']\n");
+              ]
+            = Some (T.String "allow"))
        [ "network_proxy"; "experimental_network" ]);
   check "remote_sandbox_config_is_applied_per_layer"
     (match
@@ -1846,22 +2087,53 @@ let () =
      with
     | Some (T.Array rules) -> List.length rules = 2
     | _ -> false);
+
   check "hooks_append_groups_and_reject_conflicting_managed_dirs"
-    (composed_err_contains
-       [
-         layer "low" "[hooks]\nmanaged_dir = '/low/hooks'\n";
-         layer "high" "[hooks]\nmanaged_dir = '/high/hooks'\n";
-       ]
-       "hooks.managed_dir"
-    || composed_ok
+    (let group matcher command =
+       Printf.sprintf
+         "[[hooks.PreToolUse]]\nmatcher = '%s'\n\
+          [[hooks.PreToolUse.hooks]]\ntype = 'command'\ncommand = '%s'\n"
+         matcher command
+     in
+     let composed =
+       compose
          [
-           layer "low"
-             "[[hooks.PreToolUse]]\nmatcher = 'a'\n[[hooks.PreToolUse.hooks]]\n\
-              type = 'command'\ncommand = 'a'\n";
-           layer "high"
-             "[[hooks.PreToolUse]]\nmatcher = 'b'\n[[hooks.PreToolUse.hooks]]\n\
-              type = 'command'\ncommand = 'b'\n";
-         ]);
+           layer "req_low"
+             ("[hooks]\nmanaged_dir = '/managed/hooks'\n" ^ group "Bash" "low");
+           layer "req_high"
+             ("[hooks]\nmanaged_dir = '/managed/hooks'\n"
+             ^ group "Edit" "high");
+         ]
+     in
+     let err_layers =
+       [
+         layer "req_low" "[hooks]\nmanaged_dir = '/managed/low'\n";
+         layer "req_high" "[hooks]\nmanaged_dir = '/managed/high'\n";
+       ]
+     in
+     (match composed with
+      | Ok (Some req) ->
+          T.get_path [ "hooks"; "managed_dir" ] req.Req.raw
+          = Some (T.String "/managed/hooks")
+          &&
+          (match T.get_path [ "hooks"; "PreToolUse" ] req.Req.raw with
+           | Some (T.Array groups) ->
+               List.map
+                 (fun g ->
+                   ( T.get "matcher" g,
+                     match T.get "hooks" g with
+                     | Some (T.Array [ h ]) -> T.get "command" h
+                     | _ -> None ))
+                 groups
+               = [
+                   (Some (T.String "Edit"), Some (T.String "high"));
+                   (Some (T.String "Bash"), Some (T.String "low"));
+                 ]
+           | _ -> false)
+      | _ -> false)
+     && composed_err_contains err_layers "hooks.managed_dir"
+     && composed_err_contains err_layers "req_high"
+     && composed_err_contains err_layers "req_low");
   check "active_windows_managed_dir_conflicts_fail_closed"
     (* windows_managed_dir is inactive on this host (first-filled
        from the highest layer, no conflict); the active
@@ -1880,42 +2152,81 @@ let () =
            layer "high" "[hooks]\nmanaged_dir = '/managed/high'\n";
          ]
          "hooks.managed_dir");
+
+
   check "inactive_hook_dir_conflicts_do_not_fail_composition"
+    (let group matcher command =
+       Printf.sprintf
+         "[[hooks.PreToolUse]]\nmatcher = '%s'\n\
+          [[hooks.PreToolUse.hooks]]\ntype = 'command'\ncommand = '%s'\n"
+         matcher command
+     in
+     let check_case hook_directory_field low_dirs high_dirs want_managed
+         want_windows =
+       let layers =
+         [
+           layer "req_low" (low_dirs ^ group "Bash" "low");
+           layer "req_high" (high_dirs ^ group "Edit" "high");
+         ]
+       in
+       match
+         Req.compose_requirements ~hostname:None ~hook_directory_field layers
+       with
+       | Ok (Some req) ->
+           T.get_path [ "hooks"; "managed_dir" ] req.Req.raw
+           = Some (T.String want_managed)
+           && T.get_path [ "hooks"; "windows_managed_dir" ] req.Req.raw
+              = Some (T.String want_windows)
+           &&
+           (match T.get_path [ "hooks"; "PreToolUse" ] req.Req.raw with
+            | Some (T.Array groups) ->
+                List.map
+                  (fun g ->
+                    ( T.get "matcher" g,
+                      match T.get "hooks" g with
+                      | Some (T.Array [ h ]) -> T.get "command" h
+                      | _ -> None ))
+                  groups
+                = [
+                    (Some (T.String "Edit"), Some (T.String "high"));
+                    (Some (T.String "Bash"), Some (T.String "low"));
+                  ]
+            | _ -> false)
+       | _ -> false
+     in
+     check_case Req.Managed_dir
+       "[hooks]\nmanaged_dir = '/managed/hooks'\n\
+        windows_managed_dir = 'C:\\managed\\low'\n"
+       "[hooks]\nmanaged_dir = '/managed/hooks'\n\
+        windows_managed_dir = 'C:\\managed\\high'\n"
+       "/managed/hooks" "C:\\managed\\high"
+     && check_case Req.Windows_managed_dir
+          "[hooks]\nmanaged_dir = '/managed/low'\n\
+           windows_managed_dir = 'C:\\managed\\hooks'\n"
+          "[hooks]\nmanaged_dir = '/managed/high'\n\
+           windows_managed_dir = 'C:\\managed\\hooks'\n"
+          "/managed/high" "C:\\managed\\hooks");
+
+  check "permissions_deny_read_unions_while_profiles_use_regular_toml_merge"
     (let layers =
        [
          layer "low"
-           "[hooks]\nmanaged_dir = '/managed/hooks'\n\
-            windows_managed_dir = 'C:\\managed\\low'\n\
-            [[hooks.PreToolUse]]\nmatcher = 'Bash'\n\
-            [[hooks.PreToolUse.hooks]]\ntype = 'command'\ncommand = 'low'\n";
+           "[permissions.filesystem]\ndeny_read = ['/secret', \
+            '/other-secret']\n[permissions.managed-standard]\n\
+            description = 'Low profile'\nextends = ':workspace'\n";
          layer "high"
-           "[hooks]\nmanaged_dir = '/managed/hooks'\n\
-            windows_managed_dir = 'C:\\managed\\high'\n\
-            [[hooks.PreToolUse]]\nmatcher = 'Edit'\n\
-            [[hooks.PreToolUse.hooks]]\ntype = 'command'\ncommand = 'high'\n";
+           "[permissions.filesystem]\ndeny_read = ['/secret']\n\
+            [permissions.managed-standard]\n\
+            description = 'High profile'\n";
        ]
      in
-     composed_get [ "hooks"; "managed_dir" ] layers
-     = Some (T.String "/managed/hooks")
-     && composed_get [ "hooks"; "windows_managed_dir" ] layers
-        = Some (T.String "C:\\managed\\high")
-     &&
-     match composed_get [ "hooks"; "PreToolUse" ] layers with
-     | Some (T.Array [ high_group; low_group ]) ->
-         T.get "matcher" high_group = Some (T.String "Edit")
-         && T.get "matcher" low_group = Some (T.String "Bash")
-     | _ -> false);
-  check "permissions_deny_read_unions_while_profiles_use_regular_toml_merge"
-    (match
-       composed_get
-         [ "permissions"; "filesystem"; "deny_read" ]
-         [
-           layer "low" "[permissions.filesystem]\ndeny_read = ['/a']\n";
-           layer "high" "[permissions.filesystem]\ndeny_read = ['/b']\n";
-         ]
-     with
-    | Some (T.Array paths) -> List.length paths = 2
-    | _ -> false);
+     composed_get [ "permissions"; "filesystem"; "deny_read" ] layers
+     = Some (T.Array [ T.String "/secret"; T.String "/other-secret" ])
+     && composed_get [ "permissions"; "managed-standard"; "description" ]
+          layers
+        = Some (T.String "High profile")
+     && composed_get [ "permissions"; "managed-standard"; "extends" ] layers
+        = Some (T.String ":workspace"));
   check "managed_file_rules_preserve_denials_and_normalize_destinations"
     (let low =
        "[permissions.credentials]\nfuture_setting = true\n\
@@ -2034,20 +2345,49 @@ let () =
     (compose [] = Ok None
     && compose [ layer "empty" "" ] = Ok None
     && compose [ layer "a" ""; mdm_layer ""; system_layer "" ] = Ok None);
+
   check "higher_priority_workspace_announcements_replace_the_list_in_file_order"
-    (composed_get
-       [ "workspace_announcements" ]
-       [
-         layer "low"
-           "workspace_announcements = [{ id = 'a', message = 'Low' }]\n";
-         layer "high"
-           "workspace_announcements = [{ id = 'b', message = 'High' }, \
-            { id = 'c', message = 'Later' }]\n";
-       ]
-     |> function
-     | Some (T.Array [ first; _ ]) ->
-         T.get "id" first = Some (T.String "b")
-     | _ -> false);
+    (let repeat s n =
+       let buf = Buffer.create (String.length s * n) in
+       for _ = 1 to n do
+         Buffer.add_string buf s
+       done;
+       Buffer.contents buf
+     in
+     let message = repeat "é" 500 in
+     let title = repeat "界" 100 in
+     let button_label = repeat "✓" 100 in
+     let low =
+       "workspace_announcements = [{ id = 'old', message = 'Old notice' }]\n"
+     in
+     let high =
+       Printf.sprintf
+         "[[workspace_announcements]]\nid = 'z'\nmessage = '%s'\n\
+          title = '%s'\n[[workspace_announcements]]\nid = 'a'\n\
+          message = 'Another notice'\nbutton_label = '%s'\n"
+         message title button_label
+     in
+     composed_get [ "workspace_announcements" ]
+       [ layer "low" low; layer "high" high ]
+     = Some
+         (T.Array
+            [
+              T.Table
+                [
+                  ("id", T.String "z");
+                  ("message", T.String message);
+                  ("title", T.String title);
+                ];
+              T.Table
+                [
+                  ("id", T.String "a");
+                  ("message", T.String "Another notice");
+                  ("button_label", T.String button_label);
+                ];
+            ])
+     && composed_get [ "workspace_announcements" ]
+          [ layer "low" low; layer "high" "workspace_announcements = []\n" ]
+        = Some (T.Array []));
   
   check "allow_local_defaults_to_true_after_composition"
     (List.for_all
@@ -2173,19 +2513,45 @@ let () =
          layer "high" "[models.new_thread]\nmodel = 'high'\n";
        ]
      = Some (T.String "high"));
+
   check "auto_review_required_models_are_unioned_without_overwriting_new_thread_defaults"
-    (match
-       composed_get
-         [ "auto_review"; "required_on_models" ]
-         [
-           layer "low"
-             "[auto_review]\nrequired_on_models = ['a']\n\
-              [models.new_thread]\nmodel = 'low'\n";
-           layer "high" "[auto_review]\nrequired_on_models = ['b']\n";
-         ]
-     with
-    | Some (T.Array models) -> List.length models = 2
-    | _ -> false);
+    (let layers =
+       [
+         layer "req_low"
+           "[auto_review]\nrequired_on_models = ['low-model', \
+            'shared-model']\n[models.new_thread]\n\
+            model = 'low-priority-model'\nmodel_reasoning_effort = 'low'\n";
+         layer "req_high"
+           "[auto_review]\nrequired_on_models = ['high-model', \
+            'shared-model']\n[models.new_thread]\n\
+            model = 'high-priority-model'\n";
+         layer "req_empty" "[auto_review]\nrequired_on_models = []\n";
+       ]
+     in
+     match compose layers with
+     | Ok (Some req) ->
+         T.get_path [ "auto_review"; "required_on_models" ] req.Req.raw
+         = Some
+             (T.Array
+                [
+                  T.String "high-model";
+                  T.String "shared-model";
+                  T.String "low-model";
+                ])
+         && T.get_path [ "models"; "new_thread"; "model" ] req.Req.raw
+            = Some (T.String "high-priority-model")
+         && T.get_path
+              [ "models"; "new_thread"; "model_reasoning_effort" ] req.Req.raw
+            = Some (T.String "low")
+         && Req.field_source req "auto_review"
+            = Req.Composite
+                [
+                  Req.Enterprise_managed
+                    { id = "req_high"; name = "Layer req_high" };
+                  Req.Enterprise_managed
+                    { id = "req_low"; name = "Layer req_low" };
+                ]
+     | _ -> false);
   
   check "relative_paths_resolve_against_their_own_layer_base"
     (match
@@ -2450,14 +2816,31 @@ let () =
          && T.get "allow_managed_hooks_only" req.Req.raw
             = Some (T.Boolean true)
      | _ -> false);
+
   check "regular_toml_merge_recurses_into_tables"
-    (composed_get
-       [ "browser_use"; "allow_history_access" ]
-       [
-         layer "low" "[browser_use]\nallow_history_access = false\n";
-         layer "high" "[browser_use]\ndisable_auto_review = true\n";
-       ]
-     = Some (T.Boolean false));
+    (let low =
+       "[features]\nbeta = false\nshared = false\n\
+        [apps.connector_1]\nenabled = false\n\
+        [apps.connector_1.tools.search]\napproval_mode = 'prompt'\n\
+        [apps.connector_1.tools.list]\napproval_mode = 'prompt'\n"
+     in
+     let high =
+       "[features]\nalpha = true\nshared = true\n\
+        [apps.connector_1]\nenabled = true\n\
+        [apps.connector_1.tools.search]\napproval_mode = 'approve'\n"
+     in
+     let layers = [ layer "low" low; layer "high" high ] in
+     composed_get [ "features"; "alpha" ] layers = Some (T.Boolean true)
+     && composed_get [ "features"; "beta" ] layers = Some (T.Boolean false)
+     && composed_get [ "features"; "shared" ] layers = Some (T.Boolean true)
+     && composed_get [ "apps"; "connector_1"; "enabled" ] layers
+        = Some (T.Boolean true)
+     && composed_get
+          [ "apps"; "connector_1"; "tools"; "list"; "approval_mode" ] layers
+        = Some (T.String "prompt")
+     && composed_get
+          [ "apps"; "connector_1"; "tools"; "search"; "approval_mode" ] layers
+        = Some (T.String "approve"));
   check "feature_aliases_merge_with_layer_precedence"
     (composed_get
        [ "features"; "personality" ]
@@ -2564,22 +2947,46 @@ let () =
          = sort_value (parse expected)
      | _ -> false);
 
+
   check "webmcp_requirements_preserve_managed_layer_precedence"
-    (composed_get
-       [ "browser_use"; "allow_webmcp" ]
+    (List.for_all
+       (fun (lower, higher, expected) ->
+         composed_get [ "browser_use"; "allow_webmcp" ]
+           [
+             layer "req_low"
+               (Printf.sprintf "[browser_use]\nallow_webmcp = %s\n" lower);
+             layer "req_high" higher;
+           ]
+         = Some (T.Boolean expected))
        [
-         layer "low" "[browser_use]\nallow_webmcp = true\n";
-         layer "high" "[browser_use]\nallow_webmcp = false\n";
-       ]
-     = Some (T.Boolean false));
+         ("true", "[browser_use]\n", true);
+         ("false", "[browser_use]\n", false);
+         ("true", "[browser_use]\nallow_webmcp = false\n", false);
+         ("false", "[browser_use]\nallow_webmcp = true\n", true);
+       ]);
+
   check "browser_network_bypass_requirements_preserve_managed_layer_precedence"
-    (composed_get
-       [ "browser_use"; "bypass_network_sandbox_policy" ]
+    (List.for_all
+       (fun (lower, higher, expected) ->
+         composed_get
+           [ "browser_use"; "bypass_network_sandbox_policy" ]
+           [
+             layer "req_low"
+               (Printf.sprintf
+                  "[browser_use]\nbypass_network_sandbox_policy = %s\n" lower);
+             layer "req_high" higher;
+           ]
+         = Some (T.Boolean expected))
        [
-         layer "low" "[browser_use]\nbypass_network_sandbox_policy = true\n";
-         layer "high" "[browser_use]\nbypass_network_sandbox_policy = false\n";
-       ]
-     = Some (T.Boolean false));
+         ("true", "[browser_use]\n", true);
+         ("false", "[browser_use]\n", false);
+         ( "true",
+           "[browser_use]\nbypass_network_sandbox_policy = false\n",
+           false );
+         ( "false",
+           "[browser_use]\nbypass_network_sandbox_policy = true\n",
+           true );
+       ]);
   check "windows_requirements_use_regular_toml_merge"
     (composed_get
        [ "windows"; "allow_mxc" ]
@@ -2599,14 +3006,30 @@ let () =
          [ layer "good" "allow_local = false\n";
            layer "req_bad" "allowed_approval_policies = [1]\n" ]
          "Layer req_bad (req_bad)");
+
   check "marketplace_allowed_sources_use_default_toml_merge"
-    (composed_ok
-       [
-         layer "low"
-           "[marketplaces]\nallowed_sources = [{ source = 'git', url = \
-            'https://example.com/repo.git' }]\n";
-         layer "high" "[marketplaces]\nrestrict_to_allowed_sources = true\n";
-       ]);
+    (let low =
+       "[marketplaces]\nrestrict_to_allowed_sources = true\n\
+        [marketplaces.allowed_sources.shared]\nsource = 'git'\n\
+        url = 'https://github.com/example/old.git'\nref = 'main'\n\
+        [marketplaces.allowed_sources.other]\nsource = 'git'\n\
+        url = 'https://github.com/example/other.git'\n"
+     in
+     let high = "[marketplaces.allowed_sources.shared]\nref = 'release'\n" in
+     let layers = [ layer "low" low; layer "high" high ] in
+     let get path = composed_get path layers in
+     get [ "marketplaces"; "restrict_to_allowed_sources" ]
+     = Some (T.Boolean true)
+     && get [ "marketplaces"; "allowed_sources"; "shared"; "source" ]
+        = Some (T.String "git")
+     && get [ "marketplaces"; "allowed_sources"; "shared"; "url" ]
+        = Some (T.String "https://github.com/example/old.git")
+     && get [ "marketplaces"; "allowed_sources"; "shared"; "ref" ]
+        = Some (T.String "release")
+     && get [ "marketplaces"; "allowed_sources"; "other"; "source" ]
+        = Some (T.String "git")
+     && get [ "marketplaces"; "allowed_sources"; "other"; "url" ]
+        = Some (T.String "https://github.com/example/other.git"));
   check "marketplace_source_switch_uses_default_toml_merge"
     (composed_get
        [ "marketplaces"; "restrict_to_allowed_sources" ]
@@ -3195,15 +3618,24 @@ let () =
              (not (Guardian.loaded_model_catalog_is_pinned applied))
              && not (Guardian.loaded_model_catalog_is_pinned retained)
              && Guardian.guardian_config applied = Ok None));
+
   check "legacy_managed_config_backfill_includes_read_only_sandbox_mode"
-    (T.get "allowed_sandbox_modes"
-       (Surface.legacy_managed_backfill
-          (parse "allowed_sandbox_modes = ['workspace-write']\n"))
-     = Some (T.Array [ T.String "read-only"; T.String "workspace-write" ]));
+    (Req.legacy_requirements_value
+       (parse "sandbox_mode = 'workspace-write'\n")
+     = T.Table
+         [
+           ( "allowed_sandbox_modes",
+             T.Array [ T.String "read-only"; T.String "workspace-write" ] );
+         ]);
+
   check "legacy_managed_config_backfill_allows_user_when_guardian_is_required"
-    (match view "allowed_approvals_reviewers = ['auto_review', 'user']\n" with
-    | Some v -> List.mem "user" (Option.value v.Typed.reviewer_allowed ~default:[])
-    | None -> false);
+    (Req.legacy_requirements_value
+       (parse "approvals_reviewer = 'auto_review'\n")
+     = T.Table
+         [
+           ( "allowed_approvals_reviewers",
+             T.Array [ T.String "auto_review"; T.String "user" ] );
+         ]);
   check "legacy_managed_config_backfill_preserves_user_only_approvals_reviewer"
     (match view "allowed_approvals_reviewers = ['user']\n" with
     | Some v -> v.Typed.reviewer_default = "user"

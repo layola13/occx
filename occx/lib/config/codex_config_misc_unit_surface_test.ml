@@ -740,11 +740,29 @@ let () =
      with
     | Error e -> contains e "allow_webmcp"
     | Ok () -> false);
+
   check "extension_headers_preserve_templates_and_explicit_disablement"
-    (valid
-       "[[browser_use.extension.request_headers]]\nname = 'x-company'\n\
-        value = '{{token}}'\n"
-    && valid "[browser_use.extension]\nrequest_headers = []\n");
+    (let empty_src = "[browser_use.extension]\nrequest_headers = []\n" in
+     let templated =
+       "[browser_use.extension]\nrequest_headers = [{name = \
+        'x-browser-agent', value = 'ChatGPT/{{session_id}}'}]\n"
+     in
+     valid empty_src && not (empty empty_src)
+     && T.get_path [ "browser_use"; "extension"; "request_headers" ]
+          (parse empty_src)
+        = Some (T.Array [])
+     && valid templated && not (empty templated)
+     && T.get_path [ "browser_use"; "extension"; "request_headers" ]
+          (parse templated)
+        = Some
+            (T.Array
+               [
+                 T.Table
+                   [
+                     ("name", T.String "x-browser-agent");
+                     ("value", T.String "ChatGPT/{{session_id}}");
+                   ];
+               ]));
   check "extension_headers_reject_malformed_entries"
     (not
        (valid
@@ -958,13 +976,37 @@ let () =
                 && resolve catalog (fun _ -> true) = base)
               [ None; Some catalog ])
           [ "auto_review"; "user" ]);
+
   check "required_models_preserve_cua_allowance_and_disable_all_tools_scoring"
-    (let resolved =
-       Surface.guardian_resolve ~catalog_policy:None ~legacy_enabled:true
-         ~model_required:true ~cua_opt_in:true ~feature_enabled:true
-     in
-     resolved.Surface.computer_use_review_required
-     && resolved.Surface.synchronous);
+    (List.for_all
+       (fun legacy ->
+         let loader = Guardian.loader_new (Some legacy) in
+         let ordinary =
+           Guardian.resolve loader ~catalog:None ~model_present:false
+             ~node_repl_auto_review_required:false
+             ~reviewer_can_set:(fun _ -> true) ~auto_review_required:false
+         in
+         let expected =
+           let disabled = Guardian.disable_scoring ordinary in
+           if Guardian.allows_initial_cua_call ordinary then
+             { disabled with Guardian.computer_use = ordinary.computer_use }
+           else disabled
+         in
+         Guardian.auto_review_required_for_model
+           ~protected_models:[ "protected-model" ]
+           "provider/protected-model"
+         && Guardian.constrain_policy ~reviewer_can_set:(fun _ -> true)
+              ~auto_review_required:true ordinary
+            = expected)
+       [
+         Guardian.Legacy_enabled true;
+         Guardian.Legacy_config
+           {
+             Guardian.enabled = Some true;
+             computer_use_only = Some false;
+             sandboxed_exec_commands = None;
+           };
+       ]);
   check "legacy_cua_opt_in_and_disabled_feature_preserve_scoring_behavior"
     (List.for_all
        (fun (enabled, required) ->
@@ -1155,31 +1197,91 @@ let () =
            [ ("values", Hooks.Json_array [ Hooks.Json_null ]) ];
        ]);
 
+
   check "hooks_file_rejects_events_outside_hooks_object"
-    (Result.is_error
-       (Surface.decode_hooks_file
-          (parse "[[PreToolUse]]\n[[PreToolUse.hooks]]\ntype = 'command'\ncommand = 'x'\n")));
+    (match
+       Surface.decode_hooks_file
+         (parse
+            "[[SessionStart]]\n[[SessionStart.hooks]]\ntype = 'command'\n\
+             command = 'python3 /tmp/session_start.py'\n")
+     with
+     | Error e -> contains e "unknown field `SessionStart`"
+     | Ok _ -> false);
+
   check "hook_events_deserialize_from_toml_arrays_of_tables"
     (match
        Ext.decode_hooks_toml
          (parse
             "[[PreToolUse]]\nmatcher = '^Bash$'\n\
-             [[PreToolUse.hooks]]\ntype = 'command'\ncommand = 'echo'\n")
+             [[PreToolUse.hooks]]\ntype = 'command'\n\
+             command = 'python3 /tmp/pre.py'\ntimeout = 10\n\
+             statusMessage = 'checking'\nadditionalContextLimit = 4096\n")
      with
-    | Ok hooks -> Ext.hook_handler_count hooks = 1
-    | Error _ -> false);
+     | Ok hooks ->
+         hooks.Ext.state = []
+         && List.map fst hooks.Ext.events = [ "PreToolUse" ]
+         &&
+         (match List.assoc_opt "PreToolUse" hooks.Ext.events with
+          | Some (T.Array [ group ]) ->
+              T.get "matcher" group = Some (T.String "^Bash$")
+              &&
+              (match T.get "hooks" group with
+               | Some (T.Array [ handler ]) ->
+                   T.get "type" handler = Some (T.String "command")
+                   && T.get "command" handler
+                      = Some (T.String "python3 /tmp/pre.py")
+                   && T.get "commandWindows" handler = None
+                   && T.get "timeout" handler = Some (T.Integer 10L)
+                   && T.get "async" handler = None
+                   && T.get "statusMessage" handler
+                      = Some (T.String "checking")
+                   && T.get "onFailure" handler = None
+                   && T.get "additionalContextLimit" handler
+                      = Some (T.Integer 4096L)
+               | _ -> false)
+          | _ -> false)
+     | Error _ -> false);
+
   check "hooks_toml_deserializes_inline_events_and_state_map"
     (match
        Ext.decode_hooks_toml
          (parse
-            "PreToolUse = [{ matcher = 'x', hooks = [{ type = 'command', \
-             command = 'echo' }] }]\n[state.'a']\nenabled = false\n\
-             trusted_hash = 'abc'\n")
+            "[state.'/tmp/hooks.json:pre_tool_use:0:0']\n\
+             enabled = false\ntrusted_hash = 'sha256:abc123'\n\
+             [[PreToolUse]]\nmatcher = '^Bash$'\n\
+             [[PreToolUse.hooks]]\ntype = 'command'\n\
+             command = 'python3 /tmp/pre.py'\n")
      with
-    | Ok hooks ->
-        Ext.hook_handler_count hooks = 1
-        && List.assoc_opt "a" hooks.Ext.state <> None
-    | Error _ -> false);
+     | Ok hooks ->
+         hooks.Ext.state
+         = [
+             ( "/tmp/hooks.json:pre_tool_use:0:0",
+               {
+                 Ext.enabled = Some false;
+                 trusted_hash = Some "sha256:abc123";
+                 trusted_content_hash = None;
+               } );
+           ]
+         && List.map fst hooks.Ext.events = [ "PreToolUse" ]
+         &&
+         (match List.assoc_opt "PreToolUse" hooks.Ext.events with
+          | Some (T.Array [ group ]) ->
+              T.get "matcher" group = Some (T.String "^Bash$")
+              &&
+              (match T.get "hooks" group with
+               | Some (T.Array [ handler ]) ->
+                   T.get "type" handler = Some (T.String "command")
+                   && T.get "command" handler
+                      = Some (T.String "python3 /tmp/pre.py")
+                   && T.get "commandWindows" handler = None
+                   && T.get "timeout" handler = None
+                   && T.get "async" handler = None
+                   && T.get "statusMessage" handler = None
+                   && T.get "onFailure" handler = None
+                   && T.get "additionalContextLimit" handler = None
+               | _ -> false)
+          | _ -> false)
+     | Error _ -> false);
 
   check "managed_hooks_requirements_flatten_hook_events"
     (match
@@ -1336,12 +1438,12 @@ let () =
             "[[skills.config]]\npath = '/skills/a'\nenabled = false\n")
      in
      not (Surface.skill_enabled rules ~path:"/skills/a" ~name:"a"));
+
   check "preserves_name_selectors"
-    (let rules =
-       Surface.skill_rules_from_layers
-         (skill_layers "[[skills.config]]\nname = 'github:yeet'\nenabled = false\n" "")
-     in
-     not (Surface.skill_enabled rules ~path:"/x" ~name:"github:yeet"));
+    (Surface.skill_rules_from_layers
+       (skill_layers
+          "[[skills.config]]\nname = 'github:yeet'\nenabled = false\n" "")
+     = [ { Ext.selector = Ext.By_name "github:yeet"; enabled = false } ]);
   check "preserves_order_across_path_and_name_selectors"
     (let rules =
        Surface.skill_rules_from_layers
@@ -1435,10 +1537,11 @@ let () =
     && (match tui_view "" with
         | Some view -> view.Surface.theme = None
         | None -> false));
+
   check "tui_session_picker_view_deserializes_from_toml"
-    (match tui_view "[tui]\nsession_picker_view = 'list'\n" with
-    | Some view -> view.Surface.session_picker_view = Some "list"
-    | None -> false);
+    (match tui_view "[tui]\nsession_picker_view = 'dense'\n" with
+     | Some view -> view.Surface.session_picker_view = Some "dense"
+     | None -> false);
   check "tui_resume_cwd_deserializes_from_toml"
     ((match tui_view "[tui]\nresume_cwd = 'current'\n" with
      | Some view -> view.Surface.resume_cwd = Some "current"
@@ -1461,9 +1564,15 @@ let () =
        | Some view -> view.Surface.pet_anchor = Some "composer"
        | None -> false));
   
+
   check "tui_pet_anchor_rejects_unknown_value"
-    (tui_view "[tui]\npet_anchor = 'bottom'\n" = None
-    && tui_view "[tui]\npet_anchor = 'bottom-left'\n" = None);
+    (match
+       Surface.decode_tui_config (parse "[tui]\npet_anchor = 'bottom'\n")
+     with
+     | Error e ->
+         contains e "unknown variant `bottom`"
+         && contains e "composer" && contains e "screen-bottom"
+     | Ok _ -> false);
 
   check "empty_tui_table_uses_config_defaults"
     (match tui_view "[tui]\n" with
@@ -1567,12 +1676,11 @@ let () =
        [ "cmd-left"; "command-left"; "super-left" ]);
   check "normalizes_each_stroke_in_a_key_chord"
     (Tui.normalize_keybinding_spec "CTRL-X CTRL-S" = Ok "ctrl-x ctrl-s");
+
   check "deserializes_a_two_stroke_global_key_chord"
-    (Tui.decode_keybindings (T.String "ctrl-x ctrl-s")
-     = Ok (Tui.One "ctrl-x ctrl-s")
-    && keymap_binding "[global]\nopen_transcript = 'ctrl-x ctrl-s'\n"
-         "global" "open_transcript"
-       = Some (Tui.One "ctrl-x ctrl-s"));
+    (keymap_binding "[global]\nopen_transcript = 'ctrl-x ctrl-t'\n" "global"
+       "open_transcript"
+     = Some (Tui.One "ctrl-x ctrl-t"));
   check "keeps_single_keys_and_chords_as_alternative_bindings"
     (match
        Tui.decode_keybindings
@@ -2214,14 +2322,66 @@ let () =
               "same entry" );
             (project, grant, "user or administrator");
           ]);
+
   check "higher_requirements_merge_provider_fields_and_nested_tables"
-    (let merged =
-       Surface.merge_provider_requirements
-         ~higher:(parse "wire_api = 'responses'\n[auth]\ncommand = 'x'\n")
-         ~lower:(parse "base_url = 'https://example.com'\n")
+    (let cloud =
+       Req.Enterprise_managed { id = "req_1"; name = "Gateway" }
      in
-     T.get "base_url" merged = Some (T.String "https://example.com")
-     && T.get "wire_api" merged = Some (T.String "responses"));
+     let low =
+       "model_provider = 'other'\n[model_providers.gateway]\n\
+        name = 'System gateway'\nbase_url = 'https://old.example.test'\n\
+        env_key = 'OLD_KEY'\nsupports_websockets = true\n\
+        [model_providers.gateway.http_headers]\nX-Old = 'no'\n\
+        X-Managed = 'old'\n[model_providers.other]\nname = 'Other provider'\n"
+     in
+     let high =
+       "model_provider = 'gateway'\n[model_providers.gateway]\n\
+        name = 'Managed gateway'\n\
+        base_url = 'https://gateway.example.test/v1'\n\
+        requires_openai_auth = true\n\
+        [model_providers.gateway.http_headers]\nX-Managed = 'yes'\n"
+     in
+     match
+       Req.compose_requirements ~hostname:None
+         [
+           { Req.source = Req.Unknown; contents = low; base_dir = None };
+           { Req.source = cloud; contents = high; base_dir = None };
+         ]
+     with
+     | Ok (Some req) ->
+         Req.field_source req "model_provider" = cloud
+         && T.get_path [ "model_provider" ] req.Req.raw
+            = Some (T.String "gateway")
+         && T.get_path [ "model_providers"; "gateway"; "name" ] req.Req.raw
+            = Some (T.String "Managed gateway")
+         && T.get_path [ "model_providers"; "gateway"; "base_url" ] req.Req.raw
+            = Some (T.String "https://gateway.example.test/v1")
+         && T.get_path
+              [ "model_providers"; "gateway"; "requires_openai_auth" ]
+              req.Req.raw
+            = Some (T.Boolean true)
+         && T.get_path [ "model_providers"; "gateway"; "env_key" ] req.Req.raw
+            = Some (T.String "OLD_KEY")
+         && T.get_path
+              [ "model_providers"; "gateway"; "supports_websockets" ]
+              req.Req.raw
+            = Some (T.Boolean true)
+         && T.get_path
+              [ "model_providers"; "gateway"; "http_headers"; "X-Managed" ]
+              req.Req.raw
+            = Some (T.String "yes")
+         && T.get_path
+              [ "model_providers"; "gateway"; "http_headers"; "X-Old" ]
+              req.Req.raw
+            = Some (T.String "no")
+         && T.get_path [ "model_providers"; "other"; "name" ] req.Req.raw
+            = Some (T.String "Other provider")
+         && (match T.get_path [ "model_providers" ] req.Req.raw with
+             | Some (T.Table entries) ->
+                 List.sort String.compare (List.map fst entries)
+                 = [ "gateway"; "other" ]
+             | _ -> false)
+     | _ -> false);
   check "required_provider_definitions_are_validated_without_local_defaults"
     (Result.is_error (Surface.validate_required_provider (parse ""))
     && Result.is_ok
@@ -2513,23 +2673,22 @@ let () =
     (Surface.permission_selector_precedence ~explicit:None ~legacy:None
        ~executor_available:false
      = ":read-only");
+
   check "set_user_plugin_enabled_writes_plugin_entry"
-    (T.get_path [ "plugins"; "p"; "enabled" ]
-       (Surface.set_user_plugin_enabled (parse "") "p" true)
-     = Some (T.Boolean true));
+    (Surface.set_user_plugin_enabled (parse "") "demo@market" true
+     = parse "[plugins.'demo@market']\nenabled = true\n");
+
   check "set_user_plugin_enabled_preserves_existing_plugin_fields"
-    (let updated =
-       Surface.set_user_plugin_enabled
-         (parse "[plugins.p]\nversion = '1'\n") "p" false
-     in
-     T.get_path [ "plugins"; "p"; "version" ] updated
-     = Some (T.String "1")
-     && T.get_path [ "plugins"; "p"; "enabled" ] updated
-        = Some (T.Boolean false));
+    (Surface.set_user_plugin_enabled
+       (parse "[plugins.'demo@market']\nenabled = false\nsource = '/tmp/plugin'\n")
+       "demo@market" true
+     = parse "[plugins.'demo@market']\nenabled = true\nsource = '/tmp/plugin'\n");
+
   check "clear_user_plugin_removes_empty_plugins_table"
-    (T.get "plugins"
-       (Surface.clear_user_plugin (parse "[plugins.p]\nenabled = true\n") "p")
-     = None);
+    (Surface.clear_user_plugin
+       (parse "[plugins.'demo@market']\nenabled = true\n")
+       "demo@market"
+     = T.Table []);
   check "clear_user_plugin_missing_entry_does_not_create_config"
     (Surface.clear_user_plugin (parse "model = 'x'\n") "p"
      = parse "model = 'x'\n"

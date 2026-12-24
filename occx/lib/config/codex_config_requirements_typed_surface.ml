@@ -1061,6 +1061,84 @@ let into_toml sourced =
 
 (* ---------- constrained construction defaults ---------- *)
 
+(* ManagedHooksRequirementsToml (hook_config.rs) + the managed_hooks
+   ConstrainedWithSource construction in ConfigRequirements::try_from:
+   present only when handler_count > 0, and set() rejects any drift
+   from the sourced value with InvalidValue field_name "hooks". *)
+type managed_hooks_requirements = {
+  managed_dir : string option;
+  windows_managed_dir : string option;
+  hook_events : T.value;
+}
+
+let managed_hooks_handler_count events =
+  List.fold_left
+    (fun acc (_, groups) ->
+      match groups with
+      | T.Array groups ->
+          acc
+          + List.fold_left
+              (fun acc group ->
+                match get "hooks" group with
+                | Some (T.Array handlers) -> acc + List.length handlers
+                | _ -> acc)
+              0 groups
+      | _ -> acc)
+    0 (entries_of events)
+
+let managed_hooks_debug m =
+  let opt = function
+    | Some s -> Printf.sprintf "Some(%S)" s
+    | None -> "None"
+  in
+  Printf.sprintf
+    "ManagedHooksRequirementsToml { managed_dir: %s, \
+     windows_managed_dir: %s, hooks: %s }"
+    (opt m.managed_dir) (opt m.windows_managed_dir)
+    (T.to_string m.hook_events)
+
+let managed_hooks_of_raw ~source raw =
+  match get "hooks" raw with
+  | Some (T.Table entries) ->
+      let events =
+        T.Table
+          (List.filter
+             (fun (k, _) ->
+               k <> "managed_dir" && k <> "windows_managed_dir")
+             entries)
+      in
+      let value =
+        {
+          managed_dir =
+            Option.bind (get "managed_dir" (T.Table entries)) string_of_value;
+          windows_managed_dir =
+            Option.bind
+              (get "windows_managed_dir" (T.Table entries))
+              string_of_value;
+          hook_events = events;
+        }
+      in
+      if managed_hooks_handler_count events = 0 then None
+      else
+        let allowed = managed_hooks_debug value in
+        (match
+           Req.constrained_new value (fun candidate ->
+               if candidate = value then Ok ()
+               else
+                 Error
+                   (Req.Invalid_value
+                      {
+                        field_name = "hooks";
+                        candidate = managed_hooks_debug candidate;
+                        allowed;
+                        requirement_source = source;
+                      }))
+         with
+        | Ok constrained ->
+            Some { Req.constrained; source = Some source }
+        | Error _ -> None)
+  | _ -> None
+
 type constrained_view = {
   approval_default : string;
   approval_allowed : string list option;
@@ -1503,6 +1581,86 @@ type exec_prefix_rule = {
   justification : string option;
 }
 
+(* RequirementsExecPolicyToml raw parse (requirements_exec_policy.rs):
+   pattern tokens keep token/any_of alternatives unexpanded,
+   canonical_matching defaults false, decision is the kebab-case
+   enum (allow/prompt/prompt-user/forbidden) or absent. *)
+type exec_policy_pattern_token = {
+  token : string option;
+  any_of : string list option;
+}
+
+type exec_policy_prefix_rule_toml = {
+  canonical_matching : bool;
+  toml_pattern : exec_policy_pattern_token list;
+  toml_decision : string option;
+  toml_justification : string option;
+}
+
+let decode_exec_policy_toml raw =
+  let rules =
+    match get "rules" raw with Some rules -> rules | None -> raw
+  in
+  match get "prefix_rules" rules with
+  | Some (T.Array items) ->
+      let rec go acc = function
+        | [] -> Ok (List.rev acc)
+        | item :: rest -> (
+            let pattern =
+              match get "pattern" item with
+              | Some (T.Array tokens) ->
+                  Some
+                    (List.map
+                       (fun token ->
+                         {
+                           token =
+                             Option.bind (get "token" token) string_of_value;
+                           any_of =
+                             Option.bind (get "any_of" token)
+                               string_list_of_value;
+                         })
+                       tokens)
+              | _ -> None
+            in
+            let decision =
+              match get "decision" item with
+              | None -> Ok None
+              | Some (T.String decision)
+                when List.mem decision
+                       [ "allow"; "prompt"; "prompt-user"; "forbidden" ] ->
+                  Ok (Some decision)
+              | Some (T.String other) ->
+                  Error
+                    (Printf.sprintf
+                       "unknown variant `%s`, expected one of `allow`, \
+                        `prompt`, `prompt-user`, `forbidden`"
+                       other)
+              | Some _ -> Error "invalid type for `decision`"
+            in
+            match (pattern, decision) with
+            | Some pattern, Ok decision ->
+                go
+                  ({
+                     canonical_matching =
+                       Option.value
+                         (Option.bind
+                            (get "canonical_matching" item)
+                            bool_of_value)
+                         ~default:false;
+                     toml_pattern = pattern;
+                     toml_decision = decision;
+                     toml_justification =
+                       Option.bind (get "justification" item)
+                         string_of_value;
+                   }
+                  :: acc)
+                  rest
+            | None, _ -> Error "missing field `pattern`"
+            | _, Error e -> Error e)
+      in
+      go [] items
+  | _ -> Error "missing field `prefix_rules`"
+
 let decode_exec_policy ~source raw =
   let fail reason =
     Error
@@ -1550,14 +1708,14 @@ let decode_exec_policy ~source raw =
                 then
                   fail
                     (Printf.sprintf
-                       "rules prefix_rule at index %d has an empty                         justification"
+                       "rules prefix_rule at index %d has an empty justification"
                        index)
                 else
                   match get "decision" item with
                   | None ->
                       fail
                         (Printf.sprintf
-                           "rules prefix_rule at index %d is missing a                             decision"
+                           "rules prefix_rule at index %d is missing a decision"
                            index)
                   | Some (T.String "allow") ->
                       fail

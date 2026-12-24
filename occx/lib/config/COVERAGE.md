@@ -5311,3 +5311,94 @@ tail is now dominated by async transport tests (policy fetch
 credential replacement, production loader refresh timing) whose
 decision semantics are pinned through injected surfaces; root
 consumption of some surfaces stays cli/root.
+
+## Completeness deepening round 8 (2026-12-24)
+
+Registry recheck name-by-name against upstream 52baeae (scripted,
+config + cloud-config + model-provider-info): 640/640 upstream test
+fns registered exactly once (upstream 147, requirements 160, loader
+92, misc 135, cloud 59, model-provider 47); remaining unregistered
+0, blocked 0, duplicates 0.  (The scripted cross-check's four
+apparent extras are scanner artifacts -- a "{" string literal in
+cache_tests.rs unbalances its brace counter; all four fns exist
+upstream.)
+
+65 shallow pins deepened to upstream assertion semantics (weakest
+upstream-body/pin ratio first): requirements 27 (browser/computer
+leaf matrix x22, feature requirements exact table+source, hooks
+append/conflict exact groups+error sources, inactive hook-dir
+conflicts both active fields, regular TOML merge recursion,
+network-map merge incl. case-variant domains, marketplace
+allowed-sources merge, browser bypass + webmcp precedence matrices,
+blank guardian override with sources, missing-decision index,
+managed-hooks drift, exec-policy parse/evaluation, remote-sandbox
+first-match can_set error exact, auto-review union order +
+composite source, workspace announcements unicode lengths + clear,
+network surfaces agree/conflict/shadowed, list replacements keyed
+hosts, app merge descending exact tables), loader 14 (cloud layer
+stack order, codex-home not a project layer, project layer
+without config x3 trust states, dot-codex layer identity,
+closest-cwd order incl. .hg markers, forced preference redaction
+x2 keys, session MCP replacement restore/clear, layer iterators
+enabled vs all, shell-policy validation exact message + malformed
+x4 + representation-sensitive, header-helper grant rejection,
+posix trust lookup alias order/case, unforced-during-read x2x2),
+misc 13 (provider requirements field/nested merge exact, hooks
+file unknown-field, extension headers templates/disablement, hook
+events + state map exact defaults, plugin set/clear exact tables,
+guardian required-model CUA preservation, skill name selector,
+two-stroke chord ctrl-x ctrl-t, pet-anchor variant error),
+upstream 9 (legacy merge decode-of-merged x4, provider aws/auth
+error prefixes, tools experimental input, shell mixed legacy/
+filters message, memories clamp full default), cloud 2 (refresh
+interval timeout->non-timeout sequence, unauthorized recovery
+identity update).
+
+Production fixes from the deepened pins:
+- compose_requirements takes hook_directory_field (upstream
+  compose_requirements_for_hostname_and_hook_directory): the
+  inactive hook directory no longer conflicts, whichever field is
+  active; conflict errors name hooks.windows_managed_dir too.
+- auto_review field source is the composite of only the layers
+  contributing a new required slug (AutoReviewModelsMergeState);
+  an empty required_on_models layer contributes no source.
+- State.layers_low_to_high/high_to_low yield enabled layers only
+  (upstream state.rs); all_layers_* include disabled.  New
+  with_session_config (precedence-partition insert) and
+  with_session_mcp_servers/with_session_section (highest session
+  layer gains the section, others lose it, empty table restores
+  inherited servers) with http_headers_helper_env_vars grant
+  validation (user/administrator layers only, URL + absolute
+  helper in the same entry, valid env names).
+- ManagedHooksRequirementsToml constrained construction
+  (typed surface): present only when handler_count > 0, set()
+  drift rejects with InvalidValue field_name "hooks" and the
+  sourced requirement source.
+- RequirementsExecPolicyToml raw parse (typed surface): pattern
+  token/any_of alternatives unexpanded, canonical_matching
+  default, kebab-case decision enum.
+- ProjectTrustLookup::from_paths semantics: cwd keys before
+  repo-root keys, canonical before original, posix case-sensitive,
+  trust-less entry still wins.
+- pet_anchor unknown-variant error lists composer/screen-bottom;
+  exec-policy missing-decision/justification messages lose stray
+  continuation spaces.
+
+ococ overlap registration (registration only, no linking): the
+deepened surfaces (requirements composition sources, hook
+directory fields, session MCP replacement, header-helper grants,
+guardian CUA allowance, cloud refresh intervals) have no ococ
+counterpart beyond the topic-only overlaps registered in round 7;
+no verified-code reuse was available this round.
+
+Build + tests green (dune -j 2, separate build dir + TMPDIR in
+workspace; /tmp was full from concurrent tracks): config_test
+241, upstream 147 (146 consistent / 1 drift / 0 blocked),
+requirements 160/160, loader 92/92, misc 135/135, cloud 59/59,
+model-provider 47/47.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: async transport / OAuth session manager /
+production-loader timing stay with their owning tracks (decision
+semantics pinned through injected surfaces); root consumption of
+some surfaces stays cli/root; the weakest-ratio tail is now
+mostly pins whose upstream body is setup-heavy but whose
+assertions are already exact.

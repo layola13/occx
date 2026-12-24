@@ -1100,21 +1100,22 @@ let () =
      | Ok payload -> payload.bundle = test_bundle
      | Error _ -> false);
 
+
   check "get_bundle_recovers_after_unauthorized_reload_updates_cache_identity"
     (let home = temp_home () in
-     let new_identity = (Some "user-12345", Some "account-99999") in
-     let service, requests, _, _, _ =
+     let new_identity = (Some "user-99999", Some "account-12345") in
+     let service, requests, recovers, _, _ =
        make_service ~home ~auth:business_auth
          ~responses:[ unauthorized; Ok test_bundle ]
          ~recover:[ Ok (true, new_identity) ] ()
      in
      C.service_load_startup service = Ok (Some test_bundle)
-     && !requests = 2
+     && !requests = 2 && !recovers = 1
      &&
      match
        C.cache_load (C.cache_new home)
-         ~chatgpt_user_id:(Some "user-12345")
-         ~account_id:(Some "account-99999")
+         ~chatgpt_user_id:(Some "user-99999")
+         ~account_id:(Some "account-12345")
          ~now:(C.rfc3339_of_unix_time now0)
      with
      | Ok payload -> payload.bundle = test_bundle
@@ -1257,21 +1258,33 @@ let () =
      && C.service_get_latest service = Ok (Some test_bundle)
      && C.service_refresh_interval_secs service
         = C.cloud_config_bundle_cache_refresh_interval_secs);
+
   check "production_loader_restores_normal_refresh_interval_after_non_timeout_error"
     (let home = temp_home () in
-     let service, _, _, _, _ = eligible_service home [ Ok test_bundle ] in
-     service.C.service_latest <-
-       Some
-         {
-           C.snapshot_bundle =
-             Error (C.load_error C.Request_failed (Some 500) "failed");
-           snapshot_binding = None;
-           snapshot_config_server = None;
-         };
+     let service, requests, _, _, _ =
+       eligible_service home [ Ok test_bundle ]
+     in
+     let set_latest bundle =
+       service.C.service_latest <-
+         Some
+           {
+             C.snapshot_bundle = bundle;
+             snapshot_binding = None;
+             snapshot_config_server = None;
+           }
+     in
+     (* startup timeout: fast retry interval *)
+     set_latest (Error (C.load_error C.Timeout None "timed out"));
      C.service_refresh_interval_secs service
-     = C.cloud_config_bundle_cache_refresh_interval_secs
+     = C.cloud_config_bundle_timeout_retry_interval_secs
+     (* non-timeout error replaces it: normal interval restored *)
+     && (set_latest
+           (Error (C.load_error C.Invalid_bundle None "invalid bundle"));
+         C.service_refresh_interval_secs service
+         = C.cloud_config_bundle_cache_refresh_interval_secs)
      && C.service_refresh_once service
      && C.service_get_latest service = Ok (Some test_bundle)
+     && !requests = 1
      && C.service_refresh_interval_secs service
         = C.cloud_config_bundle_cache_refresh_interval_secs);
   check "production_loader_refreshes_later_configs_and_preserves_failed_refreshes"

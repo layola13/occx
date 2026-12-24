@@ -3708,14 +3708,18 @@ let hook_event_names =
     ("Interrupt", "interrupt");
   ]
 
-let compose_hooks_requirements layers merged =
+type hook_directory_field = Managed_dir | Windows_managed_dir
+
+let compose_hooks_requirements ?(hook_directory_field = Managed_dir) layers
+    merged =
   let high_to_low = List.rev layers in
   let result =
     List.fold_left
       (fun acc (layer, value) ->
         match acc with
         | Error _ as e -> e
-        | Ok (managed_dir, managed_source, windows_dir, events) -> (
+        | Ok (managed_dir, managed_source, windows_dir, windows_source, events)
+          -> (
             match T.get "hooks" value with
             | Some (T.Table _ as hooks) ->
                 let incoming_managed =
@@ -3745,14 +3749,28 @@ let compose_hooks_requirements layers merged =
                   && incoming_events = []
                 then acc
                 else
-                  (match (managed_dir, incoming_managed) with
+                  let active_existing, active_source, active_incoming,
+                      active_field =
+                    match hook_directory_field with
+                    | Managed_dir ->
+                        ( managed_dir,
+                          managed_source,
+                          incoming_managed,
+                          "hooks.managed_dir" )
+                    | Windows_managed_dir ->
+                        ( windows_dir,
+                          windows_source,
+                          incoming_windows,
+                          "hooks.windows_managed_dir" )
+                  in
+                  (match (active_existing, active_incoming) with
                   | Some existing, Some incoming when existing <> incoming ->
                       Error
                         (Conflict_error
                            {
-                             field = "hooks.managed_dir";
+                             field = active_field;
                              existing_source =
-                               Option.value managed_source
+                               Option.value active_source
                                  ~default:layer.source;
                              incoming_source = layer.source;
                              message =
@@ -3766,10 +3784,11 @@ let compose_hooks_requirements layers merged =
                             (incoming_managed, Some layer.source)
                         | _ -> (managed_dir, managed_source)
                       in
-                      let windows_dir =
-                        match windows_dir with
-                        | None -> incoming_windows
-                        | some -> some
+                      let windows_dir, windows_source =
+                        match (windows_dir, incoming_windows) with
+                        | None, Some _ ->
+                            (incoming_windows, Some layer.source)
+                        | _ -> (windows_dir, windows_source)
                       in
                       let events =
                         List.fold_left
@@ -3782,14 +3801,19 @@ let compose_hooks_requirements layers merged =
                             :: List.filter (fun (e, _) -> e <> event) events)
                           events incoming_events
                       in
-                      Ok (managed_dir, managed_source, windows_dir, events))
+                      Ok
+                        ( managed_dir,
+                          managed_source,
+                          windows_dir,
+                          windows_source,
+                          events ))
             | _ -> acc))
-      (Ok (None, None, None, []))
+      (Ok (None, None, None, None, []))
       high_to_low
   in
   match result with
   | Error _ as e -> e
-  | Ok (managed_dir, _, windows_dir, events) ->
+  | Ok (managed_dir, _, windows_dir, _, events) ->
       if managed_dir = None && windows_dir = None && events = [] then
         Ok (table_remove_key "hooks" merged)
       else
@@ -3939,7 +3963,8 @@ let compose_otel_requirements layers merged =
    Codex_config_merge.  Domain exceptions transcribed: rules.prefix_rules
    and auto_review.required_on_models union high-priority-first,
    permissions.filesystem.deny_read union high-priority-first. *)
-let compose_requirements ?(bootstrap = false) ?resolution ~hostname layers =
+let compose_requirements ?(bootstrap = false) ?resolution
+    ?(hook_directory_field = Managed_dir) ~hostname layers =
   let parsed =
     List.fold_left
       (fun acc layer ->
@@ -4120,7 +4145,9 @@ let compose_requirements ?(bootstrap = false) ?resolution ~hostname layers =
                       (credential_permissions_to_toml credentials))
                   merged profile_credentials
               in
-              (match compose_hooks_requirements layers merged with
+              (match
+                compose_hooks_requirements ~hook_directory_field layers merged
+              with
               | Error _ as e -> e
               | Ok merged -> (
                   match
@@ -4182,8 +4209,50 @@ let compose_requirements ?(bootstrap = false) ?resolution ~hostname layers =
                                       layers
                                   in
                                   let source =
-                                    match List.rev matching with
-                                    | [] -> default_source
+                                    if field = "auto_review" then
+                                      (* AutoReviewModelsMergeState
+                                         (models.rs): the source
+                                         composite covers only layers
+                                         that contribute a new slug,
+                                         high-to-low; an empty
+                                         required_on_models layer
+                                         contributes nothing. *)
+                                      let _, contributors =
+                                        List.fold_left
+                                          (fun (seen, contributors)
+                                               (source, value) ->
+                                            let slugs =
+                                              match
+                                                T.get "required_on_models"
+                                                  value
+                                              with
+                                              | Some (T.Array xs) ->
+                                                  List.filter_map
+                                                    (function
+                                                      | T.String s -> Some s
+                                                      | _ -> None)
+                                                    xs
+                                              | _ -> []
+                                            in
+                                            let fresh =
+                                              List.filter
+                                                (fun slug ->
+                                                  not (List.mem slug seen))
+                                                slugs
+                                            in
+                                            if fresh = [] then
+                                              (seen, contributors)
+                                            else
+                                              ( seen @ fresh,
+                                                contributors @ [ source ] ))
+                                          ([], []) (List.rev matching)
+                                      in
+                                      match contributors with
+                                      | [] -> default_source
+                                      | _ -> composite_source contributors
+                                    else
+                                      match List.rev matching with
+                                      | [] -> default_source
                                     | (winning_source, winning_value) :: _ ->
                                         if
                                           List.mem field

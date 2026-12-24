@@ -408,8 +408,15 @@ type config_layer_stack = {
   user_config_generation : int64;
 }
 
-let layers_low_to_high stack = stack.layers
-let layers_high_to_low stack = List.rev stack.layers
+(* state.rs iterators: layers_* yield enabled layers only,
+   all_layers_* include disabled ones. *)
+let all_layers_low_to_high stack = stack.layers
+let all_layers_high_to_low stack = List.rev stack.layers
+
+let layers_low_to_high stack =
+  List.filter (fun entry -> not (layer_is_disabled entry)) stack.layers
+
+let layers_high_to_low stack = List.rev (layers_low_to_high stack)
 
 let effective_config stack =
   List.fold_left
@@ -417,6 +424,139 @@ let effective_config stack =
       if layer_is_disabled entry then acc
       else Codex_config_merge.merge_toml_values acc entry.config)
     (T.Table []) stack.layers
+
+(* with_session_config (state.rs): insert a SessionFlags layer after
+   every layer whose precedence is <= SessionFlags. *)
+let with_session_config stack config =
+  let session_precedence = L.precedence L.Session_flags in
+  let rec insert acc = function
+    | [] -> List.rev (layer_entry L.Session_flags config :: acc)
+    | entry :: rest when L.precedence entry.name <= session_precedence ->
+        insert (entry :: acc) rest
+    | rest -> List.rev acc @ (layer_entry L.Session_flags config :: rest)
+  in
+  { stack with layers = insert [] stack.layers }
+
+(* with_session_section / with_session_mcp_servers (state.rs):
+   the highest enabled session layer gains the section, every other
+   enabled session layer loses it; with no session layer a new one
+   carrying only the section is inserted.  An empty mcp_servers
+   table therefore restores inherited servers. *)
+let with_session_section stack key value =
+  let is_session entry =
+    entry.name = L.Session_flags && not (layer_is_disabled entry)
+  in
+  let session_index =
+    List.fold_left
+      (fun acc (index, entry) -> if is_session entry then Some index else acc)
+      None
+      (List.mapi (fun index entry -> (index, entry)) stack.layers)
+  in
+  match session_index with
+  | None -> Ok (with_session_config stack (T.Table [ (key, value) ]))
+  | Some session_index ->
+      let rec go index acc = function
+        | [] -> Ok { stack with layers = List.rev acc }
+        | entry :: rest ->
+            if not (is_session entry) then go (index + 1) (entry :: acc) rest
+            else
+              match entry.config with
+              | T.Table entries ->
+                  let entries =
+                    if index = session_index then
+                      (key, value)
+                      :: List.filter (fun (k, _) -> k <> key) entries
+                    else List.filter (fun (k, _) -> k <> key) entries
+                  in
+                  go (index + 1)
+                    (layer_entry L.Session_flags (T.Table entries) :: acc)
+                    rest
+              | _ -> Error "session config must be a table"
+      in
+      go 0 [] stack.layers
+
+(* validate_http_headers_helper_grants (mcp_header_helper.rs):
+   a non-empty http_headers_helper_env_vars list is a grant that
+   only user/administrator layers may make, with URL and absolute
+   helper path in the same entry and valid env var names. *)
+let validate_http_headers_helper_grants entry =
+  match T.get "mcp_servers" entry.config with
+  | Some (T.Table servers) ->
+      let accepts =
+        match entry.name with
+        | L.User _ | L.System _ | L.Enterprise_managed _ | L.Mdm _
+        | L.Legacy_managed_config_toml_from_file _
+        | L.Legacy_managed_config_toml_from_mdm ->
+            true
+        | L.Packaged_defaults _ | L.Project _ | L.Session_flags -> false
+      in
+      let rec go = function
+        | [] -> Ok ()
+        | (name, server) :: rest -> (
+            let names =
+              match T.get "http_headers_helper_env_vars" server with
+              | Some (T.Array []) -> None
+              | other -> other
+            in
+            match names with
+            | None -> go rest
+            | Some names ->
+                let error reason =
+                  Error
+                    (Printf.sprintf
+                       "mcp_servers.%s.http_headers_helper_env_vars %s in %s"
+                       name reason
+                       (L.format_config_layer_source entry.name
+                          L.config_toml_file))
+                in
+                if not accepts then
+                  error "requires user or administrator config"
+                else if
+                  (match T.get "url" server with
+                   | Some (T.String _) -> false
+                   | _ -> true)
+                  || (match T.get "http_headers_helper" server with
+                      | Some (T.String path) ->
+                          not (String.starts_with ~prefix:"/" path)
+                      | _ -> true)
+                then
+                  error
+                    "requires a URL and an absolute helper path in the \
+                     same entry"
+                else if
+                  match names with
+                  | T.Array xs ->
+                      not
+                        (List.for_all
+                           (function
+                             | T.String name ->
+                                 name <> ""
+                                 && not (String.contains name '=')
+                                 && not (String.contains name '\x00')
+                             | _ -> false)
+                           xs)
+                  | _ -> true
+                then
+                  error "must be a list of valid environment variable names"
+                else go rest)
+      in
+      go servers
+  | _ -> Ok ()
+
+let with_session_mcp_servers stack servers =
+  match with_session_section stack "mcp_servers" servers with
+  | Error _ as e -> e
+  | Ok updated ->
+      let rec validate = function
+        | [] -> Ok updated
+        | entry :: rest ->
+            if layer_is_disabled entry then validate rest
+            else
+              match validate_http_headers_helper_grants entry with
+              | Ok () -> validate rest
+              | Error _ as e -> e
+      in
+      validate updated.layers
 
 (* origins: dotted leaf path -> layer source that last set it.
    Credential-provider leaves under features.network_proxy.credentials

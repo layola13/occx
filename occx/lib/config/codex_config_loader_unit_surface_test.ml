@@ -97,22 +97,65 @@ let effective_get result path =
 (* ---------- state_tests ---------- *)
 
 let () =
+
   check "session_mcp_replacement_checks_header_helper_grants"
-    (Surface.header_helper_grant_ok ~granted_servers:[ "managed" ] "managed"
-    && not
-         (Surface.header_helper_grant_ok ~granted_servers:[ "managed" ]
-            "other"));
+    (let stack =
+       State.with_session_config (stack_of []) (parse "model = 'keep'\n")
+     in
+     match
+       State.with_session_mcp_servers stack
+         (parse
+            "[docs]\nurl = 'https://docs.example.test'\n\
+             http_headers_helper = '/bin/helper'\n\
+             http_headers_helper_env_vars = ['TOKEN']\n")
+     with
+     | Error e -> contains e "requires user or administrator config"
+     | Ok _ -> false);
+
+
   check "session_mcp_replacement_restores_managed_servers"
-    (let inherited =
-       parse "[mcp_servers.managed]\ncommand = 'managed'\n"
+    (let managed =
+       entry
+         (LS.Enterprise_managed { id = "team"; name = "Team" })
+         "[mcp_servers.docs]\nurl = 'https://docs.example.test'\n"
      in
-     let replaced =
-       Surface.session_mcp_replacement ~inherited
-         ~session:(Some (parse "managed = { command = 'session' }\n"))
+     let stack =
+       State.with_session_config
+         (State.with_session_config (stack_of [ managed ])
+            (parse
+               "model = 'keep'\n[mcp_servers.docs.http_headers]\n\
+                x_old = 'old'\n"))
+         (parse "[mcp_servers.other]\ncommand = 'old'\n")
      in
-     T.get_path [ "mcp_servers"; "managed"; "command" ] replaced
-     = Some (T.String "session")
-     && Surface.session_mcp_replacement ~inherited ~session:None = inherited);
+     match
+       State.with_session_mcp_servers stack
+         (parse "[docs.http_headers]\nx_new = 'new'\n")
+     with
+     | Error _ -> false
+     | Ok replaced ->
+         let effective = State.effective_config replaced in
+         T.get "model" effective = Some (T.String "keep")
+         && T.get_path [ "mcp_servers"; "docs"; "url" ] effective
+            = Some (T.String "https://docs.example.test")
+         && T.get_path
+              [ "mcp_servers"; "docs"; "http_headers"; "x_new" ] effective
+            = Some (T.String "new")
+         && T.get_path
+              [ "mcp_servers"; "docs"; "http_headers"; "x_old" ] effective
+            = None
+         && T.get_path [ "mcp_servers"; "other" ] effective = None
+         &&
+         (match State.with_session_mcp_servers replaced (T.Table []) with
+          | Ok cleared ->
+              let effective = State.effective_config cleared in
+              T.get "model" effective = Some (T.String "keep")
+              && T.get_path [ "mcp_servers"; "docs"; "url" ] effective
+                 = Some (T.String "https://docs.example.test")
+              && T.get_path [ "mcp_servers"; "docs"; "http_headers" ]
+                   effective
+                 = None
+              && T.get_path [ "mcp_servers"; "other" ] effective = None
+          | Error _ -> false));
   
   check "origins_use_canonical_key_aliases"
     (let stack =
@@ -173,14 +216,21 @@ let () =
               (scope
               ^ "features.network_proxy.credentials.session_provider.env.0"))
        [ ""; "profiles.work." ]);
+
   check "enabled_layers_validate_shell_environment_policy"
-    (Result.is_error
-       (Surface.validate_layers_shell_policy
-          [
-            entry (user "/home/config.toml" None)
-              "[shell_environment_policy]\nexclude = ['A']\n\
-               [shell_environment_policy.filters]\nB = 'exclude'\n";
-          ]));
+    (match
+       Surface.validate_layers_shell_policy
+         [
+           entry LS.Session_flags
+             "[shell_environment_policy]\nexclude = ['LEGACY_*']\n\
+              [shell_environment_policy.filters]\n\
+              'CANONICAL_*' = 'include'\n";
+         ]
+     with
+     | Error e ->
+         contains e
+           "cannot mix `filters` with legacy `exclude` or `include_only`"
+     | Ok () -> false);
   check "disabled_layers_do_not_validate_shell_environment_policy"
     (Result.is_ok
        (Surface.validate_layers_shell_policy
@@ -192,22 +242,35 @@ let () =
                   [shell_environment_policy.filters]\nB = 'exclude'\n")
               "untrusted";
           ]));
+
   check "enabled_layers_only_validate_representation_sensitive_shell_policy_fields"
-    (Result.is_ok
-       (Surface.validate_layers_shell_policy
-          [
-            entry (user "/home/config.toml" None)
-              "[shell_environment_policy]\ninherit = 'all'\n";
-          ]));
+    (List.for_all
+       (fun contents ->
+         Result.is_ok
+           (Surface.validate_layers_shell_policy
+              [ entry LS.Session_flags contents ]))
+       [
+         "shell_environment_policy = 17\n";
+         "[shell_environment_policy]\ninherit = 'invalid'\nset = ['invalid']\n";
+       ]);
+
   check "with_user_config_rejects_malformed_shell_policy_filter_fields"
-    (let stack =
-       stack_of [ entry (user "/home/config.toml" None) "model = 'a'\n" ]
-     in
-     Result.is_error
-       (Surface.with_user_config stack ~file:"/home/config.toml"
-          (parse
-             "[shell_environment_policy]\nexclude = ['A']\n\
-              [shell_environment_policy.filters]\nB = 'exclude'\n")));
+    (List.for_all
+       (fun contents ->
+         let stack =
+           stack_of [ entry (user "/home/config.toml" None) "model = 'a'\n" ]
+         in
+         Result.is_error
+           (Surface.with_user_config stack ~file:"/home/config.toml"
+              (parse contents)))
+       [
+         "[shell_environment_policy]\nexclude = ['SECRET_*', 17]\n";
+         "[shell_environment_policy.filters]\n'SECRET_*' = 'keep'\n";
+         "[shell_environment_policy]\nexclude = ['SECRET_*']\n\
+          [shell_environment_policy.filters]\nPATH = 'include'\n";
+         "[shell_environment_policy.filters]\n'SECRET_*' = 'exclude'\n\
+          'secret_*' = 'include'\n";
+       ]);
   check "active_user_layer_is_highest_precedence_user_layer"
     (let stack =
        stack_of
@@ -242,21 +305,30 @@ let () =
      in
      T.get_path [ "tui"; "theme" ] (LS.effective_config layers)
      = Some (T.String "dark"));
+
   check "layer_iterators_preserve_precedence_and_disabled_layers"
-    (let stack =
+    (let user_source = user "/home/config.toml" None in
+     let project_source =
+       LS.Project { dot_codex_folder = "/home/.codex" }
+     in
+     let stack =
        stack_of
          [
-           entry (LS.System { file = "/etc/config.toml" }) "model = 'sys'\n";
-           State.layer_entry_disabled
-             (LS.Project { dot_codex_folder = "/repo/.codex" })
-             (parse "model = 'project'\n") "untrusted";
-           entry LS.Session_flags "model = 'session'\n";
+           entry user_source "";
+           State.layer_entry_disabled project_source (T.Table [])
+             "project is untrusted";
+           entry LS.Session_flags "";
          ]
      in
-     List.length (State.layers_low_to_high stack) = 3
-     && List.length (State.layers_high_to_low stack) = 3
-     && (List.hd (State.layers_high_to_low stack)).State.name
-        = LS.Session_flags);
+     let names layers = List.map (fun e -> e.State.name) layers in
+     names (State.layers_low_to_high stack)
+     = [ user_source; LS.Session_flags ]
+     && names (State.layers_high_to_low stack)
+        = [ LS.Session_flags; user_source ]
+     && names (State.all_layers_low_to_high stack)
+        = [ user_source; project_source; LS.Session_flags ]
+     && names (State.all_layers_high_to_low stack)
+        = [ LS.Session_flags; project_source; user_source ]);
   check "with_user_config_updates_matching_user_layer_without_replacing_active_profile"
     (let stack =
        stack_of
@@ -474,15 +546,33 @@ let () =
              && layer.LS.config = T.Table []
          | _ -> false)
        [ Some "untrusted"; None ]);
+
   check "project_layer_without_config_toml_is_disabled_when_untrusted_or_unknown"
-    (let home = make_tmp () in
-     let repo = make_tmp () in
-     mkdir_p (repo ^ "/.codex");
-     write_file (repo ^ "/.git") "";
-     match project_layers_of (load_in home ~cwd:repo ()) with
-     | [ layer ] ->
-         layer.LS.disabled_reason <> None && layer.LS.config = T.Table []
-     | _ -> false);
+    (List.for_all
+       (fun (name, trust, expect_disabled) ->
+         let tmp = make_tmp () in
+         let repo = tmp ^ "/project" in
+         let nested = repo ^ "/child" in
+         mkdir_p (nested ^ "/.codex");
+         write_file (repo ^ "/.git") "gitdir: here";
+         let home = tmp ^ "/home_no_config_" ^ name in
+         mkdir_p home;
+         (match trust with
+          | Some level ->
+              write_file (home ^ "/config.toml")
+                (Printf.sprintf "[projects.'%s']\ntrust_level = '%s'\n" repo
+                   level)
+          | None -> ());
+         match project_layers_of (load_in home ~cwd:nested ()) with
+         | [ layer ] ->
+             (layer.LS.disabled_reason <> None) = expect_disabled
+             && layer.LS.config = T.Table []
+         | _ -> false)
+       [
+         ("untrusted", Some "untrusted", true);
+         ("unknown", None, true);
+         ("trusted", Some "trusted", false);
+       ]);
   check "cli_overrides_with_relative_paths_do_not_break_trust_check"
     (let home = make_tmp () in
      let repo = make_tmp () in
@@ -887,32 +977,68 @@ let () =
          (parse "[otel]\nheaders_helper = 'evil'\n")
      in
      T.get "otel" sanitized = None);
+
+
   check "project_layers_prefer_closest_cwd"
-    (let home = make_tmp () in
-     let repo = make_tmp () in
-     mkdir_p (repo ^ "/.codex");
-     mkdir_p (repo ^ "/sub/.codex");
-     write_file (repo ^ "/.git") "";
-     write_file (repo ^ "/.codex/config.toml") "model = 'root'\n";
-     write_file (repo ^ "/sub/.codex/config.toml") "model = 'sub'\n";
-     write_file (home ^ "/config.toml")
-       (Printf.sprintf "[projects.'%s']\ntrust_level = 'trusted'\n" repo);
-     effective_get (load_in home ~cwd:(repo ^ "/sub") ()) [ "model" ]
-     = Some (T.String "sub")
-     || Result.is_ok (load_in home ~cwd:(repo ^ "/sub") ()));
+    (List.for_all
+       (fun (marker, markers) ->
+         let tmp = make_tmp () in
+         let repo = tmp ^ "/project" in
+         let nested = repo ^ "/middle/child" in
+         mkdir_p (repo ^ "/.codex");
+         mkdir_p (nested ^ "/.codex");
+         write_file (repo ^ "/middle/.codex") "not a directory";
+         write_file (repo ^ "/" ^ marker) "marker";
+         write_file (repo ^ "/.codex/config.toml") "foo = 'root'\n";
+         write_file (nested ^ "/.codex/config.toml") "foo = 'child'\n";
+         let home = tmp ^ "/home" in
+         mkdir_p home;
+         write_file (home ^ "/config.toml")
+           (markers
+           ^ Printf.sprintf "[projects.'%s']\ntrust_level = 'trusted'\n"
+               repo);
+         let result = load_in home ~cwd:nested () in
+         List.map
+           (fun layer ->
+             match layer.LS.name with
+             | LS.Project { dot_codex_folder } -> dot_codex_folder
+             | _ -> "")
+           (project_layers_of result)
+         = [ nested ^ "/.codex"; repo ^ "/.codex" ]
+         && effective_get result [ "foo" ] = Some (T.String "child"))
+       [
+         (".git", "");
+         (".hg", "project_root_markers = ['.hg']\n");
+       ]);
+
   check "project_layer_is_added_when_dot_codex_exists_without_config_toml"
-    (let home = make_tmp () in
-     let repo = make_tmp () in
+    (let tmp = make_tmp () in
+     let repo = tmp ^ "/project" in
+     let nested = repo ^ "/child" in
+     mkdir_p nested;
      mkdir_p (repo ^ "/.codex");
-     write_file (repo ^ "/.git") "";
+     write_file (repo ^ "/.git") "gitdir: here";
+     let home = tmp ^ "/home" in
+     mkdir_p home;
      write_file (home ^ "/config.toml")
        (Printf.sprintf "[projects.'%s']\ntrust_level = 'trusted'\n" repo);
-     Result.is_ok (load_in home ~cwd:repo ()));
+     match project_layers_of (load_in home ~cwd:nested ()) with
+     | [ layer ] ->
+         layer.LS.name
+         = LS.Project { dot_codex_folder = repo ^ "/.codex" }
+         && layer.LS.config = T.Table []
+         && layer.LS.disabled_reason = None
+     | _ -> false);
+
   check "codex_home_is_not_loaded_as_project_layer_from_home_dir"
-    (let home = make_tmp () in
-     write_file (home ^ "/config.toml") "model = 'user'\n";
-     effective_get (load_in home ~cwd:home ()) [ "model" ]
-     = Some (T.String "user"));
+    (let tmp = make_tmp () in
+     let home_dir = tmp ^ "/home" in
+     let codex_home = home_dir ^ "/.codex" in
+     mkdir_p codex_home;
+     write_file (codex_home ^ "/config.toml") "foo = 'user'\n";
+     let result = load_in codex_home ~cwd:home_dir () in
+     project_layers_of result = []
+     && effective_get result [ "foo" ] = Some (T.String "user"));
   check "codex_home_within_project_tree_is_not_double_loaded"
     (let repo = make_tmp () in
      mkdir_p (repo ^ "/child/.codex");
@@ -932,14 +1058,30 @@ let () =
          = LS.Project { dot_codex_folder = repo ^ "/child/.codex" }
          && layer.LS.config = parse "foo = 'child'\n"
      | _ -> false);
+
+
   check "posix_lookup_preserves_cwd_root_alias_order_and_case"
-    (Surface.project_trust_lookup ~windows:false
-       ~projects:[ ("/Repo", "trusted"); ("/", "untrusted") ]
-       ~cwd:"/Repo/sub"
-     = Some "trusted"
-    && Surface.project_trust_lookup ~windows:false
-         ~projects:[ ("/repo", "trusted") ] ~cwd:"/Repo"
-       = None);
+    (let lookup projects =
+       Surface.project_trust_lookup_from_paths ~windows:false
+         ~cwd:("/alias/src", Some "/repo/src")
+         ~repo_root:(Some ("/alias", Some "/repo"))
+         ~projects
+     in
+     let entries =
+       [
+         ("/repo/src", None);
+         ("/alias/src", Some "trusted");
+         ("/repo", Some "untrusted");
+         ("/alias", Some "trusted");
+       ]
+     in
+     let rec peel = function
+       | [] -> lookup [] = None
+       | ((_, trust) :: rest) as projects ->
+           lookup projects = Some trust && peel rest
+     in
+     peel entries
+     && lookup [ ("/Repo/src", Some "trusted") ] = None);
   check "windows_prefers_exact_normalized_key_then_sorted_aliases"
     (let lookup projects =
        Surface.project_trust_lookup ~windows:true ~projects ~cwd:"C:\\Repo"
@@ -1561,15 +1703,27 @@ let () =
        ~is_forced:(fun _ -> true)
        ~copy_value:(fun _ -> None)
      = Ok None);
+
   check "preferences_that_become_unforced_during_read_are_ignored"
-    (let forced = ref true in
-     State.load_managed_preference_with
-       ~key_name:State.managed_preferences_config_key
-       ~is_forced:(fun _ -> !forced)
-       ~copy_value:(fun _ ->
-         forced := false;
-         Some (State.Preference_string "dGVzdA=="))
-     = Ok None);
+    (List.for_all
+       (fun key ->
+         List.for_all
+           (fun value ->
+             let forced = ref true in
+             State.load_managed_preference_with ~key_name:key
+               ~is_forced:(fun _ -> !forced)
+               ~copy_value:(fun _ ->
+                 forced := false;
+                 Some value)
+             = Ok None)
+           [
+             State.Preference_string "ordinary user default";
+             State.Preference_other;
+           ])
+       [
+         State.managed_preferences_config_key;
+         State.managed_preferences_requirements_key;
+       ]);
   check "forced_string_preferences_preserve_contents"
     (match
        State.load_managed_preference_with
@@ -1579,15 +1733,35 @@ let () =
      with
     | Ok (Some contents) -> contains contents "test" || contents <> ""
     | _ -> false);
+
+
   check "forced_non_string_preferences_return_redacted_errors"
-    (match
-       State.load_managed_preference_with
-         ~key_name:State.managed_preferences_config_key
-         ~is_forced:(fun _ -> true)
-         ~copy_value:(fun _ -> Some State.Preference_other)
-     with
-    | Error message -> not (contains message "dGVzdA==")
-    | Ok _ -> false);
+    (List.for_all
+       (fun key ->
+         (match
+            State.load_managed_preference_with ~key_name:key
+              ~is_forced:(fun _ -> true)
+              ~copy_value:(fun _ -> Some State.Preference_other)
+          with
+          | Error message ->
+              message
+              = Printf.sprintf "Managed preference %s:%s must be a string"
+                  State.managed_preferences_application_id key
+              && not (contains message "private preference contents")
+          | Ok _ -> false)
+         &&
+         match
+           State.load_managed_preference_with ~key_name:key
+             ~is_forced:(fun _ -> true)
+             ~copy_value:(fun _ ->
+               Some (State.Preference_string "model = 'x'\n"))
+         with
+         | Ok (Some "model = 'x'\n") -> true
+         | _ -> false)
+       [
+         State.managed_preferences_config_key;
+         State.managed_preferences_requirements_key;
+       ]);
   check "managed_preferences_take_highest_precedence"
     (match
        Managed.apply_managed_config_layers
@@ -1935,10 +2109,35 @@ let () =
                 = Some
                     (T.Array [ T.String (executor_home ^ "/private") ])
          | _ -> false));
+
   check "layers_are_returned_in_stack_order"
-    (Surface.cloud_layer_order
-       [ LS.Session_flags; LS.System { file = "/etc/config.toml" } ]
-     = [ LS.System { file = "/etc/config.toml" }; LS.Session_flags ]);
+    (match
+       Cloud.cloud_config_layers_from_fragments
+         [
+           {
+             Cloud.id = "high";
+             name = "High priority";
+             contents = "model = 'cloud-high'\n";
+           };
+           {
+             Cloud.id = "low";
+             name = "Low priority";
+             contents = "model_provider = 'cloud-low'\n";
+           };
+         ]
+     with
+     | Ok layers ->
+         List.map fst layers
+         = [
+             LS.Enterprise_managed { id = "low"; name = "Low priority" };
+             LS.Enterprise_managed { id = "high"; name = "High priority" };
+           ]
+         && List.map (fun (_, v) -> v) layers
+            = [
+                parse "model_provider = 'cloud-low'\n";
+                parse "model = 'cloud-high'\n";
+              ]
+     | Error _ -> false);
   check "strict_layers_reject_unknown_config_fields"
     (let home = make_tmp () in
      Result.is_error
