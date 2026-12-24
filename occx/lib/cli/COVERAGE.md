@@ -3729,3 +3729,30 @@ transcriptions of upstream plugin_cmd.rs / marketplace_cmd.rs
 byte-wise against the oracle and source 52baeae per CONTRACT
 section 7.  ococ overlap remains registered only, nothing
 replaced.
+
+## Differential fix round 15 (2026-12-24, T3 cli)
+
+Pass-16 acceptance of fix14 root wiring (plugin/marketplace
+defaults + doctor supply adoption, 501730fa) + doctor detail
+fixes.  Full evidence and verdict deltas in
+DIFFERENTIAL_SCAN_VERDICTS.md (fix round 15 section): cli
+true differences 44 -> 41 net (plugin-remove-unknown +
+doctor-human/json/env-proxy flipped to 一致 on root adoption,
+3 new 一致 findings fixed same round, 1 new 版本漂移, 1 new
+真不同 doctor-supply-unfilled-fields; registered 438).
+Doctor --summary byte-identical vs oracle; plugin/marketplace
+empty-state arms byte-identical human + JSON.  Selftest 509
+checks, 0 failures (pinned checks failed 2/509 pre-fix).
+
+Modules touched: codex_cli_doctor_assembly (auth provider
+detail arm-only, approval policy Debug-name normalisation,
+terminal env rows + NO_COLOR color reason precedence),
+codex_cli_selftest (round-15 checks; stale auth-detail
+assertion corrected to oracle shape).
+
+Reuse: no ococ code carried verbatim this round; fixes are
+transcriptions of upstream doctor.rs provider_specific_auth_
+check / sandbox.rs approval Debug rendering / terminal_check_
+from_inputs, verified byte-wise against the oracle and source
+52baeae per CONTRACT section 7.  ococ overlap remains
+registered only, nothing replaced.

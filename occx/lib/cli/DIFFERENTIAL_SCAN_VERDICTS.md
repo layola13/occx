@@ -1967,3 +1967,100 @@ prompt-construction effect, remote-control daemon start
 effect, exec auth_ready turn pre-emption, login
 --device-auth, sandbox execvp "(os error N)" suffix,
 apply_patch argv0 usage, execpolicy parse wording unchanged.
+
+## Fix round 15 (2026-12-24, T3 cli) + pass-16 acceptance prep
+
+Baseline: pass-15 cli 433 registered (一致 224, 版本漂移 111,
+真不同 44, blocked-live 54), head a920e208, global true 216.
+Frozen list = the 44; priority doctor assembly adoption,
+integration/exec suites, plugin/marketplace/doctor root-wiring
+flip acceptance.  Probes: isolated CODEX_HOME under
+~/workspace/occx-scan-home/cli15, stdin closed, dead proxy
+127.0.0.1:18301, NO_COLOR=1; oracle vs occx bin rebuilt in
+cli15/build, ~70 argv across doctor/plugin/marketplace/mcp/
+features/archive/queue/exec/review/fork/resume/debug/login/
+sandbox/update/completion/help surfaces.  Baseline selftest
+508 checks, 0 failures; pinned doctor-detail checks failed
+2/509 before the fix, 509/0 after.  Anti-regression: every
+previously byte-identical arm in the matrix stayed identical
+(plugin/marketplace/mcp/features-enable/archive/delete/
+unarchive/queue/exec-resume-last/review/fork/resume/login-
+status/logout/update/migrate/completion-tcsh/version).
+
+Pass-16 acceptance measured (fix14 root 501730fa wiring):
+plugin remove/add/list + marketplace list/remove/upgrade/add-
+local-missing all byte-identical vs oracle (human + JSON);
+doctor now runs the 21-check assembly (human 8989B vs oracle
+9008B, JSON 15471B vs 14661B, --summary byte-identical
+2581B).  Doctor residuals after this round's fixes: feature
+catalog 94 vs 61 enabled (source-newer drift, config supply),
+configuration load ms 0 (root supply unfilled), linux helper
+exe-dir path (root supply unfilled), DNS lookup-failed vs
+1 IPv4 (oracle resolver fails in this env, getaddrinfo
+resolves; same lookup_host semantics in source), executable/
+home paths inherent.  Flips: plugin-remove-unknown,
+doctor-human-report, doctor-json-report, env-proxy-both-cases
+to 一致; the unfilled-supply residual is registered below as
+its own true entry so the flip does not hide it.
+
+Cli-side fixes this round (one root cluster: doctor detail
+producers, shared-layer consumers = assembly outcome paths
+only; auth/sandbox/terminal checks have no consumers outside
+cli + selftest):
+
+- auth.credentials: "model provider requires OpenAI auth"
+  detail only on the provider-specific arm
+  (provider_specific_auth_check returns None when OpenAI auth
+  is required); was appended unconditionally.
+- sandbox.helpers: approval policy normalised kebab ->
+  AskForApproval Debug name at the producer (on-request ->
+  OnRequest; summary line derives from the detail, fixed
+  with it).  Granular sub-fields still root supply.
+- terminal.env: COLOR_ENV_VARS + COLUMNS/LINES env rows
+  (trimmed value, present-but-empty = "present"), remote-
+  presence rows, color-output reason precedence NO_COLOR >
+  TERM=dumb > non-terminal (was terminal-only).
+
+New findings registered this round (5; 3 fixed same round,
+severity low; 3 new coverage surface -- doctor detail level
+previously masked by the subset report, exec resume stdin --
+1 root-contract recurrence (approval kebab label), 1 supply
+recurrence (unfilled doctor fields)):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| doctor-auth-provider-detail | 一致 | subcommand-output | detail absent empty-home, present provider arm; oracle JSON/human |
+| doctor-approval-debug-name | 一致 | subcommand-output | OnRequest in detail + summary byte-shape vs oracle |
+| doctor-terminal-no-color | 一致 | env-surface | NO_COLOR row + disabled (NO_COLOR) vs oracle |
+| exec-resume-stdin-notice | 版本漂移 | exec-tests | oracle resume --last hi trust-only; source OptionalAppend notice, occx matches source |
+| doctor-supply-unfilled-fields | 真不同 | subcommand-output | config_load_ms 0 vs measured, linux helper exe-dir vs arg0 tmp, granular sub-fields absent (root supply) |
+
+Counts: cli true 44 -> 41 net (4 flips to 一致, 1 new true),
+registered 433 -> 438 (一致 231, 版本漂移 112, 真不同 41,
+blocked-live 54).  Remaining true clusters: integration
+suites (11) + exec tests (7) turn surfaces, doctor supply
+unfilled (1) + dns (1), standalone/root wiring (6), sandbox
+launch (2), startup identity/oauth (2), miniz/serde goldens
+(2), broken-pipe / arg0 / legacy-keys / execpolicy parse
+wording (tools/root/sandbox), rest unchanged.  Registry .ml
+tables not synced this round (verdict md is the record, as in
+rounds 1-14).  Drift re-checked, all upstream-changed:
+doctor --network-only + help text, features catalog, debug
+models catalog, exec stdin notice wording + resume notice,
+completion/help snapshots.  Same-root recurrence: doctor
+supply fields unfilled since round 14 record (2nd);
+exec auth_ready pre-emption, debug prompt-input, remote-
+control daemon, marketplace git install, login device-auth
+unchanged owner effects.
+
+Root supply needed (coordinator, single entry points):
+doctor_supply fill config_load_ms (measured config load) and
+linux_sandbox_helper (arg0 alias dir + "/codex-linux-sandbox")
+-- flips doctor-supply-unfilled-fields; granular approval
+sub-fields if granular configs must render Debug-exact.
+Unchanged: exec auth_ready should not pre-empt the turn,
+debug prompt-input prompt-construction effect, remote-control
+daemon start effect, marketplace_add git/local install effect
+(config), login --device-auth (provider), sandbox execvp
+"(os error N)" suffix, apply_patch argv0 usage, execpolicy
+parse-error starlark wording.

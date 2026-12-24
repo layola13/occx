@@ -1609,6 +1609,35 @@ let () =
          m in
      o.stderr = "" && contains o.stdout "\"auth.credentials\""
      && contains o.stdout "\"network.env\"");
+  (* fix round 15: doctor assembly residuals pinned vs oracle
+     (empty home, NO_COLOR=1, dead proxy): the provider-auth
+     detail only appears on the provider-specific arm
+     (doctor.rs provider_specific_auth_check), approval policy
+     renders as the AskForApproval Debug name even when root
+     supplies the kebab label, and terminal.env carries the
+     COLOR_ENV_VARS rows with NO_COLOR taking precedence in
+     the color-output reason. *)
+  check "doctor round15 auth/approval/terminal details"
+    (let inputs =
+       Doctor_assembly.default_inputs ~codex_home:"/nonexistent-home"
+         ~cwd:"/nonexistent-cwd" ~version:"0.0.0-test" in
+     let auth = Doctor_assembly.auth_check inputs in
+     let auth_provider =
+       Doctor_assembly.auth_check
+         { inputs with
+           Doctor_assembly.provider_requires_openai_auth = false } in
+     let sandbox =
+       Doctor_assembly.sandbox_helpers_check
+         { inputs with Doctor_assembly.approval_policy = "on-request" } in
+     Unix.putenv "NO_COLOR" "1";
+     let terminal = Doctor_assembly.terminal_check () in
+     (not
+        (List.mem "model provider requires OpenAI auth: true" auth.details))
+     && List.mem "model provider requires OpenAI auth: false"
+          auth_provider.details
+     && List.mem "approval policy: OnRequest" sandbox.details
+     && List.mem "NO_COLOR: 1" terminal.details
+     && List.mem "color output: disabled (NO_COLOR)" terminal.details);
   (* exec startup driver: stdin notice, then trust, auth last. *)
   let exec_log = ref [] in
   let exec_fx : Subcommand_driver.exec_effects =
@@ -1878,7 +1907,8 @@ let () =
      && List.mem "enabled feature flags: none" config.details
      && List.mem "feature flag overrides: none" config.details
      && List.mem "config.toml: missing" config.details
-     && List.mem "model provider requires OpenAI auth: true" auth.details
+     && not
+          (List.mem "model provider requires OpenAI auth: true" auth.details)
      && List.mem "auth storage mode: File" auth.details);
   check "migrate empty scan + nfs stdin guard"
     (let effects =

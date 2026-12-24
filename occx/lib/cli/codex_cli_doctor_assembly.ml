@@ -454,18 +454,29 @@ let auth_check inputs =
         @ (if env_auth_vars = [] then []
            else
              [ "auth env vars present: " ^ String.concat ", " env_auth_vars ])
-        @ [
-            Printf.sprintf "model provider requires OpenAI auth: %b"
-              inputs.provider_requires_openai_auth;
-          ]
       in
       let with_base check =
         { check with Doctor.details = base_details @ check.Doctor.details }
       in
+      (* provider_specific_auth_check appends the requires-auth
+         detail only on its own arm; when OpenAI auth is
+         required it returns None and the detail never lands. *)
+      let with_provider_base check =
+        {
+          check with
+          Doctor.details =
+            base_details
+            @ [
+                Printf.sprintf "model provider requires OpenAI auth: %b"
+                  inputs.provider_requires_openai_auth;
+              ]
+            @ check.Doctor.details;
+        }
+      in
       if not inputs.provider_requires_openai_auth then
         match inputs.provider_env_key with
         | Some env_key when env_present env_key ->
-            with_base
+            with_provider_base
               {
                 (Doctor.auth_credentials_check
                    Doctor.Auth_provider_env_present)
@@ -478,13 +489,13 @@ let auth_check inputs =
               Doctor.auth_credentials_check
                 (Doctor.Auth_provider_env_missing env_key)
             in
-            let check = with_base check in
+            let check = with_provider_base check in
             (match inputs.provider_env_key_instructions with
             | Some instructions ->
                 { check with Doctor.remediation = Some instructions }
             | None -> check)
         | None ->
-            with_base
+            with_provider_base
               (Doctor.auth_credentials_check Doctor.Auth_not_required)
       else if env_auth_vars <> [] then
         with_base (Doctor.auth_credentials_check Doctor.Auth_from_env)
@@ -627,6 +638,19 @@ let reachability_check _inputs =
            ])
         "Check proxy, VPN, firewall, DNS, and custom CA configuration."
 
+(* doctor/sandbox.rs renders approval policy with {:?} on
+   AskForApproval; the integrator supply carries the kebab
+   config label, so normalise at this producer.  Granular's
+   Debug form carries its sub-fields, which the supply does
+   not; the bare variant name is the closest faithful label
+   until root supplies them. *)
+let approval_policy_display = function
+  | "unless-trusted" -> "UnlessTrusted"
+  | "on-request" -> "OnRequest"
+  | "never" -> "Never"
+  | "granular" -> "Granular"
+  | other -> other
+
 let sandbox_helpers_check inputs =
   let helper =
     match inputs.linux_sandbox_helper with
@@ -639,7 +663,7 @@ let sandbox_helpers_check inputs =
     ~summary:"sandbox configuration is readable"
     ~details:
       [
-        "approval policy: " ^ inputs.approval_policy;
+        "approval policy: " ^ approval_policy_display inputs.approval_policy;
         "filesystem sandbox: restricted";
         "denied-read rules: 0";
         "denied-read glob rules: 0";
@@ -669,6 +693,30 @@ let terminal_check () =
   let locale =
     List.find_map Sys.getenv_opt Doctor.locale_env_vars
   in
+  (* doctor.rs terminal_check_from_inputs: dimension env rows,
+     color_output_summary reason precedence (NO_COLOR presence
+     beats TERM=dumb beats non-terminal), COLOR_ENV_VARS rows,
+     locale, then remote-presence rows.  Env values are trimmed;
+     present-but-empty renders as "present". *)
+  let env_rows names =
+    List.filter_map
+      (fun name ->
+        match Sys.getenv_opt name with
+        | None -> None
+        | Some raw ->
+            let value = String.trim raw in
+            Some
+              (if value = "" then name ^ ": present"
+               else name ^ ": " ^ value))
+      names
+  in
+  let color_output =
+    if Sys.getenv_opt "NO_COLOR" <> None then "disabled (NO_COLOR)"
+    else if term = "dumb" then "disabled (TERM=dumb)"
+    else if not (Unix.isatty Unix.stdout) then
+      "disabled (stdout is not a terminal)"
+    else "enabled"
+  in
   let details =
     [ "terminal: " ^ terminal_name ]
     @ (if term = "" then [] else [ "TERM: " ^ term ])
@@ -677,12 +725,38 @@ let terminal_check () =
         Printf.sprintf "stdout is terminal: %b" (Unix.isatty Unix.stdout);
         Printf.sprintf "stderr is terminal: %b" (Unix.isatty Unix.stderr);
         Printf.sprintf "terminal size: %dx%d" columns rows;
-        (if Unix.isatty Unix.stdout then "color output: enabled"
-         else "color output: disabled (stdout is not a terminal)");
       ]
+    @ env_rows [ "COLUMNS"; "LINES" ]
+    @ [ "color output: " ^ color_output ]
+    @ env_rows
+        [
+          "COLORTERM";
+          "NO_COLOR";
+          "CLICOLOR";
+          "CLICOLOR_FORCE";
+          "FORCE_COLOR";
+          "COLORFGBG";
+        ]
     @ (match locale with
        | Some l -> [ "effective locale: " ^ l ]
        | None -> [])
+    @ List.filter_map
+        (fun name ->
+          if Sys.getenv_opt name = None then None
+          else Some (name ^ ": present"))
+        [
+          "SSH_TTY";
+          "SSH_CONNECTION";
+          "SSH_CLIENT";
+          "MOSH_IP";
+          "WSL_DISTRO_NAME";
+          "WSL_INTEROP";
+          "VSCODE_INJECTION";
+          "VSCODE_IPC_HOOK_CLI";
+          "WAYLAND_DISPLAY";
+          "DISPLAY";
+          "WT_SESSION";
+        ]
   in
   Doctor.with_details
     (Doctor.check ~id:"terminal.env" ~category:"terminal"
