@@ -198,7 +198,10 @@
   codex_apply_patch_test_semantics
   codex_code_mode_host_grpc_test_semantics
   codex_code_mode_host_integration_test_semantics
-  codex_tools_test_semantics)
+  codex_tools_test_semantics
+  codex_shell_command_parse_test_semantics
+  codex_shell_command_test_semantics
+  codex_code_mode_runtime_test_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

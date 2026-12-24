@@ -229,3 +229,18 @@ one apply-patch string-literal false positive
 (3 fn forms missed by the regex, registered).
 ococ overlap registered only, no replacement.
 Selftest 1,474/1,474 (+4).
+
+Deepening round 15 (2026-12-25): test layer
+continued.  Masked fn census reproduces the
+round-14 ledger for the two smallest remaining
+crates (code-mode-runtime 158, shell-command
+205); round 15 bodies all 363 as
+assertion-semantics scenarios, 889 ordered steps
+with upstream argument text verbatim (three
+modules, shell-command split parse_command/rest;
+assert_* helper calls recorded as Assert steps).
+Absent after: 1,615 by ledger (rmcp-client 664,
+core/tools 591, codex-mcp 360); masked regex
+recount 1,612 (rmcp-client 661, same 3 fn forms
+missed, registered).  ococ overlap registered
+only, no replacement.  Selftest 1,478/1,478 (+4).

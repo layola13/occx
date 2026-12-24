@@ -1,5 +1,44 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 15 (2026-12-25, tools
+line): test layer continued.  Independent masked fn
+census over the 18 owning crates (registry/selftest/
+named-surface text excluded, string/comment-masked)
+reproduces the round-14 ledger exactly for the two
+smallest remaining crates: code-mode-runtime 158,
+shell-command 205 = 363 occurrences.  This round
+bodies all 363, semantic 1:1 as assertion-semantics
+scenarios (each upstream test/helper fn a real
+binding returning source, test/async/should_panic
+flags, subject calls in first-use order capped at
+20, and ordered assertion steps --
+assert/assert_eq/assert_ne/assert_matches/
+assert_snapshot/panic/expect plus assert_* helper
+calls as Assert steps -- with upstream argument
+text verbatim, whitespace outside string literals
+collapsed; host effects via run's check callback;
+338 tests, 25 helpers, 110 async, no should_panic
+in these crates):
+- codex_shell_command_parse_test_semantics.ml (769):
+  shell-command parse_command 86, 129 steps (100
+  assert_parsed helper steps carry the expected
+  ParsedCommand values).
+- codex_shell_command_test_semantics.ml (1,231):
+  shell-command rest 119 (bash, command_safety,
+  powershell, shell_detect, shell_snapshot_tests),
+  278 steps.
+- codex_code_mode_runtime_test_semantics.ml (1,822):
+  code-mode-runtime 158, 482 steps.
+Total 363 occurrences, 889 assertion steps.
+Recount after this round: both crates are 0;
+absent fn remaining 1,615 by the round-14 ledger
+(rmcp-client 664, core/tools 591, codex-mcp 360);
+masked regex recount 1,612 (rmcp-client 661, the
+same 3 fn forms the regex misses, registered not
+absorbed).  ococ overlap: ococ has no test-scenario
+surface; registered only, no replacement.
+Selftest +4 checks (1,478/1,478).
+
 Completeness deepening round 14 (2026-12-25, tools
 line): test layer continued.  Independent fn census
 over the 18 owning crates (registry/selftest/

@@ -12921,6 +12921,56 @@ let () =
           (fun (s : Test14_host_integ.scenario) -> s.is_test)
           Test14_host_integ.all_scenarios)
 
+(* ---- round 15 test-layer semantics ---- *)
+module Test15_parse =
+  Codex_tools.Codex_shell_command_parse_test_semantics
+module Test15_shell =
+  Codex_tools.Codex_shell_command_test_semantics
+module Test15_runtime =
+  Codex_tools.Codex_code_mode_runtime_test_semantics
+
+let () =
+  check "test15 bodied occurrences total 363"
+    (Test15_parse.bodied_occurrences
+     + Test15_shell.bodied_occurrences
+     + Test15_runtime.bodied_occurrences
+     = 363
+     && List.length Test15_parse.all_scenarios = 86
+     && List.length Test15_shell.all_scenarios = 119
+     && List.length Test15_runtime.all_scenarios = 158);
+  check "test15 assertion steps total 889"
+    (Test15_parse.total_steps + Test15_shell.total_steps
+     + Test15_runtime.total_steps
+     = 889);
+  check "test15 parse_command helper-assert scenario verbatim"
+    (let s =
+       Test15_parse.ShellCommandSrcParseCommand
+       .git_status_is_unknown ()
+     in
+     s.is_test && (not s.is_async)
+     && s.steps
+        = [ ( Test15_parse.Assert,
+              "assert_parsed( &vec_str(&[\"git\", \
+               \"status\"]), vec![ParsedCommand::Unknown \
+               { cmd: \"git status\".to_string(), }], )" ) ]
+     && Test15_parse.run ~check:(fun _ _ -> true) s
+     && Test15_parse.count_kind Test15_parse.Assert s = 1);
+  check "test15 every scenario named with source"
+    (List.for_all
+       (fun (s : Test15_shell.scenario) ->
+         s.name <> "" && s.source <> "")
+       Test15_shell.all_scenarios
+     && List.for_all
+          (fun (s : Test15_runtime.scenario) ->
+            s.name <> "" && s.source <> "")
+          Test15_runtime.all_scenarios
+     && List.exists
+          (fun (s : Test15_runtime.scenario) -> s.is_async)
+          Test15_runtime.all_scenarios
+     && List.exists
+          (fun (s : Test15_shell.scenario) -> s.is_test)
+          Test15_shell.all_scenarios)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
