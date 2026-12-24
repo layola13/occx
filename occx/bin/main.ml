@@ -760,30 +760,60 @@ let make_effects (m : Clap.matches) : Driver.effects =
               Option.value (Clap.get_positional add_matches "name")
                 ~default:""
             in
+            let env_raw = Clap.get_all add_matches "env" in
             match Clap.get_one add_matches "url" with
-            | Some _url ->
-                Error
-                  "streamable HTTP MCP server add is not wired yet \
-                   (owner: config write-back)"
+            | Some url ->
+                if env_raw <> [] then
+                  Error Toml_edit.mcp_add_env_with_url_error
+                else
+                  (match
+                     Toml_edit.add_mcp_server_url_oauth
+                       ~codex_home:loaded.home ~name ~url
+                       ~bearer_token_env_var:
+                         (Clap.get_one add_matches
+                            "bearer_token_env_var")
+                       ~oauth_client_id:
+                         (Clap.get_one add_matches "oauth_client_id")
+                       ~oauth_client_secret:
+                         (Clap.get_one add_matches
+                            "oauth_client_secret")
+                       ~oauth_resource:
+                         (Clap.get_one add_matches "oauth_resource")
+                       ~callback_url:None ~store_disabled:false
+                       ~support:Toml_edit.Login_unknown
+                   with
+                  | Ok outcome ->
+                      Ok
+                        (outcome.oauth_message ^ "\n"
+                        ^ (match outcome.oauth_callback_line with
+                           | Some line -> line ^ "\n"
+                           | None -> "")
+                        ^
+                        match outcome.oauth_login_hint with
+                        | Some hint -> hint ^ "\n"
+                        | None -> "")
+                  | Error e -> Error e)
             | None -> (
                 match Clap.get_positionals add_matches "command" with
-                | [] ->
-                    Error
-                      "MCP server command is required (use --url for a \
-                       streamable HTTP server)"
+                | [] -> Error Toml_edit.mcp_add_command_required_error
                 | command :: args -> (
-                    match
-                      Toml_edit.add_mcp_server ~codex_home:loaded.home
-                        ~name ~command ~args
-                    with
-                    | Ok line ->
-                        Ok
-                          (line ^ "\n"
-                          ^ Printf.sprintf
-                              "MCP server may or may not require login. \
-                               Run `codex mcp login %s` to login.\n"
-                              name)
-                    | Error e -> Error e))));
+                    let rec parse_env acc = function
+                      | [] -> Ok (List.rev acc)
+                      | raw :: rest -> (
+                          match Toml_edit.parse_env_pair raw with
+                          | Ok pair -> parse_env (pair :: acc) rest
+                          | Error e -> Error e)
+                    in
+                    match parse_env [] env_raw with
+                    | Error e -> Error e
+                    | Ok env -> (
+                        match
+                          Toml_edit.add_mcp_server_full
+                            ~codex_home:loaded.home ~name ~command
+                            ~args ~env
+                        with
+                        | Ok outcome -> Ok (outcome.message ^ "\n")
+                        | Error e -> Error e)))));
     mcp_remove =
       (fun ~name ->
         with_config (fun loaded _config ->
@@ -2045,6 +2075,22 @@ let dispatch (m : Clap.matches) =
   | [ "codex"; "app-server"; "daemon"; "version" ] ->
       run_app_server_daemon m
         Codex_integration.Appserver_daemon_lifecycle.Version
+  | [ "codex"; "app-server"; "daemon"; "bootstrap" ] ->
+      run_app_server_daemon m
+        Codex_integration.Appserver_daemon_lifecycle.Bootstrap
+  | [ "codex"; "app-server"; "daemon"; "update" ] ->
+      run_app_server_daemon m
+        Codex_integration.Appserver_daemon_lifecycle.Update
+  | [ "codex"; "app-server"; "daemon"; "enable-remote-control" ]
+    ->
+      run_app_server_daemon m
+        Codex_integration.Appserver_daemon_lifecycle
+        .Enable_remote_control
+  | [ "codex"; "app-server"; "daemon"; "disable-remote-control" ]
+    ->
+      run_app_server_daemon m
+        Codex_integration.Appserver_daemon_lifecycle
+        .Disable_remote_control
   | [ "codex"; "sandbox" ] -> run_sandbox m
   | [ "codex"; "exec" ] | [ "codex"; "exec"; "resume" ]
   | [ "codex"; "exec"; "fork" ] | [ "codex"; "exec"; "review" ] ->
