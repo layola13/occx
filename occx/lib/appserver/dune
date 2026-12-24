@@ -91,6 +91,8 @@
   codex_appserver_mcp_elicitation_router_semantics
   codex_appserver_mcp_binding_catalog_identity_semantics
   codex_appserver_mcp_effective_trusted_daemon_settings_semantics
+  codex_appserver_credential_provider_remapping_semantics
+  codex_appserver_config_manager_service_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

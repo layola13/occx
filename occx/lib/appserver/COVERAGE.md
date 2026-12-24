@@ -5383,3 +5383,69 @@ one unrelated sigterm check flaked once and passed on rerun);
   --build-dir ~/workspace/.tmp-cache/appserver-build-r22
   lib/appserver/codex_selftest.exe` from occx/ (independent
   build dir).
+
+### Completeness deepening round 24 (config manager service, credential remapping)
+
+- Executable config-manager service semantics in
+  `codex_appserver_config_manager_service_semantics.ml` for 49 of
+  the 50 blocked `config_manager_service_tests.rs` entries:
+  layer-stack merge (structured-feature boolean/table toggle
+  merging, credential source eviction) with origins (managed
+  feature boolean owns toggle and sub-paths, exact-managed and
+  managed-otel origins omitted, unmanaged siblings kept),
+  requirements projection (exact values, otel leaves with
+  null-materialized optional fields, desktop storage rename) and
+  readonly gates (exact/otel/storage leaf comparability),
+  write/batch gates in upstream order (user-path only, version
+  conflict, exact-managed, legacy profile, shell-filter
+  case-variant duplicate, feature-requirement conflict on
+  explicitly written toggles incl. stale-batch and legacy alias,
+  candidate validation for approval policy / guardian threshold /
+  reserved providers), path-sensitive merge rules (shell
+  representation switches with case-insensitive filters and
+  case-sensitive set keys, memories legacy rename, structured
+  feature preservation incl. network-proxy broker preservation,
+  case-insensitive permission domains), document formatting
+  preservation (comments/order, scalar replacement keeping
+  trailing comments and key spelling, section append, filter
+  clear), override reporting (equal-managed no metadata, managed
+  and session-flag overriding layers, shell representation
+  null override, otel header redaction), model-provider list
+  editability (supported fields, pinned-above-user, rename-required
+  and external-auth rules, builtin bedrock/gcp fields, default
+  selection precedence) and provider patch writes on the active
+  profile layer (tri-state fields, inherited-system fallback,
+  pinned-field readonly, prepare/commit version check,
+  last-write-wins sibling preservation), auth-policy snapshot
+  and forced-workspace login methods, load-default after selected
+  config failure, search-mcp preference and PSP first-party
+  routing decisions, thread-refresh preserved-layer
+  materialization, and permission-profile session-layer reload.
+- Executable credential-provider remapping in
+  `codex_appserver_credential_provider_remapping_semantics.ml`:
+  retained definitions updated at relative provider paths,
+  merge-time source eviction, displaced-provider restoration on
+  later source upsert, ordered persistence edits preserving a
+  sibling writer's updates, and `validate_remapping`
+  final-ownership validation (lower-layer eviction, working
+  definitions vs drafts, inherited-draft source receipt,
+  fragment validation even when the source is overridden by a
+  managed layer).  The one remaining entry,
+  `write_value_succeeds_when_managed_preferences_expand_home_directory_paths`,
+  stays blocked: it is macOS-only MDM managed-preferences
+  home-directory expansion, unavailable on this Linux host.
+  Live filesystem/cloud-bundle/auth-manager backends remain
+  pending.  ococ overlap (config document editing) registered
+  only (no linking).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 0
+  backend/long-tail-note modules remain.
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,320 consistent / 2,099 blocked -> 1,369 consistent / 2,050
+  blocked (49 config_manager_service entries blocked ->
+  consistent, 0 real differences).
+- Selftest: 627 checks, 0 failures (22 new deepening24 pins);
+  build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
+  --build-dir ~/workspace/.tmp-cache/appserver-build-r23
+  lib/appserver/codex_selftest.exe` from occx/ (independent
+  build dir).

@@ -290,3 +290,17 @@ settings load/save/telemetry); generic-note modules stay 0, all
 300 inventory modules stay Partial, census verdicts advance
 1,277 consistent / 2,142 blocked -> 1,320 consistent / 2,099
 blocked (43 blocked -> consistent, 0 real differences).
+Deepening round 24 (config manager service, credential
+remapping): executable layer/origin/requirements/write-gate/
+path-sensitive-merge/document-formatting/override semantics and
+model-provider list/write editability in
+`codex_appserver_config_manager_service_semantics.ml`, plus
+credential-provider retained-definition/source-eviction/
+restoration/ordered-persistence/`validate_remapping` semantics
+in `codex_appserver_credential_provider_remapping_semantics.ml`,
+covering 49 of the 50 blocked config_manager_service_tests.rs
+entries (the macOS-only managed-preferences entry stays blocked
+on platform); generic-note modules stay 0, all 300 inventory
+modules stay Partial, census verdicts advance 1,320 consistent /
+2,099 blocked -> 1,369 consistent / 2,050 blocked (49 blocked ->
+consistent, 0 real differences).

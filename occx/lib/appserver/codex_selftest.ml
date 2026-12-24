@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1320 && V.blocked_count = 2099
+     (V.consistent_count = 1369 && V.blocked_count = 2050
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -12856,6 +12856,2071 @@ for line in sys.stdin:
               ],
             "configured" );
         ]));
+
+  (* deepening round 24: config manager service, credential
+     provider remapping *)
+  (let module G =
+     Codex_appserver.Codex_appserver_config_manager_service_semantics
+   in
+   let module C =
+     Codex_appserver.Codex_appserver_credential_provider_remapping_semantics
+   in
+   let obj fields = J.Object fields in
+   let str s = J.String s in
+   let arr items = J.Array items in
+   let strs items = arr (List.map str items) in
+   let at config path = G.value_at config path in
+   let svc ?user_path ?document ?user_config ?lower_layers ?upper_layers
+       ?requirements ?ignore_user_config () =
+     G.make_service ~home:"/home/test" ?user_path ?document ?user_config
+       ?lower_layers ?upper_layers ?requirements ?ignore_user_config ()
+   in
+   let write service key_path value =
+     G.write_value service ~file_path:None ~key_path ~value
+       ~strategy:G.Replace ~expected_version:None
+   in
+   let write_upsert service key_path value =
+     G.write_value service ~file_path:None ~key_path ~value
+       ~strategy:G.Upsert ~expected_version:None
+   in
+   let err_code = function
+     | Error e -> (
+         match G.S.config_manager_write_error_code e with
+         | Some code -> Some (G.S.config_write_error_code_wire code)
+         | None -> None)
+     | Ok _ -> None
+   in
+   let err_message = function
+     | Error e -> G.S.config_manager_error_message e
+     | Ok _ -> ""
+   in
+   let contains haystack needle = G.contains_substring haystack needle in
+   let managed_layer config =
+     G.make_layer (G.Legacy_managed_file "/home/test/managed.toml") config
+   in
+   check_eq "deepening24 modules transcribed" "6"
+     (string_of_int (List.length G.transcribed_modules));
+   check "config version conflict and default user paths"
+     (let service =
+        svc ~document:"model = \"user\"" ~user_config:(obj [ ("model", str "user") ]) ()
+      in
+      err_code
+        (G.write_value service ~file_path:None ~key_path:"model"
+           ~value:(Some (str "gpt-5.2")) ~strategy:G.Replace
+           ~expected_version:(Some "sha256:bogus"))
+      = Some "configVersionConflict"
+      && service.G.document = "model = \"user\""
+      && (let service = svc ~document:"" () in
+          Result.is_ok (write service "model" (Some (str "gpt-new")))
+          && contains service.G.document "model = \"gpt-new\"")
+      && (let service =
+            svc ~user_path:"/home/test/work.config.toml" ~document:""
+              ~user_config:(obj []) ()
+          in
+          Result.is_ok (write service "model" (Some (str "gpt-work")))
+          && service.G.document = "model = \"gpt-work\"\n"
+          && service.G.user_path = "/home/test/work.config.toml"));
+   check "config write preserves comments order nested app and mcp paths"
+     (let original =
+        "# Codex user configuration\nmodel = \"gpt-5.2\"\n\
+         approval_policy = \"on-request\"\n\n[notice]\n\
+         # Preserve this comment\nhide_full_access_warning = true\n\n\
+         [features]\nunified_exec = true\n"
+      in
+      let service = svc ~document:original () in
+      Result.is_ok (write service "features.personality" (Some (J.Bool true)))
+      && service.G.document = original ^ "personality = true\n"
+      && (let service = svc ~document:"" () in
+          Result.is_ok
+            (write service "apps"
+               (Some
+                  (obj
+                     [
+                       ( "app1",
+                         obj
+                           [
+                             ("enabled", J.Bool false);
+                             ("omit_tools_from", strs [ "deferred" ]);
+                           ] );
+                     ])))
+          && Result.is_ok
+               (write service "apps.app1.default_tools_approval_mode"
+                  (Some (str "prompt")))
+          && at service.G.user_config
+               [ "apps"; "app1"; "default_tools_approval_mode" ]
+             = Some (str "prompt")
+          && at service.G.user_config [ "apps"; "app1"; "enabled" ]
+             = Some (J.Bool false))
+      && (let service =
+            svc ~document:"[mcp_servers.docs]\ncommand = \"docs-server\"\n"
+              ~user_config:
+                (obj
+                   [
+                     ( "mcp_servers",
+                       obj [ ("docs", obj [ ("command", str "docs-server") ]) ] );
+                   ])
+              ()
+          in
+          Result.is_ok
+            (write service "mcp_servers.docs.default_tools_approval_mode"
+               (Some (str "approve")))
+          && contains service.G.document
+               "default_tools_approval_mode = \"approve\""
+          && at (G.read_service service ~include_layers:false).G.config
+               [ "mcp_servers"; "docs"; "default_tools_approval_mode" ]
+             = Some (str "approve")));
+   check "config override reporting equal managed differing and session"
+     (let service =
+        svc
+          ~user_config:(obj [ ("approval_policy", str "on-request") ])
+          ~upper_layers:
+            [ managed_layer (obj [ ("approval_policy", str "never") ]) ]
+          ()
+      in
+      (match write service "approval_policy" (Some (str "never")) with
+       | Ok response ->
+           response.G.status = "ok" && response.G.overridden = None
+       | Error _ -> false)
+      && (let service =
+            svc ~user_config:(obj [])
+              ~upper_layers:
+                [ managed_layer (obj [ ("approval_policy", str "never") ]) ]
+              ()
+          in
+          match write service "approval_policy" (Some (str "on-request")) with
+          | Ok response ->
+              response.G.status = "okOverridden"
+              && (match response.G.overridden with
+                  | Some (source, value) ->
+                      G.source_name source
+                      = "legacyManagedConfigTomlFromFile"
+                      && value = str "never"
+                  | None -> false)
+          | Error _ -> false)
+      && (let service =
+            svc
+              ~user_config:(obj [ ("model", str "user") ])
+              ~lower_layers:
+                [ G.make_layer (G.System "/etc/codex/config.toml") (obj []) ]
+              ~upper_layers:
+                [
+                  G.make_layer G.Session_flags (obj [ ("model", str "session") ]);
+                  managed_layer (obj [ ("model", str "system") ]);
+                ]
+              ()
+          in
+          let read = G.read_service service ~include_layers:true in
+          at read.G.config [ "model" ] = Some (str "system")
+          && (match List.assoc_opt "model" read.G.origins with
+              | Some source ->
+                  G.source_name source = "legacyManagedConfigTomlFromFile"
+              | None -> false)
+          && List.map (fun (source, _) -> G.source_name source) read.G.layers
+             = [
+                 "legacyManagedConfigTomlFromFile";
+                 "sessionFlags";
+                 "user";
+                 "system";
+               ]));
+   check "clearing fallback structured toggle and managed feature boolean"
+     (let service =
+        svc ~document:"hide_agent_reasoning = true\n"
+          ~user_config:(obj [ ("hide_agent_reasoning", J.Bool true) ])
+          ~lower_layers:
+            [
+              G.make_layer
+                (G.Packaged_defaults "/pkg/defaults.toml")
+                (obj [ ("hide_agent_reasoning", J.Bool false) ]);
+            ]
+          ()
+      in
+      (match write service "hide_agent_reasoning" None with
+       | Ok response ->
+           response.G.status = "ok" && response.G.overridden = None
+           && service.G.document = ""
+       | Error _ -> false)
+      && (let user =
+            obj
+              [
+                ( "features",
+                  obj
+                    [
+                      ( "network_proxy",
+                        obj
+                          [
+                            ("enabled", J.Bool false);
+                            ("credential_broker", J.Bool true);
+                          ] );
+                    ] );
+              ]
+          in
+          let managed =
+            obj
+              [
+                ( "features",
+                  obj
+                    [
+                      ( "network_proxy",
+                        obj [ ("proxy_url", str "http://127.0.0.1:4321") ] );
+                    ] );
+              ]
+          in
+          let service =
+            svc ~user_config:user ~upper_layers:[ managed_layer managed ] ()
+          in
+          Result.is_ok (write service "features.network_proxy" None)
+          && service.G.user_config = user
+          && (match write service "features.network_proxy" (Some (J.Bool true)) with
+              | Ok response ->
+                  response.G.status = "ok" && response.G.overridden = None
+              | Error _ -> false)
+          && at service.G.user_config
+               [ "features"; "network_proxy"; "credential_broker" ]
+             = Some (J.Bool true)
+          && (let profile =
+                svc ~user_path:"/home/test/work.config.toml"
+                  ~user_config:(obj [])
+                  ~upper_layers:[ managed_layer managed ] ()
+              in
+              Result.is_ok (write profile "features.network_proxy" None)
+              && at profile.G.user_config [ "features"; "network_proxy" ]
+                 = Some (J.Bool false))
+          && (let service =
+                svc ~user_config:user ~upper_layers:[ managed_layer managed ] ()
+              in
+              Result.is_ok
+                (G.batch_write service ~file_path:None ~expected_version:None
+                   [
+                     ("features.network_proxy.credential_broker", None, G.Replace);
+                     ("features.network_proxy", None, G.Replace);
+                   ])
+              && at service.G.user_config [ "features"; "network_proxy" ]
+                 = None)
+          && (let configured =
+                obj
+                  [
+                    ( "features",
+                      obj
+                        [
+                          ( "network_proxy",
+                            obj
+                              [
+                                ("enabled", J.Bool true);
+                                ( "credentials",
+                                  obj
+                                    [
+                                      ( "vendor",
+                                        obj
+                                          [
+                                            ("env", strs [ "VENDOR_TOKEN" ]);
+                                            ("patterns", strs [ "token_[a-z]{24}" ]);
+                                            ( "url_prefixes",
+                                              strs [ "https://api.vendor.example" ] );
+                                          ] );
+                                    ] );
+                              ] );
+                        ] );
+                  ]
+              in
+              let service =
+                svc ~user_config:configured
+                  ~upper_layers:[ managed_layer managed ] ()
+              in
+              Result.is_ok (write service "features.network_proxy" None)
+              && at service.G.user_config
+                   [ "features"; "network_proxy"; "enabled" ]
+                 = Some (J.Bool false)
+              && at service.G.user_config
+                   [ "features"; "network_proxy"; "credentials" ]
+                 <> None))
+      && (let user =
+            obj
+              [
+                ( "features",
+                  obj
+                    [
+                      ( "multi_agent_v2",
+                        obj
+                          [
+                            ("enabled", J.Bool true);
+                            ("subagent_usage_hint_text", str "keep");
+                          ] );
+                      ( "network_proxy",
+                        obj
+                          [
+                            ("enabled", J.Bool true);
+                            ("credential_broker", J.Bool true);
+                          ] );
+                      ( "send_message_to_user_async",
+                        obj
+                          [
+                            ("root_agent", J.Bool false);
+                            ("subagents", J.Bool true);
+                          ] );
+                    ] );
+              ]
+          in
+          let managed =
+            obj
+              [
+                ( "features",
+                  obj
+                    [
+                      ("multi_agent_v2", J.Bool false);
+                      ("network_proxy", J.Bool false);
+                      ("send_message_to_user_async", J.Bool false);
+                    ] );
+              ]
+          in
+          List.for_all
+            (fun key_path ->
+              let service =
+                svc ~user_config:user
+                  ~upper_layers:[ managed_layer managed ] ()
+              in
+              let read = G.read_service service ~include_layers:false in
+              List.for_all
+                (fun path ->
+                  match List.assoc_opt path read.G.origins with
+                  | Some source ->
+                      G.source_name source
+                      = "legacyManagedConfigTomlFromFile"
+                  | None -> false)
+                [
+                  "features.multi_agent_v2.enabled";
+                  "features.network_proxy";
+                  "features.network_proxy.enabled";
+                  "features.send_message_to_user_async";
+                  "features.send_message_to_user_async.root_agent";
+                ]
+              &&
+              match write_upsert service key_path (Some (J.Bool true)) with
+              | Ok response ->
+                  response.G.status = "okOverridden"
+                  && (match response.G.overridden with
+                      | Some (_, value) -> value = J.Bool false
+                      | None -> false)
+              | Error _ -> false)
+            [
+              "features.multi_agent_v2.enabled";
+              "features.send_message_to_user_async";
+            ]));
+   check "shell environment formatting case and representation override"
+     (let service =
+        svc
+          ~document:
+            "[shell_environment_policy.filters]\n\"aws_*\" = \"exclude\"\n\
+             \"keep_*\" = \"include\"\n"
+          ~user_config:
+            (obj
+               [
+                 ( "shell_environment_policy",
+                   obj
+                     [
+                       ( "filters",
+                         obj
+                           [
+                             ("aws_*", str "exclude");
+                             ("keep_*", str "include");
+                           ] );
+                     ] );
+               ])
+          ()
+      in
+      (match
+         write_upsert service "shell_environment_policy.filters.AWS_*" None
+       with
+       | Ok response ->
+           response.G.status = "ok"
+           && service.G.document
+              = "[shell_environment_policy.filters]\n\"keep_*\" = \"include\"\n"
+       | Error _ -> false)
+      && (let document =
+            "[shell_environment_policy]\ninherit = \"all\"\nexclude = [\n    \
+             \"AWS_*\", # keep this comment\n]\nset = { KEEP = \"1\", OTHER = \
+             \"2\", GH_HOST = \"github.stale.example\" } # keep this inline \
+             table\n"
+          in
+          let service =
+            svc ~document
+              ~user_config:
+                (obj
+                   [
+                     ( "shell_environment_policy",
+                       obj
+                         [
+                           ("inherit", str "all");
+                           ("exclude", strs [ "AWS_*" ]);
+                           ( "set",
+                             obj
+                               [
+                                 ("KEEP", str "1");
+                                 ("OTHER", str "2");
+                                 ("GH_HOST", str "github.stale.example");
+                               ] );
+                         ] );
+                   ])
+              ()
+          in
+          Result.is_ok
+            (write_upsert service "shell_environment_policy.inherit"
+               (Some (str "core")))
+          && contains service.G.document "inherit = \"core\""
+          && contains service.G.document "# keep this comment"
+          && contains service.G.document "# keep this inline table"
+          && Result.is_ok
+               (write_upsert service "shell_environment_policy.set.gh_host"
+                  (Some (str "github.trusted.example")))
+          && at service.G.user_config
+               [ "shell_environment_policy"; "set"; "GH_HOST" ]
+             = Some (str "github.stale.example")
+          && at service.G.user_config
+               [ "shell_environment_policy"; "set"; "gh_host" ]
+             = Some (str "github.trusted.example")
+          && Result.is_ok
+               (write_upsert service "shell_environment_policy.set.gh_host" None)
+          && at service.G.user_config
+               [ "shell_environment_policy"; "set"; "gh_host" ]
+             = None)
+      && (let document =
+            "[shell_environment_policy]\nset = { KEEP = \"1\", OTHER = \"2\" \
+             } # keep this inline table\n\n[shell_environment_policy.filters]\n\
+             \"AWS_*\" = \"exclude\" # keep this edited comment\n\"KEEP_*\" = \
+             \"include\" # keep this untouched comment\n"
+          in
+          let service =
+            svc ~document
+              ~user_config:
+                (obj
+                   [
+                     ( "shell_environment_policy",
+                       obj
+                         [
+                           ( "filters",
+                             obj
+                               [
+                                 ("AWS_*", str "exclude");
+                                 ("KEEP_*", str "include");
+                               ] );
+                         ] );
+                   ])
+              ()
+          in
+          match
+            write_upsert service "shell_environment_policy.filters.aws_*"
+              (Some (str "include"))
+          with
+          | Ok response ->
+              contains service.G.document
+                "\"AWS_*\" = \"include\" # keep this edited comment"
+              && contains service.G.document "# keep this untouched comment"
+              && Result.is_ok
+                   (G.write_value service ~file_path:None
+                      ~key_path:"shell_environment_policy.filters.AWS_*"
+                      ~value:(Some (str "exclude")) ~strategy:G.Upsert
+                      ~expected_version:(Some response.G.version))
+          | Error _ -> false)
+      && (let initial =
+            "[shell_environment_policy.filters]\n\"KEEP_*\" = \"include\"\n"
+          in
+          let service = svc ~document:initial () in
+          let result =
+            write_upsert service "shell_environment_policy.filters"
+              (Some (obj [ ("AWS_*", str "include"); ("aws_*", str "exclude") ]))
+          in
+          err_code result = Some "configValidationError"
+          && contains (err_message result) "duplicate shell environment filter"
+          && service.G.document = initial)
+      && List.for_all
+           (fun (managed, key_path, value, expected) ->
+             let user =
+               obj
+                 [
+                   ( "shell_environment_policy",
+                     obj
+                       [
+                         ( "set",
+                           obj
+                             [
+                               ("GH_HOST", str "github.original.example");
+                               ("gh_host", str "github.original-lower.example");
+                             ] );
+                       ] );
+                 ]
+             in
+             let service =
+               svc ~user_config:user
+                 ~upper_layers:[ managed_layer managed ] ()
+             in
+             match write_upsert service key_path (Some value) with
+             | Ok response -> (
+                 match expected with
+                 | Some effective ->
+                     response.G.status = "okOverridden"
+                     && (match response.G.overridden with
+                         | Some (_, v) -> v = effective
+                         | None -> false)
+                 | None ->
+                     response.G.status = "ok" && response.G.overridden = None)
+             | Error _ -> false)
+           [
+             ( obj
+                 [
+                   ( "shell_environment_policy",
+                     obj [ ("exclude", strs [ "AWS_*" ]) ] );
+                 ],
+               "shell_environment_policy.filters.AWS_*",
+               str "include",
+               Some J.Null );
+             ( obj
+                 [
+                   ( "shell_environment_policy",
+                     obj [ ("filters", obj [ ("AWS_*", str "include") ]) ] );
+                 ],
+               "shell_environment_policy.exclude",
+               strs [ "AWS_*" ],
+               Some J.Null );
+             ( obj
+                 [
+                   ( "shell_environment_policy",
+                     obj
+                       [
+                         ( "set",
+                           obj [ ("GH_HOST", str "github.managed.example") ] );
+                       ] );
+                 ],
+               "shell_environment_policy.set.GH_HOST",
+               str "github.user.example",
+               Some (str "github.managed.example") );
+             ( obj
+                 [
+                   ( "shell_environment_policy",
+                     obj
+                       [
+                         ( "set",
+                           obj [ ("GH_HOST", str "github.managed.example") ] );
+                       ] );
+                 ],
+               "shell_environment_policy.set.gh_host",
+               str "github.user.example",
+               None );
+             ( obj
+                 [
+                   ( "shell_environment_policy",
+                     obj
+                       [
+                         ( "set",
+                           obj [ ("gh_host", str "github.managed.example") ] );
+                       ] );
+                 ],
+               "shell_environment_policy.set.gh_host",
+               str "github.user.example",
+               Some (str "github.managed.example") );
+             ( obj
+                 [
+                   ( "shell_environment_policy",
+                     obj
+                       [
+                         ( "set",
+                           obj [ ("gh_host", str "github.managed.example") ] );
+                       ] );
+                 ],
+               "shell_environment_policy.set.GH_HOST",
+               str "github.user.example",
+               None );
+           ]);
+   check "config validation exact otel feature and stale batch gates"
+     (let service =
+        svc ~document:"model = \"user\""
+          ~user_config:(obj [ ("model", str "user") ])
+          ~upper_layers:
+            [ managed_layer (obj [ ("approval_policy", str "never") ]) ]
+          ()
+      in
+      err_code (write service "approval_policy" (Some (str "bogus")))
+      = Some "configValidationError"
+      && service.G.document = "model = \"user\""
+      && (let service =
+            svc ~document:"model = \"user\"\n"
+              ~user_config:(obj [ ("model", str "user") ]) ()
+          in
+          let result =
+            write service "model_providers.openai.name"
+              (Some (str "OpenAI Override"))
+          in
+          err_code result = Some "configValidationError"
+          && contains (err_message result) "reserved built-in provider IDs"
+          && contains (err_message result) "`openai`"
+          && service.G.document = "model = \"user\"\n")
+      && (let initial =
+            "[features.guardianv2]\nenabled = true\nreview_threshold = 0.8\n"
+          in
+          let service =
+            svc ~document:initial
+              ~user_config:
+                (obj
+                   [
+                     ( "features",
+                       obj
+                         [
+                           ( "guardianv2",
+                             obj
+                               [
+                                 ("enabled", J.Bool true);
+                                 ("review_threshold", J.Number "0.8");
+                               ] );
+                         ] );
+                   ])
+              ()
+          in
+          err_code
+            (write service "features.guardianv2.review_threshold"
+               (Some (J.Number "2.0")))
+          = Some "configValidationError"
+          && service.G.document = initial)
+      && (let req =
+            {
+              G.empty_requirements with
+              G.feature_requirements = [ ("fast_mode", true) ];
+            }
+          in
+          let service = svc ~document:"" ~requirements:req () in
+          let result =
+            write service "features.fast_mode" (Some (J.Bool false))
+          in
+          err_code result = Some "configValidationError"
+          && contains (err_message result)
+               "invalid value for `features`: `features.fast_mode=false`"
+          && service.G.document = "")
+      && (let req =
+            {
+              G.empty_requirements with
+              G.feature_requirements =
+                [ ("in_app_updates", true); ("unified_exec", true) ];
+            }
+          in
+          let user =
+            obj
+              [
+                ("experimental_use_unified_exec_tool", J.Bool false);
+                ("features", obj [ ("in_app_updates", J.Bool false) ]);
+              ]
+          in
+          let service = svc ~user_config:user ~requirements:req () in
+          let edit key value = (key, Some value, G.Upsert) in
+          Result.is_ok
+            (G.batch_write service ~file_path:None ~expected_version:None
+               [
+                 edit "model" (str "test-model");
+                 edit "model_reasoning_effort" (str "high");
+                 edit "hide_agent_reasoning" (J.Bool true);
+                 edit "desktop.appearanceTheme" (str "dark");
+                 edit "desktop.selected-avatar-id" (str "codex");
+                 edit "plugins.sample@catalog.enabled" (J.Bool true);
+                 edit "projects.\"/tmp/sample\".trust_level" (str "trusted");
+                 edit "features" (obj [ ("view_image", J.Bool true) ]);
+               ])
+          && at service.G.user_config [ "features"; "in_app_updates" ]
+             = Some (J.Bool false)
+          && at (G.effective_of service) [ "features"; "in_app_updates" ]
+             = Some (J.Bool true)
+          && at service.G.user_config [ "projects"; "/tmp/sample"; "trust_level" ]
+             = Some (str "trusted")
+          &&
+          let saved = service.G.user_config in
+          List.for_all
+            (fun forbidden ->
+              let result =
+                G.batch_write service ~file_path:None ~expected_version:None
+                  [ edit "model" (str "rejected"); forbidden ]
+              in
+              err_code result = Some "configValidationError"
+              && service.G.user_config = saved)
+            [
+              edit "features.in_app_updates" (J.Bool false);
+              edit "experimental_use_unified_exec_tool" (J.Bool false);
+              edit "features.unified_exec" (J.Bool false);
+              ( "features",
+                Some (obj [ ("in_app_updates", J.Bool false) ]),
+                G.Replace );
+              edit "features" (obj [ ("in_app_updates", J.Bool false) ]);
+            ])
+      && (let req =
+            {
+              G.empty_requirements with
+              G.toml =
+                obj
+                  [
+                    ( "otel",
+                      obj
+                        [
+                          ("tool_result", obj [ ("max_bytes", J.int 1024) ]);
+                          ("log_user_prompt", J.Bool false);
+                          ("log_agent_responses", J.Bool true);
+                          ("log_guardian_assessments", J.Bool false);
+                          ("exporter", str "none");
+                          ("trace_exporter", str "none");
+                          ("metrics_exporter", str "none");
+                          ( "span_attributes",
+                            obj [ ("service.name", str "managed-service") ] );
+                          ( "resource_attributes",
+                            obj [ ("deployment.team.name", str "platform") ] );
+                          ( "tracestate",
+                            obj
+                              [
+                                ("managed", obj [ ("tenant", str "enterprise") ]);
+                                ("empty", obj []);
+                              ] );
+                        ] );
+                  ];
+            }
+          in
+          List.for_all
+            (fun (key_path, managed) ->
+              let service = svc ~requirements:req () in
+              let result = write service key_path (Some (str "user")) in
+              err_code result
+              = (if managed then Some "configRequirementReadonly" else None))
+            [
+              ("otel", true);
+              ("otel.log_user_prompt", true);
+              ("otel.log_agent_responses", true);
+              ("otel.log_guardian_assessments", true);
+              ("otel.exporter.otlp-http.endpoint", true);
+              ("otel.trace_exporter.otlp-grpc.endpoint", true);
+              ("otel.metrics_exporter.otlp-http.headers", true);
+              ("otel.span_attributes.\"service.name\"", true);
+              ("otel.resource_attributes", true);
+              ("otel.resource_attributes.\"deployment.team.name\"", true);
+              ("otel.resource_attributes.\"deployment.region\"", false);
+              ("otel.tracestate.managed.tenant", true);
+              ("otel.environment", false);
+              ("otel.tool_result.max_bytes", true);
+              ("otel.span_attributes.\"service.version\"", false);
+              ("otel.tracestate.local.tenant", false);
+              ("otel.tracestate.managed.region", false);
+              ("otel.tracestate.empty.tenant", false);
+            ])
+      && (let req =
+            {
+              G.empty_requirements with
+              G.toml = obj [ ("allow_login_shell", J.Bool false) ];
+              G.exact_paths = [ [ "allow_login_shell" ] ];
+            }
+          in
+          let service = svc ~requirements:req () in
+          Result.is_ok
+            (write service "windows.sandbox" (Some (str "elevated")))
+          && contains service.G.document "sandbox = \"elevated\""));
+   check "otel read projection tool result and omitted unset"
+     (let user_otel =
+        obj
+          [
+            ("headers_helper", str "get-otel-headers");
+            ("headers_helper_refresh_interval_ms", J.int 60000);
+            ("tool_result", obj [ ("max_bytes", J.int 1234) ]);
+            ("log_user_prompt", J.Bool true);
+            ("environment", str "user");
+            ("exporter", str "statsig");
+            ( "span_attributes",
+              obj
+                [
+                  ("service.name", str "user-service");
+                  ("service.version", str "user-version");
+                ] );
+            ( "resource_attributes",
+              obj
+                [
+                  ("deployment.team.name", str "user-team");
+                  ("deployment.region", str "us");
+                ] );
+            ( "tracestate",
+              obj
+                [
+                  ( "managed",
+                    obj [ ("tenant", str "user-tenant"); ("region", str "us") ] );
+                  ("local", obj [ ("tenant", str "preserved") ]);
+                  ("empty", obj [ ("tenant", str "also-preserved") ]);
+                ] );
+          ]
+      in
+      let req =
+        {
+          G.empty_requirements with
+          G.toml =
+            obj
+              [
+                ( "otel",
+                  obj
+                    [
+                      ("log_user_prompt", J.Bool false);
+                      ("exporter", str "none");
+                      ( "span_attributes",
+                        obj [ ("service.name", str "managed-service") ] );
+                      ( "resource_attributes",
+                        obj [ ("deployment.team.name", str "platform") ] );
+                      ( "tracestate",
+                        obj
+                          [
+                            ("managed", obj [ ("tenant", str "enterprise") ]);
+                            ("empty", obj []);
+                          ] );
+                    ] );
+              ];
+        }
+      in
+      let service =
+        svc ~user_config:(obj [ ("otel", user_otel) ]) ~requirements:req ()
+      in
+      let read = G.read_service service ~include_layers:false in
+      let otel = at read.G.config [ "otel" ] in
+      (match otel with
+       | Some otel ->
+           at otel [ "log_user_prompt" ] = Some (J.Bool false)
+           && at otel [ "exporter" ] = Some (str "none")
+           && at otel [ "environment" ] = Some (str "user")
+           && at otel [ "tool_result"; "max_bytes" ] = Some (J.int 1234)
+           && at otel [ "log_sse_deltas" ] = Some J.Null
+           && at otel [ "trace_exporter" ] = Some J.Null
+           && at otel [ "span_attributes"; "service.name" ]
+              = Some (str "managed-service")
+           && at otel [ "span_attributes"; "service.version" ]
+              = Some (str "user-version")
+           && at otel [ "resource_attributes"; "deployment.team.name" ]
+              = Some (str "platform")
+           && at otel [ "resource_attributes"; "deployment.region" ]
+              = Some (str "us")
+           && at otel [ "tracestate"; "managed"; "tenant" ]
+              = Some (str "enterprise")
+           && at otel [ "tracestate"; "managed"; "region" ] = Some (str "us")
+           && at otel [ "tracestate"; "local"; "tenant" ]
+              = Some (str "preserved")
+           && at otel [ "tracestate"; "empty"; "tenant" ]
+              = Some (str "also-preserved")
+       | None -> false)
+      && List.for_all
+           (fun (path, user_owned) ->
+             List.mem_assoc path read.G.origins = user_owned)
+           [
+             ("otel.log_user_prompt", false);
+             ("otel.exporter", false);
+             ("otel.span_attributes.service.name", false);
+             ("otel.resource_attributes.deployment.team.name", false);
+             ("otel.resource_attributes.deployment.region", true);
+             ("otel.tracestate.managed.tenant", false);
+             ("otel.tracestate.managed.region", true);
+             ("otel.environment", true);
+             ("otel.headers_helper", true);
+             ("otel.headers_helper_refresh_interval_ms", true);
+             ("otel.tool_result.max_bytes", true);
+             ("otel.span_attributes.service.version", true);
+             ("otel.tracestate.local.tenant", true);
+             ("otel.tracestate.empty.tenant", true);
+           ]
+      && (let req =
+            {
+              G.empty_requirements with
+              G.toml =
+                obj
+                  [
+                    ( "otel",
+                      obj
+                        [ ("tool_result", obj [ ("max_bytes", J.int 4096) ]) ] );
+                  ];
+            }
+          in
+          let service =
+            svc
+              ~user_config:
+                (obj
+                   [
+                     ( "otel",
+                       obj [ ("tool_result", obj [ ("max_bytes", J.int 1234) ]) ] );
+                   ])
+              ~requirements:req ()
+          in
+          let read = G.read_service service ~include_layers:false in
+          at read.G.config [ "otel"; "tool_result"; "max_bytes" ]
+          = Some (J.int 4096)
+          && not (List.mem_assoc "otel.tool_result.max_bytes" read.G.origins))
+      && (let service =
+            svc
+              ~user_config:
+                (obj [ ("otel", obj [ ("environment", str "user") ]) ])
+              ()
+          in
+          at (G.read_service service ~include_layers:false).G.config
+            [ "otel"; "tool_result" ]
+          = Some J.Null));
+   check "cloud desktop storage requirements control reads and writes"
+     (let original =
+        "[desktop]\ndefaultProjectParent = 'user'\n\
+         projectlessWorkspaceRoot = 'user'\nlocaleOverride = 'en-US'\n"
+      in
+      let req =
+        {
+          G.empty_requirements with
+          G.toml =
+            obj
+              [
+                ( "application",
+                  obj
+                    [
+                      ( "storage",
+                        obj
+                          [
+                            ("default_project_parent", str "/home/test/projects");
+                            ("projectless_workspace_root", str "/home/test/chats");
+                          ] );
+                    ] );
+              ];
+        }
+      in
+      let service =
+        svc ~document:original
+          ~user_config:
+            (obj
+               [
+                 ( "desktop",
+                   obj
+                     [
+                       ("defaultProjectParent", str "user");
+                       ("projectlessWorkspaceRoot", str "user");
+                       ("localeOverride", str "en-US");
+                     ] );
+               ])
+          ~requirements:req ()
+      in
+      let read = G.read_service service ~include_layers:false in
+      at read.G.config [ "desktop"; "defaultProjectParent" ]
+      = Some (str "/home/test/projects")
+      && at read.G.config [ "desktop"; "projectlessWorkspaceRoot" ]
+         = Some (str "/home/test/chats")
+      && at read.G.config [ "desktop"; "localeOverride" ]
+         = Some (str "en-US")
+      && List.for_all
+           (fun key ->
+             err_code (write service key None)
+             = Some "configRequirementReadonly")
+           [
+             "desktop.defaultProjectParent";
+             "desktop.projectlessWorkspaceRoot";
+             "desktop";
+           ]
+      && service.G.document = original
+      && Result.is_ok
+           (write service "desktop.localeOverride" (Some (str "fr-FR"))));
+   check "model provider list defaults builtin fields and cli override"
+     (let system =
+        obj
+          [
+            ("model_provider", str "team");
+            ( "model_providers",
+              obj
+                [
+                  ( "team",
+                    obj
+                      [
+                        ("name", str "System gateway");
+                        ("base_url", str "https://system.example.test/v1");
+                        ("env_key", str "SYSTEM_KEY");
+                      ] );
+                ] );
+          ]
+      in
+      let cli_layer overrides =
+        let config =
+          List.fold_left
+            (fun acc (key, value) ->
+              match G.S.parse_key_path key with
+              | Ok segments -> G.set_at_path acc segments (str value)
+              | Error _ -> acc)
+            (obj []) overrides
+        in
+        G.make_layer G.Session_flags config
+      in
+      List.for_all
+        (fun (overrides, ignore, can_edit, can_change, name, auth_mode) ->
+          let service =
+            svc ~user_config:(obj [])
+              ~lower_layers:
+                [ G.make_layer (G.System "/home/test/system.toml") system ]
+              ~upper_layers:(if overrides = [] then [] else [ cli_layer overrides ])
+              ~ignore_user_config:ignore ()
+          in
+          let list = G.model_provider_list service in
+          list.G.can_change_default = can_change
+          && list.G.default_provider_id = "team"
+          && (match list.G.data with
+              | [ openai; team ] ->
+                  openai.G.id = "openai" && not openai.G.can_edit
+                  && team.G.id = "team" && team.G.name = name
+                  && team.G.can_edit = can_edit
+                  && team.G.base_url = Some "https://system.example.test/v1"
+                  && at team.G.settings [ "auth"; "mode" ] = Some (str auth_mode)
+                  && at team.G.settings [ "auth"; "envKey" ]
+                     = Some (str "SYSTEM_KEY")
+              | _ -> false)
+          &&
+          if ignore then
+            err_code (G.model_provider_default_set service "openai")
+            = Some "configLayerReadonly"
+          else true)
+        [
+          ([], false, true, true, "System gateway", "environmentVariable");
+          ([], true, false, false, "System gateway", "environmentVariable");
+          ( [ ("model_provider", "team") ],
+            false, true, false, "System gateway", "environmentVariable" );
+          ( [ ("model_providers.team.base_url", "https://system.example.test/v1") ],
+            false, true, true, "System gateway", "environmentVariable" );
+          ( [
+              ("model_providers.team.name", "System gateway");
+              ("model_providers.team.base_url", "https://system.example.test/v1");
+              ("model_providers.team.env_key", "SYSTEM_KEY");
+            ],
+            false, false, true, "System gateway", "environmentVariable" );
+          ( [ ("model_providers.team.name", "OpenAI") ],
+            false, false, true, "OpenAI", "externallyConfigured" );
+          ( [ ("model_providers.team.name", " ") ],
+            false, false, true, " ", "environmentVariable" );
+        ]
+      && (let user =
+            obj
+              [
+                ( "model_providers",
+                  obj
+                    [
+                      ( "amazon-bedrock",
+                        obj [ ("aws", obj [ ("region", str "us-east-1") ]) ] );
+                      ( "amazon-bedrock-runtime",
+                        obj [ ("aws", obj [ ("region", str "us-east-1") ]) ] );
+                      ("gcp", obj [ ("project_id", str "test-project") ]);
+                    ] );
+              ]
+          in
+          List.for_all
+            (fun (id, name, settings) ->
+              List.for_all
+                (fun pinned ->
+                  let overrides =
+                    List.filteri (fun i _ -> i < pinned) settings
+                    |> List.map (fun (field, value) ->
+                           ("model_providers." ^ id ^ "." ^ field, value))
+                  in
+                  let service =
+                    svc ~user_config:user
+                      ~upper_layers:[ cli_layer overrides ] ()
+                  in
+                  match
+                    List.find_opt
+                      (fun (p : G.provider_summary) -> p.G.id = id)
+                      (G.model_provider_list service).G.data
+                  with
+                  | Some summary ->
+                      summary.G.name = name
+                      && summary.G.can_edit = (pinned < List.length settings)
+                      && summary.G.base_url = None
+                      &&
+                      if id = "gcp" then
+                        at summary.G.settings [ "project_id" ]
+                        = Some (str "test-project")
+                        && at summary.G.settings [ "location" ]
+                           = (if pinned = List.length settings then
+                                Some (str "global")
+                              else Some J.Null)
+                        && at summary.G.settings [ "credential_file" ]
+                           = (if pinned = List.length settings then
+                                Some (str "/home/test/credentials.json")
+                              else Some J.Null)
+                      else
+                        at summary.G.settings [ "profile" ]
+                        = Some (str "default")
+                        && at summary.G.settings [ "region" ]
+                           = Some (str "us-east-1")
+                  | None -> false)
+                [ 1; List.length settings ])
+            [
+              ( "amazon-bedrock",
+                "Amazon Bedrock Mantle",
+                [ ("aws.profile", "default"); ("aws.region", "us-east-1") ] );
+              ( "amazon-bedrock-runtime",
+                "Amazon Bedrock Runtime",
+                [ ("aws.profile", "default"); ("aws.region", "us-east-1") ] );
+              ( "gcp",
+                "Google Cloud Vertex AI",
+                [
+                  ("project_id", "test-project");
+                  ("location", "global");
+                  ("credential_file", "/home/test/credentials.json");
+                ] );
+            ]
+          && List.for_all
+               (fun id ->
+                 List.for_all
+                   (fun (section, overrides) ->
+                     let provider =
+                       obj [ (section, obj [ ("command", str "helper") ]) ]
+                     in
+                     let provider =
+                       if section = "aws.credential_export" then
+                         obj
+                           [
+                             ( "aws",
+                               obj
+                                 [
+                                   ( "credential_export",
+                                     obj [ ("command", str "helper") ] );
+                                 ] );
+                           ]
+                       else provider
+                     in
+                     let service =
+                       svc
+                         ~user_config:
+                           (obj [ ("model_providers", obj [ (id, provider) ]) ])
+                         ~upper_layers:
+                           (if overrides = [] then []
+                            else [ cli_layer overrides ])
+                         ()
+                     in
+                     match
+                       List.find_opt
+                         (fun (p : G.provider_summary) -> p.G.id = id)
+                         (G.model_provider_list service).G.data
+                     with
+                     | Some summary -> not summary.G.can_edit
+                     | None -> false)
+                   [
+                     ("auth", []);
+                     ( "aws.credential_export",
+                       [ ("model_providers." ^ id ^ ".aws.region", "us-east-1") ] );
+                   ])
+               [ "amazon-bedrock"; "amazon-bedrock-runtime" ])
+      && (let service =
+            svc ~user_config:(obj [])
+              ~upper_layers:
+                [
+                  G.make_layer G.Session_flags
+                    (obj [ ("model_provider", str "openai") ]);
+                ]
+              ()
+          in
+          match G.model_provider_default_set service "amazon-bedrock" with
+          | Ok response ->
+              response.G.status = "okOverridden"
+              && (match response.G.overridden with
+                  | Some (_, value) -> value = str "openai"
+                  | None -> false)
+          | Error _ -> false));
+   check "model provider settings use active profile layer"
+     (let system =
+        obj
+          [
+            ("model_provider", str "gcp");
+            ( "model_providers",
+              obj
+                [
+                  ( "gateway",
+                    obj
+                      [
+                        ("name", str "System");
+                        ("env_key", str "SYSTEM_KEY");
+                      ] );
+                ] );
+          ]
+      in
+      let lower = [ G.make_layer (G.System "/home/test/system.toml") system ] in
+      let service =
+        svc ~user_path:"/home/test/work.config.toml" ~user_config:(obj [])
+          ~lower_layers:lower ()
+      in
+      let initial = G.model_provider_list service in
+      initial.G.default_provider_id = "gcp" && initial.G.can_change_default
+      && (service.G.user_config <- obj [ ("model_provider", str "openai") ];
+          match
+            G.model_provider_config_write service
+              {
+                G.provider_id = None;
+                name = Some (Some "Gateway");
+                base_url = Some (Some "https://gateway.example.test");
+                env_key = None;
+              }
+          with
+          | Error _ -> false
+          | Ok created ->
+              let selected = G.model_provider_list service in
+              selected.G.default_provider_id = "openai"
+              && selected.G.can_change_default
+              && (match selected.G.data with
+                  | first :: _ -> first.G.can_edit
+                  | [] -> false)
+              && Result.is_ok
+                   (G.model_provider_config_write service
+                      {
+                        G.provider_id = Some created.G.id;
+                        name = Some (Some "Renamed");
+                        base_url = None;
+                        env_key = None;
+                      })
+              && at service.G.user_config
+                   [ "model_providers"; created.G.id; "name" ]
+                 = Some (str "Renamed")
+              && service.G.user_path = "/home/test/work.config.toml"
+              &&
+              let before = service.G.user_config in
+              Result.is_ok
+                (G.model_provider_config_write service
+                   {
+                     G.provider_id = Some "gateway";
+                     name = None;
+                     base_url = Some None;
+                     env_key = None;
+                   })
+              && service.G.user_config = before
+              && Result.is_ok
+                   (G.model_provider_config_write service
+                      {
+                        G.provider_id = Some "gateway";
+                        name = None;
+                        base_url = None;
+                        env_key = Some (Some "USER_KEY");
+                      })
+              &&
+              (match
+                 G.model_provider_config_write service
+                   {
+                     G.provider_id = Some "gateway";
+                     name = Some (Some "Work");
+                     base_url = None;
+                     env_key = Some None;
+                   }
+               with
+               | Ok cleared ->
+                   at cleared.G.settings [ "auth"; "envKey" ]
+                   = Some (str "SYSTEM_KEY")
+                   && at service.G.user_config [ "model_providers"; "gateway" ]
+                      = Some (obj [ ("name", str "Work") ])
+               | Error _ -> false)
+              &&
+              let pinned =
+                svc ~user_path:"/home/test/work.config.toml"
+                  ~user_config:service.G.user_config ~lower_layers:lower
+                  ~upper_layers:
+                    [
+                      G.make_layer G.Session_flags
+                        (obj
+                           [
+                             ( "model_providers",
+                               obj
+                                 [
+                                   ( "gateway",
+                                     obj [ ("env_key", str "CLI_KEY") ] );
+                                 ] );
+                           ]);
+                    ]
+                  ()
+              in
+              let before = pinned.G.user_config in
+              err_code
+                (G.model_provider_config_write pinned
+                   {
+                     G.provider_id = Some "gateway";
+                     name = Some (Some "Must not save");
+                     base_url = None;
+                     env_key = Some (Some "USER_KEY");
+                   })
+              = Some "configLayerReadonly"
+              && pinned.G.user_config = before
+              &&
+              (match
+                 G.model_provider_config_write pinned
+                   {
+                     G.provider_id = Some "gateway";
+                     name = Some (Some "Allowed");
+                     base_url = None;
+                     env_key = None;
+                   }
+               with
+               | Ok renamed ->
+                   renamed.G.name = "Allowed"
+                   && at renamed.G.settings [ "auth"; "envKey" ]
+                      = Some (str "CLI_KEY")
+               | Error _ -> false)
+              &&
+              let pinned_default =
+                svc ~user_path:"/home/test/work.config.toml"
+                  ~user_config:service.G.user_config ~lower_layers:lower
+                  ~upper_layers:
+                    [
+                      G.make_layer G.Session_flags
+                        (obj [ ("model_provider", str "gcp") ]);
+                    ]
+                  ()
+              in
+              let list = G.model_provider_list pinned_default in
+              list.G.default_provider_id = "gcp"
+              && not list.G.can_change_default));
+   check "provider setup version check and last write wins"
+     (let service = svc ~document:"" ~user_config:(obj []) () in
+      let prepared =
+        G.prepare_provider_config service "amazon-bedrock"
+          [ ("aws.region", Some "us-west-2") ]
+      in
+      service.G.document <- "model = 'newer'";
+      err_code (G.commit_provider_config service prepared)
+      = Some "configVersionConflict"
+      && service.G.document = "model = 'newer'"
+      && (let service =
+            svc
+              ~user_config:
+                (obj
+                   [
+                     ("model", str "newer");
+                     ( "model_providers",
+                       obj
+                         [
+                           ( "gateway",
+                             obj
+                               [
+                                 ("name", str "Another writer");
+                                 ("env_key", str "OTHER_KEY");
+                               ] );
+                         ] );
+                   ])
+              ()
+          in
+          match
+            G.model_provider_config_write service
+              {
+                G.provider_id = Some "gateway";
+                name = Some (Some "Gateway");
+                base_url = Some (Some "https://gateway.example.test");
+                env_key = None;
+              }
+          with
+          | Ok summary ->
+              summary.G.name = "Gateway" && summary.G.can_edit
+              && summary.G.base_url = Some "https://gateway.example.test"
+              && at summary.G.settings [ "auth"; "envKey" ]
+                 = Some (str "OTHER_KEY")
+              && service.G.user_config
+                 = obj
+                     [
+                       ("model", str "newer");
+                       ( "model_providers",
+                         obj
+                           [
+                             ( "gateway",
+                               obj
+                                 [
+                                   ("name", str "Gateway");
+                                   ("env_key", str "OTHER_KEY");
+                                   ("base_url", str "https://gateway.example.test");
+                                 ] );
+                           ] );
+                     ]
+          | Error _ -> false));
+   check "toml value to item nested explicit tables"
+     (let value =
+        obj
+          [
+            ( "mcp_servers",
+              obj
+                [
+                  ( "docs",
+                    obj
+                      [
+                        ("command", str "docs-server");
+                        ("http_headers", obj [ ("X-Doc", str "42") ]);
+                      ] );
+                ] );
+          ]
+      in
+      let item = G.toml_value_to_item value in
+      G.item_is_explicit_table item
+      &&
+      match G.item_get item "mcp_servers" with
+      | Some servers ->
+          G.item_is_explicit_table servers
+          &&
+          (match G.item_get servers "docs" with
+           | Some docs -> (
+               G.item_get docs "command" = Some (G.Item_value (str "docs-server"))
+               &&
+               match G.item_get docs "http_headers" with
+               | Some headers ->
+                   G.item_is_explicit_table headers
+                   && G.item_get headers "X-Doc"
+                      = Some (G.Item_value (str "42"))
+               | None -> false)
+           | None -> false)
+      | None -> false);
+   check "search mcp preference and psp first party routing"
+     (List.for_all
+        (fun (setting, value, expected) ->
+          let base =
+            obj
+              [
+                ( "tools",
+                  obj
+                    [
+                      ( "web_search",
+                        obj [ ("allowed_domains", strs [ "example.org" ]) ] );
+                    ] );
+                ("openai_base_url", str "https://example.org");
+                ("chatgpt_base_url", str "https://chatgpt.com/backend-api");
+                ( "mcp_servers",
+                  obj
+                    [
+                      ( "codex_apps",
+                        obj [ ("url", str "https://example.org/mcp") ] );
+                    ] );
+              ]
+          in
+          let effective =
+            match G.S.parse_key_path setting with
+            | Ok segments -> G.set_at_path base segments value
+            | Error _ -> base
+          in
+          G.use_search_mcp ~requested:true effective = expected)
+        [
+          ("web_search", str "cached", true);
+          ("web_search", str "indexed", true);
+          ("web_search", str "disabled", false);
+          ("mcp_servers.codex_apps.enabled", J.Bool false, true);
+          ("chatgpt_base_url", str "https://example.org", false);
+          ("tools.web_search.location.city", str "Paris", false);
+          ("tools.web_search.context_size", str "high", false);
+          ( "apps.connector_openai_search_service.tools.web_run.enabled",
+            J.Bool false, false );
+        ]
+      &&
+      let routing =
+        G.psp_routing
+          (obj
+             [
+               ( "features",
+                 obj [ ("apps", J.Bool true); ("psp", J.Bool true) ] );
+             ])
+      in
+      routing.G.enabled
+      && routing.G.cookie = Some "oai-chat-psp=true"
+      && routing.G.proxy_policy = "reqwestDefault"
+      && routing.G.system_proxy_fallback);
+   check "auth policy snapshot login methods and load default"
+     (let req =
+        {
+          G.empty_requirements with
+          G.toml =
+            obj
+              [
+                ("allowed_login_methods", strs [ "api" ]);
+                ("allowed_chatgpt_workspaces", strs [ "managed-workspace" ]);
+              ];
+        }
+      in
+      (match
+         G.load_default_config ~selected_path:"/home/test/work.config.toml"
+           ~requirements:req ~selected_valid:false
+       with
+       | Ok (path, requirements) ->
+           path = "/home/test/work.config.toml"
+           && (G.auth_policy_of_requirements requirements)
+                .G.allowed_login_methods
+              = Some [ "api" ]
+           && (G.auth_policy_of_requirements requirements)
+                .G.allowed_chatgpt_workspaces
+              = Some [ "managed-workspace" ]
+       | Error _ -> false)
+      && Result.is_error (G.load_latest_config ~selected_valid:false)
+      && (let startup_req =
+            {
+              G.empty_requirements with
+              G.toml =
+                obj
+                  [
+                    ("allowed_login_methods", strs [ "api" ]);
+                    ("allowed_chatgpt_workspaces", strs [ "startup" ]);
+                  ];
+            }
+          in
+          let manager =
+            G.auth_manager_of_policy
+              (G.auth_policy_of_requirements startup_req)
+          in
+          (* later requirements change does not move the snapshot *)
+          G.is_login_method_allowed manager "api"
+          && not (G.is_login_method_allowed manager "chatgpt")
+          && G.effective_chatgpt_workspaces manager = Some [ "startup" ])
+      && (let req =
+            {
+              G.empty_requirements with
+              G.toml =
+                obj [ ("allowed_chatgpt_workspaces", strs [ "managed" ]) ];
+            }
+          in
+          let manager =
+            G.auth_manager_of_policy (G.auth_policy_of_requirements req)
+          in
+          List.for_all
+            (fun (forced, expected) ->
+              G.allowed_login_methods manager ~forced_workspaces:forced
+              = expected)
+            [
+              (Some [ "managed" ], [ "api"; "chatgpt" ]);
+              (Some [ "other" ], [ "api" ]);
+              (Some [], [ "api" ]);
+              (None, [ "api"; "chatgpt" ]);
+            ]));
+   check "thread refresh preserved layers and permission reload"
+     ((match
+         G.refresh_thread_config
+           ~preserved_layers:
+             [
+               G.make_layer G.Session_flags
+                 (obj [ ("model_provider", str "openai") ]);
+             ]
+           ~user_config:
+             (obj
+                [
+                  ("model_provider", str "missing-provider");
+                  ("log_dir", str "new-logs");
+                  ( "features",
+                    obj [ ("mcp_oauth_refresh_coordination", J.Bool false) ] );
+                ])
+           ~runtime_features:
+             [
+               ("secret_auth_storage", true);
+               ("mcp_oauth_refresh_coordination", true);
+             ]
+           ~known_providers:[ "openai" ]
+           ~user_path:"/home/test/work.config.toml"
+       with
+       | Ok refreshed ->
+           refreshed.G.model_provider_id = "openai"
+           && refreshed.G.log_dir = Some "new-logs"
+           && refreshed.G.features_enabled = [ "secret_auth_storage" ]
+       | Error _ -> false)
+      && Result.is_error
+           (G.refresh_thread_config ~preserved_layers:[]
+              ~user_config:
+                (obj [ ("model_provider", str "missing-provider") ])
+              ~runtime_features:[] ~known_providers:[ "openai" ]
+              ~user_path:"/home/test/work.config.toml")
+      &&
+      (match
+         G.refresh_thread_config
+           ~preserved_layers:
+             [
+               G.make_layer G.Session_flags
+                 (obj [ ("model_provider", str "openai") ]);
+             ]
+           ~user_config:(obj [ ("approval_policy", J.Bool false) ])
+           ~runtime_features:[] ~known_providers:[ "openai" ]
+           ~user_path:"/home/test/work.config.toml"
+       with
+       | Error message -> contains message "work.config.toml"
+       | Ok _ -> false)
+      &&
+      let layers =
+        [
+          G.make_layer G.Session_flags
+            (obj [ ("permissions", obj [ ("first", obj [ ("filesystem", obj []) ]) ]) ]);
+          G.make_layer G.Session_flags
+            (obj
+               [
+                 ( "permissions",
+                   obj [ ("second", obj [ ("extends", str ":workspace") ]) ] );
+               ]);
+          G.disabled_layer G.Session_flags
+            (obj
+               [
+                 ( "permissions",
+                   obj [ ("disabled", obj [ ("extends", str ":read-only") ]) ] );
+               ]);
+        ]
+      in
+      G.permission_profiles layers = [ "first"; "second" ]);
+   (* credential provider remapping *)
+   (let cred_config providers =
+      obj
+        [
+          ( "features",
+            obj [ ("network_proxy", obj [ ("credentials", obj providers) ]) ] );
+        ]
+    in
+    let providers_of config = at config G.providers_path in
+    let rec canon = function
+      | J.Object fields ->
+          J.Object
+            (List.sort (fun (a, _) (b, _) -> String.compare a b)
+               (List.map (fun (k, v) -> (k, canon v)) fields))
+      | J.Array items -> J.Array (List.map canon items)
+      | value -> value
+    in
+    let complete ?(env = "VENDOR_PASSWORD") ?(pattern = "^pin_[a-z]{8}$") () =
+      obj
+        [
+          ("env", strs [ env ]);
+          ("patterns", strs [ pattern ]);
+          ("url_prefixes", strs [ "https://old.example" ]);
+        ]
+    in
+    let apply edits config key_path value strategy =
+      match G.S.parse_key_path key_path with
+      | Ok segments ->
+          C.credential_apply edits config segments value
+            (match strategy with G.Upsert -> C.Upsert | G.Replace -> C.Replace)
+      | Error _ -> (config, None)
+    in
+    check "credential batch remapping preserves ordered edits"
+      (let initial =
+         cred_config
+           [
+             ( "a",
+               obj
+                 [
+                   ("env", strs [ "A_AUTH" ]);
+                   ("patterns", strs [ "alpha" ]);
+                   ("url_prefixes", strs [ "https://a.example" ]);
+                 ] );
+             ( "b",
+               obj
+                 [
+                   ("env", strs [ "B_AUTH" ]);
+                   ("patterns", strs [ "bravo" ]);
+                   ("url_prefixes", strs [ "https://b.example" ]);
+                   ("auth", strs [ "bearer" ]);
+                 ] );
+           ]
+       in
+       let retained =
+         obj
+           [
+             ("env", strs [ "A_AUTH" ]);
+             ("patterns", strs [ "bravo" ]);
+             ("url_prefixes", strs [ "https://b.example" ]);
+           ]
+       in
+       let changed_auth =
+         obj
+           [
+             ("env", strs [ "A_AUTH" ]);
+             ("patterns", strs [ "bravo" ]);
+             ("url_prefixes", strs [ "https://b.example" ]);
+             ("auth", strs [ "token" ]);
+           ]
+       in
+       List.for_all
+         (fun (path, value, strategy, expected_b) ->
+           let edits = C.credential_new initial in
+           let config, persistence =
+             List.fold_left
+               (fun (config, persistence) (key_path, value, strategy) ->
+                 let config, edit = apply edits config key_path value strategy in
+                 (config, persistence @ Option.to_list edit))
+               (initial, [])
+               [
+                 ( "features.network_proxy.credentials.a.env",
+                   Some (strs [ "B_AUTH" ]), G.Upsert );
+                 ( (if path = "" then "features.network_proxy.credentials"
+                    else "features.network_proxy.credentials." ^ path),
+                   value, strategy );
+                 ( "features.network_proxy.credentials.b.env",
+                   Some (strs [ "A_AUTH" ]), G.Upsert );
+               ]
+           in
+           let persistence =
+             persistence @ C.credential_remapping_edits edits config
+           in
+           canon (C.apply_persistence_edits initial persistence) = canon config
+           &&
+           let expected =
+             if path = "" then obj [ ("b", expected_b) ]
+             else
+               obj
+                 [
+                   ( "a",
+                     obj
+                       [
+                         ("env", strs [ "B_AUTH" ]);
+                         ("patterns", strs [ "alpha" ]);
+                         ("url_prefixes", strs [ "https://a.example" ]);
+                       ] );
+                   ("b", expected_b);
+                 ]
+           in
+           Option.map canon (providers_of config) = Some (canon expected))
+         [
+           ("b.auth", Some (strs [ "token" ]), G.Upsert, changed_auth);
+           ("b.auth", None, G.Replace, retained);
+           ("b", None, G.Replace, obj [ ("env", strs [ "A_AUTH" ]) ]);
+           ( "b",
+             Some
+               (obj
+                  [
+                    ("patterns", strs [ "replacement" ]);
+                    ("url_prefixes", strs [ "https://new.example" ]);
+                  ]),
+             G.Replace,
+             obj
+               [
+                 ("env", strs [ "A_AUTH" ]);
+                 ("patterns", strs [ "replacement" ]);
+                 ("url_prefixes", strs [ "https://new.example" ]);
+               ] );
+           ("", None, G.Replace, obj [ ("env", strs [ "A_AUTH" ]) ]);
+         ]);
+    check "credential edits preserve another writers sibling update"
+      (let provider env pattern url =
+         obj
+           [
+             ("env", strs [ env ]);
+             ("patterns", strs [ pattern ]);
+             ("url_prefixes", strs [ url ]);
+             ("auth", strs [ "bearer" ]);
+           ]
+       in
+       let initial =
+         cred_config
+           [
+             ("a", provider "A_AUTH" "^alpha_[a-z]{8}$" "https://a.example");
+             ("b", provider "B_AUTH" "^bravo_[a-z]{8}$" "https://b.example");
+             ("c", provider "C_AUTH" "^charlie_[a-z]{8}$" "https://c.example");
+           ]
+       in
+       List.for_all
+         (fun updates ->
+           let edits = C.credential_new initial in
+           let config, persistence =
+             List.fold_left
+               (fun (config, persistence) (path, value) ->
+                 let config, edit =
+                   apply edits config
+                     ("features.network_proxy.credentials." ^ path)
+                     (Some value) G.Upsert
+                 in
+                 (config, persistence @ Option.to_list edit))
+               (initial, []) updates
+           in
+           let persistence =
+             persistence @ C.credential_remapping_edits edits config
+           in
+           let sibling_file =
+             G.set_at_path initial
+               (G.providers_path @ [ "b"; "auth" ]) (strs [ "token" ])
+           in
+           let expected =
+             G.set_at_path config
+               (G.providers_path @ [ "b"; "auth" ]) (strs [ "token" ])
+           in
+           canon (C.apply_persistence_edits sibling_file persistence) = canon expected)
+         [
+           [ ("a.auth", strs [ "token" ]) ];
+           [ ("a.env", strs [ "C_AUTH" ]) ];
+           [ ("a.env", strs [ "C_AUTH" ]); ("c.env", strs [ "A_AUTH" ]) ];
+         ]);
+    check "credential remapping respects lower layer eviction"
+      (let validate_case lower_id middle user valid strategy move_source =
+         let user_config =
+           if user = "" then obj [] else cred_config [ (user, complete ()) ]
+         in
+         let original = user_config in
+         let edits = C.credential_new user_config in
+         let config =
+           if move_source then
+             fst
+               (apply edits user_config
+                  "features.network_proxy.credentials.a_working.env"
+                  (Some (strs [ "OTHER_PASSWORD" ])) G.Upsert)
+           else user_config
+         in
+         let config =
+           fst
+             (apply edits config
+                "features.network_proxy.credentials.z_new.env"
+                (Some (strs [ "VENDOR_PASSWORD" ])) strategy)
+         in
+         let layers =
+           [ (cred_config [ (lower_id, complete ()) ], false) ]
+           @ (match middle with
+              | Some id -> [ (cred_config [ (id, complete ()) ], false) ]
+              | None -> [])
+           @ [ (config, true) ]
+         in
+         Result.is_ok
+           (C.validate_remapping edits ~original_user_config:original
+              ~user_config:config ~layers_low_to_high:layers)
+         = valid
+       in
+       List.for_all
+         (fun (lower, middle, user, valid, strategy, move) ->
+           validate_case lower middle user valid strategy move)
+         [
+           ("a_working", None, "", false, G.Upsert, false);
+           ("a_working", None, "", false, G.Replace, false);
+           ("z_new", None, "", true, G.Upsert, false);
+           ("z_new", None, "", true, G.Replace, false);
+           ("z_new", Some "a_working", "", false, G.Upsert, false);
+           ("z_new", Some "a_working", "a_working", false, G.Upsert, false);
+           ("a_working", None, "", false, G.Upsert, true);
+           ("a_working", None, "a_working", false, G.Upsert, true);
+         ]
+       && List.for_all
+            (fun (pattern, reverse) ->
+              let original = cred_config [ ("a_working", complete ()) ] in
+              let edits = C.credential_new original in
+              let updates =
+                [
+                  ("a_working.env", strs [ "OTHER_PASSWORD" ]);
+                  ("z_new.patterns", strs [ pattern ]);
+                ]
+              in
+              let updates = if reverse then List.rev updates else updates in
+              let config =
+                List.fold_left
+                  (fun config (path, value) ->
+                    fst
+                      (apply edits config
+                         ("features.network_proxy.credentials." ^ path)
+                         (Some value) G.Upsert))
+                  original updates
+              in
+              Result.is_ok
+                (C.validate_remapping edits ~original_user_config:original
+                   ~user_config:config
+                   ~layers_low_to_high:
+                     [ (cred_config [ ("z_new", complete ()) ], false);
+                       (config, true) ])
+              = (pattern <> "["))
+            [ ("[", false); ("[", true);
+              ("^pin_[a-z]{8}$", false); ("^pin_[a-z]{8}$", true) ]);
+    check "credential updates preserve working definitions and drafts"
+      (let pattern = "^pin_[a-z]{8}$" in
+       List.for_all
+         (fun (lower_pattern, initial, path, value, valid, managed) ->
+           let lower =
+             cred_config
+               [
+                 ( "a",
+                   obj
+                     [
+                       ("env", strs [ "VENDOR_PASSWORD" ]);
+                       ("patterns", strs [ lower_pattern ]);
+                       ("url_prefixes", strs [ "https://api.vendor.example" ]);
+                     ] );
+               ]
+           in
+           let original = cred_config initial in
+           let edits = C.credential_new original in
+           let key_path =
+             if path = "" then "features.network_proxy.credentials"
+             else "features.network_proxy.credentials." ^ path
+           in
+           let config =
+             fst (apply edits original key_path value G.Replace)
+           in
+           let layers =
+             [ (lower, false); (config, true) ]
+             @ (match managed with
+                | Some p ->
+                    [
+                      ( cred_config
+                          [ ("a", obj [ ("patterns", strs [ p ]) ]) ],
+                        false );
+                    ]
+                | None -> [])
+           in
+           Result.is_ok
+             (C.validate_remapping edits ~original_user_config:original
+                ~user_config:config ~layers_low_to_high:layers)
+           = valid)
+         [
+           ( pattern, [], "a.patterns", Some (strs [ "[" ]), false, None );
+           ( pattern, [], "a.auth", Some (strs [ "token" ]), true, None );
+           ( "[",
+             [ ("a", obj [ ("patterns", strs [ pattern ]) ]) ],
+             "a", None, true, None );
+           ( pattern,
+             [ ("a", obj [ ("patterns", strs [ "[" ]) ]) ],
+             "a.patterns", Some (strs [ "(" ]), true, None );
+           ( pattern,
+             [ ("b", obj [ ("env", strs [ "NEW_PASSWORD" ]) ]) ],
+             "b.patterns", Some (strs [ "[" ]), true, None );
+           ( pattern,
+             [ ("b", obj [ ("env", strs [ "NEW_PASSWORD" ]) ]) ],
+             "b",
+             Some
+               (obj
+                  [
+                    ("env", strs [ "NEW_PASSWORD" ]);
+                    ("patterns", strs [ pattern ]);
+                  ]),
+             true, None );
+           ( pattern,
+             [ ("b", obj [ ("env", strs [ "NEW_PASSWORD" ]) ]) ],
+             "",
+             Some
+               (obj
+                  [
+                    ( "b",
+                      obj
+                        [
+                          ("env", strs [ "NEW_PASSWORD" ]);
+                          ("patterns", strs [ pattern ]);
+                        ] );
+                  ]),
+             true, None );
+           ( "[",
+             [ ("a", obj [ ("env", strs [ "VENDOR_PASSWORD" ]) ]) ],
+             "a.env", Some (arr []), false, Some pattern );
+         ]);
+    check "credential draft remapping uses final source ownership"
+      (let complete =
+         obj
+           [
+             ("env", strs [ "VENDOR_PASSWORD" ]);
+             ("patterns", strs [ "^pin_[a-z]{8}$" ]);
+             ("url_prefixes", strs [ "https://api.vendor.example" ]);
+           ]
+       in
+       let lower = cred_config [ ("b", complete) ] in
+       let inherited_draft =
+         cred_config
+           [ ("a", complete); ("b", obj [ ("url_prefixes", arr []) ]) ]
+       in
+       let inherited_only =
+         cred_config [ ("b", obj [ ("env", strs [ "VENDOR_PASSWORD" ]) ]) ]
+       in
+       let multi_source =
+         [
+           ( "a",
+             obj
+               [
+                 ("env", strs [ "VENDOR_PASSWORD"; "VENDOR_ALIAS" ]);
+                 ("patterns", strs [ "^pin_[a-z]{8}$" ]);
+                 ("url_prefixes", strs [ "https://api.vendor.example" ]);
+               ] );
+           ( "c",
+             obj
+               [
+                 ("env", strs [ "OTHER_PASSWORD" ]);
+                 ("patterns", strs [ "^pin_[a-z]{8}$" ]);
+                 ("url_prefixes", strs [ "https://api.vendor.example" ]);
+               ] );
+         ]
+       in
+       List.for_all
+         (fun (_name, lower, original, updates, strategy, valid) ->
+           let edits = C.credential_new original in
+           let config =
+             List.fold_left
+               (fun config (path, value) ->
+                 fst
+                   (apply edits config
+                      ("features.network_proxy.credentials." ^ path)
+                      value strategy))
+               original updates
+           in
+           Result.is_ok
+             (C.validate_remapping edits ~original_user_config:original
+                ~user_config:config
+                ~layers_low_to_high:[ (lower, false); (config, true) ])
+           = valid)
+         [
+           ( "eviction reveals inherited draft", inherited_only,
+             cred_config multi_source,
+             [ ("c.env", Some (strs [ "VENDOR_ALIAS" ])) ], G.Upsert, false );
+           ( "explicit deletion after remapping", inherited_only,
+             cred_config multi_source,
+             [ ("c.env", Some (strs [ "VENDOR_ALIAS" ])); ("a", None) ],
+             G.Upsert, true );
+           ( "inherited-only draft receives source", inherited_only,
+             cred_config [ ("a", complete) ],
+             [ ("a.env", Some (strs [ "OTHER_PASSWORD" ])) ], G.Replace,
+             false );
+           ( "deletion may reveal inherited-only draft", inherited_only,
+             cred_config [ ("a", complete) ], [ ("a", None) ], G.Replace,
+             true );
+           ( "deleting both may reveal inherited draft", inherited_only,
+             cred_config [ ("a", complete); ("b", obj []) ],
+             [ ("a", None); ("b", None) ], G.Replace, true );
+           ( "inherited draft receives source", lower, inherited_draft,
+             [ ("a.env", Some (strs [ "OTHER_PASSWORD" ])) ], G.Replace,
+             false );
+           ( "whole provider deletion allowed", lower, inherited_draft,
+             [ ("a", None) ], G.Replace, true );
+           ( "deletion with unchanged draft edit", lower, inherited_draft,
+             [ ("a", None); ("b.url_prefixes", Some (arr [])) ], G.Replace,
+             true );
+           ( "batch completes recipient", lower, inherited_draft,
+             [
+               ("a.env", Some (strs [ "OTHER_PASSWORD" ]));
+               ("b.url_prefixes", Some (strs [ "https://new.example" ]));
+             ],
+             G.Replace, true );
+           ( "batch restores draft source", cred_config [],
+             cred_config [ ("b", obj [ ("env", strs [ "DRAFT_PASSWORD" ]) ]) ],
+             [
+               ("b", Some (obj [ ("patterns", strs [ "^pin_[a-z]{8}$" ]) ]));
+               ("b.env", Some (strs [ "DRAFT_PASSWORD" ]));
+             ],
+             G.Replace, true );
+         ]);
+    check "credential remapping validates fragments when source overridden"
+      (List.for_all
+         (fun (managed_id, strategy) ->
+           let user =
+             cred_config [ ("a_working", complete ()) ]
+           in
+           let upper =
+             match managed_id with
+             | None -> []
+             | Some id ->
+                 [
+                   managed_layer
+                     (cred_config
+                        [
+                          ( id,
+                            obj
+                              [
+                                ("env", strs [ "VENDOR_PASSWORD" ]);
+                                ("patterns", strs [ "^pin_[a-z]{8}$" ]);
+                                ("url_prefix_from_env", str "VENDOR_ENDPOINT");
+                              ] );
+                        ]);
+                 ]
+           in
+           let service =
+             svc ~user_config:user ~upper_layers:upper ()
+           in
+           let result =
+             match strategy with
+             | G.Upsert ->
+                 write_upsert service
+                   "features.network_proxy.credentials.z_new.env"
+                   (Some (strs [ "VENDOR_PASSWORD" ]))
+             | G.Replace ->
+                 write service "features.network_proxy.credentials"
+                   (Some
+                      (obj
+                         [
+                           ( "z_new",
+                             obj [ ("env", strs [ "VENDOR_PASSWORD" ]) ] );
+                         ]))
+           in
+           if managed_id = Some "z_new" then Result.is_ok result
+           else
+             err_code result = Some "configValidationError"
+             && service.G.user_config = user)
+         [
+           (None, G.Upsert);
+           (None, G.Replace);
+           (Some "z_new", G.Upsert);
+           (Some "z_new", G.Replace);
+           (Some "z_managed", G.Upsert);
+           (Some "z_managed", G.Replace);
+         ])));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
