@@ -633,7 +633,8 @@ let () =
      match merge [ ("custom", custom) ] with
      | Ok merged ->
          List.assoc_opt "custom" merged = Some custom
-         && List.length merged = List.length (builtins ()) + 1
+         && List.map fst merged
+            = List.map fst (builtins ()) @ [ "custom" ]
          && List.for_all
               (fun (id, provider) -> List.assoc_opt id merged = Some provider)
               (builtins ())
@@ -741,11 +742,12 @@ let () =
          | Some p ->
              p.P.base_url = Some "https://proxy.example.com/v1"
              && p.P.auth = Some auth && p.P.aws = Some aws
-             && (match p.P.http_headers with
-               | Some headers ->
-                   List.mem ("x-amzn-mantle-client-agent", "codex") headers
-                   && List.mem ("x-example-header", "value") headers
-               | None -> false)
+             && p.P.http_headers
+                = Some
+                    [
+                      ("x-amzn-mantle-client-agent", "codex");
+                      ("x-example-header", "value");
+                    ]
          | None -> false)
      | Error _ -> false);
   check "test_merge_configured_model_providers_applies_gcp_transport_overrides"

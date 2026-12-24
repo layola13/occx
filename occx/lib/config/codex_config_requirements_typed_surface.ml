@@ -93,6 +93,34 @@ let allow_deny = [ "allow"; "deny" ]
 
 let err fmt = Printf.ksprintf (fun s -> Error s) fmt
 
+(* serde-style unknown-variant diagnostic: the offending value and
+   the expected variants, not just the field name.  Non-string
+   values are a type error, as serde reports them. *)
+let unknown_variant context expected = function
+  | T.String v ->
+      err "unknown variant `%s` for `%s`, expected %s" v context expected
+  | _ -> err "invalid type for `%s`, expected a string" context
+
+let validate_bool_field context value key =
+  match get key value with
+  | None | Some (T.Boolean _) -> Ok ()
+  | Some _ -> err "invalid type for `%s.%s`, expected a boolean" context key
+
+let validate_string_field context value key =
+  match get key value with
+  | None | Some (T.String _) -> Ok ()
+  | Some _ -> err "invalid type for `%s.%s`, expected a string" context key
+
+let validate_string_list_field context value key =
+  match get key value with
+  | None -> Ok ()
+  | Some v -> (
+      match string_list_of_value v with
+      | Some _ -> Ok ()
+      | None ->
+          err "invalid type for `%s.%s`, expected a list of strings" context
+            key)
+
 let validate_enum_list field allowed value =
   match string_list_of_value value with
   | None -> err "invalid type for `%s`, expected a list of strings" field
@@ -258,9 +286,10 @@ let validate_application_network value =
             seen := normalized :: !seen;
             match permission with
             | T.String ("allow" | "deny") -> Ok ()
-            | _ ->
-                err "unknown variant for `application.network.domains.%s`"
-                  domain))
+            | v ->
+                unknown_variant
+                  ("application.network.domains." ^ domain)
+                  "`allow` or `deny`" v))
         (Ok ()) (entries_of domains)
 
 let validate_application value =
@@ -311,15 +340,19 @@ let validate_origin_policy context value =
       | "persistent_approval" -> (
           match v with
           | T.Boolean _ -> Ok ()
-          | _ -> err "invalid type for `%s.%s`" context key)
+          | _ ->
+              err "invalid type for `%s.%s`, expected a boolean" context
+                key)
       | "access_approval_lifetime" -> (
           match v with
           | T.String ("turn" | "thread") -> Ok ()
-          | _ -> err "unknown variant for `%s.%s`" context key)
+          | v ->
+              unknown_variant (context ^ "." ^ key) "`turn` or `thread`" v)
       | _ -> (
           match v with
           | T.String s when List.mem s allow_deny -> Ok ()
-          | _ -> err "unknown variant for `%s.%s`" context key))
+          | v ->
+              unknown_variant (context ^ "." ^ key) "`allow` or `deny`" v))
     (Ok ()) (entries_of value)
 
 let validate_browser_use value =
@@ -408,10 +441,14 @@ let validate_computer_use value =
       ]
       value
   in
+  let* () = validate_bool_field "computer_use" value "allow_locked_computer_use" in
+  let* () = validate_bool_field "computer_use" value "allow_persistent_approval" in
   let* () =
     match get "default_app_access" value with
     | None | Some (T.String ("allow" | "deny")) -> Ok ()
-    | Some _ -> err "unknown variant for `computer_use.default_app_access`"
+    | Some v ->
+        unknown_variant "computer_use.default_app_access"
+          "`allow` or `deny`" v
   in
   let check_map context table =
     List.fold_left
@@ -419,7 +456,7 @@ let validate_computer_use value =
         let* () = acc in
         match v with
         | T.String ("allow" | "deny") -> Ok ()
-        | _ -> err "unknown variant for `%s.%s`" context key)
+        | v -> unknown_variant (context ^ "." ^ key) "`allow` or `deny`" v)
       (Ok ()) (entries_of table)
   in
   let* () =
@@ -470,7 +507,9 @@ let validate_apps value =
       let* () =
         match get "enabled" app with
         | None | Some (T.Boolean _) -> Ok ()
-        | Some _ -> err "invalid type for `apps.%s.enabled`" app_id
+        | Some _ ->
+            err "invalid type for `apps.%s.enabled`, expected a boolean"
+              app_id
       in
       match get "tools" app with
       | None -> Ok ()
@@ -497,7 +536,9 @@ let validate_apps value =
                        `prompt`, `writes`, `approve`"
                       mode
                 | Some _ ->
-                    err "invalid type for `apps.%s.tools.%s.approval_mode`"
+                    err
+                      "invalid type for `apps.%s.tools.%s.approval_mode`, \
+                       expected a string"
                       app_id tool_name
               in
               match get "analytics_result_source" tool with
@@ -533,6 +574,8 @@ let validate_windows value =
       [ "allowed_sandbox_implementations"; "allow_mxc"; "require_mxc" ]
       value
   in
+  let* () = validate_bool_field "windows" value "allow_mxc" in
+  let* () = validate_bool_field "windows" value "require_mxc" in
   match get "allowed_sandbox_implementations" value with
   | None -> Ok ()
   | Some implementations ->
@@ -550,20 +593,29 @@ let validate_models value =
         validate_unknown_fields ~context:"models.new_thread"
           [ "model"; "model_reasoning_effort"; "service_tier" ] new_thread
       in
+      let* () = validate_string_field "models.new_thread" new_thread "model" in
+      let* () =
+        validate_string_field "models.new_thread" new_thread "service_tier"
+      in
+      (* ReasoningEffort (openai_models.rs): known variants plus
+         Custom(any non-empty string), incl. "persistent"; only the
+         empty string is rejected. *)
       (match get "model_reasoning_effort" new_thread with
-      | None
-      | Some
-          (T.String
-             ("none" | "minimal" | "low" | "medium" | "high" | "xhigh"
-             | "max" | "ultra")) ->
-          Ok ()
+      | None -> Ok ()
+      | Some (T.String effort) when effort <> "" -> Ok ()
+      | Some (T.String "") -> err "reasoning_effort must not be empty"
       | Some _ ->
-          err "unknown variant for `models.new_thread.model_reasoning_effort`")
+          err
+            "invalid type for `models.new_thread.model_reasoning_effort`, \
+             expected a string")
 
 let validate_marketplaces value =
   let* () =
     validate_unknown_fields ~context:"marketplaces"
       [ "restrict_to_allowed_sources"; "allowed_sources" ] value
+  in
+  let* () =
+    validate_bool_field "marketplaces" value "restrict_to_allowed_sources"
   in
   match get "allowed_sources" value with
   | None -> Ok ()
@@ -629,7 +681,8 @@ let validate_requirements_toml raw =
           | k when List.mem k string_list_fields -> (
               match string_list_of_value value with
               | Some _ -> Ok ()
-              | None -> err "invalid type for `%s`, expected a list" k)
+              | None ->
+                  err "invalid type for `%s`, expected a list of strings" k)
           | "allowed_approval_policies" ->
               (* granular table form also accepted upstream *)
               (match value with
@@ -640,10 +693,11 @@ let validate_requirements_toml raw =
                       match item with
                       | T.String s when List.mem s approval_policies -> Ok ()
                       | T.Table _ -> Ok ()
-                      | _ ->
-                          err
-                            "unknown variant for \
-                             `allowed_approval_policies`")
+                      | v ->
+                          unknown_variant "allowed_approval_policies"
+                            "one of `untrusted`, `on-failure`, \
+                             `on-request`, `never`, `granular`"
+                            v)
                     (Ok ()) items
               | _ -> err "invalid type for `allowed_approval_policies`")
           | "allowed_approvals_reviewers" ->
@@ -661,7 +715,8 @@ let validate_requirements_toml raw =
                   | _ ->
                       err
                         "invalid type for \
-                         `allowed_permission_profiles.%s`"
+                         `allowed_permission_profiles.%s`, expected a \
+                         boolean"
                         name)
                 (Ok ()) (entries_of value)
           | "remote_sandbox_config" -> validate_remote_sandbox_config value
@@ -690,11 +745,21 @@ let validate_requirements_toml raw =
           | "models" -> validate_models value
           | "marketplaces" -> validate_marketplaces value
           | "auto_review" ->
-              validate_unknown_fields ~context:"auto_review"
-                [ "required_on_models"; "ignore_rules" ] value
+              let* () =
+                validate_unknown_fields ~context:"auto_review"
+                  [ "required_on_models"; "ignore_rules" ] value
+              in
+              let* () =
+                validate_string_list_field "auto_review" value
+                  "required_on_models"
+              in
+              validate_string_list_field "auto_review" value "ignore_rules"
           | "feedback" ->
-              validate_unknown_fields ~context:"feedback" [ "enabled" ]
-                value
+              let* () =
+                validate_unknown_fields ~context:"feedback" [ "enabled" ]
+                  value
+              in
+              validate_bool_field "feedback" value "enabled"
           | _ -> Ok ())
         (Ok ()) entries
   | v ->

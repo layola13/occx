@@ -742,13 +742,13 @@ let () =
 
   check "project_config_cannot_change_configured_credential_broker_state"
     (List.for_all
-       (fun project_config ->
+       (fun (project_config, expected_ignored) ->
          let sanitized, ignored =
            Shallow.sanitize_project_config_broker
              ~broker:Shallow.Broker_enabled ~trusted_provider_env_keys:[]
              (parse project_config)
          in
-         List.length ignored = 1
+         ignored = [ expected_ignored ]
          && (match T.get_path [ "features"; "network_proxy" ] sanitized with
             | None -> true
             | Some (T.Table fields) -> not (List.mem_assoc "enabled" fields)
@@ -759,15 +759,20 @@ let () =
               sanitized
             = None)
        [
-         "[features]\nnetwork_proxy = true\n";
-         "[features]\nnetwork_proxy = false\n";
-         "[features.network_proxy]\nenabled = true\n";
-         "[features.network_proxy]\nenabled = false\n";
-         "[features]\nshell_snapshot = true\n";
-         "[features]\nshell_snapshot = false\n";
-         "[shell_environment_policy]\nexperimental_use_profile = true\n";
-         "[shell_environment_policy.set]\nGH_TOKEN = 'dummy'\n";
-         "[shell_environment_policy.set]\nOPENAI_API_KEY = 'dummy'\n";
+         ("[features]\nnetwork_proxy = true\n", "features.network_proxy");
+         ("[features]\nnetwork_proxy = false\n", "features.network_proxy");
+         ( "[features.network_proxy]\nenabled = true\n",
+           "features.network_proxy.enabled" );
+         ( "[features.network_proxy]\nenabled = false\n",
+           "features.network_proxy.enabled" );
+         ("[features]\nshell_snapshot = true\n", "features.shell_snapshot");
+         ("[features]\nshell_snapshot = false\n", "features.shell_snapshot");
+         ( "[shell_environment_policy]\nexperimental_use_profile = true\n",
+           "shell_environment_policy.experimental_use_profile" );
+         ( "[shell_environment_policy.set]\nGH_TOKEN = \"x\"\n",
+           "shell_environment_policy.set.GH_TOKEN" );
+         ( "[shell_environment_policy.set]\nOPENAI_API_KEY = \"x\"\n",
+           "shell_environment_policy.set.OPENAI_API_KEY" );
        ]);
 
 

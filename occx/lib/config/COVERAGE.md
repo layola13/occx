@@ -6028,3 +6028,82 @@ negative redaction contains remain beside exact hashes/debug
 strings; one CODEX_HOME check is environment-dependent by
 construction; async transport / OAuth session manager /
 production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 17 (2026-12-25)
+
+Registry unchanged: 640/640 (upstream 147, requirements 160,
+loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  No new file needed.
+
+~100 shallow pins deepened from contains/is_ok/not-valid/<>None/
+length/range assertions to exact upstream assertion semantics
+across all seven suites: upstream (skills max_context_tokens
+0/-1 exact nonzero-usize errors; web_search table exact value,
+unknown-key acceptance, and context_size/allowed_domains/
+location type errors exact untagged-enum; agents alias raw
+values; otel interval 0 exact; plugins empty table exact;
+memories v3 exact unknown-variant; MITM version/host raw exact;
+multiple-signing and unknown-signing-parameter exact errors;
+MCP http_headers_helper stdio/blank/remote exact errors),
+requirements (workspace_announcements ten exact per-case
+errors; allow_appshots exact; origin-policy/computer_use
+unknown-variant and type errors exact with value + expected;
+models effort custom/persistent acceptance with empty/non-string
+exact; apps enabled/approval exact; dual network-spelling exact
+duplicate-field plus canonical denied-domain exact; reviewer
+exact list; managed-hooks group exact table; ten new exact
+type errors for models/computer/windows/feedback/auto_review/
+marketplaces fields), misc (application policy nine exact
+validate + composed layer errors; storage four exact; extension
+request_headers four exact), cloud (cache expiry exact TTL
+equality; four malformed-cache exact parse messages; retry
+sleeps exact reversed 200ms-doubling list), loader (nine
+broker-sanitize ignored paths exact per input), model-provider
+(merged provider id list exact; bedrock headers exact list),
+config_test (keymap actions exact 189; mouse-scroll matrix
+exact; version_for_toml exact hash + key-order invariance;
+schema JSON exact length/head/tail; MCP list JSON exact whole
+document for both entry points; doctor MCP details exact list
+and config details exact length/positions; feature-flag exact
+count/head/tail/membership).  The upstream suite no longer
+needs its mcp_ok helper; requirements no longer needs
+composed_ok.
+
+Production fixes from the deepened pins:
+- tools.web_search unknown keys were rejected as untagged-enum
+  mismatch; WebSearchToolConfig has no serde deny_unknown_fields
+  (only schemars), so unknown keys are ignored like every other
+  table, while known-field type errors still fail untagged.
+- models.new_thread.model_reasoning_effort rejected custom
+  values and "persistent"; ReasoningEffort accepts any non-empty
+  string (Custom), rejecting only "" with "reasoning_effort must
+  not be empty".
+- Typed requirements validation silently accepted wrong-typed
+  models.model/service_tier, computer_use allow_* booleans,
+  windows allow_mxc/require_mxc, feedback.enabled,
+  auto_review required_on_models/ignore_rules, and
+  marketplaces.restrict_to_allowed_sources; all now error
+  exactly.
+- Unknown-variant diagnostics in typed requirements (origin
+  policy, computer_use, application domains in both validators,
+  allowed_approval_policies) now carry the offending value and
+  expected variants; non-strings report as type errors.
+
+ococ overlap registration (registration only, no linking): the
+deepened surfaces (web_search untagged decode, reasoning-effort
+custom values, typed requirements field typing, doctor/MCP JSON
+rendering) have no verified ococ counterpart beyond topic-only
+overlaps registered in earlier rounds; no reuse was available
+this round.
+
+Build + tests green (TMPDIR in workspace, dune build -j 2,
+separate build dir): config_test 241, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160, loader
+92/92, misc 135/135, cloud 59/59, model-provider 47/47.
+Remaining: 0 unregistered, 0 blocked.  Long tail, honestly:
+valid/decode_ok boolean helpers remain where the exact value is
+already pinned by sibling assertions in the same check; negative
+redaction contains remain beside exact hashes; one CODEX_HOME
+check is environment-dependent by construction; async transport
+/ OAuth session manager / production-loader timing stay with
+their owning tracks.

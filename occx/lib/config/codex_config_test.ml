@@ -619,11 +619,15 @@ code_mode = { enabled = true }
     (Tui.normalize_keybinding_spec "ctrl-x ctrl-s" = Ok "ctrl-x ctrl-s");
   check "keybinding leader"
     (Tui.normalize_keybinding_spec "leader c" = Ok "leader c");
-  check "keymap actions from surface" (Tui.total_keymap_actions >= 100);
+  check "keymap actions from surface" (Tui.total_keymap_actions = 189);
   check "mouse scroll validation"
-    (match Tui.validate_mouse_scroll_speed (Some 0.0) with
-    | Error _ -> true
-    | Ok _ -> false);
+    (Tui.validate_mouse_scroll_speed None = Ok None
+     && Tui.validate_mouse_scroll_speed (Some 1.0) = Ok (Some 1.0)
+     && List.for_all
+          (fun speed ->
+            Tui.validate_mouse_scroll_speed (Some speed)
+            = Error "tui.mouse_scroll_speed must be a finite positive number")
+          [ 0.0; -1.0; Float.nan; Float.infinity; Float.neg_infinity ]);
 
   (* ---- extensions / state / thread ---- *)
   check "feature warning wording"
@@ -633,8 +637,10 @@ code_mode = { enabled = true }
     (State.sha256_hex "abc"
      = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
   check "version_for_toml shape"
-    (let v = State.version_for_toml (parse_exn "b = 1\na = 2\n") in
-     String.length v = 7 + 64 && String.sub v 0 7 = "sha256:");
+    (State.version_for_toml (parse_exn "b = 1\na = 2\n")
+     = "sha256:d3626ac30a87e6f7a6428233b3c68299976865fa5508e4267c5415c76af7a772"
+     && State.version_for_toml (parse_exn "a = 2\nb = 1\n")
+        = State.version_for_toml (parse_exn "b = 1\na = 2\n"));
   check "project root markers error"
     (State.project_root_markers_from_config (parse_exn "project_root_markers = [1]\n")
      = Error "project_root_markers must be an array of strings");
@@ -786,7 +792,13 @@ code_mode = { enabled = true }
      = ("\xef\xbb\xbfmodel = \"b\"\r\n# keep", true));
   check "schema json no trailing newline"
     (let json = S.config_schema_json () in
-     json <> "" && json.[String.length json - 1] = '}');
+     String.length json = 314854
+     && String.sub json 0 120
+        = "{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n  \
+           \"additionalProperties\": false,\n  \"definitions\": {\n    \"Agent"
+     && String.sub json (String.length json - 80) 80
+        = "\n      \"type\": \"object\"\n    }\n  },\n  \"title\": \
+           \"ConfigToml\",\n  \"type\": \"object\"\n}");
 
   (* ---- semantic round 6: IDNA UTS46 full table + gateway
      discovery config side (compile-checked; run deferred) ---- *)
@@ -3676,10 +3688,7 @@ code_mode = { enabled = true }
              servers
          in
          h1.Ty.startup_timeout_sec = Some 2.5
-         && contains (McpText.mcp_list_json_of_servers servers)
-              "\"startup_timeout_sec\": 2.5"
-         && contains (McpText.mcp_list_json_of_servers servers)
-              "\"source\": \"remote\""
+         && McpText.mcp_list_json_of_servers servers = "[\n  {\n    \"name\": \"h1\",\n    \"enabled\": true,\n    \"disabled_reason\": null,\n    \"transport\": {\n      \"type\": \"streamable_http\",\n      \"url\": \"https://example.com/mcp\",\n      \"bearer_token_env_var\": null,\n      \"http_headers\": null,\n      \"env_http_headers\": null,\n      \"http_headers_helper_env_vars\": null,\n      \"http_headers_helper\": null\n    },\n    \"startup_timeout_sec\": 2.5,\n    \"tool_timeout_sec\": null,\n    \"auth_status\": \"unknown\"\n  },\n  {\n    \"name\": \"h3\",\n    \"enabled\": false,\n    \"disabled_reason\": null,\n    \"transport\": {\n      \"type\": \"streamable_http\",\n      \"url\": \"https://example.com/mcp\",\n      \"bearer_token_env_var\": null,\n      \"http_headers\": null,\n      \"env_http_headers\": null,\n      \"http_headers_helper_env_vars\": null,\n      \"http_headers_helper\": null\n    },\n    \"startup_timeout_sec\": null,\n    \"tool_timeout_sec\": null,\n    \"auth_status\": \"unsupported\"\n  },\n  {\n    \"name\": \"s1\",\n    \"enabled\": true,\n    \"disabled_reason\": null,\n    \"transport\": {\n      \"type\": \"stdio\",\n      \"command\": \"echo\",\n      \"args\": [],\n      \"env\": null,\n      \"env_vars\": [\n        \"FOO\",\n        {\n          \"name\": \"BAR\",\n          \"source\": \"remote\"\n        }\n      ],\n      \"cwd\": null\n    },\n    \"startup_timeout_sec\": null,\n    \"tool_timeout_sec\": null,\n    \"auth_status\": \"unsupported\"\n  }\n]"
                   && McpText.mcp_list_text_of_servers servers
             = "Name  Command  Args  Env                   Cwd  Status   \
                Auth       \n\
@@ -3693,8 +3702,8 @@ code_mode = { enabled = true }
                disabled  Unsupported"
          && McpText.mcp_get_text_of_servers ~name:"h3" servers
             = Ok "h3 (disabled)"
-         && contains (McpText.mcp_list_json_of_config config)
-              "\"enabled\": false"
+         && McpText.mcp_list_json_of_config config
+            = McpText.mcp_list_json_of_servers servers
          && McpText.mcp_auth_status_of_discovery
               McpText.Discovery_no_oauth
             = "unsupported"
@@ -3722,12 +3731,19 @@ code_mode = { enabled = true }
                    Error "HEAD connect failed; GET connect failed")
              in
              parts.DoctorAsm.check_status = DoctorAsm.Doctor_warning
-             && contains
-                  (String.concat "\n" parts.DoctorAsm.check_details)
-                  "env_vars entry `BAR` uses source `remote`"
-             && contains
-                  (String.concat "\n" parts.DoctorAsm.check_details)
-                  "optional reachability failed: h1:")
+             && parts.DoctorAsm.check_details
+                = [
+                    "configured servers: 3";
+                    "disabled servers: 1";
+                    "stdio servers: 1";
+                    "streamable_http servers: 2";
+                    "s1: env_vars entry `BAR` uses source `remote`, \
+                     which requires remote MCP stdio";
+                    "s1: env var FOO is not set";
+                    "optional reachability failed: h1: \
+                     https://example.com/mcp (HEAD connect failed; GET \
+                     connect failed)";
+                  ])
          && (let parts =
                DoctorAsm.config_check_parts ~codex_home:"/home-x"
                  ~cwd:"/work" ~config ~startup_warnings:[]
@@ -3735,10 +3751,12 @@ code_mode = { enabled = true }
                  ~load_ms:7
              in
              parts.DoctorAsm.check_status = DoctorAsm.Doctor_ok
-             && List.mem "mcp servers: 3"
-                  parts.DoctorAsm.check_details
-             && List.mem "configuration load ms: 7"
-                  parts.DoctorAsm.check_details)
+             && List.length parts.DoctorAsm.check_details = 16
+             && List.nth parts.DoctorAsm.check_details 9 = "mcp servers: 3"
+             && List.nth parts.DoctorAsm.check_details 10
+                = "feature flags enabled: 94"
+             && List.nth parts.DoctorAsm.check_details 15
+                = "configuration load ms: 7")
          && (match
                decode
                  "[features]\n\
@@ -3750,7 +3768,16 @@ code_mode = { enabled = true }
                 let rows =
                   DoctorAsm.feature_flag_rows_of_config cfg
                 in
-                List.mem "apps" rows.DoctorAsm.enabled_feature_flags
+                List.length rows.DoctorAsm.enabled_feature_flags = 95
+                && List.hd rows.DoctorAsm.enabled_feature_flags
+                   = "analytics_plan_history"
+                && List.nth rows.DoctorAsm.enabled_feature_flags 94
+                   = "workspace_dependencies"
+                && List.mem "apps" rows.DoctorAsm.enabled_feature_flags
+                && List.mem "memories" rows.DoctorAsm.enabled_feature_flags
+                && not
+                     (List.mem "connectors"
+                        rows.DoctorAsm.enabled_feature_flags)
                 && rows.DoctorAsm.feature_flag_overrides
                    = [ "memories=true" ]
                 && rows.DoctorAsm.legacy_feature_usages

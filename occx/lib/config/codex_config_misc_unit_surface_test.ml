@@ -40,6 +40,11 @@ let parse src =
 
 let valid src = Result.is_ok (Typed.validate_requirements_toml (parse src))
 
+let invalid_exact src expected =
+  match Typed.validate_requirements_toml (parse src) with
+  | Error e -> e = expected
+  | Ok () -> false
+
 (* decode a [tui.keymap] table and look up one binding *)
 let keymap_binding src context action =
   match Tui.decode_keymap (parse src) with
@@ -252,8 +257,8 @@ let () =
        "[application.network.domains]\n'blocked.example.com' = 'deny'\n"
      in
      List.for_all
-       (fun invalid ->
-         (not (valid invalid))
+       (fun (invalid, expected) ->
+         invalid_exact invalid expected
          &&
          match
            Req.compose_requirements ~hostname:None
@@ -273,20 +278,40 @@ let () =
                };
              ]
          with
-         | Error _ -> true
+         | Error e ->
+             Req.composition_error_to_string e
+             = "failed to parse requirements layer enterprise-managed \
+                requirements Cloud (cloud): " ^ expected
          | Ok _ -> false)
-       [
-         "[application.network]\nenabled = 'true'\n";
-         "[application.network]\nallowed_domains = ['example.com']\n";
-         "[application.network.domains]\n'example.com' = 'prompt'\n";
-         "[application.network.domains]\n'*.example.com' = 'allow'\n";
-         "[application.network.domains]\n'https://example.com' = 'allow'\n";
-         "[application.network.domains]\n'example.com:443' = 'allow'\n";
-         "[application.network.domains]\n'example..com' = 'allow'\n";
-         "[application.network.domains]\n' example.com' = 'allow'\n";
-         "[application.network.domains]\n'EXAMPLE.com' = 'allow'\n\
-          'example.com.' = 'deny'\n";
-       ]);
+       (let domain_msg =
+          "application.network.domains requires exact ASCII domain \
+           names without URLs, ports, or wildcards"
+        in
+        [
+          ( "[application.network]\nenabled = 'true'\n",
+            "invalid type for `application.network.enabled`" );
+          ( "[application.network]\nallowed_domains = ['example.com']\n",
+            "unknown field `allowed_domains` in application.network" );
+          ( "[application.network.domains]\n'example.com' = 'prompt'\n",
+            "unknown variant `prompt` for \
+             `application.network.domains.example.com`, expected \
+             `allow` or `deny`" );
+          ("[application.network.domains]\n'*.example.com' = 'allow'\n",
+           domain_msg);
+          ( "[application.network.domains]\n'https://example.com' = \
+             'allow'\n",
+            domain_msg );
+          ("[application.network.domains]\n'example.com:443' = 'allow'\n",
+           domain_msg);
+          ("[application.network.domains]\n'example..com' = 'allow'\n",
+           domain_msg);
+          ("[application.network.domains]\n' example.com' = 'allow'\n",
+           domain_msg);
+          ( "[application.network.domains]\n'EXAMPLE.com' = 'allow'\n\
+             'example.com.' = 'deny'\n",
+            "duplicate application.network domain after normalization: \
+             \"example.com.\"" );
+        ]));
 
   check "cloud_bundle_application_network_uses_managed_precedence"
     (match
@@ -537,12 +562,21 @@ let () =
 
   check "storage_requirements_reject_relative_paths_and_non_path_values"
     (List.for_all
-       (fun contents -> not (valid contents))
+       (fun (contents, expected) -> invalid_exact contents expected)
        [
-         "[application.storage]\ndefault_project_parent = 'relative'\n";
-         "[application.storage]\nprojectless_workspace_root = 'relative'\n";
-         "[application.storage]\ndefault_project_parent = false\n";
-         "[application.storage]\ndefault_project_parent = '${HOME}/Codex'\n";
+         ( "[application.storage]\ndefault_project_parent = 'relative'\n",
+           "application.storage.default_project_parent must be an \
+            absolute path" );
+         ( "[application.storage]\nprojectless_workspace_root = \
+            'relative'\n",
+           "application.storage.projectless_workspace_root must be an \
+            absolute path" );
+         ( "[application.storage]\ndefault_project_parent = false\n",
+           "invalid type for `application.storage.default_project_parent`" );
+         ( "[application.storage]\ndefault_project_parent = \
+            '${HOME}/Codex'\n",
+           "application.storage.default_project_parent must be an \
+            absolute path" );
        ]
      && valid
           "[application.storage]\ndefault_project_parent = '/srv/codex'\n");
@@ -819,17 +853,21 @@ let () =
                ]));
   check "extension_headers_reject_malformed_entries"
     (List.for_all
-       (fun value ->
-         not
-           (valid
-              ("[browser_use.extension]\nrequest_headers = " ^ value
-             ^ "\n")))
-       [
-         "true";
-         "[{ name = 'x-test' }]";
-         "[{ name = 'x-test', value = 1 }]";
-         "[{ name = 'x-test', value = 'ok', typo = true }]";
-       ]
+       (fun (value, expected) ->
+         invalid_exact
+           ("[browser_use.extension]\nrequest_headers = " ^ value ^ "\n")
+           expected)
+       (let entry_msg =
+          "browser_use.extension.request_headers entries require \
+           nonempty name and string value"
+        in
+        [
+          ( "true",
+            "invalid type for `browser_use.extension.request_headers`" );
+          ("[{ name = 'x-test' }]", entry_msg);
+          ("[{ name = 'x-test', value = 1 }]", entry_msg);
+          ("[{ name = 'x-test', value = 'ok', typo = true }]", entry_msg);
+        ])
      && valid
           "[browser_use.extension]\n\
            request_headers = [{ name = 'x-test', value = 'ok' }]\n");

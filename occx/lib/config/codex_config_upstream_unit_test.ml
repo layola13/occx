@@ -77,8 +77,6 @@ let mcp_result src =
   | Error e -> Error e.message
   | Ok v -> Mcp.decode_mcp_server "s" v
 
-let mcp_ok src = Result.is_ok (mcp_result src)
-
 let mcp_err_exact src expected =
   match mcp_result src with Error e -> e = expected | Ok _ -> false
 
@@ -97,7 +95,12 @@ let () =
      && skills.Ext.include_instructions = Some false
      && skills.Ext.max_context_tokens = Some 1200
      && skills.Ext.config = []
-     && not (decode_ok "[skills]\nmax_context_tokens = 0\n"));
+     && decode_err_exact "[skills]\nmax_context_tokens = 0\n"
+          "skills.max_context_tokens: invalid value: integer `0`, \
+           expected a nonzero usize"
+     && decode_err_exact "[skills]\nmax_context_tokens = -1\n"
+          "skills.max_context_tokens: invalid value: integer `-1`, \
+           expected a nonzero usize");
   check "tools_web_search_true_deserializes_to_none"
     (decode_ok "[tools]\nweb_search = true\n"
     && Ty.tools_toml_of_raw (parse "[tools]\nweb_search = true\n")
@@ -114,7 +117,29 @@ let () =
        = Ok None
     && Ty.tools_web_search_config
          (parse "[tools.web_search]\nallowed_domains = ['example.com']\n")
-       <> Ok None);
+       = Ok
+           (Some
+              (T.Table
+                 [
+                   ( "allowed_domains",
+                     T.Array [ T.String "example.com" ] );
+                 ]))
+    (* WebSearchToolConfig: no serde deny_unknown_fields, unknown
+       keys ignored; known-field type errors fail the untagged enum *)
+    && decode_ok
+         "[tools.web_search]\nallowed_domains = ['example.com']\n\
+          bogus = 1\n"
+    && decode_ok "[tools.web_search.location]\nplanet = 'earth'\n"
+    && List.for_all
+         (fun src ->
+           decode_err_exact src
+             "tools.web_search: data did not match any variant of \
+              untagged enum WebSearchToolConfigInput")
+         [
+           "[tools.web_search]\ncontext_size = 'huge'\n";
+           "[tools.web_search]\nallowed_domains = [1]\n";
+           "[tools.web_search.location]\ncountry = 1\n";
+         ]);
   check "tools_web_search_false_deserializes_to_none"
     (decode_ok "[tools]\nweb_search = false\n"
      && Ty.tools_toml_of_raw (parse "[tools]\nweb_search = false\n")
@@ -190,8 +215,12 @@ let () =
      in
      merge_eq "" "[agents]\nmax_threads = 7\n"
        "[agents]\nmax_concurrent_threads_per_session = 7\n"
-     && decode_ok "[agents]\nmax_threads = 7\n"
-     && decode_ok "[agents]\nmax_concurrent_threads_per_session = 7\n"
+     && raw_get [ "agents"; "max_threads" ] "[agents]\nmax_threads = 7\n"
+        = Some (T.Integer 7L)
+     && raw_get
+          [ "agents"; "max_concurrent_threads_per_session" ]
+          "[agents]\nmax_concurrent_threads_per_session = 7\n"
+        = Some (T.Integer 7L)
      && toml_eq
           (M.merge_toml_values (parse "") legacy)
           (M.merge_toml_values (parse "") canonical)
@@ -267,10 +296,11 @@ let () =
      && toml_eq (parse (T.to_string (parse src))) (parse src)
      && decode_ok (T.to_string (parse src)));
   check "otel_headers_helper_interval_must_be_positive"
-    (not
-       (decode_ok
-          "[otel]\nheaders_helper = 'helper'\n\
-           headers_helper_refresh_interval_ms = 0\n")
+    (decode_err_exact
+       "[otel]\nheaders_helper = 'helper'\n\
+        headers_helper_refresh_interval_ms = 0\n"
+       "otel.headers_helper_refresh_interval_ms: invalid value: \
+        integer `0`, expected a nonzero u64"
     && raw_get [ "otel"; "headers_helper" ]
          "[otel]\nheaders_helper = 'helper'\n\
           headers_helper_refresh_interval_ms = 900000\n"
@@ -867,7 +897,7 @@ let () =
                    [ true; true; true; true; true; false; true ]
                | Some false ->
                    [ false; false; false; false; true; false; false ])
-         && decode_ok ("[plugins]\n" ^ ""))
+         && raw_get [ "plugins" ] "[plugins]\n" = Some (T.Table []))
        [ None; Some false; Some true ]);
   check "max_conversation_width_is_optional_and_accepts_columns"
     (let module Surface = Codex_config.Codex_config_loader_state_surface in
@@ -986,7 +1016,8 @@ let () =
         = defaults
      && (Ext.memories_config_of_toml (parse "version = \"v2\"\n")).Ext.version
         = "v2"
-     && not (decode_ok "[memories]\nversion = \"v3\"\n"));
+     && decode_err_exact "[memories]\nversion = \"v3\"\n"
+          "memories.version: unknown variant `v3`, expected `v1` or `v2`");
   check "rendering_preferences_default_individually_and_ignore_animation_switch"
     (List.for_all
        (fun key ->
@@ -1169,12 +1200,19 @@ let () =
           = "permissions: scoped MITM actions require \
              network.mitm.version = 2"
       | Ok _ -> false)
-     && decode_ok (mitm_config signing)
+     && raw_get
+          [ "permissions"; "test"; "network"; "mitm"; "version" ]
+          (mitm_config signing)
+        = Some (T.Integer 2L)
      && unversioned
         = String.sub signing (String.length "version = 2\n")
             (String.length signing - String.length "version = 2\n"));
   check "profile_and_managed_requirements_reject_misspelled_mitm_matchers"
-    (decode_ok (mitm_config signing)
+    (raw_get
+       [ "permissions"; "test"; "network"; "mitm"; "hooks"; "bucket";
+         "host" ]
+       (mitm_config signing)
+     = Some (T.String "bucket.s3.amazonaws.com")
      && (match
            Req.compose_requirements ~hostname:None
              [
@@ -1248,37 +1286,21 @@ let () =
              `secret_file`, `prefix`"
       | Ok _ -> false));
   check "rejects_multiple_signing_actions_and_unknown_signing_parameters"
-    (not
-       (decode_ok
+    (decode_err_exact
+       (mitm_config
+          (replace_all signing
+             "action = [\"substitute\", \"body\", \"aws\"]"
+             "action = [\"aws\", \"aws\"]"))
+       "permissions: network.mitm.hooks.bucket must select at most \
+        one AWS signing action"
+     && decode_err_exact
           (mitm_config
-             (let src = signing in
-              let needle = "action = [\"substitute\", \"body\", \"aws\"]" in
-              let i = ref 0 in
-              while
-                !i + String.length needle <= String.length src
-                && String.sub src !i (String.length needle) <> needle
-              do
-                incr i
-              done;
-              String.sub src 0 !i ^ "action = [\"aws\", \"aws\"]"
-              ^ String.sub src (!i + String.length needle)
-                  (String.length src - !i - String.length needle))))
-    && not
-         (decode_ok
-            (mitm_config
-               (signing ^ "" |> fun src ->
-                let needle = "region = \"us-east-1\"" in
-                let i = ref 0 in
-                while
-                  !i + String.length needle <= String.length src
-                  && String.sub src !i (String.length needle) <> needle
-                do
-                  incr i
-                done;
-                String.sub src 0 (!i + String.length needle)
-                ^ "\nallow_unsigned_payload = true"
-                ^ String.sub src (!i + String.length needle)
-                    (String.length src - !i - String.length needle)))));
+             (replace_all signing "region = \"us-east-1\""
+                "region = \"us-east-1\"\nallow_unsigned_payload = true"))
+          "permissions: unknown field `allow_unsigned_payload`, \
+           expected one of `placeholder_access_key_id`, `region`, \
+           `service`, `access_key_id`, `secret_access_key`, \
+           `session_token`, `port`, `max_body_bytes`");
 
   check "config_toml_deserializes_permission_profiles"
     (let src =
@@ -1586,12 +1608,17 @@ let () =
      | Error _ -> false);
   check "rejects_http_headers_helper_outside_local_http_servers"
     (List.for_all
-       (fun src -> not (mcp_ok src))
+       (fun (src, expected) -> mcp_err_exact src expected)
        [
-         "command = \"server\"\nhttp_headers_helper = \"auth-cli headers\"\n";
-         "url = \"https://example.com/mcp\"\nhttp_headers_helper = \"  \"\n";
-         "url = \"https://example.com/mcp\"\nenvironment_id = \"remote\"\n\
-          http_headers_helper = \"auth-cli headers\"\n";
+         ( "command = \"server\"\nhttp_headers_helper = \"auth-cli \
+            headers\"\n",
+           "http_headers_helper is not supported for stdio" );
+         ( "url = \"https://example.com/mcp\"\nhttp_headers_helper = \
+            \"  \"\n",
+           "http_headers_helper must not be empty" );
+         ( "url = \"https://example.com/mcp\"\nenvironment_id = \
+            \"remote\"\nhttp_headers_helper = \"auth-cli headers\"\n",
+           "http_headers_helper is only supported for local MCP servers" );
        ]);
   check "deserialize_streamable_http_server_config_with_oauth_resource"
     (match

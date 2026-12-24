@@ -85,8 +85,6 @@ let composed_get path layers =
   | Ok (Some req) -> T.get_path path req.Req.raw
   | _ -> None
 
-let composed_ok layers = Result.is_ok (compose layers)
-
 let rec canon = function
   | T.Table entries ->
       T.Table
@@ -122,19 +120,36 @@ let into_get path sourced = T.get_path path (Typed.into_toml sourced)
 let () =
   check "rejects_invalid_workspace_announcements"
     (List.for_all
-       (fun entries ->
-         not (valid ("workspace_announcements = [" ^ entries ^ "]")))
+       (fun (entries, expected) ->
+         invalid_exact
+           ("workspace_announcements = [" ^ entries ^ "]")
+           expected)
        [
-         "['a', 'Notice']";
-         "{ message = 'Notice' }";
-         "{ id = 'a' }";
-         "{ id = 1, message = 'Notice' }";
-         "{ id = 'a', message = false }";
-         "{ id = '  ', message = 'Notice' }";
-         "{ id = 'a', message = '  ' }";
-         "{ id = 'a', message = 'Notice', title = '  ' }";
-         "{ id = 'a', message = 'Notice', button_label = '  ' }";
-         "{ id = 'a', message = 'First' }, { id = 'a', message = 'Second' }";
+         ( "['a', 'Notice']",
+           "workspace_announcements[0] must be a table with id and \
+            message" );
+         ("{ message = 'Notice' }",
+          "workspace_announcements[0].id must be a string");
+         ("{ id = 'a' }",
+          "workspace_announcements[0].message must be a string");
+         ( "{ id = 1, message = 'Notice' }",
+           "workspace_announcements[0].id must be a string" );
+         ( "{ id = 'a', message = false }",
+           "workspace_announcements[0].message must be a string" );
+         ( "{ id = '  ', message = 'Notice' }",
+           "workspace_announcements[0].id must be nonblank and unique" );
+         ( "{ id = 'a', message = '  ' }",
+           "workspace_announcements[0].message must be nonblank and at \
+            most 500 characters" );
+         ( "{ id = 'a', message = 'Notice', title = '  ' }",
+           "workspace_announcements[0].title must be nonblank and at \
+            most 100 characters" );
+         ( "{ id = 'a', message = 'Notice', button_label = '  ' }",
+           "workspace_announcements[0].button_label must be nonblank \
+            and at most 100 characters" );
+         ( "{ id = 'a', message = 'First' }, { id = 'a', message = \
+            'Second' }",
+           "workspace_announcements[1].id must be nonblank and unique" );
        ]
     && (let repeat n =
           String.concat "" (List.init n (fun _ -> "\xc3\xa9"))
@@ -271,7 +286,8 @@ let () =
     (get [ "allow_appshots" ] "allow_appshots = true\n"
      = Some (T.Boolean true)
     && not (empty "allow_appshots = true\n")
-    && not (valid "allow_appshots = 'yes'\n"));
+    && invalid_exact "allow_appshots = 'yes'\n"
+         "invalid type for `allow_appshots`, expected a boolean");
   check "filesystem_requirements_table_cannot_define_a_permission_profile"
     (List.for_all
        (fun field ->
@@ -351,10 +367,30 @@ let () =
      && get [ "computer_use"; "macos"; "bundle_ids"; "com.apple.Safari" ]
           src
         = Some (T.String "allow")
-     && not
-          (valid
-             "[browser_use.default_origin_policy]\naccess = 'maybe'\n")
-     && not (valid "[computer_use]\ndefault_app_access = 'maybe'\n"));
+     && invalid_exact
+          "[browser_use.default_origin_policy]\naccess = 'maybe'\n"
+          "unknown variant `maybe` for \
+           `browser_use.default_origin_policy.access`, expected \
+           `allow` or `deny`"
+     && invalid_exact "[computer_use]\ndefault_app_access = 'maybe'\n"
+          "unknown variant `maybe` for \
+           `computer_use.default_app_access`, expected `allow` or \
+           `deny`"
+     && invalid_exact "[computer_use]\ndefault_app_access = 1\n"
+          "invalid type for `computer_use.default_app_access`, \
+           expected a string"
+     && invalid_exact
+          "[browser_use.default_origin_policy]\n\
+           access_approval_lifetime = 'forever'\n"
+          "unknown variant `forever` for \
+           `browser_use.default_origin_policy.access_approval_lifetime`, \
+           expected `turn` or `thread`"
+     && invalid_exact
+          "[browser_use.default_origin_policy]\n\
+           persistent_approval = 'yes'\n"
+          "invalid type for \
+           `browser_use.default_origin_policy.persistent_approval`, \
+           expected a boolean");
 
   check "browser_and_computer_use_leaf_requirements_are_not_empty"
     (List.for_all
@@ -401,9 +437,50 @@ let () =
      && get [ "models"; "new_thread"; "service_tier" ] src
         = Some (T.String "fast")
      && not (empty src)
-     && not
-          (valid
-             "[models.new_thread]\nmodel_reasoning_effort = 'huge'\n"));
+     (* ReasoningEffort::Custom: any non-empty string, incl.
+        "persistent"; only "" is rejected *)
+     && valid "[models.new_thread]\nmodel_reasoning_effort = 'huge'\n"
+     && valid
+          "[models.new_thread]\nmodel_reasoning_effort = 'persistent'\n"
+     && invalid_exact "[models.new_thread]\nmodel_reasoning_effort = ''\n"
+          "reasoning_effort must not be empty"
+     && invalid_exact "[models.new_thread]\nmodel_reasoning_effort = 1\n"
+          "invalid type for `models.new_thread.model_reasoning_effort`, \
+           expected a string"
+     && List.for_all
+          (fun (src, expected) -> invalid_exact src expected)
+          [
+            ( "[models.new_thread]\nmodel = 1\n",
+              "invalid type for `models.new_thread.model`, expected a \
+               string" );
+            ( "[models.new_thread]\nservice_tier = 1\n",
+              "invalid type for `models.new_thread.service_tier`, \
+               expected a string" );
+            ( "[computer_use]\nallow_locked_computer_use = 'yes'\n",
+              "invalid type for \
+               `computer_use.allow_locked_computer_use`, expected a \
+               boolean" );
+            ( "[computer_use]\nallow_persistent_approval = 1\n",
+              "invalid type for \
+               `computer_use.allow_persistent_approval`, expected a \
+               boolean" );
+            ( "[windows]\nallow_mxc = 'yes'\n",
+              "invalid type for `windows.allow_mxc`, expected a boolean" );
+            ( "[windows]\nrequire_mxc = 'yes'\n",
+              "invalid type for `windows.require_mxc`, expected a boolean" );
+            ( "[feedback]\nenabled = 'yes'\n",
+              "invalid type for `feedback.enabled`, expected a boolean" );
+            ( "[auto_review]\nrequired_on_models = 'x'\n",
+              "invalid type for `auto_review.required_on_models`, \
+               expected a list of strings" );
+            ( "[auto_review]\nignore_rules = [1]\n",
+              "invalid type for `auto_review.ignore_rules`, expected a \
+               list of strings" );
+            ( "[marketplaces]\nrestrict_to_allowed_sources = 'yes'\n",
+              "invalid type for \
+               `marketplaces.restrict_to_allowed_sources`, expected a \
+               boolean" );
+          ]);
   check "auto_review_required_for_model_matches_exact_provider_aliases"
     (let req =
        match
@@ -529,11 +606,6 @@ let () =
      | Some v ->
          v.Typed.reviewer_default = "auto_review"
          && v.Typed.reviewer_allowed = Some [ "auto_review"; "user" ]
-         && List.for_all
-              (fun reviewer ->
-                List.mem reviewer
-                  (Option.value v.Typed.reviewer_allowed ~default:[]))
-              [ "auto_review"; "user" ]
      | None -> false);
   check "deserialize_allowed_windows_sandbox_implementations"
     (let matrix allow_mxc =
@@ -873,9 +945,28 @@ let () =
                = Some "C:\\enterprise\\hooks"
             && Typed.managed_hooks_handler_count hooks.Typed.hook_events
                = 1
-            && (match T.get "PreToolUse" hooks.Typed.hook_events with
-               | Some (T.Array groups) -> List.length groups = 1
-               | _ -> false)
+            && T.get "PreToolUse" hooks.Typed.hook_events
+               = Some
+                   (T.Array
+                      [
+                        T.Table
+                          [
+                            ("matcher", T.String "^Bash$");
+                            ( "hooks",
+                              T.Array
+                                [
+                                  T.Table
+                                    [
+                                      ("type", T.String "command");
+                                      ( "command",
+                                        T.String
+                                          "python3 /enterprise/hooks/pre.py" );
+                                      ("timeout", T.Integer 10L);
+                                      ("statusMessage", T.String "checking");
+                                    ];
+                                ] );
+                          ];
+                      ])
         | None -> false));
   check "managed_hooks_constraint_rejects_drift"
     (let raw =
@@ -926,7 +1017,8 @@ let () =
      && List.for_all
           (fun table ->
             (* dual spelling with equivalent IPv6 denied domains agrees *)
-            composed_ok
+            composed_get
+              [ "permissions"; "network"; "domains"; "2001:db8::1" ]
               [
                 layer "a"
                   (Printf.sprintf
@@ -935,13 +1027,15 @@ let () =
                       denied_domains = ['2001:0db8:0:0:0:0:0:1']\n"
                      table);
               ]
+            = Some (T.String "deny")
             && List.for_all
                  (fun values ->
-                   not
-                     (valid
-                        (Printf.sprintf "[network_proxy]\n%s\n\
-                                         [experimental_network]\n%s\n"
-                           values values)))
+                   invalid_exact
+                     (Printf.sprintf "[network_proxy]\n%s\n\
+                                      [experimental_network]\n%s\n"
+                        values values)
+                     "duplicate field `network` in requirements.toml \
+                      (network_proxy / experimental_network)")
                  [ ""; "enabled = true" ])
           [ "network_proxy"; "experimental_network" ]);
   check "permissions_network_requirements_are_preserved_as_constraints_with_source"
@@ -1441,7 +1535,8 @@ let () =
                      ] );
                ])
      && get [ "apps"; "connector_123123"; "tools" ] src = None
-     && not (valid "[apps.gmail]\nenabled = 'no'\n"));
+     && invalid_exact "[apps.gmail]\nenabled = 'no'\n"
+          "invalid type for `apps.gmail.enabled`, expected a boolean");
   check "deserialize_apps_tool_requirements"
     (let src =
        "[apps.connector_123123.tools.'calendar/list_events']\n\
@@ -1460,8 +1555,12 @@ let () =
           src
         = None
      && not (empty src)
-     && not
-          (valid "[apps.gmail.tools.search]\napproval_mode = 'maybe'\n"));
+     && invalid_exact "[apps.gmail.tools.search]\napproval_mode = 'maybe'\n"
+          "unknown variant `maybe`, expected one of `auto`, `prompt`, \
+           `writes`, `approve`"
+     && invalid_exact "[apps.gmail.tools.search]\napproval_mode = 1\n"
+          "invalid type for `apps.gmail.tools.search.approval_mode`, \
+           expected a string");
   check "app_tool_result_source_requirements_parse_and_merge"
     (let rule format source_type =
        Printf.sprintf

@@ -2943,11 +2943,19 @@ let validate_and_normalize_application_layer value =
                 match permission with
                 | T.String ("allow" | "deny") ->
                     Ok (acc @ [ (normalized, permission) ])
+                | T.String v ->
+                    Error
+                      (Printf.sprintf
+                         "unknown variant `%s` for \
+                          `application.network.domains.%s`, expected \
+                          `allow` or `deny`"
+                         v domain)
                 | _ ->
                     Error
                       (Printf.sprintf
-                         "unknown variant for \
-                          `application.network.domains.%s`"
+                         "invalid type for \
+                          `application.network.domains.%s`, expected a \
+                          string"
                          domain)))
             (Ok []) (entries_of domains)
         in

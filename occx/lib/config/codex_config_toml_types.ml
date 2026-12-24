@@ -2750,21 +2750,16 @@ let rec check_value path check value =
                 ] ) );
         ]
       in
-      if
-        List.exists
-          (fun (k, _) -> not (List.mem_assoc k fields))
-          entries
-      then
-        err path
-          "data did not match any variant of untagged enum \
-           WebSearchToolConfigInput"
-      else (
-        match check_table_fields path fields entries with
-        | Ok () -> Ok ()
-        | Error _ ->
-            err path
-              "data did not match any variant of untagged enum \
-               WebSearchToolConfigInput")
+      (* WebSearchToolConfig has no serde deny_unknown_fields
+         (only schemars): unknown keys are ignored, as in
+         check_table_fields generally; only a known field with a
+         wrong type fails the untagged Config variant. *)
+      (match check_table_fields path fields entries with
+      | Ok () -> Ok ()
+      | Error _ ->
+          err path
+            "data did not match any variant of untagged enum \
+             WebSearchToolConfigInput")
   | FWebSearchTool, _ ->
       err path
         "data did not match any variant of untagged enum \

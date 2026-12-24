@@ -189,12 +189,12 @@ let () =
                  && payload.account_id = Some "account-12345"
                  && payload.cached_at = C.rfc3339_of_unix_time now0
                  && payload.version = C.cloud_config_bundle_cache_version
-                 && C.rfc3339_compare payload.expires_at payload.cached_at > 0
-                 && C.rfc3339_compare payload.expires_at
-                      (C.rfc3339_of_unix_time
-                         (now0
-                         +. float_of_int C.cloud_config_bundle_cache_ttl_secs))
-                    <= 0
+                 && payload.expires_at
+                    = C.rfc3339_of_unix_time
+                        (now0
+                        +. float_of_int C.cloud_config_bundle_cache_ttl_secs)
+                 && C.rfc3339_compare payload.expires_at payload.cached_at
+                    = 1
                  && C.verify_cache_signature
                       (C.cache_payload_bytes payload)
                       (C.sign_cache_payload (C.cache_payload_bytes payload))
@@ -214,22 +214,17 @@ let () =
     (let home = temp_home () in
      let cache = C.cache_new home in
      load cache = Error C.Cache_file_not_found
-     && (write_file cache.C.cache_path "{";
-         match load cache with
-         | Error (C.Cache_parse_failed message) -> message <> ""
-         | _ -> false)
-     && (write_file cache.C.cache_path "";
-         match load cache with
-         | Error (C.Cache_parse_failed _) -> true
-         | _ -> false)
-     && (write_file cache.C.cache_path "[]";
-         match load cache with
-         | Error (C.Cache_parse_failed _) -> true
-         | _ -> false)
-     && (write_file cache.C.cache_path "{\"signed_payload\": {}}";
-         match load cache with
-         | Error (C.Cache_parse_failed _) -> true
-         | _ -> false));
+     && List.for_all
+          (fun (contents, expected) ->
+            write_file cache.C.cache_path contents;
+            load cache = Error (C.Cache_parse_failed expected))
+          [
+            ("{", "key must be a string");
+            ("", "EOF while parsing a value");
+            ("[]", "missing field `signed_payload` or `signature`");
+            ( "{\"signed_payload\": {}}",
+              "missing field `signed_payload` or `signature`" );
+          ]);
   check "load_rejects_tampered_payload"
     (let home = temp_home () in
      let payload = valid_payload test_bundle in
@@ -1291,7 +1286,13 @@ let () =
          && e.C.code = C.Request_failed && e.C.status_code = None
      | Ok _ -> false)
      && !requests = C.cloud_config_bundle_max_attempts
-     && List.length !sleeps = C.cloud_config_bundle_max_attempts - 1);
+     (* sleeps accumulate newest-first: 200ms doubling backoff at
+        unit jitter, recorded in reverse *)
+     && !sleeps
+        = List.rev
+            (List.init
+               (C.cloud_config_bundle_max_attempts - 1)
+               (fun i -> 200 * (1 lsl i))));
   check "refresh_from_remote_updates_cached_bundle"
     (let home = temp_home () in
      let replacement =
