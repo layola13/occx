@@ -1,5 +1,52 @@
 # T4 provider differential loop pass 1 — verdict registry (2026-12-23)
 
+## Fix round 10 + pass 11 acceptance (2026-12-24, provider partition only)
+
+Counts: total 165, 一致 108, 真不同 5 (5, net 0),
+版本漂移 13, blocked-live 39. No flip: the five remaining
+(#1, #8, #28, #53, #153) narrowed again. No new entries.
+Build: provider selftest 173 checks pass (1 new); main.exe
+in clean fc540bd5 worktree + provider changes only (shared
+tree build blocked by tools/cli WIP outside provider).
+Mock pass 11 (evidence ~/.cache/occx-t4-pass11, env-key
+mock provider): hi/err401/err500 request counts match
+oracle (1/6/30), exit codes match. Skills probe (project
+.codex + $CODEX_HOME/skills + ~/.agents + repo .agents
+skills planted both sides): occx skills part renders the
+four planted skills with oracle-identical intro, root
+alias order (r0 project, r1 codex-home, r2 ~/.agents,
+r3 repo .agents) and scope/name ordering (repo proj,
+repo, user agent, user my); oracle additionally lists the
+four system skills from its installed .system cache (r3,
+shifting repo .agents to r4) because occx exec startup
+does not call install_system_skills (appserver track
+carries the installer; root call pending, #153). Plain hi
+therefore still lacks the skills part entirely (no skills
+discovered, no .system installed) and tools stay 6 vs 9.
+
+- Skills catalog default supply (new codex_skills_catalog,
+  353 lines): host discovery in upstream alias order
+  (cwd .codex/skills Repo, $CODEX_HOME/skills User,
+  ~/.agents/skills User, $CODEX_HOME/skills/.system System,
+  repo .agents/skills Repo walking cwd ancestors to the
+  nearest .git marker, cwd-only without one), recursive
+  scan to depth 6 skipping hidden dirs, SKILL.md
+  frontmatter name/description (quoted and folded/literal
+  block scalars; missing description rejects, missing name
+  falls back to folder), same-path dedup first-root-wins.
+  HostAliases render: aliases only for roots contributing
+  a skill, entries ordered scope System<Admin<Repo<User
+  then name then path. assemble_exec_request splices the
+  skills part ahead of permissions in the same developer
+  message (oracle part order). Residual root: system
+  skills installation call, plugin/cloud/executor skills,
+  [[skills.config]] overrides, budget truncation.
+  Overlap registered: protocol track carries
+  skills_instructions section parsing; nothing replaced.
+- TLS (#28/#53) unchanged: VM OpenSSL still 3.0.13, no
+  MLKEM; fingerprint residual stands.
+- blocked-live unchanged: no real credentials used.
+
 ## Fix round 9 + pass 10 acceptance (2026-12-24, provider partition only)
 
 Counts: total 165, 一致 108, 真不同 5 (5, net 0),
@@ -599,14 +646,14 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 
 | # | Surface | Verdict | Evidence / deviation |
 |---|---|---|---|
-| 1 | Responses request body assembly | 真不同 | pass10 mock: developer base + developer permissions (byte-identical) + user environment (identical modulo cwd) + user, sandbox seccomp/read-only matching oracle default; remaining developer skills content part and tools 6 vs oracle 9 are session/tools/root (#153), base text drift #162 |
+| 1 | Responses request body assembly | 真不同 | pass11 mock: developer base + developer [skills?+permissions] + user environment + user; skills part oracle-identical for planted project/user/repo skills (alias order + scope/name ordering match), plain hi still lacks skills part because occx exec does not install .system skills (root install call, #153); tools 6 vs oracle 9 session/tools/root, base text drift #162 |
 | 2 |  Responses SSE event parsing  | 一致 | live mock SSE replay both binaries: agent_message 'Hello from mock', usage 11/3/0/5/2 identical, turn.completed; occx lacks only model-metadata warning item (item 8) |
 | 3 |  SSE error/refusal mapping  | 一致 | fix round 1 provider-side: Protocol(Err_stream) Display 'stream disconnected before completion: ...' + outer reconnect x5; not live-rerun (no toolchain) |
 | 4 |  API error taxonomy/wording  | 一致 | fix round 1 provider-side: api_bridge ladder + protocol Display (401 unexpected-status w/ url+request-id, 500 high-demand); selftest checks added, not live-rerun |
 | 5 |  Rate-limit header parsing  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 6 | Retry/backoff schedule | 一致 | pass6 matrix: 400/429/429-usage 1 req, 401/403/408/409/429+Retry-After/SSE 6 req, 500/503/drop 30 req, wording byte-identical to oracle; connection-refused unbounded waiting-for-network ladder cf. #159 |
 | 7 | Transport headers/auth injection | 一致 | pass6 hi: header order/casing oracle-identical modulo source-newer exclude headers (#158), originator/authorization/session/thread/client-request present, UA byte-identical incl. exec suffix; https wire shape remains #157 |
-| 8 | Models list/refresh merge | 真不同 | pass9: debug models wired (catalog source-newer, #88); model-metadata warning supply byte-matches oracle item_0, root rendering still absent in pass9 hi (#153); unknown-slug fallback + known-slug catalog template now spliced by assemble_exec_request (#162) |
+| 8 | Models list/refresh merge | 真不同 | pass9: debug models wired (catalog source-newer, #88); model-metadata warning supply byte-matches oracle item_0, root rendering still absent in pass11 hi (#153); unknown-slug fallback + known-slug catalog template spliced by assemble_exec_request (#162) |
 | 9 |  Provider info/builtin providers  | 一致 | source: builtin provider registry transcribed; live exec used custom mock provider successfully both binaries |
 | 10 | Login OAuth authorize/token exchange | blocked-live | pass4: login status/logout wired, match oracle stderr/exit; live IdP blocked (no credentials) |
 | 11 |  Device-code login polling  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
@@ -626,7 +673,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 25 |  Realtime call SDP exchange  | blocked-live | realtime call SDP exchange needs live service; ICE credentials volatile |
 | 26 |  Voice helper frame protocol  | blocked-live | voice helper binary absent |
 | 27 |  Responses websocket connector  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 28 | HTTP client proxy/TLS policy | 真不同 | round 8: socks4/5/5h unsupported-route + socks:// direct match oracle pass9 (#164), native CONNECT oracle-shaped, 407 cadence matched (#163), ClientHello shaped; residual TLS fingerprint openssl vs rustls (no X25519MLKEM768 in OpenSSL 3.0, extension order/ec_point_formats) |
+| 28 | HTTP client proxy/TLS policy | 真不同 | round 8: socks4/5/5h unsupported-route + socks:// direct match oracle pass9 (#164), native CONNECT oracle-shaped, 407 cadence matched (#163), ClientHello shaped; residual TLS fingerprint openssl vs rustls (VM OpenSSL 3.0.13 rechecked pass11, no X25519MLKEM768, extension order/ec_point_formats) |
 | 29 |  Headers helper execution  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 30 |  Response debug context extraction  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 31 |  AWS/Bedrock signing chain  | blocked-live | AWS/Bedrock live credential chain (IMDS/ECS/SSO) no credentials/endpoints in VM; signing source-checked |
@@ -651,7 +698,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 50 |  Ollama probe/models/version  | blocked-live | Ollama daemon absent in VM |
 | 51 |  Ollama pull NDJSON stream  | blocked-live | Ollama daemon absent in VM (pull stream) |
 | 52 | Websocket auth upgrade gate | 一致 | fix round 2: strict unpadded base64url segments + duplicate known fields rejected; single collapsed error wording as upstream |
-| 53 | Websocket client proxy dial | 真不同 | round 8: socks schemes unsupported as tungstenite (#164), ws/wss via https/http proxy credentialled local echo verified, CONNECT head oracle-shaped, 407 wording; residual wss TLS fingerprint openssl vs rustls (MLKEM), Windows 407 curl-auth arm platform-out |
+| 53 | Websocket client proxy dial | 真不同 | round 8: socks schemes unsupported as tungstenite (#164), ws/wss via https/http proxy credentialled local echo verified, CONNECT head oracle-shaped, 407 wording; residual wss TLS fingerprint openssl vs rustls (MLKEM, OpenSSL 3.0.13), Windows 407 curl-auth arm platform-out |
 | 54 |  Happy-eyeballs address race  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 55 |  Network policy types serde  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 56 |  Turn milestone watches  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
@@ -752,7 +799,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 151 |  sqrequest four-capability clearance  | 一致 | round 6: four capabilities executable in native engine (timeout/ws proxy+head/client identity/h2 ALPN) with admission refusal wording; clearance verdicts now backed by execution |
 | 152 |  Adjacent crate census totals  | 一致 | census re-measured: 14 adjacent crates, non-test .rs counts sum 180 |
 
-| 153 | Root integration for provider fixes | 真不同 | landed: originator+suffix, assemble_exec_request (now splices base developer item + default sandbox tags), on_retry+reset, recovery, login, debug models, identity defaults. Supply ready one-call: assemble_exec_request_supplied prefix_items, with_sandbox_mode override for non-default modes (pass10 workspace/danger tags + permissions/environment renders still default read-only; the one override call flips all three), instruction_prefix_items, warning item, engine session. Remaining root: prepend skills input + full tool set, sandbox override call, warning item render, final error event, compression gate pass-through, unbounded-retry gate (internal/Bedrock/post-turn), engine-session binding |
+| 153 | Root integration for provider fixes | 真不同 | landed: originator+suffix, assemble_exec_request (splices base + skills/permissions developer message + environment, default sandbox tags), on_retry+reset, recovery, login, debug models, identity defaults. Supply ready one-call: assemble_exec_request_supplied prefix_items, with_sandbox_mode override, instruction_prefix_items, warning item, engine session, skills catalog render (pass11 oracle-identical on planted skills). Remaining root: install_system_skills call at exec startup (flips plain-hi skills part), full tool set, sandbox override call, warning item render, final error event, compression gate pass-through, unbounded-retry gate (internal/Bedrock/post-turn), engine-session binding |
 | 154 |  Partial output on reconnect  | 一致 | pass4 partial_then_ok: 2 req both, partial text not duplicated, Reconnecting 1/5 identical |
 | 155 | User-Agent OS/terminal shape | 一致 | pass6 hi UA byte-identical to oracle incl. (codex_exec; version) suffix; terminal-detection env table + lsb_release os_info + caching transcribed round 5 |
 | 156 | Usage-limit Display snapshot arms | 一致 | fix round 2: all Display arms + bridge header snapshot/promo/reached-type + prolite/promax spellings; selftest |

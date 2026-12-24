@@ -11,6 +11,7 @@
   codex_base_instructions_data
   codex_models
   codex_api_error
+  codex_skills_catalog
   codex_responses
   codex_sse
   codex_transport

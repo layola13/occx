@@ -3666,3 +3666,23 @@ stay occx-side even after overlap replacement. Developer
 prefix splice and sandbox-tag defaults are codex
 turn-metadata semantics over the already-registered
 codex_responses/codex_instructions overlap candidates.
+
+## Fix round 10 (2026-12-24)
+
+- Skills catalog default supply (new codex_skills_catalog):
+  host discovery (project .codex, $CODEX_HOME/skills,
+  ~/.agents, .system cache, repo .agents to .git marker),
+  frontmatter parsing, HostAliases rendering with
+  scope/name ordering; spliced ahead of permissions in the
+  same developer message by assemble_exec_request. Pass 11
+  planted-skills probe matches oracle rendering exactly
+  modulo the four system skills occx exec does not install
+  yet (root install_system_skills call pending, #153).
+  Overlap registered only: protocol skills_instructions
+  parsing; nothing replaced.
+- Counts pass 11: total 165, 一致 108, 真不同 5,
+  版本漂移 13, blocked-live 39. Selftest 173 checks.
+  Remaining true: #1/#8/#153 root supply (system-skills
+  install call, tool set, sandbox override, warning
+  render, final error event, gates, engine binding),
+  #28/#53 TLS fingerprint (OpenSSL 3.0.13, no MLKEM).

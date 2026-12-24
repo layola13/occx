@@ -1,0 +1,353 @@
+(* Default host skills catalog supply for the exec surface,
+   transcribed from ext/skills host_roots + render
+   (CoreCompatible ordering) + catalog_prompt HostAliases
+   rendering and skills parser frontmatter rules at 52baeae.
+   Root supply through assemble_exec_request_supplied still
+   wins verbatim: plugin/cloud/executor skills, config
+   [[skills.config]] enable/disable overrides, skill budget
+   truncation, and system-skills installation (appserver
+   track) remain outside this default. Overlap registered:
+   protocol track carries skills_instructions section
+   parsing; this is discovery + prompt rendering only. *)
+
+type scope = System | Admin | Repo | User
+
+let scope_rank = function
+  | System -> 0
+  | Admin -> 1
+  | Repo -> 2
+  | User -> 3
+
+type entry = {
+  name : string;
+  description : string;
+  root : string;
+  (* path relative to [root], slash-separated, ending SKILL.md *)
+  relative : string;
+  scope : scope;
+  root_order : int;
+}
+
+let trim = String.trim
+
+let unquote value =
+  let value = trim value in
+  let len = String.length value in
+  if len >= 2 && value.[0] = '"' && value.[len - 1] = '"' then
+    (* YAML double-quoted scalar: resolve the common escapes;
+       unknown escapes keep the escaped character. *)
+    let buf = Buffer.create len in
+    let i = ref 1 in
+    while !i < len - 1 do
+      if value.[!i] = '\\' && !i + 1 < len - 1 then begin
+        (match value.[!i + 1] with
+         | 'n' -> Buffer.add_char buf '\n'
+         | 't' -> Buffer.add_char buf '\t'
+         | c -> Buffer.add_char buf c);
+        i := !i + 2
+      end
+      else begin
+        Buffer.add_char buf value.[!i];
+        incr i
+      end
+    done;
+    Buffer.contents buf
+  else if len >= 2 && value.[0] = '\'' && value.[len - 1] = '\'' then
+    String.sub value 1 (len - 2)
+  else value
+
+(* Frontmatter between the opening and closing --- lines:
+   top-level name/description scalars, including folded (>)
+   and literal (|) block scalars. A missing name falls back
+   to the skill folder name upstream; a missing or empty
+   description rejects the skill (parser MissingField). *)
+let parse_frontmatter ~folder contents =
+  let lines = String.split_on_char '\n' contents in
+  match lines with
+  | first :: rest when trim first = "---" ->
+      let rec collect acc = function
+        | [] -> None
+        | line :: _ when trim line = "---" -> Some (List.rev acc)
+        | line :: tail -> collect (line :: acc) tail
+      in
+      (match collect [] rest with
+       | None -> None
+       | Some block ->
+           let name = ref None in
+           let description = ref None in
+           let rec scan = function
+             | [] -> ()
+             | line :: tail ->
+                 let key_value =
+                   match String.index_opt line ':' with
+                   | Some i
+                     when i > 0
+                          && line.[0] <> ' '
+                          && line.[0] <> '\t' ->
+                       Some
+                         ( trim (String.sub line 0 i),
+                           trim
+                             (String.sub line (i + 1)
+                                (String.length line - i - 1)) )
+                   | _ -> None
+                 in
+                 (match key_value with
+                  | Some (("name" | "description") as key, value) ->
+                      let value, tail =
+                        if value = ">" || value = "|" || value = ">-"
+                           || value = "|-"
+                        then
+                          let rec block_lines acc = function
+                            | l :: t
+                              when String.length l > 0
+                                   && (l.[0] = ' ' || l.[0] = '\t') ->
+                                block_lines (trim l :: acc) t
+                            | t -> (List.rev acc, t)
+                          in
+                          let parts, tail = block_lines [] tail in
+                          let joiner =
+                            if value.[0] = '>' then " " else "\n"
+                          in
+                          (String.concat joiner parts, tail)
+                        else (unquote value, tail)
+                      in
+                      if key = "name" then name := Some value
+                      else description := Some value;
+                      scan tail
+                  | _ -> scan tail)
+           in
+           scan block;
+           (match !description with
+            | Some description when trim description <> "" ->
+                let name =
+                  match !name with
+                  | Some name when trim name <> "" -> trim name
+                  | _ -> folder
+                in
+                Some (name, trim description)
+            | _ -> None))
+  | _ -> None
+
+let read_file path =
+  try
+    let ic = open_in_bin path in
+    let len = in_channel_length ic in
+    let contents = really_input_string ic len in
+    close_in ic;
+    Some contents
+  with _ -> None
+
+let is_directory path =
+  try (Unix.stat path).Unix.st_kind = Unix.S_DIR with _ -> false
+
+(* Recursive scan to MAX_SCAN_DEPTH directories below the
+   root; hidden directories are skipped (the .system cache
+   is its own root, never double-counted under the user
+   root). A directory holding SKILL.md is a skill and is not
+   descended into further. *)
+let scan_root ~root ~scope ~root_order =
+  let entries = ref [] in
+  let dirs_seen = ref 0 in
+  let rec walk depth relative dir =
+    if depth <= 6 && !dirs_seen < 2000 then begin
+      incr dirs_seen;
+      let skill_md = Filename.concat dir "SKILL.md" in
+      if depth > 0 && Sys.file_exists skill_md then begin
+        match read_file skill_md with
+        | Some contents ->
+            let folder = Filename.basename dir in
+            (match parse_frontmatter ~folder contents with
+             | Some (name, description) ->
+                 entries :=
+                   {
+                     name;
+                     description;
+                     root;
+                     relative = relative ^ "/SKILL.md";
+                     scope;
+                     root_order;
+                   }
+                   :: !entries
+             | None -> ())
+        | None -> ()
+      end
+      else
+        match try Some (Sys.readdir dir) with _ -> None with
+        | None -> ()
+        | Some names ->
+            Array.sort String.compare names;
+            Array.iter
+              (fun name ->
+                if name <> "" && name.[0] <> '.' then
+                  let path = Filename.concat dir name in
+                  if is_directory path then
+                    walk (depth + 1)
+                      (if relative = "" then name
+                       else relative ^ "/" ^ name)
+                      path)
+              names
+    end
+  in
+  if is_directory root then walk 0 "" root;
+  List.rev !entries
+
+let codex_home () =
+  match Sys.getenv_opt "CODEX_HOME" with
+  | Some home when home <> "" -> Some home
+  | _ -> (
+      match Sys.getenv_opt "HOME" with
+      | Some home when home <> "" ->
+          Some (Filename.concat home ".codex")
+      | _ -> None)
+
+(* Repo .agents/skills candidates: cwd ancestors up to the
+   project root (nearest .git marker), outermost first; with
+   no marker only cwd itself (host_roots repo_agents). *)
+let repo_agents_roots cwd =
+  let rec ancestors acc dir =
+    let parent = Filename.dirname dir in
+    if parent = dir then List.rev (dir :: acc)
+    else ancestors (dir :: acc) parent
+  in
+  let chain = ancestors [] cwd in
+  (* Walk from cwd upward to the nearest .git marker; with no
+     marker the project root is cwd itself. *)
+  let rec collect = function
+    | [] -> []
+    | dir :: tail ->
+        if Sys.file_exists (Filename.concat dir ".git") then [ dir ]
+        else dir :: collect tail
+  in
+  let dirs =
+    match collect (List.rev chain) with
+    | dirs
+      when List.exists
+             (fun dir ->
+               Sys.file_exists (Filename.concat dir ".git"))
+             dirs ->
+        dirs
+    | _ -> [ cwd ]
+  in
+  List.rev_map
+    (fun dir -> Filename.concat (Filename.concat dir ".agents") "skills")
+    dirs
+
+(* Host roots in upstream discovery (alias) order: project
+   .codex/skills, deprecated $CODEX_HOME/skills, ~/.agents/
+   skills, system cache $CODEX_HOME/skills/.system, then repo
+   .agents/skills. Missing roots contribute nothing and take
+   no alias. *)
+let host_roots ~cwd =
+  let home = Sys.getenv_opt "HOME" in
+  let roots = ref [] in
+  let push scope path = roots := (scope, path) :: !roots in
+  push Repo
+    (Filename.concat (Filename.concat cwd ".codex") "skills");
+  (match codex_home () with
+   | Some codex_home ->
+       push User (Filename.concat codex_home "skills")
+   | None -> ());
+  (match home with
+   | Some home when home <> "" ->
+       push User
+         (Filename.concat (Filename.concat home ".agents") "skills")
+   | _ -> ());
+  (match codex_home () with
+   | Some codex_home ->
+       push System
+         (Filename.concat
+            (Filename.concat codex_home "skills")
+            ".system")
+   | None -> ());
+  List.iter (push Repo) (repo_agents_roots cwd);
+  List.rev !roots
+
+let discover ~cwd =
+  let roots = host_roots ~cwd in
+  let entries =
+    List.concat
+      (List.mapi
+         (fun root_order (scope, root) ->
+           scan_root ~root ~scope ~root_order)
+         roots)
+  in
+  (* Same path reached through two roots (e.g. ~/.agents when
+     cwd is $HOME) is one skill; first root wins. *)
+  let seen = Hashtbl.create 16 in
+  List.filter
+    (fun entry ->
+      let path = entry.root ^ "/" ^ entry.relative in
+      if Hashtbl.mem seen path then false
+      else begin
+        Hashtbl.add seen path ();
+        true
+      end)
+    entries
+
+(* HostAliases rendering: roots that contribute an included
+   skill take r0.. aliases in discovery order; entries order
+   by scope rank, then name, then path (CoreCompatible). *)
+let render entries =
+  match entries with
+  | [] -> None
+  | _ ->
+      let alias_roots =
+        let seen = ref [] in
+        List.iter
+          (fun entry ->
+            if not (List.mem entry.root !seen) then
+              seen := entry.root :: !seen)
+          (List.sort
+             (fun a b -> compare a.root_order b.root_order)
+             entries);
+        List.rev !seen
+      in
+      let alias_of root =
+        let rec find i = function
+          | [] -> "r?"
+          | r :: _ when r = root -> Printf.sprintf "r%d" i
+          | _ :: tail -> find (i + 1) tail
+        in
+        find 0 alias_roots
+      in
+      let ordered =
+        List.sort
+          (fun a b ->
+            let by_scope =
+              compare (scope_rank a.scope) (scope_rank b.scope)
+            in
+            if by_scope <> 0 then by_scope
+            else
+              let by_name = String.compare a.name b.name in
+              if by_name <> 0 then by_name
+              else
+                String.compare
+                  (a.root ^ "/" ^ a.relative)
+                  (b.root ^ "/" ^ b.relative))
+          entries
+      in
+      let buf = Buffer.create 1024 in
+      Buffer.add_string buf
+        "<skills_instructions>\n## Skills\nA skill is a set of \
+         local instructions to follow that is stored in a \
+         `SKILL.md` file. Below is the list of skills that can \
+         be used. Each entry includes a name, description, and \
+         a short path that can be expanded into an absolute \
+         path using the skill roots table.\n### Skill roots\n";
+      List.iteri
+        (fun i root ->
+          Buffer.add_string buf
+            (Printf.sprintf "- `r%d` = `%s`\n" i root))
+        alias_roots;
+      Buffer.add_string buf "### Available skills\n";
+      List.iter
+        (fun entry ->
+          Buffer.add_string buf
+            (Printf.sprintf "- %s: %s (file: %s/%s)\n" entry.name
+               entry.description (alias_of entry.root)
+               entry.relative))
+        ordered;
+      Buffer.add_string buf "</skills_instructions>";
+      Some (Buffer.contents buf)
+
+let skills_instructions_text ~cwd = render (discover ~cwd)

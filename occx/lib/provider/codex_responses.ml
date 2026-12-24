@@ -1066,9 +1066,11 @@ let input_has_developer_message input =
    so a root with_sandbox_mode override flows into both the
    permissions developer item and the environment user item;
    exec defaults are approval never, network restricted except
-   danger-full-access, workspace root = cwd. Skills items,
-   configured writable roots / network access / approval
-   policy, and multi-environment rendering remain root supply
+   danger-full-access, workspace root = cwd. The skills
+   catalog part comes from host discovery
+   (codex_skills_catalog); configured writable roots / network
+   access / approval policy, plugin/cloud skills, and
+   multi-environment rendering remain root supply
    through assemble_exec_request_supplied (protocol track
    carries the full composition; overlap registered). *)
 let xml_escape_text s =
@@ -1230,11 +1232,12 @@ let input_has_environment_context input =
     input
 
 (* Prefix items the default exec assembly splices when the
-   caller supplied no developer item: base instructions,
-   permissions (developer), environment context (user), in
-   oracle injection order minus the skills item (root supply).
-   The environment item is skipped when the input already
-   carries one. *)
+   caller supplied no developer item: base instructions, then
+   one developer message carrying the skills catalog part
+   (when host discovery finds any skill) ahead of the
+   permissions part, then the environment context (user), in
+   oracle injection order. The environment item is skipped
+   when the input already carries one. *)
 let default_prefix_items ~identity ~model ~input =
   let mode =
     match identity.metadata.sandbox_mode with
@@ -1242,8 +1245,17 @@ let default_prefix_items ~identity ~model ~input =
     | None -> "read-only"
   in
   let cwd = try Sys.getcwd () with _ -> "." in
+  let skills_part =
+    match Codex_skills_catalog.skills_instructions_text ~cwd with
+    | Some text -> [ input_text_part text ]
+    | None -> []
+  in
   [ developer_message (base_instructions_for_slug model);
-    developer_message (permissions_instructions_text ~mode ~cwd) ]
+    message_item ~role:"developer"
+      ~content:
+        (skills_part
+        @ [ input_text_part
+              (permissions_instructions_text ~mode ~cwd) ]) ]
   @
   if input_has_environment_context input then []
   else
@@ -1307,8 +1319,8 @@ let assemble_exec_request_supplied ~identity ~model ~prefix_items
    permissions developer items, environment user item) is
    spliced first, as core/client.rs does (the oracle hi body
    opens developer base + developer skills/permissions +
-   user environment + user; the skills item and any config
-   base-instructions override remain root supply through
+   user environment + user; any config base-instructions
+   override remains root supply through
    assemble_exec_request_supplied). Later rounds already
    carry the developer item in history, so the prefix is
    never duplicated. *)

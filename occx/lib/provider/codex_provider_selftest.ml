@@ -1569,8 +1569,12 @@ let () =
      in
      let text_of item =
        match P.Codex_json.get "content" item with
-       | Some (P.Codex_json.Arr (part :: _)) ->
-           P.Codex_json.get_string "text" part
+       | Some (P.Codex_json.Arr parts) ->
+           Some
+             (String.concat "\n"
+                (List.filter_map
+                   (P.Codex_json.get_string "text")
+                   parts))
        | _ -> None
      in
      let contains text sub =
@@ -1618,6 +1622,83 @@ let () =
            commands are permitted. Network access is enabled.\n\
            Approval policy is currently never.\n\
            </permissions instructions>");
+  check "skills catalog discovery and rendering"
+    (let module S = P.Codex_skills_catalog in
+     let base =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-provider-skills-%d" (Unix.getpid ()))
+     in
+     let mkdir_p path =
+       let rec go dir =
+         if dir <> "/" && dir <> "." && not (Sys.file_exists dir)
+         then begin
+           go (Filename.dirname dir);
+           Unix.mkdir dir 0o755
+         end
+       in
+       go path
+     in
+     let write_skill dir name description =
+       mkdir_p dir;
+       let oc = open_out (Filename.concat dir "SKILL.md") in
+       Printf.fprintf oc "---\nname: %s\ndescription: %s\n---\nBody\n"
+         name description;
+       close_out oc
+     in
+     let work = Filename.concat base "work" in
+     let home = Filename.concat base "home" in
+     let userhome = Filename.concat base "userhome" in
+     write_skill
+       (Filename.concat work ".codex/skills/proj-skill")
+       "proj-skill" "Proj thing.";
+     write_skill
+       (Filename.concat home "skills/my-skill")
+       "\"my-skill\"" "\"Does my thing.\"";
+     write_skill
+       (Filename.concat home "skills/.system/sys-skill")
+       "sys-skill" "System thing.";
+     write_skill
+       (Filename.concat userhome ".agents/skills/agent-skill")
+       "agent-skill" "Agent thing.";
+     write_skill
+       (Filename.concat work ".agents/skills/repo-skill")
+       "repo-skill" "Repo thing.";
+     let saved_home = Sys.getenv_opt "HOME" in
+     let saved_codex_home = Sys.getenv_opt "CODEX_HOME" in
+     Unix.putenv "HOME" userhome;
+     Unix.putenv "CODEX_HOME" home;
+     let rendered = S.skills_instructions_text ~cwd:work in
+     (match saved_home with
+      | Some value -> Unix.putenv "HOME" value
+      | None -> Unix.putenv "HOME" "");
+     (match saved_codex_home with
+      | Some value -> Unix.putenv "CODEX_HOME" value
+      | None -> Unix.putenv "CODEX_HOME" "");
+     match rendered with
+     | Some text ->
+         let contains sub =
+           P.Codex_encoding_utilities.contains_substring text sub
+         in
+         let index_of sub =
+           let rec go i =
+             if i + String.length sub > String.length text then -1
+             else if String.sub text i (String.length sub) = sub
+             then i
+             else go (i + 1)
+           in
+           go 0
+         in
+         contains
+           (Printf.sprintf "- `r0` = `%s/.codex/skills`" work)
+         && contains
+              (Printf.sprintf "- `r3` = `%s/skills/.system`" home)
+         && contains "- sys-skill: System thing. (file: r3/sys-skill/SKILL.md)"
+         && contains "- my-skill: Does my thing. (file: r1/my-skill/SKILL.md)"
+         && index_of "- sys-skill" < index_of "- proj-skill"
+         && index_of "- proj-skill" < index_of "- repo-skill"
+         && index_of "- repo-skill" < index_of "- agent-skill"
+         && index_of "- agent-skill" < index_of "- my-skill"
+     | None -> false);
   check "socks proxy unsupported route applicability"
     (let module N = P.Codex_native_http in
      Unix.putenv "ALL_PROXY" "socks5h://user:pass@127.0.0.1:1080";
