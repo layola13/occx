@@ -4129,3 +4129,53 @@ Reuse: no ococ code carried verbatim and no ococ
 overlap found to register (ococ has no codex live-test
 surface); exit-status data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.
+
+## Completeness deepening round 8: live-test filesystem fixture (2026-12-24)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow filesystem-fixture surface of the
+424 live tests (doctor 18 + integration 270 + exec
+136), previously pinned by stimulus (round 5), expected
+output (round 6) and exit status (round 7) but not by
+the on-disk state each case seeds, reads back or
+demands absent.  Independently re-extracted from
+upstream 52baeae bodies anchored by the round-2 registry
+spans (string/comment/raw-string aware; extracted
+(file, name) set equals the round-2 registry exactly,
+424 cases, no duplicates): 1,240 entries in 276 cases
+(doctor 67/15, integration 757/192, exec 416/69; max
+53; 148 cases seed state wholly through helpers).
+Tempdir_new 195/168 (TempDir::new 176, tempfile::
+tempdir 17, Builder::new 1, tempdir 1); Join_segment
+503/201 (202 distinct, config.toml 93 in 83 cases,
+auth.json 22, sessions 15; the 11 string joins and 1
+tokio task join excluded and counted); Join_dynamic
+30/23 (CONFIG_TOML_FILE 8, name 5, MARKETPLACE 3, 7
+format! templates); Write_file 212/141 (std::fs 157,
+fs 55), Create_dir 39/26, Create_dir_all 22/21,
+Remove_file 16/15 (no remove_dir, no fs::copy),
+Rename_path 4, Set_permissions 2/1, Symlink_create
+14/6, File_create 4, File_open 5 (one OpenOptions
+append); Read_to_string 60/47, Read_bytes 36/20,
+Read_dir 10/9, Read_link 3, Metadata_probe 4,
+Canonicalize_path 3; Exists_probe 69/51 with 56
+negated in 45 cases vs 13 asserted (must-not-exist
+surface), Is_file_probe 8/7 asserted, Is_dir_probe 1
+negated, negation only on probes.  77 cases both
+create a tempdir and write; 25 write and demand a
+path absent.  Seeded file contents not copied, only
+path segments and operations.  Deepened in
+codex_cli_live_test_filesystem_fixture (750 lines,
+typed kind variants, wired into codex_cli_selftest:
+774 checks, 0 failures; dune build -j 2, isolated
+build dir + TMPDIR on /dev/shm, /tmp tmpfs full).
+Goldens pin exact set equality against the round-2
+registry, every aggregate and per-domain split, and
+detail shapes.  Remaining untranscribed cli surface:
+none known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); filesystem-fixture data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.

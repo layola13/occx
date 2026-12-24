@@ -3186,5 +3186,9 @@ let () =
   List.iter
     (fun (name, ok) -> check ("live test exit status: " ^ name) ok)
     (Live_test_exit_status.live_exit_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check ("live test filesystem fixture: " ^ name) ok)
+    (Live_test_filesystem_fixture.live_fs_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
