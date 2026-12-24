@@ -1478,61 +1478,149 @@ let decode_model_provider id raw =
               "struct ModelProviderAwsAuthInfo"
       in
       let gateway_oauth_check v =
+        (* GatewayOAuthConfig (gateway_oauth.rs) is serde untagged
+           with an expecting message: the OAuth settings variant
+           (deny_unknown_fields, authorization_url/token_url/
+           client_id required) is tried first, then the
+           credential_export variant (deny_unknown_fields,
+           delivery/openai_delivery optional).  A table matching
+           neither -- ill-typed or unknown fields, a missing
+           required field, both credential sources, an ill-typed
+           delivery/openai_delivery/credentials_store -- reports
+           the expecting message at the gateway_oauth path, never
+           a field-level error.  Delivery/OpenAiDelivery are
+           internally tagged on kind with deny_unknown_fields;
+           CredentialExportConfig has no serde deny_unknown_fields,
+           so unknown keys inside it are ignored. *)
+        let gpath = path @ [ "gateway_oauth" ] in
+        let expecting =
+          "choose one gateway credential source: credential_export \
+           or OAuth settings (authorization_url, token_url, and \
+           client_id)"
+        in
+        let string_value = function
+          | T.String s -> Some s
+          | T.Datetime (s, _) -> Some s
+          | _ -> None
+        in
+        let is_string v = string_value v <> None in
+        let string_list_ok = function
+          | T.Array xs -> List.for_all is_string xs
+          | _ -> false
+        in
+        let keys_ok allowed entries =
+          List.for_all (fun (k, _) -> List.mem k allowed) entries
+        in
+        let delivery_ok = function
+          | T.Table entries -> (
+              match List.assoc_opt "kind" entries with
+              | Some kind -> (
+                  match string_value kind with
+                  | Some "header" ->
+                      keys_ok [ "kind"; "name"; "scheme" ] entries
+                      && (match List.assoc_opt "name" entries with
+                          | Some name -> is_string name
+                          | None -> false)
+                      && (match List.assoc_opt "scheme" entries with
+                          | Some scheme -> is_string scheme
+                          | None -> true)
+                  | Some "cookie" ->
+                      keys_ok [ "kind"; "name" ] entries
+                      && (match List.assoc_opt "name" entries with
+                          | Some name -> is_string name
+                          | None -> false)
+                  | _ -> false)
+              | None -> false)
+          | _ -> false
+        in
+        let openai_delivery_ok = function
+          | T.Table entries ->
+              keys_ok [ "kind"; "name" ] entries
+              && (match List.assoc_opt "kind" entries with
+                  | Some kind -> string_value kind = Some "header"
+                  | None -> false)
+              && (match List.assoc_opt "name" entries with
+                  | Some name -> is_string name
+                  | None -> false)
+          | _ -> false
+        in
+        let credential_export_ok = function
+          | T.Table entries ->
+              (match List.assoc_opt "command" entries with
+               | Some command -> is_string command
+               | None -> false)
+              && (match List.assoc_opt "args" entries with
+                  | Some args -> string_list_ok args
+                  | None -> true)
+              && (match List.assoc_opt "timeout_ms" entries with
+                  | Some (T.Integer i) -> i > 0L
+                  | Some _ -> false
+                  | None -> true)
+          | _ -> false
+        in
+        let deliveries_ok entries =
+          (match List.assoc_opt "delivery" entries with
+           | Some delivery -> delivery_ok delivery
+           | None -> true)
+          && (match List.assoc_opt "openai_delivery" entries with
+              | Some delivery -> openai_delivery_ok delivery
+              | None -> true)
+        in
+        let oauth_ok entries =
+          keys_ok
+            [
+              "authorization_url";
+              "device_authorization_url";
+              "token_url";
+              "client_id";
+              "resource";
+              "scopes";
+              "redirect_port";
+              "credentials_store";
+              "delivery";
+              "openai_delivery";
+            ]
+            entries
+          && List.for_all
+               (fun key ->
+                 match List.assoc_opt key entries with
+                 | Some value -> is_string value
+                 | None -> false)
+               [ "authorization_url"; "token_url"; "client_id" ]
+          && List.for_all
+               (fun key ->
+                 match List.assoc_opt key entries with
+                 | Some value -> is_string value
+                 | None -> true)
+               [ "device_authorization_url"; "resource" ]
+          && (match List.assoc_opt "scopes" entries with
+              | Some scopes -> string_list_ok scopes
+              | None -> true)
+          && (match List.assoc_opt "redirect_port" entries with
+              | Some (T.Integer i) -> i >= 0L && i <= 65535L
+              | Some _ -> false
+              | None -> true)
+          && (match List.assoc_opt "credentials_store" entries with
+              | Some store ->
+                  List.mem (string_value store)
+                    [ Some "keyring"; Some "file" ]
+              | None -> true)
+          && deliveries_ok entries
+        in
+        let export_ok entries =
+          keys_ok
+            [ "credential_export"; "delivery"; "openai_delivery" ]
+            entries
+          && (match List.assoc_opt "credential_export" entries with
+              | Some export -> credential_export_ok export
+              | None -> false)
+          && deliveries_ok entries
+        in
         match v with
-        | T.Table gw_entries ->
-            let gpath = path @ [ "gateway_oauth" ] in
-            if List.mem_assoc "credential_export" gw_entries then
-              credential_export_check
-                (gpath @ [ "credential_export" ])
-                (List.assoc "credential_export" gw_entries)
-            else
-              let fields =
-                [
-                  "authorization_url";
-                  "device_authorization_url";
-                  "token_url";
-                  "client_id";
-                  "resource";
-                  "scopes";
-                  "redirect_port";
-                  "credentials_store";
-                  "delivery";
-                  "openai_delivery";
-                ]
-              in
-              let* () =
-                check_entries_in_document_order gw_entries (fun k v ->
-                    let one = T.Table [ (k, v) ] in
-                    if not (List.mem k fields) then
-                      err gpath
-                        (Printf.sprintf
-                           "unknown field `%s`, expected one of %s" k
-                           (String.concat ", "
-                              (List.map (Printf.sprintf "`%s`") fields)))
-                    else
-                      match k with
-                      | "authorization_url" | "token_url" | "client_id"
-                      | "device_authorization_url" | "resource" ->
-                          ignore_decoded (opt_string_at gpath one k)
-                      | "scopes" ->
-                          ignore_decoded
-                            (opt_string_list_at gpath one k)
-                      | "redirect_port" ->
-                          ignore_decoded
-                            (opt_int_at ~expected:"u16" gpath one k)
-                      | _ -> Ok ())
-              in
-              (match
-                 List.find_opt
-                   (fun key -> not (List.mem_assoc key gw_entries))
-                   [ "authorization_url"; "token_url"; "client_id" ]
-               with
-              | Some key ->
-                  err gpath (Printf.sprintf "missing field `%s`" key)
-              | None -> Ok ())
-        | v ->
-            invalid_type (path @ [ "gateway_oauth" ]) v
-              "enum GatewayOAuthConfig"
+        | T.Table entries ->
+            if oauth_ok entries || export_ok entries then Ok ()
+            else err gpath expecting
+        | v -> invalid_type gpath v expecting
       in
       let capabilities_check v =
         match v with
@@ -1742,72 +1830,12 @@ let decode_model_provider id raw =
               "struct ModelProviderAwsAuthInfo"
       in
       let* () =
-        (* GatewayOAuthConfig is an untagged enum in source:
-           credential_export arm, else OAuth settings with
-           required authorization_url/token_url/client_id and
-           deny_unknown_fields (source field list is newer than
-           the oracle's; cfg-282 drift) *)
+        (* Same untagged GatewayOAuthConfig check as the
+           document-order pre-check above; kept so the tail decode
+           also rejects a table matching neither variant. *)
         match T.get "gateway_oauth" raw with
         | None -> Ok ()
-        | Some (T.Table entries as gw) ->
-            let gpath = path @ [ "gateway_oauth" ] in
-            if List.mem_assoc "credential_export" entries then
-              match T.get "credential_export" gw with
-              | Some (T.Table _ as cfg) ->
-                  credential_export_at (gpath @ [ "credential_export" ])
-                    cfg
-              | Some v ->
-                  invalid_type (gpath @ [ "credential_export" ]) v
-                    "struct CredentialExportConfig"
-              | None -> Ok ()
-            else begin
-              let fields =
-                [
-                  "authorization_url";
-                  "device_authorization_url";
-                  "token_url";
-                  "client_id";
-                  "resource";
-                  "scopes";
-                  "redirect_port";
-                  "credentials_store";
-                  "delivery";
-                  "openai_delivery";
-                ]
-              in
-              let rec unknown = function
-                | [] -> Ok ()
-                | (k, _) :: rest ->
-                    if List.mem k fields then unknown rest
-                    else
-                      err gpath
-                        (Printf.sprintf
-                           "unknown field `%s`, expected one of %s" k
-                           (String.concat ", "
-                              (List.map (Printf.sprintf "`%s`") fields)))
-              in
-              let* () = unknown entries in
-              let* _ = opt_string_at gpath gw "authorization_url" in
-              let* _ = opt_string_at gpath gw "token_url" in
-              let* _ = opt_string_at gpath gw "client_id" in
-              let* _ = opt_string_at gpath gw "device_authorization_url" in
-              let* _ = opt_string_at gpath gw "resource" in
-              let* _ = opt_string_list_at gpath gw "scopes" in
-              let* _ =
-                opt_int_at ~expected:"u16" gpath gw "redirect_port"
-              in
-              match
-                List.find_opt
-                  (fun key -> T.get key gw = None)
-                  [ "authorization_url"; "token_url"; "client_id" ]
-              with
-              | Some key ->
-                  err gpath (Printf.sprintf "missing field `%s`" key)
-              | None -> Ok ()
-            end
-        | Some v ->
-            invalid_type (path @ [ "gateway_oauth" ]) v
-              "enum GatewayOAuthConfig"
+        | Some v -> gateway_oauth_check v
       in
       let* () =
         match T.get "capabilities" raw with

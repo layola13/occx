@@ -5609,6 +5609,9 @@ let validate_openai_delivery context value =
   | Some delivery ->
       let context = context ^ ".openai_delivery" in
       let* () = require_table context delivery in
+      (* OpenAiDelivery is internally tagged on kind (header
+         only), so kind is required exactly like the gateway
+         delivery kind; a name-only table matches no variant. *)
       let* () =
         validate_fields_in_document_order
           ~unknown:
@@ -5619,13 +5622,14 @@ let validate_openai_delivery context value =
             ( "kind",
               fun () ->
                 match get "kind" delivery with
-                | None | Some (T.String "header") -> Ok ()
+                | Some (T.String "header") -> Ok ()
                 | Some v ->
-                    unknown_variant (context ^ ".kind") "`header`" v );
+                    unknown_variant (context ^ ".kind") "`header`" v
+                | None -> Ok () );
             ("name", fun () -> validate_string_field context delivery "name");
           ]
       in
-      validate_missing_fields context delivery [ "name" ]
+      validate_missing_fields context delivery [ "kind"; "name" ]
 
 let validate_gateway_oauth context value =
   let* () = require_table context value in

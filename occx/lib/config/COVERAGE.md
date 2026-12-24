@@ -6876,3 +6876,73 @@ valid/decode_ok boolean helpers remain where the exact value
 is already pinned by sibling assertions; async transport /
 OAuth session manager / production-loader timing stay with
 their owning tracks.
+
+## Completeness deepening round 29 (2026-12-25)
+
+Registry unchanged: 640/640 (upstream 147, requirements 160,
+loader 92, misc 135, cloud 59, model-provider 47); one new
+config_test check name, remaining unregistered 0, blocked 0.
+No new file.
+
+Cluster: GatewayOAuthConfig untagged exactness (round 28's
+long-tail item; gateway_oauth.rs).  83 exact pins deepened in
+one new check (45 config.toml tables matching neither variant,
+8 valid config.toml tables, 6 scalar/document-order pins, 16
+provider-decoder rejections, 4 provider-decoder exact values,
+4 requirements-validator accept-set pins), plus 7 round 26/28
+gateway pins updated from field-level errors to the untagged
+expecting error.
+
+Production fixes from the deepened pins:
+- config.toml decode reported the chosen variant's field
+  errors (scopes/redirect_port/unknown-field at their own
+  paths) and left delivery, openai_delivery and
+  credentials_store unchecked, and ignored unknown/OAuth keys
+  beside credential_export.  It now tries the OAuth settings
+  variant (deny_unknown_fields, authorization_url/token_url/
+  client_id required, u16 redirect_port, keyring/file
+  credentials_store) then the credential_export variant
+  (deny_unknown_fields), with delivery/openai_delivery
+  internally tagged on kind with deny_unknown_fields in both;
+  a table matching neither reports the expecting message
+  ("choose one gateway credential source: ...") at the
+  gateway_oauth path, a non-table reports invalid type against
+  that message, and the error still fires at the field's
+  document position among provider fields.
+- Provider decode (decode_gateway_oauth) likewise: unknown
+  keys in either arm, a bogus credentials_store (previously
+  silently Keyring), out-of-range/ill-typed redirect_port,
+  ill-typed scopes elements, delivery/openai_delivery shape
+  (missing/unknown kind, cookie scheme, unknown fields) and
+  credential_export timeout_ms = 0/negative (NonZeroU64) all
+  matched a variant before; all now report the bare expecting
+  message.  Unknown keys inside credential_export stay
+  accepted (no serde deny_unknown_fields there), and the
+  direct gateway.auth delivery decoder keeps its field-level
+  wording.
+- Requirements validator: openai_delivery without kind was
+  accepted (name-only table); OpenAiDelivery is internally
+  tagged, so kind is now required in both gateway arms, with
+  the validator's field-level wording and accept set otherwise
+  unchanged.
+
+ococ overlap registration (registration only, no linking):
+gateway OAuth untagged/delivery semantics have no verified
+ococ counterpart beyond topic-only overlaps registered in
+earlier rounds; no reuse was available this round.
+
+Build + tests green (TMPDIR in workspace, dune build -j 2,
+separate build dir): config_test 243, upstream 147
+(146 consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.  Long tail,
+honestly: mcp identity untagged variant selection still
+reports the chosen variant's errors in document order rather
+than did-not-match-any-variant; BTreeMap-valued fields other
+than application domains have no post-deserialize semantic
+pass to order; Windows-convention deny_read resolution stays
+with the supplied-facts modules; HOME="" is treated as no
+home; valid/decode_ok boolean helpers remain where the exact
+value is already pinned by sibling assertions; async
+transport / OAuth session manager / production-loader timing
+stay with their owning tracks.

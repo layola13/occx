@@ -4070,31 +4070,20 @@ code_mode = { enabled = true }
                   ],
                   "invalid value: integer `-1`, expected a nonzero u64" )
             );
+            (* round 29: gateway_oauth is untagged, so these
+               report the expecting message at the gateway path *)
             ( "[model_providers.p.gateway_oauth]\nscopes = \"x\"\n",
               Some
-                ( [ "model_providers"; "p"; "gateway_oauth"; "scopes" ],
-                  "invalid type: string \"x\", expected a sequence" ) );
+                ( [ "model_providers"; "p"; "gateway_oauth" ], "choose one gateway credential source: credential_export or OAuth settings (authorization_url, token_url, and client_id)" ) );
             ( "[model_providers.p.gateway_oauth]\n\
                authorization_url = \"https://a\"\nredirect_port = 70000\n",
               Some
-                ( [
-                    "model_providers";
-                    "p";
-                    "gateway_oauth";
-                    "redirect_port";
-                  ],
-                  "invalid value: integer `70000`, expected u16" ) );
+                ( [ "model_providers"; "p"; "gateway_oauth" ], "choose one gateway credential source: credential_export or OAuth settings (authorization_url, token_url, and client_id)" ) );
             ( "[model_providers.p.gateway_oauth]\n\
                authorization_url = \"https://a\"\n\
                token_url = \"https://t\"\ndevice_authorization_url = 1\n",
               Some
-                ( [
-                    "model_providers";
-                    "p";
-                    "gateway_oauth";
-                    "device_authorization_url";
-                  ],
-                  "invalid type: integer `1`, expected a string" ) );
+                ( [ "model_providers"; "p"; "gateway_oauth" ], "choose one gateway credential source: credential_export or OAuth settings (authorization_url, token_url, and client_id)" ) );
             ( "[experimental_thread_store]\ntype = \"in_memory\"\n",
               Some ([ "experimental_thread_store" ], "missing field `id`") );
             ( "[experimental_thread_store]\ntype = \"in_memory\"\nid = 1\n",
@@ -4441,31 +4430,22 @@ code_mode = { enabled = true }
                  "args";
                ],
                "invalid type: string \"x\", expected a sequence" ) );
+         (* round 29: untagged gateway_oauth -- field order inside
+            the table cannot change the expecting error *)
          ( "[model_providers.p.gateway_oauth]\nscopes = \"x\"\nbogus = 1\n",
            Some
-             ( [ "model_providers"; "p"; "gateway_oauth"; "scopes" ],
-               "invalid type: string \"x\", expected a sequence" ) );
+             ( [ "model_providers"; "p"; "gateway_oauth" ], "choose one gateway credential source: credential_export or OAuth settings (authorization_url, token_url, and client_id)" ) );
          ( "[model_providers.p.gateway_oauth]\nbogus = 1\nscopes = \"x\"\n",
            Some
-             ( [ "model_providers"; "p"; "gateway_oauth" ],
-               "unknown field `bogus`, expected one of \
-                `authorization_url`, `device_authorization_url`, \
-                `token_url`, `client_id`, `resource`, `scopes`, \
-                `redirect_port`, `credentials_store`, `delivery`, \
-                `openai_delivery`" ) );
+             ( [ "model_providers"; "p"; "gateway_oauth" ], "choose one gateway credential source: credential_export or OAuth settings (authorization_url, token_url, and client_id)" ) );
          ( "[model_providers.p.gateway_oauth]\nredirect_port = 70000\n\
             authorization_url = 1\n",
            Some
-             ( [ "model_providers"; "p"; "gateway_oauth"; "redirect_port" ],
-               "invalid value: integer `70000`, expected u16" ) );
+             ( [ "model_providers"; "p"; "gateway_oauth" ], "choose one gateway credential source: credential_export or OAuth settings (authorization_url, token_url, and client_id)" ) );
          ( "[model_providers.p.gateway_oauth]\nauthorization_url = 1\n\
             redirect_port = 70000\n",
            Some
-             ( [
-                 "model_providers"; "p"; "gateway_oauth";
-                 "authorization_url";
-               ],
-               "invalid type: integer `1`, expected a string" ) );
+             ( [ "model_providers"; "p"; "gateway_oauth" ], "choose one gateway credential source: credential_export or OAuth settings (authorization_url, token_url, and client_id)" ) );
          ( "[model_providers.p.capabilities]\n\
             remote_compaction = \"bogus\"\ncyber_access_programs = \"x\"\n",
            Some
@@ -4697,6 +4677,283 @@ code_mode = { enabled = true }
              ( [ "permissions" ],
                "invalid value: integer `-1`, expected usize" ) );
        ]);
+
+
+  (* round 29: GatewayOAuthConfig untagged exactness
+     (gateway_oauth.rs).  The OAuth settings variant
+     (deny_unknown_fields, three required fields) and the
+     credential_export variant (deny_unknown_fields) are the only
+     matches; delivery/openai_delivery are internally tagged on
+     kind with deny_unknown_fields, credentials_store is the
+     keyring/file enum, redirect_port is u16, credential_export
+     timeout_ms is NonZeroU64 with unknown keys inside it ignored
+     (no serde deny_unknown_fields there).  A table matching
+     neither variant reports the expecting message at the
+     gateway_oauth path in config.toml decode and bare from the
+     provider decoder, never a field-level error; a non-table
+     reports invalid type against the expecting message.  The
+     requirements validator keeps its field-level wording but
+     the same accept set (openai_delivery kind is required). *)
+  check "round29 gateway_oauth untagged exactness"
+    (let expecting =
+       "choose one gateway credential source: credential_export or \
+        OAuth settings (authorization_url, token_url, and client_id)"
+     in
+     let err src =
+       match T.parse src with
+       | Error e -> Some ([ "parse" ], e.T.message)
+       | Ok v -> (
+           match Ty.decode v with
+           | Ok _ -> None
+           | Error e -> Some (e.Ty.path, e.Ty.message))
+     in
+     let all label f xs =
+       List.for_all
+         (fun x ->
+           let ok = f x in
+           if not ok then
+             Printf.printf "R29 %s FAIL %S -> %s\n%!" label x
+               (match err x with
+                | None -> "None"
+                | Some (path, msg) -> String.concat "." path ^ ": " ^ msg);
+           ok)
+         xs
+     in
+     let gateway_err =
+       Some ([ "model_providers"; "p"; "gateway_oauth" ], expecting)
+     in
+all "inv" (fun src -> err src = gateway_err)
+       [
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\nclient_id = 'c'\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ntoken_url = 'https://t'\nclient_id = 'c'\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nscopes = 'x'\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nscopes = [1]\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nredirect_port = 70000\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nredirect_port = -1\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nredirect_port = 'x'\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ncredentials_store = 'vault'\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ncredentials_store = 1\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndevice_authorization_url = 1\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nresource = 1\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 1\ntoken_url = 'https://t'\nclient_id = 'c'\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nbogus = 1\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndelivery = 5\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndelivery = {name = 'x'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndelivery = {kind = 'query', name = 'x'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndelivery = {kind = 'header'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndelivery = {kind = 'header', name = 1}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndelivery = {kind = 'header', name = 'x', scheme = 1}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndelivery = {kind = 'header', name = 'x', bogus = 1}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndelivery = {kind = 'cookie', name = 'x', scheme = 'Bearer'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndelivery = {kind = 'cookie', name = 1}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nopenai_delivery = 5\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nopenai_delivery = {name = 'x'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nopenai_delivery = {kind = 'cookie', name = 'x'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nopenai_delivery = {kind = 'header'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nopenai_delivery = {kind = 'header', name = 1}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nopenai_delivery = {kind = 'header', name = 'x', scheme = 'Bearer'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = 5\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = {}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = {command = 1}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = {command = 'c', args = 'x'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = {command = 'c', args = [1]}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = {command = 'c', timeout_ms = 0}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = {command = 'c', timeout_ms = -1}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = {command = 'c', timeout_ms = 'x'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = {command = 'c'}\nbogus = 1\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = {command = 'c'}\nclient_id = 'c'\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = {command = 'c'}\ndelivery = {kind = 'query', name = 'x'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = {command = 'c'}\nopenai_delivery = {name = 'x'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ndelivery = {kind = 'header', name = 'x'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nopenai_delivery = {kind = 'header', name = 'x'}\n";
+       ]
+     && all "val" (fun src -> err src = None)
+          [
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndevice_authorization_url = 'https://d'\nresource = 'r'\nscopes = ['openid']\nredirect_port = 0\ncredentials_store = 'file'\ndelivery = {kind = 'header', name = 'x-g', scheme = 'Token'}\nopenai_delivery = {kind = 'header', name = 'x-o'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nscopes = []\nredirect_port = 65535\ncredentials_store = 'keyring'\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndelivery = {kind = 'cookie', name = 'session'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndelivery = {kind = 'header', name = 'x-g'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = {command = 'c'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = {command = 'c', args = ['--json'], timeout_ms = 1000}\ndelivery = {kind = 'cookie', name = 'session'}\nopenai_delivery = {kind = 'header', name = 'x-o'}\n";
+            "[model_providers.p]\nname = 'P'\n[model_providers.p.gateway_oauth]\ncredential_export = {command = 'c', bogus = 1}\n";
+          ]
+     && err "[model_providers.p]\nname = 'P'\ngateway_oauth = 5\n"
+        = Some
+            ( [ "model_providers"; "p"; "gateway_oauth" ],
+              "invalid type: integer `5`, expected " ^ expecting )
+     && err "[model_providers.p]\nname = 'P'\ngateway_oauth = 'x'\n"
+        = Some
+            ( [ "model_providers"; "p"; "gateway_oauth" ],
+              "invalid type: string \"x\", expected " ^ expecting )
+     && err "[model_providers.p]\nname = 'P'\ngateway_oauth = []\n"
+        = Some
+            ( [ "model_providers"; "p"; "gateway_oauth" ],
+              "invalid type: sequence, expected " ^ expecting )
+     && err
+          "[model_providers.p]\nname = 1\n\
+           [model_providers.p.gateway_oauth]\nscopes = 'x'\n"
+        = Some
+            ( [ "model_providers"; "p"; "name" ],
+              "invalid type: integer `1`, expected a string" )
+     && err
+          "[model_providers.p]\ngateway_oauth = {scopes = 'x'}\n\
+           name = 1\n"
+        = gateway_err
+     && err
+          "[model_providers.p]\nname = 1\n\
+           gateway_oauth = {scopes = 'x'}\n"
+        = Some
+            ( [ "model_providers"; "p"; "name" ],
+              "invalid type: integer `1`, expected a string" )
+     (* provider decoder: same untagged accept set, bare expecting *)
+     && all "pinv"
+          (fun src ->
+            match T.parse src with
+            | Ok v -> Prov.decode_provider v = Error expecting
+            | Error _ -> false)
+          [
+            "[gateway_oauth]\n";
+            "[gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\n";
+            "[gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nbogus = 1\n";
+            "[gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ncredentials_store = 'vault'\n";
+            "[gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nredirect_port = 70000\n";
+            "[gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndelivery = {name = 'x'}\n";
+            "[gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndelivery = {kind = 'cookie', name = 'x', scheme = 'Bearer'}\n";
+            "[gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nopenai_delivery = {name = 'x'}\n";
+            "[gateway_oauth]\ncredential_export = {command = 'c', timeout_ms = 0}\n";
+            "[gateway_oauth]\ncredential_export = {command = 'c'}\nbogus = 1\n";
+            "[gateway_oauth]\ncredential_export = {command = 'c'}\nscopes = []\n";
+            "[gateway_oauth]\ncredential_export = 5\n";
+            "[gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\ndelivery = 5\n";
+            "[gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nscopes = [1]\n";
+            "[gateway_oauth]\nauthorization_url = 1\ntoken_url = 'https://t'\nclient_id = 'c'\n";
+            "[gateway_oauth]\nauthorization_url = 'https://a'\ntoken_url = 'https://t'\nclient_id = 'c'\nopenai_delivery = {kind = 'header', name = 'x', scheme = 'Bearer'}\n";
+          ]
+     && (match
+           T.parse
+             "[gateway_oauth]\nauthorization_url = 'https://a'\n\
+              token_url = 'https://t'\nclient_id = 'c'\n"
+         with
+         | Ok v -> (
+             match Prov.decode_provider v with
+             | Ok p ->
+                 p.Prov.gateway_oauth
+                 = Some
+                     (Prov.Oauth
+                        {
+                          Prov.authorization_url = "https://a";
+                          device_authorization_url = None;
+                          token_url = "https://t";
+                          client_id = "c";
+                          resource = None;
+                          scopes = [];
+                          redirect_port = None;
+                          credentials_store = Prov.Keyring;
+                          delivery =
+                            Prov.Header
+                              { name = "Authorization"; scheme = "Bearer" };
+                          openai_delivery = None;
+                        })
+             | Error _ -> false)
+         | Error _ -> false)
+     && (match
+           T.parse
+             "[gateway_oauth]\nauthorization_url = 'https://a'\n\
+              device_authorization_url = 'https://d'\n\
+              token_url = 'https://t'\nclient_id = 'c'\n\
+              resource = 'r'\nscopes = ['openid', 'profile']\n\
+              redirect_port = 8080\ncredentials_store = 'file'\n\
+              delivery = {kind = 'cookie', name = 'session'}\n\
+              openai_delivery = {kind = 'header', name = 'x-o'}\n"
+         with
+         | Ok v -> (
+             match Prov.decode_provider v with
+             | Ok p ->
+                 p.Prov.gateway_oauth
+                 = Some
+                     (Prov.Oauth
+                        {
+                          Prov.authorization_url = "https://a";
+                          device_authorization_url = Some "https://d";
+                          token_url = "https://t";
+                          client_id = "c";
+                          resource = Some "r";
+                          scopes = [ "openid"; "profile" ];
+                          redirect_port = Some 8080;
+                          credentials_store = Prov.File;
+                          delivery = Prov.Cookie { name = "session" };
+                          openai_delivery =
+                            Some (Prov.Openai_header { name = "x-o" });
+                        })
+             | Error _ -> false)
+         | Error _ -> false)
+     && (match
+           T.parse
+             "[gateway_oauth]\n\
+              credential_export = {command = 'get', bogus = 1}\n\
+              delivery = {kind = 'header', name = 'x-g'}\n"
+         with
+         | Ok v -> (
+             match Prov.decode_provider v with
+             | Ok p -> (
+                 match p.Prov.gateway_oauth with
+                 | Some
+                     (Prov.Export
+                        {
+                          credential_export;
+                          delivery;
+                          openai_delivery = None;
+                        }) ->
+                     credential_export.Prov.command = "get"
+                     && credential_export.Prov.args = []
+                     && credential_export.Prov.timeout_ms = 30_000L
+                     && delivery
+                        = Prov.Header
+                            { name = "x-g"; scheme = "Bearer" }
+                 | _ -> false)
+             | Error _ -> false)
+         | Error _ -> false)
+     && (match T.parse "gateway_oauth = 5\n" with
+         | Ok v ->
+             Prov.decode_provider v
+             = Error ("invalid type: integer, expected " ^ expecting)
+         | Error _ -> false)
+     (* requirements validator: same accept set, field wording *)
+     && List.for_all
+          (fun (src, expected) ->
+            match T.parse src with
+            | Ok v -> Req.validate_requirements_toml v = Error expected
+            | Error _ -> false)
+          [
+            ( "[model_providers.p.gateway_oauth]\n\
+               authorization_url = 'https://a'\n\
+               token_url = 'https://t'\nclient_id = 'c'\n\
+               openai_delivery = {name = 'x-o'}\n",
+              "missing field `kind` in \
+               model_providers.p.gateway_oauth.openai_delivery" );
+            ( "[model_providers.p.gateway_oauth]\n\
+               credential_export = {command = 'get'}\n\
+               openai_delivery = {name = 'x-o'}\n",
+              "missing field `kind` in \
+               model_providers.p.gateway_oauth.openai_delivery" );
+          ]
+     && List.for_all
+          (fun src ->
+            match T.parse src with
+            | Ok v -> Req.validate_requirements_toml v = Ok ()
+            | Error _ -> false)
+          [
+            "[model_providers.p.gateway_oauth]\n\
+             authorization_url = 'https://a'\ntoken_url = 'https://t'\n\
+             client_id = 'c'\n\
+             openai_delivery = {kind = 'header', name = 'x-o'}\n";
+            "[model_providers.p.gateway_oauth]\n\
+             credential_export = {command = 'get', bogus = 1}\n";
+          ]);
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

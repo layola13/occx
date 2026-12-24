@@ -622,68 +622,188 @@ let decode_capabilities raw =
         (Printf.sprintf "invalid type: %s, expected struct \
                          ModelProviderCapabilities" (T.type_name v))
 
-(* GatewayOAuthDelivery: serde tag="kind", deny_unknown_fields;
-   header scheme defaults to Bearer, cookie takes no scheme *)
+(* GatewayOAuthConfig (gateway_oauth.rs) is serde untagged with
+   an expecting message: the OAuth settings variant
+   (deny_unknown_fields, authorization_url/token_url/client_id
+   required) is tried first, then the credential_export variant
+   (deny_unknown_fields, delivery/openai_delivery optional).  A
+   table matching neither -- ill-typed or unknown fields, a
+   missing required field, both credential sources, an ill-typed
+   delivery/openai_delivery/credentials_store -- reports the
+   expecting message, never a field-level error.
+   GatewayOAuthDelivery/OpenAiDelivery are internally tagged on
+   kind with deny_unknown_fields (header scheme defaults to
+   Bearer, cookie takes no scheme, openai delivery is header
+   only); CredentialExportConfig has no serde
+   deny_unknown_fields, so unknown keys inside it are ignored,
+   but command/args/timeout_ms (NonZeroU64) must be well-typed. *)
+let gateway_string_value = function
+  | T.String s -> Some s
+  | T.Datetime (s, _) -> Some s
+  | _ -> None
+
+let decode_delivery_value = function
+  | T.Table entries -> (
+      let keys_ok allowed =
+        List.for_all (fun (k, _) -> List.mem k allowed) entries
+      in
+      let name =
+        match List.assoc_opt "name" entries with
+        | Some value -> gateway_string_value value
+        | None -> None
+      in
+      match
+        ( (match List.assoc_opt "kind" entries with
+           | Some value -> gateway_string_value value
+           | None -> None),
+          name )
+      with
+      | Some "header", Some name
+        when keys_ok [ "kind"; "name"; "scheme" ] -> (
+          match List.assoc_opt "scheme" entries with
+          | None -> Some (Header { name; scheme = "Bearer" })
+          | Some value -> (
+              match gateway_string_value value with
+              | Some scheme -> Some (Header { name; scheme })
+              | None -> None))
+      | Some "cookie", Some name when keys_ok [ "kind"; "name" ] ->
+          Some (Cookie { name })
+      | _ -> None)
+  | _ -> None
+
+let decode_openai_delivery_value = function
+  | T.Table entries ->
+      if
+        List.for_all
+          (fun (k, _) -> List.mem k [ "kind"; "name" ])
+          entries
+        && (match List.assoc_opt "kind" entries with
+            | Some value -> gateway_string_value value = Some "header"
+            | None -> false)
+      then
+        match List.assoc_opt "name" entries with
+        | Some value -> (
+            match gateway_string_value value with
+            | Some name -> Some (Openai_header { name })
+            | None -> None)
+        | None -> None
+      else None
+  | _ -> None
+
+(* Direct delivery field (gateway.auth): not inside the untagged
+   enum, so field-level serde errors surface verbatim. *)
 let decode_delivery t =
   match T.get "delivery" t with
   | None -> Ok default_gateway_delivery
   | Some (T.Table entries as d) -> (
-      let* kind = opt_string d "kind" in
-      let* name = opt_string d "name" in
-      let* scheme = opt_string d "scheme" in
-      let unknown allowed =
-        List.find_opt (fun (k, _) -> not (List.mem k allowed)) entries
-      in
-      match (kind, name) with
-      | Some "header", Some name -> (
-          match unknown [ "kind"; "name"; "scheme" ] with
-          | Some (k, _) ->
+      match decode_delivery_value (T.Table entries) with
+      | Some delivery -> Ok delivery
+      | None -> (
+          let kind =
+            match T.get "kind" d with
+            | Some value -> gateway_string_value value
+            | None -> None
+          in
+          match kind with
+          | Some ("header" | "cookie" as kind) -> (
+              let allowed =
+                if kind = "header" then [ "kind"; "name"; "scheme" ]
+                else [ "kind"; "name" ]
+              in
+              match
+                List.find_opt
+                  (fun (k, _) -> not (List.mem k allowed))
+                  entries
+              with
+              | Some (k, _) ->
+                  Error
+                    (Printf.sprintf
+                       "unknown field `%s`, expected %s" k
+                       (if kind = "header" then
+                          "`kind`, `name` or `scheme`"
+                        else "`kind` or `name`"))
+              | None -> (
+                  match T.get "name" d with
+                  | Some value when gateway_string_value value = None ->
+                      Error
+                        (Printf.sprintf
+                           "invalid type: %s, expected a string for key \
+                            `name`"
+                           (T.type_name value))
+                  | _ -> (
+                      match T.get "scheme" d with
+                      | Some value
+                        when gateway_string_value value = None ->
+                          Error
+                            (Printf.sprintf
+                               "invalid type: %s, expected a string \
+                                for key `scheme`"
+                               (T.type_name value))
+                      | _ ->
+                          Error
+                            "missing field `kind` or `name` in gateway \
+                             delivery")))
+          | Some other ->
               Error
                 (Printf.sprintf
-                   "unknown field `%s`, expected `kind`, `name` or `scheme`"
-                   k)
-          | None ->
-              Ok
-                (Header
-                   { name; scheme = Option.value scheme ~default:"Bearer" }))
-      | Some "cookie", Some name -> (
-          match unknown [ "kind"; "name" ] with
-          | Some (k, _) ->
-              Error
-                (Printf.sprintf
-                   "unknown field `%s`, expected `kind` or `name`" k)
-          | None -> Ok (Cookie { name }))
-      | Some other, _ when other <> "header" && other <> "cookie" ->
-          Error
-            (Printf.sprintf
-               "unknown variant `%s`, expected `header` or `cookie`" other)
-      | _ -> Error "missing field `kind` or `name` in gateway delivery")
+                   "unknown variant `%s`, expected `header` or `cookie`"
+                   other)
+          | None -> (
+              match T.get "kind" d with
+              | Some value ->
+                  Error
+                    (Printf.sprintf
+                       "invalid type: %s, expected a string for key \
+                        `kind`"
+                       (T.type_name value))
+              | None ->
+                  Error "missing field `kind` or `name` in gateway delivery")
+          ))
   | Some v ->
       Error
         (Printf.sprintf "invalid type: %s, expected enum \
                          GatewayOAuthDelivery" (T.type_name v))
 
-let decode_openai_delivery t =
-  match T.get "openai_delivery" t with
-  | None -> Ok None
-  | Some (T.Table _ as d) ->
-      let* name = opt_string d "name" in
-      (match name with
-      | Some name -> Ok (Some (Openai_header { name }))
-      | None -> Error "missing field `name` in openai_delivery")
-  | Some v ->
-      Error
-        (Printf.sprintf "invalid type: %s, expected enum OpenAiDelivery"
-           (T.type_name v))
-
 let decode_gateway_oauth raw =
   match T.get "gateway_oauth" raw with
   | None -> Ok None
-  | Some (T.Table _ as t) -> (
-      match T.get "credential_export" t with
-      | Some (T.Table _)
-        when List.exists
-               (fun k -> T.get k t <> None)
+  | Some (T.Table entries as t) ->
+      let keys_ok allowed =
+        List.for_all (fun (k, _) -> List.mem k allowed) entries
+      in
+      let string_field key =
+        match T.get key t with
+        | None -> Ok None
+        | Some value -> (
+            match gateway_string_value value with
+            | Some s -> Ok (Some s)
+            | None -> Error ())
+      in
+      let deliveries =
+        let delivery =
+          match T.get "delivery" t with
+          | None -> Ok default_gateway_delivery
+          | Some value -> (
+              match decode_delivery_value value with
+              | Some delivery -> Ok delivery
+              | None -> Error ())
+        in
+        let openai_delivery =
+          match T.get "openai_delivery" t with
+          | None -> Ok None
+          | Some value -> (
+              match decode_openai_delivery_value value with
+              | Some delivery -> Ok (Some delivery)
+              | None -> Error ())
+        in
+        match (delivery, openai_delivery) with
+        | Ok delivery, Ok openai_delivery -> Ok (delivery, openai_delivery)
+        | _ -> Error ()
+      in
+      let oauth_variant =
+        if
+          not
+            (keys_ok
                [
                  "authorization_url";
                  "device_authorization_url";
@@ -693,54 +813,112 @@ let decode_gateway_oauth raw =
                  "scopes";
                  "redirect_port";
                  "credentials_store";
-               ] ->
-          Error gateway_oauth_expecting
-      | Some (T.Table _ as ce) ->
-          let* credential_export =
-            decode_credential_export ce default_credential_export_timeout_ms
-          in
-          let* delivery = decode_delivery t in
-          let* openai_delivery = decode_openai_delivery t in
-          Ok (Some (Export { credential_export; delivery; openai_delivery }))
-      | _ ->
-          let* authorization_url = opt_string t "authorization_url" in
-          let* token_url = opt_string t "token_url" in
-          let* client_id = opt_string t "client_id" in
-          (match (authorization_url, token_url, client_id) with
-          | Some authorization_url, Some token_url, Some client_id ->
-              let* device_authorization_url =
-                opt_string t "device_authorization_url"
+                 "delivery";
+                 "openai_delivery";
+               ])
+        then Error ()
+        else
+          match
+            ( string_field "authorization_url",
+              string_field "device_authorization_url",
+              string_field "token_url",
+              string_field "client_id",
+              string_field "resource",
+              deliveries )
+          with
+          | ( Ok (Some authorization_url),
+              Ok device_authorization_url,
+              Ok (Some token_url),
+              Ok (Some client_id),
+              Ok resource,
+              Ok (delivery, openai_delivery) ) -> (
+              let scopes =
+                match T.get "scopes" t with
+                | None -> Ok []
+                | Some (T.Array xs) ->
+                    let rec go acc = function
+                      | [] -> Ok (List.rev acc)
+                      | value :: rest -> (
+                          match gateway_string_value value with
+                          | Some s -> go (s :: acc) rest
+                          | None -> Error ())
+                    in
+                    go [] xs
+                | Some _ -> Error ()
               in
-              let* resource = opt_string t "resource" in
-              let* scopes = string_list t "scopes" in
-              let* redirect_port = opt_int t "redirect_port" in
-              let* store = opt_string t "credentials_store" in
-              let* delivery = decode_delivery t in
-              let* openai_delivery = decode_openai_delivery t in
-              Ok
-                (Some
-                   (Oauth
-                      {
-                        authorization_url;
-                        device_authorization_url;
-                        token_url;
-                        client_id;
-                        resource;
-                        scopes;
-                        redirect_port =
-                          Option.map Int64.to_int redirect_port;
-                        credentials_store =
-                          (match store with
-                          | Some "file" -> File
-                          | _ -> Keyring);
-                        delivery;
-                        openai_delivery;
-                      }))
-          | _ -> Error gateway_oauth_expecting))
+              let redirect_port =
+                match T.get "redirect_port" t with
+                | None -> Ok None
+                | Some (T.Integer i) when i >= 0L && i <= 65535L ->
+                    Ok (Some (Int64.to_int i))
+                | Some _ -> Error ()
+              in
+              let credentials_store =
+                match T.get "credentials_store" t with
+                | None -> Ok Keyring
+                | Some value -> (
+                    match gateway_string_value value with
+                    | Some "keyring" -> Ok Keyring
+                    | Some "file" -> Ok File
+                    | _ -> Error ())
+              in
+              match (scopes, redirect_port, credentials_store) with
+              | Ok scopes, Ok redirect_port, Ok credentials_store ->
+                  Ok
+                    (Oauth
+                       {
+                         authorization_url;
+                         device_authorization_url;
+                         token_url;
+                         client_id;
+                         resource;
+                         scopes;
+                         redirect_port;
+                         credentials_store;
+                         delivery;
+                         openai_delivery;
+                       })
+              | _ -> Error ())
+          | _ -> Error ()
+      in
+      let export_variant =
+        if
+          not
+            (keys_ok
+               [ "credential_export"; "delivery"; "openai_delivery" ])
+        then Error ()
+        else
+          match (T.get "credential_export" t, deliveries) with
+          | Some (T.Table _ as ce), Ok (delivery, openai_delivery) -> (
+              let timeout_ok =
+                match T.get "timeout_ms" ce with
+                | None -> true
+                | Some (T.Integer i) -> i > 0L
+                | Some _ -> false
+              in
+              if not timeout_ok then Error ()
+              else
+                match
+                  decode_credential_export ce
+                    default_credential_export_timeout_ms
+                with
+                | Ok credential_export ->
+                    Ok
+                      (Export
+                         { credential_export; delivery; openai_delivery })
+                | Error _ -> Error ())
+          | _ -> Error ()
+      in
+      (match oauth_variant with
+       | Ok config -> Ok (Some config)
+       | Error () -> (
+           match export_variant with
+           | Ok config -> Ok (Some config)
+           | Error () -> Error gateway_oauth_expecting))
   | Some v ->
       Error
-        (Printf.sprintf "invalid type: %s, expected enum GatewayOAuthConfig"
-           (T.type_name v))
+        (Printf.sprintf "invalid type: %s, expected %s" (T.type_name v)
+           gateway_oauth_expecting)
 
 let decode_provider raw =
   match raw with
