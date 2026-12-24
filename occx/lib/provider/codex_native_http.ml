@@ -556,7 +556,10 @@ let proxy_connect channel ~host ~port (proxy : H.url_parts) =
    AES256-GCM, AES128-GCM, CHACHA20 suites; sigalgs
    ecdsa384/256/521, ed25519, rsa-pss 512/384/256,
    rsa-pkcs1 512/384/256; the trailing rsa-pss-pss trio has
-   no OpenSSL 3.0 spelling). -no_etm drops the
+   no OpenSSL 3.0 spelling; RSA-PSS-PSS spellings probed
+   pass 12, SSL_CONF rejects them). TLS 1.2 cipher order
+   is ECDSA suites then RSA suites, matching the pass 12
+   oracle capture (c02c c02b cca9 c030 c02f cca8). -no_etm drops the
    encrypt_then_mac extension rustls does not send; -status
    adds the status_request extension rustls does send.
    [connect_host]/[connect_port] is where the helper dials
@@ -602,9 +605,11 @@ let openssl_args ~host ~connect_host ~connect_port ~alpn
       "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256:\
        TLS_CHACHA20_POLY1305_SHA256";
       "-cipher";
-      "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-GCM-SHA256:\
-       ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-AES256-GCM-SHA384:\
-       ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-CHACHA20-POLY1305";
+      "ECDHE-ECDSA-AES256-GCM-SHA384:\
+       ECDHE-ECDSA-AES128-GCM-SHA256:\
+       ECDHE-ECDSA-CHACHA20-POLY1305:\
+       ECDHE-RSA-AES256-GCM-SHA384:\
+       ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-CHACHA20-POLY1305";
       "-curves";
       "X25519:P-256:P-384";
       "-sigalgs";

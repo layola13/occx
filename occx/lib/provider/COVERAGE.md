@@ -3686,3 +3686,40 @@ codex_responses/codex_instructions overlap candidates.
   install call, tool set, sandbox override, warning
   render, final error event, gates, engine binding),
   #28/#53 TLS fingerprint (OpenSSL 3.0.13, no MLKEM).
+
+## Fix round 11 (2026-12-24)
+
+- System skills installation moved into provider
+  discovery (codex_system_skills_installer + 7 asset
+  modules, copy-style reuse of appserver track
+  installer/assets, identical marker fingerprint):
+  discover installs $CODEX_HOME/skills/.system before
+  scanning (upstream host-service load path), gated by
+  [skills.bundled] enabled; allow_implicit_invocation:
+  false skills excluded from catalog. Pass 12 plain hi
+  skills part lists the same four system skills as
+  oracle (openai-docs description source-newer, #166).
+- Config sandbox default supply (new
+  codex_user_config_defaults TOML subset reader):
+  assemble_exec_request stamps config sandbox_mode and
+  workspace-write network/roots when identity is at
+  default tags; permissions roots expand $TMPDIR,
+  environment roots/write entries include configured
+  roots. Pass 12 workspace-write / danger / network+
+  roots / bundled-disabled scenarios: tags identical,
+  permissions+environment byte-identical modulo cwd
+  (danger approval arm #165 excepted). Explicit
+  read-only/project/CLI resolution remains root supply.
+- Context window id fallback UUIDv7-shaped; TLS 1.2
+  cipher order oracle-identical, extension set identical
+  (residual MLKEM/pss-pss/ec_point_formats/order).
+- Overlap registered only: appserver system-skills
+  installer/assets, protocol/cli config resolution,
+  protocol skills_instructions parsing; ococ overlap
+  unchanged, nothing replaced.
+- Counts pass 12: total 166, 一致 108, 真不同 5,
+  版本漂移 14, blocked-live 39. Selftest 174 checks.
+  Remaining true: #1/#8/#153 root supply (tool set,
+  warning render, final error event, gates, engine
+  binding), #28/#53 TLS fingerprint (OpenSSL 3.0.13,
+  no MLKEM).

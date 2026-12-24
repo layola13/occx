@@ -711,6 +711,27 @@ let uuid_v5 ~namespace name =
     (Char.chr ((Char.code (Bytes.get bytes 8) land 0x3f) lor 0x80));
   uuid_of_bytes (Bytes.to_string bytes)
 
+(* Uuid::now_v7: 48-bit unix-ms timestamp, version 7,
+   variant 10, remaining bits random. Thread/context-window
+   ids upstream are v7; a plain random uuid is visibly
+   off-shape in turn metadata. *)
+let uuid_v7 () =
+  let ms = Int64.of_float (Unix.gettimeofday () *. 1000.0) in
+  let bytes = Bytes.of_string (random_bytes 16) in
+  for i = 0 to 5 do
+    Bytes.set bytes i
+      (Char.chr
+         (Int64.to_int
+            (Int64.logand
+               (Int64.shift_right_logical ms (8 * (5 - i)))
+               0xffL)))
+  done;
+  Bytes.set bytes 6
+    (Char.chr ((Char.code (Bytes.get bytes 6) land 0x0f) lor 0x70));
+  Bytes.set bytes 8
+    (Char.chr ((Char.code (Bytes.get bytes 8) land 0x3f) lor 0x80));
+  uuid_of_bytes (Bytes.to_string bytes)
+
 let uuid_parse_bytes uuid =
   let hex = replace_all uuid "-" "" in
   if String.length hex <> 32 then None

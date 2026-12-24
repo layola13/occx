@@ -583,7 +583,7 @@ let exec_identity ~installation_id ~session_id ~thread_id ~turn_id
     window_number;
     context_window_id =
       (if context_window_id = "" || context_window_id = thread_id then
-         U.uuid_of_bytes (U.random_bytes 16)
+         U.uuid_v7 ()
        else context_window_id);
     agent_name = (if agent_name = "" then "/root" else agent_name);
     metadata =
@@ -1085,15 +1085,18 @@ let xml_escape_text s =
     s;
   Buffer.contents buf
 
-let permissions_instructions_text ~mode ~cwd =
+let permissions_instructions_text ~mode ~cwd
+    ?(network_enabled = false) ?writable_roots () =
   let sandbox =
     match mode with
     | "workspace-write" ->
-        "Filesystem sandboxing defines which files can be read or \
+        Printf.sprintf
+          "Filesystem sandboxing defines which files can be read or \
          written. `sandbox_mode` is `workspace-write`: The sandbox \
          permits reading files, and editing files in `cwd` and \
          `writable_roots`. Editing files in other directories \
-         requires approval. Network access is restricted."
+         requires approval. Network access is %s."
+           (if network_enabled then "enabled" else "restricted")
     | "danger-full-access" ->
         "Filesystem sandboxing defines which files can be read or \
          written. `sandbox_mode` is `danger-full-access`: No \
@@ -1118,7 +1121,14 @@ let permissions_instructions_text ~mode ~cwd =
   in
   let roots =
     if mode = "workspace-write" then
-      let sorted = List.sort String.compare [ cwd; "/tmp" ] in
+      let roots =
+        match writable_roots with
+        | Some roots -> roots
+        | None -> [ cwd; "/tmp" ]
+      in
+      let sorted =
+        List.sort_uniq String.compare roots
+      in
       Printf.sprintf "\n The writable roots are %s."
         (String.concat ", "
            (List.map (fun root -> "`" ^ root ^ "`") sorted))
@@ -1128,7 +1138,8 @@ let permissions_instructions_text ~mode ~cwd =
     "<permissions instructions>\n%s\n%s%s\n</permissions instructions>"
     sandbox approval roots
 
-let environment_filesystem_text ~mode ~cwd =
+let environment_filesystem_text ~mode ~cwd
+    ?(configured_roots = []) () =
   let cwd = xml_escape_text cwd in
   let profile =
     match mode with
@@ -1139,33 +1150,59 @@ let environment_filesystem_text ~mode ~cwd =
         "<permission_profile type=\"external\"><file_system \
          type=\"external\" /></permission_profile>"
     | "workspace-write" ->
-        let protected =
+        (* configured writable roots join workspace_roots
+           and the write entries after cwd; protected read
+           children group by name across roots (pass 12
+           oracle capture) *)
+        let roots = cwd :: List.map xml_escape_text configured_roots in
+        let write_entries =
           String.concat ""
             (List.map
-               (fun name ->
+               (fun root ->
                  Printf.sprintf
-                   "<entry access=\"read\"><path>%s/%s</path></entry>"
-                   cwd name)
+                   "<entry access=\"write\"><path>%s</path></entry>"
+                   root)
+               roots)
+        in
+        let protected =
+          String.concat ""
+            (List.concat_map
+               (fun name ->
+                 List.map
+                   (fun root ->
+                     Printf.sprintf
+                       "<entry access=\"read\"><path>%s/%s</path></entry>"
+                       root name)
+                   roots)
                [ ".git"; ".agents"; ".codex"; ".aws" ])
         in
         Printf.sprintf
           "<permission_profile type=\"managed\"><file_system \
-           type=\"restricted\"><entry access=\"read\"><special>:root</special></entry><entry \
-           access=\"write\"><path>%s</path></entry><entry \
+           type=\"restricted\"><entry access=\"read\"><special>:root</special></entry>%s<entry \
            access=\"write\"><special>:slash_tmp</special></entry><entry \
            access=\"write\"><special>:tmpdir</special></entry>%s</file_system></permission_profile>"
-          cwd protected
+          write_entries protected
     | _ ->
         "<permission_profile type=\"managed\"><file_system \
          type=\"restricted\"><entry \
          access=\"read\"><special>:root</special></entry></file_system></permission_profile>"
   in
+  let workspace_roots =
+    if mode = "workspace-write" then
+      String.concat ""
+        (List.map
+           (fun root ->
+             Printf.sprintf "<root>%s</root>"
+               (xml_escape_text root))
+           configured_roots)
+    else ""
+  in
   Printf.sprintf
-    "<filesystem><workspace_roots><root>%s</root></workspace_roots>%s</filesystem>"
-    cwd profile
+    "<filesystem><workspace_roots><root>%s</root>%s</workspace_roots>%s</filesystem>"
+    cwd workspace_roots profile
 
 let environment_context_text ~mode ~cwd ~shell ~current_date
-    ~timezone =
+    ~timezone ?configured_roots () =
   let optional name = function
     | Some value ->
         Printf.sprintf "  <%s>%s</%s>\n" name
@@ -1178,7 +1215,7 @@ let environment_context_text ~mode ~cwd ~shell ~current_date
     (optional "shell" shell)
     (optional "current_date" current_date)
     (optional "timezone" timezone)
-    (environment_filesystem_text ~mode ~cwd)
+    (environment_filesystem_text ~mode ~cwd ?configured_roots ())
 
 let default_shell_name () =
   match Sys.getenv_opt "SHELL" with
@@ -1245,6 +1282,35 @@ let default_prefix_items ~identity ~model ~input =
     | None -> "read-only"
   in
   let cwd = try Sys.getcwd () with _ -> "." in
+  let configured_roots =
+    if mode = "workspace-write" then
+      match
+        Codex_user_config_defaults
+        .workspace_write_writable_roots ()
+      with
+      | Some roots -> roots
+      | None -> []
+    else []
+  in
+  let network_enabled, writable_roots =
+    if mode = "workspace-write" then
+      ( (match
+           Codex_user_config_defaults
+           .workspace_write_network_access ()
+         with
+         | Some enabled -> enabled
+         | None -> false),
+        (* :slash_tmp and :tmpdir both expand in the
+           permissions roots list (pass 12 oracle capture
+           lists $TMPDIR beside /tmp) *)
+        Some
+          (cwd :: "/tmp"
+          :: (match Sys.getenv_opt "TMPDIR" with
+              | Some tmpdir when tmpdir <> "" -> [ tmpdir ]
+              | _ -> [])
+          @ configured_roots) )
+    else (false, None)
+  in
   let skills_part =
     match Codex_skills_catalog.skills_instructions_text ~cwd with
     | Some text -> [ input_text_part text ]
@@ -1255,7 +1321,8 @@ let default_prefix_items ~identity ~model ~input =
       ~content:
         (skills_part
         @ [ input_text_part
-              (permissions_instructions_text ~mode ~cwd) ]) ]
+              (permissions_instructions_text ~mode ~cwd
+                 ~network_enabled ?writable_roots ()) ]) ]
   @
   if input_has_environment_context input then []
   else
@@ -1263,7 +1330,8 @@ let default_prefix_items ~identity ~model ~input =
         (environment_context_text ~mode ~cwd
            ~shell:(default_shell_name ())
            ~current_date:(default_current_date ())
-           ~timezone:(default_timezone_name ())) ]
+           ~timezone:(default_timezone_name ())
+           ~configured_roots ()) ]
 
 (* One-call exec assembly with explicit input supply: request
    body fields (reasoning summary, client_metadata,
@@ -1324,7 +1392,43 @@ let assemble_exec_request_supplied ~identity ~model ~prefix_items
    assemble_exec_request_supplied). Later rounds already
    carry the developer item in history, so the prefix is
    never duplicated. *)
+(* Config sandbox default supply: when root left the
+   identity at the exec default tags (seccomp/read-only)
+   and $CODEX_HOME/config.toml sets a non-default
+   sandbox_mode, stamp that mode (with its workspace-write
+   network flag) so tags, permissions and environment
+   renders agree with the configured mode. An explicit
+   root with_sandbox_mode to any non-default mode wins;
+   explicit read-only is indistinguishable from the
+   default, so a CLI --sandbox read-only over a configured
+   mode remains root supply through
+   assemble_exec_request_supplied. Project config/trust
+   and CLI overrides are likewise root supply. *)
+let identity_with_config_sandbox_default identity =
+  if
+    identity.metadata.sandbox = Some "seccomp"
+    && identity.metadata.sandbox_mode = Some "read-only"
+  then
+    match Codex_user_config_defaults.sandbox_mode () with
+    | Some mode when mode <> "read-only" ->
+        let network_enabled =
+          match
+            Codex_user_config_defaults
+            .workspace_write_network_access ()
+          with
+          | Some enabled -> enabled
+          | None -> false
+        in
+        (match
+           with_sandbox_mode identity ~mode ~network_enabled ()
+         with
+         | Some stamped -> stamped
+         | None -> identity)
+    | _ -> identity
+  else identity
+
 let assemble_exec_request ~identity ~model ~input ~tools =
+  let identity = identity_with_config_sandbox_default identity in
   let prefix_items =
     if input_has_developer_message input then []
     else default_prefix_items ~identity ~model ~input

@@ -1,0 +1,155 @@
+(* User config default supply for the exec surface: the
+   handful of $CODEX_HOME/config.toml keys the provider
+   default assembly needs when root has not supplied a
+   resolved value (sandbox_mode and its workspace-write
+   network/roots, skills.bundled.enabled). This is a
+   deliberately small TOML subset reader (top-level and
+   dotted table headers, string/bool/string-array values,
+   comments), not the config layer stack: project config,
+   trust, profiles, CLI overrides and config errors remain
+   root/protocol-track supply, and an explicit root value
+   (with_sandbox_mode, assemble_exec_request_supplied)
+   always wins over these defaults. Overlap registered:
+   protocol/cli tracks carry full config resolution;
+   nothing replaced. *)
+
+let codex_home () =
+  match Sys.getenv_opt "CODEX_HOME" with
+  | Some home when home <> "" -> Some home
+  | _ -> (
+      match Sys.getenv_opt "HOME" with
+      | Some home when home <> "" ->
+          Some (Filename.concat home ".codex")
+      | _ -> None)
+
+let trim = String.trim
+
+let strip_comment line =
+  let len = String.length line in
+  let rec go i in_single in_double =
+    if i >= len then line
+    else
+      match line.[i] with
+      | '\'' when not in_double -> go (i + 1) (not in_single) in_double
+      | '"' when not in_single -> go (i + 1) in_single (not in_double)
+      | '#' when not in_single && not in_double ->
+          String.sub line 0 i
+      | _ -> go (i + 1) in_single in_double
+  in
+  go 0 false false
+
+(* (section, key, raw value) triples in file order; section
+   is "" for top level. Array-of-tables headers ([[..]])
+   open a section whose plain keys are not defaults, so
+   they are recorded under a distinct name. *)
+let entries () =
+  match codex_home () with
+  | None -> []
+  | Some home -> (
+      let path = Filename.concat home "config.toml" in
+      match
+        (try
+           let ic = open_in_bin path in
+           let contents =
+             really_input_string ic (in_channel_length ic)
+           in
+           close_in ic;
+           Some contents
+         with _ -> None)
+      with
+      | None -> []
+      | Some contents ->
+          let section = ref "" in
+          let acc = ref [] in
+          List.iter
+            (fun raw_line ->
+              let line = trim (strip_comment raw_line) in
+              let len = String.length line in
+              if len >= 2 && line.[0] = '[' then
+                if len >= 4 && line.[1] = '[' then
+                  section :=
+                    "[[" ^ trim (String.sub line 2 (len - 4)) ^ "]]"
+                else section := trim (String.sub line 1 (len - 2))
+              else
+                match String.index_opt line '=' with
+                | Some i when i > 0 ->
+                    let key = trim (String.sub line 0 i) in
+                    let value =
+                      trim
+                        (String.sub line (i + 1) (len - i - 1))
+                    in
+                    acc := (!section, key, value) :: !acc
+                | _ -> ())
+            (String.split_on_char '\n' contents);
+          List.rev !acc)
+
+let raw_value ~section ~key =
+  (* Last definition wins, as in TOML table merging. *)
+  List.fold_left
+    (fun acc (s, k, v) -> if s = section && k = key then Some v else acc)
+    None (entries ())
+
+let unquote value =
+  let value = trim value in
+  let len = String.length value in
+  if len >= 2 && value.[0] = '"' && value.[len - 1] = '"' then
+    Some (String.sub value 1 (len - 2))
+  else if len >= 2 && value.[0] = '\'' && value.[len - 1] = '\'' then
+    Some (String.sub value 1 (len - 2))
+  else None
+
+let string_value ~section ~key =
+  match raw_value ~section ~key with
+  | Some value -> unquote value
+  | None -> None
+
+let bool_value ~section ~key =
+  match raw_value ~section ~key with
+  | Some "true" -> Some true
+  | Some "false" -> Some false
+  | _ -> None
+
+let string_array_value ~section ~key =
+  match raw_value ~section ~key with
+  | Some value ->
+      let value = trim value in
+      let len = String.length value in
+      if len >= 2 && value.[0] = '[' && value.[len - 1] = ']' then
+        let inner = String.sub value 1 (len - 2) in
+        let parts =
+          List.filter_map
+            (fun part ->
+              let part = trim part in
+              if part = "" then None else unquote part)
+            (String.split_on_char ',' inner)
+        in
+        Some parts
+      else None
+  | None -> None
+
+(* Top-level sandbox_mode spelling (config.toml), validated
+   against the SandboxMode spellings; anything else is not
+   a default the provider may guess from. *)
+let sandbox_mode () =
+  match string_value ~section:"" ~key:"sandbox_mode" with
+  | Some
+      (("read-only" | "workspace-write" | "danger-full-access"
+       | "external-sandbox") as mode) ->
+      Some mode
+  | _ -> None
+
+let workspace_write_network_access () =
+  bool_value ~section:"sandbox_workspace_write"
+    ~key:"network_access"
+
+let workspace_write_writable_roots () =
+  string_array_value ~section:"sandbox_workspace_write"
+    ~key:"writable_roots"
+
+(* [skills.bundled] enabled (config skills_config.rs
+   bundled_skills_enabled_from_stack): default true, a
+   malformed value also defaults true upstream. *)
+let bundled_skills_enabled () =
+  match bool_value ~section:"skills.bundled" ~key:"enabled" with
+  | Some enabled -> enabled
+  | None -> true

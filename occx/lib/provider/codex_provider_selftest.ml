@@ -1615,7 +1615,7 @@ let () =
              && contains (text_of environment) "/.git</path>"
          | _ -> false)
      && R.permissions_instructions_text ~mode:"danger-full-access"
-          ~cwd:"/work"
+          ~cwd:"/work" ()
         = "<permissions instructions>\nFilesystem sandboxing defines \
            which files can be read or written. `sandbox_mode` is \
            `danger-full-access`: No filesystem sandboxing - all \
@@ -1692,13 +1692,126 @@ let () =
            (Printf.sprintf "- `r0` = `%s/.codex/skills`" work)
          && contains
               (Printf.sprintf "- `r3` = `%s/skills/.system`" home)
-         && contains "- sys-skill: System thing. (file: r3/sys-skill/SKILL.md)"
+         (* discovery installs the embedded system skills
+            (wiping the planted .system cache, as upstream)
+            and explicit-only system skills stay unlisted *)
+         && not (contains "sys-skill")
+         && contains "- imagegen: Generate or edit raster images"
+         && contains "(file: r3/imagegen/SKILL.md)"
+         && contains "- openai-docs:"
+         && contains "- skill-creator:"
+         && contains "- skill-installer:"
+         && not (contains "- review-agent:")
+         && not (contains "- create-statusline:")
+         && not (contains "- match-settings-to-the-task:")
          && contains "- my-skill: Does my thing. (file: r1/my-skill/SKILL.md)"
-         && index_of "- sys-skill" < index_of "- proj-skill"
+         && index_of "- imagegen" < index_of "- proj-skill"
          && index_of "- proj-skill" < index_of "- repo-skill"
          && index_of "- repo-skill" < index_of "- agent-skill"
          && index_of "- agent-skill" < index_of "- my-skill"
      | None -> false);
+  check "bundled skills disabled and config sandbox default"
+    (let base =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-provider-config-%d" (Unix.getpid ()))
+     in
+     let home = Filename.concat base "home" in
+     let work = Filename.concat base "work" in
+     let rec mkdir_p path =
+       if path <> "/" && path <> "." && not (Sys.file_exists path)
+       then begin
+         mkdir_p (Filename.dirname path);
+         Unix.mkdir path 0o755
+       end
+     in
+     mkdir_p home;
+     mkdir_p work;
+     let write_config text =
+       let oc =
+         open_out (Filename.concat home "config.toml")
+       in
+       output_string oc text;
+       close_out oc
+     in
+     let saved_codex_home = Sys.getenv_opt "CODEX_HOME" in
+     Unix.putenv "CODEX_HOME" home;
+     write_config "[skills.bundled]\nenabled = false\n";
+     let disabled_text =
+       P.Codex_skills_catalog.skills_instructions_text ~cwd:work
+     in
+     let not_installed =
+       not
+         (Sys.file_exists
+            (Filename.concat home "skills/.system"))
+     in
+     write_config
+       "sandbox_mode = \"workspace-write\"\n\
+        [sandbox_workspace_write]\n\
+        network_access = true\n\
+        writable_roots = [\"/extra-root\"]\n";
+     let module R = P.Codex_responses in
+     let identity =
+       R.exec_identity ~installation_id:"inst" ~session_id:"s"
+         ~thread_id:"t" ~turn_id:"turn" ~window_number:0
+         ~context_window_id:"t" ~agent_name:""
+     in
+     let request, headers =
+       R.assemble_exec_request ~identity ~model:"gpt-mock"
+         ~input:[ R.user_message "hi" ] ~tools:None
+     in
+     let header_text =
+       String.concat "\n" (List.map snd headers)
+     in
+     let input_text =
+       match request.R.input with
+       | _base :: permissions :: _ ->
+           (match P.Codex_json.get "content" permissions with
+            | Some (P.Codex_json.Arr parts) ->
+                String.concat "\n"
+                  (List.filter_map
+                     (P.Codex_json.get_string "text")
+                     parts)
+            | _ -> "")
+       | _ -> ""
+     in
+     let contains text sub =
+       P.Codex_encoding_utilities.contains_substring text sub
+     in
+     (* explicit non-default root mode wins over config *)
+     let danger =
+       match
+         R.with_sandbox_mode identity
+           ~mode:"danger-full-access" ()
+       with
+       | Some stamped -> stamped
+       | None -> identity
+     in
+     let _danger_request, danger_headers =
+       R.assemble_exec_request ~identity:danger
+         ~model:"gpt-mock" ~input:[ R.user_message "hi" ]
+         ~tools:None
+     in
+     let danger_header_text =
+       String.concat "\n" (List.map snd danger_headers)
+     in
+     (match saved_codex_home with
+      | Some value -> Unix.putenv "CODEX_HOME" value
+      | None -> Unix.putenv "CODEX_HOME" "");
+     disabled_text = None && not_installed
+     && contains header_text
+          "\"sandbox_mode\":\"workspace-write\""
+     && contains header_text "\"sandbox\":\"seccomp\""
+     && contains input_text
+          "`sandbox_mode` is `workspace-write`"
+     && contains input_text "Network access is enabled."
+     && contains input_text "`/extra-root`"
+     && contains danger_header_text
+          "\"sandbox_mode\":\"danger-full-access\""
+     (* context window id fallback is uuid v7 shaped *)
+     && String.length identity.R.context_window_id = 36
+     && identity.R.context_window_id.[14] = '7'
+     && List.mem identity.R.context_window_id.[19]
+          [ '8'; '9'; 'a'; 'b' ]);
   check "socks proxy unsupported route applicability"
     (let module N = P.Codex_native_http in
      Unix.putenv "ALL_PROXY" "socks5h://user:pass@127.0.0.1:1080";

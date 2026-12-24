@@ -4,11 +4,18 @@
    rendering and skills parser frontmatter rules at 52baeae.
    Root supply through assemble_exec_request_supplied still
    wins verbatim: plugin/cloud/executor skills, config
-   [[skills.config]] enable/disable overrides, skill budget
-   truncation, and system-skills installation (appserver
-   track) remain outside this default. Overlap registered:
-   protocol track carries skills_instructions section
-   parsing; this is discovery + prompt rendering only. *)
+   [[skills.config]] enable/disable overrides, and skill
+   budget truncation remain outside this default. System
+   skills are installed before scanning, as upstream
+   ensure_system_skills_installed runs inside the host
+   skills load path (ext/skills host_service), gated by
+   [skills.bundled] enabled (default true; disabled also
+   drops the System root). Skills whose agents/openai.yaml
+   sets allow_implicit_invocation: false are explicit-only
+   and stay out of the catalog rendering. Overlap
+   registered: protocol track carries skills_instructions
+   section parsing, appserver track the same installer;
+   this is discovery + prompt rendering only. *)
 
 type scope = System | Admin | Repo | User
 
@@ -156,8 +163,25 @@ let scan_root ~root ~scope ~root_order =
         match read_file skill_md with
         | Some contents ->
             let folder = Filename.basename dir in
+            let implicit_allowed =
+              match
+                read_file
+                  (Filename.concat
+                     (Filename.concat dir "agents")
+                     "openai.yaml")
+              with
+              | None -> true
+              | Some yaml ->
+                  not
+                    (List.exists
+                       (fun line ->
+                         let line = trim line in
+                         line = "allow_implicit_invocation: false"
+                         || line = "allow_implicit_invocation:false")
+                       (String.split_on_char '\n' yaml))
+            in
             (match parse_frontmatter ~folder contents with
-             | Some (name, description) ->
+             | Some (name, description) when implicit_allowed ->
                  entries :=
                    {
                      name;
@@ -168,7 +192,7 @@ let scan_root ~root ~scope ~root_order =
                      root_order;
                    }
                    :: !entries
-             | None -> ())
+             | Some _ | None -> ())
         | None -> ()
       end
       else
@@ -191,14 +215,7 @@ let scan_root ~root ~scope ~root_order =
   if is_directory root then walk 0 "" root;
   List.rev !entries
 
-let codex_home () =
-  match Sys.getenv_opt "CODEX_HOME" with
-  | Some home when home <> "" -> Some home
-  | _ -> (
-      match Sys.getenv_opt "HOME" with
-      | Some home when home <> "" ->
-          Some (Filename.concat home ".codex")
-      | _ -> None)
+let codex_home = Codex_user_config_defaults.codex_home
 
 (* Repo .agents/skills candidates: cwd ancestors up to the
    project root (nearest .git marker), outermost first; with
@@ -263,7 +280,20 @@ let host_roots ~cwd =
   List.rev !roots
 
 let discover ~cwd =
-  let roots = host_roots ~cwd in
+  let bundled_enabled =
+    Codex_user_config_defaults.bundled_skills_enabled ()
+  in
+  if bundled_enabled then
+    (match codex_home () with
+     | Some home ->
+         Codex_system_skills_installer.install_system_skills
+           ~codex_home:home
+     | None -> ());
+  let roots =
+    List.filter
+      (fun (scope, _) -> bundled_enabled || scope <> System)
+      (host_roots ~cwd)
+  in
   let entries =
     List.concat
       (List.mapi

@@ -11,6 +11,15 @@
   codex_base_instructions_data
   codex_models
   codex_api_error
+  codex_user_config_defaults
+  codex_system_skill_create_statusline_assets
+  codex_system_skill_imagegen_assets
+  codex_system_skill_match_settings_to_the_task_assets
+  codex_system_skill_openai_docs_assets
+  codex_system_skill_review_agent_assets
+  codex_system_skill_skill_creator_assets
+  codex_system_skill_skill_installer_assets
+  codex_system_skills_installer
   codex_skills_catalog
   codex_responses
   codex_sse
