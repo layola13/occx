@@ -84,7 +84,8 @@
   codex_guardian_v3_board_inbox_semantics
   codex_guardian_v3_actor_evidence_shadow_semantics
   codex_guardian_v3_housekeeper_semantics
-  codex_guardian_v3_host_persistent_semantics)
+  codex_guardian_v3_host_persistent_semantics
+  codex_guardian_v2_async_scorer_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

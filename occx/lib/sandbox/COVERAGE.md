@@ -5753,3 +5753,72 @@ code.  Build: TMPDIR=~/workspace/.tmp-cache dune build -j2
 selftest 381 checks, all pass (378 + 3 new).  Remaining
 guardian-v3: none; next sweep candidates guardian-v2
 async_scorer and core guardian.  No commit/push (integrator).
+
+## Completeness deepening round 29: guardian-v2 async-scorer small files (2026-12-25)
+
+Census at de4f3ea3 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 28 completed guardian-v3 production and
+named guardian-v2 async_scorer next; a non-test function-name
+sweep found its small files absent by name across sandbox modules.
+Deepened 50 bodies semantic 1:1 in
+codex_guardian_v2_async_scorer_semantics.ml (1,958 lines,
+semantic name, <= 2,000): lib install 1 (async scorer before sync
+reviewer), coverage 2 (background_scoring_allowed short-circuit,
+scores_tool adaptive gate + sandboxed-exec escalated-only arm),
+action render 1 (parse-or-string, arguments wrap, tool insert,
+recursive sort, pretty + byte-budget reject wording), config 8
+(resolve provider arm with reuse-parent-compaction forced off vs
+effective-config arm with transcript-mode stamp, elastic carry and
+live-flag legacy loader; explicit classifier model; classifier/
+model defaults fill-only with basis-points threshold and
+transcript source spelling errors; policy_for_model;
+from_overrides validation order and wording, legacy 0.8 vs
+default 0.5 threshold, bounded tokens, entry-vs-transcript caps;
+render_classifier_instructions extra-policy join, placeholder or
+Security Policy append, output-contract suffix rule, truncation,
+JSON provenance last; bounded_tokens), score 12 (pending expiry
+with wrapper discount and subscribe-before-check, observe/
+js/invalidate/oversized/finish, publish strictly-newer,
+fail_closed invalidate-first and tie-winning action_risk 1.0,
+clear, inspect lag/discount/unscored-failure window), trusted
+skills 4 (roots, canonical containment + 512-byte + file gates,
+16/2048 bounded dedup record, sorted into_paths), truncation 3
+(omitted/truncated aggregation, counter + original/retained/
+omitted histograms, extend), wrapper_lag 5 (code-mode parent
+lookup, direct exec wrapper capture, 256 cap, finish newest,
+pending/get/discount), probe_shadow 2 (capture scope spelling,
+sanitized tags, counter/histogram then log-only event fields),
+parent_compaction 2 (independent none, thread-owned RequiresSync,
+legacy unusable omission vs oversized still failing, wire-byte
+hard bound), request 2 (prepare_retained admission order with
+cursor/snapshot consistency, elastic reserve/enforce accounting,
+take-history only after admission; fits_reset_limit oversized
+fresh-growth anchor), startup 4 (decisions sampler staging URL +
+telemetry-only failure, api-key env/provider/runtime/saved arms,
+implicit-key padding/fedramp rejection via injected predicate,
+sampler_config provider/catalog arms, cleared parent window,
+quote/agent-identity/max-input derivation), trusted_tools 4
+(orchestrator fast path, canonical home gate, connector plugin
+search vs user-config equality, plugin manifest/declaration
+home-ownership, config source).  Production deviations: none
+found in the overlapped surface (policy review_mode, JSON
+sort/pretty and guardian truncate delegates re-verified; the
+truncate delegate returns a truncated flag the fragment body
+discards, matching upstream).  Host effects (registry, config
+layers, catalog, filesystem, metrics/tracing, watch, auth,
+environment, sampler setup/finish, elastic enforcement) enter as
+injected inputs; no platform arms, platform_verified = false.
+Approximations in module header (max_int saturation, float
+sampled_at, opaque authorization/policy/elastic projections,
+ASCII trim, JSON lexeme equality, injected fedramp predicate and
+bundled instructions).  ococ overlap registered only: no ococ
+guardian-v2 async scorer code.  Build: TMPDIR=
+~/workspace/.tmp-cache dune build -j2 --build-dir
+~/workspace/.build-sandbox selftest exe green (toolchain vanished
+mid-round, restored via occx-toolchain/restore-toolchain.sh);
+selftest 384 checks, all pass (381 + 3 new).  Remaining
+guardian-v2: approval, classification, conversation, decisions,
+extension, metrics, observation, sampler family, transcript,
+sync_reviewer; next sweep candidates those files, then core
+guardian.  No commit/push (integrator).

@@ -11271,6 +11271,193 @@ let () =
         = Error A.Evidence_unavailable);
 
 
+
+  check "round29 guardian v2 coverage action wrapper score"
+    (let module V = Codex_guardian_v2_async_scorer_semantics in
+     let module S = Codex_guardian_session in
+     let policy =
+       { S.guardian_model_policy_default with
+         S.shell = Some S.Review_adaptive;
+         S.sandboxed_exec_commands = Some false }
+     in
+     let tool = { V.namespace = None; V.name = "exec_command" } in
+     let escalated =
+       V.Payload_function "{\"sandbox_permissions\":\"require_escalated\"}"
+     in
+     let rendered =
+       V.guardian_action_render ~tool_name:tool
+         ~payload:(V.Payload_function "{\"b\":1,\"a\":2}") 10_000
+     in
+     let actions = V.action_state_new () in
+     let progress = V.score_progress_new None actions in
+     let input call_id source item =
+       { V.input_call_id = call_id;
+         V.input_tool_name = { V.namespace = None; V.name = "exec" };
+         V.input_payload = V.Payload_custom "code";
+         V.input_source = source;
+         V.input_originating_item_id = item;
+         V.input_guardian_probe = Some true;
+         V.input_sampling_model = "m";
+         V.input_thread_id = "t";
+         V.input_turn_id = "u" }
+     in
+     let wrapper_index =
+       V.score_progress_observe progress
+         (input "wrap" V.Source_direct (Some "item1"))
+     in
+     let nested_index =
+       V.score_progress_observe progress
+         (input "nested" V.Source_code_mode (Some "item1"))
+     in
+     let score at risk =
+       { V.risk_scores = [ ("action_risk", risk) ];
+         V.risk_call_id = None;
+         V.risk_action = None;
+         V.risk_sampled_at = Some at }
+     in
+     let published = V.score_progress_publish progress (score 10.0 0.2) "a" 1 in
+     let stale = V.score_progress_publish progress (score 10.0 0.9) "b" 2 in
+     V.score_progress_fail_closed progress 10.0 nested_index;
+     let cached = V.score_progress_inspect progress (Some "nested") in
+     V.deepened_count = 50 && not V.platform_verified
+     && V.background_scoring_allowed V.Reviewer_auto_review (fun () -> false)
+     && not
+          (V.background_scoring_allowed V.Reviewer_user (fun () ->
+               failwith "must not evaluate"))
+     && V.scores_tool policy tool escalated (Some S.Scope_shell)
+     && not
+          (V.scores_tool policy tool (V.Payload_function "{}")
+             (Some S.Scope_shell))
+     && rendered
+        = Ok "{\n  \"a\": 2,\n  \"b\": 1,\n  \"tool\": \"exec_command\"\n}"
+     && wrapper_index = 1 && nested_index = 2 && published && not stale
+     && cached.V.cached_action_risk = Some 1.0
+     && cached.V.cached_has_unscored_failure
+     && cached.V.cached_lag = 1);
+
+  check "round29 guardian v2 config resolve defaults render"
+    (let module V = Codex_guardian_v2_async_scorer_semantics in
+     let base =
+       { V.resolve_guardian_model_provider_present = false;
+         V.resolve_feature_requirement = None;
+         V.resolve_effective_guardianv2 =
+           Some
+             (V.Feature_config
+                { V.guardian_v2_config_toml_default with
+                  V.cfg_classifier_instructions = Some "custom {{ tenant_policy_config }}" });
+         V.resolve_guardian_transcript_mode =
+           Codex_guardian_reviewer_prompt_shadow_semantics.Format_line;
+         V.resolve_async_elastic_budget = Some "elastic";
+         V.resolve_features_guardian_v2_enabled = true;
+         V.resolve_review_multi_agent_calls = true;
+         V.resolve_multi_agent_namespace = Some "agents";
+         V.resolve_bundled_classifier_instructions = "bundled" }
+     in
+     match V.guardian_v2_config_resolve base with
+     | Error _ -> false
+     | Ok config ->
+         let rendered =
+           V.guardian_v2_config_render_classifier_instructions config
+             "policy" " extra "
+         in
+         let bad =
+           V.guardian_v2_config_from_overrides
+             ~bundled_classifier_instructions:"bundled"
+             { V.guardian_v2_config_toml_default with
+               V.cfg_review_threshold = Some 1.5 }
+         in
+         config.V.config_review_threshold = 0.8
+         && config.V.config_max_tool_call_lag = 2
+         && config.V.config_transcript.V.transcript_elastic = Some "elastic"
+         && config.V.config_policy.V.loader_enabled = Some true
+         && String.length rendered.V.fragment_body > 0
+         && (let body = rendered.V.fragment_body in
+             let needle = "policy\n\nextra" in
+             let rec contains i =
+               i + String.length needle <= String.length body
+               && (String.sub body i (String.length needle) = needle
+                   || contains (i + 1))
+             in
+             contains 0)
+         && bad
+            = Error "Guardian v2 review_threshold must be between 0.0 and 1.0");
+
+  check "round29 guardian v2 trusted truncation compaction startup"
+    (let module V = Codex_guardian_v2_async_scorer_semantics in
+     let truncations = V.classification_truncations_new () in
+     V.classification_truncations_extend truncations
+       [ { V.observation_component = "history";
+           V.observation_original_bytes = 100;
+           V.observation_retained_bytes = 0 };
+         { V.observation_component = "history";
+           V.observation_original_bytes = 10;
+           V.observation_retained_bytes = 10 } ];
+     let counters = ref [] in
+     let metrics =
+       { V.counter =
+           (fun name inc tags -> counters := (name, inc, tags) :: !counters);
+         V.histogram = (fun _ _ _ -> ()) }
+     in
+     V.classification_truncations_emit truncations (Some metrics);
+     let fs =
+       { V.fs_canonicalize = (fun path -> Some path);
+         V.fs_is_file = (fun _ -> true);
+         V.fs_read_to_string = (fun _ -> Some "{\"mcpServers\":{}}") }
+     in
+     let roots =
+       V.trusted_skill_roots_from_config ~codex_home:"/home/u/.codex"
+         ~user_home:(Some "/home/u")
+     in
+     let config =
+       match
+         V.guardian_v2_config_from_overrides
+           ~bundled_classifier_instructions:"bundled"
+           V.guardian_v2_config_toml_default
+       with
+       | Ok config -> config
+       | Error _ -> failwith "config"
+     in
+     let checkpoint =
+       { V.checkpoint_item = "item";
+         V.checkpoint_usable = false;
+         V.checkpoint_serialized_len = Some 10;
+         V.checkpoint_estimated_tokens = 1 }
+     in
+     let prepared =
+       { V.prepared_input = [];
+         V.prepared_cursor =
+           { V.cursor_parent_history_version = 1;
+             V.cursor_transcript_entry_count = 1 };
+         V.prepared_truncations = [];
+         V.prepared_section_costs = [];
+         V.prepared_existing_context_tokens = 100;
+         V.prepared_input_tokens = 150;
+         V.prepared_max_input_tokens = 100_000 }
+     in
+     List.length !counters = 1
+     && V.trusted_skill_path ~canonicalize:fs.V.fs_canonicalize
+          ~is_file:fs.V.fs_is_file roots "/home/u/.agents/skills/x/SKILL.md"
+        = Some "/home/u/.agents/skills/x/SKILL.md"
+     && V.trusted_skill_path ~canonicalize:fs.V.fs_canonicalize
+          ~is_file:fs.V.fs_is_file roots "/etc/passwd"
+        = None
+     && V.select_parent_compaction
+          ~supports_parent_compaction:(fun _ -> true) V.Mode_legacy config
+          (Some checkpoint)
+        = Ok None
+     && V.select_parent_compaction
+          ~supports_parent_compaction:(fun _ -> true) V.Mode_thread_owned
+          config (Some checkpoint)
+        = Error V.Compaction_unusable
+     && V.prepared_request_fits_reset_limit prepared 120 (Some 100)
+          (Some 120)
+     && not
+          (V.valid_implicit_decisions_key
+             ~is_fedramp_api_key:(fun _ -> false) " padded")
+     && V.valid_implicit_decisions_key
+          ~is_fedramp_api_key:(fun _ -> false) "key");
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
