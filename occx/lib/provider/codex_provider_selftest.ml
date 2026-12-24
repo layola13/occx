@@ -5120,6 +5120,227 @@ let () =
      && T.codex_provider_http_root_tls_execution_registry_count = 42
      && H.max_redirects = 10);
 
+  check "auth manager root policy and accessors"
+    (let module T = P.Codex_provider_auth_manager_root_semantics in
+     let policy =
+       { T.policy_allowed_login_methods = Some [ T.Forced_chatgpt ];
+         T.policy_allowed_chatgpt_workspaces = Some [ "ws-1"; "ws-2" ] }
+     in
+     T.effective_chatgpt_workspaces policy (Some [ "ws-2"; "ws-3" ])
+     = Some [ "ws-2" ]
+     && T.allowed_login_methods policy None (Some [ "ws-9" ]) = []
+     && T.allowed_login_methods T.managed_auth_policy_default None None
+        = [ T.Forced_api; T.Forced_chatgpt ]
+     && T.account_plan_type
+          { T.auth_default with T.auth_variant = T.Variant_headers }
+        = None
+     && T.is_chatgpt_auth
+          { T.auth_default with
+            T.auth_variant = T.Variant_personal_access_token }
+     && (match T.run_task_id None with
+         | Error e ->
+             J.get_string "message" e
+             = Some
+                 "AgentIdentityAuth should only be constructed with a \
+                  task_id"
+         | Ok _ -> false)
+     && T.codex_provider_auth_manager_root_registry_count = 55);
+  check "auth manager root constructors and ladders"
+    (let module T = P.Codex_provider_auth_manager_root_semantics in
+     let mgr =
+       T.from_auth_for_testing_with_agent_identity_authapi_base_url
+         T.auth_default "https://example.com///"
+     in
+     mgr.T.mgr_codex_home = "non-existent"
+     && mgr.T.mgr_agent_identity_authapi_base_url
+        = Some "https://example.com"
+     && (let mgr2, changed =
+           T.set_forced_chatgpt_workspace_id T.manager_default
+             (Some [ "ws-1" ])
+         in
+         changed && mgr2.T.mgr_auth_change_generation = 1L
+         && snd (T.set_forced_chatgpt_workspace_id mgr2 (Some [ "ws-1" ]))
+            = false)
+     && (match
+           T.restrict_auth_modes
+             { T.manager_default with
+               T.mgr_allowed_auth_modes = Some [ "chatgpt"; "apikey" ] }
+             [ "apikey"; "headers" ]
+         with
+         | Ok mgr3 -> mgr3.T.mgr_allowed_auth_modes = Some [ "apikey" ]
+         | Error _ -> false)
+     && (match
+           T.set_external_auth
+             { T.manager_default with
+               T.mgr_workload_identity_selected = true }
+             ~install_result:(Ok ())
+         with
+         | Error (T.Refresh_permanent ("other", _)) -> true
+         | _ -> false)
+     && T.failed_reason (T.Refresh_transient "x") = None);
+  check "auth manager root enforce and workspace login"
+    (let module T = P.Codex_provider_auth_manager_root_semantics in
+     let config =
+       { T.manager_default with
+         T.mgr_forced_login_method = Some T.Forced_api }
+     in
+     (match
+        T.enforce_login_restrictions config
+          ~loaded_auth:(Ok (Some T.auth_default))
+      with
+      | T.Enforce_logout message ->
+          message
+          = "API key login is required, but ChatGPT is currently being \
+             used. Logging out."
+      | _ -> false)
+     && T.enforce_login_restrictions T.manager_default
+          ~loaded_auth:(Ok None)
+        = T.Enforce_ok
+     && (match
+           T.workspace_login T.manager_default ~session_id:"s"
+             ~workspace_id:"ws" ~connection:None
+         with
+         | Error e ->
+             J.get_string "message" e
+             = Some "Workspace sign-in requires a managed login"
+         | Ok _ -> false)
+     && (match
+           T.load_auth_with_cached_auth T.manager_default
+             ~cached_auth_present:true
+             ~loaded:
+               (Error
+                  (J.obj
+                     [ ("source_type", J.str "WorkspaceDenied");
+                       ("message", J.str "denied") ]))
+         with
+         | Ok None -> true
+         | _ -> false));
+  check "auth storage root grant and commit ladders"
+    (let module T =
+       P.Codex_provider_auth_storage_provider_root_semantics
+     in
+     let grant =
+       J.obj
+         [ ("auth_mode", J.str "chatgpt");
+           ("tokens",
+            J.obj
+              [ ("refresh_token", J.str "r1");
+                ("access_token", J.str "a1") ]) ]
+     in
+     let grants, appended = T.collect_logout_grant [] grant in
+     appended
+     && snd (T.collect_logout_grant grants grant) = false
+     && T.get_auth_file "/home/x" = "/home/x/auth.json"
+     && (match T.can_add ~other_sessions_empty:false with
+         | Error e ->
+             J.get_string "message" e
+             = Some "Log out of one of your two accounts to add another"
+         | Ok () -> false)
+     && T.login_mut_index ~active_id:(Some "a")
+          ~other_ids:[ Some "b" ] ~id:"b"
+        = Ok 1
+     && (match
+           T.rotate_grant_decision ~write_lock:(Ok ())
+             ~commit_lock:(Ok ()) ~loaded:(Ok (Some ()))
+             ~active_matches:false ~other_matches:[ false; true ]
+             ~rotate_result:(Ok ()) ~save_result:(Ok ())
+         with
+         | T.Rotate_other 1 -> true
+         | _ -> false)
+     && T.codex_provider_auth_storage_provider_root_registry_count = 39);
+  check "auth storage root error file and oauth arms"
+    (let module T =
+       P.Codex_provider_auth_storage_provider_root_semantics
+     in
+     T.save_failure
+       (J.obj [ ("source_type", J.str "InvalidCredentialJson") ])
+       "write"
+     = ("deserialize", Some "invalid_json")
+     && T.save_failure (J.obj [ ("kind", J.str "storage_full") ]) "write"
+        = ("write", Some "disk_full")
+     && (match
+           T.check_replaceable_decision ~metadata:(Ok ()) ~readonly:false
+             ~nlink:2 ~is_file:true ~open_result:(Ok ())
+         with
+         | Error e -> J.get_string "kind" e = Some "unsupported"
+         | Ok () -> false)
+     && T.resolve_auth_file_steps "/a/auth.json"
+          [ `Symlink "b/auth.json"; `Not_symlink ]
+        = Ok "/a/b/auth.json"
+     && (let changed, replaced, credential =
+           T.publish_status_decision ~previous_status:(Some T.Started)
+             ~previous_credential:None ~status:T.Started
+             ~credential:(Some (J.obj []))
+         in
+         (not changed) && not replaced && credential = None)
+     && (match
+           T.into_stored_decision ~access_token_present:true
+             ~access_token_trimmed_empty:false
+             ~token_type:(Some "Basic") ~expires_in:None
+             ~now_timestamp:0L ~previous_authorization_id:None
+             ~previous_refresh_present:false ~refresh_present:false
+             ~generated_state:"g"
+         with
+         | Error e ->
+             J.get_string "message" e
+             = Some
+                 "provider OAuth token response returned an unsupported \
+                  token type"
+         | Ok _ -> false));
+  check "provider root bedrock gateway and delegation"
+    (let module T =
+       P.Codex_provider_auth_storage_provider_root_semantics
+     in
+     (match
+        T.resolve_auth_method_decision
+          ~source:T.Source_command_bearer_token ~endpoint:"mantle"
+          ~managed_variant:None ~credential_export_present:false
+          ~env_token_present:false ~env_region:None
+          ~sdk_load_result:(Ok J.Null)
+      with
+      | Error e ->
+          J.get_string "message" e
+          = Some
+              "Amazon Bedrock command authentication must be resolved \
+               by the model provider"
+      | Ok _ -> false)
+     && (let catalog =
+           J.obj
+             [ ("models",
+                J.arr
+                  [ J.obj
+                      [ ("slug", J.str "openai.gpt-5.6-terra");
+                        ("display_name", J.str "Terra");
+                        ("priority", J.int 3);
+                        ("tool_mode", J.str "code") ];
+                    J.obj
+                      [ ("slug", J.str "openai.gpt-5.5");
+                        ("display_name", J.str "Other");
+                        ("priority", J.int 1) ] ]) ]
+         in
+         let gov = T.static_gov_model_catalog catalog in
+         let runtime = T.static_runtime_model_catalog catalog in
+         (match J.get "models" gov with
+          | Some (J.Arr [ model ]) ->
+              J.get "tool_mode" model = Some J.Null
+          | _ -> false)
+         && (match J.get "models" runtime with
+             | Some (J.Arr models) -> List.length models = 2
+             | _ -> false))
+     && T.begin_refresh_decision ~generation_before:1L
+          ~generation_after:2L
+        = None
+     && T.requires_gateway_origin T.gateway_config_default
+     && not (T.rejects_redirects T.gateway_config_default)
+     && T.websocket_connect_timeout_ms None = 15000L
+     && P.Codex_provider_census_login.get_auth_file
+          ~codex_home:(J.str "/home/x") ()
+        = J.obj [ ("path", J.str "/home/x/auth.json") ]
+     && P.Codex_provider_census_login.allowed_login_methods ()
+        = J.obj
+            [ ("allowed_login_methods",
+               J.arr [ J.str "api"; J.str "chatgpt" ]) ]);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

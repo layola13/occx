@@ -4622,3 +4622,99 @@ codex_provider_shallow_semantics, zstd encoding in
 codex_compress (reused), base64 in codex_age (reused), SHA-256
 in codex_encoding_utilities (reused); nothing replaced.
 ococ overlap unchanged.
+
+## Completeness deepening round 9: auth-manager + auth-storage/provider root supply (2026-12-24)
+
+Semantic deepening: two new modules (semantic names, each
+<=2000 lines: codex_provider_auth_manager_root_semantics 1,687,
+codex_provider_auth_storage_provider_root_semantics 1,158)
+transcribe the AuthManager / auth-storage / model-provider
+root-supply shallow surface the generic engine only pinned in
+codex_provider_census_login, 94 registry entries (55 + 39).
+agent_identity from_jwt verify-then-record short-circuit,
+retryable registration source check, run_task_id unreachable
+wording; ManagedAuthPolicy allows/allowed/effective-workspaces
+intersection, validate_auth_restrictions method/workspace arms
+with verbatim wordings, ensure_auth_workspace_allowed
+PermissionDenied wrap; CodexAuth account_plan_type / email /
+is_chatgpt_auth / external-token arms, get_token_data
+tokens+last_refresh gate, account_login_is_current
+non-Chatgpt compare and Chatgpt owner/persisted re-check
+ladder; manager receivers, auth-with-factory None/poison arms,
+clear_external_auth workload/poison/absent no-ops,
+is_chatgpt_refresh_unsettled poison wording and generation
+compare, get_api_auth_mode, external-active; constructors
+(dummy testing auth shape with ephemeral dummy storage,
+testing managers with non-existent home / trimmed agent-identity
+base / default base, optional-auth, for-local-logout env-off,
+from_auth_storage load plan, external tokens, personal access
+token, shared primary/shared ownership arms);
+enforce_login_restrictions managed-only/no-auth pass and
+method/workspace logout wordings, load_auth_dot_json guard
+ladder, load_auth_with_cached_auth WorkspaceDenied-with-cache
+degrade plus allows_auth filter, load_auth_with_modes,
+login_with_access_token classify/workspace/AuthDotJson arms,
+login_with_chatgpt_auth_tokens ephemeral save;
+logout ensure/inactive/revoke step orders, CODEX_API_KEY env
+read, auths_equal_for_refresh arm table, refresh-failure
+lookup, refresh-if-unchanged forced plan, failed_reason,
+reload loop step decision with credential-cache wording,
+restrict_auth_modes poison/intersection, save_auth_with_policy
+lock/save ladder, set_external_auth workload permanent error,
+set_forced_chatgpt_workspace_id fence/change/generation bump,
+workload_identity_account Api/Chatgpt arms, begin_account_change
+and saved_document ladders, workspace_login gate wordings;
+revoke grant collection dedup by revocable token kind,
+storage commit guard wording, storage construction plan,
+delete_file_if_exists NotFound arm, auth.json join,
+has_auth_material jwt/record trim gates, try_read delegation;
+saved-session can_add wording and login_mut active-first index;
+storage_commit compare-and-save, delete-for-logout grant/lock
+split, edit_sessions gate wording, lock_for_write, rotate_grant
+active/other/changed ladder, track_browser_source weak/poison
+recovery; storage_error is_invalid_json, save_failure stage/
+reason table with io_reason and secure_error_kind; storage_file
+check_replaceable NotFound/read-only/hard-link arms and
+resolve_auth_file 40-hop relative/absolute/no-parent ladder;
+storage_telemetry keyring store, record_save_read_error
+document_load stage, load_for_sign_in invalid-JSON recording
+skip; workload from_process_config default backend base;
+OAuth publish_status Started-drops-credential/dedup/notify
+split, login_required_error force-send, is_recovering,
+into_stored verbatim ladder with authorization/refresh
+inheritance; Bedrock resolve_auth_method eight-source arm table
+with verbatim Fatal wordings, gov catalog retain/tool_mode
+clear, runtime catalog routing-variant expansion with priority
+stride, bundled tier normalization, credential-export
+begin_refresh generation abort, mantle runtime base URL;
+bearer for_test, client-auth set_provider runtime wording,
+seed_gateway_auth config/store/registration plan (token
+presence only), workspace-routing with_session, gateway-oauth
+rejects_redirects/requires_gateway_origin/uses_credential_
+export, websocket_connect_timeout 15000ms default.  All 94
+remaining generic census_login functions now delegate here
+instead of the generic engine; census_login carries zero
+generic-engine bodies.  Missing remains 0: no registry entry
+was removed or renamed, counts unchanged (141).
+
+Verification: dune build -j 2 (provider selftest target,
+separate build dir under ~/workspace/occx-tmp, TMPDIR=
+~/workspace/occx-tmp) passes; codex_provider_selftest 254
+checks pass (6 new auth-manager/storage/provider root checks).
+Remaining shallow surface: 407 registered functions in the
+other surface/census files still run through the generic engine
+as computed plans (telemetry 77, cloud 64, otel 46, api 42,
+surface_login 35, plugin 33, census_media_plugin 33,
+census_api 26, census_cloud 24, census_analytics 16,
+surface_backend 11); struct/enum field types remain
+Codex_json.t at the JSON boundary; live effects (storage I/O,
+keyring, HTTP sends, revokes, refreshes, process spawn) remain
+decisions over supplied state, and credential values cross the
+JSON boundary by presence/shape only.  Overlap registered only:
+classify_codex_access_token and agent_identity_authapi_base_url
+reused from Codex_auth_modes, normalize_bedrock_catalog and
+bedrock_mantle_base_url reused from
+Codex_provider_shallow_semantics, revocable_token /
+selected_workspace_tokens typed bodies already in
+Codex_auth_modes / Codex_saved_accounts; nothing replaced.
+ococ overlap unchanged.

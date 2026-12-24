@@ -4,10 +4,10 @@
    2,627-item census missed by name. Structs carry upstream
    fields plus a _make constructor, enums upstream variants,
    constants upstream literal values, traits upstream method
-   lists, and functions delegate to
-   codex_provider_surface_semantics with the literals,
-   numeric constants and callee chain transcribed from the
-   upstream body (semantic deepening pass, 2026-12-24). *)
+   lists, and functions delegate to the round-9 auth-manager /
+   auth-storage-provider root semantics modules transcribing
+   the upstream bodies (semantic deepening round 9,
+   2026-12-24; zero generic-engine bodies remain here). *)
 
 (* login/src/auth/agent_identity.rs: struct ManagedChatGptAgentIdentityBinding *)
 type managed_chat_gpt_agent_identity_binding = {
@@ -28,15 +28,15 @@ let retryable_agent_identity_registration_error_make ~message () = Codex_json.Ob
 
 (* login/src/auth/agent_identity.rs: fn from_jwt *)
 let from_jwt ~jwt:jwt ~chatgpt_base_url:chatgpt_base_url ~agent_identity_authapi_base_url:agent_identity_authapi_base_url ~auth_route_config:auth_route_config () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/agent_identity.rs" ~name:"from_jwt" ~params:[("jwt", jwt); ("chatgpt_base_url", chatgpt_base_url); ("agent_identity_authapi_base_url", agent_identity_authapi_base_url); ("auth_route_config", auth_route_config)] ~literals:[] ~numbers:[] ~calls:["verified_record_from_jwt"; "from_record"]
+  Codex_provider_auth_manager_root_semantics.from_jwt_json ~jwt ~chatgpt_base_url ~agent_identity_authapi_base_url ~auth_route_config
 
 (* login/src/auth/agent_identity.rs: fn is_retryable_io_registration_error *)
 let is_retryable_io_registration_error ~err:err () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/agent_identity.rs" ~name:"is_retryable_io_registration_error" ~params:[("err", err)] ~literals:[] ~numbers:[] ~calls:["get_ref"; "is_some_and"]
+  Codex_provider_auth_manager_root_semantics.is_retryable_io_registration_error_json ~err
 
 (* login/src/auth/agent_identity.rs: fn run_task_id *)
 let run_task_id  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/agent_identity.rs" ~name:"run_task_id" ~params:[] ~literals:["AgentIdentityAuth should only be constructed with a task_id"] ~numbers:[] ~calls:["as_deref"]
+  Codex_provider_auth_manager_root_semantics.run_task_id_json ()
 
 (* login/src/auth/change_state.rs: fn same_login *)
 let same_login ~previous:previous ~current:current () =
@@ -113,7 +113,7 @@ let workload_identity_account_variants = ["Chatgpt"; "Api"]
 
 (* login/src/auth/manager.rs: fn account_login_is_current *)
 let account_login_is_current ~expected:expected () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"account_login_is_current" ~params:[("expected", expected)] ~literals:[] ~numbers:[] ~calls:["auth_cached"; "is_some_and"; "get_account_id"; "get_chatgpt_user_id"; "get_token_data"; "as_ref"; "is_none_or"; "is_ok_and"; "same_account_login"; "matches_owner"; "read_persisted_account_tokens"]
+  Codex_provider_auth_manager_root_semantics.account_login_is_current_json ~expected
 
 (* login/src/auth/manager.rs: fn account_oauth_grant *)
 let account_oauth_grant ~self:self () =
@@ -121,19 +121,19 @@ let account_oauth_grant ~self:self () =
 
 (* login/src/auth/manager.rs: fn account_plan_type *)
 let account_plan_type  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"account_plan_type" ~params:[] ~literals:[] ~numbers:[] ~calls:["plan_type"; "get_current_token_data"; "map"; "unwrap_or"]
+  Codex_provider_auth_manager_root_semantics.account_plan_type_json ()
 
 (* login/src/auth/manager.rs: fn allowed_login_methods *)
 let allowed_login_methods  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"allowed_login_methods" ~params:[] ~literals:[] ~numbers:[] ~calls:["allowed_login_methods"; "forced_chatgpt_workspace_id"; "as_deref"]
+  Codex_provider_auth_manager_root_semantics.allowed_login_methods_json ()
 
 (* login/src/auth/manager.rs: fn allows_auth *)
 let allows_auth ~auth:auth () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"allows_auth" ~params:[("auth", auth)] ~literals:[] ~numbers:[] ~calls:["allowed_login_methods"; "effective_chatgpt_workspaces"; "validate_auth_restrictions"; "as_deref"; "is_ok"]
+  Codex_provider_auth_manager_root_semantics.allows_auth_json ~auth
 
 (* login/src/auth/manager.rs: fn auth_change_receiver *)
 let auth_change_receiver  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"auth_change_receiver" ~params:[] ~literals:[] ~numbers:[] ~calls:["subscribe"]
+  Codex_provider_auth_manager_root_semantics.auth_change_receiver_json ()
 
 (* login/src/auth/manager.rs: fn auth_change_state_for *)
 let auth_change_state_for ~expected:expected () =
@@ -141,75 +141,75 @@ let auth_change_state_for ~expected:expected () =
 
 (* login/src/auth/manager.rs: fn auth_change_state_receiver *)
 let auth_change_state_receiver  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"auth_change_state_receiver" ~params:[] ~literals:[] ~numbers:[] ~calls:["subscribe"]
+  Codex_provider_auth_manager_root_semantics.auth_change_state_receiver_json ()
 
 (* login/src/auth/manager.rs: fn auth_state_changed *)
 let auth_state_changed  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"auth_state_changed" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_auth_manager_root_semantics.auth_state_changed_json ()
 
 (* login/src/auth/manager.rs: fn auth_with_http_client_factory *)
 let auth_with_http_client_factory  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"auth_with_http_client_factory" ~params:[] ~literals:[] ~numbers:[] ~calls:["auth"; "read"; "ok"; "clone"; "http_client_factory"]
+  Codex_provider_auth_manager_root_semantics.auth_with_http_client_factory_json ()
 
 (* login/src/auth/manager.rs: fn clear_external_auth *)
 let clear_external_auth  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"clear_external_auth" ~params:[] ~literals:[] ~numbers:[] ~calls:["write"; "take"; "is_some"; "set_cached_auth"]
+  Codex_provider_auth_manager_root_semantics.clear_external_auth_json ()
 
 (* login/src/auth/manager.rs: fn create_dummy_chatgpt_auth_for_testing *)
 let create_dummy_chatgpt_auth_for_testing  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"create_dummy_chatgpt_auth_for_testing" ~params:[] ~literals:["Access Token"; "test"; "account_id"; "dummy-chatgpt-auth-{dummy_auth_id}"] ~numbers:["1"] ~calls:["default"; "to_string"; "now"; "new"; "create_client"; "fetch_add"; "create_auth_storage"; "from"]
+  Codex_provider_auth_manager_root_semantics.create_dummy_chatgpt_auth_for_testing_json ()
 
 (* login/src/auth/manager.rs: fn effective_chatgpt_workspaces *)
 let effective_chatgpt_workspaces  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"effective_chatgpt_workspaces" ~params:[] ~literals:[] ~numbers:[] ~calls:["effective_chatgpt_workspaces"; "as_deref"]
+  Codex_provider_auth_manager_root_semantics.effective_chatgpt_workspaces_json ()
 
 (* login/src/auth/manager.rs: fn enforce_login_restrictions *)
 let enforce_login_restrictions ~config:config () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"enforce_login_restrictions" ~params:[("config", config)] ~literals:[] ~numbers:[] ~calls:["agent_identity_authapi_base_url"; "as_deref"; "ok"; "enforce_login_restrictions_with_agent_identity_authapi_base_url"]
+  Codex_provider_auth_manager_root_semantics.enforce_login_restrictions_json ~config
 
 (* login/src/auth/manager.rs: fn failed_reason *)
 let failed_reason  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"failed_reason" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_auth_manager_root_semantics.failed_reason_json ()
 
 (* login/src/auth/manager.rs: fn for_local_logout *)
 let for_local_logout ~config:config () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"for_local_logout" ~params:[("config", config)] ~literals:[] ~numbers:[] ~calls:["new"; "new_from_auth_config"]
+  Codex_provider_auth_manager_root_semantics.for_local_logout_json ~config
 
 (* login/src/auth/manager.rs: fn from_auth_for_testing *)
 let from_auth_for_testing ~auth:auth () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"from_auth_for_testing" ~params:[("auth", auth)] ~literals:[] ~numbers:[] ~calls:["from_optional_auth_for_testing"]
+  Codex_provider_auth_manager_root_semantics.from_auth_for_testing_json ~auth
 
 (* login/src/auth/manager.rs: fn from_auth_for_testing_with_agent_identity_authapi_base_url *)
 let from_auth_for_testing_with_agent_identity_authapi_base_url ~auth:auth ~agent_identity_authapi_base_url:agent_identity_authapi_base_url () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"from_auth_for_testing_with_agent_identity_authapi_base_url" ~params:[("auth", auth); ("agent_identity_authapi_base_url", agent_identity_authapi_base_url)] ~literals:["non-existent"] ~numbers:["0"; "1"] ~calls:["new"; "let"; "channel"; "from"; "default"; "trim_end_matches"; "to_string"; "transport_default_auth_route_config"]
+  Codex_provider_auth_manager_root_semantics.from_auth_for_testing_with_agent_identity_authapi_base_url_json ~auth ~agent_identity_authapi_base_url
 
 (* login/src/auth/manager.rs: fn from_auth_for_testing_with_home *)
 let from_auth_for_testing_with_home ~auth:auth ~codex_home:codex_home () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"from_auth_for_testing_with_home" ~params:[("auth", auth); ("codex_home", codex_home)] ~literals:[] ~numbers:["0"; "1"] ~calls:["new"; "let"; "channel"; "default"; "default_agent_identity_authapi_base_url"; "transport_default_auth_route_config"]
+  Codex_provider_auth_manager_root_semantics.from_auth_for_testing_with_home_json ~auth ~codex_home
 
 (* login/src/auth/manager.rs: fn from_auth_storage *)
 let from_auth_storage ~codex_home:codex_home ~auth_credentials_store_mode:auth_credentials_store_mode ~chatgpt_base_url:chatgpt_base_url ~keyring_backend_kind:keyring_backend_kind ~auth_route_config:auth_route_config () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"from_auth_storage" ~params:[("codex_home", codex_home); ("auth_credentials_store_mode", auth_credentials_store_mode); ("chatgpt_base_url", chatgpt_base_url); ("keyring_backend_kind", keyring_backend_kind); ("auth_route_config", auth_route_config)] ~literals:[] ~numbers:[] ~calls:["agent_identity_authapi_base_url"; "ok"; "load_auth"; "as_deref"]
+  Codex_provider_auth_manager_root_semantics.from_auth_storage_json ~codex_home ~auth_credentials_store_mode ~chatgpt_base_url ~keyring_backend_kind ~auth_route_config
 
 (* login/src/auth/manager.rs: fn from_external_chatgpt_tokens *)
 let from_external_chatgpt_tokens ~access_token:access_token ~chatgpt_account_id:chatgpt_account_id ~chatgpt_plan_type:chatgpt_plan_type () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"from_external_chatgpt_tokens" ~params:[("access_token", access_token); ("chatgpt_account_id", chatgpt_account_id); ("chatgpt_plan_type", chatgpt_plan_type)] ~literals:[] ~numbers:[] ~calls:["from_external_access_token"; "new"; "create_client"]
+  Codex_provider_auth_manager_root_semantics.from_external_chatgpt_tokens_json ~access_token ~chatgpt_account_id ~chatgpt_plan_type
 
 (* login/src/auth/manager.rs: fn from_optional_auth_for_testing *)
 let from_optional_auth_for_testing ~auth:auth () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"from_optional_auth_for_testing" ~params:[("auth", auth)] ~literals:["non-existent"] ~numbers:[] ~calls:["from_cached_auth"; "from"; "transport_default_auth_route_config"]
+  Codex_provider_auth_manager_root_semantics.from_optional_auth_for_testing_json ~auth
 
 (* login/src/auth/manager.rs: fn from_personal_access_token *)
 let from_personal_access_token ~access_token:access_token ~auth_route_config:auth_route_config () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"from_personal_access_token" ~params:[("access_token", access_token); ("auth_route_config", auth_route_config)] ~literals:[] ~numbers:[] ~calls:["load"]
+  Codex_provider_auth_manager_root_semantics.from_personal_access_token_json ~access_token ~auth_route_config
 
 (* login/src/auth/manager.rs: fn get_account_email *)
 let get_account_email  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"get_account_email" ~params:[] ~literals:[] ~numbers:[] ~calls:["email"; "map"; "get_current_token_data"; "and_then"]
+  Codex_provider_auth_manager_root_semantics.get_account_email_json ()
 
 (* login/src/auth/manager.rs: fn get_api_auth_mode *)
 let get_api_auth_mode  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"get_api_auth_mode" ~params:[] ~literals:[] ~numbers:[] ~calls:["auth_cached"; "as_ref"; "map"]
+  Codex_provider_auth_manager_root_semantics.get_api_auth_mode_json ()
 
 (* login/src/auth/manager.rs: fn get_chatgpt_account_user_id *)
 let get_chatgpt_account_user_id  () =
@@ -217,27 +217,27 @@ let get_chatgpt_account_user_id  () =
 
 (* login/src/auth/manager.rs: fn get_token_data *)
 let get_token_data  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"get_token_data" ~params:[] ~literals:["Token data is not available."] ~numbers:[] ~calls:["get_current_auth_json"; "selected_workspace_tokens"; "other"]
+  Codex_provider_auth_manager_root_semantics.get_token_data_json ()
 
 (* login/src/auth/manager.rs: fn is_chatgpt_auth *)
 let is_chatgpt_auth  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"is_chatgpt_auth" ~params:[] ~literals:[] ~numbers:[] ~calls:["api_auth_mode"; "has_chatgpt_account"]
+  Codex_provider_auth_manager_root_semantics.is_chatgpt_auth_json ()
 
 (* login/src/auth/manager.rs: fn is_chatgpt_refresh_unsettled *)
 let is_chatgpt_refresh_unsettled ~auth:auth () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"is_chatgpt_refresh_unsettled" ~params:[("auth", auth)] ~literals:["Refresh progress is unavailable."] ~numbers:[] ~calls:["lock"; "map_err"; "other"; "get_token_data"; "as_ref"; "is_some_and"; "get_current_auth_json"; "and_then"]
+  Codex_provider_auth_manager_root_semantics.is_chatgpt_refresh_unsettled_json ~auth
 
 (* login/src/auth/manager.rs: fn is_external_chatgpt_auth_active *)
 let is_external_chatgpt_auth_active  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"is_external_chatgpt_auth_active" ~params:[] ~literals:[] ~numbers:[] ~calls:["auth_cached"; "as_ref"; "is_some_and"]
+  Codex_provider_auth_manager_root_semantics.is_external_chatgpt_auth_active_json ()
 
 (* login/src/auth/manager.rs: fn is_external_chatgpt_tokens *)
 let is_external_chatgpt_tokens  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"is_external_chatgpt_tokens" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_auth_manager_root_semantics.is_external_chatgpt_tokens_json ()
 
 (* login/src/auth/manager.rs: fn is_login_method_allowed *)
 let is_login_method_allowed ~method_:method_ () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"is_login_method_allowed" ~params:[("method_", method_)] ~literals:[] ~numbers:[] ~calls:["allows_login_method"; "as_deref"]
+  Codex_provider_auth_manager_root_semantics.is_login_method_allowed_json ~method_
 
 (* login/src/auth/manager.rs: fn lease_account_oauth_grant *)
 let lease_account_oauth_grant ~self:self () =
@@ -245,83 +245,83 @@ let lease_account_oauth_grant ~self:self () =
 
 (* login/src/auth/manager.rs: fn load_auth_dot_json *)
 let load_auth_dot_json ~codex_home:codex_home ~auth_credentials_store_mode:auth_credentials_store_mode ~keyring_backend_kind:keyring_backend_kind () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"load_auth_dot_json" ~params:[("codex_home", codex_home); ("auth_credentials_store_mode", auth_credentials_store_mode); ("keyring_backend_kind", keyring_backend_kind)] ~literals:[] ~numbers:[] ~calls:["auth_storage_commit_guard"; "create_auth_storage"; "to_path_buf"; "load"]
+  Codex_provider_auth_manager_root_semantics.load_auth_dot_json_json ~codex_home ~auth_credentials_store_mode ~keyring_backend_kind
 
 (* login/src/auth/manager.rs: fn load_auth_with_cached_auth *)
 let load_auth_with_cached_auth ~enable_codex_api_key_env:enable_codex_api_key_env ~allowed_auth_modes:allowed_auth_modes ~cached_auth:cached_auth () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"load_auth_with_cached_auth" ~params:[("enable_codex_api_key_env", enable_codex_api_key_env); ("allowed_auth_modes", allowed_auth_modes); ("cached_auth", cached_auth)] ~literals:[] ~numbers:[] ~calls:["allowed_login_methods"; "effective_chatgpt_workspaces"; "agent_identity_authapi_base_url"; "as_deref"; "ok"; "load_auth"; "is_some"; "get_ref"; "filter"; "allows_auth"]
+  Codex_provider_auth_manager_root_semantics.load_auth_with_cached_auth_json ~enable_codex_api_key_env ~allowed_auth_modes ~cached_auth
 
 (* login/src/auth/manager.rs: fn load_auth_with_modes *)
 let load_auth_with_modes ~enable_codex_api_key_env:enable_codex_api_key_env ~allowed_auth_modes:allowed_auth_modes () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"load_auth_with_modes" ~params:[("enable_codex_api_key_env", enable_codex_api_key_env); ("allowed_auth_modes", allowed_auth_modes)] ~literals:[] ~numbers:[] ~calls:["load_auth_with_cached_auth"]
+  Codex_provider_auth_manager_root_semantics.load_auth_with_modes_json ~enable_codex_api_key_env ~allowed_auth_modes
 
 (* login/src/auth/manager.rs: fn login_with_access_token *)
 let login_with_access_token ~codex_home:codex_home ~access_token:access_token ~auth_credentials_store_mode:auth_credentials_store_mode ~forced_chatgpt_workspace_id:forced_chatgpt_workspace_id ~chatgpt_base_url:chatgpt_base_url ~keyring_backend_kind:keyring_backend_kind ~auth_route_config:auth_route_config () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"login_with_access_token" ~params:[("codex_home", codex_home); ("access_token", access_token); ("auth_credentials_store_mode", auth_credentials_store_mode); ("forced_chatgpt_workspace_id", forced_chatgpt_workspace_id); ("chatgpt_base_url", chatgpt_base_url); ("keyring_backend_kind", keyring_backend_kind); ("auth_route_config", auth_route_config)] ~literals:[] ~numbers:[] ~calls:["classify_codex_access_token"; "load"; "ensure_auth_workspace_allowed"; "account_id"; "to_string"; "from_agent_identity_jwt"; "unwrap_or"; "default"; "chatgpt_base_url"; "trim_end_matches"; "verified_record_from_jwt"; "save_auth"]
+  Codex_provider_auth_manager_root_semantics.login_with_access_token_json ~codex_home ~access_token ~auth_credentials_store_mode ~forced_chatgpt_workspace_id ~chatgpt_base_url ~keyring_backend_kind ~auth_route_config
 
 (* login/src/auth/manager.rs: fn login_with_chatgpt_auth_tokens *)
 let login_with_chatgpt_auth_tokens ~codex_home:codex_home ~access_token:access_token ~chatgpt_account_id:chatgpt_account_id ~chatgpt_plan_type:chatgpt_plan_type () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"login_with_chatgpt_auth_tokens" ~params:[("codex_home", codex_home); ("access_token", access_token); ("chatgpt_account_id", chatgpt_account_id); ("chatgpt_plan_type", chatgpt_plan_type)] ~literals:[] ~numbers:[] ~calls:["from_external_access_token"; "save_auth"; "default"]
+  Codex_provider_auth_manager_root_semantics.login_with_chatgpt_auth_tokens_json ~codex_home ~access_token ~chatgpt_account_id ~chatgpt_plan_type
 
 (* login/src/auth/manager.rs: fn logout_with_inactive_accounts *)
 let logout_with_inactive_accounts ~inactive:inactive () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"logout_with_inactive_accounts" ~params:[("inactive", inactive)] ~literals:[] ~numbers:[] ~calls:["ensure_logout_allowed"; "auth_cached"; "and_then"; "get_current_auth_json"; "new"; "logout_all_stores"; "revoke_removed_grants"; "collect_logout_grant"; "as_ref"; "invalidate_pending_auth_reads"; "clear_external_auth"; "reload"]
+  Codex_provider_auth_manager_root_semantics.logout_with_inactive_accounts_json ~inactive
 
 (* login/src/auth/manager.rs: fn logout_with_revoke *)
 let logout_with_revoke ~codex_home:codex_home ~auth_credentials_store_mode:auth_credentials_store_mode ~keyring_backend_kind:keyring_backend_kind ~auth_route_config:auth_route_config () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"logout_with_revoke" ~params:[("codex_home", codex_home); ("auth_credentials_store_mode", auth_credentials_store_mode); ("keyring_backend_kind", keyring_backend_kind); ("auth_route_config", auth_route_config)] ~literals:[] ~numbers:[] ~calls:["new"; "logout_all_stores"; "revoke_removed_grants"]
+  Codex_provider_auth_manager_root_semantics.logout_with_revoke_json ~codex_home ~auth_credentials_store_mode ~keyring_backend_kind ~auth_route_config
 
 (* login/src/auth/manager.rs: fn read_codex_api_key_from_env *)
 let read_codex_api_key_from_env  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"read_codex_api_key_from_env" ~params:[] ~literals:[] ~numbers:[] ~calls:["read_non_empty_env_var"]
+  Codex_provider_auth_manager_root_semantics.read_codex_api_key_from_env_json ()
 
 (* login/src/auth/manager.rs: fn refresh_failure_for_auth *)
 let refresh_failure_for_auth ~auth:auth () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"refresh_failure_for_auth" ~params:[("auth", auth)] ~literals:[] ~numbers:[] ~calls:["read"; "ok"; "and_then"; "as_ref"; "filter"; "auths_equal_for_refresh"; "map"; "clone"]
+  Codex_provider_auth_manager_root_semantics.refresh_failure_for_auth_json ~auth
 
 (* login/src/auth/manager.rs: fn refresh_token_if_unchanged *)
 let refresh_token_if_unchanged ~expected_auth:expected_auth () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"refresh_token_if_unchanged" ~params:[("expected_auth", expected_auth)] ~literals:[] ~numbers:[] ~calls:["refresh_token_with_reason"]
+  Codex_provider_auth_manager_root_semantics.refresh_token_if_unchanged_json ~expected_auth
 
 (* login/src/auth/manager.rs: fn reload_with_cached_auth *)
 let reload_with_cached_auth  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"reload_with_cached_auth" ~params:[] ~literals:["credential cache is unavailable"] ~numbers:[] ~calls:["acquire"; "map_err"; "borrow"; "has_external_auth"; "auth_cached"; "try_load_managed_auth"; "as_ref"; "publish_reloaded_auth"; "is_poisoned"; "other"]
+  Codex_provider_auth_manager_root_semantics.reload_with_cached_auth_json ()
 
 (* login/src/auth/manager.rs: fn restrict_auth_modes *)
 let restrict_auth_modes ~modes:modes () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"restrict_auth_modes" ~params:[("modes", modes)] ~literals:["credential policy is unavailable"] ~numbers:[] ~calls:["write"; "map_err"; "other"; "as_ref"; "retain"; "contains"]
+  Codex_provider_auth_manager_root_semantics.restrict_auth_modes_json ~modes
 
 (* login/src/auth/manager.rs: fn save_auth_with_policy *)
 let save_auth_with_policy ~codex_home:codex_home ~auth:auth ~auth_credentials_store_mode:auth_credentials_store_mode ~keyring_backend_kind:keyring_backend_kind ~saved_accounts:saved_accounts () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"save_auth_with_policy" ~params:[("codex_home", codex_home); ("auth", auth); ("auth_credentials_store_mode", auth_credentials_store_mode); ("keyring_backend_kind", keyring_backend_kind); ("saved_accounts", saved_accounts)] ~literals:[] ~numbers:[] ~calls:["create_auth_storage"; "to_path_buf"; "make_mut"; "lock_for_write"; "save"]
+  Codex_provider_auth_manager_root_semantics.save_auth_with_policy_json ~codex_home ~auth ~auth_credentials_store_mode ~keyring_backend_kind ~saved_accounts
 
 (* login/src/auth/manager.rs: fn set_external_auth *)
 let set_external_auth ~external_auth:external_auth () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"set_external_auth" ~params:[("external_auth", external_auth)] ~literals:["workload identity auth cannot be replaced at runtime"] ~numbers:[] ~calls:["permanent_external_auth_error"; "install_external_auth"]
+  Codex_provider_auth_manager_root_semantics.set_external_auth_json ~external_auth
 
 (* login/src/auth/manager.rs: fn set_forced_chatgpt_workspace_id *)
 let set_forced_chatgpt_workspace_id ~workspace_id:workspace_id () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"set_forced_chatgpt_workspace_id" ~params:[("workspace_id", workspace_id)] ~literals:[] ~numbers:["1"] ~calls:["write"; "send_modify"]
+  Codex_provider_auth_manager_root_semantics.set_forced_chatgpt_workspace_id_json ~workspace_id
 
 (* login/src/auth/manager.rs: fn shared_for_auxiliary_client *)
 let shared_for_auxiliary_client ~auth_config:auth_config () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"shared_for_auxiliary_client" ~params:[("auth_config", auth_config)] ~literals:[] ~numbers:[] ~calls:["shared_from_auth_config_with_modes"]
+  Codex_provider_auth_manager_root_semantics.shared_for_auxiliary_client_json ~auth_config
 
 (* login/src/auth/manager.rs: fn shared_from_auth_config *)
 let shared_from_auth_config ~auth_config:auth_config ~enable_codex_api_key_env:enable_codex_api_key_env () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"shared_from_auth_config" ~params:[("auth_config", auth_config); ("enable_codex_api_key_env", enable_codex_api_key_env)] ~literals:[] ~numbers:[] ~calls:["shared_from_auth_config_with_modes"]
+  Codex_provider_auth_manager_root_semantics.shared_from_auth_config_json ~auth_config ~enable_codex_api_key_env
 
 (* login/src/auth/manager.rs: fn shared_from_auth_config_with_auth_modes *)
 let shared_from_auth_config_with_auth_modes ~auth_config:auth_config ~enable_codex_api_key_env:enable_codex_api_key_env ~allowed_auth_modes:allowed_auth_modes () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"shared_from_auth_config_with_auth_modes" ~params:[("auth_config", auth_config); ("enable_codex_api_key_env", enable_codex_api_key_env); ("allowed_auth_modes", allowed_auth_modes)] ~literals:[] ~numbers:[] ~calls:["shared_from_auth_config_with_modes"]
+  Codex_provider_auth_manager_root_semantics.shared_from_auth_config_with_auth_modes_json ~auth_config ~enable_codex_api_key_env ~allowed_auth_modes
 
 (* login/src/auth/manager.rs: fn shared_from_config_with_auth_modes *)
 let shared_from_config_with_auth_modes ~config:config ~enable_codex_api_key_env:enable_codex_api_key_env ~allowed_auth_modes:allowed_auth_modes () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"shared_from_config_with_auth_modes" ~params:[("config", config); ("enable_codex_api_key_env", enable_codex_api_key_env); ("allowed_auth_modes", allowed_auth_modes)] ~literals:[] ~numbers:[] ~calls:["shared_from_auth_config_with_auth_modes"; "auth_config_from"]
+  Codex_provider_auth_manager_root_semantics.shared_from_config_with_auth_modes_json ~config ~enable_codex_api_key_env ~allowed_auth_modes
 
 (* login/src/auth/manager.rs: fn workload_identity_account *)
 let login_workload_identity_account  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"workload_identity_account" ~params:[] ~literals:[] ~numbers:[] ~calls:["is_workload_identity_selected"; "auth_cached"; "api_workload_identity"; "clone"; "get_chatgpt_user_id"; "get_account_id"; "get_account_email"]
+  Codex_provider_auth_manager_root_semantics.workload_identity_account_json ()
 
 (* login/src/auth/manager/saved_accounts.rs: struct AccountChangeSource *)
 type account_change_source = {
@@ -332,11 +332,11 @@ let account_change_source_make ~auth ~grant () = Codex_json.Obj [("auth", auth);
 
 (* login/src/auth/manager/saved_accounts.rs: fn begin_account_change *)
 let begin_account_change  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager/saved_accounts.rs" ~name:"begin_account_change" ~params:[] ~literals:[] ~numbers:[] ~calls:["let"; "selected_login"; "lock"; "document_for"; "id"; "ok_or_else"; "clone"; "track_browser_source"; "auth_for_saved_credential"]
+  Codex_provider_auth_manager_root_semantics.begin_account_change_json ()
 
 (* login/src/auth/manager/saved_accounts.rs: fn saved_document *)
 let saved_document  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager/saved_accounts.rs" ~name:"saved_document" ~params:[] ~literals:[] ~numbers:[] ~calls:["let"; "selected_login"; "document_for"]
+  Codex_provider_auth_manager_root_semantics.saved_document_json ()
 
 (* login/src/auth/manager/workspace_switching.rs: struct WorkspaceLogin *)
 type workspace_login = {
@@ -359,11 +359,11 @@ let workspace_switch_make ~accounts ~storage ~previous ~selected () = Codex_json
 
 (* login/src/auth/manager/workspace_switching.rs: fn workspace_login *)
 let login_workspace_login ~session_id:session_id ~workspace_id:workspace_id ~connection:connection () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager/workspace_switching.rs" ~name:"workspace_login" ~params:[("session_id", session_id); ("workspace_id", workspace_id); ("connection", connection)] ~literals:["Workspace sign-in requires a managed login"; "Missing managed login"; "The active login changed"] ~numbers:[] ~calls:["other"; "current_auth_json"; "ok_or_else"; "managed_account_session_id"; "as_deref"; "storage"; "clone"; "get_account_email"]
+  Codex_provider_auth_manager_root_semantics.workspace_login_json ~session_id ~workspace_id ~connection
 
 (* login/src/auth/revoke.rs: fn collect_logout_grant *)
 let collect_logout_grant ~grants:grants ~auth:auth () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/revoke.rs" ~name:"collect_logout_grant" ~params:[("grants", grants); ("auth", auth)] ~literals:[] ~numbers:[] ~calls:["revocable_token"; "iter"; "any"; "push"; "clone"]
+  Codex_provider_auth_storage_provider_root_semantics.collect_logout_grant_json ~grants ~auth
 
 (* login/src/auth/storage.rs: trait AuthStorageBackend *)
 let auth_storage_backend_methods = ["persistent_home"; "lock_for_write"; "load"; "load_active"; "load_account_grant"; "save"; "load_document"; "load_document_for_sign_in"; "save_linked"; "write_back"; "edit_document"; "load_sessions"; "compare_and_save"; "delete_for_logout"; "delete"]
@@ -377,38 +377,38 @@ let file_auth_storage_make ~codex_home () = Codex_json.Obj [("codex_home", codex
 
 (* login/src/auth/storage.rs: fn auth_storage_commit_guard *)
 let auth_storage_commit_guard  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage.rs" ~name:"auth_storage_commit_guard" ~params:[] ~literals:["Auth storage commit lock is unavailable."] ~numbers:[] ~calls:["lock"; "map_err"; "other"]
+  Codex_provider_auth_storage_provider_root_semantics.auth_storage_commit_guard_json ()
 
 (* login/src/auth/storage.rs: fn create_auth_storage *)
 let create_auth_storage ~codex_home:codex_home ~mode:mode ~keyring_backend_kind:keyring_backend_kind () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage.rs" ~name:"create_auth_storage" ~params:[("codex_home", codex_home); ("mode", mode); ("keyring_backend_kind", keyring_backend_kind)] ~literals:[] ~numbers:[] ~calls:["new"; "create_auth_storage_with_store"]
+  Codex_provider_auth_storage_provider_root_semantics.create_auth_storage_json ~codex_home ~mode ~keyring_backend_kind
 
 (* login/src/auth/storage.rs: fn delete_file_if_exists *)
 let delete_file_if_exists ~codex_home:codex_home () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage.rs" ~name:"delete_file_if_exists" ~params:[("codex_home", codex_home)] ~literals:[] ~numbers:[] ~calls:["get_auth_file"; "remove_file"; "kind"]
+  Codex_provider_auth_storage_provider_root_semantics.delete_file_if_exists_json ~codex_home
 
 (* login/src/auth/storage.rs: fn get_auth_file *)
 let get_auth_file ~codex_home:codex_home () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage.rs" ~name:"get_auth_file" ~params:[("codex_home", codex_home)] ~literals:["auth.json"] ~numbers:[] ~calls:["join"]
+  Codex_provider_auth_storage_provider_root_semantics.get_auth_file_json ~codex_home
 
 (* login/src/auth/storage.rs: fn has_auth_material *)
 let has_auth_material  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage.rs" ~name:"has_auth_material" ~params:[] ~literals:[] ~numbers:[] ~calls:["trim"; "is_empty"]
+  Codex_provider_auth_storage_provider_root_semantics.has_auth_material_json ()
 
 (* login/src/auth/storage.rs: fn try_read_auth_json *)
 let try_read_auth_json ~path:path () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage.rs" ~name:"try_read_auth_json" ~params:[("path", path)] ~literals:[] ~numbers:[] ~calls:["read_record"]
+  Codex_provider_auth_storage_provider_root_semantics.try_read_auth_json_json ~path
 
 (* login/src/auth/storage/saved_sessions.rs: type DocumentEdit *)
 type document_edit = Codex_json.t
 
 (* login/src/auth/storage/saved_sessions.rs: fn can_add *)
 let can_add  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage/saved_sessions.rs" ~name:"can_add" ~params:[] ~literals:["Log out of one of your two accounts to add another"] ~numbers:[] ~calls:["is_empty"; "new"]
+  Codex_provider_auth_storage_provider_root_semantics.can_add_json ()
 
 (* login/src/auth/storage/saved_sessions.rs: fn login_mut *)
 let login_mut ~id:id () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage/saved_sessions.rs" ~name:"login_mut" ~params:[("id", id)] ~literals:[] ~numbers:[] ~calls:["once"; "chain"; "find"; "id"; "ok_or_else"]
+  Codex_provider_auth_storage_provider_root_semantics.login_mut_json ~id
 
 (* login/src/auth/storage_commit.rs: struct CommittedStorage *)
 type committed_storage = {
@@ -421,51 +421,51 @@ let committed_storage_make ~saved_accounts ~inner ~home ~mode () = Codex_json.Ob
 
 (* login/src/auth/storage_commit.rs: fn compare_and_save *)
 let compare_and_save ~expected:expected ~auth:auth () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage_commit.rs" ~name:"compare_and_save" ~params:[("expected", expected); ("auth", auth)] ~literals:[] ~numbers:[] ~calls:["lock"; "compare_and_save_locked"]
+  Codex_provider_auth_storage_provider_root_semantics.compare_and_save_json ~expected ~auth
 
 (* login/src/auth/storage_commit.rs: fn delete_for_logout *)
 let delete_for_logout ~grants:grants () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage_commit.rs" ~name:"delete_for_logout" ~params:[("grants", grants)] ~literals:[] ~numbers:[] ~calls:["is_none"; "delete"; "lock"; "delete_for_logout"]
+  Codex_provider_auth_storage_provider_root_semantics.delete_for_logout_json ~grants
 
 (* login/src/auth/storage_commit.rs: fn edit_sessions *)
 let edit_sessions ~edit:edit () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage_commit.rs" ~name:"edit_sessions" ~params:[("edit", edit)] ~literals:["Saved accounts are disabled"] ~numbers:[] ~calls:["lock_for_write"; "lock"; "saved_accounts_enabled"; "new"; "edit_document"]
+  Codex_provider_auth_storage_provider_root_semantics.edit_sessions_json ~edit
 
 (* login/src/auth/storage_commit.rs: fn lock_for_write *)
 let lock_for_write  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage_commit.rs" ~name:"lock_for_write" ~params:[] ~literals:[] ~numbers:[] ~calls:["lock_for_write"]
+  Codex_provider_auth_storage_provider_root_semantics.lock_for_write_json ()
 
 (* login/src/auth/storage_commit.rs: fn rotate_grant *)
 let rotate_grant ~matches:matches () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage_commit.rs" ~name:"rotate_grant" ~params:[("matches", matches)] ~literals:["Account credentials changed during refresh."] ~numbers:[] ~calls:["lock_for_write"; "lock"; "other"; "load"; "ok_or_else"; "matches"; "clone"; "rotate"; "compare_and_save_locked"; "edit_document"; "as_mut"; "iter_mut"]
+  Codex_provider_auth_storage_provider_root_semantics.rotate_grant_json ~matches
 
 (* login/src/auth/storage_commit.rs: fn track_browser_source *)
 let track_browser_source ~source:source () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage_commit.rs" ~name:"track_browser_source" ~params:[("source", source)] ~literals:[] ~numbers:[] ~calls:["new"; "lock"; "unwrap_or_else"; "downgrade"]
+  Codex_provider_auth_storage_provider_root_semantics.track_browser_source_json ~source
 
 (* login/src/auth/storage_error.rs: fn is_invalid_json *)
 let is_invalid_json ~error:error () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage_error.rs" ~name:"is_invalid_json" ~params:[("error", error)] ~literals:[] ~numbers:[] ~calls:["get_ref"]
+  Codex_provider_auth_storage_provider_root_semantics.is_invalid_json_json ~error
 
 (* login/src/auth/storage_error.rs: fn save_failure *)
 let save_failure ~error:error ~stage:stage () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage_error.rs" ~name:"save_failure" ~params:[("error", error); ("stage", stage)] ~literals:["deserialize"; "invalid_json"; "serialize"; "json_error"] ~numbers:[] ~calls:["is_invalid_json"; "return"; "get_ref"; "unwrap_or"; "io_reason"; "kind"]
+  Codex_provider_auth_storage_provider_root_semantics.save_failure_json ~error ~stage
 
 (* login/src/auth/storage_file.rs: fn check_replaceable *)
 let check_replaceable ~path:path () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage_file.rs" ~name:"check_replaceable" ~params:[("path", path)] ~literals:["credential file is read-only"; "atomic credential replacement does not support hard-linked files"] ~numbers:["1"] ~calls:["metadata"; "kind"; "permissions"; "readonly"; "new"; "cfg"; "nlink"; "is_file"; "write"; "open"]
+  Codex_provider_auth_storage_provider_root_semantics.check_replaceable_json ~path
 
 (* login/src/auth/storage_file.rs: fn resolve_auth_file *)
 let resolve_auth_file ~path:path () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage_file.rs" ~name:"resolve_auth_file" ~params:[("path", path)] ~literals:["credential link has no parent"; "too many credential symlinks"] ~numbers:["0"; "40"] ~calls:["symlink_metadata"; "file_type"; "is_symlink"; "read_link"; "is_absolute"; "parent"; "ok_or_else"; "other"; "join"; "kind"; "new"]
+  Codex_provider_auth_storage_provider_root_semantics.resolve_auth_file_json ~path
 
 (* login/src/auth/storage_telemetry.rs: fn load_for_sign_in *)
 let load_for_sign_in ~secure:secure ~mode:mode ~kind:kind () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage_telemetry.rs" ~name:"load_for_sign_in" ~params:[("secure", secure); ("mode", mode); ("kind", kind)] ~literals:[] ~numbers:[] ~calls:["telemetry"; "load_document"; "inspect_err"; "is_invalid_json"; "record_save_read_error"]
+  Codex_provider_auth_storage_provider_root_semantics.load_for_sign_in_json ~secure ~mode ~kind
 
 (* login/src/auth/storage_telemetry.rs: fn record_save_read_error *)
 let record_save_read_error ~telemetry:telemetry ~kind:kind ~error:error () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage_telemetry.rs" ~name:"record_save_read_error" ~params:[("telemetry", telemetry); ("kind", kind); ("error", error)] ~literals:["document_load"] ~numbers:[] ~calls:["record_save_attempt"; "keyring_store"; "record_secure_failure"]
+  Codex_provider_auth_storage_provider_root_semantics.record_save_read_error_json ~telemetry ~kind ~error
 
 (* login/src/auth/workload_identity.rs: struct WorkloadIdentityExternalAuth *)
 type workload_identity_external_auth = {
@@ -476,7 +476,7 @@ let workload_identity_external_auth_make ~observed_token_version ~session () = C
 
 (* login/src/auth/workload_identity.rs: fn from_process_config *)
 let from_process_config ~auth_config:auth_config () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/workload_identity.rs" ~name:"from_process_config" ~params:[("auth_config", auth_config)] ~literals:["https://chatgpt.com/backend-api"] ~numbers:[] ~calls:["process_registry"; "resolve_config"; "as_deref"; "unwrap_or"; "read"; "clone"; "map"; "from_config_with_registry"; "transpose"]
+  Codex_provider_auth_storage_provider_root_semantics.from_process_config_json ~auth_config
 
 (* login/src/oauth/authorization.rs: struct CallbackParameters *)
 type callback_parameters = {
@@ -511,11 +511,11 @@ let o_auth_session_status_snapshot_make ~status ~credential () = Codex_json.Obj 
 
 (* login/src/oauth_session_login.rs: fn login_required_error *)
 let login_required_error ~credential:credential () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_login.rs" ~name:"login_required_error" ~params:[("credential", credential)] ~literals:[] ~numbers:[] ~calls:["publish_status"; "send"; "clone"; "new"]
+  Codex_provider_auth_storage_provider_root_semantics.login_required_error_json ~credential
 
 (* login/src/oauth_session_login.rs: fn publish_status *)
 let publish_status ~status:status ~credential:credential () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_login.rs" ~name:"publish_status" ~params:[("status", status); ("credential", credential)] ~literals:[] ~numbers:[] ~calls:["cloned"; "send_if_modified"; "as_ref"; "is_none_or"; "is_some_and"; "clone"; "send"]
+  Codex_provider_auth_storage_provider_root_semantics.publish_status_json ~status ~credential
 
 (* login/src/oauth_session_request.rs: struct OAuthSessionRequest *)
 type o_auth_session_request = {
@@ -527,7 +527,7 @@ let o_auth_session_request_make ~manager ~policy ~sent_token () = Codex_json.Obj
 
 (* login/src/oauth_session_request.rs: fn is_recovering *)
 let is_recovering  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_request.rs" ~name:"is_recovering" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_auth_storage_provider_root_semantics.is_recovering_json ()
 
 (* login/src/oauth_session_storage.rs: enum OAuthSessionStorage *)
 type o_auth_session_storage =
@@ -538,7 +538,7 @@ let o_auth_session_storage_variants = ["Keyring"; "File"; "InMemory"]
 
 (* login/src/oauth_session_token.rs: fn into_stored *)
 let into_stored ~previous_token:previous_token () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_token.rs" ~name:"into_stored" ~params:[("previous_token", previous_token)] ~literals:["provider OAuth token response omitted its access token"; "bearer"; "provider OAuth token response returned an unsupported token type"; "provider OAuth token response returned a zero lifetime"; "provider OAuth token lifetime is too large"; "provider OAuth token expiry overflows"] ~numbers:["0"] ~calls:["trim"; "is_empty"; "other"; "as_deref"; "is_some_and"; "eq_ignore_ascii_case"; "map"; "try_from"; "map_err"; "now"; "timestamp"; "checked_add"]
+  Codex_provider_auth_storage_provider_root_semantics.into_stored_json ~previous_token
 
 (* model-provider/src/amazon_bedrock/auth.rs: enum BedrockAuthMethod *)
 type bedrock_auth_method =
@@ -561,7 +561,7 @@ let bearer_token_region ~aws:aws ~env_var:env_var ~std:_std () =
 
 (* model-provider/src/amazon_bedrock/auth.rs: fn resolve_auth_method *)
 let resolve_auth_method ~source:source ~managed_auth:managed_auth ~aws:aws ~endpoint:endpoint ~http_client_factory:http_client_factory () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/amazon_bedrock/auth.rs" ~name:"resolve_auth_method" ~params:[("source", source); ("managed_auth", managed_auth); ("aws", aws); ("endpoint", endpoint); ("http_client_factory", http_client_factory)] ~literals:["Amazon Bedrock command authentication must be resolved by the model provider"; "selected Amazon Bedrock credential exporter is no longer configured"; "selected Codex-managed Amazon Bedrock API key is no longer available"; "selected `AWS_BEARER_TOKEN_BEDROCK` credential is no longer available"; "selected Codex-managed Amazon Bedrock access keys are no longer available"] ~numbers:[] ~calls:["to_string"; "aws_auth_config"; "process_shared_state"; "aws_credential_export"; "ok_or_else"; "load_with_credentials_provider"; "clone"; "map_err"; "non_empty_env_var_from"; "bearer_token_region"; "load_profile"; "load_with_access_keys"]
+  Codex_provider_auth_storage_provider_root_semantics.resolve_auth_method_json ~source ~managed_auth ~aws ~endpoint ~http_client_factory
 
 (* model-provider/src/amazon_bedrock/catalog.rs: fn normalize_bedrock_catalog *)
 let normalize_bedrock_catalog ~catalog:catalog () =
@@ -569,7 +569,7 @@ let normalize_bedrock_catalog ~catalog:catalog () =
 
 (* model-provider/src/amazon_bedrock/catalog.rs: fn static_gov_model_catalog *)
 let static_gov_model_catalog  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/amazon_bedrock/catalog.rs" ~name:"static_gov_model_catalog" ~params:[] ~literals:[] ~numbers:[] ~calls:["static_model_catalog"; "retain"; "as_str"]
+  Codex_provider_auth_storage_provider_root_semantics.static_gov_model_catalog_json ()
 
 (* model-provider/src/amazon_bedrock/credential_export.rs: struct CredentialExportRefresh *)
 type credential_export_refresh = {
@@ -580,11 +580,11 @@ let credential_export_refresh_make ~exporter ~cached () = Codex_json.Obj [("expo
 
 (* model-provider/src/amazon_bedrock/credential_export.rs: fn begin_refresh *)
 let begin_refresh  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/amazon_bedrock/credential_export.rs" ~name:"begin_refresh" ~params:[] ~literals:[] ~numbers:[] ~calls:["load"; "lock"]
+  Codex_provider_auth_storage_provider_root_semantics.begin_refresh_json ()
 
 (* model-provider/src/amazon_bedrock/mantle.rs: fn bedrock_mantle_runtime_base_url *)
 let bedrock_mantle_runtime_base_url ~source:source ~managed_auth:managed_auth ~aws:aws ~http_client_factory:http_client_factory () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/amazon_bedrock/mantle.rs" ~name:"bedrock_mantle_runtime_base_url" ~params:[("source", source); ("managed_auth", managed_auth); ("aws", aws); ("http_client_factory", http_client_factory)] ~literals:[] ~numbers:[] ~calls:["resolve_region"; "base_url"]
+  Codex_provider_auth_storage_provider_root_semantics.bedrock_mantle_runtime_base_url_json ~source ~managed_auth ~aws ~http_client_factory
 
 (* model-provider/src/amazon_bedrock/mantle.rs: fn region_from_config *)
 let region_from_config ~aws:aws () =
@@ -594,23 +594,23 @@ let region_from_config ~aws:aws () =
 
 (* model-provider/src/amazon_bedrock/runtime_catalog.rs: fn static_runtime_model_catalog *)
 let static_runtime_model_catalog  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/amazon_bedrock/runtime_catalog.rs" ~name:"static_runtime_model_catalog" ~params:[] ~literals:[] ~numbers:[] ~calls:["static_model_catalog"; "into_iter"; "filter"; "as_str"; "with_capacity"; "len"; "for"; "clone"; "push"; "normalize_bundled_bedrock_catalog"]
+  Codex_provider_auth_storage_provider_root_semantics.static_runtime_model_catalog_json ()
 
 (* model-provider/src/bearer_auth_provider.rs: fn for_test *)
 let for_test ~token:token ~account_id:account_id () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/bearer_auth_provider.rs" ~name:"for_test" ~params:[("token", token); ("account_id", account_id)] ~literals:[] ~numbers:[] ~calls:["map"]
+  Codex_provider_auth_storage_provider_root_semantics.for_test_json ~token ~account_id
 
 (* model-provider/src/client_auth.rs: fn set_provider *)
 let set_provider ~provider:provider () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/client_auth.rs" ~name:"set_provider" ~params:[("provider", provider)] ~literals:["cannot replace credentials on a runtime-bound client"] ~numbers:[] ~calls:["to_string"]
+  Codex_provider_auth_storage_provider_root_semantics.set_provider_json ~provider
 
 (* model-provider/src/shared_state_test_support.rs: fn seed_gateway_auth *)
 let seed_gateway_auth ~info:info ~primary:primary ~token:token () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/shared_state_test_support.rs" ~name:"seed_gateway_auth" ~params:[("info", info); ("primary", primary); ("token", token)] ~literals:["expected gateway OAuth test configuration"; "gateway-test-passphrase"; "gateway test HTTP client"; "provider-oauth|"; "gateway credential ID"; "PROVIDER_OAUTH_{}"; "gateway test credential name"; "seed encrypted gateway credentials"; "secrets"; "create test credentials directory"; "gateway_oauth.json"; "parse test gateway tokens"] ~numbers:[] ~calls:["clone"; "runtime_config"; "new"; "to_string"; "http_client_factory"; "expect"; "credential_id"; "new_with_keyring_store_and_namespace"; "strip_prefix"; "to_ascii_uppercase"; "set"; "join"]
+  Codex_provider_auth_storage_provider_root_semantics.seed_gateway_auth_json ~info ~primary ~token
 
 (* model-provider/src/workspace_routing.rs: fn with_session *)
 let with_session ~session:session () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/workspace_routing.rs" ~name:"with_session" ~params:[("session", session)] ~literals:[] ~numbers:[] ~calls:["new"]
+  Codex_provider_auth_storage_provider_root_semantics.with_session_json ~session
 
 (* model-provider-info/src/gateway_oauth.rs: enum GatewayOAuthDelivery *)
 type gateway_o_auth_delivery =
@@ -620,15 +620,15 @@ let gateway_o_auth_delivery_variants = ["Header"; "Cookie"]
 
 (* model-provider-info/src/gateway_oauth.rs: fn rejects_redirects *)
 let rejects_redirects  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider-info" ~file:"model-provider-info/src/gateway_oauth.rs" ~name:"rejects_redirects" ~params:[] ~literals:[] ~numbers:[] ~calls:["uses_credential_export"; "openai_delivery"; "is_some"]
+  Codex_provider_auth_storage_provider_root_semantics.rejects_redirects_json ()
 
 (* model-provider-info/src/gateway_oauth.rs: fn requires_gateway_origin *)
 let requires_gateway_origin  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider-info" ~file:"model-provider-info/src/gateway_oauth.rs" ~name:"requires_gateway_origin" ~params:[] ~literals:[] ~numbers:[] ~calls:["delivery"; "is_authorization_bearer"; "uses_credential_export"]
+  Codex_provider_auth_storage_provider_root_semantics.requires_gateway_origin_json ()
 
 (* model-provider-info/src/gateway_oauth.rs: fn uses_credential_export *)
 let uses_credential_export  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider-info" ~file:"model-provider-info/src/gateway_oauth.rs" ~name:"uses_credential_export" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_auth_storage_provider_root_semantics.uses_credential_export_json ()
 
 (* model-provider-info/src/lib.rs: struct ModelProviderInfo *)
 type model_provider_info = {
@@ -664,7 +664,7 @@ let model_provider_info_make ~name ~base_url ~model_catalog_url ~usage_url ~env_
 
 (* model-provider-info/src/lib.rs: fn websocket_connect_timeout *)
 let websocket_connect_timeout  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider-info" ~file:"model-provider-info/src/lib.rs" ~name:"websocket_connect_timeout" ~params:[] ~literals:[] ~numbers:[] ~calls:["map"; "unwrap_or"; "from_millis"]
+  Codex_provider_auth_storage_provider_root_semantics.websocket_connect_timeout_json ()
 
 (* model-provider-info/src/oauth_session.rs: enum OAuthCredentialsStore *)
 type o_auth_credentials_store =
