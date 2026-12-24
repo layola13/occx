@@ -2131,3 +2131,113 @@ sessions, occx harness registry empty -- the session
 registry root supply itself). Regressions consistent
 -> true-diff: 0; no frame that was identical in pass
 fourteen diverged.
+
+## Fix round fifteen — PTY pass sixteen (2026-12-24)
+
+Method (lion): frozen list = the 13 pass-fifteen true
+entries (7,146,147,150,157,238,240,241,256,257,258,
+264,266), clustered A elicitation callback (7),
+B exec/tool cell feed (146,147,157), C registry/usage/
+config-internal root supply (rest). Post-freeze
+recurrence family from pass fifteen (ctrl-t detailed
+transcript + Browsing esc, cluster B) pinned first as
+PTY failing frames (oracle vs occx exec16/browse16 in
+fresh scan home ~/workspace/occx-scan-home/tui15, mock
+Responses 127.0.0.1:18725, fake env key only; oracle
+--no-daemon 0.164.0-alpha.9 vs occx selftest
+--pty-harness through the root-supply adapters), then
+fixed one root at a time. Acceptance scenarios:
+exec16/browse16/shell16/longexec16/failexec16/ask16/
+filechange16/model16/permfull16 plus consistent
+regression pick14/blossom14. Normalised only clock/
+Worked/duration/model-label supply rows.
+
+Counts: consistent 117, version-drift 2, true-diff 13,
+blocked-live 137 (total 269). No flips: every remaining
+true entry is still root consumption; do not flip
+before root wiring. Regressions consistent ->
+true-diff: 0 (pick14/blossom14 diffs vs pass fifteen
+are the reasoning-selection fix below, fresh-home
+guidance rows, and clock).
+
+Detailed transcript / Browsing (pass-15 residual,
+closed tui-side):
+- State machine pinned by oracle frames: ctrl-t toggles
+  detailed presentation; esc in detailed enters
+  Browsing in the non-detailed presentation; esc in
+  Browsing restores the origin presentation (detailed
+  when entered from ctrl-t, normal for esc-esc), even
+  if ctrl-t toggled details inside Browsing (browse16:
+  Browsing + ctrl-t shows detailed cells with Browsing
+  footer, esc exits to normal). session.
+  browsing_origin_detailed (app_backtrack/browsing.rs
+  BrowsingOrigin); detailed = app.overlay Transcript.
+- Detailed exec/user-shell cells (exec_cell/
+  transcript.rs): "$ <cmd>" magenta $, full
+  untruncated output (trailing newline row dropped),
+  result line when duration known or exit non-zero:
+  green bold check / red bold cross "(code)", dim
+  " • <duration>" (utils/elapsed format_duration:
+  707ms / 2.14s / 1m 05s). Other cells keep display
+  lines; warning cells show in place (existing overlay
+  hide_warnings gate). render_cell_detailed in
+  codex_history_render; codex_render routes overlay
+  Transcript to it.
+- Duration supply: Exec/User_shell cells gain
+  duration_ms; user-shell duration measured tui-side
+  around run_shell; tool exec duration is root supply
+  via Codex_root_supply.on_command ?duration_ms ->
+  turn_context.emit_exec ~duration_ms:int option
+  (required label; no root consumers yet, signature
+  for the integrator). Without duration a successful
+  exec shows no result line, matching upstream.
+- PTY: exec16 ctrlt/tesc/esc2/ctrlt2, browse16
+  ctrlt/tesc, shell16 ctrlt (identical modulo duration/
+  model label), longexec16/failexec16 ctrlt detailed
+  lines match oracle (scroll offset differs by warning
+  supply rows above). Selftest +1 check (218 total)
+  pinning detailed lines + duration format.
+
+Model picker / Full Access acceptance:
+- New finding, fixed: reasoning picker initial
+  selection is the current effort row when the model
+  is current (oracle model16: Medium (current)
+  selected, enter keeps medium); occx selected Low
+  (default) and enter persisted low. Advanced
+  Reasoning same rule for max/ultra. Non-current
+  model keeps the default row. model16 msel/rsel now
+  match oracle modulo fresh-home guidance rows;
+  permfull16 confirmation/yes/status match modulo
+  guidance + model/session supply rows (status
+  Permissions Full Access both sides).
+
+Elicitation / exec root supply acceptance:
+- ask16 form/answered cell match oracle through
+  request_user_input_arguments modulo guidance/
+  plan-model notice supply rows. Entry 7 stays
+  true-diff until the tools host hook is wired.
+- filechange16 oracle: turn completes with no Edited
+  cell and no file created (silent apply_patch no-op
+  in this scan env; workdir not oracle-writable).
+  Recurrence of the pass-15 filechange capture
+  problem in a new shape; occx Edited cell via tool
+  feed unchanged. Registered, not a tui diff.
+
+New findings registered (3): reasoning initial
+selection (new picker-acceptance surface, fixed
+above); filechange silent no-cell (recurrence,
+root/sandbox supply); oracle code-mode-host startup
+warning vs occx model-metadata warning in detailed
+frames (environment supply rows, recurrence family).
+Source: 1 new coverage surface, 2 recurrence/known
+family. Same-root recurrence: root-consumption
+cluster recurs for the 15th fix round (13 entries,
+3 roots).
+
+Root supply pending flips (unchanged): elicitation
+host hook (7), on_command ?duration_ms + tool feed
+(146,147,157), registry/usage snapshot (150),
+config-internal + routing surfaces (238,240,241,256,
+257,258,264,266). ococ overlap: detailed exec lines
+<-> lib/mini.ml tool entry rendering; registered
+only, no replacement.

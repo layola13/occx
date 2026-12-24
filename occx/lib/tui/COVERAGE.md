@@ -4091,3 +4091,22 @@ standing instruction.
   the root-supply contract with a fake turn_context;
   --pty-harness prompt-sensitive through the adapters
   (ask/exec/failexec/emptyexec/filechange).
+
+### Fix round fifteen (pass sixteen)
+
+- codex_history_render: render_cell_detailed +
+  format_duration_ms (detailed exec "$ cmd" / full
+  output / check-cross result line).
+- codex_history_cell: Exec/User_shell duration_ms.
+- codex_render: overlay Transcript routes to detailed
+  cell lines. codex_session_state/entry:
+  browsing_origin_detailed. codex_interactive_session:
+  esc detailed -> Browsing (origin detailed), esc
+  Browsing restores origin, ctrl-t toggles details
+  inside Browsing, user-shell duration measured,
+  emit_exec ~duration_ms.
+- codex_root_supply: on_command ?duration_ms.
+- codex_local_dispatch: reasoning/advanced picker
+  initial selection = current effort row.
+- codex_tui_selftest: +1 check (218 total); harness
+  exec branches pass ~duration_ms:707 supply.

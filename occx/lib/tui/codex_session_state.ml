@@ -53,6 +53,7 @@ type turn_context = {
   emit_delta : string -> unit;
   emit_cell : Codex_history_cell.cell -> unit;
   emit_exec :
+    duration_ms:int option ->
     command:string -> output:string -> exit_code:int -> unit;
     (* exec tool cell supply (entry 157/146): the root
        turn runner calls this per exec_command result
@@ -238,6 +239,12 @@ type session = {
   mutable elicitation_active : bool;
   mutable pending_review : string option;
   mutable browsing : bool;
+  mutable browsing_origin_detailed : bool;
+    (* presentation to restore when browsing cancels
+       (app_backtrack/browsing.rs BrowsingOrigin): esc
+       from detailed enters browsing non-detailed and
+       esc back restores detailed; esc-esc browsing
+       origin is the normal presentation *)
   mutable side_mode : bool;
   mutable saved_main_chat : Codex_chatwidget.t option;
   mutable saved_warnings :

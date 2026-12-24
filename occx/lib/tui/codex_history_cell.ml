@@ -26,11 +26,16 @@ type cell =
       command : string;
       output : string;
       status : exec_status;
+      duration_ms : int option;
+        (* detailed transcript result line (exec_cell/
+           transcript.rs); None until root supply passes
+           the measured command duration *)
     }
   | User_shell of {
       command : string;
       output : string;
       status : exec_status;
+      duration_ms : int option;
     } (* !cmd typed by the user: "You ran ..." cell *)
   | Exec_group of {
       calls : (string * string * exec_status) list;

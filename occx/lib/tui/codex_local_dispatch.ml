@@ -108,10 +108,24 @@ let reasoning_picker model_id model_label =
        then " (current)"
        else "")
   in
+  (* initial selection is the current effort row when
+     this model is current (oracle model16 msel frame:
+     Medium (current) selected, enter keeps medium);
+     otherwise the default row *)
+  let selected_of efforts =
+    if current_model <> Some model_id then 0
+    else
+      let rec find i = function
+        | [] -> 0
+        | effort :: _ when current_effort = Some effort -> i
+        | _ :: rest -> find (i + 1) rest
+      in
+      find 0 efforts
+  in
   let advanced =
     { picker_title =
         "Advanced Reasoning\n  \xe2\x9a\xa0 Consumes usage limits faster";
-      picker_selected = 0;
+      picker_selected = selected_of [ "max"; "ultra" ];
       picker_numbered = true;
       picker_hint = "enter default \xc2\xb7 s session \xc2\xb7 esc back";
       picker_footer_blank = false;
@@ -141,7 +155,8 @@ let reasoning_picker model_id model_label =
           | _ -> Slash_notice []) }
   in
   { picker_title = "Select Reasoning Level for " ^ model_label;
-    picker_selected = 0;
+    picker_selected =
+      selected_of [ "low"; "medium"; "high"; "xhigh" ];
     picker_numbered = true;
     picker_hint = "enter default \xc2\xb7 s session \xc2\xb7 esc back";
     picker_footer_blank = false;

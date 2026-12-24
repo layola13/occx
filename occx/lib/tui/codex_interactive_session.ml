@@ -51,6 +51,7 @@ type turn_context = Codex_session_state.turn_context = {
   emit_delta : string -> unit;
   emit_cell : Codex_history_cell.cell -> unit;
   emit_exec :
+    duration_ms:int option ->
     command:string -> output:string -> exit_code:int -> unit;
   emit_patch : summary:string -> unit;
   emit_mcp_tool_call :
@@ -136,7 +137,7 @@ let turn_context session =
         commit_cell session cell;
         paint session);
     emit_exec =
-      (fun ~command ~output ~exit_code ->
+      (fun ~duration_ms ~command ~output ~exit_code ->
         (* exploration calls group under Explored
            (exec_cell append_completed); others Ran *)
         let status =
@@ -170,7 +171,7 @@ let turn_context session =
          | None ->
              commit_cell session
                (Codex_history_cell.Exec
-                  { command; output; status }));
+                  { command; output; status; duration_ms }));
         paint session);
     emit_patch =
       (fun ~summary ->
@@ -582,7 +583,11 @@ and run_shell session cmd =
          output;
          status =
            (if code = 0 then Codex_history_cell.Completed code
-            else Codex_history_cell.Failed code) });
+            else Codex_history_cell.Failed code);
+         duration_ms =
+           Some
+             (int_of_float
+                ((Unix.gettimeofday () -. started) *. 1000.0)) });
   commit_worked session (Unix.gettimeofday () -. started);
   set_program_status session Codex_terminal_title_status.Idle;
   paint session
@@ -1778,14 +1783,48 @@ let rec handle_input session event =
         `Continue)
       else if session.browsing then (
         if ev.code = Esc then (
+          (* cancel browsing: restore the origin
+             presentation (detailed when browsing was
+             entered from ctrl-t, normal for esc-esc),
+             even if ctrl-t toggled details inside *)
           session.browsing <- false;
           let chat = session.app.chat in
           session.app <-
             { session.app with
+              overlay =
+                (if session.browsing_origin_detailed then
+                   Codex_app.Transcript
+                 else Codex_app.No_overlay);
               chat =
                 { chat with
                   esc_armed = false;
-                  footer_mode = Codex_status.Composer_empty } });
+                  footer_mode = Codex_status.Composer_empty } })
+        else if ev = with_ctrl (Char 't') then
+          (* ^t details inside browsing: toggle the
+             detailed presentation, Browsing footer stays
+             (oracle browse16 ctrlt frame) *)
+          session.app <-
+            { session.app with
+              overlay =
+                (match session.app.overlay with
+                 | Codex_app.Transcript -> Codex_app.No_overlay
+                 | _ -> Codex_app.Transcript) };
+        paint session;
+        `Continue)
+      else if
+        ev.code = Esc
+        && session.app.overlay = Codex_app.Transcript
+        && session.surface = None && session.picker = None
+        && not session.side_mode
+      then (
+        (* esc in the detailed transcript begins
+           backtrack browsing in the non-detailed
+           presentation (oracle exec16 tesc frame);
+           esc there restores detailed *)
+        session.browsing <- true;
+        session.browsing_origin_detailed <- true;
+        session.app <-
+          { session.app with overlay = Codex_app.No_overlay };
         paint session;
         `Continue)
       else if
@@ -1794,6 +1833,7 @@ let rec handle_input session event =
         && not session.side_mode
       then (
         session.browsing <- true;
+        session.browsing_origin_detailed <- false;
         paint session;
         `Continue)
       else if session.side_mode && ev = with_ctrl (Char 'c') then (

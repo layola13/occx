@@ -919,7 +919,8 @@ let resume_replay session_id =
         | None ->
             push
               (Codex_history_cell.Exec
-                 { command; output; status })
+                 { command; output; status;
+                   duration_ms = None })
       in
       let push_exec_parsed label value exit_code =
         let status =

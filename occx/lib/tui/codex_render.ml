@@ -1493,6 +1493,11 @@ let transcript_styled_lines_with_spans ~width ~version
                | _ -> line
              in
              pair_of_plain line)
+    else if app.overlay = Codex_app.Transcript then
+      (* ctrl-t detailed presentation: exec cells expand
+         to $ cmd / full output / result line *)
+      Codex_history_render.render_cell_detailed ~width cell
+      |> List.map pair_of_spans
     else
       Codex_history_render.render_cell ~width cell
       |> List.map pair_of_spans

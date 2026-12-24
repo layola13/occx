@@ -245,7 +245,7 @@ let render_cell ?(width = 80) cell =
   | Reasoning { summary } ->
       wrap_plain ~width agent_prefix summary
       |> List.map (List.map (fun s -> { s with style = dim (italic s.style) }))
-  | Exec { command; output; status } ->
+  | Exec { command; output; status; _ } ->
       let st =
         match status with
         | Running -> Codex_exec_cell.Running
@@ -253,7 +253,7 @@ let render_cell ?(width = 80) cell =
         | Failed c -> Codex_exec_cell.Failed c
       in
       exec_styled ~command ~output ~status:st ~user_shell:false
-  | User_shell { command; output; status } ->
+  | User_shell { command; output; status; _ } ->
       let st =
         match status with
         | Running -> Codex_exec_cell.Running
@@ -344,6 +344,81 @@ let render_cell ?(width = 80) cell =
          (already indented upstream), no cell prefix *)
       String.split_on_char '\n' text |> List.map session_info_line
   | Final_message_separator -> [ [] ]
+
+(* Detailed transcript presentation (ctrl-t,
+   exec_cell/transcript.rs detailed_hyperlink_lines):
+   "$ <cmd>" with magenta $, full untruncated output,
+   then a result line when a duration is known or the
+   exit code is non-zero: green bold check, or red bold
+   cross with the code, plus dim " \xc2\xb7 <duration>"
+   (utils/elapsed format_duration). Other cells keep
+   their display lines (transcript_lines default). *)
+let format_duration_ms millis =
+  if millis < 1000 then Printf.sprintf "%dms" millis
+  else if millis < 60_000 then
+    Printf.sprintf "%.2fs" (float_of_int millis /. 1000.0)
+  else
+    Printf.sprintf "%dm %02ds" (millis / 60_000)
+      (millis mod 60_000 / 1000)
+
+let detailed_exec_lines ~command ~output ~status
+    ~duration_ms =
+  let header =
+    span ~style:(fg (Indexed 5) default_style) "$ "
+    :: Codex_bash_highlight.highlight_line command
+  in
+  let output_lines =
+    (* raw user-shell output keeps its trailing newline;
+       transcript_lines drops the empty tail row *)
+    let rec trim_end i =
+      if i > 0 && (output.[i - 1] = '\n' || output.[i - 1] = '\r')
+      then trim_end (i - 1)
+      else i
+    in
+    let output =
+      String.sub output 0 (trim_end (String.length output))
+    in
+    if output = "" then []
+    else
+      String.split_on_char '\n' output
+      |> List.map (fun l -> [ span l ])
+  in
+  let exit_code =
+    match status with
+    | Completed code | Failed code -> Some code
+    | Running -> None
+  in
+  let result =
+    match exit_code with
+    | Some code when duration_ms <> None || code <> 0 ->
+        let mark =
+          if code = 0 then
+            [ span
+                ~style:(bold (fg (Indexed 2) default_style))
+                "\xe2\x9c\x93" ]
+          else
+            [ span
+                ~style:(bold (fg (Indexed 1) default_style))
+                "\xe2\x9c\x97";
+              span (Printf.sprintf " (%d)" code) ]
+        in
+        [ mark
+          @ (match duration_ms with
+             | Some millis ->
+                 [ span ~style:(dim default_style)
+                     (" \xe2\x80\xa2 " ^ format_duration_ms millis) ]
+             | None -> []) ]
+    | _ -> []
+  in
+  header :: output_lines @ result
+
+let render_cell_detailed ?(width = 80) cell =
+  match cell with
+  | Exec { command; output; status; duration_ms }
+  | User_shell { command; output; status; duration_ms } ->
+      detailed_exec_lines ~command ~output ~status
+        ~duration_ms
+  | _ -> render_cell ~width cell
 
 let render_transcript ?width (tr : transcript) =
   List.concat_map (render_cell ?width) tr.committed

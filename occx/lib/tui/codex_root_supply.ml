@@ -131,13 +131,15 @@ let exec_output_body output =
   in
   String.sub body 0 (trim_end (String.length body))
 
-let on_command (ctx : turn_context) command output exit_code =
+let on_command ?duration_ms (ctx : turn_context) command
+    output exit_code =
   let exit_code =
     match exit_code with
     | Some code -> code
     | None -> Option.value (exit_code_of_output output) ~default:1
   in
-  ctx.emit_exec ~command ~output:(exec_output_body output) ~exit_code
+  ctx.emit_exec ~duration_ms ~command
+    ~output:(exec_output_body output) ~exit_code
 
 (* ---- tool call/output pairing feed (entry 157) ---- *)
 

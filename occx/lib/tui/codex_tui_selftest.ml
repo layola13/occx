@@ -64,24 +64,24 @@ let pty_harness () =
                 Ok ()
             | Error msg -> Error msg
           else if contains "longexec please" then (
-            Codex_root_supply.on_command ctx "seq 1 20"
+            Codex_root_supply.on_command ~duration_ms:707 ctx "seq 1 20"
               (String.concat "\n"
                  (List.init 20 (fun i -> string_of_int (i + 1))))
               (Some 0);
             ctx.emit_delta "Got your answer, thanks.";
             Ok ())
           else if contains "failexec please" then (
-            Codex_root_supply.on_command ctx
+            Codex_root_supply.on_command ~duration_ms:707 ctx
               "echo out-line; echo err-line >&2; exit 3"
               "out-line\nerr-line" (Some 3);
             ctx.emit_delta "Got your answer, thanks.";
             Ok ())
           else if contains "emptyexec please" then (
-            Codex_root_supply.on_command ctx "true" "" (Some 0);
+            Codex_root_supply.on_command ~duration_ms:707 ctx "true" "" (Some 0);
             ctx.emit_delta "Got your answer, thanks.";
             Ok ())
           else if contains "exec please" then (
-            Codex_root_supply.on_command ctx "echo hello-exec"
+            Codex_root_supply.on_command ~duration_ms:707 ctx "echo hello-exec"
               "hello-exec" (Some 0);
             ctx.emit_delta "Got your answer, thanks.";
             Ok ())
@@ -673,7 +673,8 @@ let () =
     (Codex_history_render.render_plain
        (Codex_history_cell.User_shell
           { command = "echo hi"; output = "hi\n";
-            status = Codex_history_cell.Completed 0 })
+            status = Codex_history_cell.Completed 0;
+            duration_ms = None })
      = [ "\xe2\x80\xa2 You ran echo hi"; "  \xe2\x94\x94 hi" ]);
   check "shortcut overlay upstream head"
     (List.hd (Codex_status.shortcut_overlay_lines ~width:100)
@@ -715,7 +716,8 @@ let () =
     (Codex_history_render.render_plain
        (Codex_history_cell.Exec
           { command = "touch x"; output = "";
-            status = Codex_history_cell.Completed 0 })
+            status = Codex_history_cell.Completed 0;
+            duration_ms = None })
      = [ "\xe2\x80\xa2 Ran touch x";
          "  \xe2\x94\x94 (no output)" ]);
   check "exec exploration grouping labels"
@@ -1569,6 +1571,37 @@ let () =
                    = prefix)
               lines
      | _ -> false);
+  (* --- detailed transcript (fix round fifteen) --- *)
+  check "detailed exec lines"
+    (let plain cell =
+       Codex_history_render.render_cell_detailed cell
+       |> Codex_style.lines_text
+     in
+     plain
+       (Codex_history_cell.Exec
+          { command = "echo hello-exec";
+            output = "hello-exec";
+            status = Codex_history_cell.Completed 0;
+            duration_ms = Some 707 })
+     = [ "$ echo hello-exec"; "hello-exec";
+         "\xe2\x9c\x93 \xe2\x80\xa2 707ms" ]
+     && plain
+          (Codex_history_cell.Exec
+             { command = "false"; output = "err";
+               status = Codex_history_cell.Failed 3;
+               duration_ms = None })
+        = [ "$ false"; "err"; "\xe2\x9c\x97 (3)" ]
+     && plain
+          (Codex_history_cell.Exec
+             { command = "true"; output = "";
+               status = Codex_history_cell.Completed 0;
+               duration_ms = None })
+        = [ "$ true" ]
+     && Codex_history_render.format_duration_ms 2140
+        = "2.14s"
+     && Codex_history_render.format_duration_ms 65_000
+        = "1m 05s");
+
   (* --- root supply adapters (fix round fourteen) --- *)
   check "root supply exec feed + tool pairing + registry"
     (let emitted = ref [] in
@@ -1579,7 +1612,7 @@ let () =
              emitted :=
                Codex_history_cell.kind_name cell :: !emitted);
          emit_exec =
-           (fun ~command ~output ~exit_code ->
+           (fun ~duration_ms:_ ~command ~output ~exit_code ->
              emitted :=
                Printf.sprintf "exec:%s:%s:%d" command output
                  exit_code

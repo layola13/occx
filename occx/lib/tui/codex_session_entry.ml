@@ -266,6 +266,7 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
       elicitation_active = false;
       pending_review = None;
       browsing = false;
+      browsing_origin_detailed = false;
       side_mode = false;
       saved_main_chat = None;
       saved_warnings = [];
