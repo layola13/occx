@@ -4036,3 +4036,125 @@ Binary rebuild blocked by other tracks' mid-edit tree
 rebuild since root routes through loader decode/validate.
 Verdict counts: 219 consistent / 17 drift / 13 true / 31
 blocked = 280 (was 218/16/13/31 = 278).
+
+## Fix round 11 / twelfth-pass acceptance (2026-12-24, HEAD 9d95a25a)
+
+Binary re-probes of the 13 true-diff: none flip, several narrow.
+cfg-63 marketplace remove byte-same modulo the source-newer
+PATH-alias warning (add still stub); cfg-146 features list now
+rc1 with bare CODEX_HOME message, mcp/plugin list still ignore
+rc0; cfg-259 config/read approval/sandbox/provider defaults now
+null like oracle (109 keys source-newer); cfg-266 includeLayers
+layers=[] in the stdin-EOF probe shape; cfg-13 mcp add drops
+--env, rejects --url, stdio login hint; cfg-263 Auth lowercase
+unpadded, env_vars unmasked, get missing helper/remove lines;
+cfg-26 forced_login_method still not applied (dummy stored key
+shown rc0 vs oracle Not logged in rc1); cfg-181 doctor 44 vs
+oracle 153 lines; cfg-10/14 provider/crate-golden surfaces,
+cfg-15/165 registered hybrid deviation.
+
+Fresh scan (56 + 34 cases, `features list` stderr+rc vs oracle)
+found sub-table decode gaps, fixed in library (cfg-281
+consistent):
+
+- tui.keymap: unknown contexts/actions were validated (quit=1,
+  bogus context rc1 vs oracle rc0 -- TuiKeymap is a plain struct,
+  unknown keys ignored); known context non-table reported
+  "a map" vs struct TuiGlobalKeymap.  FKeymap now consults
+  Codex_config_tui.keymap_contexts/keymap_actions and validates
+  known actions only.
+- MCP RawMcpServerConfig tail: oauth client_id/client_secret/
+  callback_url/authorization_server_issuer/callback_port (u16),
+  token_endpoint_auth_method enum, tools.<t> approval_mode +
+  output_token_limit (NonZero), auth (oauth/chatgpt/ema_auth),
+  startup_readiness (connection/catalog), startup_timeout_ms,
+  supports_parallel_tool_calls, scopes, oauth_resource, name,
+  http_headers_helper_env_vars, omit_tools_from.
+- Provider ModelProviderInfo tail: auth command (required)/
+  args/timeout_ms (NonZero)/refresh_interval_ms/cwd (path
+  string), aws profile/region/credential_export/auth_refresh
+  (command required), gateway_oauth (untagged credential_export
+  arm else OAuth settings, required authorization_url/token_url/
+  client_id, deny-unknown), capabilities (cyber/external bool,
+  remote_compaction enum), model_catalog_url/usage_url/
+  experimental_bearer_token/project_id/location/credential_file
+  (path string), websocket_connect_timeout_ms,
+  requires_openai_auth/supports_websockets/
+  supports_standalone_web_search.  Type errors now beat
+  validate_model_providers semantic errors (aws.region).
+- Profiles: approval_policy (AskForApproval incl. granular
+  missing-field at profiles.<p>.approval_policy, via generalized
+  decode_approval_value), tui.session_picker_view, features
+  (FeaturesToml via decode_features with path remap).
+- sandbox_workspace_write.writable_roots elements report
+  "path string" (Vec<AbsolutePathBuf>), was "a string".
+- network.mitm actions aws_sigv4/body_secret_substitution shape
+  (required fields, port u16, max_body_bytes) at the permissions
+  flatten path, was FAny.
+
+Source-newer vs oracle registered cfg-282 version-drift:
+gateway_oauth credential_export arm + device_authorization_url/
+credentials_store/openai_delivery, mcp oauth
+token_endpoint_auth_method enum, provider credential_file type,
+profile approval variant list (cfg-02).  Self-check 235 checks,
+0 failures (+1 fix-round check).  Verdict counts: 220
+consistent / 18 drift / 13 true / 31 blocked = 282 (was
+219/17/13/31 = 280).  /tmp tmpfs was full mid-round (other
+tracks' builds); scan homes and the independent build dir lived
+under ~/workspace/occx-scan-home/ this round.
+
+### Root consumption supply list (coordinator wiring, cfg-13/26/63/146/147/181/259/263/266)
+
+Library supply is ready; each item flips its verdict when root/
+cli/appserver calls it:
+
+- cfg-13 mcp add: Codex_toml_edit.add_mcp_server_full
+  ~codex_home ~name ~command ~args ~env (env sub-table
+  alphabetical, last-value dedup, login_hint=None) and
+  add_mcp_server_url ~codex_home ~name ~url
+  ~bearer_token_env_var (login_hint=Some mcp_login_hint name
+  unless bearer var set).  Root must parse --env/--url/
+  --bearer-token-env-var, print outcome.message then
+  outcome.login_hint when present, and stop printing the hint
+  for stdio add.
+- cfg-263 mcp list/get text: Codex_config_mcp_text_rendering.
+  render_mcp_list ~stdio ~http (stdio_row/http_row records,
+  Auth Display Unsupported/Unknown/Bearer <redacted>, padded
+  columns, format_env_display masking KEY=*****) and
+  render_mcp_get get_server (http_headers_helper <redacted>,
+  remove: line).  Cli must build rows from decoded servers
+  instead of its lowercase unpadded renderer.
+- cfg-26 login status: Codex_config_extensions.
+  stored_auth_visible policy ~forced_login_method
+  ~forced_workspaces ~mode gates whether stored auth is shown
+  (false -> "Not logged in", rc1); forced_login_method_
+  violation ~forced_login_method ~mode and
+  auth_restriction_error ~allowed_login_methods ~mode carry
+  the logout/restriction wordings.
+- cfg-63 marketplace add/remove: Codex_toml_edit.
+  record_user_marketplace ~codex_home ~marketplace_name update
+  and remove_user_marketplace ~codex_home ~marketplace_name
+  (remove already byte-same at binary; add must resolve the
+  local source path first -- oracle error "failed to resolve
+  local marketplace source path: No such file or directory
+  (os error 2)" -- then record instead of the stub line).
+- cfg-146/147 CODEX_HOME: Codex_config_diagnostics.
+  render_codex_home_error message renders alias WARNING +
+  "Error: failed to resolve CODEX_HOME" anyhow chain; root
+  codex_home resolution must use it on every arm (features
+  list currently bare message rc1; mcp/plugin list ignore
+  rc0).  Codex_config_home_directory.
+  render_find_codex_home_error is the io_error form.
+- cfg-259/266 config/read: Codex_config_origins_read_write.
+  config_read_layers layers (user+system for empty home via
+  loader required layers, cfg-264), config_read_origins
+  ~allows ~exclude_origins ~exact_requirement, origins/
+  effective_config ~allows layers.  Appserver must populate
+  layers when includeLayers=true (currently []) and keep
+  approval/sandbox/provider null when unset (now done).
+- cfg-181 doctor: cli-owned sections (44 vs 153 lines); no
+  config-library supply pending beyond loader/diagnostics
+  renderers already consumed.
+- cfg-10/14: provider request shape and regex_lite crate
+  golden, not root config wiring.  cfg-15/165: registered
+  hybrid approval deviation (CONTRACT s9), not wiring.

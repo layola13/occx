@@ -519,6 +519,19 @@ let opt_string_list_at prefix root key =
 
 let opt_string_list root key = opt_string_list_at [] root key
 
+(* Vec<AbsolutePathBuf>: elements report "path string" *)
+let opt_path_list_at prefix root key =
+  match T.get key root with
+  | None -> Ok None
+  | Some (T.Array xs) ->
+      let rec go acc = function
+        | [] -> Ok (Some (List.rev acc))
+        | T.String s :: rest -> go (s :: acc) rest
+        | v :: _ -> invalid_type (prefix @ [ key ]) v "path string"
+      in
+      go [] xs
+  | Some v -> invalid_type (prefix @ [ key ]) v "a sequence"
+
 let opt_enum root key of_string expected =
   match T.get key root with
   | None -> Ok None
@@ -589,16 +602,18 @@ type config_toml = {
   raw : T.value;
 }
 
-let decode_approval_policy root =
-  match T.get "approval_policy" root with
-  | None -> Ok None
-  | Some (T.String "untrusted") -> Ok (Some Unless_trusted)
-  | Some (T.String ("on-request" | "on-failure")) -> Ok (Some On_request)
-  | Some (T.String "never") -> Ok (Some Never)
-  | Some (T.String s) ->
-      unknown_variant [ "approval_policy" ] s
+(* AskForApproval at an arbitrary path (top level and
+   [profiles.<name>]); variant list follows source (on-failure
+   is an accepted alias, not listed -- cfg-02 drift) *)
+let decode_approval_value path value =
+  match value with
+  | T.String "untrusted" -> Ok Unless_trusted
+  | T.String ("on-request" | "on-failure") -> Ok On_request
+  | T.String "never" -> Ok Never
+  | T.String s ->
+      unknown_variant path s
         [ "untrusted"; "on-request"; "granular"; "never" ]
-  | Some (T.Table entries) ->
+  | T.Table entries ->
       (* granular table form: { granular = { sandbox_approval = ..., ... } }
          is how serde represents the externally-tagged variant in TOML *)
       (match List.assoc_opt "granular" entries with
@@ -616,10 +631,8 @@ let decode_approval_policy root =
                  match default with
                  | Some d -> Ok d
                  | None ->
-                     err [ "approval_policy" ]
-                       (Printf.sprintf "missing field `%s`" k))
-             | Some v ->
-                 invalid_type [ "approval_policy"; k ] v "a boolean"
+                     err path (Printf.sprintf "missing field `%s`" k))
+             | Some v -> invalid_type (path @ [ k ]) v "a boolean"
            in
            let* sandbox_approval = get_bool "sandbox_approval" None in
            let* rules = get_bool "rules" None in
@@ -629,20 +642,27 @@ let decode_approval_policy root =
            in
            let* mcp_elicitations = get_bool "mcp_elicitations" None in
            Ok
-             (Some
-                (Granular
-                   {
-                     sandbox_approval;
-                     rules;
-                     skill_approval;
-                     request_permissions;
-                     mcp_elicitations;
-                   }))
+             (Granular
+                {
+                  sandbox_approval;
+                  rules;
+                  skill_approval;
+                  request_permissions;
+                  mcp_elicitations;
+                })
        | _ ->
-           err [ "approval_policy" ]
+           err path
              "unknown variant, expected `untrusted`, `on-request`, \
               `granular` or `never`")
-  | Some _ -> invalid_unit_variant [ "approval_policy" ]
+  | _ -> invalid_unit_variant path
+
+let decode_approval_policy root =
+  match T.get "approval_policy" root with
+  | None -> Ok None
+  | Some value -> (
+      match decode_approval_value [ "approval_policy" ] value with
+      | Ok policy -> Ok (Some policy)
+      | Error _ as e -> e)
 
 let string_map_of_value path = function
   | T.Table entries ->
@@ -722,6 +742,126 @@ let decode_mcp_server name raw =
             invalid_unit_variant (path @ [ "default_tools_approval_mode" ])
       in
       let* environment_id = opt_string_at path raw "environment_id" in
+      (* Remaining RawMcpServerConfig fields (mcp_types.rs) decode
+         before TryFrom: auth/startup_readiness enums, oauth and
+         per-tool sub-tables, and the scalar tail.  Unknown keys
+         inside oauth/tools are ignored (schemars-only
+         deny_unknown_fields upstream; oracle-probed). *)
+      let enum_at key variants =
+        match T.get key raw with
+        | None -> Ok ()
+        | Some (T.String s) ->
+            if List.mem s variants then Ok ()
+            else unknown_variant (path @ [ key ]) s variants
+        | Some _ -> invalid_unit_variant (path @ [ key ])
+      in
+      let* () = enum_at "auth" [ "oauth"; "chatgpt"; "ema_auth" ] in
+      let* () =
+        enum_at "startup_readiness" [ "connection"; "catalog" ]
+      in
+      let* _ = opt_int_at ~expected:"u64" path raw "startup_timeout_ms" in
+      let* _ = opt_bool_at path raw "supports_parallel_tool_calls" in
+      let* _ = opt_string_list_at path raw "scopes" in
+      let* _ = opt_string_at path raw "oauth_resource" in
+      let* _ = opt_string_at path raw "name" in
+      let* _ = opt_string_list_at path raw "http_headers_helper_env_vars" in
+      let* () =
+        match T.get "omit_tools_from" raw with
+        | None -> Ok ()
+        | Some (T.Array xs) ->
+            let rec go = function
+              | [] -> Ok ()
+              | T.String s :: rest ->
+                  if List.mem s [ "code_mode"; "deferred"; "direct" ]
+                  then go rest
+                  else
+                    unknown_variant (path @ [ "omit_tools_from" ]) s
+                      [ "code_mode"; "deferred"; "direct" ]
+              | _ :: _ ->
+                  invalid_unit_variant (path @ [ "omit_tools_from" ])
+            in
+            go xs
+        | Some v -> invalid_type (path @ [ "omit_tools_from" ]) v "a sequence"
+      in
+      let* () =
+        match T.get "oauth" raw with
+        | None -> Ok ()
+        | Some (T.Table _ as oauth) ->
+            let opath = path @ [ "oauth" ] in
+            let* _ = opt_string_at opath oauth "client_id" in
+            let* _ = opt_string_at opath oauth "client_secret" in
+            let* _ = opt_string_at opath oauth "callback_url" in
+            let* _ =
+              opt_string_at opath oauth "authorization_server_issuer"
+            in
+            let* _ =
+              opt_int_at ~expected:"u16" opath oauth "callback_port"
+            in
+            (match T.get "token_endpoint_auth_method" oauth with
+             | None -> Ok ()
+             | Some (T.String s) ->
+                 if
+                   List.mem s
+                     [ "client_secret_basic"; "client_secret_post" ]
+                 then Ok ()
+                 else
+                   unknown_variant
+                     (opath @ [ "token_endpoint_auth_method" ])
+                     s
+                     [ "client_secret_basic"; "client_secret_post" ]
+             | Some _ ->
+                 invalid_unit_variant
+                   (opath @ [ "token_endpoint_auth_method" ]))
+        | Some v ->
+            invalid_type (path @ [ "oauth" ]) v
+              "struct McpServerOAuthConfig"
+      in
+      let* () =
+        match T.get "tools" raw with
+        | None -> Ok ()
+        | Some (T.Table tools) ->
+            let rec go = function
+              | [] -> Ok ()
+              | (tool, (T.Table _ as cfg)) :: rest ->
+                  let tpath = path @ [ "tools"; tool ] in
+                  let* () =
+                    match T.get "approval_mode" cfg with
+                    | None -> Ok ()
+                    | Some (T.String s) -> (
+                        match app_tool_approval_of_string s with
+                        | Some _ -> Ok ()
+                        | None ->
+                            unknown_variant
+                              (tpath @ [ "approval_mode" ])
+                              s [ "auto"; "prompt"; "writes"; "approve" ])
+                    | Some _ ->
+                        invalid_unit_variant (tpath @ [ "approval_mode" ])
+                  in
+                  let* () =
+                    match T.get "output_token_limit" cfg with
+                    | None -> Ok ()
+                    | Some (T.Integer i) ->
+                        if i <= 0L then
+                          err
+                            (tpath @ [ "output_token_limit" ])
+                            (Printf.sprintf
+                               "invalid value: integer `%Ld`, expected \
+                                a nonzero usize"
+                               i)
+                        else Ok ()
+                    | Some v ->
+                        invalid_type
+                          (tpath @ [ "output_token_limit" ])
+                          v "a nonzero usize"
+                  in
+                  go rest
+              | (tool, v) :: _ ->
+                  invalid_type (path @ [ "tools"; tool ]) v
+                    "struct McpServerToolConfig"
+            in
+            go tools
+        | Some v -> invalid_type (path @ [ "tools" ]) v "a map"
+      in
       (* TryFrom<RawMcpServerConfig> (config/src/mcp_types.rs):
          transport exclusivity, duration conversion, env_vars
          source, headers-helper and oauth secret validation.
@@ -917,6 +1057,202 @@ let decode_model_provider id raw =
       let* query_params = map_field "query_params" in
       let* http_headers = map_field "http_headers" in
       let* env_http_headers = map_field "env_http_headers" in
+      (* Remaining ModelProviderInfo fields decode before
+         validate_model_providers runs (oracle-probed: an
+         aws.region type error beats the aws-placement error):
+         scalar tail plus auth/aws/gateway_oauth/capabilities
+         sub-tables (model-provider-info/src/lib.rs,
+         gateway_oauth.rs, capabilities.rs; protocol
+         ModelProviderAuthInfo). *)
+      let* _ = opt_string_at path raw "model_catalog_url" in
+      let* _ = opt_string_at path raw "usage_url" in
+      let* _ = opt_string_at path raw "experimental_bearer_token" in
+      let* _ = opt_string_at path raw "project_id" in
+      let* _ = opt_string_at path raw "location" in
+      let* _ =
+        match T.get "credential_file" raw with
+        | None -> Ok None
+        | Some (T.String s) -> Ok (Some s)
+        | Some v ->
+            invalid_type (path @ [ "credential_file" ]) v "path string"
+      in
+      let* _ =
+        opt_int_at ~expected:"u64" path raw
+          "websocket_connect_timeout_ms"
+      in
+      let* _ = opt_bool_at path raw "requires_openai_auth" in
+      let* _ = opt_bool_at path raw "supports_websockets" in
+      let* _ = opt_bool_at path raw "supports_standalone_web_search" in
+      let credential_export_at cpath cfg =
+        (* CredentialExportConfig: command required *)
+        match T.get "command" cfg with
+        | None -> err cpath "missing field `command`"
+        | Some _ ->
+            let* _ = opt_string_at cpath cfg "command" in
+            let* _ = opt_string_list_at cpath cfg "args" in
+            (match T.get "timeout_ms" cfg with
+             | None -> Ok ()
+             | Some (T.Integer i) ->
+                 if i <= 0L then
+                   err (cpath @ [ "timeout_ms" ])
+                     (Printf.sprintf
+                        "invalid value: integer `%Ld`, expected a \
+                         nonzero u64"
+                        i)
+                 else Ok ()
+             | Some v ->
+                 invalid_type (cpath @ [ "timeout_ms" ]) v
+                   "a nonzero u64")
+      in
+      let* () =
+        match T.get "auth" raw with
+        | None -> Ok ()
+        | Some (T.Table _ as auth) ->
+            let apath = path @ [ "auth" ] in
+            let* () =
+              match T.get "command" auth with
+              | None -> err apath "missing field `command`"
+              | Some _ ->
+                  let* _ = opt_string_at apath auth "command" in
+                  Ok ()
+            in
+            let* _ = opt_string_list_at apath auth "args" in
+            let* () =
+              match T.get "timeout_ms" auth with
+              | None -> Ok ()
+              | Some (T.Integer i) ->
+                  if i <= 0L then
+                    err (apath @ [ "timeout_ms" ])
+                      (Printf.sprintf
+                         "invalid value: integer `%Ld`, expected a \
+                          nonzero u64"
+                         i)
+                  else Ok ()
+              | Some v ->
+                  invalid_type (apath @ [ "timeout_ms" ]) v
+                    "a nonzero u64"
+            in
+            let* _ =
+              opt_int_at ~expected:"u64" apath auth
+                "refresh_interval_ms"
+            in
+            (match T.get "cwd" auth with
+             | None -> Ok ()
+             | Some (T.String _) -> Ok ()
+             | Some v -> invalid_type (apath @ [ "cwd" ]) v "path string")
+        | Some v ->
+            invalid_type (path @ [ "auth" ]) v
+              "struct ModelProviderAuthInfo"
+      in
+      let* () =
+        match T.get "aws" raw with
+        | None -> Ok ()
+        | Some (T.Table _ as aws) ->
+            let wpath = path @ [ "aws" ] in
+            let* _ = opt_string_at wpath aws "profile" in
+            let* _ = opt_string_at wpath aws "region" in
+            let sub_table key =
+              match T.get key aws with
+              | None -> Ok ()
+              | Some (T.Table _ as cfg) ->
+                  credential_export_at (wpath @ [ key ]) cfg
+              | Some v ->
+                  invalid_type (wpath @ [ key ]) v
+                    "struct CredentialExportConfig"
+            in
+            let* () = sub_table "credential_export" in
+            sub_table "auth_refresh"
+        | Some v ->
+            invalid_type (path @ [ "aws" ]) v
+              "struct ModelProviderAwsAuthInfo"
+      in
+      let* () =
+        (* GatewayOAuthConfig is an untagged enum in source:
+           credential_export arm, else OAuth settings with
+           required authorization_url/token_url/client_id and
+           deny_unknown_fields (source field list is newer than
+           the oracle's; cfg-282 drift) *)
+        match T.get "gateway_oauth" raw with
+        | None -> Ok ()
+        | Some (T.Table entries as gw) ->
+            let gpath = path @ [ "gateway_oauth" ] in
+            if List.mem_assoc "credential_export" entries then
+              match T.get "credential_export" gw with
+              | Some (T.Table _ as cfg) ->
+                  credential_export_at (gpath @ [ "credential_export" ])
+                    cfg
+              | Some v ->
+                  invalid_type (gpath @ [ "credential_export" ]) v
+                    "struct CredentialExportConfig"
+              | None -> Ok ()
+            else
+              let fields =
+                [
+                  "authorization_url";
+                  "device_authorization_url";
+                  "token_url";
+                  "client_id";
+                  "resource";
+                  "scopes";
+                  "redirect_port";
+                  "credentials_store";
+                  "delivery";
+                  "openai_delivery";
+                ]
+              in
+              let rec unknown = function
+                | [] -> Ok ()
+                | (k, _) :: rest ->
+                    if List.mem k fields then unknown rest
+                    else
+                      err gpath
+                        (Printf.sprintf
+                           "unknown field `%s`, expected one of %s" k
+                           (String.concat ", "
+                              (List.map (Printf.sprintf "`%s`") fields)))
+              in
+              let* () = unknown entries in
+              let required key =
+                match T.get key gw with
+                | None -> err gpath (Printf.sprintf "missing field `%s`" key)
+                | Some _ ->
+                    let* _ = opt_string_at gpath gw key in
+                    Ok ()
+              in
+              let* () = required "authorization_url" in
+              let* () = required "token_url" in
+              let* () = required "client_id" in
+              let* _ = opt_string_at gpath gw "device_authorization_url" in
+              let* _ = opt_string_at gpath gw "resource" in
+              let* _ = opt_string_list_at gpath gw "scopes" in
+              let* _ =
+                opt_int_at ~expected:"u16" gpath gw "redirect_port"
+              in
+              Ok ()
+        | Some v ->
+            invalid_type (path @ [ "gateway_oauth" ]) v
+              "enum GatewayOAuthConfig"
+      in
+      let* () =
+        match T.get "capabilities" raw with
+        | None -> Ok ()
+        | Some (T.Table _ as caps) ->
+            let cpath = path @ [ "capabilities" ] in
+            let* _ = opt_bool_at cpath caps "cyber_access_programs" in
+            let* _ = opt_bool_at cpath caps "external_web_access" in
+            (match T.get "remote_compaction" caps with
+             | None -> Ok ()
+             | Some (T.String s) ->
+                 if List.mem s [ "unsupported"; "v2" ] then Ok ()
+                 else
+                   unknown_variant (cpath @ [ "remote_compaction" ]) s
+                     [ "unsupported"; "v2" ]
+             | Some _ ->
+                 invalid_unit_variant (cpath @ [ "remote_compaction" ]))
+        | Some v ->
+            invalid_type (path @ [ "capabilities" ]) v
+              "struct ModelProviderCapabilities"
+      in
       Ok
         {
           id;
@@ -1110,7 +1446,7 @@ let decode_sandbox_workspace_write root =
   match T.get "sandbox_workspace_write" root with
   | None -> Ok None
   | Some (T.Table _ as t) ->
-      let* writable_roots = opt_string_list_at [ "sandbox_workspace_write" ] t "writable_roots" in
+      let* writable_roots = opt_path_list_at [ "sandbox_workspace_write" ] t "writable_roots" in
       let* network_access = opt_bool_at [ "sandbox_workspace_write" ] t "network_access" in
       let* exclude_tmpdir_env_var =
         opt_bool_at [ "sandbox_workspace_write" ] t "exclude_tmpdir_env_var"
@@ -1802,6 +2138,8 @@ type field_check =
   | FHookEvents
   | FHooks
   | FReasoningEffort
+  | FApproval
+  | FFeatures
   | FMitm
   | FTableDeny of string * string list * (string * field_check) list
   | FPermissionProfiles
@@ -2010,47 +2348,78 @@ let rec check_value path check value =
       invalid_type path v "internally tagged enum ThreadStoreToml"
   | FKeymap, T.Table contexts ->
       (* KeybindingSpec deserialization normalizes (and rejects)
-         every binding string at decode time, in document order;
-         unknown contexts/actions are ignored upstream *)
+         every known action's binding string at decode time, in
+         document order; TuiKeymap is a plain struct, so unknown
+         contexts and unknown actions are ignored upstream
+         (oracle-probed: keymap.global.quit = 1 and a bogus
+         context both load), while a known context with a
+         non-table value reports its struct name *)
       check_map_values path contexts (fun context v ->
-          match v with
-          | T.Table actions ->
-              check_map_values (path @ [ context ]) actions
-                (fun action binding ->
-                  let binding_path = path @ [ context; action ] in
-                  let check_binding s =
-                    match
-                      Codex_config_tui.normalize_keybinding_spec s
-                    with
-                    | Ok _ -> Ok ()
-                    | Error message -> err binding_path message
-                  in
-                  match binding with
-                  | T.String s -> check_binding s
-                  | T.Array xs ->
-                      let rec go = function
-                        | [] -> Ok ()
-                        | T.String s :: rest -> (
-                            match check_binding s with
-                            | Ok () -> go rest
-                            | Error _ as e -> e)
-                        | other :: _ ->
+          match List.assoc_opt context Codex_config_tui.keymap_contexts with
+          | None -> Ok ()
+          | Some struct_name -> (
+              match v with
+              | T.Table actions ->
+                  check_map_values (path @ [ context ]) actions
+                    (fun action binding ->
+                      if
+                        not
+                          (List.mem action
+                             (Codex_config_tui.keymap_actions context))
+                      then Ok ()
+                      else
+                        let binding_path = path @ [ context; action ] in
+                        let check_binding s =
+                          match
+                            Codex_config_tui.normalize_keybinding_spec s
+                          with
+                          | Ok _ -> Ok ()
+                          | Error message -> err binding_path message
+                        in
+                        match binding with
+                        | T.String s -> check_binding s
+                        | T.Array xs ->
+                            let rec go = function
+                              | [] -> Ok ()
+                              | T.String s :: rest -> (
+                                  match check_binding s with
+                                  | Ok () -> go rest
+                                  | Error _ as e -> e)
+                              | other :: _ ->
+                                  invalid_type binding_path other
+                                    "a keybinding string or a list of \
+                                     keybinding strings"
+                            in
+                            go xs
+                        | other ->
                             invalid_type binding_path other
                               "a keybinding string or a list of \
-                               keybinding strings"
-                      in
-                      go xs
-                  | other ->
-                      invalid_type binding_path other
-                        "a keybinding string or a list of keybinding \
-                         strings")
-          | other ->
-              invalid_type (path @ [ context ]) other "a map")
+                               keybinding strings")
+              | other ->
+                  invalid_type (path @ [ context ]) other
+                    ("struct " ^ struct_name)))
   | FKeymap, v -> invalid_type path v "struct TuiKeymap"
   | FReasoningEffort, T.String "" ->
       err path "reasoning_effort must not be empty"
   | FReasoningEffort, (T.String _ | T.Datetime _) -> Ok ()
   | FReasoningEffort, v -> invalid_type path v "a string"
+  | FApproval, v -> (
+      match decode_approval_value path v with
+      | Ok _ -> Ok ()
+      | Error _ as e -> e)
+  | FFeatures, v -> (
+      (* FeaturesToml under [profiles.<name>]: reuse the
+         top-level decoder on a synthetic root, remapping the
+         leading `features` path segment to this path *)
+      match decode_features (T.Table [ ("features", v) ]) with
+      | Ok _ -> Ok ()
+      | Error { path = epath; message } ->
+          let epath =
+            match epath with
+            | "features" :: rest -> path @ rest
+            | _ -> path
+          in
+          err epath message)
   | FHooks, T.Table entries ->
       (* HooksToml.events is #[serde(flatten)] HookEventsToml:
          event groups sit directly under [hooks], unknown keys are
@@ -2430,8 +2799,42 @@ and check_mitm path entries =
           FMapOf
             ( "NetworkMitmActionToml",
               [
-                ("body_secret_substitution", FAny);
-                ("aws_sigv4", FAny);
+                ( "body_secret_substitution",
+                  FTableReq
+                    ( "BodySecretSubstitutionConfig",
+                      [ "replacements" ],
+                      [
+                        ( "replacements",
+                          FArrayTableReq
+                            ( "BodySecretReplacement",
+                              [ "placeholder"; "secret" ],
+                              [
+                                ("placeholder", FString);
+                                ("secret", FAny);
+                              ] ) );
+                        ("port", FInt "u16");
+                        ("max_body_bytes", FInt "usize");
+                      ] ) );
+                ( "aws_sigv4",
+                  FTableReq
+                    ( "AwsSigV4Config",
+                      [
+                        "placeholder_access_key_id";
+                        "region";
+                        "service";
+                        "access_key_id";
+                        "secret_access_key";
+                      ],
+                      [
+                        ("placeholder_access_key_id", FString);
+                        ("region", FString);
+                        ("service", FString);
+                        ("access_key_id", FAny);
+                        ("secret_access_key", FAny);
+                        ("session_token", FAny);
+                        ("port", FInt "u16");
+                        ("max_body_bytes", FInt "usize");
+                      ] ) );
                 ("strip_request_headers", FStringList);
                 ( "inject_request_headers",
                   FArrayTableReq
@@ -2740,6 +3143,7 @@ let profile_fields =
     ("model", FString);
     ("service_tier", FString);
     ("model_provider", FString);
+    ("approval_policy", FApproval);
     ("approvals_reviewer", FEnum [ "user"; "auto_review"; "guardian_subagent" ]);
     ("sandbox_mode", FEnum [ "read-only"; "workspace-write"; "danger-full-access" ]);
     ("model_reasoning_effort", FReasoningEffort);
@@ -2762,6 +3166,14 @@ let profile_fields =
     ("web_search", FEnum [ "disabled"; "cached"; "indexed"; "live" ]);
     ("analytics", FTable ("AnalyticsConfigToml", [ ("enabled", FBool) ]));
     ("windows", FTable ("WindowsToml", [ ("sandbox", FEnum [ "elevated"; "unelevated"; "mxc" ]); ("allow_mxc", FBool) ]));
+    ( "tui",
+      FTable
+        ( "ProfileTui",
+          [
+            ( "session_picker_view",
+              FEnum [ "comfortable"; "dense" ] );
+          ] ) );
+    ("features", FFeatures);
     ("oss_provider", FString);
   ]
 

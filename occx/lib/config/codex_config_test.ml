@@ -3297,5 +3297,92 @@ code_mode = { enabled = true }
      && semantic "thread_unload_delay_secs = 100000000000000000\n"
         = Ok ());
 
+  check "keymap known-only + mcp/provider/profile sub-tables (fix round 11)"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Ty.decode v
+       | Error e -> Error { Ty.path = []; message = e.message }
+     in
+     let err_path src =
+       match decode src with
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+       | Ok _ -> None
+     in
+     let ok src = match decode src with Ok _ -> true | Error _ -> false in
+     ok "[tui.keymap.global]\nquit = 1\n"
+     && ok "[tui.keymap]\nbogusctx = 1\n"
+     && err_path "[tui.keymap]\nglobal = 1\n"
+        = Some
+            ( [ "tui"; "keymap"; "global" ],
+              "invalid type: integer `1`, expected struct \
+               TuiGlobalKeymap" )
+     && err_path
+          "[mcp_servers.s]\nurl = \"https://e.com\"\n\
+           [mcp_servers.s.oauth]\nclient_id = 1\n"
+        = Some
+            ( [ "mcp_servers"; "s"; "oauth"; "client_id" ],
+              "invalid type: integer `1`, expected a string" )
+     && err_path
+          "[mcp_servers.s]\ncommand = \"x\"\n[mcp_servers.s.tools.t]\n\
+           approval_mode = \"bogus\"\n"
+        = Some
+            ( [ "mcp_servers"; "s"; "tools"; "t"; "approval_mode" ],
+              "unknown variant `bogus`, expected one of `auto`, \
+               `prompt`, `writes`, `approve`" )
+     && err_path "[mcp_servers.s]\nurl = \"https://e.com\"\nauth = \"bogus\"\n"
+        = Some
+            ( [ "mcp_servers"; "s"; "auth" ],
+              "unknown variant `bogus`, expected one of `oauth`, \
+               `chatgpt`, `ema_auth`" )
+     && err_path
+          "[model_providers.p]\nname = \"p\"\n[model_providers.p.auth]\n\
+           command = \"x\"\nargs = [1]\n"
+        = Some
+            ( [ "model_providers"; "p"; "auth"; "args" ],
+              "invalid type: integer `1`, expected a string" )
+     && err_path
+          "[model_providers.p]\nname = \"p\"\n[model_providers.p.aws]\n\
+           region = 1\n"
+        = Some
+            ( [ "model_providers"; "p"; "aws"; "region" ],
+              "invalid type: integer `1`, expected a string" )
+     && err_path
+          "[model_providers.amazon-bedrock.aws.credential_export]\n\
+           args = []\n"
+        = Some
+            ( [
+                "model_providers";
+                "amazon-bedrock";
+                "aws";
+                "credential_export";
+              ],
+              "missing field `command`" )
+     && err_path "[profiles.p]\napproval_policy = 1\n"
+        = Some
+            ( [ "profiles"; "p"; "approval_policy" ],
+              "invalid type: unit variant, expected string only" )
+     && err_path
+          "[profiles.p.approval_policy.granular]\n\
+           sandbox_approval = true\n"
+        = Some
+            ([ "profiles"; "p"; "approval_policy" ], "missing field `rules`")
+     && err_path "[profiles.p.features]\ncode_mode = \"yes\"\n"
+        = Some
+            ( [ "profiles"; "p"; "features"; "code_mode" ],
+              "data did not match any variant of untagged enum \
+               FeatureToml" )
+     && err_path
+          "[sandbox_workspace_write]\nwritable_roots = [1]\n"
+        = Some
+            ( [ "sandbox_workspace_write"; "writable_roots" ],
+              "invalid type: integer `1`, expected path string" )
+     && err_path
+          "[permissions.p.network.mitm]\nversion = 2\n\
+           [permissions.p.network.mitm.actions.a]\naws_sigv4 = 42\n"
+        = Some
+            ( [ "permissions" ],
+              "invalid type: integer `42`, expected struct \
+               AwsSigV4Config" ));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
