@@ -99,6 +99,7 @@
   codex_appserver_plugin_install_read_semantics
   codex_appserver_account_login_logout_refresh_semantics
   codex_appserver_realtime_conversation_semantics
+  codex_appserver_image_generation_git_attribution_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

@@ -5806,3 +5806,68 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 21 new deepening30 pins; full appserver selftest
   780 checks, 0 failures (dune -j 2, separate build dir under
   TMPDIR due to concurrent track builds).
+
+### Completeness deepening round 31 (image generation + git attribution; appserver round30 dispatch)
+
+- New `codex_appserver_image_generation_git_attribution_semantics.ml`
+  (969 lines): executable decision core for all 41 blocked
+  `app-server/tests/suite/v2/imagegen_extension.rs` entries and all
+  9 blocked `app-server/tests/suite/v2/git_attribution.rs` entries:
+  settings derivation (prompt guidance control/contextual/
+  minimal-rewrite from the two features, deferred unless the
+  image_gen namespace is code-mode-excluded, provider gate,
+  storage codex_home/workspace save-root choice); argument
+  validation (transparent_background omitted=false, null/string/
+  number rejected "expected a boolean" with no dispatch,
+  referenced-path and num-last limits, both-sources error,
+  edit-reference metric source, GIF-unavailable gate order);
+  request construction (generate/edit endpoints, explicit
+  transparent/opaque background, gpt-image-2/auto/auto, empty gif
+  {} adds only output_format while explicit frame fields pass
+  through, originator/turn-id/turn-metadata headers with invalid
+  values dropped); response-to-item mapping (auto/missing
+  background preserves unknown transparency as null, first data
+  entry only, empty data terminal failure, failed item shape and
+  "image generation failed: http 500 ..." model message,
+  usage-limit correlation for image_gen/imagegen_premium with
+  body resets_at precedence over >=100% windows, metadata kept on
+  the item and out of the model request, imagegen_request_id
+  analytics-only); artifact/save decisions (GIF header format and
+  mime, sanitized host path generated_images/<session>/<call>,
+  workspace file-name-only path, 1024-byte hint cap and owner
+  hint rules, read-only workspace save denied with completed item
+  and no host fallback, workspace-write/full-access saved at the
+  reported path, executor size/symlink/existing-destination
+  guards, save failure never fails the item); edit inputs
+  (referenced identity with sha256, recent pathless selection
+  order/shortfall wording); exposure (guidance only when
+  deferred, gif schema property gate, code-mode-only declaration
+  verbatim, code-mode result fields, generatedImage GIF user
+  animation vs PNG model preview); persistence (item survives
+  read/resume, rollout image-blob pointer, file-first image ref);
+  git attribution (enabled/disabled instructions verbatim,
+  world-state fragment decision table, legacy commit-only and
+  unlinked-PR fragment matching on cold resume without
+  duplication, policy cache/timeout-5s/retry-30s/unauthorized
+  recovery, prewarm only for backend auth, process-level settings
+  base URL ignoring thread override, workspace-switch turn
+  counts, runtime-auth headers by request destination: custom
+  destination always bearer, dual header vs assertion-only on
+  first-party). Live Images API, attachment upload, executor
+  writes, settings fetch and runtime registration stay behind
+  these decisions. ococ overlap (JSON framing) registered only.
+- Production deviation fixed in
+  `codex_appserver_permissions_history_account_semantics.ml`:
+  `image_generation_storage_dir` matched the camelCase spelling
+  "codexHome"; the config wire value is snake_case "codex_home"
+  (ImageGenerationStorage serde rename_all), so the default
+  storage never resolved to CODEX_HOME. Now matches "codex_home".
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,676 consistent / 1,743 blocked -> 1,726 consistent / 1,693
+  blocked (41 imagegen_extension + 9 git_attribution entries
+  blocked -> consistent, 0 real differences).
+- Selftest: 22 new deepening31 pins; full appserver selftest
+  802 checks, 0 failures (dune -j 2, separate build dir under
+  TMPDIR due to concurrent track builds).

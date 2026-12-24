@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1676 && V.blocked_count = 1743
+     (V.consistent_count = 1726 && V.blocked_count = 1693
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -19238,6 +19238,327 @@ for line in sys.stdin:
         = "runtime-actor"
      && T.runtime_creation_count T.Auth_voice_key = 2
      && T.runtime_creation_count T.Auth_existing_call_reconnect = 1));
+
+
+  (* deepening round 31: image generation + git attribution core *)
+  (let module T =
+     Codex_appserver
+     .Codex_appserver_image_generation_git_attribution_semantics
+   in
+   check_eq "deepening31 modules transcribed" "13"
+     (string_of_int (List.length T.transcribed_modules));
+   check "imagegen settings guidance deferred storage derivation"
+     (T.prompt_guidance_of_features ~guidance_feature:false
+        ~minimal_rewrite_feature:true
+      = T.Control
+     && T.prompt_guidance_of_features ~guidance_feature:true
+          ~minimal_rewrite_feature:false
+        = T.Contextual
+     && T.prompt_guidance_of_features ~guidance_feature:true
+          ~minimal_rewrite_feature:true
+        = T.Minimal_rewrite
+     && T.deferred_of_features ~defer_feature:true
+          ~excluded_tool_namespaces:[]
+     && not
+          (T.deferred_of_features ~defer_feature:true
+             ~excluded_tool_namespaces:[ "image_gen" ])
+     && T.storage_of_wire None = Some T.Codex_home_storage
+     && T.storage_of_wire (Some "workspace") = Some T.Workspace_storage
+     && T.save_root_of_storage ~storage:T.Workspace_storage
+          ~codex_home:"/home"
+        = None
+     && T.save_root_of_storage ~storage:T.Codex_home_storage
+          ~codex_home:"/home"
+        = Some "/home"
+     && not
+          (T.tool_offered ~provider_is_openai:false
+             ~requires_openai_auth:false
+             ~uses_openai_actor_authorization:false ~config_present:true));
+   check "transparent background arg validation no dispatch"
+     (T.transparent_background_of_arg None = Ok false
+     && T.transparent_background_of_arg (Some (T.Json_bool true)) = Ok true
+     && (match T.transparent_background_of_arg (Some T.Json_null) with
+        | Error e -> T.contains_sub e "expected a boolean"
+        | Ok _ -> false)
+     && (match
+           T.transparent_background_of_arg (Some (T.Json_string "true"))
+         with
+        | Error e -> T.contains_sub e "expected a boolean"
+        | Ok _ -> false)
+     && (match T.transparent_background_of_arg (Some (T.Json_number 1.0)) with
+        | Error e -> T.contains_sub e "expected a boolean"
+        | Ok _ -> false));
+   check "imagegen arg limits gif gate and reference source"
+     (T.referenced_paths_error 6
+      = Some "`referenced_image_paths` must contain at most 5 paths"
+     && T.num_last_images_error (Some 0) <> None
+     && T.both_reference_sources_error ~paths_nonempty:true
+          ~num_last_present:true
+        <> None
+     && T.edit_reference_source ~paths_nonempty:true ~num_last_present:false
+        = Some "referenced_image_paths"
+     && T.edit_reference_source ~paths_nonempty:true ~num_last_present:true
+        = None
+     && T.gif_gate_error ~gif_requested:true ~gif_enabled:false
+        = Some "GIF output is unavailable in this session."
+     && T.gif_gate_error ~gif_requested:true ~gif_enabled:true = None);
+   check "generation request body defaults and gif options"
+     (T.request_body_fields ~kind:T.Generate ~prompt:"paint a blue whale"
+        ~transparent_background:false ~gif:None ~image_urls:[]
+      = [
+          ("prompt", "paint a blue whale");
+          ("background", "opaque");
+          ("model", "gpt-image-2");
+          ("quality", "auto");
+          ("size", "auto");
+        ]
+     && List.mem ("background", "transparent")
+          (T.request_body_fields ~kind:T.Generate ~prompt:"p"
+             ~transparent_background:true ~gif:None ~image_urls:[])
+     && (let fields =
+           T.request_body_fields ~kind:T.Edit ~prompt:"animate"
+             ~transparent_background:false
+             ~gif:(Some { T.frame_count = None; frame_duration_ms = None })
+             ~image_urls:[ "data:image/png;base64,AAA" ]
+         in
+         List.mem ("output_format", "gif") fields
+         && not (List.mem_assoc "frame_count" fields)
+         && T.endpoint_path T.Edit = "/api/codex/images/edits")
+     && List.mem ("frame_count", "2")
+          (T.request_body_fields ~kind:T.Generate ~prompt:"p"
+             ~transparent_background:false
+             ~gif:
+               (Some
+                  { T.frame_count = Some 2; frame_duration_ms = Some 200 })
+             ~image_urls:[]));
+   check "image request headers originator turn metadata"
+     (T.image_request_headers ~originator:(Some "chatgpt_cca")
+        ~turn_id:"turn-1" ~turn_metadata:(Some "{\"display_name\":\"x\"}")
+      = [
+          ("x-codex-image-turn-id", "turn-1");
+          ("originator", "chatgpt_cca");
+          ("x-codex-turn-metadata", "{\"display_name\":\"x\"}");
+        ]
+     && T.image_request_headers ~originator:None ~turn_id:"t"
+          ~turn_metadata:(Some "bad\nheader")
+        = [ ("x-codex-image-turn-id", "t") ]);
+   check "response background transparency mapping and first data"
+     (T.transparent_background_of_response (Some T.Transparent) = Some true
+     && T.transparent_background_of_response (Some T.Opaque) = Some false
+     && T.transparent_background_of_response (Some T.Auto) = None
+     && T.transparent_background_of_response None = None
+     && T.first_data_entry [ "a"; "ignored" ] = Ok "a"
+     && T.first_data_entry []
+        = Error "image generation returned no image data");
+   check "failed item shape and failure message"
+     (let item = T.failed_item ~call_id:"image-run-failed"
+          ~prompt:"paint a blue whale" ~failure:None in
+      item.T.status = "failed" && item.T.result = ""
+      && item.T.transparent_background = None
+      && item.T.saved_path = None && item.T.input_images = []
+      && T.failure_model_message
+           (T.http_failure_message ~status:500
+              ~reason:"Internal Server Error" ~body:"image backend failed")
+         = "image generation failed: http 500 Internal Server Error: \
+            Some(\"image backend failed\")");
+   check "usage limit failure correlation and reset precedence"
+     (T.usage_limit_failure ~limit_id:(Some "image_gen")
+        ~body_resets_at:(Some 1786150800)
+        ~windows:[ (100.0, Some 1786154400) ]
+      = Some
+          (T.Usage_limit_exceeded
+             { limit_id = "image_gen"; resets_at = Some 1786150800 })
+     && T.usage_limit_failure ~limit_id:(Some "imagegen_premium")
+          ~body_resets_at:None
+          ~windows:[ (100.0, Some 1786154400); (50.0, Some 9999999999) ]
+        = Some
+            (T.Usage_limit_exceeded
+               { limit_id = "imagegen_premium"; resets_at = Some 1786154400 })
+     && T.usage_limit_failure ~limit_id:(Some "codex") ~body_resets_at:None
+          ~windows:[]
+        = None
+     && T.item_survives_read_resume);
+   check "item wire nullable transparency skipped empties"
+     (let item =
+        T.completed_item ~call_id:"c1" ~prompt:"p" ~result:"AAA"
+          ~transparent_background:None ~saved_path:None
+          ~saved_path_uri:None ~input_images:[] ~generation_id:None
+          ~image_metadata_keys:[]
+      in
+      List.mem ("transparentBackground", "null") (T.item_wire_fields item)
+      && not (List.mem_assoc "savedPath" (T.item_wire_fields item))
+      && not T.imagegen_request_id_on_wire
+      && not T.metadata_in_model_request
+      && T.saved_path_accepted "/tmp/x.png"
+      && not (T.saved_path_accepted "relative/x.png"));
+   check "artifact format path sanitize and hint cap"
+     (T.format_of_base64 "R0lGODlhAQAB" = T.Gif
+     && T.format_of_base64 "iVBORw0KGgo" = T.Png
+     && T.mime_type T.Gif = "image/gif"
+     && T.artifact_path ~save_root:"/home" ~session_id:"thread/1"
+          ~call_id:"call 1" ~format:T.Png
+        = "/home/generated_images/thread_1/call_1.png"
+     && T.workspace_artifact_path ~cwd:"/ws" ~session_id:"t"
+          ~call_id:"original" ~format:T.Png
+        = "/ws/generated_images/original.png"
+     && (match T.output_hint_of_location "/home/generated_images" with
+        | Some hint ->
+            T.contains_sub hint "Generated images are saved to"
+            && T.contains_sub hint "already displayed to the user"
+        | None -> false)
+     && T.output_hint_of_location (String.make 2000 'x') = None);
+   check "saved output hint owner rules"
+     (T.contains_sub
+        (T.saved_output_hint ~owner:"local" ~path:"/home/generated_images/a.png"
+           ~default_owner:(Some "local") ~local_name:None)
+        "/home/generated_images as /home/generated_images/a.png by default."
+     && T.saved_output_hint ~owner:"other" ~path:"/x/a.png"
+          ~default_owner:(Some "local") ~local_name:None
+        = T.image_display_hint);
+   check "workspace save sandbox outcomes no host fallback"
+     (T.workspace_save_outcome ~sandbox:T.Read_only ~cwd:"/ws"
+        ~call_id:"original" ~format:T.Png ~default_environment_present:true
+      = T.Not_saved
+     && (match
+           T.workspace_save_outcome ~sandbox:T.Workspace_write ~cwd:"/ws"
+             ~call_id:"original" ~format:T.Png
+             ~default_environment_present:true
+         with
+        | T.Saved { path; _ } -> path = "/ws/generated_images/original.png"
+        | T.Not_saved -> false)
+     && (match
+           T.workspace_save_outcome ~sandbox:T.Danger_full_access ~cwd:"/ws"
+             ~call_id:"original" ~format:T.Png
+             ~default_environment_present:true
+         with
+        | T.Saved _ -> true
+        | T.Not_saved -> false)
+     && not T.host_fallback_after_workspace_denial
+     && not T.save_failure_fails_item
+     && T.model_output_kinds ~output_hint_present:false = [ "input_image" ]);
+   check "executor save guards"
+     (T.executor_save_error ~base64_len:10 ~decoded_len:10
+        ~parent_is_symlink:true ~parent_is_directory:true
+        ~destination_exists:false
+      = Some "generated image directory is not a real directory"
+     && T.executor_save_error ~base64_len:10 ~decoded_len:10
+          ~parent_is_symlink:false ~parent_is_directory:true
+          ~destination_exists:true
+        = Some "generated image destination already exists"
+     && T.executor_save_error
+          ~base64_len:(T.max_executor_generated_image_base64_bytes + 1)
+          ~decoded_len:10 ~parent_is_symlink:false ~parent_is_directory:true
+          ~destination_exists:false
+        <> None);
+   check "recent images selection order and shortfall"
+     (T.recent_images
+        ~history_newest_first:
+          [ T.Image_generation_call "BBB"; T.Message_input_image ]
+        ~count:2
+      = Ok [ "<image>"; "data:image/png;base64,BBB" ]
+     && (match
+           T.recent_images ~history_newest_first:[ T.Image_generation_call "" ]
+             ~count:1
+         with
+        | Error e -> T.contains_sub e "only 0 were available"
+        | Ok _ -> false)
+     && T.referenced_environment_error ~environment_count:0 ~path_count:1
+        <> None);
+   check "guidance only deferred and gif schema gate"
+     (T.description_guidance ~exposure:T.Direct ~guidance:T.Minimal_rewrite
+      = None
+     && (match
+           T.description_guidance ~exposure:T.Deferred ~guidance:T.Contextual
+         with
+        | Some (g, _) -> T.contains_sub g "Preserve the user's request"
+        | None -> false)
+     && (match
+           T.description_guidance ~exposure:T.Deferred
+             ~guidance:T.Minimal_rewrite
+         with
+        | Some (g, _) -> T.contains_sub g "Describe the intended effect"
+        | None -> false)
+     && T.description_guidance ~exposure:T.Deferred ~guidance:T.Control
+        = None
+     && List.mem "gif" (T.schema_properties ~gif_enabled:true)
+     && not (List.mem "gif" (T.schema_properties ~gif_enabled:false)));
+   check "code mode declaration result and gif preview"
+     (T.contains_sub T.code_mode_declaration "image_gen__imagegen(args:"
+     && T.contains_sub T.code_mode_declaration
+          "transparent_background?: boolean;"
+     && not (T.contains_sub T.code_mode_declaration "gif")
+     && T.code_mode_result_fields ~output_hint_present:true
+        = [ "image_url"; "output_hint" ]
+     && T.generated_image_user_mime ~result:"R0lGODlhAQAB" = "image/gif"
+     && T.generated_image_model_mime ~result:"R0lGODlhAQAB" = "image/png"
+     && T.log_output = "[generated image]"
+     && not T.deferred_visible_before_lookup
+     && T.deferred_visible_after_lookup);
+   check "rollout image blob pointer and ref precedence"
+     (T.rollout_image_blob ~paginated:true ~blobs_enabled:true = `Pointer
+     && T.rollout_image_blob ~paginated:false ~blobs_enabled:true = `Inline
+     && T.generated_image_ref ~file_id:(Some "file-1") ~result:""
+        = `File "file-1"
+     && T.ui_image_ref ~upload:`Error ~result:"AAA" = `Inline "AAA");
+   check "git attribution fragment decision table"
+     (T.attribution_fragment ~enabled:true ~previous:T.Absent
+      = Some T.enabled_instructions
+     && T.attribution_fragment ~enabled:true ~previous:T.Known_enabled = None
+     && T.attribution_fragment ~enabled:true ~previous:T.Unknown = None
+     && T.attribution_fragment ~enabled:false ~previous:T.Known_enabled
+        = Some T.disabled_instructions
+     && T.attribution_fragment ~enabled:false ~previous:T.Unknown
+        = Some T.disabled_instructions
+     && T.attribution_fragment ~enabled:false ~previous:T.Absent = None
+     && T.attribution_counts T.enabled_instructions = (1, 1, 0)
+     && T.attribution_counts T.disabled_instructions = (0, 0, 1));
+   check "git attribution legacy matching cold resume"
+     (T.is_legacy_commit_fragment ~role:"developer"
+        ~text:T.legacy_commit_attribution_instructions
+     && T.legacy_matcher_matches ~enabled:false ~role:"developer"
+          ~text:T.legacy_commit_attribution_instructions
+     && not
+          (T.legacy_matcher_matches ~enabled:true ~role:"developer"
+             ~text:T.legacy_commit_attribution_instructions)
+     && T.is_enabled_fragment ~role:"developer"
+          ~text:
+            ("<git_attribution>\n" ^ T.commit_attribution
+           ^ "\nGenerated with Codex.\n</git_attribution>")
+     && T.retained_matcher_present ~enabled:true
+     && not (T.retained_matcher_present ~enabled:false));
+   check "git attribution policy cache timeout and outcomes"
+     (T.policy_resolution_timeout_secs = 5
+     && T.policy_retry_delay_secs = 30
+     && T.resolve_outcome ~uses_codex_backend:false ~settings:None
+          ~unauthorized:false ~recovery_has_next:false ~timed_out:false
+        = T.Resolved false
+     && T.resolve_outcome ~uses_codex_backend:true ~settings:None
+          ~unauthorized:true ~recovery_has_next:true ~timed_out:false
+        = T.Retry_after_unauthorized
+     && T.resolve_outcome ~uses_codex_backend:true ~settings:None
+          ~unauthorized:false ~recovery_has_next:false ~timed_out:true
+        = T.Timed_out_disabled
+     && T.prewarm_started ~uses_codex_backend:true
+     && not (T.prewarm_started ~uses_codex_backend:false)
+     && T.settings_base_url ~process_base_url:"https://process"
+          ~thread_override:(Some "https://thread")
+        = "https://process"
+     && T.workspace_policy_turn_counts
+        = [ (0, 0, 0); (1, 1, 0); (1, 1, 0); (1, 1, 1); (2, 2, 1) ]);
+   check "git attribution runtime auth destination headers"
+     (T.runtime_auth_headers ~mode:T.Dual_header ~custom_destination:false
+      = [
+          ("authorization", "Bearer");
+          ("x-openai-agent-assertion", "assertion");
+        ]
+     && T.runtime_auth_headers ~mode:T.Assertion_only
+          ~custom_destination:false
+        = [ ("authorization", "AgentAssertion") ]
+     && T.runtime_auth_headers ~mode:T.Dual_header ~custom_destination:true
+        = [ ("authorization", "Bearer") ]
+     && T.runtime_auth_headers ~mode:T.Assertion_only
+          ~custom_destination:true
+        = [ ("authorization", "Bearer") ]));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

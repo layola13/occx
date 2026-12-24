@@ -3587,7 +3587,7 @@ module Extensions = struct
      Workspace -> None. *)
   let image_generation_storage_dir ~storage ~codex_home =
     match storage with
-    | "codexHome" -> Some codex_home
+    | "codex_home" -> Some codex_home
     | _ -> None
 
   (* Event sink routing: ThreadQueueChanged / ThreadGoalUpdated
