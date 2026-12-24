@@ -81,6 +81,8 @@
   codex_appserver_thread_history_builder_semantics
   codex_appserver_mcp_catalog_resolution_semantics
   codex_appserver_protocol_payload_serialization_semantics
+  codex_appserver_protocol_v2_core_conversion_semantics
+  codex_appserver_transport_routing_delivery_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

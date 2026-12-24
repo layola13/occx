@@ -235,3 +235,25 @@ modules stay 0, all 300 inventory modules stay Partial, census
 verdicts advance 1,156 consistent / 2,263 blocked -> 1,201
 consistent / 2,218 blocked (45 blocked -> consistent, 0 real
 differences).
+Deepening round 21 (protocol v2 core conversion, transport
+routing/delivery): executable core<->wire conversions for the 23
+v2/tests.rs entries blocked on core conversion/platform paths in
+`codex_appserver_protocol_v2_core_conversion_semantics.ml`
+(experimental marking reasons, foreign path-URI/native conversion,
+elicitation schema primitives + core requests, media references,
+moderation display normalization, dynamic-tool variants, guardian
+actions, permission localization/macos rejection, model access
+programs, background-terminal foreign cwds, undated voice item,
+file environment without saved cwd), plus the transport.rs
+outbound routing state machine in
+`codex_appserver_transport_routing_delivery_semantics.ml`
+(publish-once delivery policy, broadcast open token, exact-method
+opt-outs, experimental gate, per-recipient approval stripping,
+reserved progress slots, disconnect-on-full vs stdio wait,
+broadcast recipient snapshot, embedded vs JSON registration
+order) covering transport_tests.rs (17) and
+message_processor_initialize_tests.rs registration cases (4);
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, census verdicts advance 1,201 consistent / 2,218
+blocked -> 1,245 consistent / 2,174 blocked (44 blocked ->
+consistent, 0 real differences).

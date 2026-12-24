@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1201 && V.blocked_count = 2218
+     (V.consistent_count = 1245 && V.blocked_count = 2174
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -10719,6 +10719,780 @@ for line in sys.stdin:
              multi_agent_mode = "explicitRequestOnly";
            })
       = {|{"method":"thread/start","id":7,"response":{"thread":{"id":"67e55044-10b1-426f-9247-bb680e5fe0c8","environments":null,"extra":null,"sessionId":"67e55044-10b1-426f-9247-bb680e5fe0c7","forkedFromId":null,"attachedToThreadId":null,"parentThreadId":null,"preview":"first prompt","ephemeral":true,"section":null,"sectionEnteredAt":null,"projectId":null,"historyMode":"legacy","modelProvider":"openai","model":null,"reasoningEffort":null,"createdAt":1,"updatedAt":2,"recencyAt":3,"status":{"type":"idle"},"path":null,"cwd":"/tmp","cliVersion":"0.0.0","originator":null,"source":"exec","canAcceptDirectInput":null,"threadSource":null,"agentNickname":null,"agentRole":null,"gitInfo":null,"name":null,"daybreakEnabled":null,"daybreakProgramPropagationEnrolled":null,"turns":[]},"model":"gpt-5","modelProvider":"openai","serviceTier":null,"disabledPluginIds":[],"cwd":"/tmp","runtimeWorkspaceRoots":[],"instructionSources":["/tmp/AGENTS.md"],"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":"dangerFullAccess"},"activePermissionProfile":null,"reasoningEffort":null,"multiAgentMode":"explicitRequestOnly"}}|}));
+
+
+  (* deepening round 21: v2 core<->wire conversions + transport
+     routing/delivery state machine *)
+  (let module C =
+     Codex_appserver.Codex_appserver_protocol_v2_core_conversion_semantics
+   in
+   let module J = Codex_appserver.Codex_json in
+   let js json = J.to_string json in
+   let parse text =
+     match J.parse text with Ok json -> json | Error _ -> J.Null
+   in
+   check_eq "deepening21 conversion modules transcribed" "2"
+     (string_of_int (List.length C.transcribed_modules));
+   check "v2 experimental marking reasons"
+     (C.ask_for_approval_experimental_reason
+        (C.Granular
+           {
+             sandbox_approval = true;
+             rules = false;
+             skill_approval = false;
+             request_permissions = false;
+             mcp_elicitations = true;
+           })
+      = Some "askForApproval.granular"
+     && C.ask_for_approval_experimental_reason C.On_request = None
+     && C.config_experimental_reason ~approvals_reviewer:(Some "autoReview")
+        = Some "config/read.approvalsReviewer"
+     && C.config_experimental_reason ~approvals_reviewer:None = None);
+   check "v2 foreign path uri native conversion"
+     (List.for_all
+        (fun (uri, native) ->
+          match C.path_uri_parse uri with
+          | Some parsed ->
+              C.path_uri_to_native parsed = native
+              && (C.native_to_path_uri native).C.uri = uri
+          | None -> false)
+        [
+          ("file:///home/alice/repo", "/home/alice/repo");
+          ( "file:///C:/Users/Alice%20Smith/repo",
+            "C:\\Users\\Alice Smith\\repo" );
+          ("file://server/share/repo", "\\\\server\\share\\repo");
+        ]
+     && C.path_uri_parse "https://example.com/x" = None
+     && (match
+           C.config_requirements_paths_of_json
+             (parse
+                {|{"requirements":{"sqliteHome":"file:///C:/Users/alice/.codex/state","logDir":"file:///C:/Users/alice/.codex/logs","modelCatalogJson":"file:///C:/Users/alice/.codex/models.json"}}|})
+         with
+        | Some paths ->
+            Option.map C.path_uri_to_native paths.C.sqlite_home
+            = Some "C:\\Users\\alice\\.codex\\state"
+            && Option.map C.path_uri_to_native paths.C.log_dir
+               = Some "C:\\Users\\alice\\.codex\\logs"
+            && Option.map C.path_uri_to_native paths.C.model_catalog_json
+               = Some "C:\\Users\\alice\\.codex\\models.json"
+        | None -> false));
+   check "v2 agent message file environment and voice item"
+     ((match
+         C.agent_message_file_environment_of_json
+           (parse
+              {|{"type":"agentMessage","id":"previous","text":"Older reply","fileEnvironment":{"environmentId":"remote","workspaceRoots":["/repo"]}}|})
+       with
+      | Some env ->
+          env.C.environment_id = "remote" && env.C.cwd = None
+          && env.C.workspace_roots = [ "/repo" ]
+      | None -> false)
+     && js
+          (C.realtime_item_to_json
+             (C.realtime_item_of_json
+                (parse
+                   {|{"id":"speech","realtimeSessionId":"voice","type":"transcriptSegment","role":"assistant","text":"hello"}|})))
+        = {|{"id":"speech","realtimeSessionId":"voice","type":"transcriptSegment","role":"assistant","text":"hello"}|});
+   check "v2 moderation display normalization"
+     (List.for_all
+        (fun (display, expected) ->
+          js
+            (C.moderation_of_core_json
+               (parse
+                  (Printf.sprintf
+                     {|{"moderated":%s,"display":%s}|}
+                     (if display = "null" then "false" else "true")
+                     display)))
+          = expected)
+        [
+          ( "null",
+            {|{"moderated":false,"display":null,"promptWellbeingResults":null}|}
+          );
+          ( {|{"version":1,"mode":"show","trustedContacts":"check","annotation":{"kind":"wellbeingHelpline","subject":"prompt"},"additionalV1Field":true}|},
+            {|{"moderated":true,"display":{"version":1,"mode":"show","trustedContacts":"check","annotation":{"kind":"wellbeingHelpline","subject":"prompt"}},"promptWellbeingResults":null}|}
+          );
+          ( {|{"version":1,"mode":"hide","replacement":{"kind":"wellbeingPromptHelpline"}}|},
+            {|{"moderated":true,"display":{"version":1,"mode":"hide","replacement":{"kind":"wellbeingPromptHelpline"}},"promptWellbeingResults":null}|}
+          );
+          ( {|{"version":1,"mode":"block","reason":{"kind":"cyber","trustedAccess":false}}|},
+            {|{"moderated":true,"display":{"version":1,"mode":"block","reason":{"kind":"cyber","trustedAccess":false}},"promptWellbeingResults":null}|}
+          );
+        ]);
+   check "v2 dynamic tool native result variants"
+     (List.for_all
+        (fun wire ->
+          let extended =
+            match parse wire with
+            | J.Object fields ->
+                J.Object (fields @ [ ("_meta", parse {|{"client":"extension"}|}) ])
+            | other -> other
+          in
+          match C.dynamic_tool_result_of_json extended with
+          | Some result ->
+              js (C.dynamic_tool_result_to_json result) = wire
+              && List.exists
+                   (fun required ->
+                     List.sort String.compare required
+                     = (match parse wire with
+                        | J.Object fields ->
+                            List.sort String.compare (List.map fst fields)
+                        | _ -> []))
+                   C.dynamic_tool_result_schema_required
+          | None -> false)
+        [
+          {|{"success":true,"structuredContent":{"threads":[{"id":"x","text":"a"}]}}|};
+          {|{"success":true,"structuredContent":[]}|};
+          {|{"success":true,"structuredContent":{}}|};
+          {|{"success":true,"structuredContent":null}|};
+          {|{"success":false,"errorMessage":"History unavailable"}|};
+          {|{"success":true,"contentItems":[]}|};
+        ]);
+   check "v2 guardian review action foreign paths"
+     ((match
+         C.guardian_action_of_json
+           (parse
+              {|{"type":"command","source":"shell","command":"Remove-Item C:\\workspace\\example.sqlite","cwd":"C:\\workspace"}|})
+       with
+      | Some action ->
+          js (C.guardian_action_to_json action)
+          = {|{"type":"command","source":"shell","command":"Remove-Item C:\\workspace\\example.sqlite","cwd":"C:\\workspace"}|}
+      | None -> false)
+     && List.for_all
+          (fun (uri, native) ->
+            match C.path_uri_parse uri with
+            | Some cwd_uri ->
+                let action =
+                  C.guardian_write_stdin_of_core ~approval_id:"stdin-approval"
+                    ~process_id:"42" ~stdin:"yes\n" ~cwd_uri
+                in
+                js (C.guardian_action_to_json action)
+                = Printf.sprintf
+                    {|{"type":"writeStdin","approvalId":"stdin-approval","processId":"42","stdin":"yes\n","cwd":%s}|}
+                    (js (J.str native))
+                && (match C.guardian_write_stdin_to_core_cwd action with
+                   | Some back -> back.C.uri = uri
+                   | None -> false)
+            | None -> false)
+          [
+            ("file:///home/alice/repo", "/home/alice/repo");
+            ( "file:///C:/Users/Alice%20Smith/repo",
+              "C:\\Users\\Alice Smith\\repo" );
+            ("file://server/share/repo", "\\\\server\\share\\repo");
+          ]);
+   check "v2 additional permissions localization and macos rejection"
+     ((match
+         C.permissions_request_of_json
+           (parse
+              {|{"permissions":{"network":null,"fileSystem":{"read":["relative/path"],"write":null}}}|})
+       with
+      | Ok permissions ->
+          C.additional_permissions_to_core permissions = Error `Invalid_input
+      | Error _ -> false)
+     && (match
+           C.permissions_request_of_json
+             (parse
+                {|{"permissions":{"network":null,"fileSystem":null,"macos":{"preferences":"read_only","automations":"none","launchServices":false,"accessibility":false,"calendar":false,"reminders":false,"contacts":"none"}}}|})
+         with
+        | Error message -> message = "unknown field `macos`"
+        | Ok _ -> false)
+     && (match
+           C.granted_permissions_response_of_json
+             (parse
+                {|{"permissions":{"network":{"enabled":true},"fileSystem":{"read":["/tmp/read-only"],"write":["/tmp/read-write"]}}}|})
+         with
+        | Ok granted ->
+            granted.C.network_enabled = Some true
+            && granted.C.read = Some [ "/tmp/read-only" ]
+            && granted.C.write = Some [ "/tmp/read-write" ]
+            && C.additional_permissions_to_core granted = Ok granted
+        | Error _ -> false));
+   check "v2 user input media core conversion"
+     (List.for_all
+        (fun wire ->
+          match C.user_input_of_json (parse wire) with
+          | Some input ->
+              js
+                (C.user_input_to_json
+                   (C.user_input_from_core (C.user_input_into_core input)))
+              = wire
+          | None -> false)
+        [
+          {|{"type":"audio","url":"data:audio/wav;base64,AAA"}|};
+          {|{"type":"audio","fileId":"file_audio"}|};
+          {|{"type":"image","fileId":"file_123","detail":"high"}|};
+        ]
+     && (match
+           C.user_input_of_json
+             (parse {|{"type":"audio","fileId":"file_audio","durationMs":1000}|})
+         with
+        | Some input ->
+            js
+              (C.user_input_to_json
+                 (C.user_input_from_core (C.user_input_into_core input)))
+            = {|{"type":"audio","fileId":"file_audio"}|}
+        | None -> false)
+     && C.user_input_into_core
+          (C.Image_inline
+             { url = "https://example.com/image.png"; detail = Some "original" })
+        = C.Core_image_inline
+            {
+              image_url = "https://example.com/image.png";
+              detail = Some "original";
+            }
+     && C.user_input_into_core
+          (C.Local_image { path = "local/image.png"; detail = Some "original" })
+        = C.Core_local_image
+            { path = "local/image.png"; detail = Some "original" }
+     && C.user_input_into_core
+          (C.Audio_inline { url = "data:audio/wav;base64,AAA" })
+        = C.Core_audio_inline { audio_url = "data:audio/wav;base64,AAA" }
+     && C.user_input_into_core (C.Local_audio { path = "local/audio.mp3" })
+        = C.Core_local_audio { path = "local/audio.mp3" }
+     && C.user_input_from_core
+          (C.Core_image_file { file_id = "file_123"; detail = Some "high" })
+        = C.Image_file { file_id = "file_123"; detail = Some "high" });
+   check "v2 elicitation schema primitives"
+     (match
+        C.elicitation_schema_of_json
+          (parse
+             {|{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"email":{"type":"string","title":"Email","description":"Work email address","format":"email","default":"dev@example.com"},"count":{"type":"integer","title":"Count","description":"How many items to create","minimum":1,"maximum":5,"default":3},"confirmed":{"type":"boolean","title":"Confirm","description":"Approve the pending action","default":true},"legacyChoice":{"type":"string","title":"Action","description":"Legacy titled enum form","enum":["allow","deny"],"enumNames":["Allow","Deny"],"default":"allow"}},"required":["email","confirmed"]}|})
+      with
+      | Some schema ->
+          schema.C.schema_uri
+          = Some "https://json-schema.org/draft/2020-12/schema"
+          && schema.C.required = Some [ "email"; "confirmed" ]
+          && List.map fst schema.C.properties
+             = [ "confirmed"; "count"; "email"; "legacyChoice" ]
+          && (match List.assoc_opt "email" schema.C.properties with
+             | Some
+                 (C.Prim_string
+                    {
+                      format = Some "email";
+                      default = Some "dev@example.com";
+                      min_length = None;
+                      max_length = None;
+                      _;
+                    }) ->
+                 true
+             | _ -> false)
+          && (match List.assoc_opt "count" schema.C.properties with
+             | Some
+                 (C.Prim_number
+                    {
+                      number_type = "integer";
+                      minimum = Some 1;
+                      maximum = Some 5;
+                      default = Some 3;
+                      _;
+                    }) ->
+                 true
+             | _ -> false)
+          && (match List.assoc_opt "legacyChoice" schema.C.properties with
+             | Some
+                 (C.Prim_legacy_enum
+                    {
+                      enum_values = [ "allow"; "deny" ];
+                      enum_names = Some [ "Allow"; "Deny" ];
+                      default = Some "allow";
+                      _;
+                    }) ->
+                 true
+             | _ -> false)
+      | None -> false);
+   check "v2 elicitation core request conversions"
+     ((match
+         C.elicitation_request_of_core ~mode:"form" ~meta:None
+           ~message:"Allow this request?"
+           ~requested_schema:
+             (parse
+                {|{"type":"object","properties":{"confirmed":{"type":"boolean"}},"required":["confirmed"]}|})
+           ~url:"" ~elicitation_id:"" ~title:"" ~description:"" ~challenge:""
+       with
+      | Some
+          (C.Elicitation_form
+             { meta = None; message = "Allow this request?"; requested_schema }) ->
+          requested_schema.C.required = Some [ "confirmed" ]
+      | _ -> false)
+     && (let schema =
+           parse
+             {|{"type":"object","properties":{"template":{"type":"openai/imagePicker","title":"Template","items":[{"id":"monthly-review","title":"Monthly review","image":"data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="}]}},"required":["template"]}|}
+         in
+         match
+           C.elicitation_request_of_core ~mode:"openai/form" ~meta:None
+             ~message:"Choose a report" ~requested_schema:schema ~url:""
+             ~elicitation_id:"" ~title:"" ~description:"" ~challenge:""
+         with
+         | Some
+             (C.Elicitation_openai_form
+                { message = "Choose a report"; requested_schema; _ }) ->
+             requested_schema = schema
+         | _ -> false)
+     && (match
+           C.elicitation_request_of_core ~mode:"url" ~meta:None
+             ~message:"Finish sign-in" ~requested_schema:J.Null
+             ~url:"https://example.com/complete"
+             ~elicitation_id:"elicitation-123" ~title:"" ~description:""
+             ~challenge:""
+         with
+        | Some
+            (C.Elicitation_url
+               {
+                 message = "Finish sign-in";
+                 url = "https://example.com/complete";
+                 elicitation_id = "elicitation-123";
+                 _;
+               }) ->
+            true
+        | _ -> false)
+     && List.for_all
+          (fun meta ->
+            match
+              C.elicitation_request_of_core ~mode:"openai/userVerification"
+                ~meta ~message:"" ~requested_schema:J.Null ~url:""
+                ~elicitation_id:"" ~title:"Approve"
+                ~description:"Review operation" ~challenge:"AQID"
+            with
+            | Some request -> (
+                match C.user_verification_to_json request with
+                | Some wire ->
+                    C.user_verification_of_json wire = Some request
+                    && J.find "_meta" wire
+                       = Some (Option.value meta ~default:J.Null)
+                | None -> false)
+            | None -> false)
+          [ None; Some (parse {|{"example/display":{"label":"Operation"}}|}) ]);
+   check "v2 model access programs and cyber wire formats"
+     (List.for_all
+        (fun (core_availability, app_availability, normalized) ->
+          let core =
+            C.model_access_programs_of_core_json
+              (parse
+                 (Printf.sprintf
+                    {|{"cyber":["standard","daybreak_blue","daybreak_red"],"daybreak_availability":%s}|}
+                    core_availability))
+          in
+          let app =
+            C.model_access_programs_of_app_json
+              (parse
+                 (Printf.sprintf
+                    {|{"cyber":["standard","daybreakBlue","daybreakRed"],"daybreakAvailability":%s}|}
+                    app_availability))
+          in
+          core = app
+          && js (C.model_access_programs_to_app_json app)
+             = Printf.sprintf
+                 {|{"cyber":["standard","daybreakBlue","daybreakRed"],"daybreakAvailability":%s}|}
+                 normalized)
+        [
+          ({|"available"|}, {|"available"|}, {|"available"|});
+          ({|"enrollment_required"|}, {|"enrollmentRequired"|}, {|"enrollmentRequired"|});
+          ({|"unavailable_for_model"|}, {|"unavailableForModel"|}, {|"unavailableForModel"|});
+          ({|"default"|}, {|"default"|}, {|"default"|});
+          ({|"future_status"|}, {|"futureStatus"|}, {|"default"|});
+        ]
+     && (let legacy_core =
+           C.model_access_programs_of_core_json
+             (parse {|{"cyber":["standard","daybreak_blue"]}|})
+         in
+         let legacy_app =
+           C.model_access_programs_of_app_json
+             (parse {|{"cyber":["standard","daybreakBlue"]}|})
+         in
+         legacy_core = legacy_app
+         && js (C.model_access_programs_to_app_json legacy_app)
+            = {|{"cyber":["standard","daybreakBlue"],"daybreakAvailability":"default"}|})
+     && List.for_all
+          (fun (app_value, core_value) ->
+            C.turn_start_cyber_program ~app_value = (app_value, core_value))
+          [
+            ("standard", "standard");
+            ("daybreakBlue", "daybreak_blue");
+            ("daybreakRed", "daybreak_red");
+          ]);
+   check "v2 background terminals foreign cwd round trip"
+     (List.for_all
+        (fun (uri, native) ->
+          match C.path_uri_parse uri with
+          | Some cwd_uri ->
+              let terminal =
+                {
+                  C.item_id = "item_123";
+                  process_id = "42";
+                  command = "run server";
+                  cwd_uri;
+                  os_pid = None;
+                  cpu_percent = None;
+                  rss_kb = None;
+                }
+              in
+              let wire =
+                C.background_terminals_list_response_json [ terminal ]
+                  ~next_cursor:None
+              in
+              js wire
+              = Printf.sprintf
+                  {|{"data":[{"itemId":"item_123","processId":"42","command":"run server","cwd":%s,"osPid":null,"cpuPercent":null,"rssKb":null}],"nextCursor":null}|}
+                  (js (J.str native))
+              && (match C.background_terminals_list_response_of_json wire with
+                  | Some [ back ] -> back.C.cwd_uri.C.uri = uri
+                  | _ -> false)
+          | None -> false)
+        [
+          ("file:///home/alice/repo", "/home/alice/repo");
+          ( "file:///C:/Users/Alice%20Smith/repo",
+            "C:\\Users\\Alice Smith\\repo" );
+          ("file://server/share/repo", "\\\\server\\share\\repo");
+        ]));
+  (let module T =
+     Codex_appserver.Codex_appserver_transport_routing_delivery_semantics
+   in
+   let module J = Codex_appserver.Codex_json in
+   let notif method_ =
+     T.notification_message method_
+       (J.obj [ ("method", J.str method_); ("params", J.obj []) ])
+   in
+   let conn ~id ~capacity ~routing ~disconnect_on_full =
+     T.connection_new ~id ~capacity ~routing ~disconnect_on_full
+   in
+   let ready ~experimental_api ~opted_out =
+     T.routing_ready ~experimental_api ~opted_out
+   in
+   check_eq "deepening21 transport modules transcribed" "3"
+     (string_of_int (List.length T.transcribed_modules));
+   check "transport optional progress leaves room for required"
+     (let connection =
+        conn ~id:7 ~capacity:2
+          ~routing:(ready ~experimental_api:true ~opted_out:[])
+          ~disconnect_on_full:true
+      in
+      let outcomes =
+        List.map
+          (fun method_ ->
+            T.route_to_connection [ connection ] ~id:7 (notif method_))
+          [
+            "item/mcpToolCall/progress";
+            "thread/realtime/started";
+            "thread/search/partial";
+            "thread/realtime/started";
+          ]
+      in
+      outcomes
+      = [
+          T.Routed T.Dropped_reserved;
+          T.Routed T.Delivered;
+          T.Routed T.Dropped_reserved;
+          T.Routed T.Delivered;
+        ]
+      && not !(connection.T.disconnected)
+      && T.queue_length connection = 2);
+   check "transport targeted filter runs before disconnect"
+     (List.for_all
+        (fun (opt_out, expect_disconnect) ->
+          let connection =
+            conn ~id:7 ~capacity:1
+              ~routing:
+                (ready ~experimental_api:false ~opted_out:[ opt_out ])
+              ~disconnect_on_full:true
+          in
+          connection.T.queue := [ notif "configWarning" ];
+          let outcome =
+            T.route_to_connection [ connection ] ~id:7
+              (notif "configWarning")
+          in
+          !(connection.T.disconnected) = expect_disconnect
+          && outcome
+             = (if expect_disconnect then T.Routed T.Disconnected
+                else T.Filtered))
+        [ ("configWarning", false); ("other", true) ]);
+   check "transport opt-out targeted delivery"
+     (let muted =
+        conn ~id:10 ~capacity:1
+          ~routing:
+            (ready ~experimental_api:true ~opted_out:[ "configWarning" ])
+          ~disconnect_on_full:false
+      in
+      let open_ =
+        conn ~id:11 ~capacity:1
+          ~routing:(ready ~experimental_api:true ~opted_out:[])
+          ~disconnect_on_full:false
+      in
+      T.route_to_connection [ muted ] ~id:10 (notif "configWarning")
+      = T.Filtered
+      && T.queue_length muted = 0
+      && T.route_to_connection [ open_ ] ~id:11 (notif "configWarning")
+         = T.Routed T.Delivered
+      && T.queue_length open_ = 1);
+   check "transport experimental gate and stable auth recovery"
+     (List.for_all
+        (fun routing ->
+          let connection =
+            conn ~id:12 ~capacity:4 ~routing ~disconnect_on_full:false
+          in
+          T.route_to_connection [ connection ] ~id:12
+            (notif "thread/realtime/started")
+          = T.Filtered
+          && T.route_to_connection [ connection ] ~id:12
+               (notif "modelProvider/authRecoveryStarted")
+             = T.Routed T.Delivered
+          && T.route_to_connection [ connection ] ~id:12
+               (notif "modelProvider/authRecoveryCompleted")
+             = T.Routed T.Delivered)
+        [
+          T.connection_routing_new ();
+          ready ~experimental_api:false ~opted_out:[];
+        ]
+     &&
+     let connection =
+       conn ~id:13 ~capacity:1
+         ~routing:(ready ~experimental_api:true ~opted_out:[])
+         ~disconnect_on_full:false
+     in
+     T.route_to_connection [ connection ] ~id:13
+       (notif "thread/realtime/started")
+     = T.Routed T.Delivered);
+   check "transport approval fields follow each recipient"
+     (let approval =
+        {
+          T.kind = T.Approval_request;
+          payload =
+            J.obj
+              [
+                ("method", J.str "item/commandExecution/requestApproval");
+                ( "params",
+                  J.obj
+                    [
+                      ("threadId", J.str "thr_123");
+                      ( "additionalPermissions",
+                        J.obj
+                          [
+                            ("network", J.Null);
+                            ( "fileSystem",
+                              J.obj
+                                [
+                                  ( "read",
+                                    J.Array [ J.str "/tmp/allowed" ] );
+                                  ("write", J.Null);
+                                ] );
+                          ] );
+                    ] );
+              ];
+        }
+      in
+      List.for_all
+        (fun broadcast ->
+          let stable =
+            conn ~id:8 ~capacity:1
+              ~routing:
+                (ready ~experimental_api:false
+                   ~opted_out:[ "item/commandExecution/requestApproval" ])
+              ~disconnect_on_full:false
+          in
+          let experimental =
+            conn ~id:9 ~capacity:1
+              ~routing:(ready ~experimental_api:true ~opted_out:[])
+              ~disconnect_on_full:false
+          in
+          (if broadcast then
+             ignore (T.route_broadcast [ stable; experimental ] approval)
+           else begin
+             ignore
+               (T.route_to_connection [ stable; experimental ] ~id:8 approval);
+             ignore
+               (T.route_to_connection [ stable; experimental ] ~id:9 approval)
+           end);
+          let params_of connection =
+            match !(connection.T.queue) with
+            | [ message ] -> J.find "params" message.T.payload
+            | _ -> None
+          in
+          (match params_of stable with
+           | Some params -> J.find "additionalPermissions" params = None
+           | None -> false)
+          &&
+          match params_of experimental with
+          | Some params ->
+              J.find "additionalPermissions" params
+              = Some
+                  (J.obj
+                     [
+                       ("network", J.Null);
+                       ( "fileSystem",
+                         J.obj
+                           [
+                             ("read", J.Array [ J.str "/tmp/allowed" ]);
+                             ("write", J.Null);
+                           ] );
+                     ])
+          | None -> false)
+        [ false; true ]);
+   check "transport broadcast only reaches eligible connections"
+     (List.for_all
+        (fun eligible_count ->
+          let ineligible =
+            [
+              conn ~id:0 ~capacity:1
+                ~routing:(T.connection_routing_new ())
+                ~disconnect_on_full:false;
+              conn ~id:1 ~capacity:1
+                ~routing:(ready ~experimental_api:false ~opted_out:[])
+                ~disconnect_on_full:false;
+              conn ~id:2 ~capacity:1
+                ~routing:
+                  (ready ~experimental_api:true
+                     ~opted_out:[ "thread/realtime/started" ])
+                ~disconnect_on_full:false;
+            ]
+          in
+          let eligible =
+            List.init eligible_count (fun index ->
+                conn ~id:(3 + index) ~capacity:1
+                  ~routing:(ready ~experimental_api:true ~opted_out:[])
+                  ~disconnect_on_full:false)
+          in
+          let state =
+            T.route_broadcast (ineligible @ eligible)
+              (notif "thread/realtime/started")
+          in
+          List.for_all (fun c -> T.queue_length c = 0) ineligible
+          && List.for_all (fun c -> T.queue_length c = 1) eligible
+          && List.length state.T.outcomes = eligible_count
+          && state.T.pending = [])
+        [ 0; 1; 2 ]);
+   check "transport broadcast snapshot excludes late joiner"
+     (let routing_a = T.connection_routing_new () in
+      let routing_b = T.connection_routing_new () in
+      let token_a =
+        T.routing_publish routing_a
+          (T.delivery_policy_new ~experimental_api:true ~opted_out:[])
+      in
+      let token_b =
+        T.routing_publish routing_b
+          (T.delivery_policy_new ~experimental_api:true ~opted_out:[])
+      in
+      let first =
+        conn ~id:1 ~capacity:1 ~routing:routing_a ~disconnect_on_full:false
+      in
+      let late =
+        conn ~id:2 ~capacity:1 ~routing:routing_b ~disconnect_on_full:false
+      in
+      first.T.queue := [ notif "configWarning" ];
+      Option.iter T.open_broadcasts token_a;
+      let state =
+        T.route_broadcast [ first; late ] (notif "thread/realtime/started")
+      in
+      Option.iter T.open_broadcasts token_b;
+      ignore (T.drain_one first);
+      let resumed = T.resume_broadcast state in
+      resumed.T.pending = []
+      && T.queue_length first = 1 && T.queue_length late = 0
+      && T.drain_one first <> None
+      &&
+      let second =
+        T.route_broadcast [ first; late ] (notif "thread/realtime/started")
+      in
+      second.T.pending = []
+      && T.queue_length late = 1);
+   check "transport broadcast disconnects slow connection only"
+     (let fast =
+        conn ~id:1 ~capacity:1
+          ~routing:(ready ~experimental_api:true ~opted_out:[])
+          ~disconnect_on_full:true
+      in
+      let slow =
+        conn ~id:2 ~capacity:1
+          ~routing:(ready ~experimental_api:true ~opted_out:[])
+          ~disconnect_on_full:true
+      in
+      slow.T.queue := [ notif "configWarning" ];
+      let state = T.route_broadcast [ fast; slow ] (notif "configWarning") in
+      state.T.pending = []
+      && !(slow.T.disconnected) && not !(fast.T.disconnected)
+      && T.queue_length fast = 1 && T.queue_length slow = 1);
+   check "transport stdio waits instead of disconnecting"
+     (let connection =
+        conn ~id:3 ~capacity:1
+          ~routing:(ready ~experimental_api:true ~opted_out:[])
+          ~disconnect_on_full:false
+      in
+      connection.T.queue := [ notif "configWarning" ];
+      T.route_to_connection [ connection ] ~id:3 (notif "configWarning")
+      = T.Routed T.Waiting
+      && not !(connection.T.disconnected)
+      && T.drain_one connection <> None
+      && T.route_to_connection [ connection ] ~id:3 (notif "configWarning")
+         = T.Routed T.Delivered
+      && T.queue_length connection = 1);
+   check "registration embedded opt-out and early broadcast"
+     (T.registration_steps T.Embedded
+      = [ T.Publish_policy; T.Open_broadcasts; T.Connection_registration ]
+     && List.for_all
+          (fun opt_out ->
+            let routing = T.connection_routing_new () in
+            let token =
+              T.routing_publish routing
+                (T.delivery_policy_new ~experimental_api:true
+                   ~opted_out:(if opt_out then [ "account/updated" ] else []))
+            in
+            Option.iter T.open_broadcasts token;
+            let connection =
+              conn ~id:1 ~capacity:2 ~routing ~disconnect_on_full:false
+            in
+            let targeted =
+              T.route_to_connection [ connection ] ~id:1
+                (notif "account/updated")
+            in
+            (targeted = T.Routed T.Delivered) = not opt_out
+            &&
+            let state =
+              T.route_broadcast [ connection ] (notif "project/changed")
+            in
+            List.length state.T.outcomes = 1)
+          [ true; false ]);
+   check "registration json exact opt-out before broadcast join"
+     (T.registration_steps T.Json
+      = [
+          T.Publish_policy;
+          T.Targeted_startup_messages;
+          T.Connection_registration;
+          T.Open_broadcasts;
+        ]
+     && List.for_all
+          (fun (opt_out, receives_status) ->
+            let routing = T.connection_routing_new () in
+            let token =
+              T.routing_publish routing
+                (T.delivery_policy_new ~experimental_api:false
+                   ~opted_out:[ opt_out ])
+            in
+            let joining =
+              conn ~id:1 ~capacity:2 ~routing ~disconnect_on_full:false
+            in
+            let existing =
+              conn ~id:8 ~capacity:2
+                ~routing:(ready ~experimental_api:false ~opted_out:[])
+                ~disconnect_on_full:false
+            in
+            let status = notif "remoteControl/status/changed" in
+            let targeted =
+              T.route_to_connection [ joining; existing ] ~id:1 status
+            in
+            (targeted = T.Routed T.Delivered) = receives_status
+            && T.queue_length existing = 0
+            &&
+            let during = T.route_broadcast [ joining; existing ] status in
+            during.T.pending = []
+            && T.queue_length joining = (if receives_status then 1 else 0)
+            && T.queue_length existing = 1
+            &&
+            (Option.iter T.open_broadcasts token;
+             let after = T.route_broadcast [ joining; existing ] status in
+             after.T.pending = []
+             && T.queue_length existing = 2
+             && T.queue_length joining
+                = (if receives_status then 2 else 0)))
+          [
+            ("remoteControl/status/changed", false);
+            ("remoteControl/*", true);
+          ]));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

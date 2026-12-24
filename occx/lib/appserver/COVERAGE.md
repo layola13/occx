@@ -5202,3 +5202,57 @@ wire semantics):
   build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
   --build-dir ~/workspace/.build-appserver
   occx/lib/appserver/codex_selftest.exe` (independent build dir).
+
+### Completeness deepening round 21 (v2 core conversion, transport routing)
+
+- Executable core<->wire conversions in
+  `codex_appserver_protocol_v2_core_conversion_semantics.ml` for
+  the 23 v2/tests.rs census entries blocked on core conversion /
+  platform path backends: experimental-api marking reasons
+  (askForApproval.granular, config/read.approvalsReviewer),
+  foreign path-URI <-> native conversion (posix, Windows drive
+  with percent-decoding, UNC) with legacy app-path strings
+  preserved verbatim, config-requirements foreign path URIs,
+  agent-message file environment without saved cwd, undated
+  live-voice item shape, moderation display normalization
+  (unknown display fields dropped, promptWellbeingResults null),
+  dynamic-tool native result variants (structuredContent /
+  errorMessage / contentItems, _meta dropped, schema required
+  sets), guardian command/writeStdin foreign paths, additional
+  permission localization (relative paths InvalidInput, macos
+  unknown field, granted profile), user-input media references
+  both directions (legacy audio durationMs dropped), MCP
+  elicitation schema primitives (2025-11-25) and core
+  form/openai-form/url/user-verification requests, model access
+  programs (snake_case core vs camelCase app-server, unknown
+  availability normalized to default, legacy default) and cyber
+  program wire formats, background-terminal foreign cwd round
+  trip.
+- Executable outbound routing/delivery state machine in
+  `codex_appserver_transport_routing_delivery_semantics.ml`
+  mirroring transport.rs (268 upstream lines): publish-once
+  DeliveryPolicy with OpenBroadcasts token, pre-publication
+  targeted-only stable defaults, broadcast-open requirement,
+  exact-method opt-outs (notifications only, never server
+  requests), experimental notification gate with stable
+  auth-recovery delivery, per-recipient additionalPermissions
+  stripping, reserved progress slots (search partial 1, MCP tool
+  progress MCP_INPUT_SLOTS=2) dropped instead of disconnecting,
+  disconnect-on-full vs stdio wait, broadcast recipient snapshot
+  excluding late joiners, and embedded (open before registration)
+  vs JSON (targeted startup first, open after registration)
+  ordering.  Live sockets/backends remain pending.  ococ overlap
+  registered only (no linking).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 0
+  backend/long-tail-note modules remain.
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,201 consistent / 2,218 blocked -> 1,245 consistent / 2,174
+  blocked (23 v2/tests.rs + 17 transport_tests.rs + 4
+  message_processor_initialize_tests.rs entries blocked ->
+  consistent, 0 real differences).
+- Selftest: 556 checks, 0 failures (25 new deepening21 pins);
+  build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
+  --build-dir ~/workspace/.tmp-cache/appserver-build-r20
+  lib/appserver/codex_selftest.exe` from occx/ (independent build
+  dir; shared _build was locked by another track).
