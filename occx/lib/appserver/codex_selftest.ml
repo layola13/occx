@@ -2487,14 +2487,13 @@ for line in sys.stdin:
      J.find "code" e1 = Some (J.Number "-32601")
      && J.string_field "message" e1
         = Some "list_turns is not supported yet"
-     && J.find "code" e2 = Some (J.Number "-32600")
+     (* read includeTurns persisted the session_meta, so
+        turns/list now hits the unsupported list_turns too
+        (entry 656; the not-materialized wording is only
+        before any read includeTurns) *)
+     && J.find "code" e2 = Some (J.Number "-32601")
      && J.string_field "message" e2
-        = Some
-            (Printf.sprintf
-               "thread %s is not materialized yet; \
-                thread/turns/list is unavailable before first \
-                user message"
-               tid13));
+        = Some "list_turns is not supported yet");
   check "queue add idle auto-dequeues and starts turn"
     (let lines =
        feed session13
@@ -2769,5 +2768,408 @@ for line in sys.stdin:
         && contains10 "exit status: 3" message
     | Ok _ -> false);
 
+  (* differential fix round 16: read includeTurns persist
+     state flip + stored model (entry 656) *)
+  check "read includeTurns persist flips resume stored model null"
+    (let started =
+       result13 900 {|{"id":900,"method":"thread/start","params":{}}|}
+     in
+     let tid =
+       match J.find "thread" started with
+       | Some thread ->
+           Option.value (J.string_field "id" thread) ~default:""
+       | None -> ""
+     in
+     let ask id fmt =
+       feed session13 (Printf.sprintf fmt tid)
+       |> List.map parse_exn
+       |> fun lines ->
+       ( List.find_opt
+           (fun m -> J.find "id" m = Some (J.Number (string_of_int id)))
+           lines
+         |> Option.value ~default:J.Null,
+         List.filter_map (fun m -> J.string_field "method" m) lines )
+     in
+     let err_code msg =
+       match J.find "error" msg with
+       | Some e -> J.find "code" e
+       | None -> None
+     in
+     let thread_model msg =
+       match J.find "result" msg with
+       | Some result -> (
+           match J.find "thread" result with
+           | Some thread -> J.find "model" thread
+           | None -> None)
+       | None -> None
+     in
+     let e1, _ =
+       ask 901
+         {|{"id":901,"method":"thread/read","params":{"threadId":"%s","includeTurns":true}}|}
+     in
+     let e2, notes2 =
+       ask 902
+         {|{"id":902,"method":"thread/resume","params":{"threadId":"%s","excludeTurns":true}}|}
+     in
+     let e3, notes3 =
+       ask 903
+         {|{"id":903,"method":"thread/resume","params":{"threadId":"%s"}}|}
+     in
+     let _archived, _ =
+       ask 904
+         {|{"id":904,"method":"thread/archive","params":{"threadId":"%s"}}|}
+     in
+     let read_archived, _ =
+       ask 905
+         {|{"id":905,"method":"thread/read","params":{"threadId":"%s"}}|}
+     in
+     let unarchived, _ =
+       ask 906
+         {|{"id":906,"method":"thread/unarchive","params":{"threadId":"%s"}}|}
+     in
+     let resumed, _ =
+       ask 907
+         {|{"id":907,"method":"thread/resume","params":{"threadId":"%s","excludeTurns":true}}|}
+     in
+     err_code e1 = Some (J.Number "-32601")
+     && err_code e2 = Some (J.Number "-32601")
+     && not (List.mem "deprecationNotice" notes2)
+     && err_code e3 = Some (J.Number "-32601")
+     && List.mem "deprecationNotice" notes3
+     && thread_model read_archived = Some J.Null
+     && thread_model unarchived = Some J.Null
+     && (match thread_model resumed with
+        | Some (J.String _) -> true
+        | _ -> false));
+
+  (* upstream unit-test surface, semantic pins (fix round 16
+     redirect; see UNIT-TEST-SCAN.md).  Each check mirrors the
+     assertion semantics of the named upstream test, not its
+     harness. *)
+  check
+    "upstream initialize rejects invalid client name and retries"
+    (let session_u = S.create_session test_config in
+     let bad =
+       feed session_u
+         "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"bad\\rname\",\"title\":\"Bad Client\",\"version\":\"0.1.0\"}}}"
+       |> List.map parse_exn
+     in
+     let err =
+       List.find_map (fun m -> J.find "error" m) bad
+       |> Option.value ~default:J.Null
+     in
+     let retry =
+       feed session_u
+         {|{"id":2,"method":"initialize","params":{"clientInfo":{"name":"selftest","version":"0.1"}}}|}
+       |> List.map parse_exn
+     in
+     J.find "code" err = Some (J.Number "-32600")
+     && J.string_field "message" err
+        = Some
+            "Invalid clientInfo.name: 'bad\rname'. Must be a \
+             valid HTTP header value."
+     && List.exists (fun m -> J.find "result" m <> None) retry);
+  check "upstream initialize opt-out filters thread started"
+    (let session_u = S.create_session test_config in
+     ignore
+       (feed session_u
+          {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex_vscode","version":"0.1.0"},"capabilities":{"experimentalApi":true,"optOutNotificationMethods":["thread/started"]}}}|});
+     ignore (feed session_u {|{"method":"initialized"}|});
+     let duplicate =
+       feed session_u
+         {|{"id":2,"method":"initialize","params":{"clientInfo":{"name":"other","version":"1"}}}|}
+       |> List.map parse_exn
+     in
+     let started =
+       feed session_u
+         {|{"id":3,"method":"thread/start","params":{}}|}
+       |> List.map parse_exn
+     in
+     List.exists
+       (fun m ->
+         match J.find "error" m with
+         | Some e ->
+             J.string_field "message" e
+             = Some "Already initialized"
+         | None -> false)
+       duplicate
+     && List.exists (fun m -> J.find "result" m <> None) started
+     && not
+          (List.exists
+             (fun m ->
+               J.string_field "method" m = Some "thread/started")
+             started));
+  check "upstream legacy read includeTurns unmaterialized wording"
+    (let started =
+       result13 910
+         {|{"id":910,"method":"thread/start","params":{"historyMode":"legacy"}}|}
+     in
+     let tid =
+       match J.find "thread" started with
+       | Some thread ->
+           Option.value (J.string_field "id" thread) ~default:""
+       | None -> ""
+     in
+     let err =
+       error13 911
+         (Printf.sprintf
+            {|{"id":911,"method":"thread/read","params":{"threadId":"%s","includeTurns":true}}|}
+            tid)
+     in
+     let resume_err =
+       error13 912
+         (Printf.sprintf
+            {|{"id":912,"method":"thread/resume","params":{"threadId":"%s"}}|}
+            tid)
+     in
+     J.find "code" err = Some (J.Number "-32600")
+     && J.string_field "message" err
+        = Some
+            (Printf.sprintf
+               "thread %s is not materialized yet; includeTurns \
+                is unavailable before first user message"
+               tid)
+     && J.string_field "message" resume_err
+        = Some
+            (Printf.sprintf "no rollout found for thread id %s"
+               tid));
+  check "upstream environment request validation start and turn"
+    (let unknown =
+       error13 920
+         {|{"id":920,"method":"thread/start","params":{"environments":[{"environmentId":"missing","cwd":"/tmp"}]}}|}
+     in
+     let relative =
+       error13 921
+         {|{"id":921,"method":"thread/start","params":{"environments":[{"environmentId":"local","cwd":"relative"}]}}|}
+     in
+     let oversized =
+       error13 922
+         (Printf.sprintf
+            {|{"id":922,"method":"thread/start","params":{"environments":[{"environmentId":"local","cwd":"/%s"}]}}|}
+            (String.make 9000 'a'))
+     in
+     let duplicate =
+       error13 923
+         {|{"id":923,"method":"thread/start","params":{"environments":[{"environmentId":"local","cwd":"/tmp"},{"environmentId":"local","cwd":"/tmp"}]}}|}
+     in
+     let turn_err =
+       error13 924
+         (Printf.sprintf
+            {|{"id":924,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"hi"}],"environments":[{"environmentId":"missing","cwd":"/tmp"}]}}|}
+            tid13)
+     in
+     J.string_field "message" unknown
+     = Some "unknown turn environment id `missing`"
+     && J.string_field "message" relative
+        = Some
+            "invalid cwd for environment `local`: path \
+             `relative` does not use absolute POSIX or Windows \
+             path syntax"
+     && J.string_field "message" oversized
+        = Some
+            "turn environment working directory exceeds the \
+             maximum size"
+     && J.string_field "message" duplicate
+        = Some "duplicate turn environment id `local`"
+     && J.string_field "message" turn_err
+        = Some "unknown turn environment id `missing`");
+  check "upstream thread list limit clamp and cursor anchor page"
+    (let mk id objective =
+       let started =
+         result13 id
+           (Printf.sprintf
+              {|{"id":%d,"method":"thread/start","params":{}}|} id)
+       in
+       let tid =
+         match J.find "thread" started with
+         | Some thread ->
+             Option.value (J.string_field "id" thread)
+               ~default:""
+         | None -> ""
+       in
+       ignore
+         (result13 (id + 100)
+            (Printf.sprintf
+               {|{"id":%d,"method":"thread/goal/set","params":{"threadId":"%s","objective":"%s"}}|}
+               (id + 100) tid objective));
+       tid
+     in
+     let _a = mk 930 "listpin-alpha" in
+     let _b = mk 931 "listpin-beta" in
+     let _c = mk 932 "listpin-gamma" in
+     let page1 =
+       result13 940
+         {|{"id":940,"method":"thread/list","params":{"limit":2,"searchTerm":"listpin-"}}|}
+     in
+     let data1 =
+       match J.find "data" page1 with
+       | Some (J.Array rows) -> rows
+       | _ -> []
+     in
+     let cursor = J.string_field "nextCursor" page1 in
+     let page2 =
+       result13 941
+         (Printf.sprintf
+            {|{"id":941,"method":"thread/list","params":{"limit":2,"searchTerm":"listpin-","cursor":"%s"}}|}
+            (Option.value cursor ~default:""))
+     in
+     let data2 =
+       match J.find "data" page2 with
+       | Some (J.Array rows) -> rows
+       | _ -> []
+     in
+     let ids rows =
+       List.filter_map (fun r -> J.string_field "id" r) rows
+     in
+     let clamped =
+       result13 942
+         {|{"id":942,"method":"thread/list","params":{"limit":0,"searchTerm":"listpin-"}}|}
+     in
+     let clamped_data =
+       match J.find "data" clamped with
+       | Some (J.Array rows) -> rows
+       | _ -> []
+     in
+     List.length data1 = 2
+     && cursor <> None
+     && List.length data2 = 1
+     && List.for_all
+          (fun id -> not (List.mem id (ids data1)))
+          (ids data2)
+     && J.find "nextCursor" page2 = Some J.Null
+     && List.length clamped_data = 1);
+  check "upstream steer interrupt queue fork goal gates"
+    (let started =
+       result13 950
+         {|{"id":950,"method":"thread/start","params":{"ephemeral":true}}|}
+     in
+     let tid =
+       match J.find "thread" started with
+       | Some thread ->
+           Option.value (J.string_field "id" thread) ~default:""
+       | None -> ""
+     in
+     let steer_err =
+       error13 951
+         (Printf.sprintf
+            {|{"id":951,"method":"turn/steer","params":{"threadId":"%s","expectedTurnId":"turn-does-not-exist","input":[{"type":"text","text":"steer"}]}}|}
+            tid)
+     in
+     let interrupt_err =
+       error13 952
+         (Printf.sprintf
+            {|{"id":952,"method":"turn/interrupt","params":{"threadId":"%s","turnId":"turn-does-not-exist"}}|}
+            tid)
+     in
+     let goal_err =
+       error13 953
+         (Printf.sprintf
+            {|{"id":953,"method":"thread/goal/get","params":{"threadId":"%s"}}|}
+            tid)
+     in
+     let fresh =
+       result13 955
+         {|{"id":955,"method":"thread/start","params":{}}|}
+     in
+     let fresh_tid =
+       match J.find "thread" fresh with
+       | Some thread ->
+           Option.value (J.string_field "id" thread) ~default:""
+       | None -> ""
+     in
+     let fork_err =
+       error13 954
+         (Printf.sprintf
+            {|{"id":954,"method":"thread/fork","params":{"threadId":"%s"}}|}
+            fresh_tid)
+     in
+     J.find "code" steer_err = Some (J.Number "-32600")
+     && J.find "code" interrupt_err = Some (J.Number "-32600")
+     && (match J.string_field "message" goal_err with
+        | Some message ->
+            String.length message >= 38
+            && String.sub message 0 38
+               = "ephemeral thread does not support goal"
+        | None -> false)
+     && (match J.string_field "message" fork_err with
+        | Some message ->
+            String.length message >= 21
+            && String.sub message 0 21 = "no rollout found for "
+        | None -> false));
+  check "upstream dynamic tools validation rejects reserved dup"
+    (let duplicate =
+       error13 960
+         {|{"id":960,"method":"thread/start","params":{"dynamicTools":[{"type":"namespace","name":"codex_app","description":"t","tools":[{"type":"function","name":"my_tool","description":"t","inputSchema":{"type":"object","properties":{}}},{"type":"function","name":"my_tool","description":"t","inputSchema":{"type":"object","properties":{}}}]}]}}|}
+     in
+     let reserved =
+       error13 961
+         {|{"id":961,"method":"thread/start","params":{"dynamicTools":[{"type":"function","name":"mcp__x","description":"t","inputSchema":{"type":"object","properties":{}}}]}}|}
+     in
+     let namespace =
+       error13 962
+         {|{"id":962,"method":"thread/start","params":{"dynamicTools":[{"type":"namespace","name":"functions","description":"t","tools":[{"type":"function","name":"f","description":"t","inputSchema":{"type":"object","properties":{}}}]}]}}|}
+     in
+     let schema =
+       error13 963
+         {|{"id":963,"method":"thread/start","params":{"dynamicTools":[{"type":"function","name":"my_tool","description":"t","inputSchema":{"type":"null"}}]}}|}
+     in
+     J.string_field "message" duplicate
+     = Some "duplicate dynamic tool name in namespace codex_app: my_tool"
+     && J.string_field "message" reserved
+        = Some "dynamic tool name is reserved: mcp__x"
+     && J.string_field "message" namespace
+        = Some
+            "dynamic tool namespace collides with a reserved \
+             Responses API namespace: functions"
+     && J.string_field "message" schema
+        = Some
+            "dynamic tool input schema is not supported for \
+             my_tool: tool input schema must not be a singleton \
+             null type");
+  check "upstream queue requires experimental handshake"
+    (let session_u = S.create_session test_config in
+     ignore
+       (feed session_u
+          {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"queue-experimental-gate","version":"0.1.0"},"capabilities":{}}}|});
+     ignore (feed session_u {|{"method":"initialized"}|});
+     let started =
+       feed session_u
+         {|{"id":2,"method":"thread/start","params":{}}|}
+       |> List.map parse_exn
+       |> List.find_map (fun m -> J.find "result" m)
+       |> Option.value ~default:J.Null
+     in
+     let tid =
+       match J.find "thread" started with
+       | Some thread ->
+           Option.value (J.string_field "id" thread) ~default:""
+       | None -> ""
+     in
+     let lines =
+       feed session_u
+         (Printf.sprintf
+            {|{"id":3,"method":"thread/queue/list","params":{"threadId":"%s"}}|}
+            tid)
+       |> List.map parse_exn
+     in
+     List.exists
+       (fun m ->
+         match J.find "error" m with
+         | Some e -> (
+             match J.string_field "message" e with
+             | Some message ->
+                 let needle = "experimental" in
+                 let rec contains i =
+                   i + String.length needle
+                   <= String.length message
+                   && (String.sub message i
+                         (String.length needle)
+                       = needle
+                      || contains (i + 1))
+                 in
+                 contains 0
+             | None -> false)
+         | None -> false)
+       lines);
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

@@ -4262,3 +4262,53 @@ wire semantics):
   projection state + stored model (656, store/core);
   sqrequest companion beside binary; arg0 helper cleanup
   (cli/root).
+
+## Differential fix round 16 (T8) / pass 17 acceptance — upstream unit-test redirect
+
+- User redirect: scan upstream codex unit-test surface
+  (appserver priority subset: main paths + true clusters),
+  semantic 1:1 assertion pinning in selftest, per-case
+  verdicts in UNIT-TEST-SCAN.md (421 cases: 一致 271,
+  真不同 65 per-case inside daemon/schema clusters,
+  blocked-live/root 85; evidence A deep/oracle/selftest,
+  B existing pin, C cluster classification).
+- Inherited changes from the cancelled appserver line
+  reviewed and kept: entry 656 read-includeTurns persist
+  state flip (list_turns_unsupported until turn/archive)
+  + stored_model (null until turn/resume writes it).
+  This round added the legacy arm: legacy read includeTurns
+  unmaterialized is -32600 not-materialized wording
+  (upstream thread_read_include_turns_rejects_
+  unmaterialized_loaded_thread; oracle-verified), paginated
+  stays -32601 with deprecation only on full resume.
+  656 flips 真不同 -> 一致.
+- New roots fixed same round (657-660, oracle wording
+  byte-identical): environment request validation on
+  thread/start + turn/start (unknown/duplicate id,
+  relative cwd/root, 8 KiB cwd cap); dynamic-tool
+  validation (identifier, reserved mcp/Responses
+  namespaces, duplicates, deferLoading, singleton-null
+  schema); thread/list limit default 25 clamp [1,100] +
+  cursor "{millis}|{id}" exclusive anchor + id tie-break
+  (cursor was validated but ignored); thread/fork
+  unmaterialized-source gate (no rollout found).
+- Selftest 219 -> 228 checks, 0 failures (8 upstream-
+  semantic pins + inherited 656 pin); full selftest
+  re-run, consistent regressions 0.  ococ overlap
+  register-only; workflows disabled.
+- Verdicts: 一致 465 -> 471 (flip 656, new 657-661),
+  真不同 28 -> 27, 版本漂移 14, blocked-live 149,
+  total 656 -> 661.
+
+### Root-supply pending flips (coordinator, round 16 update)
+
+- Daemon managed-package live execution cluster
+  (32/416/417/420/421/424-427/432/437/439); schema bundle
+  definition-set/drift (36/37/319/321/329/593); core goal
+  continuation (539), multi-agent live attach (541),
+  resume permit/recovery/shared recheck (535/536/538),
+  bespoke abort (80), rollout core lines + ordinal
+  (40/595/646); config-defined remote environment
+  registry beyond local/environment/add; dynamic-tool
+  input-schema parsing beyond singleton-null (tools
+  supply); sqrequest companion beside binary.

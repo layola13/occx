@@ -740,6 +740,296 @@ let resolve_thread_defaults session raw cwd =
           reasoning_effort;
         }
 
+(* resolve_turn_environment_requests + validate_environment_ids_
+   and_cwds (request_processors.rs / environment_selection.rs):
+   per-environment cwd/root absolute-path syntax first (in
+   request order), then cwd size (8 KiB), duplicate ids and
+   registered-id checks.  The local environment is always
+   registered; environment/add registrations live on the
+   processors context.  Upstream tests:
+   thread_start_rejects_{unknown,relative,oversized}_
+   environment_*, turn_start_rejects_unknown_environment_*;
+   oracle alpha.9 wording byte-identical. *)
+let absolute_path_syntax path =
+  let len = String.length path in
+  (len > 0 && path.[0] = '/')
+  || (len >= 3
+      && ((path.[0] >= 'A' && path.[0] <= 'Z')
+         || (path.[0] >= 'a' && path.[0] <= 'z'))
+      && path.[1] = ':'
+      && (path.[2] = '\\' || path.[2] = '/'))
+  || (len >= 2 && path.[0] = '\\' && path.[1] = '\\')
+
+let environment_request_error session raw =
+  match J.find "environments" raw with
+  | Some (J.Array environments) ->
+      let parsed =
+        List.filter_map
+          (fun env ->
+            match J.string_field "environmentId" env with
+            | Some environment_id ->
+                Some
+                  ( environment_id,
+                    Option.value (J.string_field "cwd" env)
+                      ~default:"",
+                    match J.find "runtimeWorkspaceRoots" env with
+                    | Some (J.Array roots) ->
+                        List.filter_map
+                          (function
+                            | J.String root -> Some root | _ -> None)
+                          roots
+                    | _ -> [] )
+            | None -> None)
+          environments
+      in
+      let syntax_error =
+        List.find_map
+          (fun (environment_id, cwd, roots) ->
+            if not (absolute_path_syntax cwd) then
+              Some
+                (Printf.sprintf
+                   "invalid cwd for environment `%s`: path `%s` \
+                    does not use absolute POSIX or Windows path \
+                    syntax"
+                   environment_id cwd)
+            else
+              List.find_map
+                (fun root ->
+                  if absolute_path_syntax root then None
+                  else
+                    Some
+                      (Printf.sprintf
+                         "invalid runtime workspace root for \
+                          environment `%s`: path `%s` does not \
+                          use absolute POSIX or Windows path \
+                          syntax"
+                         environment_id root))
+                roots)
+          parsed
+      in
+      (match syntax_error with
+      | Some _ as error -> error
+      | None ->
+          let known environment_id =
+            environment_id = "local"
+            ||
+            match session.processors with
+            | Some ctx ->
+                Hashtbl.mem ctx.Processors.environments
+                  environment_id
+            | None -> false
+          in
+          let rec validate seen = function
+            | [] -> None
+            | (environment_id, cwd, _) :: rest ->
+                if String.length cwd > 8 * 1024 then
+                  Some
+                    "turn environment working directory exceeds \
+                     the maximum size"
+                else if List.mem environment_id seen then
+                  Some
+                    (Printf.sprintf
+                       "duplicate turn environment id `%s`"
+                       environment_id)
+                else if not (known environment_id) then
+                  Some
+                    (Printf.sprintf
+                       "unknown turn environment id `%s`"
+                       environment_id)
+                else validate (environment_id :: seen) rest
+          in
+          validate [] parsed)
+  | _ -> None
+
+(* validate_dynamic_tools (thread_processor.rs): identifier
+   pattern/length, reserved mcp + Responses namespaces,
+   duplicate names/namespaces, deferLoading needs a namespace,
+   singleton-null input schema.  Upstream tests:
+   validate_dynamic_tools_* (thread_processor_tests);
+   oracle alpha.9 wording byte-identical. *)
+let dynamic_tools_error raw =
+  let reserved_namespaces =
+    [
+      "api_tool"; "browser"; "computer"; "container";
+      "file_search"; "functions"; "image_gen"; "multi_tool_use";
+      "python"; "python_user_visible"; "submodel_delegator";
+      "terminal"; "tool_search"; "web";
+    ]
+  in
+  let identifier_error label max_len value =
+    let valid_char c =
+      (c >= 'a' && c <= 'z')
+      || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9')
+      || c = '_' || c = '-'
+    in
+    if not (String.for_all valid_char value) then
+      Some
+        (Printf.sprintf
+           "%s must match ^[a-zA-Z0-9_-]+$ to match Responses \
+            API: %s"
+           label value)
+    else if String.length value > max_len then
+      Some
+        (Printf.sprintf
+           "%s must be at most %d characters to match Responses \
+            API: %s"
+           label max_len value)
+    else None
+  in
+  let validate_tool namespace seen tool =
+    let name =
+      Option.value (J.string_field "name" tool) ~default:""
+    in
+    let trimmed = String.trim name in
+    if trimmed = "" then
+      Error "dynamic tool name must not be empty"
+    else if trimmed <> name then
+      Error
+        (Printf.sprintf
+           "dynamic tool name has leading/trailing whitespace: %s"
+           name)
+    else
+      match
+        identifier_error "dynamic tool name" 128 name
+      with
+      | Some error -> Error error
+      | None ->
+          if name = "mcp" || String.starts_with ~prefix:"mcp__" name
+          then
+            Error
+              (Printf.sprintf "dynamic tool name is reserved: %s"
+                 name)
+          else if List.mem name seen then
+            Error
+              (match namespace with
+              | Some namespace ->
+                  Printf.sprintf
+                    "duplicate dynamic tool name in namespace \
+                     %s: %s"
+                    namespace name
+              | None ->
+                  Printf.sprintf "duplicate dynamic tool name: %s"
+                    name)
+          else if
+            J.bool_field "deferLoading" tool = Some true
+            && namespace = None
+          then
+            Error
+              (Printf.sprintf
+                 "deferred dynamic tool must include a namespace: \
+                  %s"
+                 name)
+          else if
+            match J.find "inputSchema" tool with
+            | Some schema ->
+                J.string_field "type" schema = Some "null"
+            | None -> false
+          then
+            Error
+              (Printf.sprintf
+                 "dynamic tool input schema is not supported for \
+                  %s: tool input schema must not be a singleton \
+                  null type"
+                 name)
+          else Ok (name :: seen)
+  in
+  match J.find "dynamicTools" raw with
+  | Some (J.Array specs) ->
+      let rec loop seen_tools seen_namespaces = function
+        | [] -> None
+        | spec :: rest -> (
+            match J.string_field "type" spec with
+            | Some "namespace" -> (
+                let name =
+                  Option.value (J.string_field "name" spec)
+                    ~default:""
+                in
+                let trimmed = String.trim name in
+                let description =
+                  Option.value
+                    (J.string_field "description" spec)
+                    ~default:""
+                in
+                let tools =
+                  match J.find "tools" spec with
+                  | Some (J.Array tools) -> tools
+                  | _ -> []
+                in
+                if trimmed = "" then
+                  Some "dynamic tool namespace must not be empty"
+                else if trimmed <> name then
+                  Some
+                    (Printf.sprintf
+                       "dynamic tool namespace has \
+                        leading/trailing whitespace: %s"
+                       name)
+                else
+                  match
+                    identifier_error "dynamic tool namespace" 64
+                      name
+                  with
+                  | Some error -> Some error
+                  | None ->
+                      if String.length description > 1024 then
+                        Some
+                          "dynamic tool namespace description \
+                           must be at most 1024 characters"
+                      else if
+                        name = "mcp"
+                        || String.starts_with ~prefix:"mcp__" name
+                      then
+                        Some
+                          (Printf.sprintf
+                             "dynamic tool namespace is \
+                              reserved: %s"
+                             name)
+                      else if List.mem name reserved_namespaces
+                      then
+                        Some
+                          (Printf.sprintf
+                             "dynamic tool namespace collides \
+                              with a reserved Responses API \
+                              namespace: %s"
+                             name)
+                      else if List.mem name seen_namespaces then
+                        Some
+                          (Printf.sprintf
+                             "duplicate dynamic tool namespace: \
+                              %s"
+                             name)
+                      else if tools = [] then
+                        Some
+                          (Printf.sprintf
+                             "dynamic tool namespace must \
+                              contain at least one tool: %s"
+                             name)
+                      else
+                        let rec validate_all seen = function
+                          | [] -> Ok seen
+                          | tool :: tools -> (
+                              match
+                                validate_tool (Some name) seen
+                                  tool
+                              with
+                              | Ok seen ->
+                                  validate_all seen tools
+                              | Error _ as error -> error)
+                        in
+                        match validate_all [] tools with
+                        | Error error -> Some error
+                        | Ok _ ->
+                            loop seen_tools
+                              (name :: seen_namespaces) rest)
+            | _ -> (
+                match validate_tool None seen_tools spec with
+                | Error error -> Some error
+                | Ok seen_tools ->
+                    loop seen_tools seen_namespaces rest))
+      in
+      loop [] [] specs
+  | _ -> None
+
 let handle_thread_start session id params =
   let p = P.thread_start_params_of_json params in
   let raw = match params with Some json -> json | None -> J.Object [] in
@@ -772,6 +1062,20 @@ let handle_thread_start session id params =
            (Printf.sprintf "project not found: %s"
               (Option.value (J.string_field "projectId" raw)
                  ~default:"")));
+    ]
+  else if environment_request_error session raw <> None then
+    [
+      respond_error id
+        (R.invalid_request
+           (Option.value
+              (environment_request_error session raw)
+              ~default:""));
+    ]
+  else if dynamic_tools_error raw <> None then
+    [
+      respond_error id
+        (R.invalid_request
+           (Option.value (dynamic_tools_error raw) ~default:""));
     ]
   else if config_override_error raw <> None then
     [
@@ -1140,7 +1444,19 @@ let handle_thread_resume session id params =
         | Some J.Null | None -> (
             match existing with
             | Some thread when thread.Store.loaded ->
-                if thread.Store.ephemeral then
+                if
+                  thread.Store.list_turns_unsupported
+                  && thread.Store.turns = []
+                then
+                  (* read includeTurns persisted the session_meta
+                     but no turn rows: resume (either turns
+                     mode) hits the unsupported list_turns,
+                     deprecation notice first when full-history
+                     hydration was requested (entry 656) *)
+                  Error
+                    ("\x00list-turns\x00"
+                    ^ if p.P.exclude_turns then "0" else "1")
+                else if thread.Store.ephemeral then
                   Error (no_rollout thread.Store.id)
                 else if thread.Store.archived then
                   Error (archived_message thread.Store.id)
@@ -1338,6 +1654,33 @@ let handle_thread_resume session id params =
       in
       match candidate with
       | Error message ->
+          let list_turns_marker = "\x00list-turns\x00" in
+          if
+            String.length message > String.length list_turns_marker
+            && String.sub message 0 (String.length list_turns_marker)
+               = list_turns_marker
+          then
+            (if
+               String.sub message (String.length list_turns_marker)
+                 (String.length message
+                - String.length list_turns_marker)
+               = "1"
+             then
+               server_notification session "deprecationNotice"
+                 (J.Object
+                    [
+                      ( "summary",
+                        J.String
+                          "Full-history hydration is deprecated                            for paginated threads; use                            `excludeTurns: true`, then page with                            `thread/turns/list` and                            `thread/items/list`." );
+                      ("details", J.Null);
+                    ])
+             else [])
+            @ [
+                respond_error id
+                  (R.method_not_found
+                     "list_turns is not supported yet");
+              ]
+          else
           let marker = "\x00invalid-params\x00" in
           if
             String.length message > String.length marker
@@ -1397,6 +1740,13 @@ let handle_thread_resume session id params =
                     | Error _ -> ())
                 | None -> ()))
           end;
+          (* a resumed thread's model resolves against the
+             catalog default when persisted metadata has none,
+             and the resume writes it back to stored metadata
+             (cold read then reports it; entry 656) *)
+          if thread.Store.model = None then
+            thread.Store.model <- session.config.default_model;
+          thread.Store.stored_model <- thread.Store.model;
           thread.Store.loaded <- true;
           let include_turns = not p.P.exclude_turns in
           let stored_preview = thread.Store.preview in
@@ -1867,6 +2217,24 @@ let handle_turn_start session id params =
   | Ok p -> (
       match loaded_thread session p.P.thread_id with
       | None -> thread_not_found id p.P.thread_id
+      | Some _thread
+        when environment_request_error session
+               (match params with
+               | Some json -> json
+               | None -> J.Object [])
+             <> None ->
+          (* turn_start_inner resolves environments before
+             starting the turn: no turn/started on rejection *)
+          [
+            respond_error id
+              (R.invalid_request
+                 (Option.value
+                    (environment_request_error session
+                       (match params with
+                       | Some json -> json
+                       | None -> J.Object []))
+                    ~default:""));
+          ]
       | Some thread ->
           let input_json =
             match params with

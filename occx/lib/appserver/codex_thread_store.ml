@@ -109,6 +109,18 @@ type thread = {
   mutable rollout_path : string option;
   mutable next_rollout_ordinal : int;
   mutable persisted_turns : int;
+  (* StoredThread.model (thread_from_stored_thread): the model
+     recorded in persisted metadata, null until a turn or a
+     resume writes it; the live resolved [model] only shows on
+     loaded views (entry 656). *)
+  mutable stored_model : string option;
+  (* thread/read includeTurns on a loaded unmaterialized
+     paginated thread persist_thread()s the session_meta, but
+     the paginated projection has no turn rows yet, so
+     list_turns stays unsupported (-32601) for read/resume/
+     turns-list until a turn persists or archive materializes
+     the projection (load_live_thread_view, entry 656). *)
+  mutable list_turns_unsupported : bool;
   mutable recency_at : int;
   (* Durable read receipt (ThreadReadState): firstUnread position
      JSON or None when read; revision is an opaque uuid rotated
@@ -497,6 +509,8 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       rollout_path = None;
       next_rollout_ordinal = 0;
       persisted_turns = 0;
+      stored_model = None;
+      list_turns_unsupported = false;
       recency_at = now;
       read_first_unread = None;
       read_revision = "initial:" ^ id;
@@ -716,7 +730,10 @@ let thread_json ~cli_version ?(include_turns = true)
       ("projectId", J.Null);
       ("historyMode", J.String thread.history_mode);
       ("modelProvider", J.String thread.model_provider);
-      ("model", J.opt_string thread.model);
+      ( "model",
+        J.opt_string
+          (if stored || not thread.loaded then thread.stored_model
+           else thread.model) );
       ("reasoningEffort", J.Null);
       ("createdAt", J.int thread.created_at);
       ("updatedAt", J.int thread.updated_at);
@@ -1264,7 +1281,7 @@ let project_thread_sql ~cli_version thread =
     (if thread.archived then 1 else 0)
     (if thread.archived then string_of_int now else "NULL")
     (sql_quote cli_version) (sql_quote first_user)
-    (sql_quote thread.memory_mode) (sql_opt_string thread.model)
+    (sql_quote thread.memory_mode) (sql_opt_string thread.stored_model)
     (sql_quote preview) thread.recency_at
     (thread.recency_at * 1000)
     (sql_quote thread.history_mode) (sql_opt_string thread.name)
@@ -1479,12 +1496,25 @@ let persist_thread ~codex_home ~cli_version ~originator thread =
           end
     in
     persist_from 0 thread.turns;
+    if thread.persisted_turns > 0 then begin
+      thread.stored_model <- thread.model;
+      thread.list_turns_unsupported <- false
+    end;
     project_thread_to_sqlite ~codex_home ~cli_version thread;
     Some path
 
 (* Archive/unarchive move the rollout between sessions/ and
    archived_sessions/ (thread_processor archive subtree). *)
-let move_rollout ~codex_home thread ~archived =
+let move_rollout ~codex_home (thread : thread) ~archived =
+  (* archive/unarchive stamp updated_at (state DB row update);
+     archive also recency_at, unarchive leaves recency
+     (oracle probe, entry 656).  Archiving materializes the
+     paginated projection, clearing the list_turns gate. *)
+  thread.updated_at <- now_seconds ();
+  if archived then begin
+    thread.recency_at <- thread.updated_at;
+    thread.list_turns_unsupported <- false
+  end;
   let project_moved () =
     if not thread.ephemeral then
       run_sqlite_projection
@@ -1607,6 +1637,8 @@ let thread_of_rollout_lines lines : (thread, string) result =
               rollout_path = None;
               next_rollout_ordinal = 0;
               persisted_turns = 0;
+              stored_model = J.string_field "model" payload;
+              list_turns_unsupported = false;
               recency_at = now_seconds ();
               read_first_unread = None;
               read_revision = "initial:" ^ id;
@@ -1844,7 +1876,9 @@ let thread_of_rollout_lines lines : (thread, string) result =
                   match J.find "thread_settings" line.payload with
                   | Some settings ->
                       (match J.string_field "model" settings with
-                      | Some model -> thread.model <- Some model
+                      | Some model ->
+                          thread.model <- Some model;
+                          thread.stored_model <- Some model
                       | None -> ());
                       (match
                          J.string_field "model_provider_id" settings

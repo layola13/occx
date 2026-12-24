@@ -463,6 +463,25 @@ Verdicts: 一致 462 -> 465 (new 653-655 fixed same round),
 真不同 27 -> 28 (new 656), 版本漂移 14, blocked-live 149,
 total 652 -> 656.
 
+Fix round 16 / pass 17 acceptance (user redirect: upstream
+unit-test surface, appserver priority subset; see
+UNIT-TEST-SCAN.md, 421 cases: 一致 271, 真不同 65 per-case
+inside daemon/schema clusters, blocked-live/root 85):
+inherited 656 fix from the cancelled appserver line reviewed
+and kept (read includeTurns persist flip + stored model),
+plus legacy read includeTurns -32600 not-materialized
+wording; 656 flips 真不同 -> 一致 (oracle paginated+legacy
+sequences byte-matched).  New roots fixed same round:
+657 environment request validation on thread/start +
+turn/start, 658 dynamic-tool validation, 659 thread/list
+limit default/clamp + cursor anchor, 660 fork
+unmaterialized-source gate, 661 unit-test registry itself.
+Selftest 219 -> 228 checks, 0 failures, regressions 0.
+ococ overlap register-only.
+Verdicts: 一致 465 -> 471 (flip 656, new 657-661 fixed
+same round), 真不同 28 -> 27, 版本漂移 14, blocked-live
+149, total 656 -> 661.
+
 ## True differences, density-sorted (clusters, not 96 independent bugs)
 
 1. **Thread/turn execution core unwired in bin** (entries 12,13,16-18,40,41,
@@ -1210,4 +1229,9 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 653 | daemon prepare packages dir pid-loop readiness envelope promote | state-compare | 一致 | E1-bin pid-update-loop check?/update/bogus frames byte-equal oracle,bootstrap/restart packages dir;selftest promote+four-arm |
 | 654 | schema stable page response dynamic tool response file | file-compare | 一致 | E1-generate JSON ora-only 3->0 identical 233/318,TS identical 639->640/748,flat bundle identical 559->560 |
 | 655 | thread turns list unmaterialized missing wording | jsonrpc-bytes | 一致 | E1-oracle unmaterialized -32600 not-materialized,missing thread not loaded;selftest pin |
-| 656 | read includeTurns state flip resume stored model | state-compare | 真不同 | E1-oracle read includeTurns then resume -32601 list_turns+deprecation,stored read/unarchive model null;occx no-rollout+model retained |
+| 656 | read includeTurns state flip resume stored model | state-compare | 一致 | E1-oracle paginated read persist flip resume/turns -32601+deprecation,stored model null,legacy read -32600;selftest pin,pass17验收 |
+| 657 | environment request validation start turn | jsonrpc-bytes | 一致 | E1-oracle unknown/duplicate/relative/oversized/root wording byte-equal;selftest pin |
+| 658 | dynamic tool validation reserved duplicate schema | jsonrpc-bytes | 一致 | E1-oracle duplicate/reserved/functions/singleton-null wording byte-equal;selftest pin |
+| 659 | thread list limit clamp cursor anchor | jsonrpc-bytes | 一致 | E2-THREAD_LIST default25 clamp[1,100],cursor {ms}\|{id} anchor+tie-break;selftest page pin |
+| 660 | thread fork unmaterialized source gate | jsonrpc-bytes | 一致 | E1-oracle fresh fork/exclude/ephemeral no rollout;selftest pin |
+| 661 | upstream unit test surface registry | state-compare | 一致 | E4-UNIT-TEST-SCAN.md 421 cases verdict+evidence,roots clustered |

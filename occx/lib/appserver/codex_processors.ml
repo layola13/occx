@@ -1259,6 +1259,22 @@ let dispatch ctx id wire raw_params =
             && thread.Store.history_mode <> "paginated"
           then
             invalid id "attachToSource requires a paginated parent"
+          else if
+            (* fork source must be materialized: a loaded thread
+               with no rollout file and no turns has nothing to
+               fork from, in either history mode and even for
+               ephemeral/excludeTurns forks (upstream
+               thread_fork_rejects_unmaterialized_thread;
+               oracle probe) *)
+            thread.Store.turns = []
+            && not thread.Store.list_turns_unsupported
+            && (match thread.Store.rollout_path with
+               | Some path -> not (Sys.file_exists path)
+               | None -> true)
+          then
+            invalid id
+              (Printf.sprintf "no rollout found for thread id %s"
+                 thread.Store.id)
           else
           (* config overrides land on the fork's resolved
              settings (thread_fork_inner override mapping);
@@ -2619,7 +2635,17 @@ let dispatch ctx id wire raw_params =
               cursor <> ""
               && String.for_all digit cursor
             in
-            if rfc3339 || numeric then None else Some cursor
+            let anchored =
+              match String.index_opt cursor '|' with
+              | Some bar ->
+                  bar > 0
+                  && String.for_all digit
+                       (String.sub cursor 0 bar)
+                  && bar + 1 < String.length cursor
+              | None -> false
+            in
+            if rfc3339 || numeric || anchored then None
+            else Some cursor
       in
       if originators then
         invalid id
@@ -2761,11 +2787,110 @@ let dispatch ctx id wire raw_params =
       let threads =
         List.stable_sort
           (fun a b ->
+            (* sort key, then thread id tie-break in the same
+               direction (thread_list_*_tie_breaks_by_uuid) *)
             let cmp = compare (key_of a) (key_of b) in
+            let cmp =
+              if cmp <> 0 then cmp
+              else compare a.Store.id b.Store.id
+            in
             if ascending then cmp else -cmp)
           threads
       in
-      let threads, next = page threads (int_field params "limit") in
+      (* cursor anchor "{sort_key_millis}|{thread_id}"
+         (thread-store list_threads encode_cursor), exclusive
+         in sort order; a bare-millis legacy cursor skips its
+         whole timestamp; an RFC3339 backwardsCursor seeds a
+         forward delta page strictly after its instant
+         (thread_list_backwards_cursor_can_seed_forward_delta_
+         sync).  Page size defaults to 25 and clamps to
+         [1, 100] (THREAD_LIST_DEFAULT/MAX_LIMIT;
+         thread_list_enforces_max_limit). *)
+      let anchor =
+        match str_field params "cursor" with
+        | None -> None
+        | Some cursor -> (
+            match String.index_opt cursor '|' with
+            | Some bar ->
+                let millis =
+                  int_of_string_opt (String.sub cursor 0 bar)
+                in
+                let anchor_id =
+                  String.sub cursor (bar + 1)
+                    (String.length cursor - bar - 1)
+                in
+                Option.map
+                  (fun ms -> (ms, Some anchor_id))
+                  millis
+            | None -> (
+                match int_of_string_opt cursor with
+                | Some ms -> Some (ms, None)
+                | None -> (
+                    match Store.epoch_of_rfc3339 cursor with
+                    | Some epoch ->
+                        let frac_ms =
+                          if
+                            String.length cursor > 20
+                            && cursor.[19] = '.'
+                          then
+                            let digits =
+                              String.sub cursor 20
+                                (min 3
+                                   (String.length cursor - 20))
+                            in
+                            Option.value
+                              (int_of_string_opt digits)
+                              ~default:0
+                          else 0
+                        in
+                        Some ((epoch * 1000) + frac_ms, None)
+                    | None -> None)))
+      in
+      let threads =
+        match anchor with
+        | None -> threads
+        | Some (anchor_ms, anchor_id) ->
+            List.filter
+              (fun thread ->
+                let ms = key_of thread * 1000 in
+                if ascending then
+                  ms > anchor_ms
+                  ||
+                  match anchor_id with
+                  | Some anchor_id ->
+                      ms = anchor_ms
+                      && thread.Store.id > anchor_id
+                  | None -> false
+                else
+                  ms < anchor_ms
+                  ||
+                  match anchor_id with
+                  | Some anchor_id ->
+                      ms = anchor_ms
+                      && thread.Store.id < anchor_id
+                  | None -> false)
+              threads
+      in
+      let limit =
+        match int_field params "limit" with
+        | Some n -> max 1 (min 100 n)
+        | None -> 25
+      in
+      let threads, next =
+        if List.length threads > limit then
+          let rec take n = function
+            | [] -> []
+            | x :: xs ->
+                if n <= 0 then [] else x :: take (n - 1) xs
+          in
+          let page_threads = take limit threads in
+          let last = List.nth page_threads (limit - 1) in
+          ( page_threads,
+            Some
+              (Printf.sprintf "%d|%s" (key_of last * 1000)
+                 last.Store.id) )
+        else (threads, None)
+      in
       (* backwardsCursor anchors the first row: RFC3339 millis
          of its recency timestamp offset by 1ms against the sort
          direction (thread_backwards_cursor_for_sort_key, desc
@@ -2819,18 +2944,54 @@ let dispatch ctx id wire raw_params =
             invalid id "ephemeral threads do not support includeTurns"
           else if
             include_turns
-            && (match thread.Store.rollout_path with
-               | Some path -> not (Sys.file_exists path)
-               | None -> true)
-          then
-            (* unmaterialized thread: list_turns over the store
-               is unsupported until the first turn persists
-               (oracle fresh-home probe, fix round 13) *)
-            [
-              respond_error id
-                (R.method_not_found
-                   "list_turns is not supported yet");
-            ]
+            && (thread.Store.list_turns_unsupported
+               || (match thread.Store.rollout_path with
+                  | Some path -> not (Sys.file_exists path)
+                  | None -> true))
+          then begin
+            (* load_live_thread_view: includeTurns on a loaded
+               paginated thread persist_thread()s first (the
+               session_meta materializes), then the paginated
+               full-turns load fails list_turns unsupported
+               until a turn row exists; the persisted state
+               flips later resume/turns-list to the same
+               -32601 (oracle probe, entry 656) *)
+            if
+              thread.Store.loaded
+              && thread.Store.history_mode = "paginated"
+              && not thread.Store.list_turns_unsupported
+            then begin
+              ignore
+                (Store.persist_thread ~codex_home:ctx.codex_home
+                   ~cli_version:ctx.cli_version
+                   ~originator:
+                     (Option.value ctx.originator
+                        ~default:"codex_cli_rs")
+                   thread);
+              thread.Store.list_turns_unsupported <- true
+            end;
+            if
+              thread.Store.history_mode <> "paginated"
+              && not thread.Store.list_turns_unsupported
+            then
+              (* legacy history load (thread_read_history_load_error):
+                 unmaterialized is invalid-request wording, not the
+                 paginated list_turns unsupported operation;
+                 upstream thread_read_include_turns_rejects_
+                 unmaterialized_loaded_thread + oracle probe *)
+              invalid id
+                (Printf.sprintf
+                   "thread %s is not materialized yet; \
+                    includeTurns is unavailable before first user \
+                    message"
+                   thread.Store.id)
+            else
+              [
+                respond_error id
+                  (R.method_not_found
+                     "list_turns is not supported yet");
+              ]
+          end
           else
           (if include_turns && thread.Store.history_mode = "paginated"
            then
@@ -2889,6 +3050,16 @@ let dispatch ctx id wire raw_params =
           if thread.Store.ephemeral then
             invalid id
               "ephemeral threads do not support thread/turns/list"
+          else if thread.Store.list_turns_unsupported then
+            (* persisted by read includeTurns but no turn rows
+               yet: the store list_turns operation itself is
+               unsupported, not the not-materialized gate
+               (entry 656) *)
+            [
+              respond_error id
+                (R.method_not_found
+                   "list_turns is not supported yet");
+            ]
           else if
             match thread.Store.rollout_path with
             | Some path -> not (Sys.file_exists path)
