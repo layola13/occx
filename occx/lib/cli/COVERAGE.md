@@ -4798,3 +4798,60 @@ surface); network-surface data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.  Header
 values, bodies, URL paths and userinfo deliberately
 not copied, only header keys and URL hosts.
+
+## Completeness deepening round 19: unit-test async/time/concurrency surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow execution surface of the 447 unit
+tests (cli/src 357 + exec/src 76 + arg0/src 14),
+previously pinned by assertion arms, outcome ontology,
+failure channels, filesystem fixture, process lifecycle,
+JSON surface, environment/configuration (round 17) and
+network (round 18) -- how the cases themselves run,
+await, spawn, signal and bound time was missing.
+Independently re-extracted from upstream 52baeae bodies
+(string/comment/raw-string aware; extracted (file, name)
+set equals the assertion registry exactly, 447 cases, no
+duplicates): 247 entries in 92 cases (cli 213/80, exec
+30/11, arg0 4/1; max 16), 355 cases purely synchronous.
+88 cases are tokio::test async fn (1 start_paused, the
+MCP HEAD-timeout case, sole Time_advance) and all await;
+the 89th awaiting case is the sync arg0 guard case via
+the sole Block_on.  Await_point 170/89 (45
+?-propagated; 47 distinct callee heads, build 26,
+insert_thread_row 12, new 11; 72 cases await alone) and
+Async_block 7/6 (1 move).  Spawn_task 7/7
+(std::thread::spawn 3 each closed by Thread_join on the
+spawn-bound handle, tokio::spawn 3 on Pending_future
+4/3, spawn_blocking 1), Join_macro 3 all tokio::join!,
+Abort_task/Yield_now/Mutex_create 1 each; zero census
+select!, try_join!, JoinSet, spawn_local, RwLock,
+Barrier, Notify, Semaphore, futures::, Waker.
+Channel_create 5/4 all fully qualified (watch 3,
+oneshot 1, std mpsc 1; no broadcast/unbounded),
+Channel_send 9/6 (response 4, stop_tx 2, chained
+client send 2), Channel_recv 6/2 (commands 5 awaited).
+Duration_ctor 16/14 (from_secs 12, from_millis 4),
+Timeout_call 8/8 (tokio::time 6; 5s x3, 1s x3; every
+one awaited), Sleep_call 2 both std::thread::sleep
+(zero tokio sleep/interval/deadline), Instant_now +
+Elapsed_check 1 pair; zero SystemTime::now/Utc::now/
+Local::now/UNIX_EPOCH -- no unit case reads a wall
+clock.  Deepened in codex_cli_unit_test_async_time_
+surface (1,036 lines, typed kind variants, wired into
+codex_cli_selftest: 961 checks, 0 failures;
+dune build -j 2, isolated build dir
++ TMPDIR=~/workspace/.tmp-cache).  Goldens pin exact set
+equality against the assertion registry, every aggregate
+and per-area split, timeout/await, spawn/join and
+pending/spawn identities, overlaps and detail shapes.
+Remaining untranscribed cli surface: none known;
+correctness replay of the 447 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex unit-test
+surface); async/time/concurrency data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+Awaited arguments and channel payloads deliberately not
+copied, only callee heads, receiver names and budgets.

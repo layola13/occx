@@ -3231,5 +3231,10 @@ let () =
     (fun (name, ok) ->
       check ("unit test network surface: " ^ name) ok)
     (Unit_test_network_surface.unit_network_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check ("unit test async/time surface: " ^ name) ok)
+    (Unit_test_async_time_surface
+     .unit_async_time_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
