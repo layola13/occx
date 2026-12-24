@@ -564,27 +564,45 @@ let bedrock_runtime_model_id_of_slug slug =
 let bedrock_catalog_slugs =
   List.map fst Info.bedrock_model_ids
 
-(* credential_export.rs: exported JSON shape
-   {access_key_id, secret_access_key, session_token?}. *)
+(* credential_export.rs: exported JSON shape is PascalCase
+   (AccessKeyId/SecretAccessKey/SessionToken/Expiration), either
+   bare (process) or wrapped in STS {Credentials: {...}}; empty
+   access keys are rejected and decode failures never quote the
+   credential values.  (Round 31 fix: this previously read
+   snake_case keys upstream never emits.) *)
 let parse_exported_credentials body =
+  let invalid =
+    Error "AWS credential export returned invalid credentials JSON"
+  in
   match Codex_json.of_string body with
-  | Error e -> Error e
-  | Ok j -> (
-      match
-        ( Codex_json.get_string "access_key_id" j,
-          Codex_json.get_string "secret_access_key" j )
-      with
-      | Some access_key_id, Some secret_access_key ->
-          Ok
-            {
-              access_key_id;
-              secret_access_key;
-              session_token = Codex_json.get_string "session_token" j;
-            }
-      | _ ->
-          Error
-            (credential_export_config_error_prefix
-           ^ "exported credentials missing access_key_id/secret_access_key"))
+  | Error _ -> invalid
+  | Ok j ->
+      let exported json =
+        match
+          ( Codex_json.get_string "AccessKeyId" json,
+            Codex_json.get_string "SecretAccessKey" json )
+        with
+        | Some access_key_id, Some secret_access_key ->
+            if
+              String.trim access_key_id = ""
+              || String.trim secret_access_key = ""
+            then
+              Error "AWS credential export returned empty access keys"
+            else
+              Ok
+                {
+                  access_key_id;
+                  secret_access_key;
+                  session_token = Codex_json.get_string "SessionToken" json;
+                }
+        | _ -> invalid
+      in
+      (match Codex_json.get "Credentials" j with
+      | Some credentials -> (
+          match exported credentials with
+          | Ok _ as ok -> ok
+          | Error _ -> exported j)
+      | None -> exported j)
 
 (* ---------- gcp/mod.rs ---------- *)
 

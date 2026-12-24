@@ -14407,6 +14407,224 @@ let () =
      && C.registry_count = 52);
 
 
+
+  check "r31 bedrock auth source/catalog/export"
+    (let module BG = P.Codex_provider_bedrock_gcp_execution_semantics in
+     let module Info = P.Codex_provider_info in
+     let module E = P.Codex_provider_auth_request_execution_semantics in
+     let module M = P.Codex_auth_modes in
+     let env pairs name = List.assoc_opt name pairs in
+     let info = Info.create_amazon_bedrock_provider None in
+     let source_ok =
+       BG.auth_source ~getenv:(env [ ("AWS_BEARER_TOKEN_BEDROCK", " tok ") ])
+         info None
+       = BG.Env_bearer_token
+       && BG.auth_source
+            ~getenv:
+              (env
+                 [ ("AWS_ACCESS_KEY_ID", "id");
+                   ("AWS_SECRET_ACCESS_KEY", "secret") ])
+            info None
+          = BG.Env_aws_credentials
+       && BG.auth_source ~getenv:(env [ ("AWS_ACCESS_KEY_ID", "id") ]) info
+            None
+          = BG.Aws_sdk
+     in
+     let catalog = BG.static_model_catalog () in
+     let catalog_ok =
+       List.length catalog = 12
+       && (List.hd catalog).P.Codex_models.slug = "openai.gpt-6.3-astra"
+       && List.length (BG.static_gov_model_catalog ()) = 2
+       && List.length (BG.static_runtime_model_catalog ()) = 22
+       && List.exists
+            (fun m ->
+              m.P.Codex_models.slug = "openai.gpt-6-astra"
+              && List.exists
+                   (fun t -> t.P.Codex_models.id = "ultrafast")
+                   m.service_tiers)
+            catalog
+     in
+     let runs = ref 0 in
+     let exporter =
+       BG.aws_credential_export_new
+         ~run:(fun _ ->
+           incr runs;
+           Ok
+             "{\"Credentials\":{\"AccessKeyId\":\"AKID\",\"SecretAccessKey\":\"secret\",\"SessionToken\":\"tok\"}}")
+         ~now:(fun () -> 1000.0)
+         { Info.command = "export"; args = []; timeout_ms = 1000L }
+     in
+     let export_ok =
+       (match BG.credential_export_credentials exporter with
+       | Ok keys -> keys.P.Codex_provider_aws_keyring_websocket_execution_semantics.keys_access_key_id = "AKID"
+       | Error _ -> false)
+       && (match BG.credential_export_credentials exporter with
+          | Ok _ -> !runs = 1
+          | Error _ -> false)
+       && (match
+             BG.cached_credentials_from_output ~now:1000.0
+               "{\"AccessKeyId\":\" \",\"SecretAccessKey\":\"x\"}"
+           with
+          | Error e -> e.BG.io_message = "AWS credential export returned empty access keys"
+          | Ok _ -> false)
+       && (match
+             P.Codex_bedrock.parse_exported_credentials
+               "{\"access_key_id\":\"a\",\"secret_access_key\":\"b\"}"
+           with
+          | Error _ -> true
+          | Ok _ -> false)
+     in
+     let manager =
+       E.make_auth_manager
+         ~auth_cached:(fun () ->
+           Some
+             (M.Bedrock_api_key_auth
+                { P.Codex_auth.api_key = "bedrock-key"; region = "us-west-2" }))
+         ()
+     in
+     let provider =
+       BG.amazon_bedrock_provider_new ~getenv:(env []) info (Some manager)
+     in
+     let provider_ok =
+       BG.bedrock_provider_auth_source provider = BG.Managed_bearer_token
+       && BG.bedrock_runtime_base_url provider
+          = Ok (Some "https://bedrock-mantle.us-west-2.api.aws/openai/v1")
+       && (BG.bedrock_capabilities provider).web_search
+       && BG.bedrock_approval_review_preferred_model provider
+          = "openai.gpt-5.6-luna"
+       && (BG.bedrock_account_state provider).bedrock_uses_managed_credentials
+     in
+     source_ok && catalog_ok && export_ok && provider_ok
+     && BG.registry_count = 62);
+
+  check "r31 gcp provider + bedrock recovery/map"
+    (let module BG = P.Codex_provider_bedrock_gcp_execution_semantics in
+     let module Info = P.Codex_provider_info in
+     let module E = P.Codex_provider_auth_request_execution_semantics in
+     let module M = P.Codex_auth_modes in
+     let env pairs name = List.assoc_opt name pairs in
+     let gcp_info = Info.create_gcp_provider () in
+     let gcp =
+       BG.gcp_provider_new
+         ~getenv:(env [ ("GOOGLE_CLOUD_PROJECT", "proj-1") ])
+         gcp_info None
+     in
+     let gcp_ok =
+       BG.gcp_runtime_base_url gcp
+       = Ok
+           (Some
+              "https://aiplatform.googleapis.com/v1/projects/proj-1/locations/global/publishers/openai/v1")
+       && (match BG.gcp_api_auth gcp with
+          | Error (BG.Invalid_request_error message) ->
+              message = BG.gcp_credentials_unavailable_message
+          | _ -> false)
+       && List.length
+            (BG.gcp_models_manager_without_cache gcp None).static_catalog
+          = 7
+     in
+     let manager =
+       E.make_auth_manager
+         ~auth_cached:(fun () -> Some (M.Api_key_auth "sk-test"))
+         ()
+     in
+     let gcp_authed =
+       BG.gcp_provider_new ~getenv:(env []) gcp_info (Some manager)
+     in
+     let map_ok =
+       (match
+          BG.map_api_error
+            (BG.Transport_build
+               "AWS credential export configuration error: bad")
+        with
+       | BG.Mapped_invalid_request _ -> true
+       | _ -> false)
+       && BG.is_refreshable_auth_error
+            (BG.Transport_http
+               { status = 403; body = Some "ExpiredTokenException" })
+       && not
+            (BG.is_refreshable_auth_error
+               (BG.Transport_http { status = 403; body = Some "denied" }))
+     in
+     let sigv4_ok =
+       BG.remove_headers_not_preserved_by_bedrock_mantle
+         [ ("session_id", "x"); ("x-client-request-id", "y") ]
+       = [ ("x-client-request-id", "y") ]
+     in
+     gcp_ok && BG.gcp_api_auth gcp_authed <> Error (BG.Invalid_request_error "")
+     && map_ok && sigv4_ok);
+
+  check "r31 models endpoint fetch/gates"
+    (let module ME = P.Codex_provider_models_endpoint_execution_semantics in
+     let module Info = P.Codex_provider_info in
+     let module AEP = P.Codex_provider_api_endpoint_execution_semantics in
+     let seen_url = ref "" in
+     let transport : AEP.transport =
+       { execute =
+           (fun req ->
+             seen_url := req.AEP.url;
+             Ok
+               { AEP.status = 200;
+                 headers = [ ("etag", "\"v1\"") ];
+                 body =
+                   "{\"models\":[{\"slug\":\"gpt-5.5\"},{\"slug\":\"gpt-6-luna\"}]}" });
+         stream =
+           (fun _ ~deadline_ms:_ -> Error (AEP.Network_error "unused"));
+         without_request_logging = false }
+     in
+     let info =
+       { Info.default with
+         Info.name = "gateway-custom";
+         base_url = Some "https://gateway.example/v1" }
+     in
+     let endpoint =
+       ME.openai_models_endpoint_new ~send:transport info None None
+     in
+     let fetch_ok =
+       ME.supports_gateway_catalog info
+       && ME.is_provider_catalog info
+       && (match ME.list_models endpoint "1.2.3" "factory" with
+          | Ok response ->
+              List.length response.ME.response_models = 2
+              && response.response_etag = Some "\"v1\""
+              && !seen_url
+                 = "https://gateway.example/v1/models?client_version=1.2.3"
+          | Error _ -> false)
+     in
+     let dup_transport : AEP.transport =
+       { transport with
+         execute =
+           (fun _ ->
+             Ok
+               { AEP.status = 200;
+                 headers = [];
+                 body = "{\"models\":[{\"slug\":\"a\"},{\"slug\":\"a\"}]}" }) }
+     in
+     let dup_endpoint =
+       ME.openai_models_endpoint_new ~send:dup_transport info None None
+     in
+     let dup_ok =
+       match ME.list_models dup_endpoint "1.2.3" "factory" with
+       | Error (ME.Invalid_request message) ->
+           message = "model catalog must contain unique, non-empty model slugs"
+       | _ -> false
+     in
+     let openai_info = { Info.default with Info.name = "OpenAI" } in
+     let openai_endpoint =
+       ME.openai_models_endpoint_new openai_info None None
+     in
+     let gates_ok =
+       ME.is_default_openai_route openai_endpoint
+       && ME.supports_api_key_models openai_endpoint
+       && not (ME.has_provider_api_key openai_endpoint)
+       && ME.endpoint_identity openai_endpoint <> None
+       && (match ME.for_originator openai_endpoint "codex_cli_rs" with
+          | Some endpoint ->
+              endpoint.ME.endpoint_info.Info.http_headers
+              = Some [ ("originator", "codex_cli_rs") ]
+          | None -> false)
+     in
+     fetch_ok && dup_ok && gates_ok && ME.registry_count = 44);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

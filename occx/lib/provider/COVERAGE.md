@@ -6513,3 +6513,82 @@ credential-export runner from Codex_auth_modes, catalog
 refresh from Codex_models_refresh, usage decode from the
 round-29 endpoint module; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 31: Bedrock/GCP provider bodies + models endpoint execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_bedrock_gcp_execution_semantics 1,582,
+codex_provider_models_endpoint_execution_semantics 817)
+transcribe the executing layer earlier rounds left as shaping
+helpers over supplied state — amazon_bedrock/mod.rs whole
+(construction-time endpoint/aws defaults and shared
+credential-export/auth-recovery creation gated on the auth
+source, auth_source/managed_auth/uses_aws_auth_recovery, auth/
+api_provider/runtime_base_url/api_auth, govcloud catalog
+selection, capabilities, preferred models, auth_manager gating,
+recoverable-error/recovery-message gates,
+recover_from_unauthorized holding the export guard across the
+unsupported-SDK permit with io-kind mapping, account_state,
+map_api_error, static models_manager origin), auth.rs whole
+(8-arm auth_source ladder, resolve_auth_method/provider_auth/
+region incl. command-auth region arm, bearer-token region
+ladder, aws error mapping, Mantle underscore-header stripping,
+SigV4 apply_auth over prepare_body_for_send + context sign),
+mantle/runtime/region (service names, supported/gov regions,
+base URLs, resolve_amazon_bedrock_region), catalog +
+runtime_catalog whole (static/gov/runtime catalogs from the
+bundled models, normalize arms, ultrafast tiers, audio drop),
+credential_export.rs whole (cache + 5min refresh window,
+begin_refresh guard coalescing, strict untagged STS/process
+PascalCase decode, credentials() ladder), auth_refresh over
+the Codex_bedrock runner, error.rs classification, gcp/mod.rs
+whole (construction, auth/api_provider/runtime_base_url,
+capabilities, preferred models, account_state, api_auth gate,
+static models_manager bundled-slug filter + Vertex shaping,
+vertex_base_url); models_endpoint.rs whole
+(catalog_dispatch_target, gateway/provider catalog origin
+gates, construction narrowing gateway sessions to
+without-interactive-login + redirect Reject policy,
+with_runtime_auth, spawned auth(), default-route/backend
+predicates, 5s list_models timeout, fetch_models whole with
+scoped resolve_request_auth, metric auth mode, identity,
+api-key backend/FedRAMP base swap, factory binding, gateway
+compose, catalog vs /models URL, telemetry, provider-catalog
+1MiB cap + error redaction + unique-slug validation, auth_env,
+ModelsEndpointClient surface incl. for_originator,
+RouteAwareModelsTransportBuilder, ModelsRequestTelemetry +
+feedback tags).  62+44 registry entries.  Production deviation
+fixed in codex_bedrock: parse_exported_credentials now reads
+the upstream PascalCase AccessKeyId/SecretAccessKey/
+SessionToken shape (bare or STS Credentials-wrapped), rejects
+empty access keys, and never quotes credential values on
+decode failure (was snake_case keys upstream never emits).
+Missing remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR under ~/workspace/.tmp-cache unique
+subdir, dune build -j 1 with a unique --build-dir (provider
+selftest target) passes; codex_provider_selftest 626 ok lines,
+all self-checks passed (3 new
+checks: bedrock auth-source ladder + static/gov/runtime
+catalogs + credential-export cache/strict decode + managed
+provider base URL; GCP runtime URL/api_auth gate/catalog +
+error mapping + Mantle header stripping; models endpoint
+gateway fetch URL/etag + duplicate-slug rejection + default
+route/identity/originator gates).  Remaining shallow surface:
+0 registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; auth manager / runtime auth / gateway manager are
+host records where upstream holds those Arcs, HTTP sends ride
+the registered sqrequest seam with the transport/send
+injectable, and the AWS SDK chain resolves through the
+round-25 context loaders.  Overlap registered only: SigV4/
+context loaders from the round-25 aws module, catalog shaping
+from Codex_bedrock, auth-provider/manager/identity/compose
+from the round-30 auth-request module, capabilities from the
+round-30 configured-provider module, ModelsClient from the
+round-29 endpoint module, dispatch-target matching from
+Codex_gateway_discovery; nothing replaced.  ococ overlap
+unchanged.
