@@ -212,3 +212,20 @@ code-mode-protocol 42; bin 39 / test-support 7 /
 bench 3 included in those crate counts).  ococ
 overlap registered only, no replacement.  Selftest
 1,470/1,470 (+4).
+
+Deepening round 14 (2026-12-25): test layer
+continued.  Masked fn census reproduces the
+round-13 ledger for the next four smallest crates
+(code-mode-protocol 42, apply-patch 113,
+code-mode-host 113, tools 120); round 14 bodies
+all 388 as assertion-semantics scenarios, 1,125
+ordered steps with upstream argument text verbatim
+(five modules, host split grpc/integration).
+Absent after: 1,978 by ledger (rmcp-client 664,
+core/tools 591, codex-mcp 360, shell-command 205,
+code-mode-runtime 158); regex recount 1,976 incl.
+one apply-patch string-literal false positive
+(default_progress_interval) and rmcp-client 661
+(3 fn forms missed by the regex, registered).
+ococ overlap registered only, no replacement.
+Selftest 1,474/1,474 (+4).

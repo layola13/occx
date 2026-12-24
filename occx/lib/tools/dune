@@ -193,7 +193,12 @@
   codex_code_mode_test_semantics
   codex_goal_extension_test_semantics
   codex_unified_exec_test_semantics
-  codex_git_utils_test_semantics)
+  codex_git_utils_test_semantics
+  codex_code_mode_protocol_test_semantics
+  codex_apply_patch_test_semantics
+  codex_code_mode_host_grpc_test_semantics
+  codex_code_mode_host_integration_test_semantics
+  codex_tools_test_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

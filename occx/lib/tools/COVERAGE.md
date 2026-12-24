@@ -1,5 +1,50 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 14 (2026-12-25, tools
+line): test layer continued.  Independent fn census
+over the 18 owning crates (registry/selftest/
+named-surface text excluded, string/comment-masked)
+reproduces the round-13 ledger exactly for the next
+four smallest crates: code-mode-protocol 42,
+apply-patch 113, code-mode-host 113, tools 120 =
+388 occurrences (an unmasked regex recount shows
+apply-patch 114; the extra is default_progress_interval
+inside a patch-text string literal in
+streaming_parser.rs, not a fn).  This round bodies
+all 388, semantic 1:1 as assertion-semantics
+scenarios (each upstream test/helper fn a real
+binding returning source, test/async/should_panic
+flags, subject calls in first-use order capped at
+20, and ordered assertion steps --
+assert/assert_eq/assert_ne/assert_matches/
+assert_snapshot/panic/expect -- with upstream
+argument text verbatim, whitespace outside string
+literals collapsed; host effects via run's check
+callback; 342 tests, 46 helpers/bench fns, 150
+async, no should_panic in these crates):
+- codex_code_mode_protocol_test_semantics.ml (465):
+  code-mode-protocol 42, 81 steps.
+- codex_apply_patch_test_semantics.ml (1,258):
+  apply-patch 113, 189 steps.
+- codex_code_mode_host_grpc_test_semantics.ml
+  (1,324): code-mode-host grpc 82, 343 steps.
+- codex_code_mode_host_integration_test_semantics.ml
+  (580): code-mode-host integration 31, 227 steps.
+- codex_tools_test_semantics.ml (1,355): tools 120
+  (incl. 3 bench fns), 285 steps.
+Total 388 occurrences, 1,125 assertion steps.
+Recount after this round: the four crates are 0;
+absent fn remaining 1,978 by the round-13 ledger
+(rmcp-client 664, core/tools 591, codex-mcp 360,
+shell-command 205, code-mode-runtime 158).  This
+round's regex recount finds 1,976 incl. the
+apply-patch string-literal false positive, i.e.
+rmcp-client 661 vs ledger 664 (3 fn forms the regex
+misses; pre-existing denominator difference,
+registered not absorbed).  ococ overlap: ococ has
+no test-scenario surface; registered only, no
+replacement.  Selftest +4 checks (1,474/1,474).
+
 Completeness deepening round 13 (2026-12-24, tools
 line): test layer opened.  Independent fn census over
 the 18 owning crates (registry/selftest/named-surface

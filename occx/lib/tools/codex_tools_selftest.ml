@@ -12861,6 +12861,66 @@ let () =
           (fun (s : Test13_ep.scenario) -> s.is_test)
           Test13_ep.all_scenarios)
 
+(* ---- round 14 test-layer semantics ---- *)
+module Test14_cmp =
+  Codex_tools.Codex_code_mode_protocol_test_semantics
+module Test14_patch = Codex_tools.Codex_apply_patch_test_semantics
+module Test14_host_grpc =
+  Codex_tools.Codex_code_mode_host_grpc_test_semantics
+module Test14_host_integ =
+  Codex_tools.Codex_code_mode_host_integration_test_semantics
+module Test14_tools = Codex_tools.Codex_tools_test_semantics
+
+let () =
+  check "test14 bodied occurrences total 388"
+    (Test14_cmp.bodied_occurrences
+     + Test14_patch.bodied_occurrences
+     + Test14_host_grpc.bodied_occurrences
+     + Test14_host_integ.bodied_occurrences
+     + Test14_tools.bodied_occurrences
+     = 388
+     && List.length Test14_cmp.all_scenarios = 42
+     && List.length Test14_patch.all_scenarios = 113
+     && List.length Test14_host_grpc.all_scenarios
+        + List.length Test14_host_integ.all_scenarios
+        = 113
+     && List.length Test14_tools.all_scenarios = 120);
+  check "test14 assertion steps total 1125"
+    (Test14_cmp.total_steps + Test14_patch.total_steps
+     + Test14_host_grpc.total_steps
+     + Test14_host_integ.total_steps
+     + Test14_tools.total_steps
+     = 1125);
+  check "test14 code-mode-protocol pragma scenario verbatim"
+    (let s =
+       Test14_cmp.CodeModeProtocolSrcDescription
+       .parse_exec_source_without_pragma ()
+     in
+     s.is_test && (not s.is_async)
+     && s.steps
+        = [ ( Test14_cmp.Assert_eq,
+              "parse_exec_source(\"text('hi')\").unwrap(), \
+               ParsedExecSource { code: \
+               \"text('hi')\".to_string(), yield_time_ms: \
+               None, max_output_tokens: None, }" ) ]
+     && Test14_cmp.run ~check:(fun _ _ -> true) s
+     && Test14_cmp.count_kind Test14_cmp.Assert_eq s = 1);
+  check "test14 every scenario named with source"
+    (List.for_all
+       (fun (s : Test14_patch.scenario) ->
+         s.name <> "" && s.source <> "")
+       Test14_patch.all_scenarios
+     && List.for_all
+          (fun (s : Test14_tools.scenario) ->
+            s.name <> "" && s.source <> "")
+          Test14_tools.all_scenarios
+     && List.exists
+          (fun (s : Test14_host_grpc.scenario) -> s.is_async)
+          Test14_host_grpc.all_scenarios
+     && List.exists
+          (fun (s : Test14_host_integ.scenario) -> s.is_test)
+          Test14_host_integ.all_scenarios)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
