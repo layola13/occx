@@ -5728,3 +5728,81 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 20 new deepening29 pins; full appserver selftest
   759 checks, 0 failures (dune -j 2, separate build dir under
   TMPDIR due to concurrent track builds).
+
+### Completeness deepening round 30 (realtime conversation; appserver round29 dispatch)
+
+- New `codex_appserver_realtime_conversation_semantics.ml`:
+  executable decision core for 48 of the 51 blocked
+  `app-server/tests/suite/v2/realtime_conversation.rs` entries:
+  version defaults per transport (websocket configured, WebRTC and
+  existing-call v1), output modalities, builtin voices
+  v1/v2/v3 order with cove/marin defaults; startup-context
+  inclusion (fresh default on, existing-call default off, explicit
+  wins, skip leaves backend prompt byte-for-byte); session.update
+  shapes (v1 quicksilver/cove/tools-null/gpt-realtime-1.5, v2
+  realtime/background_agent+remain_silent/gpt-4o-mini-transcribe,
+  v3 frameless with no second session.update, gpt-live-1.1-codex
+  and delegation ack-filler); call-create paths
+  (/v1/realtime/calls vs /v1/live), fixed multipart boundary with
+  sdp-then-session parts, started-then-sdp notifications, backend
+  error as thread/realtime/error, sideband join URIs and
+  openai-alpha quicksilver=v2; existing-call attach (unsupported
+  client-owned option order includeStartupContext/prompt/
+  initialItems/model/delegationAckFiller with the live_ sideband
+  initialItems exception, AVAS v1-or-v3 gate, no second call-create
+  or session.update, session-id fallback to call id,
+  voice-session-id header); backend-event to notification mapping
+  (audio delta 24kHz mono, user/assistant transcript deltas, final
+  transcript from assistant item with no second audio-transcript
+  completion, handoff_request itemAdded, error/closed), timeline
+  item ids (realtime-session-start:<id>, UUIDv7 segment ids,
+  delta-accumulated final text, persisted order); stop plan
+  (tail flush before closed, requested/transport_closed reasons,
+  legacy v1 transcript_tail_flush carryover, running turn not
+  cancelled, closing marker after start in both history modes);
+  client start/end instructions wrapped once on entry and on the
+  post-stop text turn; managed residency overriding static/env
+  provider headers exactly once on call-create and sideband
+  handshake with unrelated headers preserved; automatic output
+  routing (v1 handoff append, client-managed suppression with
+  manual appendSpeech still speaking, v1 ignoring
+  codexResponseHandoffMode; v2 developer backend item with
+  response-item prefix and 4000-byte truncation, no
+  response.create, manual appendSpeech as [BACKEND] progress plus
+  response.create); v3 initial items through session start and
+  handoff channel routing by mode (thinking none, commentary all
+  commentary, bem_tags analysis/commentary to commentary and
+  final/unparsable to speakable, custom prefixes,
+  delegation.context.append vs session.context.append speakable);
+  append forwarding (audio buffer append unchanged, text
+  append-only [USER] item with no response.create while active or
+  cancelled); background-agent delegation envelope, progress
+  before function_call_output with the fixed completion
+  acknowledgement, steering acknowledgement plus response.create;
+  realtime start on forked/cold-resumed threads regardless of the
+  legacy opt-in flag; runtime auth header decisions (dual-header
+  bearer plus fresh x-openai-agent-assertion per reconnect,
+  assertion-only AgentAssertion, voice-key credential and runtime
+  instance).  The 3 entries whose core assertion is live behaviour
+  stay blocked: timeline steering split with promoted-artifact
+  persistence, delegated shell-tool execution, and sideband audio
+  not blocking on a tool call (concurrency).  ococ overlap (JSON
+  framing) registered only, no linking.
+- Production deviation fixed in
+  `codex_appserver_account_marketplace_processors.ml`:
+  `thread/realtime/start` with an existingCall transport accepted
+  client-owned session configuration and fell through to the
+  generic auth error; now it rejects includeStartupContext
+  (explicit true) / prompt / non-empty initialItems (live_
+  sideband exception) / model / delegationAckFiller in upstream
+  order with -32600 "existingCall transport does not support
+  <option>" before the thread load, matching turn_processor.rs.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,628 consistent / 1,791 blocked -> 1,676 consistent / 1,743
+  blocked (48 realtime_conversation entries blocked ->
+  consistent, 0 real differences).
+- Selftest: 21 new deepening30 pins; full appserver selftest
+  780 checks, 0 failures (dune -j 2, separate build dir under
+  TMPDIR due to concurrent track builds).

@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1628 && V.blocked_count = 1791
+     (V.consistent_count = 1676 && V.blocked_count = 1743
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -18890,6 +18890,354 @@ for line in sys.stdin:
      && A.startup_outcome ~stage:A.Local_mxc_after_cloud_selection
           ~on_windows:true ~mxc_available:true
         = `Initialize));
+
+  (* deepening round 30: realtime conversation decision core *)
+  (let module T =
+     Codex_appserver.Codex_appserver_realtime_conversation_semantics
+   in
+   check_eq "deepening30 modules transcribed" "10"
+     (string_of_int (List.length T.transcribed_modules));
+   check "realtime voices builtin order and defaults"
+     (T.voices_v1
+      = [
+          "juniper"; "maple"; "spruce"; "ember"; "vale"; "breeze";
+          "arbor"; "sol"; "cove";
+        ]
+     && List.length T.voices_v2 = 10
+     && List.hd T.voices_v2 = "alloy"
+     && List.length T.voices_v3 = 26
+     && T.default_voice_v1 = "cove"
+     && T.default_voice_v2 = "marin");
+   check "realtime version defaults per transport"
+     (T.websocket_version ~configured:T.V2 ~requested:None = T.V2
+     && T.webrtc_version None = T.V1
+     && T.existing_call_version None = T.V1
+     && T.existing_call_version (Some T.V3) = T.V3
+     && T.output_modalities T.Text = [ "text" ]
+     && T.output_modalities T.Audio = [ "audio" ]);
+   check "startup context include skip and existing call default"
+     (T.include_startup_context ~attaches_existing_call:false None
+     && not
+          (T.include_startup_context ~attaches_existing_call:true None)
+     && T.session_instructions ~backend_prompt:"backend prompt"
+          ~startup_context:"startup context" ~include_:false
+        = "backend prompt"
+     && T.session_instructions ~backend_prompt:"backend prompt"
+          ~startup_context:"startup context" ~include_:true
+        = "backend prompt\n\nstartup context");
+   check "session update shapes v1 v2 and v3 none"
+     (T.sends_session_update T.V1
+     && T.sends_session_update T.V2
+     && not (T.sends_session_update T.V3)
+     && T.v2_tools = [ "background_agent"; "remain_silent" ]
+     && T.v2_transcription_model = "gpt-4o-mini-transcribe"
+     && T.v1_call_session_model = "gpt-realtime-1.5"
+     && T.v3_call_session_model = "gpt-live-1.1-codex"
+     && T.v3_delegation_ack_filler (Some false) = Some ("client", false)
+     && T.v3_delegation_ack_filler None = None);
+   check "call create path multipart and sdp notification"
+     (T.call_create_path T.V1 = "/v1/realtime/calls"
+     && T.call_create_path T.V3 = "/v1/live"
+     && T.call_create_content_type
+        = "multipart/form-data; boundary=codex-realtime-call-boundary"
+     && T.call_create_parts
+        = [ ("sdp", "application/sdp"); ("session", "application/json") ]
+     && T.webrtc_start_notifications ~session_id:"sess-1"
+          ~answer_sdp:"v=answer\r\n" ~version:T.V1
+        = [
+            ("thread/realtime/started", "sess-1", "v1");
+            ("thread/realtime/sdp", "v=answer\r\n", "");
+          ]
+     && not T.webrtc_closes_after_sdp
+     && T.backend_error_notification ~detail:"currently experiencing high demand"
+        = ( "thread/realtime/error",
+            "currently experiencing high demand" ));
+   check "sideband join uri and alpha header"
+     (T.sideband_uri T.V1 "rtc_existing"
+      = "/v1/realtime?intent=quicksilver&call_id=rtc_existing"
+     && T.sideband_uri T.V3 "rtc_existing" = "/v1/live/rtc_existing"
+     && T.sideband_alpha_header T.V3
+        = Some ("openai-alpha", "quicksilver=v2")
+     && T.sideband_alpha_header T.V1 = None);
+   check "existing call unsupported option order"
+     (T.existing_call_unsupported_option
+        ~include_startup_context:(Some true) ~prompt_present:true
+        ~initial_items_nonempty:true ~model_present:true
+        ~delegation_ack_filler_present:true ~call_id:"rtc_existing"
+        ~sideband_base_url_present:false
+      = Some "includeStartupContext"
+     && T.existing_call_unsupported_option
+          ~include_startup_context:(Some false) ~prompt_present:true
+          ~initial_items_nonempty:true ~model_present:true
+          ~delegation_ack_filler_present:true ~call_id:"rtc_existing"
+          ~sideband_base_url_present:false
+        = Some "prompt"
+     && T.existing_call_unsupported_option
+          ~include_startup_context:None ~prompt_present:false
+          ~initial_items_nonempty:true ~model_present:false
+          ~delegation_ack_filler_present:false ~call_id:"live_1"
+          ~sideband_base_url_present:true
+        = None
+     && T.existing_call_unsupported_option
+          ~include_startup_context:None ~prompt_present:false
+          ~initial_items_nonempty:false ~model_present:false
+          ~delegation_ack_filler_present:true
+          ~call_id:"rtc_existing" ~sideband_base_url_present:false
+        = Some "delegationAckFiller"
+     && T.existing_call_unsupported_error "model"
+        = (-32600, "existingCall transport does not support model", None));
+   check "existing call version gate and no reinitialize"
+     (T.existing_call_version_error T.V2
+      = Some "AVAS realtime calls require realtime v1 or v3"
+     && T.existing_call_version_error T.V1 = None
+     && T.existing_call_version_error T.V3 = None
+     && not T.existing_call_sends_session_update
+     && not T.existing_call_issues_call_create
+     && T.existing_call_started_session_id
+          ~realtime_session_id:None ~call_id:"rtc_existing"
+        = "rtc_existing"
+     && T.existing_call_started_session_id
+          ~realtime_session_id:(Some "sess_client_owned")
+          ~call_id:"rtc_existing"
+        = "sess_client_owned"
+     && T.voice_session_id_header (Some "voice-1")
+        = Some ("voice-session-id", "voice-1"));
+   check "backend event notification mapping"
+     (T.notification_of_backend_event
+        (T.Input_transcription_delta "delegate now")
+      = Some ("thread/realtime/transcript/delta", "user", "delegate now")
+     && T.notification_of_backend_event
+          (T.Output_text_delta "working")
+        = Some
+            ("thread/realtime/transcript/delta", "assistant", "working")
+     && T.notification_of_backend_event
+          (T.Item_done_assistant "working on it")
+        = Some
+            ( "thread/realtime/transcript/done",
+              "assistant",
+              "working on it" )
+     && T.notification_of_backend_event
+          (T.Audio_transcript_done "hello world")
+        = None
+     && T.notification_of_backend_event
+          (T.Item_done_function_call ("handoff_1", "item_2"))
+        = Some
+            ( "thread/realtime/itemAdded",
+              "handoff_request",
+              "handoff_1:item_2" )
+     && T.notification_of_backend_event
+          (T.Backend_error "upstream boom")
+        = Some ("thread/realtime/error", "", "upstream boom")
+     && T.output_audio_chunk "AQID" = ("AQID", 24000, 1, Some 512));
+   check "timeline item ids and delta final text"
+     (T.session_started_item_id "voice-1"
+      = "realtime-session-start:voice-1"
+     && T.transcript_item_id_is_uuid_v7
+     && T.transcript_segment_final_text [ "hello" ]
+          "a substantially different final revision"
+        = "hello"
+     && T.transcript_segment_final_text [ "hello "; "world" ]
+          "hello world"
+        = "hello world"
+     && T.persisted_timeline_kinds
+        = [
+            "realtimeSessionStarted"; "transcriptSegment";
+            "realtimeSessionClosed";
+          ]);
+   check "stop closed tail flush and running turn"
+     (T.stop_plan ~flush_tail:true ~tail:"final words"
+      = [ "transcript/delta:final words"; "thread/realtime/closed" ]
+     && T.stop_plan ~flush_tail:false ~tail:"final words"
+        = [ "thread/realtime/closed" ]
+     && T.close_reason_wire T.Requested = "requested"
+     && T.close_reason_wire T.Transport_closed_reason
+        = "transport_closed"
+     && (match
+           T.transcript_tail_carryover ~version:T.V1 ~flush_tail:true
+             ~tail:"final words"
+         with
+        | Some text ->
+            String.length text > 0
+            && T.transcript_tail_carryover ~version:T.V2
+                 ~flush_tail:true ~tail:"final words"
+               = None
+        | None -> false)
+     && not T.stop_cancels_running_turn
+     && T.closing_marker_after_start_marker);
+   check "client instructions entry once and exit"
+     (T.instructions_for_turn ~phase:`Voice_entry
+        ~start_instructions:"start" ~end_instructions:"end"
+        ~already_injected:false
+      = Some "<realtime_conversation>\nstart\n</realtime_conversation>"
+     && T.instructions_for_turn ~phase:`Voice_entry
+          ~start_instructions:"start" ~end_instructions:"end"
+          ~already_injected:true
+        = None
+     && T.instructions_for_turn ~phase:`Voice_continuing
+          ~start_instructions:"start" ~end_instructions:"end"
+          ~already_injected:false
+        = None
+     && T.instructions_for_turn ~phase:`Text_after_stop
+          ~start_instructions:"start" ~end_instructions:"end"
+          ~already_injected:false
+        = Some "<realtime_conversation>\nend\n</realtime_conversation>");
+   check "managed residency overrides static and env once"
+     (T.residency_header_name = "x-openai-internal-codex-residency"
+     && T.effective_residency ~managed:(Some "us")
+          ~static_header:(Some "eu-static")
+          ~env_header:(Some "eu-environment")
+        = Some "us"
+     && T.effective_residency ~managed:None
+          ~static_header:(Some "eu-static")
+          ~env_header:(Some "eu-environment")
+        = Some "eu-environment"
+     && T.effective_residency ~managed:None
+          ~static_header:(Some "eu-static") ~env_header:None
+        = Some "eu-static"
+     && T.residency_header_count = 1
+     && T.residency_applies_to = [ "call_create"; "sideband_handshake" ]);
+   check "v1 automatic output client managed and handoff mode ignored"
+     (T.v1_automatic_output ~client_managed_handoffs:false
+        ~handoff_id:"codex"
+      = T.V1_handoff_append "codex"
+     && T.v1_automatic_output ~client_managed_handoffs:true
+          ~handoff_id:"codex"
+        = T.V1_suppressed_client_managed
+     && T.v1_manual_append_speech ~text:"client-selected speech"
+        = ( "conversation.handoff.append",
+            "codex",
+            "client-selected speech" )
+     && not T.v1_handoff_mode_applies
+     && T.v1_handoff_request_plan ~handoff_id:"handoff_v1"
+        = [
+            "delegate_turn:handoff_v1";
+            "automatic_output:conversation.handoff.append:handoff_v1";
+          ]);
+   check "v2 automatic item manual append speaks"
+     (T.v2_backend_item_text "done"
+      = T.response_item_prefix ^ "\n\n[BACKEND] done"
+     && not T.v2_automatic_output_requests_response_create
+     && T.v2_manual_append_speech ~text:"manual voice update"
+        = [
+            ( "conversation.item.create",
+              "user",
+              "[BACKEND] manual voice update" );
+            ("response.create", "", "");
+          ]
+     && String.length
+          (T.truncate_backend_item (String.make 5000 'x'))
+        = 4000
+     && (let _, _, role, text =
+           T.v2_assistant_output_without_handoff
+             ~text:(String.make 5000 'y')
+         in
+         role = "developer" && String.length text <= 4000));
+   check "v3 initial items and channel routing"
+     (T.v3_initial_items [ ("user", "hi"); ("developer", "ctx") ]
+      = [ ("message", "user", "hi"); ("message", "developer", "ctx") ]
+     && T.v3_output_channel ~mode:T.Mode_thinking ~prefixes:None
+          ~text:"[FINAL]finished"
+        = None
+     && T.v3_output_channel ~mode:T.Mode_commentary ~prefixes:None
+          ~text:"[FINAL]finished"
+        = Some "commentary"
+     && T.v3_output_channel ~mode:T.Mode_bem_tags ~prefixes:None
+          ~text:"[ANALYSIS]silent context"
+        = Some "commentary"
+     && T.v3_output_channel ~mode:T.Mode_bem_tags ~prefixes:None
+          ~text:"[FINAL]finished"
+        = Some "speakable"
+     && T.v3_output_channel ~mode:T.Mode_bem_tags ~prefixes:None
+          ~text:"unparsable BEM output"
+        = Some "speakable"
+     && T.v3_output_channel ~mode:T.Mode_bem_tags
+          ~prefixes:
+            (Some
+               [
+                 ("analysis", [ "[THOUGHT]" ]);
+                 ("commentary", [ "[PROGRESS]"; "[UPDATE]" ]);
+                 ("final", [ "[DONE]" ]);
+               ])
+          ~text:"[UPDATE]still working"
+        = Some "commentary"
+     && T.v3_manual_append_speech ~text:"manual spoken update"
+        = ( "session.context.append",
+            Some "speakable",
+            "manual spoken update" ));
+   check "append forwarding append only text"
+     (T.append_audio_forward ~data:"BQYH"
+      = ("input_audio_buffer.append", "BQYH")
+     && T.append_text_forward ~text:"second"
+        = [
+            ( "conversation.item.create",
+              "message",
+              "user",
+              "[USER] second" );
+          ]
+     && not
+          (T.append_text_requests_response_create
+             ~response_active:true ~response_cancelled:false)
+     && not
+          (T.append_text_requests_response_create
+             ~response_active:false ~response_cancelled:true)
+     && T.sideband_to_client (`Transcript "transcribed audio")
+        = ("thread/realtime/transcript/delta", "transcribed audio"));
+   check "background agent envelope progress and steering ack"
+     (T.delegation_envelope ~input:"run ls"
+        ~transcript_delta:"user: run ls"
+      = "<realtime_delegation>\n  <input>run ls</input>\n  \
+         <transcript_delta>user: run ls</transcript_delta>\n\
+         </realtime_delegation>"
+     && T.progress_before_function_output
+     && T.background_agent_steering_ack ~call_id:"call_steer"
+        = [
+            ( "conversation.item.create",
+              "function_call_output",
+              "call_steer",
+              T.steering_acknowledgement );
+            ("response.create", "", "", "");
+          ]
+     && (match
+           T.background_agent_completion ~call_id:"call_v2"
+             ~progress_text:"delegated from v2"
+         with
+        | [ progress; _ ] ->
+            progress
+            = ( "conversation.item.create",
+                "message",
+                "user",
+                "[BACKEND] delegated from v2" )
+        | _ -> false));
+   check "fork resume realtime allowed regardless legacy flag"
+     (T.realtime_start_allowed_on_load ~load:T.Fork ~legacy_flag:None
+     && T.realtime_start_allowed_on_load ~load:T.Cold_resume
+          ~legacy_flag:(Some false)
+     && T.realtime_start_allowed_on_load ~load:T.Fork
+          ~legacy_flag:(Some true)
+     && T.thread_id_after_load ~load:T.Fork ~thread_id:"t1"
+          ~fork_id:"t2"
+        = "t2"
+     && T.thread_id_after_load ~load:T.Cold_resume ~thread_id:"t1"
+          ~fork_id:"t2"
+        = "t1");
+   check "runtime auth dual assertion only and voice key"
+     (T.runtime_auth_headers ~mode:T.Dual_header
+        ~credential:"voice-key" ~assertion:"proof"
+      = [
+          ("authorization", "Bearer voice-key");
+          ("x-openai-agent-assertion", "proof");
+        ]
+     && T.runtime_auth_headers ~mode:T.Assertion_only
+          ~credential:"voice-key" ~assertion:"proof"
+        = [ ("authorization", "AgentAssertion proof") ]
+     && T.reconnect_signs_fresh_assertion
+     && T.reconnect_reuses_runtime_instance
+     && T.runtime_instance_for ~transport:T.Auth_voice_key
+        = "runtime-voice"
+     && T.runtime_instance_for ~transport:T.Auth_websocket
+        = "runtime-actor"
+     && T.runtime_creation_count T.Auth_voice_key = 2
+     && T.runtime_creation_count T.Auth_existing_call_reconnect = 1));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

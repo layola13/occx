@@ -1991,10 +1991,51 @@ let dispatch env state wire params : dispatch_result =
                       ("coverage", J.String "unsupported");
                     ])))
   | "thread/realtime/start" -> (
-      match str params "threadId" with
-      | None -> no_notify (missing "threadId")
-      | Some thread_id ->
-          if not (env.thread_exists thread_id) then
+      (* turn_processor.rs thread_realtime_start_inner: an
+         existingCall attach rejects client-owned session
+         configuration before the thread is loaded, in this
+         order; initialItems are allowed only for a live_ call
+         with a voice-backend sideband base URL. *)
+      let existing_call_id =
+        match J.find "transport" params with
+        | Some transport
+          when str transport "type" = Some "existingCall" ->
+            str transport "callId"
+        | _ -> None
+      in
+      let unsupported_option =
+        match existing_call_id with
+        | None -> None
+        | Some call_id ->
+            if bool params "includeStartupContext" = Some true then
+              Some "includeStartupContext"
+            else if Option.is_some (J.find "prompt" params) then
+              Some "prompt"
+            else if
+              array_field params "initialItems" <> []
+              && not
+                   (Option.is_some
+                      (non_empty_env voice_backend_endpoint_env)
+                   && starts_with "live_" call_id)
+            then Some "initialItems"
+            else if Option.is_some (J.find "model" params) then
+              Some "model"
+            else if
+              Option.is_some (J.find "delegationAckFiller" params)
+            then Some "delegationAckFiller"
+            else None
+      in
+      match unsupported_option with
+      | Some option ->
+          no_notify
+            (invalid
+               (Printf.sprintf
+                  "existingCall transport does not support %s" option))
+      | None -> (
+          match str params "threadId" with
+          | None -> no_notify (missing "threadId")
+          | Some thread_id ->
+              if not (env.thread_exists thread_id) then
             no_notify (invalid (Printf.sprintf "thread not found: %s" thread_id))
           else if str params "version" = Some "v3"
                   && Option.is_none (non_empty_env voice_backend_endpoint_env)
@@ -2007,7 +2048,7 @@ let dispatch env state wire params : dispatch_result =
             no_notify
               (invalid
                  "failed to start realtime conversation: realtime \
-                  backend requires ChatGPT authentication"))
+                  backend requires ChatGPT authentication")))
   | "thread/realtime/appendAudio" | "thread/realtime/appendText"
   | "thread/realtime/appendSpeech" | "thread/realtime/stop" -> (
       match str params "threadId" with
