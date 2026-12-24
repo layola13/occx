@@ -276,46 +276,66 @@
    codex_startup_replay_document_history_surface,
    codex_exit_attachment_rename_tips_chooser_surface.
    Residual is 9,968.
+   Body round twelve (completeness deepening round
+   eleven, 2026-12-24): 357 more registered declarations
+   moved to semantic 1:1 bodies -- whole non-test bodies
+   of the largest remaining main-path clusters
+   (chat_composer / resume_picker / textarea residual is
+   inline tests only; the read_only cfg(test) helper
+   stays registered); registry entries removed, residual
+   9,968 -> 9,611.  Modules
+   codex_terminal_input_launch_directive_prompt_surface,
+   codex_cloud_ide_permissions_plan_readonly_surface,
+   codex_safety_status_export_usage_compaction_surface,
+   codex_empty_migration_keyhint_motion_collaboration_surface,
+   codex_queue_statusline_commit_contrast_timer_surface,
+   codex_thread_copy_tabs_palette_selection_surface,
+   codex_decode_updates_chrome_center_backend_surface,
+   codex_welcome_provider_recap_resume_backtrack_surface,
+   codex_startup_reply_reasoning_model_usage_surface,
+   codex_ide_insert_onboarding_pets_surface,
+   codex_session_resume_start_footer_scroll_surface.
+   Residual is 9,611.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 3682
-let declarations_registered_residual = 9968
+let declarations_body_implemented_after_registry = 4039
+let declarations_registered_residual = 9611
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (3682 implemented:
-   fn 2774, const 367, struct 345, enum 154, type 21, mod 3,
-   static 14, trait 4): fn 9184, const 306, struct 273,
-   enum 97, mod 52, type 24, static 29, trait 3. *)
+(* Residual by kind after body rounds (4039 implemented:
+   fn 3027, const 413, struct 379, enum 173, type 23, mod 3,
+   static 16, trait 5): fn 8931, const 260, struct 239,
+   enum 78, mod 52, type 22, static 27, trait 2. *)
 let residual_kinds =
-  [ ("fn", 9184); ("const", 306); ("struct", 273);
-    ("enum", 97); ("mod", 52); ("type", 24);
-    ("static", 29); ("trait", 3) ]
+  [ ("fn", 8931); ("const", 260); ("struct", 239);
+    ("enum", 78); ("mod", 52); ("type", 22);
+    ("static", 27); ("trait", 2) ]
 
 let residual_modules =
-  [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 636);
-    ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 576);
-    ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 625);
-    ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 96);
+  [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 597);
+    ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 569);
+    ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 592);
+    ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 89);
     ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 518);
-    ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 428);
+    ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 415);
     ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 502);
     ("codex_transcription_residual_bottom_pane_unified_exec_footer_to_warnings_view_tests", 39);
-    ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 642);
-    ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 785);
+    ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 618);
+    ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 766);
     ("codex_transcription_residual_app_new_session_tests_to_warnings_tests", 643);
-    ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 597);
+    ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 531);
     ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 902);
-    ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 421);
-    ("codex_transcription_residual_transcript_history", 651);
-    ("codex_transcription_residual_analytics_status", 421);
-    ("codex_transcription_residual_terminal_render", 492);
-    ("codex_transcription_residual_onboarding_keymap", 241);
-    ("codex_transcription_residual_streaming_markdown", 361);
-    ("codex_transcription_residual_session_backend", 392) ]
+    ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 401);
+    ("codex_transcription_residual_transcript_history", 619);
+    ("codex_transcription_residual_analytics_status", 403);
+    ("codex_transcription_residual_terminal_render", 471);
+    ("codex_transcription_residual_onboarding_keymap", 223);
+    ("codex_transcription_residual_streaming_markdown", 347);
+    ("codex_transcription_residual_session_backend", 366) ]
 
 let registered_residual_total =
   List.fold_left (fun acc (_, n) -> acc + n) 0 residual_modules

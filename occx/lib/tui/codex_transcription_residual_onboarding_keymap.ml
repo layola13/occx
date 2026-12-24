@@ -15,18 +15,6 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/app_backtrack/legacy_input.rs:16"; kind = "fn"; name = "handle_owned_backtrack_event";
-    detail = "pub(crate) fn handle_owned_backtrack_event( &mut self, tui: &mut tui::Tui, event: &TuiEvent, ) -> Result<bool>" };
-  { source = "src/app_backtrack/legacy_input.rs:70"; kind = "fn"; name = "handle_legacy_transcript_event";
-    detail = "pub(super) fn handle_legacy_transcript_event( &mut self, tui: &mut tui::Tui, app_server: &mut AppServerSession, event: TuiEvent, ) -> Result<bool>" };
-  { source = "src/app_backtrack/legacy_input.rs:133"; kind = "fn"; name = "legacy_history_key_request";
-    detail = "fn legacy_history_key_request(&mut self, event: &TuiEvent) -> Option<TranscriptHistoryState>" };
-  { source = "src/app_backtrack/legacy_input.rs:149"; kind = "fn"; name = "request_legacy_transcript_history";
-    detail = "fn request_legacy_transcript_history( &mut self, tui: &mut tui::Tui, app_server: &mut AppServerSession, request: Option<TranscriptHistoryState>, )" };
-  { source = "src/app_backtrack/legacy_input.rs:173"; kind = "fn"; name = "handle_backtrack_preview_event";
-    detail = "pub(super) fn handle_backtrack_preview_event( &mut self, tui: &mut tui::Tui, event: TuiEvent, ) -> Result<bool>" };
-  { source = "src/app_backtrack/legacy_input.rs:187"; kind = "fn"; name = "handle_backtrack_preview_key";
-    detail = "fn handle_backtrack_preview_key(&mut self, tui: &mut tui::Tui, key: KeyEvent) -> bool" };
   { source = "src/app_backtrack/prompt_navigation.rs:11"; kind = "fn"; name = "prompt_navigation_footer";
     detail = "pub(crate) fn prompt_navigation_footer(&self, width: u16) -> Option<TranscriptFooter>" };
   { source = "src/clipboard_copy/routing_tests.rs:16"; kind = "fn"; name = "local_tmux_preserves_native_html_when_terminal_silently_rejects_copy";
@@ -421,18 +409,6 @@ let entries = [
     detail = "async fn create_highlights_the_saved_gateway_until_explicitly_selected() -> color_eyre::Result<()>" };
   { source = "src/onboarding/gateway_tests.rs:184"; kind = "fn"; name = "gateway_oauth_displays_the_browser_link_and_retry_action";
     detail = "async fn gateway_oauth_displays_the_browser_link_and_retry_action()" };
-  { source = "src/onboarding/gcp.rs:28"; kind = "struct"; name = "GcpState";
-    detail = "pub(super) struct GcpState { view, project_id, location, credential_file }" };
-  { source = "src/onboarding/gcp.rs:36"; kind = "enum"; name = "GcpView";
-    detail = "enum GcpView { Project, Location, Credentials, Configuring }" };
-  { source = "src/onboarding/gcp.rs:45"; kind = "fn"; name = "is_text_entry_active";
-    detail = "pub(super) fn is_text_entry_active(&self) -> bool" };
-  { source = "src/onboarding/gcp.rs:49"; kind = "fn"; name = "is_configuring";
-    detail = "pub(super) fn is_configuring(&self, id: &RequestId) -> bool" };
-  { source = "src/onboarding/gcp.rs:53"; kind = "fn"; name = "active_input_mut";
-    detail = "pub(super) fn active_input_mut(&mut self) -> Option<&mut ProviderInput>" };
-  { source = "src/onboarding/gcp.rs:137"; kind = "fn"; name = "handle_gcp_key_event";
-    detail = "pub(super) fn handle_gcp_key_event(&mut self, key_event: &KeyEvent) -> bool" };
   { source = "src/onboarding/gcp_tests.rs:17"; kind = "fn"; name = "gcp_menu_gating_and_setup_flow";
     detail = "async fn gcp_menu_gating_and_setup_flow()" };
   { source = "src/onboarding/onboarding_screen.rs:1070"; kind = "fn"; name = "folder_disconnect_wins_over_queued_enter";
@@ -457,18 +433,6 @@ let entries = [
     detail = "pub(crate) enum FieldDisplay { Focused, Unfocused, FocusedSecret, UnfocusedSecret }" };
   { source = "src/onboarding/provider_setup.rs:135"; kind = "fn"; name = "spawn_provider_setup";
     detail = "pub(super) fn spawn_provider_setup( &self, request_id: RequestId, retry: SignInState, request: impl Future<Output = Result<(), String>> + Send + 'static, )" };
-  { source = "src/onboarding/trust_directory.rs:30"; kind = "struct"; name = "TrustDirectoryWidget";
-    detail = "pub(crate) struct TrustDirectoryWidget { restricted, existing_task, cancel, cwd, trust_target, show_windows_create_sandbox_hint, should_quit, selection, highlighted, error }" };
-  { source = "src/onboarding/trust_directory.rs:44"; kind = "enum"; name = "TrustCancelAction";
-    detail = "pub(crate) enum TrustCancelAction { Quit, StartupOverview, AgentsOverview, CurrentTask }" };
-  { source = "src/onboarding/trust_directory.rs:52"; kind = "enum"; name = "TrustDirectorySelection";
-    detail = "pub enum TrustDirectorySelection { Trust, Quit }" };
-  { source = "src/onboarding/trust_directory.rs:252"; kind = "fn"; name = "get_step_state";
-    detail = "fn get_step_state(&self) -> StepState" };
-  { source = "src/onboarding/trust_directory.rs:262"; kind = "fn"; name = "handle_trust";
-    detail = "fn handle_trust(&mut self)" };
-  { source = "src/onboarding/trust_directory.rs:268"; kind = "fn"; name = "handle_quit";
-    detail = "fn handle_quit(&mut self)" };
   { source = "src/onboarding/trust_directory.rs:308"; kind = "fn"; name = "release_event_does_not_change_selection";
     detail = "fn release_event_does_not_change_selection()" };
   { source = "src/onboarding/trust_directory.rs:340"; kind = "fn"; name = "fragmented_terminal_response_cannot_grant_directory_trust";

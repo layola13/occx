@@ -4885,3 +4885,116 @@ type 24, static 29, trait 3.  ococ overlap registered
 only (tui_input/tui_dialog/tui_message/mini shapes named
 in module headers); no replacement.  Only occx/lib/tui/
 files changed; not committed, not pushed.
+
+### Body-implementation round twelve (tui line, 2026-12-24)
+
+Completeness deepening round eleven: 357 more registered
+declarations moved to semantic 1:1 bodies -- whole
+non-test bodies of the largest remaining main-path
+clusters (chat_composer/resume_picker/textarea residual
+is inline tests only, so the next 7/6-declaration files;
+the read_only cfg(test) helper stays registered);
+registry entries removed, residual 9,968 -> 9,611 of
+25,710 (12,060 name-present before + 4,039 body + 9,611
+residual).  New modules (semantic names, each <= 2000
+lines, 5,843 lines total):
+
+- codex_terminal_input_launch_directive_prompt_surface
+  (app/terminal_input.rs 7: dispatch precedence, vim
+  escape recovery, passive focus; launch_overrides.rs 7:
+  launch sources, capture/disable-goals/into-request,
+  for_launch/for_session, tier; assistant_directives.rs
+  7: budgeted directive parser with labels and quote
+  escaping; custom_prompt_view.rs 7 + picker.rs 6:
+  child flow, suggestion correlation, picker geometry).
+- codex_cloud_ide_permissions_plan_readonly_surface
+  (cloud_plugins.rs 7: loading/list/detail params,
+  sign-in change; ide_context.rs 7: toggle/args, fetch
+  warning once; permissions_menu.rs 7: preset copy,
+  reviewer resolution, profile selection gates, popup
+  order; plan_implementation.rs 7 constants + prompt;
+  read_only.rs 6: blocked view, reserved keys, freeze
+  plan).
+- codex_safety_status_export_usage_compaction_surface
+  (safety_recourse.rs 7: metadata gates, defer/render
+  failure; status_view.rs 7: heading/gaps, tab width,
+  copy-all key, header; transcript_export.rs 7: live
+  snapshot fragment replacement, popups, checkpoint
+  naming; usage_notice.rs 7: 70/85 thresholds, identity,
+  stale reads; compaction.rs 6: duplicate-id gate,
+  duration only on live completion).
+- codex_empty_migration_keyhint_motion_collaboration_surface
+  (empty_state_animation.rs 7: settled blossom, stage
+  geometry 21/14, 4096 color cache; migration/model.rs
+  7: groups, labels, counts, counted details;
+  key_hint.rs 7: physical key, non-ASCII fold, C0 map,
+  hint style, AltGr; motion.rs 7: 100ms frames, shimmer,
+  blink; collaboration_modes.rs 6: visible presets,
+  default/next masks).
+- codex_queue_statusline_commit_contrast_timer_surface
+  (session_queue_commands.rs 7: daemon gates, queue
+  action, resume-if-unloaded, unsupported detection;
+  statusline_provider.rs 7: 5s lookup, project-field
+  recursion; commit_tick.rs 7: scopes, snapshot, drain
+  plans; contrast.rs 7: 4.5 target, 512 cache, selection
+  fill, code ranges; timer.rs 6: pause-aware elapsed,
+  tick delay).
+- codex_thread_copy_tabs_palette_selection_surface
+  (thread_transcript.rs 7: grouping over reasoning,
+  item projection; copy_mode.rs 7: key routing, target
+  movement, matching code, literal ranges; text_tabs.rs
+  7: eight-column stops, link projection, run/tab
+  append; palette_source.rs 7: OSC 2031 phases, handoff;
+  selection_clipboard.rs 7: destinations and owner).
+- codex_decode_updates_chrome_center_backend_surface
+  (ui_tree/decode.rs 7: 64KiB/depth-16/256-node/16KiB
+  limits, token/gap validation; updates.rs 7: 20h cache,
+  brew/npm/GitHub sources, dismissal; analytics/chrome.rs
+  6: scroll ownership, help lines; agent_center/render.rs
+  6: visible suffix, center layout, header ladder;
+  backend_registry.rs 6: cloud skills revalidate/
+  discard/bind/invalidate/publish).
+- codex_welcome_provider_recap_resume_backtrack_surface
+  (model_welcome/target.rs 6: Astra superseded/smaller/
+  announced/trial effort; provider/rpc.rs 6: unconfirmed
+  writes, override reason, unsupported method;
+  recap_history.rs 6: 8 turns, completed history,
+  exchanges, excerpt; resume_config.rs 6: cwd context,
+  config stages, trust consent; legacy_input.rs 6:
+  owned/legacy routing, history requests, preview keys).
+- codex_startup_reply_reasoning_model_usage_surface
+  (startup_launch.rs 6: from_launch, model/tier defaults,
+  permission selection, provider fallback;
+  async_question_reply.rs 6: 512-byte fields, model-field
+  escaping, editable/display text; reasoning_shortcuts.rs
+  6: direction, bound messages, choices, stepping;
+  session_model_selection.rs 6: picker scope, Astra
+  events, session shortcut; usage_history.rs 6:
+  insertion barriers and requests).
+- codex_ide_insert_onboarding_pets_surface
+  (ide_context/prompt.rs 6: 40k selection, 100 tabs/20k
+  chars, section rendering; insert_history.rs 6: modes,
+  wrap paths, scroll regions; onboarding/gcp.rs 6: view
+  state machine and key handling; trust_directory.rs 6:
+  disclosure, options, step state, trust/quit;
+  pets/picker.rs 6: merged entries, preselection,
+  custom pet scan).
+- codex_session_resume_start_footer_scroll_surface
+  (session_resume.rs 6: cwd context/prompt, Guardian
+  gate, resolution outcomes; session_start.rs 6: action/
+  config, archived recovery, guidance; transcript_view/
+  footer.rs 6: mark hint, footer precedence, status
+  line, navigation styling; history_scroll.rs 6: 240ms
+  reveal, waiting/pending; mutations.rs 6: live revision
+  rebind, tail sync, regroup retention, hide prompts,
+  snapshot extension).
+
+Host effects are explicit state records, hooks and
+ordered effect lists; guard order, wording, constants
+and state transitions follow upstream.  selftest +11
+body checks.  Remaining residual by kind: fn 8,931,
+const 260, struct 239, enum 78, mod 52, type 22,
+static 27, trait 2.  ococ overlap registered only
+(tui_input/tui_dialog/tui_message/mini shapes named in
+module headers); no replacement.  Only occx/lib/tui/
+files changed; not committed, not pushed.

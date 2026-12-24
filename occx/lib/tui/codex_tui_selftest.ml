@@ -3390,6 +3390,109 @@ let () =
      && E.chooser_wheel_delta ~scroll_up:true = -3
      && E.name_update ~thread_id:"t" ~thread_name:None
         = ("ThreadNameUpdated", "t", None));
+  check "body terminal input launch directive prompt surface"
+    (let module T =
+       Codex_terminal_input_launch_directive_prompt_surface in
+     T.is_launch_source "SessionFlags"
+     && not (T.is_launch_source "Project")
+     && (match
+           T.parse_assistant_directive
+             "::git-create-pr{cwd=\"/repo\" isDraft=true}"
+             T.Literal
+         with
+         | Some d ->
+             d.T.ad_name = "git-create-pr"
+             && List.assoc_opt "cwd" d.T.ad_attributes
+                = Some "/repo"
+         | None -> false)
+     && T.picker_desired_height ~width:40 ~header_height:2
+          ~textarea_height:20
+        = 14);
+  check "body cloud ide permissions plan readonly surface"
+    (let module C =
+       Codex_cloud_ide_permissions_plan_readonly_surface in
+     C.cloud_plugins_view_id = "cloud-plugins"
+     && C.plan_implementation_title = "Implement this plan?"
+     && C.is_archived_view (Some C.Archived)
+     && (C.handle_ide_command_args C.ide_context_default "bogus"
+         |> snd)
+        = [ "error:Usage: /ide [on|off|status]" ]);
+  check "body safety status export usage compaction surface"
+    (let module S =
+       Codex_safety_status_export_usage_compaction_surface in
+     S.switch_model_title = "Turn on Daybreak for this chat?"
+     && S.heading_rows = 3 && S.report_gaps = 2
+     && S.spend_threshold ~used:85 ~spend_control_reached:false
+        = Some 85
+     && S.compaction_header = "Compacting context");
+  check "body empty migration keyhint motion collaboration surface"
+    (let module E =
+       Codex_empty_migration_keyhint_motion_collaboration_surface
+     in
+     E.settled_blossom = 0.5 && E.stage_rows = 21
+     && E.min_stage_rows = 14
+     && E.loading_frame_interval_ms = 100
+     && E.c0_control_char_to_ctrl_char '\x01' = Some 'a'
+     && E.external_agent_config_migration_type_label "Sessions"
+        = "Chat sessions");
+  check "body queue statusline commit contrast timer surface"
+    (let module Q =
+       Codex_queue_statusline_commit_contrast_timer_surface in
+     Q.thread_queue_add_method = "thread/queue/add"
+     && Q.lookup_timeout_secs = 5
+     && Q.min_text_contrast = 4.5
+     && Q.max_cached_foregrounds = 512
+     && Q.contrast_ratio (0, 0, 0) (255, 255, 255) > 20.0);
+  check "body thread copy tabs palette selection surface"
+    (let module T =
+       Codex_thread_copy_tabs_palette_selection_surface in
+     T.palette_status_query = "\x1b[?2031$p"
+     && T.is_response "AgentMarkdownCell"
+     && T.tab_width ~column:3 ~width:80 = 5
+     && T.copies_clipboard T.selection_copy_explicit
+     && not (T.publishes_primary T.selection_copy_explicit));
+  check "body decode updates chrome center backend surface"
+    (let module D =
+       Codex_decode_updates_chrome_center_backend_surface in
+     D.ui_tree_max_nodes = 256
+     && D.homebrew_cask_api_url
+        = "https://formulae.brew.sh/api/cask/codex.json"
+     && D.directory_group_label = "Directory"
+     && D.help_shortcut_available ~plain_bound:false
+          ~shifted_bound:false);
+  check "body welcome provider recap resume backtrack surface"
+    (let module W =
+       Codex_welcome_provider_recap_resume_backtrack_surface in
+     W.astra = "gpt-6.3-astra" && W.older_astra "gpt-6-astra"
+     && W.recap_history_max_turns = 8
+     && W.excerpt "abcdefghij" ~max_bytes:10 = "abcdefghij"
+     && W.queue_interactive_resume "t1"
+        = ("/resume t1", "ParseSlash"));
+  check "body startup reply reasoning model usage surface"
+    (let module S =
+       Codex_startup_reply_reasoning_model_usage_surface in
+     S.max_field_bytes = 512
+     && S.model_field "\"$x\"" = "\"\\u0024x\""
+     && S.next_reasoning_effort [ "low"; "high" ]
+          ~current:(Some "low") ~direction:S.Raise
+        = Some "high"
+     && S.note_stream_consolidation_completed 0 = 0);
+  check "body ide insert onboarding pets surface"
+    (let module I = Codex_ide_insert_onboarding_pets_surface in
+     I.max_active_selection_chars = 40_000
+     && I.max_open_tabs = 100
+     && I.reset_scroll_region_ansi = "\x1b[r"
+     && I.pet_picker_view_id = "pet-picker"
+     && I.pet_picker_preview_width = 30);
+  check "body session resume start footer scroll surface"
+    (let module S =
+       Codex_session_resume_start_footer_scroll_surface in
+     S.effective_resume_cwd_mode ~configured_mode:None
+       ~cwd_override:(Some "/tmp")
+     = Some "Current"
+     && S.session_start_verb S.Fork_action = "fork"
+     && S.reveal_duration_ms = 240
+     && S.is_loading_history "LoadingOlder");
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
