@@ -1461,6 +1461,38 @@ let map_result f xs =
   go [] xs
 
 let response_item_of_json j =
+  (* OptionalWireItemId (response_item_id.rs): the raw wire
+     id is a plain string or null/absent; the structured
+     {id,id_allocation} object form is rejected on raw
+     items (upstream unit test
+     structured_ids_round_trip_but_raw_items_only_accept_strings). *)
+  let wire_id_invalid =
+    match (J.opt_string j "type", J.find "id" j) with
+    | Some
+        ("additional_tools" | "message" | "agent_message"
+        | "reasoning" | "local_shell_call" | "function_call"
+        | "tool_search_call" | "function_call_output"
+        | "custom_tool_call" | "custom_tool_call_output"
+        | "tool_search_output" | "web_search_call"
+        | "image_generation_call" | "compaction"
+        | "context_compaction"),
+      Some (J.Object _) ->
+        true
+    | Some
+        ("additional_tools" | "message" | "agent_message"
+        | "reasoning" | "local_shell_call" | "function_call"
+        | "tool_search_call" | "function_call_output"
+        | "custom_tool_call" | "custom_tool_call_output"
+        | "tool_search_output" | "web_search_call"
+        | "image_generation_call" | "compaction"
+        | "context_compaction"),
+      Some (J.Array _ | J.Bool _ | J.Number _) ->
+        true
+    | _ -> false
+  in
+  if wire_id_invalid then
+    Error "invalid type: map, expected a string for field `id`"
+  else
   let passthrough =
     match J.find "internal_chat_message_metadata_passthrough" j with
     | Some (J.Object _ as v) -> Some (passthrough_of_json v)

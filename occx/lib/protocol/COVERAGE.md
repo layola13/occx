@@ -5107,3 +5107,47 @@ coordinator-maintained.
   thread_list/find filesystem entries, host fact
   entries, live notification/projection entries, image
   loader entries.
+
+## Fix round 16 (T2 protocol, upstream unit-test surface)
+
+- User redirect mid-round: stop pure scanning, scan the
+  upstream unit-test surface (protocol-priority subset by
+  main path + existing true clusters, not full suite),
+  semantic 1:1 only. Pre-redirect supply work retained
+  after review: assemble/record assign_missing_item_id for
+  every variant + stamp turn/create passthrough + Ryu
+  create_time (plan request id = persisted initial id),
+  generate IO exact (DirBuilder create_dir_all EEXIST,
+  errno-preserving read/write, Failed to read/write trim
+  contexts, full errno table), AbsolutePathBufGuard
+  deserialize supply.
+- Registered 109 upstream cases in
+  codex_upstream_unit_test_registry (response_item_id 5,
+  exec_output 8, precomputed_exports 2, absolute-path 35,
+  rollout policy 9, rollout list_files 5,
+  request_user_input 2, error 33, permission intersection
+  10): consistent 92, true 9, blocked 8 (windows cfg /
+  macOS / async scan / ignored child harness), drift 0.
+- Pinned before fix: 5 root clusters failed in selfcheck
+  (raw ResponseItem id object silently dropped vs
+  OptionalWireItemId string-only; reply_id leaked through
+  extra_fields on roundtrip vs serde skip; policy MCP
+  read snake_case link_id/mcp_app_* vs camelCase wire so
+  ambiguous-account never fired; symlinked rollout counted
+  as list candidate vs DirEntry file_type; CodexErr Debug
+  snake kind + 2000ms vs PascalCase + Duration 2s), plus
+  pre-redirect pins (4 FAIL + 1 uncaught Sys_error).
+  All fixed protocol-side; selfcheck 160 -> 185.
+- Remaining true in test registry: sibling rollout
+  candidate collect/capacity (only prefetch gate exists)
+  and 8 permission-intersection host-fact cases (body
+  present, per-case semantics unpinned, #229/#230).
+- Verdicts 366 -> 367: consistent 267 (flip #49
+  absolute-path + new #366), drift 20, true 70 (-1),
+  blocked 10. Density down assemble/record/generate/
+  error/list clusters; flips beyond #49 still wait on
+  root/appserver/provider/sandbox consumption
+  (exec_session/prepare/record three calls,
+  generate_dispatch, host fact entries, live
+  notifications, thread_list filesystem entry).
+- ococ overlap registry only, no replacement.

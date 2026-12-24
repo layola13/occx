@@ -378,6 +378,57 @@ let absolute_join root path = resolve_path_against_base path root
 
 let absolute_join_literal root suffix = absolutize_from suffix root
 
+(* AbsolutePathBufGuard + Deserialize (fix round 16, #49):
+   the deserialization base guard was the one absolute-path
+   surface with no occx body -- relative paths deserialized
+   without a guard are the verbatim serde custom error,
+   with a guard they resolve against it, absolute paths
+   ignore it. Guard state is process-global here (upstream
+   thread-local; occx protocol callers are single-threaded
+   per deserialize, the same convention home_directory
+   already uses). with_home_directory restores the previous
+   override exactly as HomeDirectoryGuard drop does. *)
+let deserialization_base_path = ref None
+
+let with_absolute_path_guard base_path operation =
+  let previous = !deserialization_base_path in
+  deserialization_base_path := Some base_path;
+  let result =
+    try operation ()
+    with exn ->
+      deserialization_base_path := previous;
+      raise exn
+  in
+  deserialization_base_path := previous;
+  result
+
+let with_home_directory home operation =
+  let previous = !home_directory in
+  home_directory := Some home;
+  let result =
+    try operation ()
+    with exn ->
+      home_directory := previous;
+      raise exn
+  in
+  home_directory := previous;
+  result
+
+let absolute_path_deserialization_base path =
+  match !deserialization_base_path with
+  | None when not (is_absolute_path path) ->
+      Error "AbsolutePathBuf deserialized without a base path"
+  | base -> Ok base
+
+let absolute_path_deserialize_entry path =
+  match absolute_path_deserialization_base path with
+  | Error _ as e -> e
+  | Ok (Some base) -> Ok (resolve_path_against_base path base)
+  | Ok None -> (
+      match from_absolute_path path with
+      | Ok resolved -> Ok resolved
+      | Error err -> Error err.io_message)
+
 (* AbsolutePathBuf::parent / ancestors *)
 let absolute_parent = Aux.path_parent
 

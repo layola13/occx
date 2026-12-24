@@ -25,6 +25,7 @@ module Cfg = Codex_config_types
 module Payloads = Codex_event_payloads
 module Event_mapping = Codex_app_server_event_mapping
 module Live = Codex_live_thread_projection
+module Projection = Codex_response_item_content_projection
 
 (* ================= rollout recorder ================= *)
 
@@ -532,13 +533,44 @@ let is_prompt_item = function
                 kinds))
   | _ -> false
 
-let with_message_id item =
-  match item with
-  | Models.Message ({ id = None; _ } as m)
-  | Models.Message ({ id = Some ""; _ } as m) ->
-      Models.Message
-        { m with id = Some ("msg_" ^ Codex_ids.new_uuid_v7 ()) }
-  | other -> other
+(* assign_missing_item_id (core session/mod.rs, fix round
+   16): every id-carrying variant, absent or empty id
+   reallocated with its models.rs id_prefix; configuration
+   update / compaction trigger / other carry no id. The
+   message-only form left replayed function_call_output
+   prompt items and function_call turn items id-less (and
+   an assistant empty id persisted verbatim), while the
+   request JSON stamp minted a different id than the
+   rollout for the same initial item. *)
+let assign_missing_item_id item =
+  match Projection.id item with
+  | Some id when id <> "" -> item
+  | _ -> (
+      match Projection.id_prefix item with
+      | None -> item
+      | Some prefix ->
+          Projection.set_id item
+            (Some (prefix ^ "_" ^ Codex_ids.new_uuid_v7 ())))
+
+let with_message_id = assign_missing_item_id
+
+(* stamp_response_item_for_history (core session/mod.rs):
+   turn_id on every passthrough slot (empty existing value
+   replaced, models.rs set_turn_id_if_missing), create_time
+   only on the set_create_time_if_missing eligible arms
+   (user/developer messages, agent messages, tool outputs).
+   Create time is serde_json::Number::from_f64(now), the
+   Ryu shortest form, never %.6f padding. *)
+let create_time_now_string () =
+  match J.float (Unix.gettimeofday ()) with
+  | J.Number text -> Some text
+  | _ -> None
+
+let stamp_item_for_history ~turn_id ~create_time item =
+  let item = Projection.set_turn_id_if_missing item turn_id in
+  match create_time with
+  | None -> item
+  | Some text -> Projection.set_create_time_if_missing item text
 
 (* Fix round 7 passthrough stamping: oracle rollout
    response items carry internal_chat_message_metadata_
@@ -570,12 +602,15 @@ let stamp_message_passthrough ~turn_id ~create_time ~kinds ~metadata
         { pt with
           Models.pt_turn_id =
             (match pt.Models.pt_turn_id with
-             | Some _ as v -> v
-             | None -> if turn_id = "" then None else Some turn_id);
+             | Some existing when existing <> "" -> Some existing
+             | _ -> if turn_id = "" then None else Some turn_id);
           pt_create_time =
             (match pt.Models.pt_create_time with
              | Some _ as v -> v
-             | None -> create_time);
+             | None ->
+                 if m.role = "user" || m.role = "developer" then
+                   create_time
+                 else None);
           pt_content_item_kinds =
             (match pt.Models.pt_content_item_kinds with
              | Some _ as v -> v
@@ -586,10 +621,7 @@ let stamp_message_passthrough ~turn_id ~create_time ~kinds ~metadata
              | None -> metadata) }
       in
       Models.Message { m with passthrough = Some pt }
-  | other -> other
-
-let create_time_string secs =
-  Some (Printf.sprintf "%.6f" (Int64.to_float secs))
+  | other -> stamp_item_for_history ~turn_id ~create_time other
 
 (* thread_settings_applied synthesis (fix round 7): when
    root supplies a turn_context carrying the effective
@@ -682,9 +714,7 @@ let synthesize_turn_inputs recorder inputs =
       | _ -> now_ms ()
     in
     let turn_id = turn_id_of_inputs inputs in
-    let create_time =
-      create_time_string (Int64.div started_ms 1000L)
-    in
+    let create_time = create_time_now_string () in
     (* Prompt items move out of the initial block (oracle
        persists them after thread_settings_applied) and
        gain their UserMessage completion. *)
@@ -745,12 +775,20 @@ let synthesize_turn_inputs recorder inputs =
     let turn_items =
       List.concat_map
         (fun (item, metadata, completed) ->
+          (* Fix round 16: assign_missing_item_id +
+             stamp_response_item_for_history for every turn
+             item, not only assistant messages. *)
+          let item =
+            stamp_item_for_history ~turn_id ~create_time
+              (assign_missing_item_id item)
+          in
           match (item, completed) with
           | Models.Message { role = "assistant"; id; content; phase; _ },
             (None | Some (Proto.Agent_message_event _)) ->
               let item_id =
-                Option.value id
-                  ~default:("msg_" ^ Codex_ids.new_uuid_v7 ())
+                match id with
+                | Some id when id <> "" -> id
+                | _ -> "msg_" ^ Codex_ids.new_uuid_v7 ()
               in
               let item =
                 let item =
@@ -1308,27 +1346,14 @@ let write_precomputed_export ~out_dir (path, contents) =
              (Printf.sprintf "Failed to create %s: %s" parent
                 (Codex_generate_export_io.io_error_display err))
        | Ok () -> (
-           try
-             let oc = open_out_bin full in
-             output_string oc contents;
-             close_out oc;
-             Ok full
+           (* fs::write errno verbatim (fix round 16: the
+              Sys_error stat-probe recovery misclassified
+              ENOSPC-on-write as EACCES). *)
+           match
+             Codex_generate_export_io.write_file_entry full contents
            with
-           | Sys_error _ -> (
-               (* recover the errno class from a stat/access
-                  probe; wording stays upstream-shaped *)
-               let err =
-                 match Unix.stat full with
-                 | stats ->
-                     if stats.Unix.st_kind = Unix.S_DIR then
-                       Unix.EISDIR
-                     else Unix.EACCES
-                 | exception Unix.Unix_error (err, _, _) -> err
-               in
-               Error
-                 (Printf.sprintf "Failed to write %s: %s" full
-                    (Codex_generate_export_io.io_error_display err)))
-           | Unix.Unix_error (err, _, _) ->
+           | Ok () -> Ok full
+           | Error err ->
                Error
                  (Printf.sprintf "Failed to write %s: %s" full
                     (Codex_generate_export_io.io_error_display err))))
@@ -1412,16 +1437,40 @@ let generate_ts_entry ~out_dir ~experimental ~generate_indices
            (match prettier_result with
             | Error _ as e -> e
             | Ok () ->
-                List.iter
-                  (fun full ->
-                    let contents = Rollout_fs.read_file_bytes full in
-                    let trimmed =
-                      trim_trailing_line_whitespace contents
-                    in
-                    if trimmed <> contents then
-                      Rollout_fs.write_file_bytes full trimmed)
-                  written;
-                Ok (List.length written)))
+                (* trim_trailing_whitespace_in_ts_files
+                   contexts verbatim (fix round 16: read/write
+                   failures escaped as Sys_error). *)
+                let rec trim_all = function
+                  | [] -> Ok (List.length written)
+                  | full :: rest -> (
+                      match
+                        Codex_generate_export_io.read_file_entry full
+                      with
+                      | Error err ->
+                          Error
+                            (Printf.sprintf "Failed to read %s: %s"
+                               full
+                               (Codex_generate_export_io
+                                .io_error_display err))
+                      | Ok contents ->
+                          let trimmed =
+                            trim_trailing_line_whitespace contents
+                          in
+                          if trimmed = contents then trim_all rest
+                          else
+                            match
+                              Codex_generate_export_io
+                              .write_file_entry full trimmed
+                            with
+                            | Ok () -> trim_all rest
+                            | Error err ->
+                                Error
+                                  (Printf.sprintf
+                                     "Failed to write %s: %s" full
+                                     (Codex_generate_export_io
+                                      .io_error_display err)))
+                in
+                trim_all written))
 
 let generate_json_entry ~out_dir ~experimental =
   match precomputed_exports_entry ~experimental with
@@ -1597,9 +1646,7 @@ let live_evicted_agent_message_ids_entry projection =
    message is emitted when none remain. *)
 let initial_input_items_entry ~turn_id ~developer_sections
     ~environment_context ~prompt_items =
-  let create_time =
-    Some (Printf.sprintf "%.6f" (Unix.gettimeofday ()))
-  in
+  let create_time = create_time_now_string () in
   let developer =
     match
       List.filter (fun (_, _, text) -> text <> "")
@@ -1686,7 +1733,17 @@ let collect_rollout_files root =
           Array.fold_left
             (fun acc name ->
               let path = Filename.concat dir name in
-              if Sys.is_directory path then walk path (depth + 1) acc
+              (* DirEntry::file_type does not follow symlinks
+                 (list_files unit test: a symlinked rollout
+                 is not a candidate, plain sibling wins). *)
+              let is_symlink =
+                match Unix.lstat path with
+                | stats -> stats.Unix.st_kind = Unix.S_LNK
+                | exception Unix.Unix_error _ -> false
+              in
+              if is_symlink then acc
+              else if Sys.is_directory path then
+                walk path (depth + 1) acc
               else if
                 String.length name > 8
                 && String.sub name 0 8 = "rollout-"
@@ -1829,7 +1886,6 @@ let generate_internal_json_default_entry ~out_dir =
    Codex_response_item_content_projection. Resize and
    re-encode remain the modelled pixel-codec residual. *)
 module Image_loader = Codex_image_prompt_loader
-module Projection = Codex_response_item_content_projection
 
 let load_image_for_prompt_entry ~path ~file_bytes ~detail =
   match

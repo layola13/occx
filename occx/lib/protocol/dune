@@ -109,7 +109,8 @@
   codex_generate_export_io
   codex_binary_protocol_entry
   codex_exec_turn_supply
-  codex_differential_verdict_registry))
+  codex_differential_verdict_registry
+  codex_upstream_unit_test_registry))
 
 (executable
  (name codex_protocol_selfcheck)

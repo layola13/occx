@@ -137,8 +137,15 @@ let has_ambiguous_account call =
   | Some arguments -> (
       match J.opt_string arguments "link_id" with
       | Some requested ->
+          (* McpToolCallItem wire is camelCase (items.rs
+             rename_all); snake was read here and the
+             ambiguous-account check never fired on wire
+             items (upstream policy unit tests). *)
           J.rust_trim requested <> ""
-          && Some requested <> J.opt_string call "link_id"
+          && Some requested
+             <> (match J.opt_string call "linkId" with
+                 | Some _ as v -> v
+                 | None -> J.opt_string call "link_id")
       | None -> false)
   | None -> false
 
@@ -166,8 +173,11 @@ let truncate_mcp_tool_call call metadata =
     projected := set_field !projected "arguments" J.Null;
     if has_ambiguous_account call then begin
       projected :=
-        remove_field !projected "mcp_app_resource_uri";
-      projected := remove_field !projected "mcp_app_ui";
+        remove_field
+          (remove_field !projected "mcpAppResourceUri")
+          "mcp_app_resource_uri";
+      projected :=
+        remove_field (remove_field !projected "mcpAppUi") "mcp_app_ui";
       (* Retain the mismatch for resource links when
          replaying the call. *)
       let selector =
@@ -181,7 +191,11 @@ let truncate_mcp_tool_call call metadata =
         <= persisted_mcp_arguments_max_bytes
       then
         projected := set_field !projected "arguments" selector
-      else projected := remove_field !projected "connector_id"
+      else
+        projected :=
+          remove_field
+            (remove_field !projected "connectorId")
+            "connector_id"
     end
   end;
   (* Truncation can include serialized metadata in the

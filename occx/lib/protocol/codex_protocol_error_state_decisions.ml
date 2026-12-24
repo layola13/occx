@@ -3348,13 +3348,76 @@ let decode_mcp_server_value_matcher_fields j =
                | Error e -> Error e)))
   | Some v -> serde_invalid_type ~expected:"enum variant" v
 
-(* CodexErr Debug: Stream carries the server retry delay as a
-   second tuple field; every other variant debugs as its details. *)
+(* CodexErr Debug (error.rs fmt::Debug, upstream unit test
+   codex_err_debug_preserves_legacy_shape): Stream carries
+   the server retry delay as a second tuple field with
+   Rust Duration Debug formatting (2s, not 2000ms); every
+   other variant debugs as its details -- PascalCase
+   variant name, string-tuple payloads quoted. Foreign
+   payload structs (io/serde/JoinError, SandboxErr,
+   usage-limit snapshots) remain the modelled residual
+   registered in #155. *)
+let duration_debug_of_ms ms =
+  if ms = 0 then "0ns"
+  else if ms mod 1000 = 0 then Printf.sprintf "%ds" (ms / 1000)
+  else if ms > 1000 then
+    let frac = Printf.sprintf "%03d" (ms mod 1000) in
+    let rec trim s =
+      if String.length s > 0 && s.[String.length s - 1] = '0'
+      then trim (String.sub s 0 (String.length s - 1))
+      else s
+    in
+    Printf.sprintf "%d.%ss" (ms / 1000) (trim frac)
+  else Printf.sprintf "%dms" ms
+
 let codex_err_debug ~now e =
   match e.ce_details with
   | Details_stream message ->
       Printf.sprintf "Stream(%S, %s)" message
         (match codex_err_server_retry_delay_ms ~now e with
-         | Some ms -> Printf.sprintf "Some(%dms)" ms
+         | Some ms ->
+             Printf.sprintf "Some(%s)" (duration_debug_of_ms ms)
          | None -> "None")
+  | Details_timeout -> "Timeout"
+  | Details_request_timeout -> "RequestTimeout"
+  | Details_internal_server_error -> "InternalServerError"
+  | Details_server_overloaded -> "ServerOverloaded"
+  | Details_quota_exceeded -> "QuotaExceeded"
+  | Details_context_window_exceeded -> "ContextWindowExceeded"
+  | Details_content_filter -> "ContentFilter"
+  | Details_turn_aborted -> "TurnAborted"
+  | Details_interrupted -> "Interrupted"
+  | Details_spawn -> "Spawn"
+  | Details_session_budget_exceeded -> "SessionBudgetExceeded"
+  | Details_websocket_message_too_large ->
+      "WebsocketMessageTooLarge"
+  | Details_session_configured_not_first_event ->
+      "SessionConfiguredNotFirstEvent"
+  | Details_policy_capacity_unavailable ->
+      "PolicyCapacityUnavailable"
+  | Details_flex_unavailable -> "FlexUnavailable"
+  | Details_usage_not_included -> "UsageNotIncluded"
+  | Details_internal_agent_died -> "InternalAgentDied"
+  | Details_linux_sandbox_executable_not_provided ->
+      "LinuxSandboxExecutableNotProvided"
+  | Details_invalid_image_request -> "InvalidImageRequest"
+  | Details_rate_limit_exceeded message ->
+      Printf.sprintf "RateLimitExceeded(%S)" message
+  | Details_thread_not_found id ->
+      Printf.sprintf "ThreadNotFound(%S)" id
+  | Details_invalid_request message ->
+      Printf.sprintf "InvalidRequest(%S)" message
+  | Details_tool_collision name ->
+      Printf.sprintf "ToolCollision(%S)" name
+  | Details_unsupported_operation message ->
+      Printf.sprintf "UnsupportedOperation(%S)" message
+  | Details_gateway_login_required message ->
+      Printf.sprintf "GatewayLoginRequired(%S)" message
+  | Details_fatal message -> Printf.sprintf "Fatal(%S)" message
+  | Details_usage_accounting_failed message ->
+      Printf.sprintf "UsageAccountingFailed(%S)" message
+  | Details_io message -> Printf.sprintf "Io(%S)" message
+  | Details_json message -> Printf.sprintf "Json(%S)" message
+  | Details_tokio_join message ->
+      Printf.sprintf "TokioJoin(%S)" message
   | details -> codex_error_kind_to_string details

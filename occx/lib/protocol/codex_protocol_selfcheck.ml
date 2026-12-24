@@ -2421,6 +2421,585 @@ let () =
           contains msg "Failed to create"
           && contains msg "Not a directory (os error 20)"
       | Ok _ -> false));
+  (* Fix round 16 pinned cases (lion: pin before fix).
+     Cluster A assemble/record: assign_missing_item_id and
+     stamp_response_item_for_history apply to every
+     id-carrying variant, not only messages (session/mod.rs
+     assign_missing_item_id + stamp_response_item_for_history;
+     models.rs set_create_time_if_missing eligible arms), so
+     a replayed function_call_output prompt item and a
+     function_call turn item gain fco_/fc_ ids plus
+     turn_id/create_time passthrough, an assistant item
+     with an empty id is reallocated (never persisted as
+     "id":""), plan request ids equal persisted initial
+     ids, and create_time is the serde_json Number::from_f64
+     Ryu shape (never %.6f integer-second padding).
+     Cluster B generate IO: create_dir_all on an existing
+     file is EEXIST under Failed to create (Rust
+     DirBuilder), trim-phase read failure carries Failed
+     to read + io wording instead of escaping, and
+     io_error_display covers the full errno table. *)
+  (let module Supply = Codex_protocol.Codex_exec_turn_supply in
+   let module Projection =
+     Codex_protocol.Codex_response_item_content_projection
+   in
+   let fco =
+     Models.Function_call_output
+       { id = Some ""; call_id = Some "call1"; name = None;
+         namespace = None; output = Models.fco_from_text "out";
+         passthrough = None }
+   in
+   let plan =
+     Supply.prepare_exec_turn_entry
+       { Supply.live_turn_id = "turn16";
+         live_root_turn_id = None;
+         live_client_turn_id = None;
+         live_developer_sections = [];
+         live_environment_context = None;
+         live_prompt_items = [ fco ];
+         live_world_sections = None;
+         live_cwd = "/work";
+         live_model = "m";
+         live_approval_policy = Cfg.On_request;
+         live_permission_profile = None;
+         live_legacy_sandbox_policy =
+           Some (Cfg.Read_only { network_access = false });
+         live_effort = None;
+         live_approvals_reviewer = None;
+         live_active_permission_profile = None;
+         live_comp_hash = None;
+         live_collaboration_mode = None;
+         live_multi_agent_version = None;
+         live_realtime_active = None;
+         live_cyber_access_program = None;
+         live_disabled_plugin_ids = None;
+         live_direct_only_tool_namespaces = None;
+         live_model_context_window = None;
+         live_turn_trigger = Some "exec";
+         live_started_at_ms = 10000L;
+         live_request_tools = [];
+         live_request_user_input_enabled = false;
+         live_request_user_input_description = "" }
+   in
+   let initial_id =
+     match plan.Supply.plan_initial_items with
+     | [ item ] -> Projection.id item
+     | _ -> None
+   in
+   let request_id =
+     match plan.Supply.plan_request_input with
+     | [ item ] -> J.opt_string item "id"
+     | _ -> None
+   in
+   let initial_pt =
+     match plan.Supply.plan_initial_items with
+     | [ item ] ->
+         Projection.internal_chat_message_metadata_passthrough item
+     | _ -> None
+   in
+   check "initial non-message item id turn create stamped"
+     (match (initial_id, initial_pt) with
+      | Some id, Some pt ->
+          String.length id > 4 && String.sub id 0 4 = "fco_"
+          && pt.Models.pt_turn_id = Some "turn16"
+          && (match pt.Models.pt_create_time with
+              | Some text ->
+                  not
+                    (String.length text >= 7
+                     && String.sub text (String.length text - 7) 7
+                        = ".000000")
+              | None -> false)
+      | _ -> false);
+   check "plan request id equals persisted initial id"
+     (initial_id <> None && initial_id = request_id);
+   let home16 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-r16-rec-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home16 0o755 with Unix.Unix_error _ -> ());
+   match
+     Supply.exec_session_entry ~codex_home:home16
+       { Supply.session_thread_id =
+           "01900000-0000-7000-8000-0000000000bb";
+         session_cwd = home16;
+         session_model_provider = "mock";
+         session_originator = "codex_cli_rs";
+         session_source = Proto.Source_cli;
+         session_ephemeral = false;
+         session_cli_version = "0.0.0";
+         session_base_instructions_text = Some "base" }
+   with
+   | Error _ -> check "record turn items assign missing ids" false
+   | Ok recorder ->
+       let recorded =
+         Supply.record_exec_turn_entry recorder plan
+           ~output_items:
+             [ Models.Function_call
+                 { encrypted_content = None; status = None;
+                   id = None; name = "shell"; namespace = None;
+                   arguments = "{}"; encrypted_function_args = None;
+                   call_id = "call2"; passthrough = None };
+               Models.Message
+                 { encrypted_content = None; status = None;
+                   id = Some ""; role = "assistant";
+                   content =
+                     [ Models.Output_text
+                         { text = "hi"; annotations = None;
+                           logprobs = None } ];
+                   phase = Some Models.Phase_final_answer;
+                   passthrough = None } ]
+           ~agent_text:"hi" ~usage:None ~turn_token_usage:None
+           ~thread_token_usage:None ~response_id:None
+           ~completed_at_ms:11000L ~first_token_at_ms:None
+       in
+       let path = Entry.recorder_path recorder in
+       ignore (Entry.recorder_close recorder);
+       let contents =
+         let ic = open_in_bin path in
+         let buf = Buffer.create 4096 in
+         (try
+            while true do
+              Buffer.add_channel buf ic 4096
+            done
+          with End_of_file -> ());
+         close_in ic;
+         Buffer.contents buf
+       in
+       check "record turn items assign missing ids"
+         (recorded = Ok ()
+          && contains contents "\"id\":\"fc_"
+          && contains contents "\"id\":\"msg_"
+          && not (contains contents "\"id\":\"\"")
+          && contains contents "\"turn_id\":\"turn16\""));
+  (let base =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-r16-gen-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir base 0o755 with Unix.Unix_error _ -> ());
+   let blocker = Filename.concat base "blocker" in
+   let oc = open_out_bin blocker in
+   output_string oc "x";
+   close_out oc;
+   check "generate out dir existing file is create eexist"
+     (match
+        Entry.generate_dispatch_entry
+          ~kind:"generate-json-schema" ~out_dir:blocker
+          ~experimental:false ~prettier:None
+      with
+      | Error msg ->
+          contains msg "Failed to create"
+          && contains msg "File exists (os error 17)"
+      | Ok _ -> false);
+   let deleter = Filename.concat base "prettier-delete" in
+   let oc = open_out_bin deleter in
+   output_string oc "#!/bin/sh\nrm -f \"$4\"\n";
+   close_out oc;
+   Unix.chmod deleter 0o755;
+   check "generate trim read failure wording"
+     (match
+        Entry.generate_dispatch_entry ~kind:"generate-ts"
+          ~out_dir:(Filename.concat base "out")
+          ~experimental:false ~prettier:(Some deleter)
+      with
+      | Error msg ->
+          contains msg "Failed to read"
+          && contains msg "(os error 2)"
+      | Ok _ -> false);
+   check "generate io error display full errno"
+     (Codex_protocol.Codex_generate_export_io.io_error_display
+        Unix.EMFILE
+      = "Too many open files (os error 24)"));
+  (* Cluster C modelled-byte audit (#49): absolute-path
+     upstream vectors (absolutize.rs + lib.rs tests) plus
+     the guard deserialize supply; the one ignored upstream
+     test is a removed-cwd child harness, not semantics. *)
+  (let module Facts =
+     Codex_protocol.Codex_permissions_filesystem_facts
+   in
+   check "absolute path absolutize upstream vectors"
+     (Facts.absolutize_from "/path/to/./123/../456" "/base"
+      = "/path/to/456"
+      && Facts.absolutize_from "./path/to/123" "/base"
+         = "/base/path/to/123"
+      && Facts.absolutize_from "../path/to/123" "/base/cwd"
+         = "/base/path/to/123"
+      && Facts.absolutize_from "../../path" "/" = "/path"
+      && Facts.absolutize_from "" "/base/cwd" = "/base/cwd"
+      && Facts.resolve_path_against_base "/abs/file" "/base"
+         = "/abs/file");
+   check "absolute path guard deserialize"
+     (Facts.absolute_path_deserialize_entry "relative/path"
+      = Error "AbsolutePathBuf deserialized without a base path"
+      && Facts.with_absolute_path_guard "/base/cwd" (fun () ->
+             Facts.absolute_path_deserialize_entry "../file.txt")
+         = Ok "/base/file.txt"
+      && Facts.with_absolute_path_guard "/base" (fun () ->
+             Facts.absolute_path_deserialize_entry "/abs/../file")
+         = Ok "/file"
+      && Facts.absolute_path_deserialize_entry "/abs/../file"
+         = Ok "/file");
+   check "absolute path checked and home guard"
+     ((match Facts.from_absolute_path_checked "relative/path" with
+       | Error err ->
+           err.Facts.io_kind = "InvalidInput"
+           && err.Facts.io_message
+              = "path is not absolute: relative/path"
+       | Ok _ -> false)
+      && Facts.with_home_directory "/home/tester" (fun () ->
+             Facts.resolve_path_against_base "~/docs/../file" "/base")
+         = "/home/tester/file"
+      && Facts.absolute_join_literal "/base" "~/file"
+         = "/base/~/file"));
+  (* Upstream unit-test surface pins (fix round 16 redirect):
+     semantic assertions from the selected protocol-priority
+     subset, registered per case in
+     codex_upstream_unit_test_registry. *)
+  (let module P = Codex_protocol.Codex_event_payloads in
+   let model_id =
+     { P.mfi_salt = "item"; mfi_ordinal = 7L; mfi_value = 42L }
+   in
+   let generated = P.response_item_id_generated "msg" model_id in
+   check "upstream id structured roundtrip prefixed"
+     (P.response_item_id_as_str generated = "msg_item042"
+      && J.to_string (P.response_item_id_to_json generated)
+         = "{\"id\":\"msg_item042\",\"id_allocation\":{\"prefix\":\"msg\",\"salt\":\"item\",\"ordinal\":7,\"value\":42}}"
+      && P.response_item_id_is_prefixed
+           (P.Item_id_text "msg_test")
+      && not (P.response_item_id_is_prefixed (P.Item_id_text "msg_"))
+      && not (P.response_item_id_is_prefixed (P.Item_id_text "_test")));
+   check "upstream raw item only accepts string id"
+     (match
+        Models.response_item_of_json
+          (J.of_string
+             "{\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"id\":{\"id\":\"msg_item042\",\"id_allocation\":{\"prefix\":\"msg\",\"salt\":\"item\",\"ordinal\":7,\"value\":42}}}")
+      with
+      | Error _ -> true
+      | Ok _ -> false));
+  (let event =
+     Proto.request_user_input_event_of_json
+       (J.of_string
+          "{\"call_id\":\"call-1\",\"turn_id\":\"turn-1\",\"questions\":[{\"id\":\"q1\",\"header\":\"Confirm\",\"question\":\"Continue?\",\"options\":[{\"label\":\"Yes\",\"description\":\"Continue.\"}]}],\"autoResolutionMs\":60000,\"reply_id\":\"x\"}")
+   in
+   check "upstream request user input defaults reply skip"
+     (event.Proto.is_blocking
+      && event.Proto.reply_id = None
+      && event.Proto.auto_resolution_ms = Some 60000L
+      && not
+           (contains
+              (J.to_string
+                 (J.obj
+                    (Proto.request_user_input_event_fields
+                       { event with Proto.reply_id = Some "live" })))
+              "reply_id")));
+  (let module Policy =
+     Codex_protocol.Codex_rollout_persistence_policy
+   in
+   let persisted call =
+     Policy.persisted_event_msg
+       (J.Object
+          [ ("type", J.String "item_completed");
+            ("item", call) ])
+       Policy.Paginated None
+   in
+   let item_of = function
+     | Some ev -> J.find "item" ev
+     | None -> None
+   in
+   let auth_call =
+     J.of_string
+       "{\"type\":\"McpToolCall\",\"id\":\"call\",\"server\":\"test\",\"tool\":\"update\",\"status\":\"failed\",\"arguments\":{},\"result\":{\"content\":[],\"is_error\":true,\"_meta\":{\"mcp/www_authenticate\":[\"Bearer secret\"],\"other\":\"keep\"}}}"
+   in
+   check "upstream policy mcp auth challenge omitted"
+     (match item_of (persisted auth_call) with
+      | Some item ->
+          let text = J.to_string item in
+          contains text "\"other\":\"keep\""
+          && not (contains text "www_authenticate")
+          && contains text "\"is_error\":true"
+      | None -> false);
+   let big = String.make (300 * 1024) 'x' in
+   let widget_call =
+     J.Object
+       [ ("type", J.String "McpToolCall");
+         ("id", J.String "call");
+         ("server", J.String "codex_apps");
+         ("tool", J.String "show");
+         ("status", J.String "completed");
+         ("mcpAppResourceUri", J.String "ui://widget");
+         ("linkId", J.String "other");
+         ("connectorId", J.String "app");
+         ("mcpAppUi", J.Object [ ("resourceUri", J.String "ui://widget") ]);
+         ( "arguments",
+           J.Object
+             [ ("link_id", J.String "requested");
+               ("q", J.String big) ] );
+         ( "result",
+           J.Object
+             [ ( "content",
+                 J.Array
+                   [ J.Object
+                       [ ("type", J.String "text");
+                         ("text", J.String "ok") ] ] ) ] ) ]
+   in
+   check "upstream policy mcp camel wire ambiguous account"
+     (match item_of (persisted widget_call) with
+      | Some item ->
+          J.find "arguments" item
+          = Some
+              (J.Object [ ("link_id", J.String "requested") ])
+          && J.find "mcpAppResourceUri" item = None
+          && J.find "mcpAppUi" item = None
+          && J.opt_string item "connectorId" = Some "app"
+      | None -> false);
+   let error_call =
+     J.Object
+       [ ("type", J.String "McpToolCall");
+         ("id", J.String "call"); ("server", J.String "test");
+         ("tool", J.String "update");
+         ("status", J.String "failed");
+         ("arguments", J.Object []);
+         ( "error",
+           J.Object
+             [ ( "message",
+                 J.String
+                   ("head"
+                    ^ String.concat ""
+                        (List.init 20000 (fun _ -> "\240\159\140\138"))
+                    ^ "tail") ) ] ) ]
+   in
+   check "upstream policy mcp error bounded"
+     (match item_of (persisted error_call) with
+      | Some item -> (
+          match J.find "error" item with
+          | Some error -> (
+              match J.opt_string error "message" with
+              | Some message ->
+                  String.length message <= 64 * 1024
+                  && contains message "truncated for persistence"
+                  && String.sub message 0 4 = "head"
+                  && String.sub message
+                       (String.length message - 4) 4
+                     = "tail"
+              | None -> false)
+          | None -> false)
+      | None -> false);
+   check "upstream policy image view owner gate"
+     (let view env =
+        J.Object
+          ([ ("type", J.String "item_completed");
+             ( "item",
+               J.Object
+                 ([ ("type", J.String "ImageView");
+                    ("id", J.String "view");
+                    ("path", J.String "file:///work/a.png") ]
+                  @
+                  match env with
+                  | None -> []
+                  | Some e -> [ ("environment_id", J.String e) ]))
+             ])
+      in
+      Policy.persisted_event_msg (view None) Policy.Legacy None
+      = None
+      && Policy.persisted_event_msg (view (Some "lab"))
+           Policy.Legacy None
+         <> None
+      && Policy.persisted_event_msg (view (Some "lab"))
+           Policy.Paginated None
+         <> None));
+  (let module Thread_list =
+     Codex_protocol.Codex_rollout_thread_list
+   in
+   let base =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-r16-list-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir base 0o755 with Unix.Unix_error _ -> ());
+   let project = Filename.concat base "project" in
+   (try Unix.mkdir project 0o755 with Unix.Unix_error _ -> ());
+   let alias = Filename.concat base "link" in
+   (try Unix.symlink project alias with Unix.Unix_error _ -> ());
+   check "upstream list cwd filters missing and alias"
+     (not
+        (Thread_list.matches_cwd_filters
+           (Filename.concat base "missing") [])
+      && Thread_list.matches_cwd_filters project [ base; alias ]
+      && Thread_list.matches_cwd_filters
+           (Filename.concat base "missing")
+           [ Filename.concat base "missing/." ]);
+   let home =
+     Filename.concat base "home"
+   in
+   let sessions =
+     Filename.concat home "sessions/2026/09/26"
+   in
+   let rec mkdir_p dir =
+     if not (Sys.file_exists dir) then begin
+       mkdir_p (Filename.dirname dir);
+       try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ()
+     end
+   in
+   mkdir_p sessions;
+   let plain =
+     Filename.concat sessions
+       "rollout-2026-09-26T10-00-00-00000000-0000-0000-0000-000000000001.jsonl"
+   in
+   let oc = open_out_bin plain in
+   output_string oc
+     "{\"timestamp\":\"2026-09-26T10:00:00Z\",\"type\":\"session_meta\",\"payload\":{\"id\":\"00000000-0000-0000-0000-000000000001\",\"cwd\":\"/work\",\"originator\":\"codex\",\"cli_version\":\"0\",\"source\":\"cli\",\"model_provider\":\"mock\"}}\n";
+   close_out oc;
+   (try
+      Unix.symlink plain
+        (Filename.concat sessions
+           "rollout-2026-09-26T10-00-02-00000000-0000-0000-0000-000000000002.jsonl")
+    with Unix.Unix_error _ -> ());
+   check "upstream list candidates exclude symlink rollout"
+     (let page =
+        Entry.thread_list_filesystem_entry ~codex_home:home
+          ~archived:false ~page_size:10 ~cursor:None
+          ~sort_key:Thread_list.Updated_at ~allowed_sources:[]
+          ~model_providers:None ~cwd_filters:None
+          ~default_provider:"mock" ~include_empty:true
+      in
+      List.length page.Thread_list.page_items = 1));
+  (let module Err =
+     Codex_protocol.Codex_protocol_error_state_decisions
+   in
+   let now = 1704067200.0 in
+   let stream =
+     Err.codex_err_with_retry_after
+       (Err.codex_err_new (Err.Details_stream "retry later"))
+       (Option.get (Err.retry_after_from_delay ~now 2.0))
+   in
+   check "upstream error debug legacy shape"
+     (Err.codex_err_debug ~now
+        (Err.codex_err_new Err.Details_timeout)
+      = "Timeout"
+      && Err.codex_err_debug ~now
+           (Err.codex_err_new (Err.Details_stream "disconnected"))
+         = "Stream(\"disconnected\", None)"
+      && Err.codex_err_debug ~now stream
+         = "Stream(\"retry later\", Some(2s))"
+      && Err.codex_err_debug ~now
+           (Err.codex_err_new Err.Details_internal_server_error)
+         = "InternalServerError");
+   check "upstream error retryability distinctions"
+     (let retryable details =
+        Err.codex_err_retry_delay_ms ~now ~jitter:1.0
+          (Err.codex_err_new details) 1
+        <> None
+      in
+      not (retryable Err.Details_server_overloaded)
+      && retryable Err.Details_content_filter
+      && retryable (Err.Details_rate_limit_exceeded "retry later")
+      && not
+           (retryable
+              (Err.Details_retry_limit
+                 { Err.rlre_status = 429; rlre_request_id = None }))
+      && not (retryable (Err.Details_tool_collision "functions.update_plan"))
+      && retryable Err.Details_internal_server_error);
+   let denied stdout stderr aggregated exit_code =
+     Err.get_error_message_ui ~now
+       (Err.codex_err_new
+          (Err.Details_sandbox
+             (Err.Sandbox_denied
+                { output =
+                    { Err.etco_exit_code = exit_code;
+                      etco_stdout = Err.stream_output_new stdout;
+                      etco_stderr = Err.stream_output_new stderr;
+                      etco_aggregated_output =
+                        Err.stream_output_new aggregated;
+                      etco_duration_ms = 10L;
+                      etco_timed_out = false };
+                  network_policy_decision = None })))
+   in
+   check "upstream sandbox denied ui streams"
+     (denied "" "" "aggregate detail" 77 = "aggregate detail"
+      && denied "stdout detail" "stderr detail" "" 9
+         = "stderr detail\nstdout detail"
+      && denied "stdout only" "" "" 11 = "stdout only"
+      && denied "" "" "" 13
+         = "command failed inside sandbox with exit code 13");
+   let usage plan =
+     Err.usage_limit_reached_error_to_string ~now
+       { Err.ulre_plan_type = plan;
+         ulre_resets_at = None;
+         ulre_limit_window_minutes = None;
+         ulre_rate_limits = None;
+         ulre_promo_message = None;
+         ulre_rate_limit_reached_type = None }
+   in
+   check "upstream usage limit plan wording"
+     (contains
+        (usage (Some (Err.Auth_plan_known Proto.Plan_plus)))
+        "Upgrade to Pro"
+      && contains
+           (usage (Some (Err.Auth_plan_known Proto.Plan_free)))
+           "Upgrade to Plus"
+      && contains (usage None) "Try again later."
+      && contains
+           (usage (Some (Err.Auth_plan_known Proto.Plan_team)))
+           "send a request to your admin");
+   check "upstream unexpected status wording"
+     (let e =
+        { Err.ure_status = 429;
+          ure_body = "plain text error";
+          ure_user_message = None;
+          ure_url = Some "https://chatgpt.com/backend-api/codex/responses";
+          ure_cf_ray = Some "ray-1";
+          ure_request_id = Some "req-xyz";
+          ure_identity_authorization_error = None;
+          ure_identity_error_code = None }
+      in
+      Err.unexpected_response_error_to_string e
+      = "unexpected status 429 Too Many Requests: plain text error, url: https://chatgpt.com/backend-api/codex/responses, cf-ray: ray-1, request id: req-xyz"));
+  (let module Aux = Codex_protocol.Codex_protocol_auxiliary_types in
+   let readonly =
+     Models.Permission_managed
+       { file_system =
+           Models.Managed_restricted
+             { entries =
+                 [ Models.fs_entry
+                     (Models.Fs_special Models.Special_root)
+                     Models.Access_read ];
+               glob_scan_max_depth = None };
+         network = Models.Network_restricted }
+   in
+   check "upstream intersection disabled unrestricted identity"
+     (Aux.intersect_permission_profiles ~cwd:"/work"
+        Models.Permission_disabled readonly
+      = Ok readonly
+      && Aux.intersect_permission_profiles ~cwd:"/work" readonly
+           Models.Permission_disabled
+         = Ok readonly
+      && Aux.intersect_permission_profiles ~cwd:"/work"
+           Models.Permission_disabled Models.Permission_disabled
+         = Ok Models.Permission_disabled));
+  (let base =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-r16-genopt-" ^ string_of_int (Unix.getpid ()))
+   in
+   match
+     Entry.generate_ts_entry ~out_dir:base ~experimental:false
+       ~generate_indices:false ~ensure_headers:false
+       ~prettier:None
+   with
+   | Error _ -> check "upstream generate options no index header" false
+   | Ok count ->
+       check "upstream generate options no index header"
+         (count = 849
+          && not (Sys.file_exists (Filename.concat base "index.ts"))
+          && not
+               (Sys.file_exists
+                  (Filename.concat base "v2/index.ts"))));
+  check "upstream unit test registry completeness"
+    (let module R =
+       Codex_protocol.Codex_upstream_unit_test_registry
+     in
+     R.upstream_unit_test_count = 109
+     && R.upstream_unit_test_verdict_count R.Consistent = 92
+     && R.upstream_unit_test_verdict_count R.True_diff = 9
+     && R.upstream_unit_test_verdict_count R.Blocked_live = 8
+     && R.upstream_unit_test_verdict_count R.Version_drift = 0);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

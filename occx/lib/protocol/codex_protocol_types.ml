@@ -2449,7 +2449,7 @@ let request_permissions_event_of_json j : request_permissions_event =
     reason = (match J.find "reason" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     permissions = typed_or P.request_permission_profile_of_json j "permissions" { P.rpp_network = None; rpp_file_system = None };
     cwd = (match J.find "cwd" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    extra = extra_fields j [ "call_id"; "turn_id"; "environmentId"; "environment_id"; "started_at_ms"; "reason"; "permissions"; "cwd" ];
+    extra = extra_fields j [ "call_id"; "turn_id"; "environmentId"; "environment_id"; "started_at_ms"; "reason"; "permissions"; "cwd"; "reply_id" ];
   }
 
 (* RequestUserInputEvent (protocol/src/request_user_input.rs) *)
@@ -2478,7 +2478,7 @@ let request_user_input_event_of_json j : request_user_input_event =
     questions = P.list_map P.request_user_input_question_of_json j "questions";
     is_blocking = J.bool_or j "isBlocking" true;
     auto_resolution_ms = J.opt_int64 j "autoResolutionMs";
-    extra = extra_fields j [ "call_id"; "turn_id"; "questions"; "isBlocking"; "autoResolutionMs" ];
+    extra = extra_fields j [ "call_id"; "turn_id"; "questions"; "isBlocking"; "autoResolutionMs"; "reply_id" ];
   }
 
 (* DynamicToolCallRequest (protocol/src/dynamic_tools.rs) *)
