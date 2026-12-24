@@ -1,5 +1,72 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 25 (2026-12-25, tools
+line): named/fn/non-fn/impl/module-declaration/
+re-export/derive/serde/cfg layers are closed, so the
+next sibling-attribute layer opened -- #[allow(...)]
+and #![allow(...)] lint suppressions, the surface
+each owning-crate fn, item, module, import,
+statement, block, expression, variant, field and
+file declares.  Masked census over the 18 owning
+crates (string/comment/char-literal masked) finds
+81 allow attributes (70 outer + 11 inner, 44 source
+files; lints clippy::too_many_arguments 35,
+deprecated 15, clippy::expect_used 9,
+clippy::unwrap_used 8, dead_code 7,
+clippy::large_enum_variant 2, clippy::enum_variant_names/
+clippy::double_must_use/clippy::module_inception/
+clippy::result_large_err/clippy::items_after_test_module
+1 each; owners fn 41, statement 14, inner 11, block
+4, item 3, module 2, use 2, expression 2, variant
+1, field 1; every attribute single-line at line
+start after indent, one with a trailing comment
+(code-mode-protocol grpc/mod.rs), one carrying a
+reason (rmcp-client session_expiry_transport); 76
+headers absent verbatim from prior body text, 5
+already present in production bodies and re-bodied
+here so the layer denominator closes; 4 duplicate
+(source, header, owner) triples bodied as separate
+bindings).  This round bodies all 81 semantic 1:1
+as allow scenarios (source, header verbatim with
+whitespace collapsed, ordered suppressed lints,
+optional reason, owner kind and owner declaration
+line verbatim with whitespace collapsed, inner
+attributes owning their file; [suppresses] is the
+lint-level decision at that scope, [scope] is file
+for inner attributes; host effects via run's check
+callback):
+- codex_core_allow_semantics.ml (312):
+  core/tools 12 + core/unified_exec 15 = 27
+  (14 fn, 8 statement, 3 block, 1 inner).
+- codex_mcp_allow_semantics.ml (154):
+  codex-mcp 8 (all fn, all too_many_arguments).
+- codex_rmcp_client_allow_semantics.ml (241):
+  rmcp-client 19 (15 fn, 2 use, 1 field, 1 inner).
+- codex_code_mode_allow_semantics.ml (140):
+  code-mode x4 6 (code-mode-host 3,
+  code-mode-protocol 2, code-mode-runtime 1,
+  code-mode none; 4 fn, 2 inner).
+- codex_tools_allow_semantics.ml (280):
+  remaining crates 21 (file-search 9, tools 5,
+  ext/goal 3, shell-command 2, apply-patch 1,
+  execpolicy 1; file-system/file-watcher/
+  exec-server-protocol/git-utils none; 7 inner,
+  6 statement, 3 item, 2 module).
+Recount after this round: allow attributes absent
+0 of 81 across all 18 owning crates.  Remaining
+attribute layers by the round-23 census (re-verified
+this round): expect 45, error/from/source
+(thiserror) 97, instrument 58, cfg_attr 5
+non-derive (10 derive ones bodied in round 22);
+private [use] imports (~10,960 rough grep) remain
+the largest later layer and are not claimed.  ococ
+overlap: ococ has no allow-attribute surface;
+registered only, no replacement.  No production
+deviation found in this layer (lint suppression
+only; owners already bodied in earlier layers).
+Selftest +4 checks added (1,518 total; dune not run
+this round per instruction).
+
 Completeness deepening round 24 (2026-12-25, tools
 line): named/fn/non-fn/impl/module-declaration/
 re-export/derive/serde layers are closed, so the next

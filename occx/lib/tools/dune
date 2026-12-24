@@ -247,7 +247,12 @@
   codex_mcp_cfg_semantics
   codex_rmcp_client_cfg_semantics
   codex_code_mode_cfg_semantics
-  codex_tools_cfg_semantics)
+  codex_tools_cfg_semantics
+  codex_core_allow_semantics
+  codex_mcp_allow_semantics
+  codex_rmcp_client_allow_semantics
+  codex_code_mode_allow_semantics
+  codex_tools_allow_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

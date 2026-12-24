@@ -13645,6 +13645,99 @@ let () =
           Cfg24_core.all_gates)
 
 
+(* ---- round 25 allow attribute semantics ---- *)
+module Allow25_core = Codex_tools.Codex_core_allow_semantics
+module Allow25_mcp = Codex_tools.Codex_mcp_allow_semantics
+module Allow25_rmcp = Codex_tools.Codex_rmcp_client_allow_semantics
+module Allow25_cm = Codex_tools.Codex_code_mode_allow_semantics
+module Allow25_tools = Codex_tools.Codex_tools_allow_semantics
+
+let () =
+  check "allow25 bodied occurrences total 81"
+    (Allow25_core.bodied_occurrences + Allow25_mcp.bodied_occurrences
+     + Allow25_rmcp.bodied_occurrences + Allow25_cm.bodied_occurrences
+     + Allow25_tools.bodied_occurrences = 81
+     && List.length Allow25_core.all_attrs = 27
+     && List.length Allow25_mcp.all_attrs = 8
+     && List.length Allow25_rmcp.all_attrs = 19
+     && List.length Allow25_cm.all_attrs = 6
+     && List.length Allow25_tools.all_attrs = 21);
+  check "allow25 kind and lint totals"
+    (Allow25_core.count_kind "fn" Allow25_core.all_attrs
+     + Allow25_mcp.count_kind "fn" Allow25_mcp.all_attrs
+     + Allow25_rmcp.count_kind "fn" Allow25_rmcp.all_attrs
+     + Allow25_cm.count_kind "fn" Allow25_cm.all_attrs
+     + Allow25_tools.count_kind "fn" Allow25_tools.all_attrs = 41
+     && Allow25_core.count_kind "inner" Allow25_core.all_attrs
+        + Allow25_mcp.count_kind "inner" Allow25_mcp.all_attrs
+        + Allow25_rmcp.count_kind "inner" Allow25_rmcp.all_attrs
+        + Allow25_cm.count_kind "inner" Allow25_cm.all_attrs
+        + Allow25_tools.count_kind "inner" Allow25_tools.all_attrs = 11
+     && Allow25_core.count_kind "statement" Allow25_core.all_attrs
+        + Allow25_tools.count_kind "statement" Allow25_tools.all_attrs
+        = 14
+     && Allow25_core.total_lints + Allow25_mcp.total_lints
+        + Allow25_rmcp.total_lints + Allow25_cm.total_lints
+        + Allow25_tools.total_lints = 81
+     && Allow25_core.count_lint "clippy::too_many_arguments"
+          Allow25_core.all_attrs
+        + Allow25_mcp.count_lint "clippy::too_many_arguments"
+            Allow25_mcp.all_attrs
+        + Allow25_rmcp.count_lint "clippy::too_many_arguments"
+            Allow25_rmcp.all_attrs
+        + Allow25_cm.count_lint "clippy::too_many_arguments"
+            Allow25_cm.all_attrs = 35
+     && Allow25_core.count_lint "deprecated" Allow25_core.all_attrs
+        + Allow25_rmcp.count_lint "deprecated" Allow25_rmcp.all_attrs
+        = 15);
+  check "allow25 reason verbatim suppresses"
+    (let attr =
+       Allow25_rmcp.RmcpClientSrcSessionExpiryTransport
+       .allow_serve_http_transport ()
+     in
+     attr.header
+     = "#[allow(clippy::result_large_err, reason = \
+        \"rmcp owns this error type\")]"
+     && attr.lints = [ "clippy::result_large_err" ]
+     && attr.reason = Some "rmcp owns this error type"
+     && Allow25_rmcp.has_reason attr
+     && attr.owner_kind = "fn"
+     && attr.owner = "pub(super) async fn serve_http_transport<T>("
+     && Allow25_rmcp.suppresses ~lint:"clippy::result_large_err" attr
+     && not (Allow25_rmcp.suppresses ~lint:"deprecated" attr)
+     && Allow25_rmcp.clippy_lints attr
+        = [ "clippy::result_large_err" ]
+     && Allow25_rmcp.run
+          ~check:(fun (a : Allow25_rmcp.allow_attr) ->
+            Allow25_rmcp.has_lint "clippy::result_large_err" a)
+          attr);
+  check "allow25 inner file scope variant and block owners"
+    (let inner =
+       Allow25_cm.CodeModeProtocolSrcGrpcMod.allow_mod_inner ()
+     in
+     let variant = Allow25_tools.ToolsSrcResponsesApi.allow_function () in
+     let block =
+       Allow25_core.CoreSrcToolsHandlersMultiAgentsTests.allow_block ()
+     in
+     inner.header = "#![allow(clippy::double_must_use)]"
+     && Allow25_cm.is_inner inner && Allow25_cm.scope inner = "file"
+     && inner.owner = "code-mode-protocol/src/grpc/mod.rs"
+     && variant.owner_kind = "variant"
+     && variant.owner = "Function(ResponsesApiTool),"
+     && Allow25_tools.suppresses ~lint:"dead_code" variant
+     && not (Allow25_tools.is_inner variant)
+     && block.owner_kind = "block" && block.owner = "{"
+     && Allow25_core.suppresses ~lint:"deprecated" block
+     && List.for_all
+          (fun (a : Allow25_tools.allow_attr) ->
+            a.source <> "" && a.header <> "" && a.lints <> []
+            && a.owner <> "")
+          Allow25_tools.all_attrs
+     && List.for_all
+          (fun (a : Allow25_core.allow_attr) -> a.lints <> [])
+          Allow25_core.all_attrs)
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
