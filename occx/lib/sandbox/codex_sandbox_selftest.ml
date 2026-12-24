@@ -6406,6 +6406,268 @@ let () =
         <> C.Serve_resolved_targets_denied);
 
 
+  check "round12 proxy builder build_for_executor/standalone/managed"
+    (let module P = Codex_proxy_handle_lifecycle_semantics in
+     let cfg =
+       { P.default_network_proxy_config with
+         P.cfg_enabled = true;
+         P.cfg_proxy_url = "http://0.0.0.0:3128" }
+     in
+     let ops =
+       { P.default_proxy_ops with
+         P.op_current_cfg_with_provenance = (fun _ -> Ok (cfg, false, "linux"));
+         P.op_reserve_ephemeral_listeners =
+           (fun socks ->
+             Ok (P.addr "127.0.0.1" 41001,
+                 if socks then Some (P.addr "127.0.0.1" 41002) else None)) }
+     in
+     P.deepened_count = 95
+     && P.build_for_executor (P.builder_default ops)
+        = Error P.missing_state_error
+     && (match
+           P.build_for_executor
+             (P.builder_state (P.builder_default ops) 7)
+         with
+         | Ok proxy -> P.local_runtime proxy = None
+         | Error _ -> false)
+     && (match
+           P.build_standalone ~on_windows:false
+             (P.builder_state (P.builder_default ops) 7)
+         with
+         | Ok proxy -> (
+             match P.local_runtime proxy with
+             | Some local ->
+                 (* non-loopback configured addr clamps to loopback *)
+                 local.P.local_http_addr = P.addr "127.0.0.1" 3128
+                 && local.P.local_reserved_listeners = None
+             | None -> false)
+         | Error _ -> false)
+     && (match
+           P.build ~on_windows:false
+             (P.builder_state (P.builder_default ops) 7)
+         with
+         | Ok proxy -> (
+             match P.local_runtime proxy with
+             | Some local ->
+                 local.P.local_http_addr = P.addr "127.0.0.1" 41001
+                 && P.local_socks_addr ~on_windows:false local
+                    = P.addr "127.0.0.1" 41002
+                 && local.P.local_reserved_listeners <> None
+             | None -> false)
+         | Error _ -> false));
+  check "round12 proxy run/handle lifecycle"
+    (let module P = Codex_proxy_handle_lifecycle_semantics in
+     let spawned = ref [] and cancelled = ref [] and warnings = ref [] in
+     let cfg =
+       { P.default_network_proxy_config with P.cfg_enabled = true }
+     in
+     let ops =
+       { P.default_proxy_ops with
+         P.op_current_cfg_with_provenance = (fun _ -> Ok (cfg, false, "linux"));
+         P.op_current_cfg = (fun _ -> Ok cfg);
+         P.op_reserve_ephemeral_listeners =
+           (fun socks ->
+             Ok (P.addr "127.0.0.1" 42001,
+                 if socks then Some (P.addr "127.0.0.1" 42002) else None));
+         P.op_spawn_listener_task = (fun t -> spawned := t :: !spawned);
+         P.op_cancel_listeners = (fun ts -> cancelled := ts @ !cancelled);
+         P.op_warn = (fun w -> warnings := w :: !warnings) }
+     in
+     match
+       P.start_managed ~on_windows:false ops
+         (P.managed_proxy_launch_of_state 3)
+         Codex_network_proxy.Dedicated_listeners None None
+     with
+     | Error _ -> false
+     | Ok (proxy, handle) ->
+         List.rev !spawned = [ "http:reserved"; "socks5:reserved" ]
+         && (match P.handle_proxy handle with Some _ -> true | None -> false)
+         && (match P.run ~on_windows:false proxy with
+             | Ok second ->
+                 (* reserved listeners were taken by the first run *)
+                 List.rev !spawned
+                 = [ "http:reserved"; "socks5:reserved";
+                     "http:127.0.0.1:42001"; "socks5:127.0.0.1:42002" ]
+                 && P.handle_shutdown second = Ok ()
+             | Error _ -> false)
+         && P.handle_shutdown handle = Ok ()
+         && List.length !cancelled = 4
+         && P.handle_proxy (P.handle_noop ops) = None
+         && List.exists
+              (fun w -> w = Codex_network_proxy.unix_socket_platform_warning)
+              !warnings);
+  check "round12 proxy remote_launch_config broker-only/masking"
+    (let module P = Codex_proxy_handle_lifecycle_semantics in
+     let broker_only_cfg =
+       let cfg =
+         { P.default_network_proxy_config with P.cfg_enabled = true }
+       in
+       P.set_allowed_domains (P.set_credential_broker_enabled cfg true) [ "*" ]
+     in
+     let ops =
+       { P.default_proxy_ops with
+         P.op_current_cfg_with_provenance =
+           (fun _ -> Ok (broker_only_cfg, true, "linux")) }
+     in
+     let proxy =
+       { P.proxy_state_id = 1; P.proxy_policy_decider = None;
+         P.proxy_execution_scope = None; P.proxy_local_runtime = None;
+         P.proxy_ops = ops }
+     in
+     (match
+        P.remote_launch_config proxy P.Default_false P.Masking_disabled
+      with
+      | Ok launch ->
+          (* legacy broker-only must not enable a remote proxy *)
+          not launch.P.remote_proxy_config.P.cfg_enabled
+          && not launch.P.remote_proxy_config.P.cfg_credential_broker
+          && not launch.P.remote_proxy_config.P.cfg_mitm
+          && launch.P.remote_credential_masking_providers = None
+          && launch.P.remote_policy_decision_timeout_ms = None
+      | Error _ -> false)
+     && (match
+           P.remote_launch_config proxy P.Default_false
+             P.Masking_built_in_only
+         with
+         | Ok launch ->
+             launch.P.remote_proxy_config.P.cfg_enabled
+             && launch.P.remote_credential_masking_providers = Some []
+         | Error _ -> false)
+     && (let cfg =
+           { broker_only_cfg with
+             P.cfg_mitm_hooks = [ "hook" ] }
+         in
+         let ops =
+           { ops with
+             P.op_current_cfg_with_provenance =
+               (fun _ -> Ok (cfg, true, "linux")) }
+         in
+         P.remote_launch_config { proxy with P.proxy_ops = ops }
+           P.Default_false P.Masking_built_in_only
+         = Error
+             "executor credential masking does not support plaintext \
+              injection, MITM hooks, or external CAs"));
+  check "round12 proxy remote_policy_decider/execution scope"
+    (let module P = Codex_proxy_handle_lifecycle_semantics in
+     let host_calls = ref [] in
+     let ops =
+       { P.default_proxy_ops with
+         P.op_host_blocked_with_local_binding =
+           (fun _ _ _ auth ->
+             host_calls := auth :: !host_calls;
+             if auth = "RequireAllowlist" then
+               Ok (P.Host_blocked "not_allowed")
+             else Ok P.Host_allowed);
+         P.op_decider_decide = (fun _ _ -> P.Decision_allow) }
+     in
+     let proxy =
+       { P.proxy_state_id = 1; P.proxy_policy_decider = Some "decider";
+         P.proxy_execution_scope = None; P.proxy_local_runtime = None;
+         P.proxy_ops = ops }
+     in
+     P.remote_policy_decider proxy true = None
+     && (match
+           P.for_execution proxy "env1" "exec1" "token1" None
+             (Some "fallback")
+         with
+         | Error _ -> false
+         | Ok scoped ->
+             P.for_execution scoped "env2" "exec2" "token2" None None
+             = Error "cannot scope an execution-scoped network proxy"
+             && (match P.remote_policy_decider scoped true with
+                 | None -> false
+                 | Some decide ->
+                     decide
+                       { P.request_host = "example.com";
+                         P.request_port = 443;
+                         P.request_environment_id = None;
+                         P.request_execution_id = None }
+                     = P.Decision_allow
+                     && List.rev !host_calls
+                        = [ "RequireAllowlist"; "Approved" ])
+             && P.prepare_credential_file scoped "contents" "extract" []
+                = Ok None)
+     && P.prepare_credential_file proxy "contents" "extract" []
+        = Error "credential files require an execution-scoped proxy"
+     && (let policy =
+           { (P.environment_policy_from_config
+                P.default_network_proxy_config true) with
+             P.env_managed_allowed_domains_only = true }
+         in
+         match
+           P.for_execution proxy "env1" "exec1" "token1" (Some policy) None
+         with
+         | Ok scoped -> scoped.P.proxy_policy_decider = None
+         | Error _ -> false));
+  check "round12 proxy prepare/validate/replace/environment policy"
+    (let module P = Codex_proxy_handle_lifecycle_semantics in
+     let cfg =
+       { P.default_network_proxy_config with
+         P.cfg_enabled = true; P.cfg_allow_local_binding = Some true }
+     in
+     let ops =
+       { P.default_proxy_ops with
+         P.op_current_cfg_with_provenance = (fun _ -> Ok (cfg, false, "linux"));
+         P.op_current_cfg = (fun _ -> Ok cfg);
+         P.op_reserve_ephemeral_listeners =
+           (fun socks ->
+             Ok (P.addr "127.0.0.1" 43001,
+                 if socks then Some (P.addr "127.0.0.1" 43002) else None)) }
+     in
+     (match
+        P.build ~on_windows:false (P.builder_state (P.builder_default ops) 5)
+      with
+      | Error _ -> false
+      | Ok proxy -> (
+          match
+            P.prepare_for_optional_environment ~on_windows:false
+              ~on_macos:false proxy [ ("HTTP_PROXY", "stale") ] None
+          with
+          | Error _ -> false
+          | Ok prepared ->
+              List.assoc_opt "HTTP_PROXY" prepared.P.prepared_env
+              = Some "http://127.0.0.1:43001"
+              && List.assoc_opt "ALL_PROXY" prepared.P.prepared_env
+                 = Some "socks5h://127.0.0.1:43002"
+              && List.assoc_opt "NO_PROXY" prepared.P.prepared_env
+                 = Some Codex_network_proxy.default_no_proxy_value
+              && prepared.P.prepared_sandbox_context
+                   .Codex_network_proxy_residual_semantics.route_portable
+                   .Codex_network_proxy_residual_semantics
+                    .context_loopback_ports
+                 = [ 43001; 43002 ]))
+     && P.validate_config_update cfg
+          { cfg with P.cfg_enable_socks5 = false }
+        = Error "cannot update network.enable_socks5 on a running proxy"
+     && (let owner =
+           { (P.environment_policy_from_config
+                { cfg with
+                  P.cfg_domains =
+                    Some
+                      [ { P.entry_pattern = "owner.example";
+                          P.entry_permission = P.Allow_domain } ];
+                  P.cfg_allow_upstream_proxy = false }
+                false) with
+             P.env_allow_local_binding = Some false }
+         in
+         let controller =
+           { cfg with
+             P.cfg_domains =
+               Some
+                 [ { P.entry_pattern = "blocked.example";
+                     P.entry_permission = P.Deny_domain } ] }
+         in
+         let merged = P.apply_environment_policy owner controller in
+         P.config_allowed_domains merged = Some [ "owner.example" ]
+         && P.config_denied_domains merged = Some [ "blocked.example" ]
+         && not merged.P.cfg_allow_upstream_proxy
+         && merged.P.cfg_allow_local_binding = Some false)
+     && P.managed_context_json P.default_managed_network_sandbox_context
+        = "{\"loopbackPorts\":[],\"allowLocalBinding\":false,\
+           \"allowUnixSockets\":[],\"dangerouslyAllowAllUnixSockets\":false}");
+
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

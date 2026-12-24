@@ -4654,3 +4654,60 @@ TMPDIR=~/workspace/.tmp-cache dune build -j2 (separate build
 dir; shared _build locked by a concurrent track) selftest exe
 green; selftest 320 checks, all pass (315 + 5 new).  No
 commit/push (integrator).
+
+## Completeness deepening round 12: proxy handle lifecycle (2026-12-24)
+
+Census at e2da5070 vs upstream 52baeae: remaining plan-only 0
+(round 4), exact-name network-proxy census 845/845 (round 6),
+http_proxy.rs deepened round 9, socks5.rs round 10,
+mitm_hook.rs + connect_policy.rs round 11, but proxy.rs
+(3,620 lines; 2,161 non-test, largest network-proxy file) was
+only reached through round-6 residual 32 bodies and
+Codex_network_proxy plan projections (listener_plan_of_builder,
+run_plan_of, env tables).  Deepened 95 bodies semantic 1:1 in
+codex_proxy_handle_lifecycle_semantics.ml (1,990 lines, semantic
+name, <= 2,000): proxy.rs 76 (ManagedProxyLaunch local/from,
+builder default + 9 setters, build_for_executor/build_standalone/
+build incl. observer install, local-binding resolution, Windows
+unix-socket zeroing + shared-ingress selection, managed ephemeral
+reservation, standalone override clamp + reserve_listeners bind,
+runtime-settings from_config, PreparedNetworkRoute
+from_portable_context/into_sandbox_inputs/from,
+ManagedNetworkSandboxContext serde shape, ProxyRuntime
+restricting-sid/wait/stop, LocalNetworkProxy accessors +
+PartialEq, NetworkProxy Debug/PartialEq, builder/start_managed
+stage-wrapped errors, local_runtime/require_local_runtime,
+restricting-sid, current_cfg, credential-broker bind/revision,
+remote_launch_config masking gates + broker-only structural
+comparison + brokerage stripping + environment-policy compose +
+ensures, remote_policy_decider scope/token/decider gates +
+lifetime deny + post-Allow recheck, add_allowed/denied_domain,
+prepare_for_client + apply/prepare family, child alias, restore/
+virtualize text, remote_output_policy, scoped masking family
+conflict arms, handle_unmasked, credential-broker environment
+reads, environment_proxy_addrs cache/client-type/Windows route,
+validate_config_update five ensures, replace_policy/
+replace_config_state order, run refusals/disabled-noop/warning/
+Windows route/reserved-convert-before-spawn, handle
+noop/windows_shared/proxy/wait/shutdown/stop_runtimes/drop),
+proxy/execution_scope.rs 5 (drop unregister,
+wait_for_remote_policy_deciders, for_execution scope refusal +
+fallback decider + managed-allowlist decider strip,
+revoke_credential_files, prepare_credential_file gates),
+environment_policy.rs 2, config.rs 10 (allow_local_binding/
+allow_unix_sockets/domain entries, set_credential_broker_enabled
+MITM restore, set/upsert domain entries, resolve_runtime +
+clamp_bind_addrs with verbatim warnings), runtime.rs
+LocalBindingPolicy resolve/resolved_config 2.  Host effects
+(state delegations, bind/convert/spawn, Windows ingress, CA
+bundle, decider, lifetime watch, tracing) enter as injected
+inputs at the upstream call boundary; live listener/TLS/stream
+execution and Windows/macOS arms remain unverified on this
+Linux host (platform_verified = false); biased select modeled
+as lifetime check before evaluation, registered in module
+header.  ococ overlap registered only: no ococ network proxy;
+env tables/apply overrides/socket_addr/CA-env/normalize_host
+reused copy-style from existing occx modules.  Build:
+TMPDIR=~/workspace/.tmp-cache dune build -j2 selftest exe green;
+selftest 325 checks, all pass (320 + 5 new).  No push
+(integrator).
