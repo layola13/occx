@@ -4107,6 +4107,7 @@ let modules : upstream_module list =
                 { fname = "inherit"; rust_type = "Option<ShellEnvironmentPolicyInherit>"; serde_rename = ""; is_pub = true };
                 { fname = "ignore_default_excludes"; rust_type = "Option<bool>"; serde_rename = ""; is_pub = true };
                 { fname = "exclude"; rust_type = "Option<Vec<String>>"; serde_rename = ""; is_pub = true };
+                { fname = "set"; rust_type = "Option<HashMap<String, String>>"; serde_rename = ""; is_pub = true };
                 { fname = "include_only"; rust_type = "Option<Vec<String>>"; serde_rename = ""; is_pub = true };
                 { fname = "filters"; rust_type = "Option<BTreeMap<String, ShellEnvironmentPolicyFilter>>"; serde_rename = ""; is_pub = true };
                 { fname = "experimental_use_profile"; rust_type = "Option<bool>"; serde_rename = ""; is_pub = true };
@@ -4119,6 +4120,7 @@ let modules : upstream_module list =
                 { fname = "inherit"; rust_type = "Option<ShellEnvironmentPolicyInherit>"; serde_rename = ""; is_pub = false };
                 { fname = "ignore_default_excludes"; rust_type = "Option<bool>"; serde_rename = ""; is_pub = false };
                 { fname = "exclude"; rust_type = "Option<Vec<String>>"; serde_rename = ""; is_pub = false };
+                { fname = "set"; rust_type = "Option<HashMap<String, String>>"; serde_rename = ""; is_pub = false };
                 { fname = "include_only"; rust_type = "Option<Vec<String>>"; serde_rename = ""; is_pub = false };
                 { fname = "filters"; rust_type = "Option<BTreeMap<String, ShellEnvironmentPolicyFilter>>"; serde_rename = ""; is_pub = false };
                 { fname = "experimental_use_profile"; rust_type = "Option<bool>"; serde_rename = ""; is_pub = false };

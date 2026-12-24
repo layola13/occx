@@ -221,239 +221,24 @@ let feature_rows config =
 
 let mcp_servers_of config = config.Cfg.mcp_servers
 
-let mcp_env_display (server : Cfg.mcp_server_config) =
-  let parts =
-    List.map (fun (k, _) -> k ^ "=*****") server.env @ server.env_vars
-  in
-  if parts = [] then "-" else String.concat ", " parts
-
 let mcp_status (server : Cfg.mcp_server_config) =
   if server.enabled then "enabled" else "disabled"
 
-let mcp_transport_json (server : Cfg.mcp_server_config) =
-  match server.url with
-  | Some url ->
-      J.obj
-        [
-          ("type", J.str "streamable_http");
-          ("url", J.str url);
-          ( "bearer_token_env_var",
-            match server.bearer_token_env_var with
-            | Some v -> J.str v
-            | None -> J.Null );
-          ( "http_headers",
-            if server.http_headers = [] then J.Null
-            else
-              J.obj
-                (List.map
-                   (fun (k, v) -> (k, J.str v))
-                   server.http_headers) );
-          ( "env_http_headers",
-            if server.env_http_headers = [] then J.Null
-            else
-              J.obj
-                (List.map
-                   (fun (k, v) -> (k, J.str v))
-                   server.env_http_headers) );
-        ]
-  | None ->
-      J.obj
-        [
-          ("type", J.str "stdio");
-          ( "command",
-            J.str (Option.value server.command ~default:"") );
-          ("args", J.arr (List.map J.str server.args));
-          ( "env",
-            if server.env = [] then J.Null
-            else J.obj (List.map (fun (k, v) -> (k, J.str v)) server.env)
-          );
-          ("env_vars", J.arr (List.map J.str server.env_vars));
-          ( "cwd",
-            match server.cwd with Some v -> J.str v | None -> J.Null );
-        ]
-
 let mcp_list_output config ~json =
-  let servers =
-    List.sort
-      (fun (a : Cfg.mcp_server_config) b -> String.compare a.name b.name)
-      (mcp_servers_of config)
-  in
-  if json then
-    Ok
-      (J.to_string_pretty
-         (J.arr
-            (List.map
-               (fun (server : Cfg.mcp_server_config) ->
-                 J.obj
-                   [
-                     ("name", J.str server.name);
-                     ("enabled", J.bool server.enabled);
-                     ("disabled_reason", J.Null);
-                     ("transport", mcp_transport_json server);
-                     ( "startup_timeout_sec",
-                       match server.startup_timeout_sec with
-                       | Some v -> J.float v
-                       | None -> J.Null );
-                     ( "tool_timeout_sec",
-                       match server.tool_timeout_sec with
-                       | Some v -> J.float v
-                       | None -> J.Null );
-                     ("auth_status", J.str "unsupported");
-                   ])
-               servers))
-      ^ "\n")
-  else
-    let stdio, http =
-      List.partition
-        (fun (s : Cfg.mcp_server_config) -> s.url = None)
-        servers
-    in
-    let table headers rows =
-      let widths =
-        List.mapi
-          (fun i header ->
-            List.fold_left
-              (fun w row -> max w (String.length (List.nth row i)))
-              (String.length header) rows)
-          headers
-      in
-      let render row =
-        String.concat "  "
-          (List.mapi
-             (fun i cell ->
-               cell ^ String.make (List.nth widths i - String.length cell) ' ')
-             row)
-        |> String.trim
-      in
-      String.concat "\n" (List.map render (headers :: rows)) ^ "\n"
-    in
-    let stdio_text =
-      if stdio = [] then ""
-      else
-        table
-          [ "Name"; "Command"; "Args"; "Env"; "Cwd"; "Status"; "Auth" ]
-          (List.map
-             (fun (s : Cfg.mcp_server_config) ->
-               [
-                 s.name;
-                 Option.value s.command ~default:"-";
-                 (if s.args = [] then "-" else String.concat " " s.args);
-                 mcp_env_display s;
-                 Option.value s.cwd ~default:"-";
-                 mcp_status s;
-                 "unsupported";
-               ])
-             stdio)
-    in
-    let http_text =
-      if http = [] then ""
-      else
-        table
-          [ "Name"; "Url"; "Bearer Token Env Var"; "Status"; "Auth" ]
-          (List.map
-             (fun (s : Cfg.mcp_server_config) ->
-               [
-                 s.name;
-                 Option.value s.url ~default:"-";
-                 Option.value s.bearer_token_env_var ~default:"-";
-                 mcp_status s;
-                 "unsupported";
-               ])
-             http)
-    in
-    Ok
-      (stdio_text
-      ^ (if stdio_text <> "" && http_text <> "" then "\n" else "")
-      ^ http_text)
+  let module Mcp_text = Codex_integration.Config_mcp_text in
+  let servers = mcp_servers_of config in
+  Ok
+    (if json then Mcp_text.mcp_list_json_of_servers servers ^ "\n"
+     else Mcp_text.mcp_list_text_of_servers servers)
 
 let mcp_get_output config ~name ~json =
-  match
-    List.find_opt
-      (fun (s : Cfg.mcp_server_config) -> s.name = name)
-      (mcp_servers_of config)
-  with
-  | None -> Error (Printf.sprintf "No MCP server named '%s' found." name)
-  | Some server ->
-      if json then
-        Ok
-          (J.to_string_pretty
-             (J.obj
-                [
-                  ("name", J.str name);
-                  ("enabled", J.bool server.enabled);
-                  ("disabled_reason", J.Null);
-                  ("transport", mcp_transport_json server);
-                  ( "enabled_tools",
-                    match server.enabled_tools with
-                    | Some tools -> J.arr (List.map J.str tools)
-                    | None -> J.Null );
-                  ( "disabled_tools",
-                    match server.disabled_tools with
-                    | Some tools -> J.arr (List.map J.str tools)
-                    | None -> J.Null );
-                  ( "startup_timeout_sec",
-                    match server.startup_timeout_sec with
-                    | Some v -> J.float v
-                    | None -> J.Null );
-                  ( "tool_timeout_sec",
-                    match server.tool_timeout_sec with
-                    | Some v -> J.float v
-                    | None -> J.Null );
-                ])
-          ^ "\n")
-      else if not server.enabled then
-        Ok (Printf.sprintf "%s (disabled)\n" name)
-      else
-        let buf = Buffer.create 256 in
-        let line s = Buffer.add_string buf (s ^ "\n") in
-        line name;
-        line (Printf.sprintf "  enabled: %b" server.enabled);
-        (match server.enabled_tools with
-        | Some tools ->
-            line
-              ("  enabled_tools: "
-              ^ if tools = [] then "[]" else String.concat ", " tools)
-        | None -> ());
-        (match server.disabled_tools with
-        | Some tools ->
-            line
-              ("  disabled_tools: "
-              ^ if tools = [] then "[]" else String.concat ", " tools)
-        | None -> ());
-        (match server.url with
-        | Some url ->
-            line "  transport: streamable_http";
-            line ("  url: " ^ url);
-            line
-              ("  bearer_token_env_var: "
-              ^ Option.value server.bearer_token_env_var ~default:"-");
-            line
-              ("  http_headers: "
-              ^ if server.http_headers = [] then "-"
-                else
-                  String.concat ", "
-                    (List.map
-                       (fun (k, _) -> k ^ "=*****")
-                       (List.sort compare server.http_headers)));
-            line
-              ("  env_http_headers: "
-              ^ if server.env_http_headers = [] then "-"
-                else
-                  String.concat ", "
-                    (List.map
-                       (fun (k, v) -> k ^ "=" ^ v)
-                       (List.sort compare server.env_http_headers)))
-        | None ->
-            line "  transport: stdio";
-            line
-              ("  command: " ^ Option.value server.command ~default:"");
-            line
-              ("  args: "
-              ^ if server.args = [] then "-"
-                else String.concat " " server.args);
-            line ("  cwd: " ^ Option.value server.cwd ~default:"-");
-            line ("  env: " ^ mcp_env_display server));
-        Ok (Buffer.contents buf)
+  let module Mcp_text = Codex_integration.Config_mcp_text in
+  let servers = mcp_servers_of config in
+  if json then
+    match Mcp_text.mcp_get_json_of_servers ~name servers with
+    | Ok text -> Ok (text ^ "\n")
+    | Error _ as err -> err
+  else Mcp_text.mcp_get_text_of_servers ~name servers
 
 (* ---- session store actions (archive/unarchive/delete/queue) ---- *)
 
@@ -2015,12 +1800,42 @@ let run_sandbox (m : Clap.matches) =
       permission_profile_json = launch.Debug.launch_profile_json;
       enforcement = launch.Debug.launch_enforcement;
       network_enabled = launch.Debug.launch_network_enabled;
-      env = [];
+      env =
+        (let policy = config.shell_environment_policy in
+         let vars =
+           Array.to_list (Unix.environment ())
+           |> List.filter_map (fun entry ->
+                  match String.index_opt entry '=' with
+                  | Some i ->
+                      Some
+                        ( String.sub entry 0 i,
+                          String.sub entry (i + 1)
+                            (String.length entry - i - 1) )
+                  | None -> None)
+         in
+         Debug.create_shell_env ~vars
+           {
+             Debug.shell_env_inherit =
+               (match policy.inherit_ with
+               | Some Cfg.Inherit_core -> "core"
+               | Some Cfg.Inherit_none -> "none"
+               | _ -> "all");
+             shell_env_ignore_default_excludes =
+               Option.value policy.ignore_default_excludes ~default:true;
+             shell_env_exclude = Option.value policy.exclude ~default:[];
+             shell_env_set = Option.value policy.set ~default:[];
+             shell_env_include_only =
+               Option.value policy.include_only ~default:[];
+             shell_env_filters = Option.value policy.filters ~default:[];
+           });
       transparent_tcp = Clap.get_flag m "transparent_tcp";
       use_legacy_landlock =
         (match state with
         | Some state -> state.Debug.state_use_legacy_landlock
-        | None -> false);
+        | None ->
+            (match List.assoc_opt "use_legacy_landlock" config.features with
+            | Some (Toml.Boolean value) -> value
+            | _ -> false));
       managed_network_json = None;
       expected_cwd_identity = None;
       inherit_pid_namespace = false;

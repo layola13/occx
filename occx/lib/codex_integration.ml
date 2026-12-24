@@ -108,3 +108,4 @@ module Appserver_schema_generation =
 module Appserver_daemon_lifecycle =
   Codex_appserver.Codex_appserver_daemon_lifecycle_driver
 module Tui_slash_commands = Codex_tui.Codex_slash
+module Config_mcp_text = Codex_config.Codex_config_mcp_text_rendering
