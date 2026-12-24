@@ -176,7 +176,9 @@
   codex_provider_plugin_remote_catalog_execution_semantics
   codex_provider_plugin_remote_detail_mutation_execution_semantics
   codex_provider_login_workspace_execution_semantics
-  codex_provider_login_oauth_session_execution_semantics))
+  codex_provider_login_oauth_session_execution_semantics
+  codex_provider_api_endpoint_execution_semantics
+  codex_provider_realtime_websocket_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

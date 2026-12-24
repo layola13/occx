@@ -1001,9 +1001,27 @@ let create_local_voice ~send ~base_url ~auth_headers ~extra_headers ~sdp
       else Error "Voice call activation failed"
   | Ok resp -> decode_local_voice_answer resp.T.body
 
-(* webrtc sideband URL (methods.rs connect_existing_call_sideband) *)
+(* webrtc sideband URL (methods.rs websocket_url_from_api_url_
+   for_call, legacy parser arm): normalize to the realtime path
+   and join by call_id query pair, not a calls/<id> path. *)
 let webrtc_sideband_url ~base_url ~call_id =
-  join_url base_url ("realtime/calls/" ^ call_id)
+  let base =
+    let swap from_prefix to_prefix =
+      let n = String.length from_prefix in
+      if String.length base_url >= n && String.sub base_url 0 n = from_prefix
+      then to_prefix ^ String.sub base_url n (String.length base_url - n)
+      else base_url
+    in
+    swap "http://" "ws://" |> fun u ->
+    if u = base_url then swap "https://" "wss://" else u
+  in
+  let base = U.trim_end_matches '/' base in
+  let base =
+    if U.ends_with ~suffix:"/realtime" base then base
+    else if U.ends_with ~suffix:"/v1" base then base ^ "/realtime"
+    else base ^ "/v1/realtime"
+  in
+  append_query_pair base "call_id" call_id
 
 (* ---------- realtime session semantics ----------
    Upstream: protocol/src/realtime.rs (RealtimeItem),

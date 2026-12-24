@@ -6350,3 +6350,80 @@ document/storage本体 from the round-26 storage module,
 decision cores from Codex_saved_accounts, persistence/token
 shaping from Codex_oauth_session_store, exchange shaping from
 Codex_login_flow; nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 29: api endpoint + realtime websocket/call execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_api_endpoint_execution_semantics 1,529,
+codex_provider_realtime_websocket_execution_semantics 1,665)
+transcribe the executing layer round 12 left as decision
+ladders over supplied state — endpoint/session.rs whole
+(EndpointSession execute/execute_with/stream_encoded_json_with
+over a real transport record, per-attempt auth, on_dispatch,
+stream idle deadline), telemetry.rs run_with_request_telemetry
+over the real retry loop, auth.rs AuthProvider defaults +
+AuthError mapping, endpoint/models.rs whole (request/catalog
+URL, list_models/raw, ETag, verbatim decode error),
+endpoint/usage.rs whole (strict decode_usage, u128
+ties-to-even percent over exact decimal arithmetic),
+endpoint/responses.rs whole (stream_request_with_observer,
+private tool-results raw splice + 307/308 redirect restart,
+stream/stream_encoded), common.rs with_tool_results,
+endpoint/images.rs + search.rs + memories.rs clients,
+responses_websocket_probe types + probe_handshake execution
+over the real websocket dialer (immediate-close wait,
+allowlisted tracking headers, reasoning/server-model
+presence), SSE spawn_response_stream pump (decoder thread,
+idle timeout, turn-state capture); realtime_websocket/
+methods.rs whole (WsStream pump over Codex_websocket_client
+with the 32-deep command channel, writer/events/connection
+send + next_event ladders, frameless 500-byte context-append
+chunking, close/close_transport, ActiveTranscriptState with
+flushed-input hashing, take_completed_transcript, client
+connect/sideband/existing-call retry ladders with the
+100/300/800ms activation delays, URL normalization/query
+shaping, header merge + session-id validation),
+methods/sideband.rs whole (from_sideband over real bounded
+caller channels, 1MiB bound, drain-on-shutdown,
+close_sideband_input), and realtime_call.rs whole
+(create/create_with_session/create_with_headers/
+create_local_voice with the 20s timeout and verbatim failure
+wording, backend JSON vs multipart shapes, intent/architecture
+query, SDP UTF-8 + Location call-id decoding) over the
+endpoint-session execution.  58+64 registry entries.
+Production deviations fixed: webrtc_sideband_url in
+codex_realtime now normalizes to the realtime path and joins
+by call_id query pair (was a realtime/calls/<id> path);
+codex_websocket_client gains connect_detailed/handshake_
+detailed (status + response headers preserved instead of
+discarded), close_reason capture, and close_with explicit
+code/reason, with connect/handshake behaviour unchanged.
+Missing remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider-r29
+(provider selftest target) passes; codex_provider_selftest
+621 ok lines, all self-checks passed (4 new: endpoint
+session auth-retry/body-limit + models/catalog/usage
+ties-to-even/images/search/memories; responses observer
+un-spliced + tool splice + redirect restart dropping private
+results + SSE pump + turn-state; realtime call multipart/
+v2-reject/local-voice timeout + sideband URL shapes +
+sideband channel transcript/chunking; realtime websocket
+loopback connect/session.update initialize/session.updated/
+close + probe_handshake 101/tracking headers/immediate
+close).  Remaining shallow surface: 0 registered functions run
+through the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; HTTP sends ride the
+registered sqrequest seam with the transport injectable, TLS/
+proxy dialing is Codex_websocket_client's, async cancellation
+arms collapse to threads with the same channel bounds and
+ordering.  Overlap registered only: outbound shaping/session
+JSON/event parsing from Codex_realtime, retry/provider shaping
+from Codex_retry, terminal error parsing from Codex_api_error,
+payload shapes from Codex_api_endpoints, SSE decoder from
+Codex_sse, request-id allowlist from Codex_http_client;
+nothing replaced.  ococ overlap unchanged.

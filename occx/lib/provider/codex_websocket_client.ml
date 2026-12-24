@@ -31,6 +31,7 @@ type conn = {
   channel : N.channel;
   mutable buf : string;
   mutable closed : int option;
+  mutable close_reason : string;
 }
 
 type message =
@@ -183,7 +184,13 @@ let proxy_connect conn ~host ~port (proxy : H.url_parts) =
 
 let client_key () = Codex_age.b64_encode_padded (U.random_bytes 16)
 
-let handshake conn (u : H.url_parts) ~headers =
+type handshake_error = {
+  handshake_message : string;
+  handshake_status : int option;
+  handshake_headers : (string * string) list;
+}
+
+let handshake_detailed conn (u : H.url_parts) ~headers =
   let key = client_key () in
   let buf = Buffer.create 1024 in
   Buffer.add_string buf "GET ";
@@ -232,12 +239,35 @@ let handshake conn (u : H.url_parts) ~headers =
           ~headers:response_headers
       with
       | F.Head_accepted -> Ok response_headers
-      | _ -> Error "websocket handshake: invalid Sec-WebSocket-Accept")
-  | Some status, _ ->
-      Error (Printf.sprintf "HTTP error: %d" status)
-  | None, _ -> Error "websocket handshake: invalid response head"
+      | _ ->
+          Error
+            {
+              handshake_message =
+                "websocket handshake: invalid Sec-WebSocket-Accept";
+              handshake_status = Some 101;
+              handshake_headers = response_headers;
+            })
+  | Some status, response_headers ->
+      Error
+        {
+          handshake_message = Printf.sprintf "HTTP error: %d" status;
+          handshake_status = Some status;
+          handshake_headers = response_headers;
+        }
+  | None, response_headers ->
+      Error
+        {
+          handshake_message = "websocket handshake: invalid response head";
+          handshake_status = None;
+          handshake_headers = response_headers;
+        }
 
-let connect ~url ~headers =
+let handshake conn (u : H.url_parts) ~headers =
+  match handshake_detailed conn u ~headers with
+  | Ok headers -> Ok headers
+  | Error err -> Error err.handshake_message
+
+let connect_detailed ~url ~headers =
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   match H.parse_url url with
   | Some
@@ -312,27 +342,57 @@ let connect ~url ~headers =
                        raise N.Connect_failed
                    | _ -> raise N.Connect_failed
                  in
-                 let conn = { channel; buf = ""; closed = None } in
+                 let conn = { channel; buf = ""; closed = None; close_reason = "" } in
+                 let detailed_error message =
+                   {
+                     handshake_message = message;
+                     handshake_status = None;
+                     handshake_headers = [];
+                   }
+                 in
                  let result =
                    match via_proxy with
                    | Some proxy -> (
                        match proxy_connect conn ~host ~port proxy with
-                       | Ok () -> handshake conn u ~headers
-                       | Error _ as e -> e)
-                   | None -> handshake conn u ~headers
+                       | Ok () -> handshake_detailed conn u ~headers
+                       | Error message -> Error (detailed_error message))
+                   | None -> handshake_detailed conn u ~headers
                  in
                  match result with
-                 | Ok _response_headers -> Ok conn
-                 | Error message ->
+                 | Ok response_headers -> Ok (conn, response_headers)
+                 | Error err ->
                      channel.N.close ();
-                     Error message
+                     Error err
                with
-              | N.Proxy_connect_failed message -> Error message
+              | N.Proxy_connect_failed message ->
+                  Error
+                    {
+                      handshake_message = message;
+                      handshake_status = None;
+                      handshake_headers = [];
+                    }
               | N.Connect_failed ->
-                  Error "error sending request"
-              | Eof -> Error "connection closed during handshake"
+                  Error
+                    {
+                      handshake_message = "error sending request";
+                      handshake_status = None;
+                      handshake_headers = [];
+                    }
+              | Eof ->
+                  Error
+                    {
+                      handshake_message =
+                        "connection closed during handshake";
+                      handshake_status = None;
+                      handshake_headers = [];
+                    }
               | Unix.Unix_error (err, _, _) ->
-                  Error (Unix.error_message err)))
+                  Error
+                    {
+                      handshake_message = Unix.error_message err;
+                      handshake_status = None;
+                      handshake_headers = [];
+                    }))
   | _ -> None
 
 (* ---------- frames ---------- *)
@@ -460,6 +520,10 @@ let recv_message conn =
                   (String.sub frame.payload 2 (payload_len - 2)))
         then raise (Protocol_error 1007);
         conn.closed <- Some code;
+        conn.close_reason <-
+          (if payload_len > 2 then
+             String.sub frame.payload 2 (payload_len - 2)
+           else "");
         Closed code
     | 0 | 1 | 2 ->
         (* a continuation needs an open fragment; a new data
@@ -490,3 +554,21 @@ let recv_message conn =
       let code = Option.value conn.closed ~default:1006 in
       conn.closed <- Some code;
       Closed code
+
+let connect ~url ~headers =
+  match connect_detailed ~url ~headers with
+  | None -> None
+  | Some (Ok (conn, _response_headers)) -> Some (Ok conn)
+  | Some (Error err) -> Some (Error err.handshake_message)
+
+let close_with conn ~code ~reason =
+  (match conn.closed with
+   | None ->
+       (try
+          send_frame conn ~opcode:8
+            (String.make 1 (Char.chr (code lsr 8))
+            ^ String.make 1 (Char.chr (code land 0xff))
+            ^ reason)
+        with Unix.Unix_error _ | Eof -> ())
+   | Some _ -> ());
+  conn.channel.N.close ()

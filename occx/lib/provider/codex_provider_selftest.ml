@@ -13637,6 +13637,611 @@ let () =
          in
          login_ok && replace_ok);
 
+  (* --- round 29: api endpoint + realtime websocket/call execution本体 --- *)
+  let module B29 = P.Codex_provider_api_endpoint_execution_semantics in
+  let module RT29 = P.Codex_provider_realtime_websocket_execution_semantics in
+  let module R29 = P.Codex_retry in
+  let r29_provider base_url =
+    {
+      R29.name = "test";
+      base_url;
+      query_params = None;
+      headers = [];
+      retry =
+        {
+          R29.cfg_max_attempts = 2L;
+          cfg_base_delay_ms = 1L;
+          cfg_retry_429 = false;
+          cfg_retry_5xx = true;
+          cfg_retry_transport = true;
+        };
+      stream_idle_timeout_ms = 5000L;
+    }
+  in
+  check "r29 endpoint session/models/usage/images/search/memories本体"
+    (let requests = ref [] in
+     let transport : B29.transport =
+       {
+         B29.execute =
+           (fun req ->
+             requests := req :: !requests;
+             let body, headers =
+               if String.contains req.B29.url 'm' && Filename.basename req.B29.url = "models?client_version=0.99.0" then
+                 ("{\"models\":[]}", [ ("etag", "\"abc\"") ])
+               else if Filename.basename req.B29.url = "me" then
+                 ( "{\"reached\":false,\"usage_periods\":[{\"period\":\"month\",\"period_start\":100,\"period_end\":200,\"current_usage_amount\":{\"amount\":\"1.005\",\"unit\":\"usd\"},\"effective_usage_limit\":{\"amount\":\"2.00\",\"unit\":\"usd\"}}]}",
+                   [] )
+               else if Filename.basename req.B29.url = "generations" then
+                 ( "{\"created\":1,\"data\":[{\"b64_json\":\"AA==\"}]}",
+                   [ ("x-codex-imagegen-request-id", "img-1") ] )
+               else if Filename.basename req.B29.url = "trace_summarize" then
+                 ("{\"output\":[{\"summary\":\"s\"}]}", [])
+               else ("{\"results\":[]}", [])
+             in
+             Ok { B29.status = 200; headers; body });
+         stream =
+           (fun _ ~deadline_ms:_ ->
+             Error (B29.Build_error "stream should not run"));
+         without_request_logging = false;
+       }
+     in
+     let auth_attempts = ref 0 in
+     let auth =
+       B29.auth_provider_of_add (fun headers ->
+           incr auth_attempts;
+           if !auth_attempts = 1 then
+             Error (B29.Auth_transient "retry authentication")
+           else Ok (B29.headers_insert headers "authorization" "Bearer t"))
+     in
+     let provider = r29_provider "https://example.com/api/codex" in
+     let models =
+       B29.models_client_new ~sleep_ms:(fun _ -> ()) transport provider auth
+     in
+     let request_url = B29.models_request_url provider "0.99.0" in
+     let models_ok =
+       request_url
+       = "https://example.com/api/codex/models?client_version=0.99.0"
+       &&
+       match
+         B29.models_list_models models request_url [] (Some 64)
+       with
+       | Ok ([], Some "\"abc\"") ->
+           (* auth retry re-applied; body limit survived *)
+           !auth_attempts = 2
+           && (List.hd !requests).B29.response_body_limit_bytes = Some 64
+       | _ -> false
+     in
+     let catalog_ok =
+       let provider =
+         {
+           provider with
+           R29.query_params = Some [ ("api-version", "2026 09") ];
+         }
+       in
+       B29.models_catalog_request_url provider
+         "https://catalog.example/codex/models?deployment=one" "1.2.3"
+       = Ok
+           "https://catalog.example/codex/models?deployment=one&api-version=2026+09&client_version=1.2.3"
+       && Result.is_error
+            (B29.models_catalog_request_url provider "/codex/models" "1.2.3")
+     in
+     let usage_ok =
+       match
+         B29.get_current_user_usage ~sleep_ms:(fun _ -> ()) transport
+           provider B29.dummy_auth "https://example.com/usage/me"
+       with
+       | Ok spend ->
+           (* 1.005/2.00 = 50.25% -> 50; ties-to-even checked below *)
+           spend.B29.used_percent = Some 50 && spend.B29.resets_at = 200L
+           &&
+           (match
+              B29.decode_usage
+                "{\"reached\":true,\"usage_periods\":[{\"period\":\"month\",\"period_start\":0,\"period_end\":10,\"current_usage_amount\":{\"amount\":\"0.01\",\"unit\":\"usd\"},\"effective_usage_limit\":{\"amount\":\"2.00\",\"unit\":\"usd\"}}]}"
+            with
+            | Some spend -> spend.B29.used_percent = Some 0
+            | None -> false)
+           && B29.decode_usage "{\"reached\":true,\"usage_periods\":[]}"
+              = None
+       | Error _ -> false
+     in
+     let images =
+       B29.images_client_new ~sleep_ms:(fun _ -> ()) transport provider
+         B29.dummy_auth
+     in
+     let image_request =
+       {
+         P.Codex_api_endpoints.prompt = "cat";
+         output_gif = None;
+         background = None;
+         model = "gpt-image-1";
+         n = Some 1L;
+         quality = None;
+         size = None;
+       }
+     in
+     let images_ok =
+       match B29.images_generate images image_request [] with
+       | Ok (_resp, Some "img-1") -> true
+       | _ -> false
+     in
+     let search_ok =
+       let client =
+         B29.search_client_new ~sleep_ms:(fun _ -> ()) transport provider
+           B29.dummy_auth
+       in
+       Result.is_ok (B29.search_search client (J.obj []) [])
+       && Filename.basename (List.hd !requests).B29.url = "search"
+     in
+     let memories_ok =
+       let client =
+         B29.memories_client_new ~sleep_ms:(fun _ -> ()) transport provider
+           B29.dummy_auth
+       in
+       match B29.memories_summarize client (J.obj []) [] with
+       | Ok [ _ ] -> true
+       | _ -> false
+     in
+     models_ok && catalog_ok && usage_ok && images_ok && search_ok
+     && memories_ok && B29.registry_count = 58);
+  check "r29 responses stream observer/tool-splice/redirect本体"
+    (let stream_requests = ref [] in
+     let attempt = ref 0 in
+     let transport : B29.transport =
+       {
+         B29.execute =
+           (fun _ -> Error (B29.Build_error "execute should not run"));
+         stream =
+           (fun req ~deadline_ms:_ ->
+             incr attempt;
+             stream_requests := req :: !stream_requests;
+             if !attempt = 1 then
+               Error
+                 (B29.Http_error
+                    {
+                      status = 307;
+                      url = Some req.B29.url;
+                      headers = Some [ ("location", "https://x/responses") ];
+                      body = None;
+                      retry_after_ms = None;
+                    })
+             else
+               let chunks =
+                 ref
+                   [
+                     "data: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n";
+                     "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\"}}\n\n";
+                   ]
+               in
+               Ok
+                 {
+                   B29.stream_status = 200;
+                   stream_headers = [ ("x-codex-turn-state", "ts-1") ];
+                   next_chunk =
+                     (fun () ->
+                       match !chunks with
+                       | [] -> Ok None
+                       | chunk :: rest ->
+                           chunks := rest;
+                           Ok (Some chunk));
+                 });
+         without_request_logging = false;
+       }
+     in
+     let client =
+       B29.responses_client_new ~sleep_ms:(fun _ -> ()) transport
+         (r29_provider "https://example.com/v1") B29.dummy_auth
+     in
+     let request =
+       J.obj
+         [
+           ( "input",
+             J.arr
+               [
+                 J.obj
+                   [
+                     ( "internal_chat_message_metadata_passthrough",
+                       J.obj
+                         [
+                           ( "executed_tool_calls",
+                             J.arr
+                               [
+                                 J.obj
+                                   [
+                                     ("name", J.str "exec");
+                                     ("arguments", J.str "{}");
+                                   ];
+                               ] );
+                         ] );
+                   ];
+               ] );
+         ]
+     in
+     let observed = ref "" in
+     let turn_state = ref None in
+     let options =
+       {
+         B29.default_responses_options with
+         session_id = Some "sess-1";
+         thread_id = Some "thread-1";
+         tool_results =
+           [
+             ( 0,
+               0,
+               {
+                 B29.tool_result_json = "\"done\"";
+                 tool_result_compact_bytes = 6;
+                 nested_call_id_json = None;
+               } );
+           ];
+         turn_state = Some turn_state;
+       }
+     in
+     match
+       B29.responses_stream_request_with_observer client request options
+         (fun bytes -> observed := bytes)
+     with
+     | Error _ -> false
+     | Ok stream ->
+         let first_body =
+           B29.request_body_bytes (List.nth !stream_requests 1).B29.body
+         in
+         let second_body =
+           B29.request_body_bytes (List.hd !stream_requests).B29.body
+         in
+         let contains haystack needle =
+           let rec go i =
+             i + String.length needle <= String.length haystack
+             && (String.sub haystack i (String.length needle) = needle
+                 || go (i + 1))
+           in
+           go 0
+         in
+         (* observer saw the un-spliced body; attempt 1 carried the
+            private splice; the redirect restart dropped it *)
+         (not (contains !observed "tool_result"))
+         && Option.value first_body ~default:"" |> fun b ->
+            contains b "\"tool_result\":\"done\""
+            && not (contains (Option.value second_body ~default:"") "tool_result")
+            && B29.headers_get (List.hd !stream_requests).B29.headers
+                 "x-client-request-id"
+               = Some "thread-1"
+            &&
+            (match stream.B29.next_event () with
+             | Ok (Some (P.Codex_sse.Created _)) ->
+                 !turn_state = Some "ts-1"
+                 &&
+                 (match stream.B29.next_event () with
+                  | Ok (Some (P.Codex_sse.Completed _)) -> true
+                  | _ -> false)
+             | _ -> false));
+  check "r29 realtime call/sideband/transcript本体"
+    (let requests = ref [] in
+     let transport : B29.transport =
+       {
+         B29.execute =
+           (fun req ->
+             requests := req :: !requests;
+             if Filename.basename req.B29.url = "connections" then
+               Ok
+                 {
+                   B29.status = 200;
+                   headers = [];
+                   body =
+                     "{\"call_id\":\"live_abc\",\"transport\":{\"type\":\"webrtc\",\"sdp\":\"answer\"}}";
+                 }
+             else
+               Ok
+                 {
+                   B29.status = 201;
+                   headers =
+                     [ ("location", "/v1/realtime/calls/rtc_123?x=1") ];
+                   body = "v=0 answer";
+                 });
+         stream =
+           (fun _ ~deadline_ms:_ ->
+             Error (B29.Build_error "stream should not run"));
+         without_request_logging = false;
+       }
+     in
+     let config parser : P.Codex_realtime.session_config =
+       {
+         instructions = "hi";
+         initial_items = [];
+         delegation_ack_filler = None;
+         model = Some "gpt-realtime-1.5";
+         session_id = Some "sess-9";
+         event_parser = parser;
+         session_mode = P.Codex_realtime.Conversational;
+         output_modality = P.Codex_realtime.Audio_modality;
+       }
+     in
+     let api_client =
+       RT29.realtime_call_client_new ~sleep_ms:(fun _ -> ()) transport
+         (r29_provider "https://api.openai.com/v1") B29.dummy_auth
+     in
+     let call_ok =
+       match
+         RT29.realtime_call_create_with_session api_client "offer"
+           (config P.Codex_realtime.V1)
+       with
+       | Ok answer ->
+           answer.P.Codex_realtime.call_id = "rtc_123"
+           && answer.P.Codex_realtime.sdp = "v=0 answer"
+           &&
+           let req = List.hd !requests in
+           String.contains req.B29.url '?'
+           && B29.headers_get req.B29.headers "content-type"
+              = Some "multipart/form-data; boundary=codex-realtime-call-boundary"
+       | Error _ -> false
+     in
+     let v2_rejected =
+       Result.is_error
+         (RT29.realtime_call_create_with_session api_client "offer"
+            (config P.Codex_realtime.Realtime_v2))
+     in
+     let local_ok =
+       match
+         RT29.realtime_call_create_local_voice api_client "offer" "thread-1"
+           "gpt-live" []
+       with
+       | Ok answer ->
+           answer.P.Codex_realtime.call_id = "live_abc"
+           && (List.hd !requests).B29.timeout_ms = Some 20_000L
+       | Error _ -> false
+     in
+     let url_ok =
+       RT29.websocket_url_from_api_url_for_call "https://api.openai.com/v1"
+         None P.Codex_realtime.V1 P.Codex_realtime.Conversational "rtc_1"
+       = Ok "wss://api.openai.com/v1/realtime?intent=quicksilver&call_id=rtc_1"
+       && RT29.websocket_url_from_api_url_for_call "https://api.openai.com/v1"
+            None P.Codex_realtime.Frameless_bidi
+            P.Codex_realtime.Conversational "live_1"
+          = Ok "wss://api.openai.com/v1/live/live_1"
+       && Result.is_error
+            (RT29.websocket_url_from_api_url_for_call
+               "https://api.openai.com/v1" None
+               P.Codex_realtime.Frameless_bidi
+               P.Codex_realtime.Conversational "..")
+       && P.Codex_realtime.webrtc_sideband_url
+            ~base_url:"https://api.openai.com/v1" ~call_id:"rtc_1"
+          = "wss://api.openai.com/v1/realtime?call_id=rtc_1"
+     in
+     (* sideband: caller channels drive writer/events *)
+     let sideband = RT29.sideband_transport_create () in
+     let connection =
+       RT29.connection_from_sideband sideband P.Codex_realtime.Frameless_bidi
+     in
+     ignore
+       (RT29.channel_send sideband.RT29.incoming
+          "{\"type\":\"session.started\",\"session\":{\"id\":\"s1\"}}");
+     ignore
+       (RT29.channel_send sideband.RT29.incoming
+          "{\"type\":\"input_transcript.added\",\"item\":{\"text\":\"hel\"}}");
+     ignore
+       (RT29.channel_send sideband.RT29.incoming
+          "{\"type\":\"turn.done\",\"turn\":{\"role\":\"user\",\"transcript\":\"hello\"}}");
+     let events = RT29.connection_events connection in
+     let _started = RT29.events_next_event events in
+     let _delta = RT29.events_next_event events in
+     let done_event = RT29.events_next_event events in
+     let transcript_ok =
+       match done_event with
+       | Ok (Some (P.Codex_realtime.Input_transcript_done "hello")) ->
+           RT29.events_take_transcript_tail events
+           = [ { P.Codex_realtime.role = "user"; text = "hello" } ]
+       | _ -> false
+     in
+     let writer = RT29.connection_writer connection in
+     let send_ok =
+       Result.is_ok
+         (RT29.writer_send_conversation_item_create writer
+            (String.make 1200 'x') P.Codex_realtime.User_role)
+       &&
+       (* 1200 bytes chunk into 500+500+200 frames *)
+       (match
+          ( RT29.channel_recv sideband.RT29.outgoing,
+            RT29.channel_recv sideband.RT29.outgoing,
+            RT29.channel_recv sideband.RT29.outgoing )
+        with
+        | Some _, Some _, Some _ -> true
+        | _ -> false)
+     in
+     RT29.writer_close_sideband_input writer;
+     call_ok && v2_rejected && local_ok && url_ok && transcript_ok && send_ok
+     && RT29.registry_count = 64);
+  check "r29 realtime websocket loopback + probe本体"
+    (let listen = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+     Unix.setsockopt listen Unix.SO_REUSEADDR true;
+     Unix.bind listen (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+     Unix.listen listen 4;
+     let port =
+       match Unix.getsockname listen with
+       | Unix.ADDR_INET (_, port) -> port
+       | _ -> assert false
+     in
+     let server_frames = ref [] in
+     let server =
+       Thread.create
+         (fun () ->
+           for _round = 1 to 2 do
+             let fd, _ = Unix.accept listen in
+             let buf = Bytes.create 8192 in
+             let head = ref "" in
+             while
+               not
+                 (let s = !head in
+                  String.length s >= 4
+                  && String.sub s (String.length s - 4) 4 = "\r\n\r\n")
+             do
+               let n = Unix.read fd buf 0 (Bytes.length buf) in
+               head := !head ^ Bytes.sub_string buf 0 n
+             done;
+             let key =
+               String.split_on_char '\n' !head
+               |> List.find_map (fun line ->
+                      let lower = String.lowercase_ascii line in
+                      if
+                        String.length lower > 18
+                        && String.sub lower 0 18 = "sec-websocket-key:"
+                      then
+                        Some
+                          (String.trim
+                             (String.sub line 18 (String.length line - 18)))
+                      else None)
+               |> Option.get
+             in
+             let accept =
+               P.Codex_age.b64_encode_padded
+                 (P.Codex_encoding_utilities.sha1
+                    (key ^ "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+             in
+             let response =
+               Printf.sprintf
+                 "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: %s\r\nx-request-id: req-9\r\nx-reasoning-included: true\r\nopenai-model: gpt-x\r\n\r\n"
+                 accept
+             in
+             ignore (Unix.write fd (Bytes.of_string response) 0 (String.length response));
+             if
+               let first_line =
+                 List.hd (String.split_on_char '\n' !head)
+               in
+               String.length first_line > 17
+               && String.sub first_line 0 17 = "GET /v1/responses"
+             then begin
+               Unix.sleepf 0.05;
+               let close = "\x88\x02\x03\xe8" in
+               ignore (Unix.write fd (Bytes.of_string close) 0 4);
+               Unix.sleepf 0.05;
+               (try Unix.close fd with Unix.Unix_error _ -> ())
+             end
+             else begin
+             (* read one client frame (masked text) *)
+             let frame_head = Bytes.create 2 in
+             let rec read_exact offset len =
+               if offset < len then
+                 let n = Unix.read fd frame_head offset (len - offset) in
+                 read_exact (offset + n) len
+             in
+             (try
+                read_exact 0 2;
+                let len0 = Char.code (Bytes.get frame_head 1) land 0x7f in
+                let len =
+                  if len0 = 126 then begin
+                    let ext = Bytes.create 2 in
+                    let rec read_ext offset =
+                      if offset < 2 then
+                        let n = Unix.read fd ext offset (2 - offset) in
+                        read_ext (offset + n)
+                    in
+                    read_ext 0;
+                    (Char.code (Bytes.get ext 0) lsl 8)
+                    lor Char.code (Bytes.get ext 1)
+                  end
+                  else len0
+                in
+                let mask = Bytes.create 4 in
+                let rec read_mask offset =
+                  if offset < 4 then
+                    let n = Unix.read fd mask offset (4 - offset) in
+                    read_mask (offset + n)
+                in
+                read_mask 0;
+                let payload = Bytes.create len in
+                let rec read_payload offset =
+                  if offset < len then
+                    let n = Unix.read fd payload offset (len - offset) in
+                    read_payload (offset + n)
+                in
+                read_payload 0;
+                let text =
+                  String.mapi
+                    (fun i c ->
+                      Char.chr
+                        (Char.code c
+                         lxor Char.code (Bytes.get mask (i mod 4))))
+                    (Bytes.to_string payload)
+                in
+                server_frames := text :: !server_frames;
+                (* reply session.updated then close normal *)
+                let reply =
+                  "{\"type\":\"session.updated\",\"session\":{\"id\":\"sess-1\",\"instructions\":\"hi\"}}"
+                in
+                let frame =
+                  String.make 1 '\x81'
+                  ^ String.make 1 (Char.chr (String.length reply))
+                  ^ reply
+                in
+                ignore (Unix.write fd (Bytes.of_string frame) 0 (String.length frame));
+                Unix.sleepf 0.05;
+                let close = "\x88\x02\x03\xe8" in
+                ignore (Unix.write fd (Bytes.of_string close) 0 4)
+              with Unix.Unix_error _ -> ());
+             Unix.sleepf 0.05;
+             (try Unix.close fd with Unix.Unix_error _ -> ())
+             end
+           done)
+         ()
+     in
+     let base = Printf.sprintf "http://127.0.0.1:%d/v1" port in
+     let client =
+       RT29.realtime_client_new ~sleep_ms:(fun _ -> ()) (r29_provider base)
+     in
+     let config : P.Codex_realtime.session_config =
+       {
+         instructions = "hi";
+         initial_items = [];
+         delegation_ack_filler = None;
+         model = Some "gpt-realtime-1.5";
+         session_id = Some "sess-1";
+         event_parser = P.Codex_realtime.V1;
+         session_mode = P.Codex_realtime.Conversational;
+         output_modality = P.Codex_realtime.Audio_modality;
+       }
+     in
+     let connect_ok =
+       match RT29.realtime_client_connect client config [] [] with
+       | Error _ -> false
+       | Ok connection -> (
+           match RT29.connection_next_event connection with
+           | Ok
+               (Some
+                  (P.Codex_realtime.Session_updated
+                     { realtime_session_id = "sess-1"; _ })) ->
+               (* server got the session.update initialize frame *)
+               List.exists
+                 (fun frame ->
+                   String.length frame > 20
+                   && String.sub frame 0 20 = "{\"type\":\"session.upd")
+                 !server_frames
+               &&
+               (match RT29.connection_next_event connection with
+                | Ok None -> true
+                | _ -> false)
+           | _ -> false)
+     in
+     let probe_client =
+       B29.responses_websocket_client_new (r29_provider base) B29.dummy_auth
+     in
+     let probe_ok =
+       match
+         B29.probe_handshake probe_client [] []
+           ~immediate_close_timeout_ms:2000L
+       with
+       | Ok probe ->
+           probe.B29.probe_status = 101 && probe.B29.reasoning_included
+           && probe.B29.server_model_present
+           && B29.headers_get probe.B29.probe_headers "x-request-id"
+              = Some "req-9"
+           &&
+           (match probe.B29.immediate_close with
+            | Some close -> close.B29.close_code = "1000"
+            | None -> false)
+       | Error _ -> false
+     in
+     Thread.join server;
+     Unix.close listen;
+     connect_ok && probe_ok);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
