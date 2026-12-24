@@ -211,3 +211,11 @@ status): the last 27 backend/long-tail-note Partial modules
 generic-note modules stay 0, all 300 inventory modules stay
 Partial, 0 backend/long-tail-note modules remain.  Census
 verdicts are complete at 3,419/3,419.
+Deepening round 19 (thread-history builder, MCP catalog
+resolution): second-order executable state machines for
+thread_history.rs (1,974 lines) and codex-mcp catalog.rs (956
+lines) in `codex_appserver_thread_history_builder_semantics.ml` +
+`codex_appserver_mcp_catalog_resolution_semantics.ml`;
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, 0 backend/long-tail-note modules remain, census
+verdicts unchanged at 3,419/3,419.

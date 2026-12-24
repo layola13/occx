@@ -9791,6 +9791,486 @@ for line in sys.stdin:
      && not (D.is_remote_image_url "data:image/png;base64,aGk=")));
 
 
+  (* deepening round 19: executable ThreadHistoryBuilder state
+     machine + MCP catalog resolution (second-order precision on
+     thread_history.rs / catalog.rs) *)
+  (let module H =
+     Codex_appserver.Codex_appserver_thread_history_builder_semantics
+   in
+   let module M =
+     Codex_appserver.Codex_appserver_mcp_catalog_resolution_semantics
+   in
+   check_eq "deepening19 modules transcribed" "2"
+     (string_of_int
+        (List.length H.transcribed_modules
+        + List.length M.transcribed_modules));
+   check_eq "deepening19 upstream lines transcribed" "2930"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0 H.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 M.transcribed_modules));
+   let user_payload message =
+     {
+       H.message;
+       text_elements = [];
+       client_id = None;
+       image_order = [];
+       images = None;
+       image_details = [];
+       file_ids = None;
+       file_id_details = [];
+       local_images = [];
+       local_image_details = [];
+       audio_order = [];
+       audio = None;
+       audio_references = None;
+       local_audio = [];
+       has_complete_image_order = false;
+       has_complete_audio_order = false;
+     }
+   in
+   check "history builder explicit turn ids moderation reasoning append"
+     (let b = H.builder_new () in
+      H.handle_turn_started b ~turn_id:"t1" ~root_turn_id:None
+        ~client_turn_id:None ~started_at:(Some 10);
+      H.handle_user_message b (user_payload "hi");
+      H.handle_agent_message b ~message:"yo"
+        ~moderation_item_id:(Some "mod-1") ~phase:None;
+      H.handle_agent_reasoning b "think";
+      H.handle_agent_reasoning_raw_content b "raw";
+      H.handle_agent_message b ~message:"" ~moderation_item_id:None
+        ~phase:None;
+      H.handle_turn_complete b ~turn_id:"t1" ~error:None
+        ~completed_at:(Some 20) ~duration_ms:(Some 5);
+      match H.builder_finish b with
+      | [ turn ] ->
+          turn.H.metadata.H.status = "completed"
+          && List.map (fun i -> i.H.payload.H.id) turn.H.items
+             = [ "item-1"; "mod-1"; "item-3" ]
+          && (List.nth turn.H.items 2).H.payload.H.summary = [ "think" ]
+          && (List.nth turn.H.items 2).H.payload.H.content = [ "raw" ]
+      | _ -> false);
+   check "history builder implicit close compaction keep empty drop"
+     (let b = H.builder_new () in
+      H.handle_user_message b (user_payload "a");
+      H.handle_user_message b (user_payload "b");
+      List.length (H.builder_finish b) = 2
+      && (let b = H.builder_new () in
+          H.handle_compacted b;
+          H.handle_user_message b (user_payload "a");
+          match H.builder_finish b with
+          | [ turn ] -> List.length turn.H.items = 1
+          | _ -> false)
+      && (let b = H.builder_new () in
+          H.handle_compacted b;
+          match H.builder_finish b with
+          | [ turn ] -> turn.H.items = []
+          | _ -> false)
+      && (let b = H.builder_new () in
+          H.handle_context_compacted b;
+          match H.builder_finish b with
+          | [ turn ] ->
+              List.map (fun i -> i.H.payload.H.kind) turn.H.items
+              = [ "contextCompaction" ]
+          | _ -> false));
+   check "history builder item times first wins idless unknown drop"
+     (let b = H.builder_new () in
+      H.handle_turn_started b ~turn_id:"t1" ~root_turn_id:None
+        ~client_turn_id:None ~started_at:None;
+      let cmd =
+        H.make_item ~id:"cmd" ~kind:"commandExecution" ~status:"inProgress" ()
+      in
+      H.handle_exec_command_begin b ~turn_id:"nope" cmd ~started_at_ms:1;
+      H.handle_exec_command_begin b ~turn_id:"t1" cmd ~started_at_ms:100;
+      H.handle_exec_command_end b ~turn_id:"t1"
+        { cmd with H.status = "completed" } ~completed_at_ms:200;
+      H.handle_item_completed b ~turn_id:"t1" cmd
+        ~started_at_ms:(Some 50) ~completed_at_ms:0 ~plan_text_empty:false
+        ~has_environment_id:false;
+      H.handle_guardian_assessment b ~turn_id:"t1" ~status:"approved"
+        ~item:(Some (H.make_item ~id:"g1" ~kind:"commandExecution" ()))
+        ~started_at_ms:1 ~completed_at_ms:(Some 2);
+      H.handle_guardian_assessment b ~turn_id:"" ~status:"denied"
+        ~item:(Some (H.make_item ~id:"g2" ~kind:"commandExecution" ()))
+        ~started_at_ms:0 ~completed_at_ms:None;
+      List.length b.H.warnings = 1
+      &&
+      match H.builder_finish b with
+      | [ turn ] -> (
+          match turn.H.items with
+          | [ cmd_item; guardian ] ->
+              cmd_item.H.started_at_ms = Some 100
+              && cmd_item.H.completed_at_ms = Some 200
+              && guardian.H.payload.H.status = "declined"
+              && guardian.H.started_at_ms = None
+          | _ -> false)
+      | _ -> false);
+   check "history builder abort complete targeting fallbacks"
+     (let b = H.builder_new () in
+      H.handle_turn_started b ~turn_id:"t1" ~root_turn_id:None
+        ~client_turn_id:None ~started_at:None;
+      H.handle_turn_complete b ~turn_id:"other" ~error:None
+        ~completed_at:None ~duration_ms:None;
+      let after_fallback =
+        match H.turn_snapshot b "t1" with
+        | Some turn -> turn.H.metadata.H.status = "completed"
+        | None -> false
+      in
+      H.handle_turn_aborted b ~turn_id:(Some "t1") ~error:None
+        ~completed_at:None ~duration_ms:None;
+      let aborted_finished =
+        match H.turn_snapshot b "t1" with
+        | Some turn -> turn.H.metadata.H.status = "interrupted"
+        | None -> false
+      in
+      H.handle_turn_started b ~turn_id:"t2" ~root_turn_id:None
+        ~client_turn_id:None ~started_at:None;
+      H.handle_turn_aborted b ~turn_id:(Some "nope") ~error:None
+        ~completed_at:None ~duration_ms:None;
+      after_fallback && aborted_finished
+      && H.active_turn_id b = Some "t2"
+      && H.active_turn_id_if_explicit b = Some "t2"
+      && H.active_turn_position b = Some 1);
+   check "history builder rollback reseed and change coalescing"
+     (let b = H.builder_new () in
+      List.iter
+        (fun id ->
+          H.handle_turn_started b ~turn_id:id ~root_turn_id:None
+            ~client_turn_id:None ~started_at:None;
+          H.handle_user_message b (user_payload id);
+          H.handle_turn_complete b ~turn_id:id ~error:None
+            ~completed_at:None ~duration_ms:None)
+        [ "t1"; "t2"; "t3" ];
+      let changes =
+        H.collect_changes b (fun b -> H.handle_thread_rollback b ~num_turns:2)
+      in
+      changes.H.removed_turn_ids = [ "t2"; "t3" ]
+      && b.H.next_item_index = 2
+      && List.length (H.builder_finish b) = 1
+      && (let acc = H.accumulator_new () in
+          let item_change text =
+            {
+              H.change_turn_id = "t2";
+              H.change_item =
+                {
+                  H.payload =
+                    H.make_item ~id:"i1" ~kind:"agentMessage" ~text ();
+                  H.started_at_ms = None;
+                  H.completed_at_ms = None;
+                };
+            }
+          in
+          H.accumulator_push acc
+            {
+              H.empty_change_set with
+              H.changed_items = [ item_change "old" ];
+            };
+          H.accumulator_push acc
+            {
+              H.changed_items = [ item_change "new" ];
+              H.changed_turns = [];
+              H.removed_turn_ids = [ "t2" ];
+            };
+          match (H.accumulator_finish acc).H.changed_items with
+          | [ only ] -> only.H.change_item.H.payload.H.text = "new"
+          | _ -> false));
+   check "history builder item index threshold duplicates removal"
+     (let index = H.item_index_new () in
+      let items =
+        List.fold_left
+          (fun items i ->
+            H.index_push index items
+              (H.make_item
+                 ~id:(if i = 0 || i = 5 then "dup" else Printf.sprintf "i%d" i)
+                 ~kind:"agentMessage" ()))
+          []
+          (List.init 33 Fun.id)
+      in
+      H.index_position index items "dup" = Some 0
+      && index.H.positions <> None
+      && (let kept = H.index_remove index items "dup" in
+          List.length kept = 31 && index.H.positions = None)
+      && (let index = H.item_index_new () in
+          let items, _ =
+            H.index_upsert index []
+              (H.make_item ~id:"a" ~kind:"plan" ~text:"v1" ())
+          in
+          let items, stored =
+            H.index_upsert index items
+              (H.make_item ~id:"a" ~kind:"plan" ~text:"v2" ())
+          in
+          List.length items = 1 && stored.H.text = "v2"));
+   check "history builder user inputs ordering and fallbacks"
+     (let payload =
+        {
+          (user_payload "  ") with
+          H.text_elements = [ "el" ];
+          H.image_order = [ "file"; "inline"; "file" ];
+          H.images = Some [ "i1" ];
+          H.file_ids = Some [ "f1"; "f2" ];
+          H.local_images = [ "/tmp/x.png" ];
+          H.audio = Some [ "au1" ];
+          H.audio_references = Some [ "ref1" ];
+          H.local_audio = [ "/tmp/a.wav" ];
+          H.has_complete_image_order = true;
+        }
+      in
+      H.build_user_inputs payload
+      = [
+          H.Text_input "  ";
+          H.Image_input ("file:f1", None);
+          H.Image_input ("inline:i1", None);
+          H.Image_input ("file:f2", None);
+          H.Local_image_input ("/tmp/x.png", None);
+          H.Audio_input "ref1";
+          H.Local_audio_input "/tmp/a.wav";
+        ]
+      && H.build_user_inputs (user_payload " ") = []
+      && H.build_user_inputs
+           {
+             (user_payload "x") with
+             H.image_order = [ "inline"; "inline"; "file" ];
+             H.images = Some [ "i1" ];
+             H.file_ids = Some [ "f1" ];
+             H.has_complete_image_order = true;
+           }
+         = [
+             H.Text_input "x";
+             H.Image_input ("inline:i1", None);
+             H.Image_input ("file:f1", None);
+           ]);
+   check "history builder materialized admission review creation collab wait"
+     (let b = H.builder_new () in
+      H.handle_entered_review_mode b ~turn_id:(Some "rev") ~item_id:None
+        ~user_facing_hint:None;
+      H.handle_exited_review_mode b ~turn_id:(Some "rev")
+        ~item_id:(Some "exit") ~review_output:None;
+      let review_ok =
+        match H.builder_finish b with
+        | [ turn ] ->
+            List.map (fun i -> i.H.payload.H.text) turn.H.items
+            = [ "Review requested."; H.review_fallback_message ]
+        | _ -> false
+      in
+      let b = H.builder_new () in
+      H.handle_collab_waiting_begin b ~call_id:"w" ~sender:"s"
+        ~receivers:[ "b"; "a" ] ~started_at_ms:5;
+      H.handle_collab_waiting_end b ~call_id:"w" ~sender:"s"
+        ~statuses:[ ("b", "errored"); ("a", "completed") ]
+        ~completed_at_ms:9;
+      H.handle_collab_waiting_end b ~call_id:"w" ~sender:"s"
+        ~statuses:[ ("a", "completed") ] ~completed_at_ms:10;
+      review_ok
+      && not
+           (H.materialized_should_upsert ~kind:"plan" ~plan_text_empty:true
+              ~has_environment_id:false)
+      && H.materialized_should_upsert ~kind:"imageView" ~plan_text_empty:false
+           ~has_environment_id:true
+      && not
+           (H.materialized_should_upsert ~kind:"agentMessage"
+              ~plan_text_empty:false ~has_environment_id:false)
+      &&
+      match H.builder_finish b with
+      | [ turn ] -> (
+          match turn.H.items with
+          | [ wait ] ->
+              wait.H.payload.H.status = "failed"
+              && wait.H.payload.H.content = [ "a"; "b" ]
+              && wait.H.completed_at_ms = Some 9
+          | _ -> false)
+      | _ -> false);
+   check "mcp catalog precedence tiers and key scoping"
+     (let attribution = M.attribution_new "p1" "P1" in
+      let env_config =
+        { M.config_default with M.environment_id = "e1" }
+      in
+      let build_with registrations =
+        let builder = M.builder_new () in
+        M.set_exposure builder M.Environment_qualified;
+        List.iter (M.register builder) registrations;
+        M.build builder
+      in
+      let plugin0 =
+        M.from_plugin "s" attribution 0 env_config
+      in
+      let plugin1 = M.from_plugin "s" attribution 1 env_config in
+      let winner_source catalog =
+        Option.map
+          (fun s -> s.M.resolved_source)
+          (M.server catalog (M.in_environment "e1" "s"))
+      in
+      winner_source (build_with [ plugin1; plugin0 ]) = Some (M.Plugin attribution)
+      && (M.from_config "s" env_config).M.key = M.unscoped "s"
+      && (M.from_executor_config "s" env_config).M.key
+         = M.in_environment "e1" "s"
+      && (M.from_selected_plugin "s" attribution 0
+            ~source_environment_id:"e1"
+            { env_config with M.transport_http = true })
+           .M.credential_policy
+         = M.Executor_only
+      && (M.from_selected_plugin "s" attribution 0
+            ~source_environment_id:"e1" env_config)
+           .M.credential_policy
+         = M.Host_fallback_allowed
+      && M.compare_precedence (M.Extension_precedence 2)
+           (M.Extension_precedence 1)
+         > 0
+      && M.compare_precedence (M.Plugin_precedence 0)
+           (M.Plugin_precedence 1)
+         > 0);
+   check "mcp catalog legacy executor preservation and override"
+     (let attribution = M.attribution_new "p1" "P1" in
+      let cfg env = { M.config_default with M.environment_id = env } in
+      let legacy registrations =
+        let builder = M.builder_new () in
+        List.iter (M.register builder) registrations;
+        M.build builder
+      in
+      let plugin_e1 = M.from_plugin "s" attribution 0 (cfg "e1") in
+      let executor_e1 = M.from_executor_config "s" (cfg "e1") in
+      let executor_e2 = M.from_executor_config "s" (cfg "e2") in
+      let source_of catalog =
+        Option.map
+          (fun s -> s.M.resolved_source)
+          (M.server_by_name catalog "s")
+      in
+      source_of (legacy [ plugin_e1; executor_e2 ]) = Some (M.Plugin attribution)
+      && source_of (legacy [ plugin_e1; executor_e1 ]) = Some M.Config
+      && source_of (legacy [ executor_e1; executor_e2 ]) = Some M.Config
+      && (let builder = M.builder_new () in
+          M.set_exposure builder M.Environment_qualified;
+          M.register builder plugin_e1;
+          M.register builder (M.from_config "s" (cfg "local"));
+          let catalog = M.build builder in
+          M.server catalog (M.in_environment "e1" "s") = None
+          && M.server catalog (M.unscoped "s") <> None));
+   check "mcp catalog conflicts same tier outcome"
+     (let attribution = M.attribution_new "p1" "P1" in
+      let cfg = { M.config_default with M.environment_id = "e1" } in
+      let builder = M.builder_new () in
+      M.set_exposure builder M.Environment_qualified;
+      M.register builder (M.from_plugin "s" attribution 1 cfg);
+      M.register builder (M.from_plugin "s" attribution 0 cfg);
+      M.register builder (M.from_config "s" M.config_default);
+      let catalog = M.build builder in
+      match catalog.M.catalog_conflicts with
+      | [ conflict ] ->
+          conflict.M.outcome = M.Register_action M.Config
+          && List.length conflict.M.contenders = 2
+      | _ -> false);
+   check "mcp catalog disabled veto requirements and ema"
+     (let builder = M.builder_new () in
+      M.register builder
+        (M.from_config "s"
+           {
+             M.config_default with
+             M.enabled = false;
+             M.disabled_reason = Some (M.Requirements "mdm");
+           });
+      let catalog = M.build builder in
+      let rebuilt_builder = M.to_builder catalog in
+      rebuilt_builder.M.actions <- [];
+      M.register rebuilt_builder
+        (M.from_extension "s" "ext" 0 M.config_default);
+      let rebuilt = M.build rebuilt_builder in
+      let extension_disabled =
+        match M.server_by_name rebuilt "s" with
+        | Some server ->
+            (not server.M.resolved_config.M.enabled)
+            && server.M.resolved_config.M.disabled_reason
+               = Some (M.Requirements "mdm")
+        | None -> false
+      in
+      let ema_builder = M.builder_new () in
+      M.register ema_builder
+        (M.from_plugin "ema" (M.attribution_new "p" "P") 0
+           { M.config_default with M.auth_ema = true });
+      let ema_catalog = M.build ema_builder in
+      extension_disabled
+      && catalog.M.catalog_requirements_disabled = [ ("s", "mdm") ]
+      && (match M.server_by_name ema_catalog "ema" with
+          | Some server -> not server.M.resolved_config.M.enabled
+          | None -> false)
+      && not (List.mem "ema" ema_catalog.M.catalog_disabled_names)
+      && (let builder = M.builder_new () in
+          M.enable_ema builder "idp";
+          M.register builder
+            (M.from_config "ema"
+               {
+                 M.config_default with
+                 M.auth_ema = true;
+                 M.ema_resolves = true;
+               });
+          match M.server_by_name (M.build builder) "ema" with
+          | Some server -> server.M.resolved_config.M.enabled
+          | None -> false));
+   check "mcp catalog environment authority gating"
+     (let attribution = M.attribution_new "p1" "P1" in
+      let builder = M.builder_new () in
+      M.register builder (M.from_plugin "plug" attribution 0 M.config_default);
+      M.register builder
+        (M.from_selected_plugin "sel" attribution 0
+           ~source_environment_id:"local" M.config_default);
+      M.register builder
+        (M.from_hosted_apps "host" 0 M.config_default);
+      let catalog =
+        M.build_with_environment_authority builder (fun _ ->
+            M.Selected_plugins_only)
+      in
+      let enabled name =
+        Option.map
+          (fun s -> s.M.resolved_config.M.enabled)
+          (M.server_by_name catalog name)
+      in
+      enabled "plug" = Some false
+      && enabled "sel" = Some true
+      && enabled M.codex_apps_mcp_server_name = Some true
+      && not
+           (M.authority_allows
+              (M.Restricted { M.servers = Some []; M.plugins = None })
+              (M.from_plugin "x" attribution 0 M.config_default))
+      && M.authority_allows
+           (M.Restricted { M.servers = None; M.plugins = None })
+           (M.from_config "x" M.config_default));
+   check "mcp catalog legacy projection and materialized rebuild"
+     (let attribution = M.attribution_new "p1" "P1" in
+      let cfg env = { M.config_default with M.environment_id = env } in
+      let builder = M.builder_new () in
+      M.set_exposure builder M.Environment_qualified;
+      M.register builder (M.from_plugin "s" attribution 0 (cfg "e1"));
+      M.register builder (M.from_plugin "s" attribution 1 (cfg "e2"));
+      let catalog = M.build builder in
+      List.length catalog.M.servers = 2
+      && List.length (M.configured_servers catalog) = 1
+      && M.resolve_server_key catalog "s" (Some "e2")
+         = M.in_environment "e2" "s"
+      && (match
+            M.with_materialized_servers catalog
+              [ ("missing", M.config_default) ]
+          with
+          | Error message -> message = M.materialized_panic
+          | Ok _ -> false)
+      && (let builder = M.builder_new () in
+          M.register builder
+            (M.with_request_auth_provider
+               (M.from_config "s" M.config_default)
+               "auth");
+          let catalog = M.build builder in
+          match
+            M.with_materialized_servers catalog
+              [
+                ( "s",
+                  { M.config_default with M.transport = "http" } );
+              ]
+          with
+          | Ok rebuilt -> (
+              match M.server_by_name rebuilt "s" with
+              | Some server ->
+                  (not server.M.resolved_config.M.enabled)
+                  && server.M.resolved_request_auth_provider = None
+              | None -> false)
+          | Error _ -> false)));
+
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

@@ -5128,3 +5128,43 @@ wire semantics):
   build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
   --build-dir ~/workspace/.build-appserver
   occx/lib/appserver/codex_selftest.exe` (independent build dir).
+
+### Completeness deepening round 19 (thread-history builder, MCP catalog resolution)
+
+- Second-order precision on 2 already-Partial modules (2,930
+  upstream lines) whose earlier coverage was decision predicates:
+  the executable `ThreadHistoryBuilder` state machine in
+  `codex_appserver_thread_history_builder_semantics.ml`
+  (app-server-protocol thread_history: pending/finished turns,
+  lazy 32-item TurnItemIndex with duplicate-first resolution,
+  first-wins item times, change-set recording with post-hoc time
+  refresh and batch coalescing incl. removal-before-change order,
+  every legacy handler's routing/status/time rules, implicit-turn
+  closing, compaction retention, abort/complete targeting,
+  rollback reseeding, build_user_inputs ordering with
+  missing-entry counter retention and audio reference preference)
+  and executable MCP catalog resolution in
+  `codex_appserver_mcp_catalog_resolution_semantics.ml`
+  (codex-mcp catalog: source precedence tiers with reverse plugin
+  order, key scoping by source/credential policy, selected-plugin
+  HTTP credential authority, environment-authority gating incl.
+  restricted server/package policy, stable-sort winners in both
+  exposure modes, legacy first-executor preservation, scoped
+  override removal, same-tier conflicts, disabled name vetoes,
+  requirements denials with trusted-Apps exemption, EMA admission
+  without veto persistence, legacy name projection, materialized
+  rebuild with credential retarget refusal).  Live rollout
+  storage, MCP connections/OAuth and config loading remain
+  pending.  ococ overlap registered only (no linking).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 2 of them moved
+  to deepening-round-19 executable-state-machine notes; 0
+  backend/long-tail-note modules remain.
+- Census verdicts: unchanged at 3,419 of 3,419 registered (1,156
+  consistent via selftest pins, 2,263 blocked with concrete
+  live-backend/platform reasons, 0 real differences); this round
+  deepens already-verdicted surface, no verdict changes.
+- Selftest: 516 checks, 0 failures (16 new deepening19 pins);
+  build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
+  --build-dir ~/workspace/.build-appserver
+  occx/lib/appserver/codex_selftest.exe` (independent build dir).
