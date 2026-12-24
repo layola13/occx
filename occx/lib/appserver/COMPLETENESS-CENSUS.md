@@ -109,12 +109,18 @@ thread_processor, protocol common).
 - 300 inventory modules stay Partial (deep/live backends pending
   per COVERAGE.md); the 48 module-census modules are registered
   with public-item surface only.
+Deepening round 8 (thread_processor, protocol common): the last
+2 generic-note modules (12,197 lines) transcribed in
+`codex_appserver_thread_main_processor_semantics.ml` +
+`codex_appserver_protocol_common_semantics.ml`; generic-note
+modules 2 (12,197 lines) -> 0.
+
 - The 3,419 tests registered here have assertion class only;
-  deepening rounds 2-7 registered 1,019 verdicts in
-  `codex_appserver_census_verdict_registry.ml` (240 consistent via
-  selftest pins, 779 blocked with concrete live-backend/platform
-  reasons, 0 real differences; round 7 added 179: 39 consistent,
-  140 blocked).  The remaining 2,400 entries
+  deepening rounds 2-8 registered 1,137 verdicts in
+  `codex_appserver_census_verdict_registry.ml` (261 consistent via
+  selftest pins, 876 blocked with concrete live-backend/platform
+  reasons, 0 real differences; round 8 added 118: 21 consistent,
+  97 blocked).  The remaining 2,282 entries
   have no verdict yet.
 - Non-`.rs` upstream assets (fixtures/goldens/schemas) are out of
   this census; schema goldens remain tracked in DIFFERENTIAL-SCAN.

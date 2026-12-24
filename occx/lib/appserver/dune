@@ -58,6 +58,8 @@
   codex_appserver_protocol_v2_item_semantics
   codex_appserver_protocol_v2_thread_semantics
   codex_appserver_bespoke_event_handling_semantics
+  codex_appserver_thread_main_processor_semantics
+  codex_appserver_protocol_common_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

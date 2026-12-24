@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "1019"
+   check_eq "census verdicts registered" "1137"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 240 && V.blocked_count = 779
+     (V.consistent_count = 261 && V.blocked_count = 876
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -6257,6 +6257,282 @@ for line in sys.stdin:
       && B.exec_approval_params_blanked ~has_network_context:true
       && B.network_closed_channel_abandon ~channel_closed:true
            ~still_pending:false));
+
+  (* deepening round 8: thread_processor + protocol common, the last
+     generic-note Partial modules *)
+  (let module P =
+     Codex_appserver.Codex_appserver_thread_main_processor_semantics
+   in
+   let module C =
+     Codex_appserver.Codex_appserver_protocol_common_semantics
+   in
+   check_eq "deepening8 modules transcribed" "2"
+     (string_of_int
+        (List.length P.transcribed_modules
+        + List.length C.transcribed_modules));
+   check_eq "deepening8 upstream lines transcribed" "12197"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0 P.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 C.transcribed_modules));
+   check "common definition tables complete"
+     (List.length C.client_request_defs = 200
+      && List.length C.server_request_defs = 10
+      && List.length C.server_notification_defs = 90
+      && C.client_notification_defs = [ ("Initialized", "initialized", None) ]
+      && (match C.client_request_by_wire "thread/start" with
+          | Some d ->
+              d.C.variant = "ThreadStart" && d.C.inspect_params
+              && d.C.experimental_reason = None
+          | None -> false)
+      && (match C.server_request_by_wire "applyPatchApproval" with
+          | Some d -> d.C.s_variant = "ApplyPatchApproval"
+          | None -> false)
+      && (match C.server_notification_by_wire "account/login/completed" with
+          | Some d -> d.C.n_variant = "AccountLoginCompleted"
+          | None -> false));
+   check "common auth mode and experimental gates"
+     (C.message_board_client_name = "codex_message_board"
+      && C.auth_mode_of_wire "chatgptAuthTokens" = Some "ChatgptAuthTokens"
+      && C.auth_mode_of_wire "apikey" = Some "ApiKey"
+      && C.has_chatgpt_account "PersonalAccessToken"
+      && not (C.has_chatgpt_account "AgentIdentity")
+      && C.uses_codex_backend "Headers"
+      && not (C.uses_codex_backend "BedrockApiKey")
+      && List.mem "environment/add" C.experimental_client_wires
+      && List.mem "thread/settings/updated"
+           C.experimental_notification_wires
+      && not (List.mem "thread/goal/updated" C.experimental_notification_wires)
+      && List.length C.experimental_method_entries = 200);
+   check "common serialization scope resolution"
+     (let resolve wire ~field ~optional_field ~path =
+        match C.client_request_by_wire wire with
+        | Some d ->
+            C.resolve_serialization_scope d ~field ~optional_field ~path
+        | None -> C.Scope_none
+      in
+      resolve "thread/section/move" ~field:"t1" ~optional_field:None
+        ~path:None
+      = C.Thread "t1"
+      && resolve "thread/resume" ~field:"" ~optional_field:None
+           ~path:(Some "/tmp/r.jsonl")
+         = C.Thread_path "/tmp/r.jsonl"
+      && resolve "thread/resume" ~field:"" ~optional_field:None ~path:None
+         = C.Thread ""
+      && resolve "initialize" ~field:"" ~optional_field:None ~path:None
+         = C.Scope_none
+      && (match C.client_request_by_wire "config/value/write" with
+          | Some d ->
+              C.serialization_global_key d = Some "config"
+              && not (C.has_generated_payload_from d)
+          | None -> false));
+   check "common jsonrpc conversion and envelope"
+     (C.client_request_jsonrpc_object ~id:(J.int 1) ~method_:"thread/start"
+        ~params:None
+      = J.Object [ ("id", J.int 1); ("method", J.String "thread/start") ]
+      && C.payload_into_client_response_variant "FsReadFileBytes"
+         = Some "FsReadFile"
+      && C.payload_into_client_response_variant "InterruptConversation" = None
+      && C.server_response_method_of_json (J.Object []) = "<unknown>"
+      && C.fuzzy_file_search_params_fields
+         = [ "query"; "roots"; "cancellation_token" ]
+      && C.envelope_emitted_at_ms_of_json
+           (C.envelope_json
+              ~notification_fields:[ ("method", J.String "error") ]
+              ~emitted_at_ms:(Some 42))
+         = Some 42
+      && C.envelope_emitted_at_ms_of_json (J.Object []) = None);
+   check "thread processor constants and page sizes"
+     (P.thread_list_page_size None = 25
+      && P.thread_list_page_size (Some 0) = 1
+      && P.thread_list_page_size (Some 500) = 100
+      && P.thread_turns_page_size None = 25
+      && P.thread_items_page_size (Some 101) = 100
+      && P.thread_search_occurrences_page_size None = 50
+      && P.thread_search_occurrences_page_size (Some 999) = 250
+      && List.length P.dispatch_table = 33
+      && P.thread_read_deprecation ~include_turns:true
+           ~history_mode:"paginated"
+      && not
+           (P.thread_read_deprecation ~include_turns:false
+              ~history_mode:"paginated"));
+   check "thread dynamic tool validation"
+     (let tool name =
+        { P.tool_name = name; defer_loading = false; input_schema_ok = true }
+      in
+      P.validate_dynamic_tools [ P.Function_tool (tool "ok_tool-1") ] = Ok ()
+      && (match P.validate_dynamic_tools [ P.Function_tool (tool "mcp__x") ] with
+          | Error "dynamic tool name is reserved: mcp__x" -> true
+          | _ -> false)
+      && (match
+            P.validate_dynamic_tools
+              [ P.Function_tool (tool "a"); P.Function_tool (tool "a") ]
+          with
+          | Error "duplicate dynamic tool name: a" -> true
+          | _ -> false)
+      && (match
+            P.validate_dynamic_tools
+              [
+                P.Namespace_tool
+                  {
+                    namespace_name = "web";
+                    namespace_description = "d";
+                    namespace_tools = [ tool "a" ];
+                  };
+              ]
+          with
+          | Error msg ->
+              msg
+              = "dynamic tool namespace collides with a reserved Responses \
+                 API namespace: web"
+          | Ok () -> false)
+      && (match
+            P.validate_dynamic_tools
+              [
+                P.Function_tool
+                  {
+                    P.tool_name = "a";
+                    defer_loading = true;
+                    input_schema_ok = true;
+                  };
+              ]
+          with
+          | Error "deferred dynamic tool must include a namespace: a" -> true
+          | _ -> false));
+   check "thread resume mismatch and merge decisions"
+     (let req =
+        {
+          P.model = Some "m2";
+          model_provider = None;
+          service_tier = None;
+          cwd = None;
+          approval_policy = None;
+          approvals_reviewer = None;
+          sandbox = Some "danger-full-access";
+          permissions_present = true;
+          personality = None;
+          config_present = true;
+          base_instructions_present = false;
+          developer_instructions_present = false;
+        }
+      in
+      let snap =
+        {
+          P.active_model = "m1";
+          active_model_provider = "openai";
+          active_service_tier = None;
+          selected_service_tier = None;
+          active_cwd = "/work";
+          active_approval_policy = "on-request";
+          active_approvals_reviewer = "user";
+          active_sandbox_label = "external-sandbox";
+          active_permission_profile = "prof";
+          active_personality = None;
+        }
+      in
+      P.collect_resume_override_mismatches req snap
+      = [
+          "model requested=m2 active=m1";
+          "permissions override was provided and ignored while running; \
+           active=prof";
+          "config overrides were provided and ignored while running";
+        ]
+      && P.merge_persisted_resume_decision ~typesafe_provider:false
+           ~request_keys:[ "model" ] ~has_model_override:true
+         = (true, false)
+      && P.apply_persisted_permission_decision
+           ~has_permission_override:false
+           ~request_keys:[ "sandbox_workspace_write.network_access" ]
+         = (true, false)
+      && P.has_model_resume_override ~typesafe_model:false
+           ~typesafe_provider:false ~request_keys:[ "model_reasoning_effort" ]);
+   check "thread list search and relation validation"
+     (P.parse_thread_list_ids_gate ~kind:"included" 101
+      = Error "includedThreadIds accepts at most 100 entries"
+      && P.relation_filter_decision ~parent:true ~ancestor:true
+           ~attached:false ~attached_supported:true ~include_attached:false
+         = Error "parentThreadId and ancestorThreadId are mutually exclusive"
+      && P.relation_filter_decision ~parent:false ~ancestor:false
+           ~attached:false ~attached_supported:false ~include_attached:true
+         = Ok P.Include_attached
+      && P.default_sort_direction "sectionPosition" = "asc"
+      && P.default_sort_direction "createdAt" = "desc"
+      && P.backwards_cursor_section ~position:(Some 3) ~direction:"desc"
+           ~thread_id:"t1"
+         = Some "2|t1"
+      && P.backwards_cursor_timestamp_ms ~timestamp_ms:100 ~direction:"asc"
+         = 101
+      && P.thread_search_term ~streaming:false "  hi " = Ok "hi"
+      && P.thread_search_term ~streaming:false "  "
+         = Error "thread/search requires a non-empty searchTerm");
+   check "thread archive metadata section shell gates"
+     (P.archive_order "root" [ "a"; "b"; "c" ] = [ "root"; "c"; "b"; "a" ]
+      && P.archive_prepare_order [ "root"; "a"; "b" ] = [ "root"; "b"; "a" ]
+      && P.elicitation_response 2 = (2, true)
+      && P.normalize_thread_name "  " = Error "thread name must not be empty"
+      && P.git_info_gate ~sha:None ~branch:None ~origin_url:None
+         = Error "gitInfo must include at least one field"
+      && P.metadata_project_update (Some "") = Some None
+      && P.normalize_git_field ~name:"gitInfo.sha" (Some (Some " abc "))
+         = Ok (Some (Some "abc"))
+      && P.section_move_gate ~section_id:None ~before_thread_id_present:true
+         = Error "beforeThreadId requires a non-null sectionId"
+      && P.shell_command_gate "  " = Error "command must not be empty"
+      && (match P.shell_timeout_gate (Some (-1)) with
+          | Error msg ->
+              msg
+              = "thread/shellCommand timeoutMs must be non-negative, got -1"
+          | Ok _ -> false)
+      && P.thread_revert_gate ~ephemeral:true ~history_mode:"paginated"
+         = Error "ephemeral threads do not support thread/revert");
+   check "thread turns and terminals pagination"
+     ((match
+        P.paginate_thread_turns [ "t1"; "t2"; "t3" ] ~anchor:None
+          ~limit:(Some 2) ~direction:"desc"
+      with
+      | Ok page ->
+          page.P.page_turn_ids = [ "t3"; "t2" ]
+          && page.P.next_cursor
+             = Some "{\"turnId\":\"t2\",\"includeAnchor\":false}"
+          && page.P.backwards_cursor
+             = Some "{\"turnId\":\"t3\",\"includeAnchor\":true}"
+      | Error _ -> false)
+     && (match
+           P.paginate_thread_turns [ "t1" ]
+             ~anchor:(Some ("gone", false)) ~limit:None ~direction:"asc"
+         with
+         | Error "invalid cursor: anchor turn is no longer present" -> true
+         | _ -> false)
+     && P.paginate_background_terminals [ "1"; "5"; "9" ]
+          ~cursor:(Some "5") ~limit:(Some 1)
+        = Ok ([ "9" ], None)
+     && P.normalize_turn_status ~thread_active:false
+          ~turn_status:"inProgress"
+        = "interrupted"
+     && P.normalize_turn_status ~thread_active:true ~turn_status:"inProgress"
+        = "inProgress");
+   check "thread error mapping and stored defaults"
+     (P.unsupported_thread_store_operation "projects"
+      = ("method_not_found", "projects is not supported yet")
+      && P.core_thread_write_error ~operation:"archive" "thread_not_found"
+         = ("invalid_request", "thread not found: ")
+      && P.not_materialized_error ~surface:"turns_list" "t1"
+         = "thread t1 is not materialized yet; thread/turns/list is \
+            unavailable before first user message"
+      && P.model_provider_fallback ~stored:"" ~fallback:"openai" = "openai"
+      && P.display_thread_title ~mode:"legacy" ~preview:"hi"
+           ~stored:(Some "hi")
+         = None
+      && P.display_thread_title ~mode:"paginated" ~preview:"hi"
+           ~stored:(Some "hi")
+         = Some "hi"
+      && P.defer_images_effective ~requested:true ~is_nfs:(Some true) = false
+      && P.thread_items_read_gate 0
+         = Error "itemIds must contain 1 to 100 IDs"
+      && P.thread_start_gate ~isolated_dynamic_tools:false ~has_base:false
+           ~has_developer:false ~paginated_requested:false
+           ~supports_paginated:false ~sandbox_present:true
+           ~permissions_present:true ~project_id:None
+         = Error "`permissions` cannot be combined with `sandbox`"));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

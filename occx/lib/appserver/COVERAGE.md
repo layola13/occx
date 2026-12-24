@@ -4566,3 +4566,42 @@ wire semantics):
   build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`
   (independent build dir under ~/.cache, TMPDIR under ~/.cache;
   /tmp tmpfs full).
+
+### Completeness deepening round 8 (thread_processor, protocol common)
+
+- The last 2 generic-note Partial modules (12,197 upstream lines)
+  now have behavioral transcription:
+  `codex_appserver_thread_main_processor_semantics.ml`
+  (thread_processor) and
+  `codex_appserver_protocol_common_semantics.ml` (protocol common).
+  Dispatch/response-notification ordering for all 33 thread methods,
+  start/resume/fork/revert gates, resume override mismatch list and
+  persisted merge/permission decisions, full dynamic-tool validation
+  (identifier/reserved/duplicate/deferred/schema), archive subtree
+  ordering, elicitation counter, set-name/metadata/git/section/shell
+  validation, list/search relation filters and backwards cursors,
+  turns/terminals/loaded pagination, defer-output rules, store/core
+  error mapping and stored-thread defaults; AuthMode wire/predicates,
+  the complete definition macro tables (200 client requests with
+  params/response/experimental/inspect_params/serialization/manual
+  conversion/stable-experimental schema split, 10 server requests,
+  90 server notifications, 1 client notification),
+  serialization-scope resolution, experimental gate precedence,
+  JSON-RPC conversion shapes, fuzzy-search wire fields (snake_case
+  params) and the notification envelope.  Live core thread manager,
+  thread store (sqlite/rollout), watch/listener tasks and schema/TS
+  export execution remain pending.  Overlap registered only: wire
+  names overlap `codex_methods.ml`; thread shapes overlap
+  `codex_thread_store.ml`/`codex_processors.ml`; no ococ code linked.
+- Generic-note Partial modules: 2 (12,197 upstream lines) -> 0.
+  All 300 inventory modules remain Partial (live backends pending).
+- Census verdicts: 1,019 -> 1,137 of 3,419 registered (261
+  consistent via selftest pins, 876 blocked with concrete
+  live-backend/platform reasons, 0 real differences); 118 new this
+  round (21 consistent, 97 blocked) across all 63 protocol-common
+  entries and thread archive/start/name/metadata/shell/summary/
+  memory/search/fork/experimental-api entries.  The remaining 2,282
+  census entries stay verdict-less.
+- Selftest: 359 checks, 0 failures (13 new deepening8 pins);
+  build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`
+  (independent build dir under ~/.cache).
