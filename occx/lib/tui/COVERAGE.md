@@ -4401,3 +4401,68 @@ app_server_session.rs 104 (mostly inline tests now).
 ococ overlap registered only (tui_input/tui_dialog/
 tui_message/mini shapes named in module headers); no
 replacement. Only occx/lib/tui/ files changed.
+
+### Body-implementation round six (tui line, 2026-12-24)
+
+Completeness deepening round five: 356 more registered
+declarations moved to semantic 1:1 bodies -- whole
+non-test bodies of the largest remaining main-path
+clusters (inline-test modules stay registered); registry
+entries removed, residual 12,111 -> 11,755 of 25,710
+(12,060 name-present before + 1,895 body + 11,755
+residual). New modules (semantic names, each <= 2000
+lines, 7,054 lines total):
+
+- codex_keymap_chord_context_surface (keymap/chords.rs,
+  67: context-set flags/gating incl. contains_action and
+  voice-toggle conflicts, chord construction from config
+  with g g defaults and leader cap, hints, pending
+  visibility 350ms/1s, dispatch tokens F25..F255, reserved
+  stroke validation wording).
+- codex_app_server_session_surface (app_server_session.rs,
+  55: typed thread/turn/goal/review/skills request
+  wrappers with upstream error wrapping, automatic naming
+  gates, start/resume/fork params, permission-profile
+  projection, session-state decoding, rate-limit
+  snapshots).
+- codex_onboarding_auth_surface (onboarding/auth.rs, 43:
+  sign-in states/options, pick-mode/success/api-key render
+  copy, api-key entry/paste handling, login lifecycle and
+  notifications) and codex_onboarding_screen_surface
+  (onboarding/onboarding_screen.rs, 28: step state,
+  animation suppression, event-loop transitions, trust
+  persistence).
+- codex_keymap_runtime_surface (keymap.rs, 40: per-context
+  binding tables in upstream field order, hint lookup,
+  list dispatch, base-layout fallback, image-paste gating,
+  binding-spec resolution) and
+  codex_app_event_routing_surface (app.rs, 33: collab
+  probes, default exec decisions, begin/prepare/route/
+  dispatch event pipeline, frame rendering plan).
+- codex_approval_overlay_surface (bottom_pane/
+  approval_overlay.rs, 31: request records, LIFO queue,
+  decision dispatch, header/options/permission-rule copy),
+  codex_slash_dispatch_surface (chatwidget/
+  slash_dispatch.rs, 31: bare/inline dispatch tables,
+  active-task blocking, queued drain policy) and
+  codex_selection_popup_common_surface (bottom_pane/
+  selection_popup_common.rs, 28: column derivation, menu
+  inset, window/wrapped-viewport math, render plans).
+
+Host effects are explicit state records, hooks and
+ordered effect lists; guard order, wording, constants and
+state transitions follow upstream. selftest +9 body
+checks. Remaining residual by kind: fn 10,407, const 531,
+struct 496, enum 188, mod 54, type 38, static 38,
+trait 3. Largest remaining clusters are inline tests
+(bottom_pane/chat_composer.rs 237, app/tests.rs 208,
+chatwidget/tests/status_and_layout.rs 203,
+chatwidget/tests/slash_commands.rs 176); largest
+remaining non-test clusters: bottom_pane/footer.rs 27,
+bottom_pane/chat_composer/sparkle.rs 24, chatwidget/
+tool_lifecycle.rs 23, status/card.rs 22, tui/
+windows_console.rs 21, pager_overlay.rs 21, bottom_pane/
+multi_select_picker.rs 21, keymap_setup.rs 20. ococ
+overlap registered only (tui_input/tui_dialog/
+tui_message/mini shapes named in module headers); no
+replacement. Only occx/lib/tui/ files changed.

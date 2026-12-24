@@ -106,44 +106,63 @@
    codex_markdown_table_render,
    codex_markdown_event_parser,
    codex_markdown_render_writer.  Residual is 12,111.
+   Body round six (completeness deepening round five,
+   2026-12-24): 356 more registered declarations moved to
+   body implementations -- whole non-test bodies of the
+   largest remaining main-path clusters keymap/chords.rs
+   (67), app_server_session.rs (55), onboarding/auth.rs
+   (43), keymap.rs (40), app.rs (33), bottom_pane/
+   approval_overlay.rs (31), chatwidget/slash_dispatch.rs
+   (31), bottom_pane/selection_popup_common.rs (28) and
+   onboarding/onboarding_screen.rs (28); inline-test
+   modules stay registered.  Modules
+   codex_keymap_chord_context_surface,
+   codex_keymap_runtime_surface,
+   codex_approval_overlay_surface,
+   codex_selection_popup_common_surface,
+   codex_onboarding_screen_surface,
+   codex_onboarding_auth_surface,
+   codex_slash_dispatch_surface,
+   codex_app_event_routing_surface,
+   codex_app_server_session_surface.  Residual is 11,755.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 1539
-let declarations_registered_residual = 12111
+let declarations_body_implemented_after_registry = 1895
+let declarations_registered_residual = 11755
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (1539 implemented:
-   fn 1279, const 103, struct 88, enum 55, type 7, mod 1,
-   static 4, trait 2): fn 10679, const 570, struct 530,
-   enum 196, mod 54, type 38, static 39, trait 5. *)
+(* Residual by kind after body rounds (1895 implemented:
+   fn 1551, const 142, struct 122, enum 63, type 7, mod 1,
+   static 5, trait 4): fn 10407, const 531, struct 496,
+   enum 188, mod 54, type 38, static 38, trait 3. *)
 let residual_kinds =
-  [ ("fn", 10679); ("const", 570); ("struct", 530);
-    ("enum", 196); ("mod", 54); ("type", 38);
-    ("static", 39); ("trait", 5) ]
+  [ ("fn", 10407); ("const", 531); ("struct", 496);
+    ("enum", 188); ("mod", 54); ("type", 38);
+    ("static", 38); ("trait", 3) ]
 
 let residual_modules =
-  [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 863);
+  [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 735);
     ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 652);
     ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 791);
     ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 112);
-    ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 608);
+    ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 577);
     ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 561);
-    ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 672);
+    ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 644);
     ("codex_transcription_residual_bottom_pane_unified_exec_footer_to_warnings_view_tests", 49);
     ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 824);
     ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 850);
     ("codex_transcription_residual_app_new_session_tests_to_warnings_tests", 697);
-    ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 806);
+    ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 775);
     ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 902);
     ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 483);
     ("codex_transcription_residual_transcript_history", 725);
     ("codex_transcription_residual_analytics_status", 636);
     ("codex_transcription_residual_terminal_render", 565);
-    ("codex_transcription_residual_onboarding_keymap", 463);
+    ("codex_transcription_residual_onboarding_keymap", 325);
     ("codex_transcription_residual_streaming_markdown", 405);
     ("codex_transcription_residual_session_backend", 447) ]
 

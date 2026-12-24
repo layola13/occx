@@ -242,6 +242,15 @@
   codex_markdown_table_render
   codex_markdown_event_parser
   codex_markdown_render_writer
+  codex_keymap_chord_context_surface
+  codex_keymap_runtime_surface
+  codex_approval_overlay_surface
+  codex_selection_popup_common_surface
+  codex_onboarding_screen_surface
+  codex_onboarding_auth_surface
+  codex_slash_dispatch_surface
+  codex_app_event_routing_surface
+  codex_app_server_session_surface
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests

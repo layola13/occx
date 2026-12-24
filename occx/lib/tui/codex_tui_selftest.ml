@@ -2739,6 +2739,108 @@ let () =
        (fun line ->
          M.line_text line.Codex_markdown_table_render.hl_line = "# Title")
        lines);
+  check "body keymap chord context surface"
+    (let module C = Codex_keymap_chord_context_surface in
+     let module K = Codex_keymap_chords_leader in
+     C.first_dispatch_function_key = 25
+     && C.last_dispatch_function_key = 255
+     && C.contains_action
+          (C.with_composer_submit (C.context_set_of K.Composer))
+          { K.context = K.Composer; action = "submit" }
+     && C.normalize_chord_binding (C.ctrl (C.Char '7'))
+        = C.ctrl (C.Char '/')
+     && (match
+           C.dispatch_binding
+             { K.context = K.Global; action = "change_host" }
+         with
+         | Some b -> C.is_dispatch_token b
+         | None -> false));
+  check "body keymap runtime surface"
+    (let module R = Codex_keymap_runtime_surface in
+     let module C = Codex_keymap_chord_context_surface in
+     List.length R.app_keymap_fields = 32
+     && R.primary_binding
+          [ C.plain (C.Char 'a'); C.plain (C.F 30) ]
+        = Some (C.plain (C.Char 'a'))
+     && R.parse_bindings
+          ~parse_keybinding:(fun s ->
+            if s = "ctrl-a" then Some (C.ctrl (C.Char 'a'))
+            else None)
+          [ "ctrl-a"; "ctrl-x ctrl-t"; "ctrl-a" ] "tui.keymap"
+        = Ok [ C.ctrl (C.Char 'a') ]);
+  check "body approval overlay surface"
+    (let module A = Codex_approval_overlay_surface in
+     A.network_approval_command_target [ "network-access"; "h:1" ]
+     = Some "h:1"
+     && A.format_additional_permissions_rule
+          { A.network_enabled = Some true;
+            file_system_entries =
+              Some
+                [ { A.entry_path = A.Fs_path "/tmp/x";
+                    entry_access = A.Access_read } ] }
+        = Some "network; read `/tmp/x`"
+     && A.command_decision_to_review_decision A.Command_cancel
+        = A.Review_abort);
+  check "body selection popup common surface"
+    (let module P = Codex_selection_popup_common_surface in
+     P.menu_surface_padding_height = 2
+     && P.compute_item_window_start
+          [ P.generic_display_row_default "a";
+            P.generic_display_row_default "b";
+            P.generic_display_row_default "c" ]
+          { P.scroll_top = 0; selected_idx = Some 2 } 2
+        = 1
+     && P.should_wrap_name_in_column
+          { (P.generic_display_row_default "x") with
+            P.row_wrap_indent = Some 2;
+            row_description = Some "d" });
+  check "body onboarding screen surface"
+    (let module O = Codex_onboarding_screen_surface in
+     let screen =
+       { O.steps =
+           [ O.Step_welcome O.Step_complete;
+             O.Step_gov_cloud_guidance false;
+             O.Step_welcome O.Step_in_progress ];
+         remote_trust_key = None; is_done = false;
+         should_exit = false }
+     in
+     List.length (O.current_steps screen) = 2
+     && O.escape_project_key "a\"b\\c" = "a\\\"b\\\\c");
+  check "body onboarding auth surface"
+    (let module A = Codex_onboarding_auth_surface in
+     A.api_key_disabled_message = "API key login is disabled."
+     && A.option_is_alternative A.Option_api_key
+     && not (A.option_is_alternative A.Option_chatgpt)
+     && A.device_code_is_showing_copyable_auth
+          { A.device_request_id = "r"; device_login_id = None;
+            verification_url = Some "https://x";
+            user_code = Some "1234" });
+  check "body slash dispatch surface"
+    (let module D = Codex_slash_dispatch_surface in
+     D.side_slash_command_unavailable_hint
+     = "Press Ctrl+C to return to the main thread first."
+     && D.raw_usage = "Usage: /raw [on|off]"
+     && (D.command "goal").D.command_name = "goal");
+  check "body app event routing surface"
+    (let module R = Codex_app_event_routing_surface in
+     R.thread_event_channel_capacity = 32768
+     && R.active_turn_interrupt_race ~method_name:"turn/interrupt"
+          ~message:"expected active turn id a but found b"
+        = Some "b"
+     && R.normalize_paste "a\r\nb\rc" = "a\nb\nc"
+     && R.is_saved_rollout ~is_file:true ~len:1);
+  check "body app server session surface"
+    (let module S = Codex_app_server_session_surface in
+     S.workspace_display (Some " ws ") (Some "acct")
+     = Some "ws (acct)"
+     && S.sandbox_mode_from_permission_profile S.Profile_disabled
+        = Some S.Sandbox_danger_full_access
+     && S.remove_permission_config_overrides
+          (Some [ ("permissions", "x") ])
+        = None
+     && S.reasoning_summary_from_config ~configured_summary:None
+          ~provider_is_openai:true
+        = Some "auto");
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
