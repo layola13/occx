@@ -5620,3 +5620,78 @@ against the existing build objects (round-25 module compiled
 alongside), and the 3 new selftest checks run green in a stub-
 dependency driver (375 expected total, unverified until
 integrator build).  No commit/push (integrator).
+
+## Completeness deepening round 27: guardian-v3 actor/evidence/shadow (2026-12-25)
+
+Census at b21ce32b vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  A non-test function-name sweep over the
+sandbox-adjacent crates found guardian-v3's board-facing half
+transcribed in round 26, while actor.rs, evidence.rs, shadow.rs
+and shadow_metrics.rs were named by no sandbox module beyond the
+EvidenceCursor delegate and shadow metric names.  Deepened 55
+bodies semantic 1:1 in
+codex_guardian_v3_actor_evidence_shadow_semantics.ml (1,658
+lines, semantic name, <= 2,000): actor 22 (PreparedReviewer
+thread_id/finish with delivered+TrunkReused slot restore and
+reservation release, is_persistent, shared_worker_for_feedback
+cancelled-child arm, new, shutdown ThreadStop try-lock vs
+ShadowRetirement deferred slot take + delivery/binding close,
+binding cache + Cancelled/EvidenceUnavailable arms + post-count
+OnceLock sharing, schedule_root_prewarm slot-empty gate +
+run-until-cancelled debug wording, host_and_worker error mapping,
+start TrunkNew, persistent_session biased terminated-vs-share
+reuse + replies gate before kind mutation, fork compatible
+snapshot/delivered vs fresh replay + DeliveryFailed, reserve
+biased cancellation arms + active fork-point clone + main
+checkpoint/snapshot-only-when-reused, subscribed_post_count,
+retrieval, root_thread self-none, prepare persistent/reserve
+dispatch, PreparedAssessment runtime/kind/prior/take/finish),
+evidence 18 (request_id gv3 ordinal+sha256 channel key,
+snapshot source_advanced/thread_id/cutoff/records, cursor
+start/at_thread_ready paginated gate + initialization arms/
+from_now/thread_id/position/capture/read_history/snapshot
+session-meta header skip + ordinal checked-sub + selection,
+pending containment + partition_point, acknowledge prefix/
+complete/zero arms, selected inherited/compaction/user-order/
+generated-context provenance/developer approved-action arms with
+verbatim wording, without_image_attachments labelled-pair
+consumption, review_original verified-answer/rollback arms +
+image strip with empty-text drop + metadata order-only strip),
+shadow 8 (enrollment sha256 bucket split + PendingStart initial,
+IntakeGuard drop ptr-eq gate + IntakeStopped + retire, stop
+Off+retire, retire cancel/reviewers/remove slots/spawn shutdown
++ worker drain, drain, on_config_changed stop vs Off->Pending
+Restart, attach_shadow cancelled/unpublished gates + actor
+retain/insert + enrollment counter once + prewarm/wake root arm,
+start_shadow_if_needed child join/cancelled-replace arm + root
+PendingStart gate + roots retain/insert + startup restart
+routes gate + activate/attach/intake event names + failure
+PendingStart restore + stopped metric + warn wording),
+shadow_metrics 7 (stopped payload-limit stage/reason override,
+failure_reason batch/codex-kind/json WriteZero/api status/
+transport/rate-limit/stream/overloaded table, PayloadLimit
+Display verbatim, BoardSize default 32MiB, check_capacity,
+with_batch destination dedup + saturating bytes + preflight,
+record histogram names/boundaries verbatim).  Delegates
+transcribed where executed: ReviewPreparationError/
+SessionDisposition/ShadowVariant/ReviewRetrieval spellings,
+media-label tag predicates, EvidenceCursor pending/acknowledge
+extended to full records.  Production deviation fixed in the
+round-26 module: session_kind collapsed TrunkNew/TrunkReused
+into Kind_other and conversation_kind was immutable, making the
+finish/persistent TrunkReused transition inexpressible; now
+verbatim and mutable.  Host effects (thread manager/thread
+lookup, conversation start, fork snapshot, thread store,
+extension data, config/settings/activate, metrics, tracing)
+enter as injected inputs; no platform arms,
+platform_verified = false.  Approximations in module header
+(synchronous async boundary with biased ready-flags, TaskTracker
+spawn queue run FIFO on wait/drain, Weak alive flags, explicit
+_drop, string identities, typed error projections).  ococ
+overlap registered only: no ococ guardian-v3 actor/evidence/
+shadow code.  Build: TMPDIR=~/workspace/.tmp-cache dune build
+-j2 --build-dir ~/workspace/.build-sandbox selftest exe green;
+selftest 378 checks, all pass (375 + 3 new).  Remaining
+guardian-v3: host, housekeeper family, persistent; next sweep
+candidates guardian-v2 async_scorer and core guardian.

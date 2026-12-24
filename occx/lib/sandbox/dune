@@ -81,7 +81,8 @@
   codex_guardian_reviewer_request_evidence_semantics
   codex_guardian_reviewer_prompt_shadow_semantics
   codex_guardian_reviewer_pool_reporting_semantics
-  codex_guardian_v3_board_inbox_semantics)
+  codex_guardian_v3_board_inbox_semantics
+  codex_guardian_v3_actor_evidence_shadow_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

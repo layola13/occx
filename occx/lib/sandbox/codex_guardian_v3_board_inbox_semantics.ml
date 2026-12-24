@@ -1732,10 +1732,16 @@ let install_retrieval_tools registry =
 
 (* ---- conversation.rs ---- *)
 
-type session_kind = Kind_ephemeral_forked | Kind_other of string
+(* GuardianReviewSessionKind verbatim; round 27 fixed the round-26
+   Kind_other collapse, which merged TrunkNew/TrunkReused and made
+   the actor finish/persistent kind transition inexpressible. *)
+type session_kind =
+  | Kind_trunk_new
+  | Kind_trunk_reused
+  | Kind_ephemeral_forked
 
 type conversation = {
-  conversation_kind : session_kind;
+  mutable conversation_kind : session_kind;
   conversation_thread : string;
   conversation_stop : string (* DropGuard over the child token *);
   conversation_inbox : actor_inbox;

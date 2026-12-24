@@ -10489,6 +10489,471 @@ let () =
              | Ok text -> String.length text > 50
              | Error _ -> false));
 
+  check "round27 guardian v3 actor reserve fork finish persistent"
+    (let module M = Codex_guardian_v3_actor_evidence_shadow_semantics in
+     let module B = Codex_guardian_v3_board_inbox_semantics in
+     let delivery = B.live_delivery_new "root-1" in
+     let rec board =
+       { B.board_identity = "root-1";
+         board_storage_namespace = Some "guardian";
+         board_with_json_search = (fun _ -> Ok board);
+         board_append =
+           (fun _ _ ->
+             Ok { B.post_message_id = "post-1"; post_channel_name = "topic" });
+         board_read_post_texts_by_id =
+           (fun _ _ ->
+             Ok
+               [ "{\"id\":{\"ordinal\":1},\"original\":{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"content\":\"hi\"}}}" ]);
+         board_channel_description = (fun _ _ -> Ok None) }
+     in
+     let tree = M.tree_delivery_new () in
+     tree.M.tree_board :=
+       Some
+         { M.published_replay_actor_history = false;
+           published_delivery = delivery;
+           published_retrieval = M.Retrieval_extension "board" };
+     let worker =
+       { M.worker_id = "worker-1";
+         worker_shadow = true;
+         worker_reader = board;
+         worker_lifetime =
+           M.reviewer_tasks_new (M.cancellation_token_new ()) }
+     in
+     let threads = ref 0 in
+     let host =
+       { M.host_manager_upgrade = (fun () -> Some "manager");
+         host_get_thread =
+           (fun id -> Ok { M.info_thread_id = id; info_worker = Some worker });
+         host_prepare_review_prewarm =
+           (fun _ _ ->
+             Ok
+               { M.setup_matches_session_configuration = (fun _ -> true);
+                 setup_can_share_session = (fun _ -> true);
+                 setup_history_reset = M.cancellation_token_new () });
+         host_conversation_start =
+           (fun ~binding ~shadow:_ ~kind ~snapshot:_ ->
+             incr threads;
+             Ok
+               { B.conversation_kind = kind;
+                 conversation_thread = "thread-" ^ string_of_int !threads;
+                 conversation_stop = "stop";
+                 conversation_inbox = binding.B.binding_inbox;
+                 conversation_delivered = 0;
+                 conversation_policy = B.Policy_bytes 10_000;
+                 conversation_window = 10_000;
+                 conversation_runtime = "runtime-" ^ string_of_int !threads });
+         host_estimate_item_tokens = (fun _ -> 10);
+         host_fork_snapshot = (fun runtime -> "snapshot:" ^ runtime);
+         host_new_inbox_id = (fun () -> "inbox-1");
+         host_thread_has_shutdown_status = (fun _ -> false);
+         host_thread_wait_until_terminated_ready = (fun _ -> false);
+         host_replies_of_thread = (fun _ -> Some "replies");
+         host_debug_log = (fun _ _ -> ()) }
+     in
+     let setup =
+       { M.setup_matches_session_configuration = (fun _ -> true);
+         setup_can_share_session = (fun _ -> true);
+         setup_history_reset = M.cancellation_token_new () }
+     in
+     let actor =
+       M.actor_new host ~root:"root-1" ~actor:"actor-1" ~path:"/root/a"
+         ~retrieval:(M.Retrieval_extension "board") ~tree
+         ~cancellation:(M.cancellation_token_new ())
+     in
+     let bound = M.actor_binding actor board in
+     let subscribed =
+       match bound with
+       | Ok binding ->
+           B.actor_inbox_set_subscription binding.B.binding_inbox "topic"
+             B.Subscribe
+       | Error _ -> Error (B.Other_codex_err "unbound")
+     in
+     let appended =
+       B.live_delivery_append delivery ~board
+         ~request:
+           { B.append_request_id = "r1";
+             append_destination_channel = "topic";
+             append_text = "text" }
+         ~ordinal:1 ~deadline:B.Deadline_unlimited ~now_ms:0 ~cancelled:false
+         ~acquire_posting:(fun () -> Ok ())
+     in
+     let cancel = M.cancellation_token_new () in
+     match M.actor_reserve actor setup cancel with
+     | Error _ -> false
+     | Ok first ->
+         let first_ok =
+           not (M.prepared_has_prior_review_context first)
+           && M.prepared_session_kind first = M.Kind_trunk_new
+           && M.actor_subscribed_post_count actor = 1
+         in
+         M.prepared_assessment_finish first M.Reusable 1;
+         let slot_restored =
+           match !(actor.M.actor_slot) with
+           | Some conversation ->
+               conversation.B.conversation_kind = M.Kind_trunk_reused
+               && conversation.B.conversation_delivered = 1
+           | None -> false
+         in
+         (match M.actor_reserve actor setup cancel with
+          | Error _ -> false
+          | Ok main -> (
+              let main_ok =
+                M.prepared_has_prior_review_context main
+                && M.prepared_session_kind main = M.Kind_trunk_reused
+              in
+              match
+                ( M.actor_reserve actor setup cancel,
+                  M.actor_reserve actor setup cancel )
+              with
+              | Ok fork, Ok fork2 ->
+                  let forks_ok =
+                    M.prepared_has_prior_review_context fork
+                    && M.prepared_session_kind fork = M.Kind_ephemeral_forked
+                    && M.prepared_has_prior_review_context fork2
+                  in
+                  M.actor_shutdown actor M.Shadow_retirement;
+                  let deferred = !(actor.M.actor_slot) = None in
+                  M.prepared_assessment_finish main M.Reusable 0;
+                  let retired = !(actor.M.actor_slot) = None in
+                  let persistent_actor =
+                    M.actor_new host ~root:"root-1" ~actor:"root-1"
+                      ~path:"/root"
+                      ~retrieval:(M.Retrieval_persistent_shadow "board") ~tree
+                      ~cancellation:(M.cancellation_token_new ())
+                  in
+                  let persistent_ok =
+                    M.actor_is_persistent persistent_actor
+                    &&
+                    match M.actor_prepare persistent_actor setup cancel with
+                    | Ok (M.Assessment_persistent session) ->
+                        session.M.persistent_kind = M.Kind_trunk_new
+                        &&
+                        (match
+                           M.actor_prepare persistent_actor setup cancel
+                         with
+                         | Ok (M.Assessment_persistent again) ->
+                             again.M.persistent_kind = M.Kind_trunk_reused
+                             && again.M.persistent_thread
+                                = session.M.persistent_thread
+                         | _ -> false)
+                    | _ -> false
+                  in
+                  M.deepened_count = 55 && not M.platform_verified
+                  && subscribed = Ok true && appended = Ok () && first_ok
+                  && slot_restored && main_ok && forks_ok && deferred
+                  && retired && persistent_ok
+              | _ -> false)));
+
+  check "round27 guardian v3 evidence selection cursor acknowledge"
+    (let module M = Codex_guardian_v3_actor_evidence_shadow_semantics in
+     let module B = Codex_guardian_v3_board_inbox_semantics in
+     let request_id =
+       M.evidence_id_request_id { M.evidence_ordinal = 7 } "topic"
+     in
+     let user_message content internal order =
+       M.Rollout_response_item
+         { M.envelope_item =
+             M.Item_message
+               { message_role = "user";
+                 message_content = content;
+                 message_internal_metadata = internal;
+                 message_annotated = Some content };
+           envelope_metadata =
+             Some
+               { M.harness_metadata_default with
+                 harness_user_input_order = order } }
+     in
+     let generated =
+       user_message [ M.Content_input_text "ctx" ]
+         (Some
+            { M.metadata_content_item_kinds = Some [ "context.summary" ];
+              metadata_content_item_sources = Some [ M.Provenance_harness ] })
+         None
+     in
+     let unknown = user_message [ M.Content_input_text "hi" ] None None in
+     let labelled_image =
+       user_message
+         [ M.Content_input_text "<image name=pic path=\"/tmp/p.png\">";
+           M.Content_input_image "file:///tmp/p.png";
+           M.Content_input_text "</image>";
+           M.Content_input_text "look" ]
+         None (Some 3)
+     in
+     let approved =
+       M.Rollout_response_item
+         { M.envelope_item =
+             M.Item_message
+               { message_role = "developer";
+                 message_content = [ M.Content_input_text "approved" ];
+                 message_internal_metadata =
+                   Some
+                     { M.metadata_content_item_kinds =
+                         Some [ "guardian.approved_action" ];
+                       metadata_content_item_sources =
+                         Some [ M.Provenance_harness ] };
+                 message_annotated = None };
+           envelope_metadata = None }
+     in
+     let position ordinal bytes =
+       { B.position_thread_id = "root-1";
+         end_ordinal_exclusive = ordinal;
+         end_byte_offset = bytes }
+     in
+     let cursor = M.evidence_cursor_start "root-1" in
+     let history =
+       { M.read_end = position 5 500;
+         read_items =
+           [ (M.Rollout_session_meta, position 1 100);
+             (user_message [ M.Content_input_text "first" ] None (Some 1),
+              position 2 200);
+             (generated, position 3 300);
+             (labelled_image, position 4 400);
+             (approved, position 5 500) ] }
+     in
+     let snapshot = M.evidence_cursor_snapshot cursor history in
+     let cursor_ok =
+       match snapshot with
+       | Error _ -> false
+       | Ok snapshot ->
+           M.evidence_snapshot_source_advanced snapshot
+           && M.evidence_snapshot_cutoff snapshot = position 5 500
+           && List.map
+                (fun record -> record.M.original_id.M.evidence_ordinal)
+                (M.evidence_snapshot_records snapshot)
+              = [ 1; 3; 4 ]
+           &&
+           (match M.evidence_cursor_pending cursor snapshot with
+            | Ok pending -> List.length pending = 3
+            | Error _ -> false)
+           && M.evidence_cursor_acknowledge cursor snapshot 2 = Ok ()
+           && M.evidence_cursor_position cursor = position 4 400
+           && M.evidence_cursor_acknowledge cursor snapshot 1 = Ok ()
+           && M.evidence_cursor_position cursor = position 5 500
+           && M.evidence_cursor_acknowledge cursor snapshot 1
+              = Error "acknowledgement exceeds pending evidence"
+     in
+     let stripped_ok =
+       match M.review_original labelled_image with
+       | Ok
+           (Some
+              (M.Rollout_response_item
+                 { M.envelope_item =
+                     M.Item_message { message_content; _ };
+                   envelope_metadata = Some metadata })) ->
+           message_content = [ M.Content_input_text "look" ]
+           && metadata.M.harness_user_input_order = Some 3
+           && not metadata.M.harness_inherited_user_message
+       | _ -> false
+     in
+     let store =
+       { M.store_read_original_history =
+           (fun _ _ -> Ok { M.read_end = position 9 900; read_items = [] }) }
+     in
+     String.length request_id <= 89
+     && String.sub request_id 0 6 = "gv3:7:"
+     && request_id
+        = M.evidence_id_request_id { M.evidence_ordinal = 7 } "topic"
+     && M.review_original generated = Ok None
+     && M.review_original unknown
+        = Error "user evidence has no host acceptance or context provenance"
+     && M.review_original
+          (M.Rollout_retained_context (M.Retained_verified_answer []))
+        = Error "incomplete verified answer"
+     && M.review_original M.Rollout_event_thread_rolled_back
+        = Error "evidence history was replaced"
+     && stripped_ok && cursor_ok
+     && (match
+           M.evidence_cursor_at_thread_ready store "root-1" M.History_legacy
+             M.Init_new
+         with
+         | Error "Guardian evidence requires paginated root history" -> true
+         | _ -> false)
+     && (match
+           M.evidence_cursor_at_thread_ready store "root-1"
+             M.History_paginated M.Init_cold_resume
+         with
+         | Ok resumed -> M.evidence_cursor_position resumed = position 9 900
+         | Error _ -> false));
+
+  check "round27 guardian v3 shadow enrollment retire metrics board"
+    (let module M = Codex_guardian_v3_actor_evidence_shadow_semantics in
+     let module B = Codex_guardian_v3_board_inbox_semantics in
+     let counters = ref [] in
+     let histograms = ref [] in
+     let metrics =
+       { M.shadow_metrics_sink =
+           { M.metrics_counter =
+               (fun name inc tags -> counters := (name, inc, tags) :: !counters);
+             metrics_histogram =
+               (fun name value boundaries tags ->
+                 histograms := (name, value, boundaries, tags) :: !histograms) } }
+     in
+     let dedicated = M.enrollment_new "root-1" None in
+     let persistent = M.enrollment_new "root-1" (Some 100) in
+     let thread = M.extension_data_new () in
+     thread.M.ext_enrollment <- Some dedicated;
+     thread.M.ext_identity <-
+       Some
+         { M.identity_root = "root-1";
+           identity_actor = "root-1";
+           identity_path = "/root" };
+     thread.M.ext_shadow_metrics <- Some metrics;
+     let roots = ref [] in
+     let events = ref [] in
+     let delivery = B.live_delivery_new "root-1" in
+     let rec board =
+       { B.board_identity = "root-1";
+         board_storage_namespace = Some "guardian";
+         board_with_json_search = (fun _ -> Ok board);
+         board_append =
+           (fun _ _ ->
+             Ok { B.post_message_id = "post-1"; post_channel_name = "topic" });
+         board_read_post_texts_by_id = (fun _ _ -> Ok []);
+         board_channel_description = (fun _ _ -> Ok None) }
+     in
+     let worker =
+       { M.worker_id = "worker-1";
+         worker_shadow = true;
+         worker_reader = board;
+         worker_lifetime =
+           M.reviewer_tasks_new (M.cancellation_token_new ()) }
+     in
+     let actor_host =
+       { M.host_manager_upgrade = (fun () -> Some "manager");
+         host_get_thread =
+           (fun id -> Ok { M.info_thread_id = id; info_worker = Some worker });
+         host_prepare_review_prewarm =
+           (fun _ _ -> Error "no prewarm in test");
+         host_conversation_start = (fun ~binding:_ ~shadow:_ ~kind:_ ~snapshot:_ -> Error "unused");
+         host_estimate_item_tokens = (fun _ -> 1);
+         host_fork_snapshot = (fun runtime -> runtime);
+         host_new_inbox_id = (fun () -> "inbox-1");
+         host_thread_has_shutdown_status = (fun _ -> false);
+         host_thread_wait_until_terminated_ready = (fun _ -> false);
+         host_replies_of_thread = (fun _ -> None);
+         host_debug_log = (fun _ _ -> ()) }
+     in
+     let host =
+       { M.shadow_enabled = (fun _ -> true);
+         shadow_reviewer =
+           (fun identity tree retrieval cancellation ->
+             M.actor_new actor_host ~root:identity.M.identity_root
+               ~actor:identity.M.identity_actor ~path:identity.M.identity_path
+               ~retrieval ~tree ~cancellation);
+         shadow_wake_worker = (fun _ -> events := "wake" :: !events);
+         shadow_manager_upgrade = (fun () -> Some "manager");
+         shadow_get_thread_with_enrollment =
+           (fun _ predicate ->
+             match thread.M.ext_enrollment with
+             | Some enrollment when predicate enrollment -> Ok thread
+             | _ -> Error "no thread");
+         shadow_thread_settings = (fun _ -> ("on-request", "guardian"));
+         shadow_routes_to_guardian = (fun _ _ -> true);
+         shadow_board_settings_new = (fun _ _ -> "settings");
+         shadow_activate =
+           (fun _ tree thread _ _ ->
+             tree.M.tree_board :=
+               Some
+                 { M.published_replay_actor_history = true;
+                   published_delivery = delivery;
+                   published_retrieval = M.Retrieval_extension "board" };
+             thread.M.ext_root_worker <- Some worker;
+             Ok ());
+         shadow_debug_log =
+           (fun event _ _ -> events := event :: !events);
+         shadow_warn_log = (fun _ message -> events := message :: !events);
+         shadow_roots = `Shadow roots }
+     in
+     M.host_start_shadow_if_needed host thread;
+     let started =
+       match !(dedicated.M.enrollment_state) with
+       | M.State_running _ -> true
+       | _ -> false
+     in
+     M.enrollment_drain dedicated;
+     let attached =
+       thread.M.ext_shadow_reviewer <> None
+       && thread.M.ext_actor_reviewer <> None
+       && List.mem "guardian_v3.shadow_intake_started" !events
+       && List.mem "wake" !events
+       && List.exists
+            (fun (name, inc, tags) ->
+              name = "codex.guardian_v3.shadow.enrollment" && inc = 1
+              && tags = [ ("shadow_variant", "dedicated_turn") ])
+            !counters
+     in
+     let tree =
+       match !(dedicated.M.enrollment_state) with
+       | M.State_running tree -> Some tree
+       | _ -> None
+     in
+     let retired =
+       match tree with
+       | None -> false
+       | Some tree ->
+           let guard =
+             { M.guard_root = ref (Some thread); guard_tree = tree }
+           in
+           M.intake_guard_drop guard;
+           let stopped =
+             !(dedicated.M.enrollment_state) = M.State_intake_stopped
+             && M.cancellation_is_cancelled tree.M.tree_stop
+             && thread.M.ext_shadow_reviewer = None
+             && thread.M.ext_root_worker = None
+           in
+           M.enrollment_drain dedicated;
+           stopped
+     in
+     M.host_on_config_changed host thread "config";
+     let still_stopped =
+       !(dedicated.M.enrollment_state) = M.State_intake_stopped
+     in
+     M.enrollment_stop dedicated thread;
+     M.host_on_config_changed host thread "config";
+     let pending_restart =
+       !(dedicated.M.enrollment_state)
+       = M.State_pending_start M.Intake_restart
+     in
+     M.shadow_metrics_stopped metrics "intake" M.Error_payload_limit;
+     let size = M.board_size_new (Some 1) in
+     let batch =
+       M.board_size_with_batch size 2
+         [ [ "a"; "a"; "b" ]; [ "a" ] ] [ "12345"; "xy" ]
+     in
+     let board_ok =
+       match batch with
+       | Ok size ->
+           size.M.board_channels = 2 && size.M.board_posts = 3
+           && size.M.board_payload_bytes = 12
+           && M.board_size_check_capacity size (1024 * 1024) = Error M.Error_payload_limit
+           && (M.board_size_record size metrics;
+               List.length !histograms = 3)
+       | Error _ -> false
+     in
+     dedicated.M.enrollment_variant = M.Dedicated_turn
+     && persistent.M.enrollment_variant = M.Persistent_variant
+     && M.shadow_variant_label persistent.M.enrollment_variant = "persistent"
+     && started && attached && retired && still_stopped && pending_restart
+     && M.failure_reason (M.Error_batch_interruption B.Batch_timeout)
+        = "batch_timeout"
+     && M.failure_reason (M.Error_codex_err_kind "thread_not_found")
+        = "thread_not_found"
+     && M.failure_reason (M.Error_json (Some "WriteZero")) = "size_limit"
+     && M.failure_reason (M.Error_api (M.Api_status 503)) = "http_503"
+     && M.failure_reason
+          (M.Error_api (M.Api_transport M.Transport_connection))
+        = "network_error"
+     && M.failure_reason (M.Error_other "secret evidence") = "other"
+     && List.exists
+          (fun (name, _, tags) ->
+            name = "codex.guardian_v3.shadow.worker_failure"
+            && tags = [ ("stage", "payload_limit"); ("reason", "payload_limit") ])
+          !counters
+     && M.payload_limit_to_string
+        = "Guardian shadow board payload limit exceeded"
+     && board_ok);
+
+
 
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
