@@ -339,85 +339,42 @@ let doctor_outcome (m : Clap.matches) =
         }
   | Ok loaded ->
       let config = config_of loaded in
-      let home = loaded.home in
-      let auth_check =
-        match Codex_turn.auth_status ~codex_home:home config with
-        | Error _ -> Doctor.auth_credentials_check Doctor.Auth_unreadable
-        | Ok `Not_logged_in ->
-            if
-              Sys.getenv_opt "OPENAI_API_KEY" <> None
-              || Sys.getenv_opt "CODEX_API_KEY" <> None
-            then Doctor.auth_credentials_check Doctor.Auth_from_env
-            else Doctor.auth_credentials_check Doctor.Auth_none
-        | Ok status ->
-            let label =
-              match status with
-              | `Chatgpt -> "chatgpt"
-              | `Api_key -> "api_key"
-              | `Access_token -> "agent_identity"
-              | `Personal_access_token -> "personal_access_token"
-              | `Bedrock_api_key -> "bedrock_api_key"
-              | `Bedrock_aws_keys -> "bedrock_access_keys"
-              | `Not_logged_in -> "none"
-            in
-            Doctor.auth_credentials_check
-              (Doctor.Auth_stored
-                 {
-                   status = Doctor.Ok_status;
-                   summary = "stored credentials found";
-                   details = [ "auth mode: " ^ label ];
-                 })
+      let auth_mode =
+        match Codex_turn.auth_status ~codex_home:loaded.home config with
+        | Ok `Chatgpt -> Some "chatgpt"
+        | Ok `Api_key -> Some "api_key"
+        | Ok `Access_token -> Some "agent_identity"
+        | Ok `Personal_access_token -> Some "personal_access_token"
+        | Ok `Bedrock_api_key -> Some "bedrock_api_key"
+        | Ok `Bedrock_aws_keys -> Some "bedrock_access_keys"
+        | _ -> None
       in
-      let checks =
-        Doctor.local_checks ~codex_home:home
-        @ [
-            Doctor.config_load_check
-              (Ok
-                 [
-                   "codex_home: " ^ home;
-                   Printf.sprintf "config layers: %d"
-                     (List.length loaded.result.Loader.layers);
-                   "model provider: "
-                   ^ Option.value config.model_provider ~default:"openai";
-                 ]);
-            auth_check;
-            Doctor.git_check ~cwd:(cwd_of m);
-            Doctor.mcp_config_check ~status:Doctor.Ok_status
-              ~summary:
-                (Printf.sprintf "%d MCP server(s) configured"
-                   (List.length config.mcp_servers))
-              ~details:
-                (List.map
-                   (fun (s : Cfg.mcp_server_config) ->
-                     s.name ^ ": " ^ mcp_status s)
-                   config.mcp_servers)
-              ~hints:[];
-            Doctor.thread_inventory_check
-              ~rollout_count:
-                (List.length (Codex_session.list_rollout_files home))
-              ~db_count:0 ~missing_active:0 ~missing_archived:0;
-          ]
-      in
-      let report =
-        Doctor.report_from_checks
-          ~generated_at:
-            (Doctor.generated_at_of_epoch
-               (Some (int_of_float (Unix.gettimeofday ()))))
-          ~codex_version:Codex_version.occx_version checks
+      let approval_label =
+        match Option.value config.approval_policy ~default:Cfg.On_request with
+        | Cfg.Unless_trusted -> Some "unless-trusted"
+        | Cfg.On_request -> Some "on-request"
+        | Cfg.Never -> Some "never"
+        | Cfg.Granular _ -> Some "granular"
       in
       Ok
-        {
-          Driver.exit_code =
-            (if report.Doctor.overall_status = Doctor.Fail then 1 else 0);
-          stdout =
-            (if Clap.get_flag m "json" then Doctor.report_to_json report ^ "\n"
-             else
-               Doctor.render_human_report
-                 ~ascii:(Clap.get_flag m "ascii")
-                 ~show_details:(not (Clap.get_flag m "summary"))
-                 report);
-          stderr = "";
-        }
+        (Driver.doctor_outcome_of_supply
+           {
+             Driver.empty_doctor_supply with
+             version = Codex_version.occx_version;
+             codex_home = loaded.home;
+             cwd = cwd_of m;
+             model = config.model;
+             model_provider = config.model_provider;
+             mcp_server_count = List.length config.mcp_servers;
+             auth_mode;
+             enabled_feature_flags =
+               List.filter_map
+                 (fun (key, _stage, enabled) ->
+                   if enabled then Some key else None)
+                 (feature_rows config);
+             approval_policy = approval_label;
+           }
+           m)
 
 let debug_models ~bundled =
   ignore bundled;
@@ -618,6 +575,13 @@ let make_effects (m : Clap.matches) : Driver.effects =
     plugin_list_output =
       (fun ~available:_ ~json ->
         if json then Ok "[]\n" else Ok "No marketplace plugins found.\n");
+    plugin_add = Driver.default_plugin_add;
+    plugin_remove = Driver.default_plugin_remove;
+    marketplace_add = Driver.default_marketplace_add;
+    marketplace_remove = Driver.default_marketplace_remove;
+    marketplace_upgrade = Driver.default_marketplace_upgrade;
+    debug_prompt_input = Driver.default_debug_prompt_input;
+    remote_control_start = Driver.default_remote_control_start;
     marketplace_names = (fun () -> []);
     marketplace_list_output =
       (fun ~json -> if json then Ok "[]\n" else Ok "");
