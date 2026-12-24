@@ -3081,5 +3081,84 @@ code_mode = { enabled = true }
      && ok "[agents.roles.researcher]\ndescription = 1\n"
      && ok "[agents]\nmax_threads = 2\n");
 
+  check "structured features + load semantics (fix round 8)"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Ty.decode v
+       | Error e -> Error { Ty.path = []; message = e.message }
+     in
+     let err_path src =
+       match decode src with
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+       | Ok _ -> None
+     in
+     let ok src = match decode src with Ok _ -> true | Error _ -> false in
+     let semantic src =
+       match decode src with
+       | Ok cfg -> L.validate_config_load_semantics cfg
+       | Error e -> Error e.Ty.message
+     in
+     let untagged key =
+       Some
+         ( [ "features"; key ],
+           "data did not match any variant of untagged enum \
+            FeatureToml" )
+     in
+     err_path "[features.token_budget]\nbogus = 1\n"
+     = untagged "token_budget"
+     && err_path
+          "[features.multi_agent_v2]\nmin_wait_timeout_ms = \"x\"\n"
+        = untagged "multi_agent_v2"
+     && err_path "[features.code_mode]\ntool_input_schema_max_bytes = 0\n"
+        = untagged "code_mode"
+     && err_path "[features.network_proxy.domains]\n\"e.com\" = \"bogus\"\n"
+        = untagged "network_proxy"
+     && err_path "[features.guardianv2]\nreview_threshold = 2.0\n"
+        = Some
+            ( [ "features"; "guardianv2" ],
+              "Guardian v2 review_threshold must be between 0.0 and \
+               1.0" )
+     && err_path "[features.tool_registry]\nbogus = 1\n"
+        = Some
+            ( [ "features"; "tool_registry" ],
+              "unknown field `bogus`, expected \
+               `error_on_tool_collisions` or \
+               `turn_metadata_includes_tool_info`" )
+     && ok "[features.multi_agent_v2]\ntool_namespace = \"collab\"\n"
+     && ok "[features.guardianv2]\nreasoning_effort = \"custom-x\"\n"
+     && semantic "[features.multi_agent_v2]\nmin_wait_timeout_ms = -1\n"
+        = Error
+            "features.multi_agent_v2.min_wait_timeout_ms must be at \
+             least 0"
+     && semantic
+          "[features.multi_agent_v2]\ntool_namespace = \"functions\"\n"
+        = Error
+            "features.multi_agent_v2.tool_namespace uses a reserved \
+             namespace: functions"
+     && semantic "[agents]\nmax_threads = 0\n"
+        = Error
+            "agents.max_concurrent_threads_per_session must be at \
+             least 1"
+     && semantic "model_provider = \"nope\"\n"
+        = Error "Model provider `nope` not found"
+     && semantic
+          "[features.token_budget]\nenabled = true\n\
+           reminder_threshold_tokens = -1\n"
+        = Error
+            "features.token_budget.reminder_threshold_tokens must be \
+             positive"
+     && semantic "[features.token_budget]\nreminder_threshold_tokens = -1\n"
+        = Ok ()
+     && semantic
+          "[features.async_compaction]\n\
+           model_async_compact_threshold_percent = 0\n"
+        = Error
+            "model_async_compact_threshold_percent must be between 1 \
+             and 100"
+     && semantic "model_post_turn_compact_threshold_percent = 101\n"
+        = Error
+            "model_post_turn_compact_threshold_percent must be \
+             between 0 and 100");
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

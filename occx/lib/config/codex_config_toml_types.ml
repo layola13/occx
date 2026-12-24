@@ -1177,30 +1177,408 @@ let decode_projects root =
 
 let decode_features root =
   (* FeaturesToml (features/src/lib.rs): structured keys take
-     a bool or a config table (untagged FeatureToml); every
-     other key, known or unknown, flattens into
+     a bool or a config table (untagged FeatureToml<T> over
+     features/src/feature_configs.rs + runtime_auth.rs, every
+     struct deny_unknown_fields); a table that fails the
+     struct decode (unknown field, wrong type, missing
+     required, bad enum spelling, out-of-range integer)
+     matches neither untagged arm, so the error is the
+     untagged-enum wording at features.<key>.  The guardian
+     custom deserializers run after a successful struct
+     decode and surface their own wording at the same path.
+     Every other key, known or unknown, flattens into
      BTreeMap<String, bool>, so a non-bool value fails with
      the path stopping at `features`.  tool_registry is a
-     plain struct table. *)
+     plain struct table (serde wording, full path). *)
+  let bool_f = `Bool in
+  let str_f = `Str in
+  let i64_f = `Int (None, None) in
+  let u64_f = `Int (Some 0L, None) in
+  let usize_f = u64_f in
+  let u8_f = `Int (Some 0L, Some 255L) in
+  let nonzero_usize_f = `Int (Some 1L, None) in
+  let nonzero_u32_f = `Int (Some 1L, Some 4294967295L) in
+  let f64_f = `Float in
+  let str_list_f = `List `Str in
+  let i64_list_f = `List (`Int (None, None)) in
+  let enum_f variants = `Enum variants in
+  (* (key, [(field, kind, required)]); nested tables are
+     `Struct fields, string maps `Map kind.  Field tables
+     copy-carried from Codex_config_feature_configs census
+     (later in dune order, cannot be referenced here). *)
+  let remote_board =
+    [
+      ("url", str_f, true);
+      ("bearer_token", str_f, false);
+      ("bearer_token_env_var", str_f, false);
+    ]
+  in
+  let guardian_transcript =
+    [
+      ( "sources",
+        `List (enum_f [ "tool_calls"; "tool_outputs"; "reasoning" ]),
+        false );
+      ("include_images", bool_f, false);
+      ("max_message_entry_tokens", usize_f, false);
+      ("max_tool_entry_tokens", usize_f, false);
+      ("max_message_transcript_tokens", usize_f, false);
+      ("max_tool_transcript_tokens", usize_f, false);
+      ("max_recent_non_user_entries", usize_f, false);
+    ]
+  in
+  let guardian_review_scope =
+    [
+      ("computer_use_only", bool_f, false);
+      ("sandboxed_exec_commands", bool_f, false);
+    ]
+  in
+  let guardian_elastic_section =
+    [
+      ("nested_tool_names", str_list_f, false);
+      ("min_total_section_tokens", usize_f, true);
+      ("max_section_entry_tokens", usize_f, true);
+      ("max_total_section_tokens", usize_f, false);
+    ]
+  in
+  let credential_provider =
+    [
+      ("env", str_list_f, false);
+      ("patterns", str_list_f, false);
+      ("url_prefixes", str_list_f, false);
+      ("url_prefix_from_env", str_f, false);
+      ( "auth",
+        `List (enum_f [ "bearer"; "token"; "basic"; "header" ]),
+        false );
+      ("header", str_f, false);
+      ("prefix", str_f, false);
+    ]
+  in
   let structured =
     [
-      "code_mode";
-      "code_mode_host";
-      "non_prefixed_mcp_tool_names";
-      "guardianv2";
-      "guardianv3";
-      "multi_agent_v2";
-      "token_budget";
-      "async_compaction";
-      "context_management";
-      "rollout_budget";
-      "current_time_reminder";
-      "send_message_to_user_async";
-      "sleep_tool";
-      "runtime_agent_instances";
-      "apps_mcp_path_override";
-      "network_proxy";
+      ( "code_mode",
+        [
+          ("enabled", bool_f, false);
+          ("default_exec_yield_time_ms", u64_f, false);
+          ("experimental_show_cell_overhead", bool_f, false);
+          ("tool_input_schema_max_bytes", nonzero_usize_f, false);
+          ("excluded_tool_namespaces", str_list_f, false);
+          ("direct_only_tool_namespaces", str_list_f, false);
+        ] );
+      ( "code_mode_host",
+        [
+          ("enabled", bool_f, false);
+          ("disable_in_process_fallback", bool_f, false);
+        ] );
+      ( "non_prefixed_mcp_tool_names",
+        [ ("enabled", bool_f, false); ("server_names", str_list_f, false) ]
+      );
+      ( "guardianv2",
+        [
+          ("async_elastic_budgeting", bool_f, false);
+          ( "async_elastic_sections",
+            `Map (`Struct guardian_elastic_section),
+            false );
+          ("sync_elastic_budgeting", bool_f, false);
+          ( "sync_elastic_sections",
+            `Map (`Struct guardian_elastic_section),
+            false );
+          ("transcript_mode", enum_f [ "line"; "json" ], false);
+          ( "async_classifier_mode",
+            enum_f [ "snapshot"; "conversation" ],
+            false );
+          ("async_classifier_conversation_token_limit", usize_f, false);
+          ("enabled", bool_f, false);
+          ("free_guardian", bool_f, false);
+          ("thread_context", bool_f, false);
+          ("persist_scores", bool_f, false);
+          ("classifier_instructions", str_f, false);
+          ("review_threshold", f64_f, false);
+          ("max_tool_call_lag", usize_f, false);
+          (* ReasoningEffort: known spellings + Custom(String) *)
+          ("reasoning_effort", str_f, false);
+          ("max_action_tokens", usize_f, false);
+          ("max_classifier_instruction_tokens", usize_f, false);
+          ("reuse_parent_compaction", bool_f, false);
+          ("max_parent_compaction_tokens", usize_f, false);
+          ("review_scope", `Struct guardian_review_scope, false);
+          ("transcript", `Struct guardian_transcript, false);
+        ] );
+      ( "guardianv3",
+        [
+          ("shadow_board_limit_mib", nonzero_u32_f, false);
+          ("message_board_in_memory", bool_f, false);
+          ("enabled", bool_f, false);
+          ("shadow_enabled", bool_f, false);
+          ( "housekeeper",
+            `Struct
+              [
+                ("routing_instructions", str_f, false);
+                (* adjacently tagged {mode, limit} *)
+                ("batch_limit", `Batch_limit, false);
+                ("batch_timeout_ms", nonzero_u32_f, false);
+              ],
+            false );
+          ( "reviewer",
+            `Struct [ ("retrieval_instructions", str_f, false) ],
+            false );
+          ("max_instruction_tokens", usize_f, false);
+          ( "shadow_variant_split",
+            `Struct
+              [ ("dedicated_turn", u8_f, true); ("persistent", u8_f, true) ],
+            false );
+        ] );
+      ( "multi_agent_v2",
+        [
+          ("enabled", bool_f, false);
+          ("max_concurrent_threads_per_session", usize_f, false);
+          ("min_wait_timeout_ms", i64_f, false);
+          ("max_wait_timeout_ms", i64_f, false);
+          ("default_wait_timeout_ms", i64_f, false);
+          ("usage_hint_enabled", bool_f, false);
+          ("usage_hint_text", str_f, false);
+          ("root_agent_usage_hint_text", str_f, false);
+          ("subagent_usage_hint_text", str_f, false);
+          ("subagent_developer_instructions", str_f, false);
+          ("preserve_fork_prefix", bool_f, false);
+          ("multi_agent_mode_hint_text", str_f, false);
+          ("tool_namespace", str_f, false);
+          ("hide_spawn_agent_metadata", bool_f, false);
+          ("expose_spawn_agent_environment_ids", bool_f, false);
+          ("expose_spawn_agent_model_overrides", bool_f, false);
+          ("expose_spawn_agent_service_tier", bool_f, false);
+          ("wait_agent_enabled", bool_f, false);
+          ("interrupt_at_item_boundary", bool_f, false);
+          ("disable_native_tools", bool_f, false);
+          ("disable_direct_message", bool_f, false);
+          ("message_board_in_memory", bool_f, false);
+          ("message_board_remote", `Struct remote_board, false);
+          ("non_code_mode_only", bool_f, false);
+        ] );
+      ( "token_budget",
+        [
+          ("enabled", bool_f, false);
+          ("use_history_notes_extension", bool_f, false);
+          ("context_window_as_tool_output", bool_f, false);
+          ("reminder_threshold_tokens", i64_f, false);
+          ("reminder_message_template", str_f, false);
+          ("guidance_message", str_f, false);
+          ("auto_compact_fallback_prompt", str_f, false);
+          ("auto_compact_fallback_buffer_tokens", i64_f, false);
+        ] );
+      ( "async_compaction",
+        [
+          ("enabled", bool_f, false);
+          ("model_async_compact_threshold_percent", u8_f, false);
+        ] );
+      ("context_management", [ ("experimental_mode", bool_f, false) ]);
+      ( "rollout_budget",
+        [
+          ("enforce_limit", bool_f, false);
+          ("enabled", bool_f, false);
+          ("limit_tokens", i64_f, false);
+          ("limit_budget", f64_f, false);
+          ("reminder_at_context_start", bool_f, false);
+          ("reminder_at_remaining_tokens", i64_list_f, false);
+          ("sampling_token_weight", f64_f, false);
+          ("prefill_token_weight", f64_f, false);
+        ] );
+      ( "current_time_reminder",
+        [
+          ("enabled", bool_f, false);
+          ("reminder_interval_seconds", u64_f, false);
+          ("clock_source", enum_f [ "system"; "external" ], false);
+          ( "delivery_mode",
+            enum_f [ "any_inference"; "after_user_or_tool_output" ],
+            false );
+          ("sleep_tool", bool_f, false);
+        ] );
+      ( "send_message_to_user_async",
+        [
+          ("root_agent", bool_f, false);
+          ("subagents", bool_f, false);
+          ("direct_only", bool_f, false);
+        ] );
+      ( "sleep_tool",
+        [
+          ("enabled", bool_f, false);
+          ("mode", enum_f [ "model_driven"; "always_on" ], false);
+        ] );
+      ( "runtime_agent_instances",
+        [
+          ("enabled", bool_f, false);
+          ("mode", enum_f [ "dual_header"; "assertion_only" ], false);
+        ] );
+      ( "apps_mcp_path_override",
+        [ ("enabled", bool_f, false); ("path", str_f, false) ] );
+      ( "network_proxy",
+        [
+          ("enabled", bool_f, false);
+          ("proxy_url", str_f, false);
+          ("enable_socks5", bool_f, false);
+          ("transparent_tcp", bool_f, false);
+          ("socks_url", str_f, false);
+          ("enable_socks5_udp", bool_f, false);
+          ("allow_upstream_proxy", bool_f, false);
+          ("dangerously_allow_non_loopback_proxy", bool_f, false);
+          ("dangerously_allow_all_unix_sockets", bool_f, false);
+          ("mode", enum_f [ "limited"; "full" ], false);
+          ("domains", `Map (enum_f [ "allow"; "deny" ]), false);
+          ("unix_sockets", `Map (enum_f [ "allow"; "deny" ]), false);
+          ("allow_local_binding", bool_f, false);
+          ("credential_broker", bool_f, false);
+          ("credentials", `Map (`Struct credential_provider), false);
+        ] );
     ]
+  in
+  let rec kind_ok kind value =
+    match (kind, value) with
+    | `Bool, T.Boolean _ -> true
+    | `Str, (T.String _ | T.Datetime _) -> true
+    | `Int (lo, hi), T.Integer i ->
+        (match lo with None -> true | Some lo -> i >= lo)
+        && (match hi with None -> true | Some hi -> i <= hi)
+    | `Float, (T.Float _ | T.Integer _) -> true
+    | `Enum variants, T.String s -> List.mem s variants
+    | `List inner, T.Array xs -> List.for_all (kind_ok inner) xs
+    | `Struct fields, T.Table entries -> struct_ok fields entries
+    | `Map inner, T.Table entries ->
+        List.for_all (fun (_, v) -> kind_ok inner v) entries
+    | `Batch_limit, T.Table entries ->
+        (* GuardianV3HousekeeperBatchLimit: adjacently tagged
+           {mode = "tokens"|"messages", limit = NonZeroU32},
+           deny_unknown_fields, both keys required *)
+        List.length entries = 2
+        && (match List.assoc_opt "mode" entries with
+           | Some (T.String ("tokens" | "messages")) -> true
+           | _ -> false)
+        && (match List.assoc_opt "limit" entries with
+           | Some v -> kind_ok nonzero_u32_f v
+           | None -> false)
+    | _ -> false
+  and struct_ok fields entries =
+    List.for_all
+      (fun (k, v) ->
+        match
+          List.find_opt (fun (name, _, _) -> name = k) fields
+        with
+        | Some (_, kind, _) -> kind_ok kind v
+        | None -> false)
+      entries
+    && List.for_all
+         (fun (name, _, required) ->
+           (not required) || List.mem_assoc name entries)
+         fields
+  in
+  let int_field entries name =
+    match List.assoc_opt name entries with
+    | Some (T.Integer i) -> Some i
+    | _ -> None
+  in
+  let float_field entries name =
+    match List.assoc_opt name entries with
+    | Some (T.Float f) -> Some f
+    | Some (T.Integer i) -> Some (Int64.to_float i)
+    | _ -> None
+  in
+  (* deserialize_guardian_v2_feature bounds, upstream order *)
+  let guardian_v2_custom entries =
+    let transcript =
+      match List.assoc_opt "transcript" entries with
+      | Some (T.Table t) -> t
+      | _ -> []
+    in
+    let threshold = float_field entries "review_threshold" in
+    if
+      match threshold with
+      | Some t -> not (Float.is_finite t) || t < 0.0 || t > 1.0
+      | None -> false
+    then
+      Some "Guardian v2 review_threshold must be between 0.0 and 1.0"
+    else if
+      int_field entries "async_classifier_conversation_token_limit"
+      = Some 0L
+    then
+      Some
+        "Guardian v2 async_classifier_conversation_token_limit must \
+         be positive"
+    else
+      let bounded =
+        [
+          ("max_action_tokens", int_field entries "max_action_tokens");
+          ( "max_classifier_instruction_tokens",
+            int_field entries "max_classifier_instruction_tokens" );
+          ( "max_parent_compaction_tokens",
+            int_field entries "max_parent_compaction_tokens" );
+          ( "transcript max_message_entry_tokens",
+            int_field transcript "max_message_entry_tokens" );
+          ( "transcript max_tool_entry_tokens",
+            int_field transcript "max_tool_entry_tokens" );
+          ( "transcript max_message_transcript_tokens",
+            int_field transcript "max_message_transcript_tokens" );
+          ( "transcript max_tool_transcript_tokens",
+            int_field transcript "max_tool_transcript_tokens" );
+        ]
+      in
+      match
+        List.find_opt
+          (fun (_, tokens) ->
+            match tokens with
+            | Some t -> t < 100L || t > 100000L
+            | None -> false)
+          bounded
+      with
+      | Some (field, _) ->
+          Some
+            (Printf.sprintf
+               "Guardian v2 %s must be between 100 and 100000 tokens"
+               field)
+      | None ->
+          if
+            int_field transcript "max_recent_non_user_entries" = Some 0L
+          then
+            Some
+              "Guardian v2 transcript max_recent_non_user_entries \
+               must be positive"
+          else
+            let exceeds entry total =
+              match (int_field transcript entry, int_field transcript total)
+              with
+              | Some e, Some t -> e > t
+              | _ -> false
+            in
+            if
+              exceeds "max_message_entry_tokens"
+                "max_message_transcript_tokens"
+            then
+              Some
+                "Guardian v2 transcript max_message_entry_tokens must \
+                 not exceed max_message_transcript_tokens"
+            else if
+              exceeds "max_tool_entry_tokens"
+                "max_tool_transcript_tokens"
+            then
+              Some
+                "Guardian v2 transcript max_tool_entry_tokens must not \
+                 exceed max_tool_transcript_tokens"
+            else None
+  in
+  (* deserialize_guardian_v3_feature split sum (u8 checked_add) *)
+  let guardian_v3_custom entries =
+    match List.assoc_opt "shadow_variant_split" entries with
+    | Some (T.Table split) -> (
+        match
+          ( int_field split "dedicated_turn",
+            int_field split "persistent" )
+        with
+        | Some d, Some p ->
+            let sum = Int64.add d p in
+            if sum > 255L || sum <> 100L then
+              Some
+                "features.guardianv3.shadow_variant_split percentages \
+                 must sum to 100"
+            else None
+        | _ -> None)
+    | _ -> None
   in
   match T.get "features" root with
   | None -> Ok []
@@ -1211,34 +1589,66 @@ let decode_features root =
             let* () =
               if k = "tool_registry" then
                 match v with
-                | T.Table _ -> Ok ()
+                | T.Table entries ->
+                    let fields =
+                      [
+                        "error_on_tool_collisions";
+                        "turn_metadata_includes_tool_info";
+                      ]
+                    in
+                    let rec check = function
+                      | [] -> Ok ()
+                      | (name, value) :: tail ->
+                          if not (List.mem name fields) then
+                            err
+                              [ "features"; "tool_registry" ]
+                              (Printf.sprintf
+                                 "unknown field `%s`, expected \
+                                  `error_on_tool_collisions` or \
+                                  `turn_metadata_includes_tool_info`"
+                                 name)
+                          else
+                            match value with
+                            | T.Boolean _ -> check tail
+                            | _ ->
+                                invalid_type
+                                  [ "features"; "tool_registry"; name ]
+                                  value "a boolean"
+                    in
+                    check entries
                 | _ ->
                     invalid_type
                       [ "features"; "tool_registry" ]
                       v "struct ToolRegistryConfigToml"
-              else if List.mem k structured then
-                match v with
-                | T.Boolean _ -> Ok ()
-                | T.Table entries ->
-                    let toggle =
-                      if k = "send_message_to_user_async" then
-                        "root_agent"
-                      else "enabled"
-                    in
-                    (match List.assoc_opt toggle entries with
-                     | None | Some (T.Boolean _) -> Ok ()
-                     | Some _ ->
-                         err [ "features"; k ]
-                           "data did not match any variant of \
-                            untagged enum FeatureToml")
-                | _ ->
-                    err [ "features"; k ]
-                      "data did not match any variant of untagged \
-                       enum FeatureToml"
               else
-                match v with
-                | T.Boolean _ -> Ok ()
-                | _ -> invalid_type [ "features" ] v "a boolean"
+                match List.assoc_opt k structured with
+                | Some fields -> (
+                    match v with
+                    | T.Boolean _ -> Ok ()
+                    | T.Table entries ->
+                        if not (struct_ok fields entries) then
+                          err [ "features"; k ]
+                            "data did not match any variant of \
+                             untagged enum FeatureToml"
+                        else
+                          let custom =
+                            if k = "guardianv2" then
+                              guardian_v2_custom entries
+                            else if k = "guardianv3" then
+                              guardian_v3_custom entries
+                            else None
+                          in
+                          (match custom with
+                          | Some message -> err [ "features"; k ] message
+                          | None -> Ok ())
+                    | _ ->
+                        err [ "features"; k ]
+                          "data did not match any variant of untagged \
+                           enum FeatureToml")
+                | None -> (
+                    match v with
+                    | T.Boolean _ -> Ok ()
+                    | _ -> invalid_type [ "features" ] v "a boolean")
             in
             go rest
       in

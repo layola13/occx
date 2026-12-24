@@ -520,6 +520,396 @@ let validate_client_config (cfg : Codex_config_toml_types.config_toml) =
                        not set `default_permissions`"
                   else Ok ()))
 
+(* Config::load_config_with_layer_stack semantic checks
+   (core/src/config/mod.rs) that every config-loading command
+   surfaces after decode + validate_client_config, in upstream
+   order: model_post_turn_compact_threshold_percent,
+   async-compaction threshold, token-budget resolve (only when
+   the feature is enabled), rollout-budget resolve,
+   model-provider existence (built-ins + configured), then
+   multi_agent_v2 timeouts/namespace and agents thread cap.
+   Wording verbatim; errors render under "failed to load
+   configuration" like validate_client_config failures. *)
+let validate_config_load_semantics
+    (cfg : Codex_config_toml_types.config_toml) =
+  let raw = cfg.raw in
+  let table_at path =
+    match T.get_path path raw with
+    | Some (T.Table entries) -> entries
+    | _ -> []
+  in
+  let feature_table name = table_at [ "features"; name ] in
+  let feature_enabled name =
+    match T.get_path [ "features"; name ] raw with
+    | Some (T.Boolean b) -> b
+    | Some (T.Table entries) -> (
+        match List.assoc_opt "enabled" entries with
+        | Some (T.Boolean b) -> b
+        | _ -> false)
+    | _ -> false
+  in
+  let int_in entries name =
+    match List.assoc_opt name entries with
+    | Some (T.Integer i) -> Some i
+    | _ -> None
+  in
+  let float_in entries name =
+    match List.assoc_opt name entries with
+    | Some (T.Float f) -> Some f
+    | Some (T.Integer i) -> Some (Int64.to_float i)
+    | _ -> None
+  in
+  let string_in entries name =
+    match List.assoc_opt name entries with
+    | Some (T.String s) -> Some s
+    | _ -> None
+  in
+  let trim s =
+    let is_ws = function ' ' | '\t' | '\n' | '\r' -> true | _ -> false in
+    let n = String.length s in
+    let i = ref 0 in
+    while !i < n && is_ws s.[!i] do
+      incr i
+    done;
+    let j = ref (n - 1) in
+    while !j >= !i && is_ws s.[!j] do
+      decr j
+    done;
+    if !j < !i then "" else String.sub s !i (!j - !i + 1)
+  in
+  let checks =
+    [
+      (fun () ->
+        match T.get "model_post_turn_compact_threshold_percent" raw with
+        | Some (T.Integer i) when i > 100L ->
+            Some
+              "model_post_turn_compact_threshold_percent must be \
+               between 0 and 100"
+        | _ -> None);
+      (fun () ->
+        match
+          int_in (feature_table "async_compaction")
+            "model_async_compact_threshold_percent"
+        with
+        | Some i when i < 1L || i > 100L ->
+            Some
+              "model_async_compact_threshold_percent must be between \
+               1 and 100"
+        | _ -> None);
+      (* resolve_token_budget_config + TokenBudgetConfig::validate,
+         only when features.token_budget is enabled *)
+      (fun () ->
+        if not (feature_enabled "token_budget") then None
+        else
+          let tb = feature_table "token_budget" in
+          let threshold = int_in tb "reminder_threshold_tokens" in
+          let template = string_in tb "reminder_message_template" in
+          let guidance = string_in tb "guidance_message" in
+          let fallback =
+            match string_in tb "auto_compact_fallback_prompt" with
+            | Some s ->
+                let t = trim s in
+                if t = "" then None else Some t
+            | None -> None
+          in
+          let buffer = int_in tb "auto_compact_fallback_buffer_tokens" in
+          if match threshold with Some t -> t <= 0L | None -> false then
+            Some
+              "features.token_budget.reminder_threshold_tokens must \
+               be positive"
+          else if
+            match template with
+            | Some t -> trim t = ""
+            | None -> false
+          then
+            Some
+              "features.token_budget.reminder_message_template must \
+               not be empty"
+          else if
+            match template with
+            | Some t -> String.length t > 2000
+            | None -> false
+          then
+            Some
+              "features.token_budget.reminder_message_template must \
+               not exceed 2000 bytes"
+          else if
+            match guidance with
+            | Some g -> String.length (trim g) > 0 && String.length g > 2000
+            | None -> false
+          then
+            Some
+              "features.token_budget.guidance_message must not exceed \
+               2000 bytes"
+          else if
+            match fallback with
+            | Some f -> String.length f > 2000
+            | None -> false
+          then
+            Some
+              "features.token_budget.auto_compact_fallback_prompt \
+               must not exceed 2000 bytes"
+          else if fallback <> None && buffer = None then
+            Some
+              "features.token_budget.auto_compact_fallback_buffer_tokens \
+               is required when auto_compact_fallback_prompt is set"
+          else if
+            match buffer with Some b -> b <= 0L | None -> false
+          then
+            Some
+              "features.token_budget.auto_compact_fallback_buffer_tokens \
+               must be positive"
+          else None);
+      (* resolve_rollout_budget_config (source 52baeae; the
+         oracle's older limit_tokens-only wording is drift) *)
+      (fun () ->
+        let rb = feature_table "rollout_budget" in
+        let limit_tokens = int_in rb "limit_tokens" in
+        let limit_budget = float_in rb "limit_budget" in
+        if limit_tokens <> None && limit_budget <> None then
+          Some
+            "features.rollout_budget.limit_tokens and limit_budget \
+             cannot both be set"
+        else if not (feature_enabled "rollout_budget") then None
+        else
+          let allowance =
+            match (limit_budget, limit_tokens) with
+            | Some b, _ -> Some b
+            | None, Some t -> Some (Int64.to_float t)
+            | None, None -> None
+          in
+          match allowance with
+          | None ->
+              Some
+                "features.rollout_budget requires limit_tokens or \
+                 limit_budget when enabled"
+          | Some allowance ->
+              if
+                (not (Float.is_finite allowance)) || allowance <= 0.0
+              then
+                Some
+                  "features.rollout_budget allowance must be finite \
+                   and positive"
+              else
+                let reminders =
+                  match
+                    List.assoc_opt "reminder_at_remaining_tokens" rb
+                  with
+                  | Some (T.Array xs) ->
+                      Some
+                        (List.filter_map
+                           (function
+                             | T.Integer i -> Some i | _ -> None)
+                           xs)
+                  | _ -> None
+                in
+                (match reminders with
+                | None ->
+                    Some
+                      "features.rollout_budget.reminder_at_remaining_tokens \
+                       is required when rollout_budget is enabled"
+                | Some reminders ->
+                    if
+                      List.exists
+                        (fun tokens ->
+                          tokens <= 0L
+                          ||
+                          match limit_tokens with
+                          | Some limit -> tokens >= limit
+                          | None ->
+                              Int64.to_float tokens >= allowance)
+                        reminders
+                    then
+                      Some
+                        "features.rollout_budget.reminder_at_remaining_tokens \
+                         must contain only positive values below the \
+                         rollout allowance"
+                    else
+                      let weight field =
+                        Option.value (float_in rb field) ~default:1.0
+                      in
+                      let bad_weight field =
+                        let w = weight field in
+                        (not (Float.is_finite w)) || w < 0.0
+                      in
+                      if bad_weight "sampling_token_weight" then
+                        Some
+                          "features.rollout_budget.sampling_token_weight \
+                           must be finite and non-negative"
+                      else if bad_weight "prefill_token_weight" then
+                        Some
+                          "features.rollout_budget.prefill_token_weight \
+                           must be finite and non-negative"
+                      else None));
+      (* model provider existence: built-ins
+         (model-provider-info built_in_model_providers) plus
+         configured [model_providers.*] *)
+      (fun () ->
+        match cfg.model_provider with
+        | None -> None
+        | Some id ->
+            let builtins =
+              [
+                "openai";
+                "amazon-bedrock";
+                "gcp";
+                "amazon-bedrock-runtime";
+                "ollama";
+                "lmstudio";
+              ]
+            in
+            let configured =
+              List.map
+                (fun (p : Codex_config_toml_types.model_provider_info) ->
+                  p.id)
+                cfg.model_providers
+            in
+            if List.mem id builtins || List.mem id configured then None
+            else if id = "ollama-chat" then
+              Some
+                "`ollama-chat` is no longer supported.\n\
+                 How to fix: replace `ollama-chat` with `ollama` in \
+                 `model_provider`, `oss_provider`, or \
+                 `--local-provider`.\n\
+                 More info: \
+                 https://github.com/openai/codex/discussions/7782"
+            else
+              Some (Printf.sprintf "Model provider `%s` not found" id));
+      (* multi_agent_v2 resolved bounds + tool namespace *)
+      (fun () ->
+        let ma = feature_table "multi_agent_v2" in
+        let threads =
+          int_in ma "max_concurrent_threads_per_session"
+        in
+        let min_wait =
+          Option.value (int_in ma "min_wait_timeout_ms") ~default:10000L
+        in
+        let max_wait =
+          Option.value (int_in ma "max_wait_timeout_ms")
+            ~default:3600000L
+        in
+        let default_wait =
+          Option.value (int_in ma "default_wait_timeout_ms")
+            ~default:30000L
+        in
+        let wait_error label value =
+          if value < 0L then
+            Some (Printf.sprintf "%s must be at least 0" label)
+          else if value > 3600000L then
+            Some (Printf.sprintf "%s must be at most 3600000" label)
+          else None
+        in
+        let namespace_error =
+          match string_in ma "tool_namespace" with
+          | None -> None
+          | Some ns ->
+              let label = "features.multi_agent_v2.tool_namespace" in
+              if ns = "" then Some (label ^ " must not be empty")
+              else if trim ns <> ns then
+                Some
+                  (label
+                 ^ " must not have leading or trailing whitespace")
+              else if
+                not
+                  (String.for_all
+                     (fun c ->
+                       (c >= 'a' && c <= 'z')
+                       || (c >= 'A' && c <= 'Z')
+                       || (c >= '0' && c <= '9')
+                       || c = '_' || c = '-')
+                     ns)
+              then Some (label ^ " must match ^[a-zA-Z0-9_-]+$")
+              else if String.length ns > 64 then
+                Some (label ^ " must be at most 64 characters")
+              else if
+                ns = "mcp"
+                || String.starts_with ~prefix:"mcp__" ns
+                || List.mem ns
+                     [
+                       "api_tool";
+                       "browser";
+                       "computer";
+                       "container";
+                       "file_search";
+                       "functions";
+                       "image_gen";
+                       "multi_tool_use";
+                       "python";
+                       "python_user_visible";
+                       "submodel_delegator";
+                       "terminal";
+                       "tool_search";
+                       "web";
+                     ]
+              then
+                Some
+                  (Printf.sprintf "%s uses a reserved namespace: %s"
+                     label ns)
+              else None
+        in
+        if threads = Some 0L then
+          Some
+            "features.multi_agent_v2.max_concurrent_threads_per_session \
+             must be at least 1"
+        else
+          match
+            wait_error "features.multi_agent_v2.min_wait_timeout_ms"
+              min_wait
+          with
+          | Some _ as e -> e
+          | None -> (
+              match
+                wait_error "features.multi_agent_v2.max_wait_timeout_ms"
+                  max_wait
+              with
+              | Some _ as e -> e
+              | None -> (
+                  match
+                    wait_error
+                      "features.multi_agent_v2.default_wait_timeout_ms"
+                      default_wait
+                  with
+                  | Some _ as e -> e
+                  | None ->
+                      if min_wait > max_wait then
+                        Some
+                          "features.multi_agent_v2.min_wait_timeout_ms \
+                           must be at most \
+                           features.multi_agent_v2.max_wait_timeout_ms"
+                      else if default_wait < min_wait then
+                        Some
+                          "features.multi_agent_v2.default_wait_timeout_ms \
+                           must be at least \
+                           features.multi_agent_v2.min_wait_timeout_ms"
+                      else if default_wait > max_wait then
+                        Some
+                          "features.multi_agent_v2.default_wait_timeout_ms \
+                           must be at most \
+                           features.multi_agent_v2.max_wait_timeout_ms"
+                      else namespace_error)));
+      (fun () ->
+        let agents = table_at [ "agents" ] in
+        let threads =
+          match int_in agents "max_concurrent_threads_per_session" with
+          | Some _ as v -> v
+          | None -> int_in agents "max_threads"
+        in
+        if threads = Some 0L then
+          Some
+            "agents.max_concurrent_threads_per_session must be at \
+             least 1"
+        else None);
+    ]
+  in
+  let rec go = function
+    | [] -> Ok ()
+    | check :: rest -> (
+        match check () with
+        | Some message -> Error message
+        | None -> go rest)
+  in
+  go checks
+
 let ( let* ) = Result.bind
 
 let load options =
@@ -952,7 +1342,11 @@ let load options =
         (record_load_error
            (D.load_error_of_decode ~path:e.path ~message:e.message))
   | Ok config -> (
-      match validate_client_config config with
+      match
+        match validate_client_config config with
+        | Error _ as e -> e
+        | Ok () -> validate_config_load_semantics config
+      with
       | Error e -> Error (D.render_load_configuration_error e)
       | Ok () ->
           Ok

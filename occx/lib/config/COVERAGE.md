@@ -3865,3 +3865,64 @@ library supply ready: add_mcp_server_full/url + login-hint
 decision, mcp text renderer, stored_auth_visible +
 forced_login_method_violation, marketplace_edit upsert/remove,
 render_codex_home_error, config_read_layers/origins.
+
+## Fix round 8 / ninth-pass acceptance (2026-12-24, HEAD 901db8ff)
+
+Binary re-probes of the 13 true-diff: verdicts unchanged, all
+root/cli/appserver consumption of ready library supply.
+Narrowed: cfg-263 env masking (FOO=*****) now at binary,
+Auth lowercase/unpadded + mcp get helper/remove lines +
+stdio login hint remain; cfg-266 includeLayers now answers
+with the user layer only (system layer missing vs oracle
+user+system). cfg-13 mcp add still drops --env and rejects
+--url, cfg-63 marketplace add/remove stub, cfg-146/147
+CODEX_HOME handling, cfg-181 doctor short, cfg-259
+config/read defaults materialized vs oracle null,
+cfg-26 forced_login_method, cfg-10/14 provider/crate-golden
+surfaces, cfg-15/165 registered hybrid deviation.
+
+Fresh scans (51 + 45 cases, `features list` stderr+rc vs
+oracle, plus mcp/plugin/login arms) found the structured
+features + Config-load semantic long tail, fixed in library:
+
+- decode_features (codex_config_toml_types.ml): every
+  structured [features.*] table now validates against the
+  feature_configs.rs/runtime_auth.rs field tables
+  (deny_unknown_fields, field types incl. NonZero/u8 bounds,
+  enum spellings, nested structs, string maps, credential
+  providers, elastic sections, adjacently-tagged
+  housekeeper batch_limit, ReasoningEffort custom strings);
+  failures render the untagged FeatureToml wording at
+  features.<key>. tool_registry unknown-field/wrong-type
+  serde wording at full path. Guardian v2/v3 custom
+  deserializer bounds (review_threshold, transcript token
+  ranges 100..=100000, entry<=total, split sum=100) surface
+  their own wording (cfg-274).
+- validate_config_load_semantics (codex_config_loader.ml,
+  chained after validate_client_config in load):
+  model_post_turn_compact_threshold_percent <= 100,
+  async-compaction percent 1..=100, token_budget validate
+  when enabled (threshold positive, template non-empty/
+  <=2000 bytes, guidance/fallback bounds, fallback buffer
+  required/positive), rollout_budget resolve (both-set,
+  missing limit, finite positive allowance, reminder
+  thresholds, weights), model_provider existence against
+  built-ins + configured (ollama-chat removed wording),
+  multi_agent_v2 threads/timeouts (0..=3600000, ordering
+  with 10000/30000/3600000 defaults) and tool_namespace
+  rules (empty/whitespace/charset/64/reserved incl.
+  mcp/mcp__/image_gen), agents thread cap >= 1 (cfg-275).
+- Source-newer vs oracle registered cfg-276 version-drift:
+  guardianv3/send_message_to_user_async structured tables
+  (oracle flatten-bool), rollout_budget limit_budget
+  wording (oracle limit_tokens-only).
+
+Self-check: 232 checks, 0 failures (+1 fix-round check).
+Verdict counts: 217 consistent / 15 drift / 13 true / 31
+blocked = 276 (was 215/14/13/31 = 273). Remaining true-diff
+is entirely root/cli/appserver wiring or registered
+deviation; library supply ready: add_mcp_server_full/url +
+login-hint decision, mcp text renderer, stored_auth_visible
++ forced_login_method_violation, marketplace_edit
+upsert/remove, render_codex_home_error,
+config_read_layers/origins.
