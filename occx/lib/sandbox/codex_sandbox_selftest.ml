@@ -5191,6 +5191,252 @@ let () =
             R.error_candidate = "bogus";
             R.error_allowed = "limited or full" }
         = "invalid value for network.mode: bogus (allowed limited or full)");
+
+  check "round7 network-policy audit/transaction registry"
+    (let module N = Codex_network_policy_audit_transaction_semantics in
+     N.deepened_count = 52
+     && List.length (List.sort_uniq compare N.deepened) = 52
+     && not N.platform_verified
+     && N.deny "" = N.Deny { reason = "policy_denied";
+                             source = N.Decider_source;
+                             decision = N.Decision_deny }
+     && N.ask "x" = N.Deny { reason = "x"; source = N.Decider_source;
+                             decision = N.Decision_ask }
+     && N.map_decider_decision
+          (N.Deny { reason = "r"; source = N.Baseline_policy;
+                    decision = N.Decision_ask })
+        = N.Deny { reason = "r"; source = N.Decider_source;
+                   decision = N.Decision_ask }
+     && N.as_policy_protocol N.Https_connect = "https_connect"
+     && N.audit_timestamp_of_epoch_millis 0L = "1970-01-01T00:00:00.000Z"
+     && N.audit_timestamp_of_epoch_millis 1766620800123L
+        = "2025-12-25T00:00:00.123Z");
+  check "round7 evaluate_for_transaction arms"
+    (let module N = Codex_network_policy_audit_transaction_semantics in
+     let observed = ref [] in
+     let state =
+       { N.empty_audit_state with
+         N.state_execution_id = Some "exec-1";
+         N.state_environment_id = Some "env-state";
+         N.policy_audit_observer =
+           Some (fun e -> observed := e :: !observed) }
+     in
+     let request =
+       N.network_policy_request_new
+         { N.args_protocol = N.Http; N.args_host = "example.com";
+           N.args_port = 80; N.args_environment_id = None;
+           N.args_client_addr = None; N.args_method = Some "GET";
+           N.args_command = None; N.args_exec_policy_hint = None }
+     in
+     let decider =
+       N.make_decider (fun req ->
+           if req.N.environment_id = Some "env-state"
+              && req.N.execution_id = Some "exec-1"
+           then N.Allow
+           else N.deny "unattributed")
+     in
+     let allowed _ _ = Ok N.Host_allowed in
+     let not_allowed _ _ = Ok (N.Host_blocked N.Block_not_allowed) in
+     let denied _ _ = Ok (N.Host_blocked N.Block_denied) in
+     let run ~host_blocked ~host_blocked_approved ~decider ~dial_target
+         ~transaction =
+       N.evaluate_for_transaction state ~timestamp:"t" ~host_blocked
+         ~host_blocked_approved ~decider ~request ~dial_target ~transaction
+     in
+     (match run ~host_blocked:allowed ~host_blocked_approved:denied
+              ~decider:(Some decider) ~dial_target:(Some ("example.com", 80))
+              ~transaction:None with
+      | Ok r ->
+          r.N.eval_decision = N.Allow && not r.N.eval_policy_override
+          && r.N.eval_audit_event.N.scope = "domain"
+          && r.N.eval_audit_event.N.reason = "allow"
+          && r.N.eval_audit_event.N.source = "baseline_policy"
+          && (match r.N.eval_dial_policy with
+              | Some d -> d.N.dial_authorization = N.Require_allowlist
+              | None -> false)
+      | Error _ -> false)
+     && (match run ~host_blocked:not_allowed ~host_blocked_approved:allowed
+                 ~decider:(Some decider)
+                 ~dial_target:(Some ("example.com", 80)) ~transaction:None with
+         | Ok r ->
+             r.N.eval_decision = N.Allow && r.N.eval_policy_override
+             && r.N.eval_audit_event.N.reason = "not_allowed"
+             && r.N.eval_audit_event.N.source = "decider"
+             && r.N.eval_audit_event.N.policy_override
+             && (match r.N.eval_dial_policy with
+                 | Some d -> d.N.dial_authorization = N.Approved
+                 | None -> false)
+         | Error _ -> false)
+     && (match run ~host_blocked:not_allowed ~host_blocked_approved:denied
+                 ~decider:(Some decider) ~dial_target:None ~transaction:None with
+         | Ok r ->
+             r.N.eval_decision
+             = N.deny_with_source "denied" N.Baseline_policy
+             && not r.N.eval_policy_override
+         | Error _ -> false)
+     && (match run ~host_blocked:denied ~host_blocked_approved:allowed
+                 ~decider:(Some decider) ~dial_target:None ~transaction:None with
+         | Ok r ->
+             r.N.eval_decision
+             = N.deny_with_source "denied" N.Baseline_policy
+             && r.N.eval_attributed_request = None
+         | Error _ -> false)
+     && (match run ~host_blocked:not_allowed ~host_blocked_approved:allowed
+                 ~decider:None ~dial_target:None ~transaction:None with
+         | Ok r ->
+             r.N.eval_decision
+             = N.deny_with_source "not_allowed" N.Baseline_policy
+         | Error _ -> false)
+     && List.length !observed = 5);
+  check "round7 transaction capture/gate"
+    (let module N = Codex_network_policy_audit_transaction_semantics in
+     let req =
+       { N.cap_method = "POST"; N.cap_uri_scheme = Some "https";
+         N.cap_uri_authority = Some "Example.COM:443";
+         N.cap_uri_path = "/v1/models";
+         N.cap_uri_path_and_query = Some "/v1/models?x=1";
+         N.cap_headers =
+           [ ("host", "example.com"); ("content-length", "2");
+             ("x-a", "1") ];
+         N.cap_body_frames = [ N.Data_frame "hi" ];
+         N.cap_has_live_lease = true }
+     in
+     (match N.capture ~protocol:N.Https_connect ~request_host:"example.com"
+              ~request_port:443 req with
+      | Ok c ->
+          c.N.captured_restored_body = "hi"
+          && c.N.captured_lease_retained
+          && c.N.captured_transaction.N.tx_body_bytes = 2L
+          && N.http_transaction_is_valid c.N.captured_transaction
+          && c.N.captured_transaction.N.tx_body_sha256
+             = Codex_linux_helper_mounts.sha256_hex "hi"
+      | Error _ -> false)
+     && N.capture ~protocol:N.Socks5_tcp ~request_host:"example.com"
+          ~request_port:443 req
+        = Error "opaque tunnel"
+     && N.capture ~protocol:N.Http ~request_host:"example.com"
+          ~request_port:80
+          { req with N.cap_uri_scheme = Some "http";
+                     N.cap_uri_authority = Some "evil.com";
+                     N.cap_headers = [ ("host", "example.com") ] }
+        = Error "request origin mismatch"
+     && N.capture ~protocol:N.Http ~request_host:"example.com"
+          ~request_port:80
+          { req with N.cap_uri_scheme = Some "http";
+                     N.cap_uri_authority = None;
+                     N.cap_headers =
+                       [ ("host", "example.com");
+                         ("content-length", "02") ] }
+        = Error "unsupported request"
+     && N.capture ~protocol:N.Http ~request_host:"example.com"
+          ~request_port:80
+          { req with N.cap_uri_scheme = Some "http";
+                     N.cap_uri_authority = None;
+                     N.cap_headers =
+                       [ ("host", "example.com");
+                         ("content-length", "3") ] }
+        = Error "unsupported request framing"
+     && N.collect_body [ N.Data_frame "ab"; N.Trailers_frame [];
+                         N.Data_frame "c" ] 16
+        = Error "unexpected request frame after trailers"
+     && (match N.collect_body [ N.Data_frame "abcd" ] 3 with
+         | Error "request body exceeds configured limit" -> true
+         | _ -> false)
+     && N.supported_transfer_framing [ ("transfer-encoding", " Chunked ") ]
+     && not
+          (N.supported_transfer_framing
+             [ ("transfer-encoding", "chunked");
+               ("content-length", "1") ])
+     && N.is_amazon_event_stream
+          [ ("content-type",
+             "Application/VND.Amazon.EventStream; x=1") ]);
+  check "round7 brokered tunnel peek/forward"
+    (let module N = Codex_network_policy_audit_transaction_semantics in
+     let no_read _ = Ok "" in
+     N.peek_protocol
+       ~protocols:{ N.brokered_tls = true; N.brokered_http = true }
+       ~first_read:(N.First_read "\x16\x03\x01\x00\x2a") ~next_read:no_read
+       ~probe_timed_out:false
+     = Ok (N.Tunnel_tls, "\x16\x03\x01\x00\x2a")
+     && N.peek_protocol
+          ~protocols:{ N.brokered_tls = true; N.brokered_http = false }
+          ~first_read:(N.First_read "\x16\x03") ~next_read:(fun _ -> Ok "\x05\x00\x2a")
+          ~probe_timed_out:false
+        = Ok (N.Tunnel_opaque, "\x16\x03\x05\x00\x2a")
+     && N.peek_protocol
+          ~protocols:{ N.brokered_tls = false; N.brokered_http = true }
+          ~first_read:(N.First_read "GET / HTTP/1.1\r\n")
+          ~next_read:no_read ~probe_timed_out:false
+        = Ok (N.Tunnel_http, "GET / HTTP/1.1\r\n")
+     && N.peek_protocol
+          ~protocols:{ N.brokered_tls = false; N.brokered_http = true }
+          ~first_read:(N.First_read "PRI * HTTP/2.0\r\n")
+          ~next_read:no_read ~probe_timed_out:false
+        = Ok (N.Tunnel_http, "PRI * HTTP/2.0\r\n")
+     && N.peek_protocol
+          ~protocols:{ N.brokered_tls = false; N.brokered_http = true }
+          ~first_read:(N.First_read "GET / HTTP/1.1\n") ~next_read:no_read
+          ~probe_timed_out:false
+        = Ok (N.Tunnel_opaque, "GET / HTTP/1.1\n")
+     && N.peek_protocol ~protocols:N.brokered_protocols_default
+          ~first_read:N.First_read_timeout ~next_read:no_read
+          ~probe_timed_out:false
+        = Ok (N.Tunnel_opaque, "")
+     && (match
+           N.forward_http_request
+             ~request_headers:
+               [ ("connection", "Upgrade, x-hop"); ("upgrade", "h2c");
+                 ("x-hop", "1"); ("http2-settings", "abc");
+                 ("host", "example.com") ]
+             ~has_downstream_upgrade:true
+             ~serve:(fun _ ->
+               Ok
+                 (101, [ ("upgrade", "H2C"); ("connection", "upgrade");
+                         ("proxy-authenticate", "Basic") ], true))
+         with
+         | Ok r ->
+             List.mem ("connection", "upgrade, http2-settings")
+               r.N.forwarded_request_headers
+             && not (List.mem_assoc "x-hop" r.N.forwarded_request_headers)
+             && List.mem ("upgrade", "H2C") r.N.forwarded_response_headers
+             && not
+                  (List.mem_assoc "proxy-authenticate"
+                     r.N.forwarded_response_headers)
+             && r.N.forwarded_effects <> []
+         | Error _ -> false)
+     && (match
+           N.forward_http_request ~request_headers:[ ("host", "h") ]
+             ~has_downstream_upgrade:false
+             ~serve:(fun _ -> Ok (101, [ ("upgrade", "h2c") ], true))
+         with
+         | Error "unsolicited HTTP tunnel upgrade" -> true
+         | _ -> false));
+  check "round7 cancellation/disconnect/lifecycle"
+    (let module N = Codex_network_policy_audit_transaction_semantics in
+     let c = N.cancellation_new () in
+     N.cancellation_record c N.Process_finished;
+     N.cancellation_record c N.Timed_out;
+     let d = N.disconnect_new () in
+     let completed = N.track_http_request d ~outcome:(`Completed 7) in
+     let abandoned = N.track_http_request d ~outcome:(`Abandoned 42) in
+     let again = N.track_http_request d ~outcome:(`Abandoned 99) in
+     let listeners = N.proxy_listeners_new () in
+     N.cancellation_reason c = Some N.Process_finished
+     && completed = 7 && abandoned = 42 && again = 99
+     && N.disconnect_elapsed_ms d = Some 42
+     && N.cancel_on_shutdown_serve ~has_executor_guard:true
+          ~guard_cancelled:true ~inner:(fun () -> Ok ())
+        = N.Serve_cancelled
+     && N.cancel_on_shutdown_serve ~has_executor_guard:false
+          ~guard_cancelled:true ~inner:(fun () -> Ok ())
+        = N.Serve_inner (Ok ())
+     && N.proxy_listeners_wait [ Ok (); Error "join"; Error "later" ]
+        = Error "join"
+     && N.proxy_listeners_cancel listeners
+        = [ "drop cancel sender (signal shutdown)";
+            "abort_all listener tasks" ]
+     && N.proxy_listeners_cancel listeners = [ "abort_all listener tasks" ]);
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

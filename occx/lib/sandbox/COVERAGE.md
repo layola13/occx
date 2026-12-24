@@ -4369,3 +4369,58 @@ build -j2 (separate workspace build dir, TMPDIR redirected)
 selftest exe green; selftest 295 checks, all pass (290 + 5
 new, incl. real loopback ephemeral bind/take-once).  No
 commit/push (integrator).
+
+## Completeness deepening round 7: plan-only / network-proxy (2026-12-24)
+
+Census at d302dd86 vs upstream 52baeae: remaining plan-only 0
+(round 4) and exact-name network-proxy census 845/845 (round 6),
+but the policy-decision/audit/transaction/lifecycle slice was
+only reached through renamed projections (helper_stage_order
+evaluate summary, proxy_windows_residual audit stubs) or stage
+plans (peek_protocol).  Deepened 52 bodies semantic 1:1 in
+codex_network_policy_audit_transaction_semantics.ml (1,515
+lines, semantic name, <= 2,000): reasons.rs 9 constants +
+network-policy-types as_str tables + HostBlockReason::as_str;
+network_policy.rs 19 (audit constants, as_policy_protocol,
+request new defaults, deny/ask{,_with_source} empty-reason
+policy_denied fold, emit_block/allow/non_domain/policy audit
+with ordered tracing field table, conversation-id precedence,
+none/unknown fallbacks, observer event, audit_timestamp
+RFC3339-millis, decider trait defaults reviews_requests=false
+and decide_transaction=request_not_reviewable, Arc forwarding,
+closure decider, evaluate_host_policy{,_for_dial} and
+evaluate_for_transaction attribution/recheck-demotion/
+policy_override/domain-audit/DialPolicy-authorization arms,
+map_decider_decision source forcing); body_budget.rs 6
+(reserve_in lease reuse + 5s capacity/closed errors,
+is_amazon_event_stream, supported_transfer_framing,
+content_length_matches, collect_body frame-after-trailers/
+limit/geometric-capacity rules, retain); transaction.rs 5
+(is_valid 64-lowercase-hex + MAX_BODY, supported_method,
+requires_review short-circuit, evaluate ModeGuard
+request_not_reviewable gate + non-domain audit, capture
+origin/authority/host-header, unsupported-request framing
+checks incl. content-length leading-zero, sha256 target/
+length-prefixed sorted-header/body fingerprints, body restore
++ lease retain); brokered_tunnel.rs 2 (peek_protocol TLS
+fragment loop + HTTP probe request-line rules incl. PRI *
+HTTP/2.0, 250ms prefix/probe timeouts, 8192 cap, replay
+prefix; forward_http_request upgrade/h2c header rewriting,
+101 selection validation error wording, response cleanup)
+plus http_proxy remove_hop_by_hop_request_headers with
+Connection-token removal (supersedes the simplified
+proxy_windows_residual projection); request_cancellation.rs 2
++ request_disconnect.rs 2 (OnceLock first-wins, guard
+publish-on-abandon/disarm-on-complete);
+connection_lifecycle 8 (scope cancel/shutdown order,
+CancelOnShutdown biased select, listeners spawn/cancel/wait
+first-error/shutdown order).  Host effects (stream reads,
+upstream serve, tracing sink, clock, semaphore wait) enter as
+injected inputs at the upstream call boundary; live
+listener/TLS/stream execution remains unverified on this
+Linux host (platform_verified = false).  ococ overlap
+registered only: sha256_hex/normalize_host/
+is_safe_for_authorization reused from existing occx modules
+(copy-style, no ococ library linking).  Build: dune build -j2
+(separate workspace build dir, TMPDIR redirected) selftest
+exe green; selftest 300 checks, all pass (295 + 5 new).
