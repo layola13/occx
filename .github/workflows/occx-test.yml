@@ -9,37 +9,18 @@ jobs:
   build-and-selftest:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      CODEX_HOME: /tmp/occx-ci-codex-home
-      TMPDIR: /tmp
-      http_proxy: ""
-      https_proxy: ""
-      HTTP_PROXY: ""
-      HTTPS_PROXY: ""
-      all_proxy: ""
-      ALL_PROXY: ""
-      no_proxy: "127.0.0.1,localhost"
-      NO_PROXY: "127.0.0.1,localhost"
     steps:
       - uses: actions/checkout@v4
 
       - name: Install OCaml toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y ocaml ocaml-dune ocaml-findlib libuutf-ocaml-dev bubblewrap git
+          sudo apt-get install -y ocaml ocaml-dune ocaml-findlib libuutf-ocaml-dev bubblewrap zsh
           ocaml -version
           dune --version
 
-      - name: Prepare CI home
-        run: |
-          mkdir -p "$CODEX_HOME" "$HOME/.opencode/bin"
-
-      - name: Build occx binary and sqrequest
-        run: |
-          OCC_NO_EXPORT_DYNAMIC=1 dune build -j 2 occx/bin/main.exe sqrequest/sqrequest.exe
-          install -m 0755 _build/default/sqrequest/sqrequest.exe "$HOME/.opencode/bin/sqrequest"
-          install -m 0755 _build/default/occx/bin/main.exe "$HOME/.opencode/bin/codex"
-          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+      - name: Build occx binary
+        run: dune build -j 2 occx/bin/main.exe
 
       - name: Build selftests
         run: |
@@ -67,5 +48,5 @@ jobs:
             _build/default/occx/lib/appserver/codex_selftest.exe
           do
             echo "=== $exe ==="
-            timeout 600 "$exe"
+            "$exe"
           done
