@@ -1752,6 +1752,101 @@ let () =
             o.exit_code = 1 && o.stderr = "Error: stdin is not a terminal\n"
         | Not_cli_owned -> false);
 
+  (* fix round 9: exec launch guards, fork-only auth skip,
+     fork output-schema load, last-message bound open, doctor
+     supplied adoption *)
+  check "exec launch guard subagents with review"
+    (exits [ "exec"; "--subagents"; "review"; "--uncommitted" ]
+       "Error: --subagents and --no-subagents require a fresh local exec prompt");
+  check "exec launch guard cyber review"
+    (exits
+       [ "exec"; "--cyber-access-program"; "standard"; "review"; "--uncommitted" ]
+       "Error: --cyber-access-program is not supported with `codex exec review`");
+  check "exec launch guard cyber fork no prompt"
+    (exits
+       [ "exec"; "--cyber-access-program"; "standard"; "fork";
+         "00000000-0000-0000-0000-000000000000" ]
+       "Error: Forking with --cyber-access-program requires a prompt");
+  check "exec launch guard memories resume"
+    (exits
+       [ "exec"; "--read-memories"; "resume";
+         "00000000-0000-0000-0000-000000000000"; "hi" ]
+       "Error: --read-memories and --no-read-memories require a fresh local");
+  check "exec launch guard service tier resume"
+    (exits
+       [ "exec"; "--service-tier"; "fast"; "resume";
+         "00000000-0000-0000-0000-000000000000"; "hi" ]
+       "Error: --service-tier requires a new local prompt, fork, or review");
+  check "exec launch guard cloud fork"
+    (exits
+       [ "exec"; "--cloud"; "fork"; "00000000-0000-0000-0000-000000000000" ]
+       "Error: Cloud does not support exec fork or review");
+  check "fork-only skips auth check"
+    (let fx =
+       { exec_fx_git with
+         Subcommand_driver.auth_ready =
+           (fun () -> Error Subcommand_driver.not_logged_in_message) } in
+     exec_log := [];
+     match
+       Subcommand_driver.run_exec_startup fx
+         (expect_parsed "fork only auth" [ "exec"; "fork";
+           "00000000-0000-0000-0000-000000000000" ])
+     with
+     | Subcommand_driver.Exec_proceed _ -> true
+     | _ -> false);
+  check "fork with prompt loads output schema"
+    (exits
+       [ "exec"; "--output-schema"; "/nonexistent-occx-schema.json"; "fork";
+         "00000000-0000-0000-0000-000000000000"; "hi" ]
+       "Failed to read output schema file /nonexistent-occx-schema.json:");
+  check "exec last-message bound open error"
+    (exits
+       [ "exec"; "--output-last-message"; "/nonexistent-occx-dir/out"; "hi" ]
+       "Error: Failed to open last message file \"/nonexistent-occx-dir/out\": \
+        No such file or directory (os error 2)");
+  check "doctor supplied adoption network-only"
+    (let m =
+       expect_parsed "doctor supplied" [ "doctor"; "--network-only"; "--json" ]
+     in
+     let _exit, stdout, stderr =
+       Doctor_assembly.outcome_of_matches_supplied ~version:"0.0.0-test"
+         ~codex_home:"/nonexistent-home" ~cwd:"/nonexistent-cwd"
+         ~auth_mode:"none" ~enabled_feature_flags:[] m
+     in
+     stderr = "" && contains stdout "\"network.env\""
+     && not (contains stdout "\"auth.credentials\""));
+
+  check "git-credential capability/store/ineligible"
+    (let run stdin argv =
+       let effects =
+         { Subcommand_driver.default_effects with
+           Subcommand_driver.read_stdin = (fun () -> Ok stdin) } in
+       Subcommand_driver.run effects ~os:"linux"
+         (expect_parsed "git-credential parse" argv) in
+     (match run "" [ "git-credential"; "capability" ] with
+      | Subcommand_driver.Ran o ->
+          o.exit_code = 0
+          && o.stdout = "version 0\ncapability authtype\n"
+      | Not_cli_owned -> false)
+     && (match run "protocol=https\n\n" [ "git-credential"; "store" ] with
+         | Subcommand_driver.Ran o -> o.exit_code = 0 && o.stdout = ""
+         | Not_cli_owned -> false)
+     && (match
+           run "capability[]=authtype\nprotocol=https\nhost=example.com\n\n"
+             [ "git-credential"; "get" ]
+         with
+         | Subcommand_driver.Ran o -> o.exit_code = 0 && o.stdout = ""
+         | Not_cli_owned -> false)
+     && match
+          run
+            "capability[]=authtype\nprotocol=https\nhost=chatgpt.com\n\
+             path=backend-api/codex/sites/git/x\n\n"
+            [ "git-credential"; "get" ]
+        with
+        | Subcommand_driver.Ran o ->
+            o.exit_code = 0 && o.stdout = "quit=true\n"
+        | Not_cli_owned -> false);
+
   (* round-13: executable root, daemon/remote-control entry,
      TLS record/X.509/HKDF, miniz flushing + byte goldens.
      Added under the no-debug hard rule; not run this round. *)

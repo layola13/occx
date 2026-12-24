@@ -1346,3 +1346,109 @@ cluster; sandbox empty-command panic shape (rc101,
 os-error suffix (sandbox track); apply_patch argv0 no-arg
 usage/exit (unchanged); tools/sandbox execpolicy
 parse-error starlark wording (unchanged).
+
+## Fix round 9 (2026-12-24, T3 cli) + pass-10 acceptance
+
+Baseline: pass-9 cli 393 registered (一致 193, 版本漂移 101,
+真不同 45, blocked-live 54), root 30d23212.  Probes: isolated
+CODEX_HOME under ~/workspace/occx-scan-home/cli9, stdin closed,
+dead proxy 127.0.0.1:18301, TERM=xterm-256color; oracle
+0.164.0-alpha.9 vs main.exe built in ~/.cache/occx-cli9/build
+from the working tree (selftest 462 checks, 0 failures).
+
+Cli-side fixes this round:
+
+- Exec launch guards in run_exec_startup, upstream order
+  (exec/src/{launch_flags,conversation_options,remote,lib}.rs):
+  apply_prompt_options (web-search/approvals-reviewer require
+  local prompt/resume/fork, reviewer vs --approve-for-me,
+  promptless-fork web-search), subagents/no-subagents require
+  fresh local prompt, verbosity/reasoning-summary/service-tier
+  local-only + promptless-fork/resume arms with ConversationFlag
+  usage wording ("--verbosity <VALUE> ..."), cloud effort level,
+  memory preference (resume/fork and cloud/remote arms),
+  validate_cloud (cloud+remote, cloud unsupported-flag list,
+  cloud fork/review), then trust/ignore, output-schema review
+  and the cyber-access-program guards (review, promptless
+  fork).  Cyber guards byte-exact vs oracle (72B/61B stderr,
+  rc1); subagents/cloud/memory flags are source-new vs oracle
+  (unknown-argument there), drift, spec not rolled back.
+- Review routing residual: build_review_request precedence
+  (flag targets win over a custom prompt, prompt never read)
+  now honoured in the driver (clap conflicts make it
+  defensive); review --uncommitted and empty custom prompt
+  re-measured byte-exact.
+- Fork arms: fork-with-prompt now loads --output-schema
+  (was plain/resume only); promptless fork (ForkOnly) skips
+  the auth_ready check exactly like upstream (auth check is
+  gated on not-ForkOnly); last-message file is bound before
+  the auth check (BoundOutput::open: leaf must name a file,
+  inherited /dev/stdout|stderr|fd pass, created if missing
+  without truncation, multiple-hard-link rejection, anyhow
+  "Failed to open last message file \"<path>\": <io error>").
+  Oracle predates bound-open (starts the turn with a bad -o
+  path), so that arm is source drift vs oracle.
+- git-credential driver arm (was Not_cli_owned stub at binary
+  level despite the token effect being wired): capability
+  prints "version 0\ncapability authtype\n" without reading
+  stdin, store/erase read and stay silent, get answers only
+  eligible requests (capability[] authtype + https +
+  chatgpt(.staging).com + sites/git path), ineligible is
+  silent, eligible-without-login is "quit=true\n", token
+  fetched from the provider effect only for eligible gets,
+  16KiB request cap.  Logic handle corrected to upstream
+  silent/quit semantics.  Command is source-new vs oracle
+  (unrecognized subcommand there), drift.
+- Doctor assembly adoption supply: outcome_of_matches_supplied
+  takes every state item as a named optional argument
+  (version/codex_home/cwd required; model, provider, auth
+  mode/storage, feature rows, startup warnings, load ms,
+  approval policy, sandbox helper, prebuilt checks optional)
+  so bin adoption is one call with no inputs-record
+  construction.  Binary doctor still runs the subset effect
+  (3450B vs 14305B JSON), so doctor-human-report /
+  doctor-json-report / env-proxy-both-cases /
+  doctor-dns-lookup stay 真不同 until bin adopts.
+
+Verdict flips measured (pass-10):
+
+- 真不同 -> 一致 (1): git-credential-protocol (executes per
+  source 52baeae; command surface is source drift vs oracle,
+  same precedent as residual-state-db-migrate).
+
+New findings registered this round (4, all fixed same round):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| exec-launch-guards | 一致 | exec-tests | cyber review/fork guards byte-exact; subagents/memory/cloud guards per source |
+| fork-only-auth-skip | 一致 | exec-tests | promptless fork proceeds past auth_ready; selftest |
+| exec-last-message-bound | 一致 | exec-tests | bound-open error wording per source; oracle predates it (drift) |
+| doctor-supplied-adoption | 一致 | subcommand-output | outcome_of_matches_supplied one-call adoption; network-only subset selftest |
+
+Counts: cli true 45 -> 44 net (-1 to 一致, +0 new true),
+registered 393 -> 397 (一致 198, 版本漂移 101, 真不同 44,
+blocked-live 54).  Remaining true clusters: integration
+suites (12) + exec tests (7) turn surfaces, doctor binary
+assembly adoption (3 + dns), standalone/root wiring (6),
+sandbox launch (2, empty-command panic), startup
+identity/oauth (3), miniz/serde goldens (2), broken-pipe /
+arg0 / legacy-keys / execpolicy parse wording
+(tools/root/sandbox).  Registry .ml tables not synced this
+round (verdict md is the record, as in rounds 1-8).
+
+Root supply needed (coordinator): bin doctor effect adopt
+Doctor_assembly.outcome_of_matches_supplied (named args:
+version, codex_home, cwd, model/provider, auth mode,
+enabled feature flags + overrides, startup warnings, load
+ms, approval policy, linux_sandbox_helper = arg0 alias dir
++ /codex-linux-sandbox) -- flips doctor-human-report/
+doctor-json-report/env-proxy-both-cases (dns resolver
+residual stays); exec auth_ready should not pre-empt the
+turn for unauthenticated exec/review (oracle starts the
+turn; promptless fork now skips auth cli-side) -- exec-tests
+cluster; sandbox empty-command panic shape (rc101, "No
+command specified to execute.") and execvp panic line/
+os-error suffix (sandbox track); apply_patch argv0 no-arg
+two-line usage exit 2 (Daemon_helper_bodies supply exists,
+bin prints one line exit 1); tools/sandbox execpolicy
+parse-error starlark wording (unchanged).

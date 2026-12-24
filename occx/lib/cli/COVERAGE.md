@@ -3593,3 +3593,31 @@ migrate_rollouts.rs behaviour verified byte-wise against
 the oracle and, where the oracle is older, against source
 52baeae per CONTRACT section 7 (drift registered, spec not
 rolled back).
+
+## Differential fix round 9 (2026-12-24, T3 cli)
+
+Exec launch guards + fork/auth/bound-open sequencing,
+git-credential driver arm, doctor supplied adoption.
+Full evidence and verdict deltas in
+DIFFERENTIAL_SCAN_VERDICTS.md (fix round 9 section): cli true
+differences 45 -> 44 net (1 to 一致, 4 new 一致 findings;
+registered 397).  Selftest 462 checks, 0 failures.
+
+Modules touched: codex_cli_subcommand_driver (launch guards
+in upstream order, review target precedence, fork
+output-schema load, ForkOnly auth skip, last-message bound
+open, git-credential arm), codex_cli_subcommand_logic
+(git-credential silent/quit semantics),
+codex_cli_doctor_assembly (outcome_of_matches_supplied
+named-argument adoption), codex_cli_selftest (round-9
+checks).
+
+Reuse: no ococ code carried verbatim this round; fixes are
+transcriptions of upstream exec/src/{lib,launch_flags,
+conversation_options,remote}.rs, cli/src/git_credential.rs
+and doctor.rs behaviour verified byte-wise against the
+oracle where it has the surface (cyber guards, review,
+fork-ephemeral) and against source 52baeae where the oracle
+is older (subagents/cloud/memory flags, bound-open,
+git-credential), per CONTRACT section 7 (drift registered,
+spec not rolled back).

@@ -264,17 +264,125 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
     | Error msg -> bail msg
     | Ok () -> assert false
   else
-  (* Launch-flag guards (exec run_main head). *)
-  if Clap.get_one m "output_schema" <> None && is_review then
-    bail
-      "--output-schema is not supported with `codex exec review`. Use \
-       `codex exec --output-schema` with a review prompt instead."
-  else if
+  (* Launch-flag guards (exec run_main head, upstream order:
+     apply_launch_flags, apply_conversation_options,
+     memory_preference, validate_cloud, trust/ignore, then
+     output-schema/cyber, then worktree). *)
+  let is_fork = path = [ "codex"; "exec"; "fork" ] in
+  let has_subcommand = is_review || is_resume || is_fork in
+  let prompt_present = Clap.get_positional m "prompt" <> None in
+  let cloud = Clap.get_flag m "cloud" in
+  let remote =
+    Clap.get_one m "remote" <> None
+    || Clap.get_one m "exec_remote" <> None in
+  let launch_guard =
+    (* apply_prompt_options (launch_flags.rs) *)
+    if
+      (cloud || remote || is_review)
+      && Clap.get_one m "web_search" <> None
+    then
+      Some "--web-search requires a local exec prompt, resume, or fork"
+    else if
+      (cloud || remote || is_review)
+      && Clap.get_one m "approvals_reviewer" <> None
+    then
+      Some
+        "--approvals-reviewer requires a local exec prompt, resume, or fork"
+    else if
+      Clap.get_one m "approvals_reviewer" <> None
+      && Clap.get_flag m "auto_review"
+    then
+      Some "--approvals-reviewer cannot be combined with --approve-for-me"
+    else if
+      (* apply_local_value WEB_SEARCH: promptless fork *)
+      is_fork && not prompt_present && Clap.get_one m "web_search" <> None
+    then Some "--web-search <MODE> requires a prompt when forking"
+    else if
+      (* apply_launch_flags subagents *)
+      (Clap.get_flag m "subagents" || Clap.get_flag m "no_subagents")
+      && (has_subcommand || remote || cloud)
+    then
+      Some "--subagents and --no-subagents require a fresh local exec prompt"
+    else if
+      (* apply_conversation_options verbosity/reasoning-summary *)
+      (cloud || remote) && Clap.get_one m "verbosity" <> None
+    then Some "--verbosity <VALUE> requires local exec or review"
+    else if
+      is_fork && not prompt_present && Clap.get_one m "verbosity" <> None
+    then Some "--verbosity <VALUE> requires a prompt when forking"
+    else if
+      (cloud || remote) && Clap.get_one m "reasoning_summary" <> None
+    then Some "--reasoning-summary <VALUE> requires local exec or review"
+    else if is_resume && Clap.get_one m "service_tier" <> None then
+      Some "--service-tier requires a new local prompt, fork, or review"
+    else if (cloud || remote) && Clap.get_one m "service_tier" <> None then
+      Some "--service-tier <TIER> requires local exec or review"
+    else if
+      cloud
+      && (match Clap.get_one m "effort" with
+         | Some ("low" | "medium" | "high" | "disabled") | None -> false
+         | Some _ -> true)
+    then
+      Some
+        "Unsupported --effort level for --cloud. Try low, medium, or high."
+    else if
+      (* memory_preference (conversation_options.rs) *)
+      (is_resume || is_fork)
+      && (Clap.get_flag m "read_memories"
+         || Clap.get_flag m "no_read_memories")
+    then
+      Some
+        "--read-memories and --no-read-memories require a fresh local \
+         prompt or review"
+    else if
+      (cloud || remote)
+      && (Clap.get_flag m "read_memories"
+         || Clap.get_flag m "no_read_memories")
+    then
+      Some
+        "--read-memories and --no-read-memories require local exec or review"
+    else if
+      (* validate_cloud (remote.rs) *)
+      cloud
+      && (remote || Clap.get_one m "remote_auth_token_env" <> None
+         || Clap.get_one m "exec_remote_auth_token_env" <> None)
+    then Some "--cloud cannot be combined with --remote"
+    else if
+      cloud
+      && (Clap.get_flag m "trust" || Clap.get_flag m "ephemeral"
+         || Clap.get_flag m "ignore_rules"
+         || Clap.get_one m "thread_source" <> None
+         || Clap.get_one m "cyber_access_program" <> None
+         || Clap.get_one m "output_schema" <> None)
+    then
+      Some
+        "--cloud does not support --trust, --ephemeral, --ignore-rules, \
+         --thread-source, --cyber-access-program or --output-schema"
+    else if cloud && (is_fork || is_review) then
+      Some "Cloud does not support exec fork or review"
+    else None
+  in
+  match launch_guard with
+  | Some msg -> bail msg
+  | None ->
+  if
     Clap.get_flag m "trust" && Clap.get_flag m "ignore_user_config"
   then
     bail
       "--trust cannot be combined with --ignore-user-config: saved \
        project trust decisions must be checked"
+  else if Clap.get_one m "output_schema" <> None && is_review then
+    bail
+      "--output-schema is not supported with `codex exec review`. Use \
+       `codex exec --output-schema` with a review prompt instead."
+  else if
+    Clap.get_one m "cyber_access_program" <> None && is_review
+  then
+    bail "--cyber-access-program is not supported with `codex exec review`"
+  else if
+    Clap.get_one m "cyber_access_program" <> None && is_fork
+    && not prompt_present
+  then bail "Forking with --cyber-access-program requires a prompt"
   else if Clap.get_flag m "worktree" && Clap.get_flag m "ignore_user_config"
   then bail "--worktree cannot be combined with --ignore-user-config"
   else if Clap.get_flag m "worktree" && Clap.get_flag m "ephemeral" then
@@ -352,36 +460,51 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
                 in
                 let prompt_result =
                   if is_review then
-                    match prompt_arg with
-                    | Some prompt when prompt <> "-" -> (
-                        match
-                          Exec_logic.build_review_target ~uncommitted:false
-                            ~base:None ~commit:None ~title:None
-                            ~prompt:(Some prompt)
-                        with
-                        | Ok (Exec_logic.Custom text) -> Ok text
-                        | Ok _ -> Ok prompt
-                        | Error msg -> Error (`Anyhow msg))
-                    | Some _ -> (
-                        (* "-" custom prompt: resolve_prompt forces
-                           stdin, then the trimmed-empty check. *)
-                        match read_stdin_prompt Exec_logic.Forced with
-                        | Error _ as err -> err
-                        | Ok text ->
-                            if String.trim text = "" then
-                              Error (`Anyhow "Review prompt cannot be empty")
-                            else Ok (String.trim text))
-                    | None -> (
-                        match
-                          Exec_logic.build_review_target
-                            ~uncommitted:(Clap.get_flag m "uncommitted")
-                            ~base:(Clap.get_one m "base")
-                            ~commit:(Clap.get_one m "commit")
-                            ~title:(Clap.get_one m "commit_title")
-                            ~prompt:None
-                        with
-                        | Ok _ -> Ok ""
-                        | Error msg -> Error (`Anyhow msg))
+                    (* build_review_request precedence: --uncommitted,
+                       --base and --commit win over a custom prompt
+                       (which is then never read, not even "-"). *)
+                    if
+                      Clap.get_flag m "uncommitted"
+                      || Clap.get_one m "base" <> None
+                      || Clap.get_one m "commit" <> None
+                    then
+                      match
+                        Exec_logic.build_review_target
+                          ~uncommitted:(Clap.get_flag m "uncommitted")
+                          ~base:(Clap.get_one m "base")
+                          ~commit:(Clap.get_one m "commit")
+                          ~title:(Clap.get_one m "commit_title") ~prompt:None
+                      with
+                      | Ok _ -> Ok ""
+                      | Error msg -> Error (`Anyhow msg)
+                    else
+                      match prompt_arg with
+                      | Some prompt when prompt <> "-" -> (
+                          match
+                            Exec_logic.build_review_target ~uncommitted:false
+                              ~base:None ~commit:None ~title:None
+                              ~prompt:(Some prompt)
+                          with
+                          | Ok (Exec_logic.Custom text) -> Ok text
+                          | Ok _ -> Ok prompt
+                          | Error msg -> Error (`Anyhow msg))
+                      | Some _ -> (
+                          (* "-" custom prompt: resolve_prompt forces
+                             stdin, then the trimmed-empty check. *)
+                          match read_stdin_prompt Exec_logic.Forced with
+                          | Error _ as err -> err
+                          | Ok text ->
+                              if String.trim text = "" then
+                                Error
+                                  (`Anyhow "Review prompt cannot be empty")
+                              else Ok (String.trim text))
+                      | None -> (
+                          match
+                            Exec_logic.build_review_target ~uncommitted:false
+                              ~base:None ~commit:None ~title:None ~prompt:None
+                          with
+                          | Ok _ -> Ok ""
+                          | Error msg -> Error (`Anyhow msg))
                   else if is_fork && prompt_arg = None then
                     if Clap.get_all m "images" <> [] then
                       Error (`Anyhow "Forking with images requires a prompt")
@@ -396,12 +519,15 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
                     else Ok ""
                   else read_stdin_prompt behavior
                 in
-                (* load_output_schema runs in the plain and resume
-                   arms after prompt resolution (bare eprintln +
-                   exit 1); fork/review never reach it here. *)
+                (* load_output_schema runs in the plain, resume and
+                   fork-with-prompt arms after prompt resolution
+                   (bare eprintln + exit 1); review and promptless
+                   fork never reach it here. *)
                 let prompt_result =
                   match prompt_result with
-                  | Ok _ when not is_review && not is_fork -> (
+                  | Ok _
+                    when (not is_review)
+                         && not (is_fork && prompt_arg = None) -> (
                       match
                         Exec_logic.load_output_schema
                           (Clap.get_one m "output_schema")
@@ -426,10 +552,78 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
                               "dangerously_bypass_approvals_and_sandbox")
                       && not (fx.in_git_repo ~cwd)
                     then bare_exit trusted_directory_error
-                    else (
-                      match fx.auth_ready () with
-                      | Error msg -> bail msg
-                      | Ok () -> Exec_proceed { prompt; cwd })))
+                    else
+                      (* BoundOutput::open binds the last-message
+                         file before the client/auth check (created
+                         if missing, truncated only when written);
+                         a promptless fork then skips the auth check
+                         entirely (ForkOnly arm upstream). *)
+                      let bound_error =
+                        match Clap.get_one m "last_message_file" with
+                        | None -> None
+                        | Some path ->
+                            let leaf =
+                              match String.rindex_opt path '/' with
+                              | Some i ->
+                                  String.sub path (i + 1)
+                                    (String.length path - i - 1)
+                              | None -> path
+                            in
+                            let inherited =
+                              path = "/dev/stdout" || path = "/dev/stderr"
+                              || (String.length path > 8
+                                 && String.sub path 0 8 = "/dev/fd/")
+                              || (String.length path > 14
+                                 && String.sub path 0 14 = "/proc/self/fd/")
+                            in
+                            if leaf = "" || leaf = "." || leaf = ".." then
+                              Some (path, "output must name a file")
+                            else if inherited then None
+                            else (
+                              match
+                                Unix.openfile path
+                                  [ Unix.O_WRONLY; Unix.O_CREAT ] 0o666
+                              with
+                              | fd ->
+                                  let links =
+                                    try (Unix.fstat fd).Unix.st_nlink
+                                    with Unix.Unix_error _ -> 1
+                                  in
+                                  Unix.close fd;
+                                  if links > 1 then
+                                    Some
+                                      (path, "output has multiple hard links")
+                                  else None
+                              | exception Unix.Unix_error (err, _, _) ->
+                                  let errno =
+                                    match err with
+                                    | Unix.ENOENT -> 2
+                                    | Unix.EACCES -> 13
+                                    | Unix.EISDIR -> 21
+                                    | Unix.ENOTDIR -> 20
+                                    | Unix.ELOOP -> 40
+                                    | _ -> 1
+                                  in
+                                  Some
+                                    ( path,
+                                      Printf.sprintf "%s (os error %d)"
+                                        (String.capitalize_ascii
+                                           (Unix.error_message err))
+                                        errno ))
+                      in
+                      match bound_error with
+                      | Some (path, err) ->
+                          bail
+                            (Printf.sprintf
+                               "Failed to open last message file %S: %s" path
+                               err)
+                      | None ->
+                          if is_fork && prompt_arg = None then
+                            Exec_proceed { prompt; cwd }
+                          else (
+                            match fx.auth_ready () with
+                            | Error msg -> bail msg
+                            | Ok () -> Exec_proceed { prompt; cwd })))
 
 (* ---- root dispatch guards (cli/src/main.rs dispatch_cli) ----
 
@@ -1476,6 +1670,39 @@ let run_login (effects : effects) (m : Clap.matches) =
       ~empty_message:"No access token provided via stdin."
   else Not_cli_owned
 
+(* git-credential (git_credential.rs): capability prints without
+   reading stdin; store/erase read the request and stay silent;
+   get answers only eligible requests, fetching the token from
+   the provider effect only then. *)
+let run_git_credential (effects : effects) (m : Clap.matches) =
+  let operation =
+    match Clap.get_positional m "operation" with
+    | Some "store" -> Logic.Store
+    | Some "erase" -> Logic.Erase
+    | Some "capability" -> Logic.Capability
+    | _ -> Logic.Get
+  in
+  if operation = Logic.Capability then
+    ran ~stdout:(Logic.git_credential_capability_output ^ "\n") 0
+  else
+    match effects.read_stdin () with
+    | Error err -> anyhow_error err
+    | Ok input ->
+        if String.length input > Logic.git_credential_max_request_bytes then
+          anyhow_error Logic.git_credential_request_too_large
+        else
+          let fields = Logic.parse_git_credential_request input in
+          let token =
+            if
+              operation = Logic.Get
+              && Logic.git_credential_request_eligible fields
+            then effects.git_credential_token ()
+            else None
+          in
+          (match Logic.git_credential_handle ~operation ~fields ~token with
+          | Ok out -> ran ~stdout:out 0
+          | Error msg -> anyhow_error msg)
+
 let run (effects : effects) ~os (m : Clap.matches) =
   match m.Clap.command_path with
   | [ "codex"; "sandbox"; "uninstall" ] ->
@@ -1532,6 +1759,7 @@ let run (effects : effects) ~os (m : Clap.matches) =
              codex-responses-api-proxy)")
   | [ "codex"; "migrate-rollouts" ] | [ "codex"; "migrate-nfs-db" ] ->
       run_migrate effects m
+  | [ "codex"; "git-credential" ] -> run_git_credential effects m
   | [ "codex"; "agents" ] | [ "codex"; "resume" ] | [ "codex"; "fork" ]
   | [ "codex"; "app" ] ->
       run_tui_entry_guard effects m

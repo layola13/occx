@@ -945,3 +945,70 @@ let outcome_of_matches inputs (m : Codex_clap.matches) =
       ~ascii:(Codex_clap.get_flag m "ascii")
   in
   (exit_code, stdout, "")
+
+(* Adoption supply for the bin doctor effect: every state item
+   the owning tracks hold is a named optional argument with the
+   empty-config default, so adoption is one call --
+   Doctor_assembly.outcome_of_matches_supplied ~version
+     ~codex_home ~cwd ~model ~model_provider ~auth_mode
+     ~enabled_feature_flags ~linux_sandbox_helper m
+   -- and no inputs-record construction at the call site.
+   [config_check]/[auth_check]/[mcp_check] override the cli
+   detail producers when the owning track prebuilds them. *)
+let outcome_of_matches_supplied ~version ~codex_home ~cwd ?platform
+    ?current_exe ?config_check ?auth_check ?mcp_check ?model
+    ?model_provider ?model_provider_name ?mcp_server_count
+    ?enabled_feature_flags ?feature_flag_overrides
+    ?legacy_feature_usages ?startup_warnings ?tui_fullscreen
+    ?config_load_ms ?approval_policy ?linux_sandbox_helper ?auth_mode
+    ?auth_storage_mode ?provider_requires_openai_auth ?provider_env_key
+    ?provider_env_key_instructions ?check_for_update_on_startup
+    (m : Codex_clap.matches) =
+  let base = default_inputs ~codex_home ~cwd ~version in
+  let inputs =
+    {
+      base with
+      platform = Option.value platform ~default:base.platform;
+      current_exe = Option.value current_exe ~default:base.current_exe;
+      config_check;
+      auth_check;
+      mcp_check;
+      model;
+      model_provider =
+        Option.value model_provider ~default:base.model_provider;
+      model_provider_name =
+        Option.value model_provider_name ~default:base.model_provider_name;
+      mcp_server_count =
+        Option.value mcp_server_count ~default:base.mcp_server_count;
+      enabled_feature_flags =
+        Option.value enabled_feature_flags
+          ~default:base.enabled_feature_flags;
+      feature_flag_overrides =
+        Option.value feature_flag_overrides
+          ~default:base.feature_flag_overrides;
+      legacy_feature_usages =
+        Option.value legacy_feature_usages
+          ~default:base.legacy_feature_usages;
+      startup_warnings =
+        Option.value startup_warnings ~default:base.startup_warnings;
+      tui_fullscreen =
+        Option.value tui_fullscreen ~default:base.tui_fullscreen;
+      config_load_ms =
+        Option.value config_load_ms ~default:base.config_load_ms;
+      approval_policy =
+        Option.value approval_policy ~default:base.approval_policy;
+      linux_sandbox_helper;
+      auth_mode = Option.value auth_mode ~default:base.auth_mode;
+      auth_storage_mode =
+        Option.value auth_storage_mode ~default:base.auth_storage_mode;
+      provider_requires_openai_auth =
+        Option.value provider_requires_openai_auth
+          ~default:base.provider_requires_openai_auth;
+      provider_env_key;
+      provider_env_key_instructions;
+      check_for_update_on_startup =
+        Option.value check_for_update_on_startup
+          ~default:base.check_for_update_on_startup;
+    }
+  in
+  outcome_of_matches inputs m

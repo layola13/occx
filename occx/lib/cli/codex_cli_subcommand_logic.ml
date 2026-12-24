@@ -717,15 +717,17 @@ let login_status_outcome = function
    upstream quit/unavailable behaviour per operation. *)
 let git_credential_handle ~operation ~fields ~token =
   match operation with
-  | Capability -> Ok git_credential_capability_output
+  | Capability -> Ok (git_credential_capability_output ^ "\n")
   | Store | Erase -> Ok ""
   | Get -> (
-      if not (git_credential_request_eligible fields) then
-        Ok git_credential_quit_output
+      (* Ineligible requests are silent (git falls through to
+         other helpers); quit=true only when an eligible request
+         has no usable login (git_token_for_origin Ok None). *)
+      if not (git_credential_request_eligible fields) then Ok ""
       else
         match token with
         | Some token -> Ok (git_credential_output token)
-        | None -> Error git_credential_unavailable)
+        | None -> Ok git_credential_quit_output)
 
 (* ---- execution layer (long tail): plugin MCP launch settings,
    login secret/outcome decisions, plugin/marketplace output,
