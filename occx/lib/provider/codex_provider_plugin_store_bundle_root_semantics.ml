@@ -10,8 +10,10 @@
    codex_home (install staging + atomic root replacement with
    backup restore, receipt staging/persist/backfill, entry-state
    rechecks, old-version retention, writer gate).  Bundle
-   download/verify are injected outcomes (the HTTP send and
-   archive verification stay with the wiring modules); staging,
+   download/verify are injected outcomes when supplied, and
+   otherwise the real download + archive verification from
+   Codex_provider_plugin_bundle_download_verification_root_
+   semantics (round 15); staging,
    extraction, manifest preparation and publication of a
    downloaded bundle are real.  Copy complete first; literals
    verbatim.  Overlap reused, not replaced: root supply, entry
@@ -34,6 +36,8 @@ module J = Codex_json
 module R = Codex_provider_plugin_root_semantics
 module M = Codex_provider_plugin_command_manifest_root_semantics
 module A = Codex_provider_plugin_archive_reconcile_root_semantics
+module D =
+  Codex_provider_plugin_bundle_download_verification_root_semantics
 
 let registry_count = 17
 let codex_provider_plugin_store_bundle_root_registry_count = registry_count
@@ -1043,7 +1047,9 @@ let bundle_json bundle =
       ("bundle_download_url", J.str bundle.bundle_download_url) ]
 
 (* Injected download/verify outcomes, or real bytes carried on
-   the bundle/config objects. *)
+   the bundle/config objects; with neither supplied the bundle
+   is downloaded over HTTP(S) and archive-verified for real
+   (round 15). *)
 let download_outcome config bundle =
   let outcome =
     match injected "download" [ config; bundle.bundle_json ] with
@@ -1069,11 +1075,11 @@ let download_outcome config bundle =
           match field "bytes_base64" bundle.bundle_json with
           | Some _ -> Ok (A.bytes_of_json bundle.bundle_json)
           | None ->
-              Error
-                ( "DownloadRequest",
-                  "bundle download outcome was not supplied" )))
+              D.download_bundle_with_limit
+                ~url:bundle.bundle_download_url
+                ~max_bytes:remote_plugin_bundle_max_download_bytes))
 
-let verify_outcome config bundle bytes =
+let verify_outcome config auth bundle bytes =
   let outcome =
     match injected "verify" [ config; bundle.bundle_json ] with
     | Some _ as o -> o
@@ -1104,17 +1110,37 @@ let verify_outcome config bundle bytes =
           in
           Ok (verified_bytes, verification))
   | _ ->
-      Ok
-        ( bytes,
-          J.obj
-            [ ("verified", J.bool true); ("scope", J.str bundle.bundle_scope) ]
-        )
+      let scope_label =
+        match bundle.bundle_scope with
+        | "Global" | "GLOBAL" ->
+            R.remote_plugin_scope_telemetry_label R.Global
+        | "User" | "USER" -> R.remote_plugin_scope_telemetry_label R.User
+        | "Workspace" | "WORKSPACE" ->
+            R.remote_plugin_scope_telemetry_label R.Workspace
+        | label -> label
+      in
+      let result, _telemetry =
+        D.verify_archive ~config ~auth
+          ~download:(D.archive_download_of_bundle_json bundle.bundle_json)
+          ~scope_label ~bytes
+      in
+      (match result with
+       | Ok verification ->
+           Ok (bytes, D.verification_json verification ~scope_label)
+       | Error failure ->
+           Error
+             ( "ArchiveVerification",
+               Printf.sprintf
+                 "plugin `%s` version `%s` failed archive verification: %s"
+                 (R.plugin_id_as_key bundle.bundle_plugin_id)
+                 bundle.bundle_plugin_version
+                 (D.archive_verification_failure_message failure) ))
 
-let download_remote_plugin_bundle config bundle =
+let download_remote_plugin_bundle config auth bundle =
   match download_outcome config bundle with
   | Error _ as e -> e
   | Ok bytes -> (
-      match verify_outcome config bundle bytes with
+      match verify_outcome config auth bundle bytes with
       | Error _ as e -> e
       | Ok (bytes, verification) -> Ok (bundle, bytes, verification))
 
@@ -1347,23 +1373,23 @@ let join_error_of params =
 
 (* ---------- JSON adapters (registry entries) ---------- *)
 
-let download_remote_plugin_bundle_json ~config ~auth:_ ~bundle =
+let download_remote_plugin_bundle_json ~config ~auth ~bundle =
   match bundle_of_json bundle with
   | None -> typed_error "InvalidBundle" "invalid validated remote plugin bundle"
   | Some bundle -> (
-      match download_remote_plugin_bundle config bundle with
+      match download_remote_plugin_bundle config auth bundle with
       | Error (variant, message) -> typed_error variant message
       | Ok (bundle, bytes, verification) ->
           J.obj
             [ ("ok", J.bool true); ("bundle", bundle_json bundle);
               ("bytes", A.bytes_json bytes); ("verification", verification) ])
 
-let download_and_install_remote_plugin_bundle_json ~config ~auth:_ ~writer
+let download_and_install_remote_plugin_bundle_json ~config ~auth ~writer
     ~bundle =
   match bundle_of_json bundle with
   | None -> typed_error "InvalidBundle" "invalid validated remote plugin bundle"
   | Some bundle -> (
-      match download_remote_plugin_bundle config bundle with
+      match download_remote_plugin_bundle config auth bundle with
       | Error (variant, message) -> typed_error variant message
       | Ok (bundle, bytes, verification) -> (
           match join_error_of [ config; writer; bundle.bundle_json ] with
@@ -1395,12 +1421,12 @@ let download_and_install_remote_plugin_bundle_json ~config ~auth:_ ~writer
                                 ("result", install_result_json result);
                                 ("verification", verification) ])))))
 
-let download_and_extract_remote_plugin_bundle_to_path_json ~config ~auth:_
+let download_and_extract_remote_plugin_bundle_to_path_json ~config ~auth
     ~bundle ~destination =
   match bundle_of_json bundle with
   | None -> typed_error "InvalidBundle" "invalid validated remote plugin bundle"
   | Some bundle -> (
-      match download_remote_plugin_bundle config bundle with
+      match download_remote_plugin_bundle config auth bundle with
       | Error (variant, message) -> typed_error variant message
       | Ok (bundle, bytes, _verification) -> (
           match join_error_of [ config; bundle.bundle_json; destination ] with

@@ -153,7 +153,8 @@
   codex_provider_plugin_archive_reconcile_root_semantics
   codex_provider_plugin_remote_config_root_semantics
   codex_provider_plugin_store_bundle_root_semantics
-  codex_provider_voice_media_root_semantics))
+  codex_provider_voice_media_root_semantics
+  codex_provider_plugin_bundle_download_verification_root_semantics))
 
 (executable
  (name codex_provider_selftest)

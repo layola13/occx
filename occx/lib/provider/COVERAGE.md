@@ -5235,3 +5235,78 @@ same-origin check from Codex_plugin_fetch, frame codec from
 Codex_webrtc_signaling, gzip compression from Codex_compress,
 SHA-256 from Codex_encoding_utilities; nothing replaced.
 ococ overlap unchanged.
+
+## Completeness deepening round 15: bundle download + archive verification root supply (2026-12-25)
+
+Semantic deepening: one new module (semantic name, 1,798
+lines <=2000: codex_provider_plugin_bundle_download_
+verification_root_semantics) transcribes the last injected
+outcomes of round 14 — remote_bundle.rs
+download_remote_plugin_bundle_with_limit /
+read_response_body_with_limit / enforce_download_size_limit
+and the whole plugin-archive-verification crate
+(archive_verification.rs, archive_signing_keys.rs,
+install_telemetry.rs, cli_telemetry.rs), 16 registry
+entries.  Download is a real HTTP(S) GET over the reused
+native-engine primitives (channels, HTTP-1.1 exchange,
+reqwest redirect shaping, proxy routing): 60s timeout,
+final-URL scheme gate (https, or loopback http under
+CODEX_TEST_ALLOW_HTTP_REMOTE_PLUGIN_BUNDLE_DOWNLOADS=1),
+non-success bodies capped at 8KiB with the upstream
+truncation / read-error notes and lossy UTF-8, success
+bodies under the content-length + streaming 100MiB limit,
+host-only error fields.  Verification is real: archive
+download deserialization ladder (positive bundle size,
+isolated download-error diagnostic, non-empty release id,
+absent/present/malformed signing deferred to download),
+serialize/debug redaction, DetachedSignature bounds
+(algorithm, lowercase-hex digest, signature/key-id caps,
+strict base64), SHA-256 digest check, authenticated
+signing-key fetch through the round-14
+prepare_signing_key_request ladder with the bounded scoped
+cache (8 scopes, sorted-header SHA-256 fingerprint,
+no-authorization always-fetch, single-flight refresh
+sharing, TTL, keys/eval_keys purpose split, 128KiB
+response / 64-key / 16KiB public-key caps, exact-URL
+success gate), and RSA PKCS#1 v1.5 SHA-256 verification
+over SPKI DER (2048..8192-bit modulus) via a Knuth-D
+bignum modexp.  PluginInstallTelemetry constructors and
+with_archive_verification_telemetry event/shutdown shape
+included.  store_bundle download/verify now fall back to
+the real download + verification when no injected outcome
+or carried bytes are supplied (auth threaded through the
+three download adapters); injected outcomes keep
+precedence.  Missing remains 0: no registry entry was
+removed or renamed; new-module registry count 16.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build
+-j 2 --build-dir ~/workspace/.tmp-cache/build-provider-r15
+(provider selftest target) passes; codex_provider_selftest
+288 checks pass (3 new: loopback HTTP download incl.
+final-scheme rejection, redirect, ftp redirect, 404,
+8KiB-truncated 500, content-length and chunked
+too-large, store-bundle real-download integration with
+not_required verification; RSA verification against an
+openssl-generated 2048-bit vector with signing-key cache
+hit counting, digest/signature mismatch, unknown key,
+eval purpose split, authentication-required, absent /
+malformed / unsupported-algorithm / uppercase-digest
+ladder; metadata parse/serialize/debug, telemetry
+constructors, bignum divmod/modexp known values).
+Remaining shallow surface: 0 registered functions run
+through the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; live effects that stay
+decisions over supplied state are the telemetry
+provider/dispatch pair and metrics emission (outcome /
+archive_kind / scope / release-id returned), while
+download, signing-key fetch, cache, digest and RSA
+verification semantics are real; signature, key and
+credential header values never cross the JSON boundary.
+Overlap registered only: URL parsing / proxy routing /
+loopback classification from Codex_http_client, channels /
+exchange / redirect shaping from Codex_native_http,
+SHA-256 from Codex_encoding_utilities, base64 from the
+archive-reconcile module, scope labels and product SKU
+from Codex_provider_plugin_root_semantics, signing-key
+request ladder from the remote-config module; nothing
+replaced.  ococ overlap unchanged.

@@ -7982,6 +7982,453 @@ let () =
 
 
 
+  check "bundle download over loopback http semantics"
+    (let module D =
+       P.Codex_provider_plugin_bundle_download_verification_root_semantics
+     in
+     let module T = P.Codex_provider_plugin_store_bundle_root_semantics in
+     let requests = ref [] in
+     let respond path =
+       match path with
+       | "/bundle.tgz" ->
+           "HTTP/1.1 200 OK\r\ncontent-length: 12\r\nconnection: \
+            close\r\n\r\nBUNDLE-BYTES"
+       | "/redirect" ->
+           "HTTP/1.1 302 Found\r\nlocation: /bundle.tgz\r\ncontent-length: \
+            0\r\nconnection: close\r\n\r\n"
+       | "/redirect-ftp" ->
+           "HTTP/1.1 302 Found\r\nlocation: \
+            ftp://127.0.0.1/bundle.tgz\r\ncontent-length: 0\r\nconnection: \
+            close\r\n\r\n"
+       | "/missing" ->
+           "HTTP/1.1 404 Not Found\r\ncontent-length: 4\r\nconnection: \
+            close\r\n\r\nnope"
+       | "/big-error" ->
+           let body = String.make 9000 'e' in
+           Printf.sprintf
+             "HTTP/1.1 500 Internal Server Error\r\ncontent-length: \
+              %d\r\nconnection: close\r\n\r\n%s"
+             (String.length body) body
+       | "/large" ->
+           let body = String.make 64 'x' in
+           Printf.sprintf
+             "HTTP/1.1 200 OK\r\ncontent-length: 64\r\nconnection: \
+              close\r\n\r\n%s"
+             body
+       | "/chunked-large" ->
+           "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\nconnection: \
+            close\r\n\r\n40\r\n"
+           ^ String.make 64 'y' ^ "\r\n0\r\n\r\n"
+       | _ ->
+           "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: \
+            close\r\n\r\n"
+     in
+     let server = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+     Unix.setsockopt server Unix.SO_REUSEADDR true;
+     Unix.bind server (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+     Unix.listen server 16;
+     let port =
+       match Unix.getsockname server with
+       | Unix.ADDR_INET (_, port) -> port
+       | _ -> 0
+     in
+     let _thread =
+       Thread.create
+         (fun () ->
+           while true do
+             let client, _ = Unix.accept server in
+             (try
+                let buf = Bytes.create 4096 in
+                let rec read_head acc =
+                  if
+                    let rec contains i =
+                      i + 4 <= String.length acc
+                      && (String.sub acc i 4 = "\r\n\r\n" || contains (i + 1))
+                    in
+                    contains 0
+                  then acc
+                  else
+                    let n = Unix.read client buf 0 (Bytes.length buf) in
+                    if n = 0 then acc
+                    else read_head (acc ^ Bytes.sub_string buf 0 n)
+                in
+                let head = read_head "" in
+                let path =
+                  match String.split_on_char ' ' head with
+                  | _ :: path :: _ -> path
+                  | _ -> "/"
+                in
+                requests := path :: !requests;
+                let response = respond path in
+                let rec write_all offset =
+                  if offset < String.length response then
+                    write_all
+                      (offset
+                       + Unix.write client
+                           (Bytes.of_string response) offset
+                           (String.length response - offset))
+                in
+                write_all 0
+              with _ -> ());
+             (try Unix.close client with _ -> ())
+           done)
+         ()
+     in
+     let base = Printf.sprintf "http://127.0.0.1:%d" port in
+     let variant_of result =
+       match J.get "error" result with
+       | Some error -> J.get_string "variant" error
+       | None -> None
+     in
+     let message_of result =
+       match J.get "error" result with
+       | Some error -> Option.value (J.get_string "message" error) ~default:""
+       | None -> ""
+     in
+     let contains haystack needle =
+       let rec go i =
+         i + String.length needle <= String.length haystack
+         && (String.sub haystack i (String.length needle) = needle
+             || go (i + 1))
+       in
+       go 0
+     in
+     (* without the debug test env var the loopback http final
+        URL is rejected after the download *)
+     Unix.putenv "CODEX_TEST_ALLOW_HTTP_REMOTE_PLUGIN_BUNDLE_DOWNLOADS" "";
+     let rejected =
+       D.download_bundle_json ~url:(J.str (base ^ "/bundle.tgz"))
+         ~max_bytes:(J.int (1024 * 1024))
+     in
+     variant_of rejected = Some "UnsupportedBundleDownloadFinalUrl"
+     && contains (message_of rejected) "127.0.0.1"
+     && (Unix.putenv "CODEX_TEST_ALLOW_HTTP_REMOTE_PLUGIN_BUNDLE_DOWNLOADS"
+           "1";
+         let downloaded =
+           D.download_bundle_json ~url:(J.str (base ^ "/bundle.tgz"))
+             ~max_bytes:(J.int (1024 * 1024))
+         in
+         J.get_bool "ok" downloaded = Some true
+         && (match J.get "bytes" downloaded with
+             | Some bytes ->
+                 P.Codex_provider_plugin_archive_reconcile_root_semantics
+                 .bytes_of_json bytes
+                 = "BUNDLE-BYTES"
+             | None -> false)
+         && J.get_bool "ok"
+              (D.download_bundle_json ~url:(J.str (base ^ "/redirect"))
+                 ~max_bytes:(J.int (1024 * 1024)))
+            = Some true
+         && variant_of
+              (D.download_bundle_json
+                 ~url:(J.str (base ^ "/redirect-ftp"))
+                 ~max_bytes:(J.int (1024 * 1024)))
+            = Some "DownloadRequest"
+         && (let missing =
+               D.download_bundle_json ~url:(J.str (base ^ "/missing"))
+                 ~max_bytes:(J.int (1024 * 1024))
+             in
+             variant_of missing = Some "DownloadStatus"
+             && contains (message_of missing) "404 Not Found: nope")
+         && (let big_error =
+               D.download_bundle_json ~url:(J.str (base ^ "/big-error"))
+                 ~max_bytes:(J.int (1024 * 1024))
+             in
+             variant_of big_error = Some "DownloadStatus"
+             && contains (message_of big_error)
+                  "[response body truncated after 8192 bytes]")
+         && variant_of
+              (D.download_bundle_json ~url:(J.str (base ^ "/large"))
+                 ~max_bytes:(J.int 16))
+            = Some "DownloadTooLarge"
+         && variant_of
+              (D.download_bundle_json
+                 ~url:(J.str (base ^ "/chunked-large"))
+                 ~max_bytes:(J.int 16))
+            = Some "DownloadTooLarge"
+         && (let bundle =
+               J.obj
+                 [ ("plugin_id", J.str "demo@openai-curated-remote");
+                   ("plugin_version", J.str "3.0.0");
+                   ("scope", J.str "Global");
+                   ("remote_plugin_id", J.str "remote-demo");
+                   ( "bundle_download_url",
+                     J.str (base ^ "/bundle.tgz") ) ]
+             in
+             let result =
+               T.download_remote_plugin_bundle_json ~config:(J.obj [])
+                 ~auth:J.Null ~bundle
+             in
+             J.get_bool "ok" result = Some true
+             && (match J.get "verification" result with
+                 | Some verification ->
+                     J.get_string "verification" verification
+                     = Some "not_required"
+                 | None -> false))
+         && D.codex_provider_plugin_bundle_download_verification_root_registry_count
+            = 16));
+  check "archive verification rsa and signing key cache semantics"
+    (let module D =
+       P.Codex_provider_plugin_bundle_download_verification_root_semantics
+     in
+     let spki =
+       "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzp88gqX1pX5B6QB9oj4aSiQ+2Jqic694IYxsiXxiqll4JUeM4IirKJqPlwqzLr8Kx7VPB9ha8H5GLb7DmzLyXO8LOgSewCku9m6nVC7NRVnfdLHAbkoYbgr+8xW8yA/H6lRqDlkd+hMKWIbMW/drmp/BIj/gUg9rlsBwIG6Go739dzLmxRyReCO9MHbekiIppk3u+uF6NFfCh4EDjUFT6JgTGFwL1Oh16XrYLm0OtJjJNj/rQ7mDoO8AWlC424aMp9fhsakc2AHQ/JxJJ7hhAy/HXtSdXAQnTnmhr8uGKJfirrAe5D7pkSiK9LdZXZZcQVDCDtGjNLyAqZ/cQrYyoQIDAQAB"
+     in
+     let signature =
+       "dak3P/QadjVJZX1cWJNAGJytyY2n5R7HKC0OpNcHozCfYqg44XOXV6m/4EWz4k9tRVZhvbwaXQuJuMQ4u9xWdhUzNTeRX+Br7xTFY9s5blc2jBG5e2En1LeZZt7DFv5VxAysOoMPwEtrjNqubklPWM/k2QNHKJifoUm8ASYXb+qIMb+WTWtV/jtlAAwi2FTgyc33y2nWQfj4R/nRgjlD5SOttHpIzDgTVxZuVLQThqSfSyKodOJwC9HjEzBbHrQ9+DcM3fX9jrkAOR3nLU7rX7JRNzAWcc0PPpcp0htRHT5qI/TGjvZiWDVxiUminjcYKHGKHVjEaPftozLPvykqYw=="
+     in
+     let archive_bytes = "occx round15 archive bytes for rsa verification" in
+     let sha256 =
+       "be6cd0d48cdc409fb6ec88f98dfdeac9a5157e6b4aa548708f9e695da4cfcd3d"
+     in
+     let key_hits = ref 0 in
+     let server = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+     Unix.setsockopt server Unix.SO_REUSEADDR true;
+     Unix.bind server (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+     Unix.listen server 16;
+     let port =
+       match Unix.getsockname server with
+       | Unix.ADDR_INET (_, port) -> port
+       | _ -> 0
+     in
+     let _thread =
+       Thread.create
+         (fun () ->
+           while true do
+             let client, _ = Unix.accept server in
+             (try
+                let buf = Bytes.create 8192 in
+                let rec read_head acc =
+                  if
+                    let rec contains i =
+                      i + 4 <= String.length acc
+                      && (String.sub acc i 4 = "\r\n\r\n" || contains (i + 1))
+                    in
+                    contains 0
+                  then acc
+                  else
+                    let n = Unix.read client buf 0 (Bytes.length buf) in
+                    if n = 0 then acc
+                    else read_head (acc ^ Bytes.sub_string buf 0 n)
+                in
+                let head = read_head "" in
+                incr key_hits;
+                let eval_scope =
+                  let rec contains i =
+                    i + 11 <= String.length head
+                    && (String.sub head i 11 = "Bearer eval"
+                        || contains (i + 1))
+                  in
+                  contains 0
+                in
+                let key_json purpose =
+                  Printf.sprintf
+                    "{\"key_id\":\"k1\",\"purpose\":\"%s\",\"algorithm\":\"RSA_PKCS1_SHA256\",\"public_key_spki_der_base64\":\"%s\"}"
+                    purpose spki
+                in
+                let body =
+                  if eval_scope then
+                    Printf.sprintf
+                      "{\"keys\":[],\"eval_keys\":[%s],\"cache_ttl_seconds\":3600}"
+                      (key_json "PLUGIN_RELEASE_ARCHIVE_SIGNING")
+                  else
+                    Printf.sprintf
+                      "{\"keys\":[%s],\"cache_ttl_seconds\":3600}"
+                      (key_json "PLUGIN_RELEASE_ARCHIVE_SIGNING")
+                in
+                let response =
+                  Printf.sprintf
+                    "HTTP/1.1 200 OK\r\ncontent-type: \
+                     application/json\r\ncontent-length: \
+                     %d\r\nconnection: close\r\n\r\n%s"
+                    (String.length body) body
+                in
+                let rec write_all offset =
+                  if offset < String.length response then
+                    write_all
+                      (offset
+                       + Unix.write client
+                           (Bytes.of_string response) offset
+                           (String.length response - offset))
+                in
+                write_all 0
+              with _ -> ());
+             (try Unix.close client with _ -> ())
+           done)
+         ()
+     in
+     let base = Printf.sprintf "http://127.0.0.1:%d" port in
+     let config = J.obj [ ("chatgpt_base_url", J.str base) ] in
+     let auth token =
+       J.obj
+         [ ("present", J.bool true);
+           ("uses_codex_backend", J.bool true);
+           ( "auth_headers",
+             J.obj [ ("authorization", J.str ("Bearer " ^ token)) ] ) ]
+     in
+     let bundle_with_signing signing =
+       J.obj
+         [ ("plugin_id", J.str "demo@openai-curated-remote");
+           ("plugin_version", J.str "3.0.0");
+           ("scope", J.str "Global");
+           ("id", J.str "release-1");
+           ("signing", signing) ]
+     in
+     let signing ?(sha = sha256) ?(sig_ = signature) ?(key_id = "k1")
+         ?(algorithm = "RSA_PKCS1_SHA256") () =
+       J.obj
+         [ ("sha256", J.str sha);
+           ("signature", J.str sig_);
+           ("key_id", J.str key_id);
+           ("algorithm", J.str algorithm) ]
+     in
+     let verify ~auth ~bundle ~bytes =
+       D.verify_archive_json ~config ~auth ~bundle ~bytes:(J.str bytes)
+     in
+     let variant_of result =
+       match J.get "error" result with
+       | Some error -> J.get_string "variant" error
+       | None -> None
+     in
+     let verified =
+       verify ~auth:(auth "main") ~bundle:(bundle_with_signing (signing ()))
+         ~bytes:archive_bytes
+     in
+     J.get_bool "ok" verified = Some true
+     && (match J.get "verification" verified with
+         | Some verification ->
+             J.get_string "verification" verification = Some "verified"
+             && J.get_string "scope" verification = Some "marketplace"
+         | None -> false)
+     && !key_hits = 1
+     && (let again =
+           verify ~auth:(auth "main")
+             ~bundle:(bundle_with_signing (signing ()))
+             ~bytes:archive_bytes
+         in
+         J.get_bool "ok" again = Some true && !key_hits = 1)
+     && variant_of
+          (verify ~auth:(auth "main")
+             ~bundle:(bundle_with_signing (signing ()))
+             ~bytes:"tampered")
+        = Some "DigestMismatch"
+     && variant_of
+          (verify ~auth:(auth "main")
+             ~bundle:
+               (bundle_with_signing
+                  (signing ~sig_:("e" ^ String.sub signature 1
+                                        (String.length signature - 1))
+                     ()))
+             ~bytes:archive_bytes)
+        = Some "SignatureMismatch"
+     && variant_of
+          (verify ~auth:(auth "main")
+             ~bundle:(bundle_with_signing (signing ~key_id:"unknown" ()))
+             ~bytes:archive_bytes)
+        = Some "UnknownSigningKey"
+     && variant_of
+          (verify ~auth:(auth "eval")
+             ~bundle:(bundle_with_signing (signing ()))
+             ~bytes:archive_bytes)
+        = Some "UnsupportedKeyPurpose"
+     && variant_of
+          (verify ~auth:J.Null
+             ~bundle:(bundle_with_signing (signing ()))
+             ~bytes:archive_bytes)
+        = Some "AuthenticationRequired"
+     && (let absent =
+           verify ~auth:J.Null
+             ~bundle:(J.obj [ ("scope", J.str "Workspace") ])
+             ~bytes:archive_bytes
+         in
+         match J.get "verification" absent with
+         | Some verification ->
+             J.get_string "verification" verification = Some "not_required"
+             && J.get_string "scope" verification = Some "workspace"
+         | None -> false)
+     && variant_of
+          (verify ~auth:(auth "main")
+             ~bundle:
+               (bundle_with_signing
+                  (J.obj [ ("sha256", J.int 1) ]))
+             ~bytes:archive_bytes)
+        = Some "MalformedMetadata"
+     && variant_of
+          (verify ~auth:(auth "main")
+             ~bundle:
+               (bundle_with_signing (signing ~algorithm:"ED25519" ()))
+             ~bytes:archive_bytes)
+        = Some "UnsupportedArchiveAlgorithm"
+     && variant_of
+          (verify ~auth:(auth "main")
+             ~bundle:
+               (bundle_with_signing
+                  (signing ~sha:(String.uppercase_ascii sha256) ()))
+             ~bytes:archive_bytes)
+        = Some "MalformedMetadata");
+  check "archive download metadata telemetry and bignum semantics"
+    (let module D =
+       P.Codex_provider_plugin_bundle_download_verification_root_semantics
+     in
+     let parsed =
+       D.archive_download_parse_json
+         ~download:
+           (J.obj
+              [ ("bundle_download_url", J.str "https://cdn.example/x.tgz");
+                ("bundle_size_bytes", J.int 0);
+                ("bundle_download_error", J.str "unsigned_blocked");
+                ("id", J.str "");
+                ( "signing",
+                  J.obj
+                    [ ("sha256", J.str "aa");
+                      ("signature", J.str "c2ln");
+                      ("key_id", J.str "k1");
+                      ("algorithm", J.str "RSA_PKCS1_SHA256") ] ) ])
+     in
+     (match J.get "serialized" parsed with
+      | Some (J.Obj fields) ->
+          List.map fst fields = [ "bundle_download_url" ]
+      | _ -> false)
+     && J.get "bundle_size_bytes" parsed = Some J.Null
+     && J.get_string "bundle_download_error" parsed
+        = Some "unsigned_blocked"
+     && J.get "release_id" parsed = Some J.Null
+     && (match J.get "debug" parsed with
+         | Some debug ->
+             J.get_string "signing" debug = Some "SigningMetadata { .. }"
+         | None -> false)
+     && (let installed =
+           D.telemetry_json ~kind:(J.str "installed")
+             ~value:(J.str "verified") ~plugin_release_id:J.Null
+         in
+         J.get_string "archive_verification" installed = Some "verified")
+     && (let missing =
+           D.telemetry_json ~kind:(J.str "missing_download_url")
+             ~value:(J.str "url_unavailable")
+             ~plugin_release_id:(J.str "release-9")
+         in
+         J.get_string "failure_reason" missing = Some "url_unavailable"
+         && J.get_string "plugin_release_id" missing = Some "release-9")
+     && (let failed =
+           D.telemetry_json ~kind:(J.str "archive_failed")
+             ~value:(J.str "signature_mismatch")
+             ~plugin_release_id:(J.str "release-9")
+         in
+         J.get_string "error_type" failed
+         = Some "remote_bundle_archive_verification"
+         && J.get_string "sub_error_type" failed
+            = Some "signature_mismatch")
+     && (let a = D.bigint_of_bytes "\x01\x00\x00\x00\x00\x00\x00\x00\x00" in
+         let b = D.bigint_of_bytes "\x0f\xff\xff\xff" in
+         let q, r = D.bigint_divmod a b in
+         D.bigint_to_bytes q 8 = "\x00\x00\x00\x10\x00\x00\x01\x00"
+         && D.bigint_to_bytes r 4 = "\x00\x00\x01\x00")
+     && (let modexp =
+           D.bigint_modexp (D.bigint_of_bytes "\x04")
+             (D.bigint_of_bytes "\x0d") (D.bigint_of_bytes "\x01\xf1")
+         in
+         D.bigint_to_bytes modexp 2 = "\x01\xbd"));
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
