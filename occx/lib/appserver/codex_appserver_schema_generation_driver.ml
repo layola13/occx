@@ -831,6 +831,30 @@ let merge_flatten_into_arm arm flat =
       | _ -> arm)
   | _ -> arm
 
+(* internally-tagged tuple variant (serde tag + newtype struct
+   payload, e.g. DynamicToolSpec::Function(DynamicToolFunctionSpec),
+   LocalShellAction::Exec, ThreadItemPayload::Sleep(SleepItem)):
+   schemars inlines the payload struct fields beside the tag
+   property instead of an externally-tagged {wire: {$ref}} arm;
+   the payload definition then leaves the closure unless another
+   surface references it by name *)
+let internal_tuple_arm ~type_name ~variant ~tag ~wire ~deny_unknown
+    payload =
+  let base =
+    J.Object
+      ((if deny_unknown then
+          [ ("additionalProperties", J.Bool false) ]
+        else [])
+      @ [
+          ( "properties",
+            J.Object [ tag_property type_name variant tag wire ] );
+          ("required", J.Array [ J.String tag ]);
+        ]
+      @ internal_arm_title type_name variant tag
+      @ [ ("type", J.String "object") ])
+  in
+  merge_flatten_into_arm base payload
+
 (* protocol-crate ImageReference/AudioReference flatten into
    ContentItem / FunctionCallOutputContentItem with snake_case
    wire names (image_url/audio_url/file_id); the descriptor
@@ -1160,6 +1184,32 @@ let rec schema_of_responses_def (def : Responses_table.type_def) : J.t =
                         ]
                        @ internal_arm_title d.name v.v_rust tag
                        @ [ ("type", J.String "object") ]))
+              | Internal tag, V_tuple [ ty ] ->
+                  let payload =
+                    match ty with
+                    | T_named name -> (
+                        match
+                          Hashtbl.find_opt responses_by_name
+                            (bare_name name)
+                        with
+                        | Some payload_def ->
+                            schema_of_responses_def payload_def
+                        | None -> (
+                            match
+                              Hashtbl.find_opt params_by_name
+                                (bare_name name)
+                            with
+                            | Some payload_def ->
+                                schema_of_params_def payload_def
+                            | None -> J.Object []))
+                    | ty -> schema_of_responses_ty ty
+                  in
+                  annotate
+                    ?description:
+                      (description_of (d.name ^ "::" ^ v.v_rust))
+                    (internal_tuple_arm ~type_name:d.name
+                       ~variant:v.v_rust ~tag ~wire:v.v_wire
+                       ~deny_unknown:d.deny_unknown payload)
               | Untagged, V_unit -> unit_arm d.name v.v_rust v.v_wire
               | Untagged, V_tuple [ ty ] ->
                   annotate
@@ -1568,6 +1618,32 @@ and schema_of_params_def (def : Params_table.type_def) : J.t =
                         ]
                        @ internal_arm_title d.name v.v_rust tag
                        @ [ ("type", J.String "object") ]))
+              | Internal tag, V_tuple [ ty ] ->
+                  let payload =
+                    match ty with
+                    | T_named name -> (
+                        match
+                          Hashtbl.find_opt params_by_name
+                            (bare_name name)
+                        with
+                        | Some payload_def ->
+                            schema_of_params_def payload_def
+                        | None -> (
+                            match
+                              Hashtbl.find_opt responses_by_name
+                                (bare_name name)
+                            with
+                            | Some payload_def ->
+                                schema_of_responses_def payload_def
+                            | None -> J.Object []))
+                    | ty -> schema_of_params_ty ty
+                  in
+                  annotate
+                    ?description:
+                      (description_of (d.name ^ "::" ^ v.v_rust))
+                    (internal_tuple_arm ~type_name:d.name
+                       ~variant:v.v_rust ~tag ~wire:v.v_wire
+                       ~deny_unknown:d.deny_unknown payload)
               | Untagged, V_unit -> unit_arm d.name v.v_rust v.v_wire
               | Untagged, V_tuple [ ty ] ->
                   annotate
@@ -4431,7 +4507,12 @@ let generate_ts ~out_dir ~experimental : (int, string) result =
                      Methods.client_requests)))
       | "ServerRequest" ->
           Some
-            (Printf.sprintf "export type ServerRequest =%s;\n"
+            (Printf.sprintf
+               "/**\n\
+                * Request initiated from the server and sent to \
+                the client.\n\
+                */\n\
+                export type ServerRequest =%s;\n"
                (arms
                   (List.map
                      (fun (r : Methods.server_request) ->

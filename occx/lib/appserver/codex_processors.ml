@@ -129,6 +129,49 @@ let with_thread_missing ctx id params missing f =
       | Some thread -> f thread
       | None -> invalid id (missing thread_id))
 
+(* ThreadId::from_string (uuid crate) rejection wording for the
+   arms that parse the id before any store lookup
+   (thread/unsubscribe, thread/metadata/update,
+   thread/memoryMode/set): non-hex characters report the first
+   offending character with its 1-based position *)
+let thread_id_parse_error thread_id =
+  let hex c =
+    (c >= '0' && c <= '9')
+    || (c >= 'a' && c <= 'f')
+    || (c >= 'A' && c <= 'F')
+  in
+  let body =
+    if
+      String.length thread_id >= 9
+      && String.sub thread_id 0 9 = "urn:uuid:"
+    then String.sub thread_id 9 (String.length thread_id - 9)
+    else thread_id
+  in
+  let rec scan i =
+    if i >= String.length body then None
+    else if hex body.[i] || body.[i] = '-' then scan (i + 1)
+    else
+      Some
+        (Printf.sprintf
+           "invalid thread id: invalid character: expected an \
+            optional prefix of `urn:uuid:` followed by \
+            [0-9a-fA-F-], found `%c` at %d"
+           body.[i] (i + 1))
+  in
+  match scan 0 with
+  | Some _ as error -> error
+  | None ->
+      let stripped =
+        String.concat "" (String.split_on_char '-' body)
+      in
+      if String.length stripped = 32 then None
+      else
+        Some
+          (Printf.sprintf
+             "invalid thread id: invalid length: expected length \
+              36 for hyphenated format, found %d"
+             (String.length body))
+
 let thread_json ctx thread =
   Store.thread_json ~cli_version:ctx.cli_version thread
 
@@ -1555,22 +1598,59 @@ let dispatch ctx id wire raw_params =
             @ ctx.notify "thread/deleted"
                 (J.Object [ ("threadId", J.String thread.Store.id) ])
           end)
-  | "thread/unsubscribe" ->
-      with_thread ctx id params (fun thread ->
-          thread.Store.subscribed <- false;
-          ok id (J.Object [ ("status", J.String "unsubscribed") ]))
+  | "thread/unsubscribe" -> (
+      (* thread_unsubscribe_response_inner: id parses first; a
+         thread that is not loaded reports notLoaded (not an
+         error), a loaded thread reports whether this connection
+         was subscribed *)
+      match str_field params "threadId" with
+      | None -> invalid id "missing field `threadId`"
+      | Some thread_id -> (
+          match thread_id_parse_error thread_id with
+          | Some message -> invalid id message
+          | None -> (
+              match Store.find ctx.store thread_id with
+              | Some thread when thread.Store.loaded ->
+                  let was_subscribed = thread.Store.subscribed in
+                  thread.Store.subscribed <- false;
+                  ok id
+                    (J.Object
+                       [
+                         ( "status",
+                           J.String
+                             (if was_subscribed then "unsubscribed"
+                              else "notSubscribed") );
+                       ])
+              | _ ->
+                  ok id
+                    (J.Object
+                       [ ("status", J.String "notLoaded") ]))))
   | "thread/increment_elicitation" ->
       with_thread ctx id params (fun thread ->
           thread.Store.elicitation_count <-
             thread.Store.elicitation_count + 1;
           ok id
-            (J.Object [ ("count", J.int thread.Store.elicitation_count) ]))
+            (J.Object
+               [
+                 ("count", J.int thread.Store.elicitation_count);
+                 ( "paused",
+                   J.Bool (thread.Store.elicitation_count > 0) );
+               ]))
   | "thread/decrement_elicitation" ->
       with_thread ctx id params (fun thread ->
-          thread.Store.elicitation_count <-
-            max 0 (thread.Store.elicitation_count - 1);
-          ok id
-            (J.Object [ ("count", J.int thread.Store.elicitation_count) ]))
+          if thread.Store.elicitation_count = 0 then
+            invalid id "out-of-band elicitation count is already zero"
+          else begin
+            thread.Store.elicitation_count <-
+              thread.Store.elicitation_count - 1;
+            ok id
+              (J.Object
+                 [
+                   ("count", J.int thread.Store.elicitation_count);
+                   ( "paused",
+                     J.Bool (thread.Store.elicitation_count > 0) );
+                 ])
+          end)
   | "thread/name/set" ->
       with_thread_missing ctx id params
         (fun thread_id ->
@@ -1605,41 +1685,93 @@ let dispatch ctx id wire raw_params =
           end)
   | "thread/goal/set" ->
       with_thread ctx id params (fun thread ->
-          let now = Store.now_seconds () in
-          let goal : Store.goal =
-            {
-              objective =
-                Option.value (str_field params "objective") ~default:"";
-              status =
-                Option.value (str_field params "status") ~default:"active";
-              token_budget = int_field params "tokenBudget";
-              tokens_used = 0;
-              time_used_seconds = 0;
-              created_at = now;
-              updated_at = now;
-            }
+          (* thread_goal_set_inner + GoalSetRequest: objective /
+             status / tokenBudget are Keep-or-Set updates against
+             the existing goal (tokenBudget is double-option:
+             absent keeps, explicit null clears); objective is
+             trimmed and validated (validate_thread_goal_objective) *)
+          let objective =
+            Option.map String.trim (str_field params "objective")
           in
-          thread.Store.goal <- Some goal;
-          (* goal update sets preview without overriding an
-             existing preview (thread_metadata_sync) and
-             materializes the rollout *)
-          if thread.Store.preview = "" then
-            thread.Store.preview <- goal.objective;
-          ignore
-            (Store.persist_thread ~codex_home:ctx.codex_home
-               ~cli_version:ctx.cli_version
-               ~originator:
-                 (Option.value ctx.originator ~default:"codex_cli_rs")
-               thread);
-          Store.append_goal_rollout thread goal;
-          ok id
-            (J.Object [ ("goal", Store.goal_json thread.Store.id goal) ])
-          @ ctx.notify "thread/goal/updated"
-              (J.Object
-                 [
-                   ("threadId", J.String thread.Store.id);
-                   ("goal", Store.goal_json thread.Store.id goal);
-                 ]))
+          match objective with
+          | Some "" -> invalid id "goal objective must not be empty"
+          | Some value
+            when (let chars = ref 0 in
+                  String.iter
+                    (fun c ->
+                      if Char.code c land 0xC0 <> 0x80 then
+                        incr chars)
+                    value;
+                  !chars)
+                 > 4000 ->
+              invalid id
+                "goal objective must be at most 4000 characters"
+          | _ ->
+              let now = Store.now_seconds () in
+              let existing = thread.Store.goal in
+              let goal : Store.goal =
+                {
+                  objective =
+                    (match objective with
+                    | Some value -> value
+                    | None -> (
+                        match existing with
+                        | Some goal -> goal.objective
+                        | None -> ""));
+                  status =
+                    (match str_field params "status" with
+                    | Some status -> status
+                    | None -> (
+                        match existing with
+                        | Some goal -> goal.status
+                        | None -> "active"));
+                  token_budget =
+                    (match J.find "tokenBudget" params with
+                    | None -> (
+                        match existing with
+                        | Some goal -> goal.token_budget
+                        | None -> None)
+                    | Some J.Null -> None
+                    | Some _ -> int_field params "tokenBudget");
+                  tokens_used =
+                    (match existing with
+                    | Some goal -> goal.tokens_used
+                    | None -> 0);
+                  time_used_seconds =
+                    (match existing with
+                    | Some goal -> goal.time_used_seconds
+                    | None -> 0);
+                  created_at =
+                    (match existing with
+                    | Some goal -> goal.created_at
+                    | None -> now);
+                  updated_at = now;
+                }
+              in
+              thread.Store.goal <- Some goal;
+              (* goal update sets preview without overriding an
+                 existing preview (thread_metadata_sync) and
+                 materializes the rollout *)
+              if thread.Store.preview = "" then
+                thread.Store.preview <- goal.objective;
+              ignore
+                (Store.persist_thread ~codex_home:ctx.codex_home
+                   ~cli_version:ctx.cli_version
+                   ~originator:
+                     (Option.value ctx.originator
+                        ~default:"codex_cli_rs")
+                   thread);
+              Store.append_goal_rollout thread goal;
+              ok id
+                (J.Object
+                   [ ("goal", Store.goal_json thread.Store.id goal) ])
+              @ ctx.notify "thread/goal/updated"
+                  (J.Object
+                     [
+                       ("threadId", J.String thread.Store.id);
+                       ( "goal",
+                         Store.goal_json thread.Store.id goal );
+                     ]))
   | "thread/goal/get" ->
       with_thread ctx id params (fun thread ->
           ok id
@@ -1685,6 +1817,7 @@ let dispatch ctx id wire raw_params =
                               ("position", J.int q.Store.position);
                             ])
                         thread.Store.queue) );
+                 ("nextCursor", J.Null);
                ]))
   | "thread/queue/delete" ->
       with_thread ctx id params (fun thread ->
@@ -1723,88 +1856,116 @@ let dispatch ctx id wire raw_params =
                        ( "turn",
                          Store.turn_json ~view:Store.Not_loaded turn );
                      ]))
-  | "thread/metadata/update" ->
-      with_thread ctx id params (fun thread ->
-          (* thread_metadata_update_response_inner: at least one
-             of gitInfo/projectId/daybreakEnabled; gitInfo patch
-             fields trim, empty rejected, originUrl must parse as
-             a git remote; response is the stored projection
-             (turns not hydrated, canAcceptDirectInput null) *)
-          let git_info = J.find "gitInfo" params in
-          let project_id = J.find "projectId" params in
-          let daybreak = J.find "daybreakEnabled" params in
-          if git_info = None && project_id = None && daybreak = None
-          then
-            invalid id
-              "thread metadata update must include at least one field"
-          else
-            let git_field name =
-              match git_info with
-              | Some (J.Object fields) -> List.assoc_opt name fields
-              | _ -> None
-            in
-            let normalize name =
-              match git_field name with
-              | None -> Ok None
-              | Some J.Null -> Ok (Some J.Null)
-              | Some (J.String value) ->
-                  let value = String.trim value in
-                  if value = "" then
-                    Error
-                      (Printf.sprintf "gitInfo.%s must not be empty"
-                         name)
-                  else Ok (Some (J.String value))
-              | Some _ -> Ok None
-            in
-            match
-              ( normalize "sha", normalize "branch",
-                normalize "originUrl" )
-            with
-            | Error message, _, _ | _, Error message, _
-            | _, _, Error message ->
-                invalid id message
-            | Ok sha, Ok branch, Ok origin_url ->
-                if
-                  git_info <> None && sha = None && branch = None
-                  && origin_url = None
-                then
-                  invalid id "gitInfo must include at least one field"
-                else begin
-                  (match git_info with
-                  | Some _ ->
-                      let current =
-                        match thread.Store.git_info with
-                        | J.Object fields -> fields
-                        | _ ->
-                            [
-                              ("sha", J.Null); ("branch", J.Null);
-                              ("originUrl", J.Null);
-                            ]
-                      in
-                      let set fields key = function
-                        | None -> fields
-                        | Some value ->
-                            List.map
-                              (fun (k, v) ->
-                                if k = key then (k, value) else (k, v))
-                              fields
-                      in
-                      thread.Store.git_info <-
-                        J.Object
-                          (set
-                             (set (set current "sha" sha) "branch"
-                                branch)
-                             "originUrl" origin_url)
-                  | None -> ());
-                  ok id
-                    (J.Object
-                       [
-                         ( "thread",
-                           Store.thread_json
-                             ~cli_version:ctx.cli_version
-                             ~include_turns:false ~stored:true thread );
-                       ])
-                end)
+  | "thread/metadata/update" -> (
+      (* thread_metadata_update_response_inner order: id parse,
+         project existence, at-least-one-field (explicit nulls
+         are absent Options), gitInfo patch validation, then the
+         store update; response is the stored projection (turns
+         not hydrated, canAcceptDirectInput null) *)
+      let present name =
+        match J.find name params with
+        | Some J.Null | None -> None
+        | some -> some
+      in
+      let git_info = present "gitInfo" in
+      let project_id = present "projectId" in
+      let daybreak = present "daybreakEnabled" in
+      match str_field params "threadId" with
+      | None -> invalid id "missing field `threadId`"
+      | Some thread_id -> (
+          match thread_id_parse_error thread_id with
+          | Some message -> invalid id message
+          | None -> (
+              match project_id with
+              | Some (J.String pid)
+                when pid <> ""
+                     && not
+                          (Hashtbl.mem ctx.store.Store.projects pid)
+                ->
+                  invalid id
+                    (Printf.sprintf "project not found: %s" pid)
+              | _ ->
+                  if
+                    git_info = None && project_id = None
+                    && daybreak = None
+                  then
+                    invalid id
+                      "thread metadata update must include at least one field"
+                  else
+                    let git_field name =
+                      match git_info with
+                      | Some (J.Object fields) ->
+                          List.assoc_opt name fields
+                      | _ -> None
+                    in
+                    let normalize name =
+                      match git_field name with
+                      | None -> Ok None
+                      | Some J.Null -> Ok (Some J.Null)
+                      | Some (J.String value) ->
+                          let value = String.trim value in
+                          if value = "" then
+                            Error
+                              (Printf.sprintf
+                                 "gitInfo.%s must not be empty" name)
+                          else Ok (Some (J.String value))
+                      | Some _ -> Ok None
+                    in
+                    match
+                      ( normalize "sha", normalize "branch",
+                        normalize "originUrl" )
+                    with
+                    | Error message, _, _
+                    | _, Error message, _
+                    | _, _, Error message ->
+                        invalid id message
+                    | Ok sha, Ok branch, Ok origin_url ->
+                        if
+                          git_info <> None && sha = None
+                          && branch = None && origin_url = None
+                        then
+                          invalid id
+                            "gitInfo must include at least one field"
+                        else
+                          with_thread ctx id params (fun thread ->
+                              (match git_info with
+                              | Some _ ->
+                                  let current =
+                                    match thread.Store.git_info with
+                                    | J.Object fields -> fields
+                                    | _ ->
+                                        [
+                                          ("sha", J.Null);
+                                          ("branch", J.Null);
+                                          ("originUrl", J.Null);
+                                        ]
+                                  in
+                                  let set fields key = function
+                                    | None -> fields
+                                    | Some value ->
+                                        List.map
+                                          (fun (k, v) ->
+                                            if k = key then (k, value)
+                                            else (k, v))
+                                          fields
+                                  in
+                                  thread.Store.git_info <-
+                                    J.Object
+                                      (set
+                                         (set
+                                            (set current "sha" sha)
+                                            "branch" branch)
+                                         "originUrl" origin_url)
+                              | None -> ());
+                              ok id
+                                (J.Object
+                                   [
+                                     ( "thread",
+                                       Store.thread_json
+                                         ~cli_version:ctx.cli_version
+                                         ~include_turns:false
+                                         ~stored:true thread );
+                                   ])))))
   | "thread/metadata/list" ->
       let items =
         Store.list_threads ctx.store ~archived:false
@@ -1826,9 +1987,14 @@ let dispatch ctx id wire raw_params =
   | "thread/attachment/list" ->
       with_thread ctx id params (fun thread ->
           ok id
-            (J.Object [ ("data", J.Array thread.Store.attachments) ]))
+            (J.Object
+               [
+                 ("data", J.Array thread.Store.attachments);
+                 ("nextCursor", J.Null);
+               ]))
   | "thread/attachmentOwner/list" ->
-      ok id (J.Object [ ("data", J.Array []) ])
+      ok id
+        (J.Object [ ("data", J.Array []); ("nextCursor", J.Null) ])
   | "thread/attachment/remove" ->
       with_thread ctx id params (fun thread ->
           thread.Store.attachments <- [];
@@ -1848,11 +2014,24 @@ let dispatch ctx id wire raw_params =
                ])
           @ empty id)
   | "turn/settings/update" -> empty id
-  | "thread/memoryMode/set" ->
-      with_thread ctx id params (fun thread ->
-          thread.Store.memory_mode <-
-            Option.value (str_field params "mode") ~default:"enabled";
-          empty id)
+  | "thread/memoryMode/set" -> (
+      (* thread_memory_mode_set_response_inner: id parses first,
+         then update_thread_metadata reports a missing rollout *)
+      match str_field params "threadId" with
+      | None -> invalid id "missing field `threadId`"
+      | Some thread_id -> (
+          match thread_id_parse_error thread_id with
+          | Some message -> invalid id message
+          | None ->
+              with_thread_missing ctx id params
+                (fun thread_id ->
+                  Printf.sprintf "no rollout found for thread id %s"
+                    thread_id)
+                (fun thread ->
+                  thread.Store.memory_mode <-
+                    Option.value (str_field params "mode")
+                      ~default:"enabled";
+                  empty id)))
   | "thread/memory/read" ->
       with_thread ctx id params (fun thread ->
           ok id
@@ -2315,10 +2494,51 @@ let dispatch ctx id wire raw_params =
           empty id)
   | "thread/approveGuardianDeniedAction" -> empty id
   | "thread/backgroundTerminals/list" ->
-      ok id (J.Object [ ("data", J.Array []) ])
-  | "thread/backgroundTerminals/clean"
-  | "thread/backgroundTerminals/terminate" ->
-      empty id
+      (* thread_background_terminals_list_inner: load_thread
+         first (missing -> "thread not found: {id}"), paginated
+         {data, nextCursor} *)
+      with_thread ctx id params (fun _ ->
+          ok id
+            (J.Object
+               [ ("data", J.Array []); ("nextCursor", J.Null) ]))
+  | "thread/backgroundTerminals/clean" ->
+      with_thread ctx id params (fun _ -> empty id)
+  | "thread/backgroundTerminals/terminate" -> (
+      (* thread_background_terminals_terminate_inner: processId
+         parses as i32 before load_thread; response {terminated} *)
+      let process_id =
+        Option.value (str_field params "processId") ~default:""
+      in
+      let parse_i32 text =
+        let digits =
+          if
+            String.length text > 0
+            && (text.[0] = '-' || text.[0] = '+')
+          then String.sub text 1 (String.length text - 1)
+          else text
+        in
+        if digits = "" then Error "cannot parse integer from empty string"
+        else if
+          not
+            (String.for_all
+               (fun c -> c >= '0' && c <= '9')
+               digits)
+        then Error "invalid digit found in string"
+        else
+          match Int64.of_string_opt text with
+          | Some value
+            when value >= -2147483648L && value <= 2147483647L ->
+              Ok value
+          | _ -> Error "number too large to fit in target type"
+      in
+      match parse_i32 process_id with
+      | Error message ->
+          invalid id
+            (Printf.sprintf
+               "invalid background terminal process id: %s" message)
+      | Ok _ ->
+          with_thread ctx id params (fun _ ->
+              ok id (J.Object [ ("terminated", J.Bool false) ])))
   | "thread/revert" ->
       with_thread ctx id params (fun thread ->
           (* thread_revert_response: ephemeral + paginated guards,

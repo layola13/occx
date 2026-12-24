@@ -223,11 +223,11 @@ let table : (string * string) list =
     ("ItemGuardianApprovalReviewCompletedNotification.completed_at_ms", "Unix timestamp (in milliseconds) when this review completed.");
     ("ItemGuardianApprovalReviewCompletedNotification.review_id", "Stable identifier for this review.");
     ("ItemGuardianApprovalReviewCompletedNotification.started_at_ms", "Unix timestamp (in milliseconds) when this review started.");
-    ("ItemGuardianApprovalReviewCompletedNotification.target_item_id", "Identifier for the reviewed item or tool call when one exists.\n\nIn most cases, one review maps to one target item. The exceptions are\n- execve reviews, where a single command may contain multiple execve\ncalls to review (only possible when using the shell_zsh_fork feature)\n- stdin reviews, which refer to the existing parent command item and\nhave a separate approval ID in the action payload\n- network policy reviews, where there is no target item\n\nA network call is triggered by a CommandExecution item, so having a\ntarget_item_id set to the CommandExecution item would be misleading\nbecause the review is about the network call, not the command execution.\nTherefore, target_item_id is set to None for network policy reviews.");
+    ("ItemGuardianApprovalReviewCompletedNotification.target_item_id", "Identifier for the reviewed item or tool call when one exists.\n\nIn most cases, one review maps to one target item. The exceptions are\n- execve reviews, where a single command may contain multiple execve\n  calls to review (only possible when using the shell_zsh_fork feature)\n- stdin reviews, which refer to the existing parent command item and\n  have a separate approval ID in the action payload\n- network policy reviews, where there is no target item\n\nA network call is triggered by a CommandExecution item, so having a\ntarget_item_id set to the CommandExecution item would be misleading\nbecause the review is about the network call, not the command execution.\nTherefore, target_item_id is set to None for network policy reviews.");
     ("ItemGuardianApprovalReviewStartedNotification", "[UNSTABLE] Temporary notification payload for approval auto-review. This\nshape is expected to change soon.");
     ("ItemGuardianApprovalReviewStartedNotification.review_id", "Stable identifier for this review.");
     ("ItemGuardianApprovalReviewStartedNotification.started_at_ms", "Unix timestamp (in milliseconds) when this review started.");
-    ("ItemGuardianApprovalReviewStartedNotification.target_item_id", "Identifier for the reviewed item or tool call when one exists.\n\nIn most cases, one review maps to one target item. The exceptions are\n- execve reviews, where a single command may contain multiple execve\ncalls to review (only possible when using the shell_zsh_fork feature)\n- stdin reviews, which refer to the existing parent command item and\nhave a separate approval ID in the action payload\n- network policy reviews, where there is no target item\n\nA network call is triggered by a CommandExecution item, so having a\ntarget_item_id set to the CommandExecution item would be misleading\nbecause the review is about the network call, not the command execution.\nTherefore, target_item_id is set to None for network policy reviews.");
+    ("ItemGuardianApprovalReviewStartedNotification.target_item_id", "Identifier for the reviewed item or tool call when one exists.\n\nIn most cases, one review maps to one target item. The exceptions are\n- execve reviews, where a single command may contain multiple execve\n  calls to review (only possible when using the shell_zsh_fork feature)\n- stdin reviews, which refer to the existing parent command item and\n  have a separate approval ID in the action payload\n- network policy reviews, where there is no target item\n\nA network call is triggered by a CommandExecution item, so having a\ntarget_item_id set to the CommandExecution item would be misleading\nbecause the review is about the network call, not the command execution.\nTherefore, target_item_id is set to None for network policy reviews.");
     ("ItemRetention::Always", "Carry the item into later context windows and newly spawned children.");
     ("ItemRetention::AlwaysInChildren", "Carry the item into spawned agents while it is in the parent's context.\nEach thread applies ordinary retention when its own context window changes.");
     ("ItemRetention::AlwaysInThread", "Carry the item into later windows of this thread and exclude it from spawned agents.");
@@ -289,7 +289,6 @@ let table : (string * string) list =
     ("McpResourceReadResponse.origin_call_id", "Originating call when the server applied app-specific resource scoping.");
     ("McpResourceReadTarget.link_id", "Null explicitly requests no-auth access, subject to the app's resource policy.");
     ("McpResourceToolMessages", "Model-owned descriptions and parameters for the built-in MCP resource helpers.");
-    ("McpServerConnectionStatus", "Observed state of an MCP connection in a published thread runtime.");
     ("McpServerElicitationRequest::UserVerification", "A device-authenticated approval; accepted responses contain the proof in `content`.");
     ("McpServerElicitationRequestParams.environment_id", "Registration scope, not necessarily the server's execution environment.");
     ("McpServerElicitationRequestParams.turn_id", "Active Codex turn when this elicitation was observed, if app-server could correlate one.\n\nThis is nullable because MCP models elicitation as a standalone server-to-client request\nidentified by the MCP server request id. It may be triggered during a turn, but turn\ncontext is app-server correlation rather than part of the protocol identity of the\nelicitation itself.");
@@ -334,12 +333,10 @@ let table : (string * string) list =
     ("MessagePhase::Commentary", "Mid-turn assistant text (for example preamble/progress narration).\n\nAdditional tool calls or assistant output may follow before turn\ncompletion.");
     ("MessagePhase::FinalAnswer", "The assistant's declared terminal answer text for the current turn.");
     ("MessagePhase::PartialAnswer", "Stable answer text that may be followed by more assistant output or tools.");
-    ("MisalignmentErrorDetails", "Public, customer-facing details supplied by the Responses API for a misalignment block.");
     ("MisalignmentErrorDetails.detailed_explanation", "A substantive localized explanation is required before offering continuation.");
     ("MisalignmentErrorDetails.error_type", "Open-ended classification; clients must accept categories added by Responses.");
     ("MisalignmentErrorDetails.review_target", "Opaque server-issued block target. Presence alone does not enable target-based continuation.");
     ("MisalignmentErrorDetails.steer", "Instruction to submit as the next turn's user input if continuation is confirmed.");
-    ("MisalignmentSteer", "Public steering instruction returned alongside a resumable misalignment block.");
     ("MockExperimentalMethodParams.value", "Test-only payload field.");
     ("MockExperimentalMethodResponse.echoed", "Echoes the input `value`.");
     ("ModeKind", "Initial collaboration mode to use when the TUI starts.");
@@ -441,7 +438,6 @@ let table : (string * string) list =
     ("MultiAgentToolMessages.spawn_agent", "Replaces the static description. Missing or null uses the bundled text; an empty string\nsuppresses it. Generated model information and local usage hints are retained.");
     ("MultiAgentVersion", "Multi-agent runtime supported by a model.");
     ("NativeChild", "Owns a child PID until reaping, so cancellation cannot lose or reuse it.\nDrop obeys the configured kill policy and reaps independently of Tokio.");
-    ("NetworkAccess", "Represents whether outbound network access is available to the agent.");
     ("NetworkRequirements.allow_unix_sockets", "Legacy compatibility view derived from `unix_sockets`.");
     ("NetworkRequirements.allowed_domains", "Legacy compatibility view derived from `domains`.");
     ("NetworkRequirements.denied_domains", "Legacy compatibility view derived from `domains`.");

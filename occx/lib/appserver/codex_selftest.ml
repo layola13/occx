@@ -1837,5 +1837,198 @@ for line in sys.stdin:
          && J.find "sandbox_mode" config = Some J.Null
      | None -> false);
 
+  (* differential fix round 11: schema internal-tuple inline
+     arms + twin-doc removal, thread inner partial updates *)
+  check "schema internal tuple arm inlines payload"
+    (let text =
+       read10
+         (Filename.concat schema_dir "v2/ThreadStartParams.json")
+     in
+     contains10 "\"FunctionDynamicToolSpecType\"" text
+     && contains10 "\"NamespaceDynamicToolSpecType\"" text
+     && not (contains10 "\"DynamicToolFunctionSpec\"" text));
+  check "schema twin type descriptions removed"
+    (let text =
+       read10 (Filename.concat schema_dir "v2/TurnStartParams.json")
+     in
+     not
+       (contains10
+          "Client-supplied context keyed by an opaque source"
+          text)
+     && not
+          (contains10
+             "Determines the conditions under which the user is \
+              consulted"
+             text));
+  check "schema SleepItem description"
+    (contains10 "clock.sleep"
+       (read10
+          (Filename.concat (schema_dir ^ "-ts") "SleepItem.ts")));
+  check "schema ServerRequest TS description"
+    (contains10 "Request initiated from the server"
+       (read10
+          (Filename.concat (schema_dir ^ "-ts") "ServerRequest.ts")));
+  let ask11 id line =
+    feed session10 line
+    |> List.map parse_exn
+    |> List.find_opt (fun m ->
+           J.find "id" m = Some (J.Number (string_of_int id)))
+    |> Option.value ~default:J.Null
+  in
+  let result11 id line =
+    Option.value (J.find "result" (ask11 id line)) ~default:J.Null
+  in
+  let error11 id line =
+    Option.value (J.find "error" (ask11 id line)) ~default:J.Null
+  in
+  let tid11 =
+    let r =
+      result11 100
+        {|{"id":100,"method":"thread/start","params":{}}|}
+    in
+    match J.find "thread" r with
+    | Some thread ->
+        Option.value (J.string_field "id" thread) ~default:""
+    | None -> ""
+  in
+  check "goal set partial update keeps objective and budget"
+    (ignore
+       (result11 101
+          (Printf.sprintf
+             {|{"id":101,"method":"thread/goal/set","params":{"threadId":"%s","objective":"  keep me  ","tokenBudget":500,"status":"paused"}}|}
+             tid11));
+     let r =
+       result11 102
+         (Printf.sprintf
+            {|{"id":102,"method":"thread/goal/set","params":{"threadId":"%s","status":"active"}}|}
+            tid11)
+     in
+     match J.find "goal" r with
+     | Some goal ->
+         J.string_field "objective" goal = Some "keep me"
+         && J.find "tokenBudget" goal = Some (J.Number "500")
+     | None -> false);
+  check "goal budget explicit null clears, blank objective rejected"
+    (let r =
+       result11 103
+         (Printf.sprintf
+            {|{"id":103,"method":"thread/goal/set","params":{"threadId":"%s","tokenBudget":null}}|}
+            tid11)
+     in
+     let cleared =
+       match J.find "goal" r with
+       | Some goal -> J.find "tokenBudget" goal = Some J.Null
+       | None -> false
+     in
+     let e =
+       error11 104
+         (Printf.sprintf
+            {|{"id":104,"method":"thread/goal/set","params":{"threadId":"%s","objective":"   "}}|}
+            tid11)
+     in
+     cleared
+     && J.string_field "message" e
+        = Some "goal objective must not be empty");
+  check "unsubscribe statuses"
+    (let first =
+       result11 105
+         (Printf.sprintf
+            {|{"id":105,"method":"thread/unsubscribe","params":{"threadId":"%s"}}|}
+            tid11)
+     in
+     let second =
+       result11 106
+         (Printf.sprintf
+            {|{"id":106,"method":"thread/unsubscribe","params":{"threadId":"%s"}}|}
+            tid11)
+     in
+     let missing =
+       result11 107
+         {|{"id":107,"method":"thread/unsubscribe","params":{"threadId":"00000000-0000-4000-8000-000000000000"}}|}
+     in
+     J.string_field "status" first = Some "unsubscribed"
+     && J.string_field "status" second = Some "notSubscribed"
+     && J.string_field "status" missing = Some "notLoaded");
+  check "elicitation paused and zero decrement"
+    (let e =
+       error11 108
+         (Printf.sprintf
+            {|{"id":108,"method":"thread/decrement_elicitation","params":{"threadId":"%s"}}|}
+            tid11)
+     in
+     let inc =
+       result11 109
+         (Printf.sprintf
+            {|{"id":109,"method":"thread/increment_elicitation","params":{"threadId":"%s"}}|}
+            tid11)
+     in
+     J.string_field "message" e
+     = Some "out-of-band elicitation count is already zero"
+     && J.find "paused" inc = Some (J.Bool true));
+  check "background terminals terminate parse and shape"
+    (let e =
+       error11 110
+         (Printf.sprintf
+            {|{"id":110,"method":"thread/backgroundTerminals/terminate","params":{"threadId":"%s","processId":"nope"}}|}
+            tid11)
+     in
+     let r =
+       result11 111
+         (Printf.sprintf
+            {|{"id":111,"method":"thread/backgroundTerminals/terminate","params":{"threadId":"%s","processId":"4242"}}|}
+            tid11)
+     in
+     let list =
+       result11 112
+         (Printf.sprintf
+            {|{"id":112,"method":"thread/backgroundTerminals/list","params":{"threadId":"%s"}}|}
+            tid11)
+     in
+     J.string_field "message" e
+     = Some
+         "invalid background terminal process id: invalid digit \
+          found in string"
+     && J.find "terminated" r = Some (J.Bool false)
+     && J.find "nextCursor" list = Some J.Null);
+  check "metadata update validation order and project"
+    (let e =
+       error11 113
+         {|{"id":113,"method":"thread/metadata/update","params":{"threadId":"00000000-0000-4000-8000-000000000000","gitInfo":null}}|}
+     in
+     let e2 =
+       error11 114
+         (Printf.sprintf
+            {|{"id":114,"method":"thread/metadata/update","params":{"threadId":"%s","projectId":"bogus-project"}}|}
+            tid11)
+     in
+     J.string_field "message" e
+     = Some "thread metadata update must include at least one field"
+     && J.string_field "message" e2
+        = Some "project not found: bogus-project");
+  check "memoryMode missing rollout wording"
+    (let e =
+       error11 115
+         {|{"id":115,"method":"thread/memoryMode/set","params":{"threadId":"00000000-0000-4000-8000-000000000000","mode":"disabled"}}|}
+     in
+     J.string_field "message" e
+     = Some
+         "no rollout found for thread id \
+          00000000-0000-4000-8000-000000000000");
+  check "attachment and queue list nextCursor"
+    (let a =
+       result11 116
+         (Printf.sprintf
+            {|{"id":116,"method":"thread/attachment/list","params":{"threadId":"%s"}}|}
+            tid11)
+     in
+     let q =
+       result11 117
+         (Printf.sprintf
+            {|{"id":117,"method":"thread/queue/list","params":{"threadId":"%s"}}|}
+            tid11)
+     in
+     J.find "nextCursor" a = Some J.Null
+     && J.find "nextCursor" q = Some J.Null);
+
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

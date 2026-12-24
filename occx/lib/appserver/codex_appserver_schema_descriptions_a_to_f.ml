@@ -22,12 +22,9 @@ let table : (string * string) list =
     ("ActivePermissionProfile", "Metadata for the named or implicit built-in permissions profile that\nproduced the active `PermissionProfile`.\n\nThe runtime must honor `PermissionProfile`; this sidecar exists so clients\ncan display stable profile identity without trying to reverse-engineer a\nname from the compiled permissions.");
     ("ActivePermissionProfile.extends", "Parent profile identifier from the selected permissions profile's\n`extends` setting, when present.");
     ("ActivePermissionProfile.id", "Identifier from `default_permissions` or the implicit built-in default,\nsuch as `:workspace` or a user-defined `[permissions.<id>]` profile.");
-    ("AdditionalContextEntry", "Client-supplied context keyed by an opaque source identifier.");
     ("AdditionalContextEntry.name", "Optional name for untrusted context, used to label its tool output.");
-    ("AdditionalContextKind", "Source classification for client-supplied context.");
     ("AdditionalFileSystemPermissions.read", "This will be removed in favor of `entries`.");
     ("AdditionalFileSystemPermissions.write", "This will be removed in favor of `entries`.");
-    ("AdditionalPermissionProfile", "Partial permission overlay used for per-command requests and approved\nsession/turn grants.");
     ("AdditionalPermissionProfile.network", "Partial overlay used for per-command permission requests.");
     ("AgentErrorContext", "A failure origin, or the spawn stage when no more precise origin is available.");
     ("AgentMessageContentDeltaEvent.content_format", "Lets App Server withhold raw source even if it missed the item start.");
@@ -101,7 +98,6 @@ let table : (string * string) list =
     ("AppsReadParams.include_tools", "When true, include display-only public tool summaries in the returned metadata.");
     ("AppsReadParams.thread_id", "Optional loaded thread id used to evaluate effective app configuration.");
     ("AppsReadResponse", "EXPERIMENTAL - app/read response.");
-    ("AskForApproval", "Determines the conditions under which the user is consulted to approve\nrunning the command proposed by Codex.");
     ("AssistantTextStreamParser", "Parses assistant text streaming markup in one pass:\n- strips `<oai-mem-citation>` tags and extracts citation payloads\n- in plan mode, also strips `<proposed_plan>` blocks and emits plan segments");
     ("AsyncClassifierMode", "Legacy classifier modes retained for configuration and model-catalog compatibility.");
     ("AsyncCompactionMessages", "Literal developer messages around the items appended since the summary's snapshot.\nBoth must be nonblank and at most 512 UTF-8 bytes each to take effect.");
@@ -680,7 +676,6 @@ let table : (string * string) list =
     ("FileChangeRequestApprovalParams.grant_root", "[UNSTABLE] When set, the agent is asking the user to allow writes under this root\nfor the remainder of the session (unclear if this is honored today).");
     ("FileChangeRequestApprovalParams.reason", "Optional explanatory reason (e.g. request for extra write access).");
     ("FileChangeRequestApprovalParams.started_at_ms", "Unix timestamp (in milliseconds) when this approval request started.");
-    ("FileSystemAccessMode", "Access mode for a filesystem entry.\n\nWhen two equally specific entries target the same path, we compare these by\nconflict precedence rather than by capability breadth: `deny` beats\n`write`, and `write` beats `read`.");
     ("FileSystemAccessMode::Deny", "`none` is a legacy input alias retained temporarily for compatibility.");
     ("FileSystemPath::GlobPattern", "A git-style glob pattern. Pattern entries currently support\nFileSystemAccessMode::Deny only.");
     ("FileSystemPolicyProjection", "How a sandbox binds filesystem roots after access and precedence are resolved.");

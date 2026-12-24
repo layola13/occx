@@ -230,6 +230,7 @@ let table : (string * string) list =
     ("SkillsListParams.cwds", "When empty, defaults to the current session working directory.");
     ("SkillsListParams.force_reload", "When true, bypass the skills cache and re-scan skills from disk.");
     ("SleepInhibitor", "Keeps the machine awake while a turn is in progress when enabled.");
+    ("SleepItem", "Display item emitted by the interruptible `clock.sleep` tool.");
     ("Span", "The text and index lengths of a subtree, including its own entry.");
     ("SpawnFallback", "Whether a native launch may use Command's executable-text and PATH fallbacks.");
     ("SpawnServiceTierOverride", "A child with a spawn override keeps the ordinary tier for its descendants.");

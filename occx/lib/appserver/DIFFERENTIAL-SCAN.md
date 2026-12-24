@@ -289,6 +289,31 @@ cleared); schema regenerated through bin matches counts.
 Verdicts: 一致 442 -> 447, 真不同 27, 版本漂移
 12 -> 14, blocked-live 149, total 630 -> 637.
 
+Fix round 11 / pass 12 (see COVERAGE.md "Differential fix
+round 11"): schema internal-tuple inline arms
+(DynamicToolSpec/NamespaceTool, LocalShellAction,
+ProviderSettingsPatch, ThreadItemPayload
+webSearch/sleep/imageGeneration) + twin-doc description
+removal (9 v2 types), SleepItem/ServerRequest docs, guardian
+doc indentation (638, fixed; TS oracle-identical 606 ->
+617/748, JSON 232/318 with 39 files changed toward oracle,
+none flipped/regressed); thread inner fresh-home probes
+(639, fixed: goal/set Keep-or-Set partial update + objective
+trim/validate + tokenBudget double-option, unsubscribe
+three-state, elicitation paused/zero error,
+backgroundTerminals validation/terminate i32/{terminated},
+attachment/queue nextCursor, metadata/update validation
+order + project existence, memoryMode no-rollout wording);
+daemon arms re-probed live (version/stop match,
+bootstrap/update/enable/disable still root dispatch
+fallthrough, 598 unchanged).  No existing 真不同 flips:
+schema bundle/TS drift residuals, daemon dispatch
+root-owned, thread 535/536/538/539/541 + bespoke 80 +
+rollout 40/595 core supply.  Selftest 184 -> 196 checks,
+0 failures; bin rebuild blocked by /tmp exhaustion.
+Verdicts: 一致 447 -> 449, 真不同 27, 版本漂移 14,
+blocked-live 149, total 637 -> 639.
+
 ## True differences, density-sorted (clusters, not 96 independent bugs)
 
 1. **Thread/turn execution core unwired in bin** (entries 12,13,16-18,40,41,
@@ -1018,3 +1043,5 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 635 | config/read layered nulls | jsonrpc-bytes | 一致 | E1-probe provider/approval/sandbox null when config.toml silent,session defaults not layered |
 | 636 | realtime v3 voice order | jsonrpc-bytes | 版本漂移 | E1-oracle aube/bubbie catalog absent from source baseline,occx transcribed list |
 | 637 | experimentalFeature catalog registry | jsonrpc-bytes | 版本漂移 | E1-probe catalog/stage/display differ,source registry newer than alpha.9 |
+| 638 | schema internal tuple arms twin docs | file-compare | 一致 | E1-pass12 TS identical 606->617/748,JSON 232/318 39文件向oracle靠拢无回归 |
+| 639 | thread inner partial update validation | jsonrpc-bytes | 一致 | E1-fresh-home probe goal/unsubscribe/elicitation/bgTerminals/metadata/memoryMode fixed+selftest |

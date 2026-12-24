@@ -3748,3 +3748,73 @@ wire semantics):
   spawn graph attach (541); resume permit/recovery/shared
   recheck core semantics (535/536/538); bespoke abort
   core path (80); rollout core lines ownership (40/595).
+
+## Differential fix round 11 (T8) / pass 12 acceptance
+
+- Schema bundle/TS (new 638, fixed; 36/37/319/321/329/593
+  stay 真不同 for bundle definition-set + source-new drift):
+  internally-tagged tuple variants now inline the payload
+  struct beside the tag property in both JSON renderers
+  (DynamicToolSpec/DynamicToolNamespaceTool function+namespace
+  arms, LocalShellAction exec, ProviderSettingsPatch with
+  deny-unknown additionalProperties, ThreadItemPayload
+  webSearch/sleep/imageGeneration arms); payload definitions
+  leave the closure like upstream.  Twin-doc removal: type
+  descriptions copied from protocol/core twins dropped where
+  the exported v2 type has no doc comment
+  (AdditionalContextEntry/Kind, AdditionalPermissionProfile,
+  AskForApproval, FileSystemAccessMode,
+  McpServerConnectionStatus, MisalignmentErrorDetails/Steer,
+  NetworkAccess; field docs kept), SleepItem doc added,
+  guardian target_item_id list indentation restored,
+  ServerRequest TS envelope doc added.  Counts via selftest
+  driver generation vs oracle alpha.9: JSON oracle 318 /
+  occx 333, identical 232 (39 files changed toward oracle,
+  none flipped, none regressed; remaining diffs in those
+  files are source-new fields), TS oracle 748 / occx 810,
+  identical 606 -> 617, diff-common 111 -> 100.
+- Thread inner (new 639, fixed): fresh-home stdio probes
+  (mock Responses SSE, experimentalApi) found and fixed
+  goal/set Keep-or-Set partial update (status-only set no
+  longer resets objective/tokenBudget; objective trimmed,
+  blank/over-4000 rejected, tokenBudget absent keeps /
+  explicit null clears), thread/unsubscribe
+  unsubscribed/notSubscribed/notLoaded + uuid parse wording,
+  elicitation paused flag + zero-decrement error,
+  backgroundTerminals list/clean thread validation,
+  terminate i32 processId parse wording + {terminated},
+  attachment/list + attachmentOwner/list + queue/list
+  nextCursor, metadata/update validation order (id parse,
+  project existence, at-least-one with nulls absent, gitInfo)
+  before store lookup, memoryMode/set no-rollout wording.
+  Goal continuation (539), resume permit/recovery/shared
+  (535/536/538), live parent attach (541), bespoke abort
+  (80), rollout core lines (40/595) unchanged core supply.
+- Daemon dispatch/machinery re-probed live: version/stop
+  byte-match oracle; bootstrap/update/enable-remote-control/
+  disable-remote-control still fall through root dispatch to
+  the control-socket connect error (598 + daemon cluster
+  32/416/417/420/421/424-427/432/437/439 stay 真不同 for
+  bin dispatch + update-loop worker root supply; driver
+  supply unchanged this round, already selftest-verified).
+- Selftest: 184 -> 196 checks, 0 failures (12 round-11
+  checks).  Bin main.exe rebuild in the independent build
+  dir failed on /tmp exhaustion from parallel tracks, so
+  live re-probe of the thread fixes is selftest-evidence
+  only this round.  ococ overlap register-only; no
+  replacement performed.
+- Verdicts: 一致 447 -> 449 (new 638/639 fixed same round),
+  真不同 27 unchanged, 版本漂移 14, blocked-live 149,
+  total 637 -> 639.
+
+### Root-supply pending flips (coordinator, round 11 update)
+
+- Bin dispatch daemon bootstrap/update/enable-remote-control/
+  disable-remote-control to lifecycle driver (598 + daemon
+  cluster); bin rebuild + live re-probe of round-11 thread
+  fixes; daemon pid-update-loop worker + update
+  download/install loop (32); core goal continuation (539),
+  multi-agent live spawn graph attach (541), resume
+  permit/recovery/shared recheck (535/536/538), bespoke
+  abort core path (80), rollout core lines ownership
+  (40/595); sqrequest companion beside binary.
