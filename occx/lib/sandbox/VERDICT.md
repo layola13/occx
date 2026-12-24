@@ -8,12 +8,58 @@
 
 ## 四类计数 (+blocked-platform)
 
-- 一致: 285
-- 版本漂移: 3
-- 真不同: 1
+- 一致: 286
+- 版本漂移: 4
+- 真不同: 2
 - blocked-live: 28
 - blocked-platform: 122
-- 合计: 439
+- 合计: 442
+
+## 修复轮八 + 第九遍验收 (2026-12-24, T6 sandbox 线)
+
+基线 901db8ff (root 已接线 sandbox dispatch 臂), 只动
+occx/lib/sandbox/。本线 442 条 (id 1-442 连续, 机器计数):
+一致 286 / 版本漂移 4 (15/34/79/442) / 真不同 2 (440/441) /
+blocked-live 28 / blocked-platform 122。51 翻转一致,
+深扫新增登记 440-442。selftest 233 检查全过。构建: 指定
+/tmp/occx-build-sandbox 因 tmpfs 512M 并发构建 assembler
+失败, 改干净 worktree (901db8ff) + workspace scratch build
+dir 真跑; 工具链中途消失一次, restore 后续建完成。
+
+- 51 debug-sandbox dispatch 翻转: 二进制真跑 vs oracle
+  逐项一致 -- `sandbox -- echo hello` hello exit 0; 默认
+  read-only marker=1/NoNewPrivs=1/Seccomp=2/workspace 写
+  拒绝 (Read-only file system)/etc 拒绝/AF_INET errno1;
+  seccomp 电池两边相同 (AF_INET/AF_INET6/AF_NETLINK/
+  AF_PACKET errno1, AF_UNIX/socketpair ok); exit 7 透传;
+  SIGTERM 两边 143; workspace-write (-c sandbox_mode)
+  ws 写通 /etc 拒绝; danger-full-access marker 空写通;
+  env 继承 + stdin 管道两边相同; uninstall 两边
+  "only supported on Windows" exit 1; readable-root/
+  disable-network 缺 state-json、-C 缺 -P、未知 flag
+  clap 错误两边逐字相同 exit 2。残差既有: 空命令 occx
+  exit 1 树措辞 vs oracle panic 101 (N7 漂移), 缺失程序
+  两边 panic 101 行号/后缀残差 (N9)。51 改一致。
+- 深扫新发现: N15 (440) `-P nonexistent` occx 忽略直跑
+  hello exit 0, oracle `Error: default_permissions
+  requires a [permissions] table` exit 1 -- root 接线未
+  消费 permission-profile (sandbox 决策层已供给, cli/root
+  残差)。N16 (441) `--sandbox-state-json not-json/{}` occx
+  忽略直跑 hello, oracle `Error: invalid
+  --sandbox-state-json value: ...` exit 1 -- 同上 state
+  未消费。N17 (442) `--transparent-tcp` occx 接受 (树
+  cli/src/lib.rs LinuxSandboxCommand 有此 flag, bail
+  "--transparent-tcp requires a managed network proxy"
+  exit 1), oracle 旧版 clap unexpected argument exit 2
+  -- 版本漂移, occx 随树。
+- 第九遍 blocked 复核: platform 122 构成与第八遍逐项
+  相同 (windows-sandbox-rs 48 / network-proxy 23 /
+  windows-sandbox-service 22 / sandboxing 15 /
+  mxc-sandbox 10 / uds 2 / shell-command 1 / utils 1),
+  均为 seatbelt/windows/MXC 平台面, 保留不冒充。live 28
+  id 集不变 (27/29/40/49/52/53/77/105/116/117/124/182/
+  185/186/189/190/222/227/254/255/264-266/375/376/
+  382-384)。
 
 ## 修复轮七 + 第八遍验收 (2026-12-24, T6 sandbox 线)
 
@@ -469,7 +515,7 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 48 | guardian transcript truncation + composition bytes | guardian-context/src/transcript.rs | codex_guardian_transcript | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 49 | approval requirement decision + /approve retry | core/src/exec_policy.rs | codex_approval | blocked-live | 轮三复核: approval live 需模型/会话, 仍 blocked-live |
 | 50 | sandbox summary labels + writable-roots order | utils/sandbox-summary/src/lib.rs | codex_sandbox_summary_debug_service | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 真不同 | 修复轮四: 供给补全 enforcement/env/网络标记/validate bail/spawn anyhow 形状, driver 真跑与 oracle 默认 read-only 一致(写拒绝/标记/NoNewPrivs=1/Seccomp=2/exit7); 二进制 codex sandbox 仍 main stub exit1, cli driver 无臂, integrator 接线前仍真不同(本线唯一); 轮六补 backend 矩阵/start 全序首失败/loader 与 lifetime 门决策层, selftest 233 全过, 二进制仍 stub; 轮七第八遍 driver 真跑与 oracle 逐项一致 (含 seccomp 电池/信号 143), 二进制仍 stub, 根供给待翻转
+| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 一致 | 修复轮八第九遍翻转: root dispatch 接线 (901db8ff) 后二进制真跑与 oracle 逐项一致 (hello/默认 read-only marker/NoNewPrivs/Seccomp/ws 与 etc 写拒绝/AF_INET errno1/seccomp 电池/exit7/信号143/workspace-write/danger-full-access/env+stdin/uninstall/clap 错误); 空命令 N7 漂移、缺失程序 N9 残差既有; -P/state-json 未消费另登 440/441 
 | 52 | exec-server local_process start/read/write/exit | exec-server/src/local_process.rs | codex_local_process | blocked-live | 轮三复核: exec-server daemon 活进程未接线, 仍 blocked-live |
 | 53 | exec-server remote prepare gate order | exec-server/src/process_sandbox.rs | codex_daemon_remote_spawn | blocked-live | 轮三复核: remote prepare 需 exec-server daemon, 仍 blocked-live |
 | 54 | seatbelt SBPL profile bytes (base/network/defaults) | sandboxing/src/seatbelt.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
@@ -858,3 +904,6 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 437 | bwrap warning wsl1 probe failure markers | sandboxing/src/bwrap.rs | codex_windows_setup_diagnostics | 一致 | 源码 planner 对照 + 系统 bwrap 0.9.0 真跑(ro-bind 写拒绝/bind 写通)；proc fallback 与上游一致 |
 | 438 | execpolicy migration marker strip banned allow | execpolicy/src/sandbox_migration.rs | codex_windows_setup_diagnostics | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 439 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_windows_setup_diagnostics | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 440 | debug-sandbox -P permission-profile consumption | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 修复轮八深扫: occx sandbox -P nonexistent 直跑 hello exit 0 (root 未消费 -P), oracle Error: default_permissions requires a [permissions] table exit 1; sandbox 决策层已供给, cli/root 接线残差 |
+| 441 | debug-sandbox sandbox-state-json consumption | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 修复轮八深扫: occx --sandbox-state-json not-json/{} 忽略直跑 hello exit 0, oracle Error: invalid --sandbox-state-json value exit 1; 同 440 接线残差 |
+| 442 | debug-sandbox transparent-tcp flag presence | cli/src/lib.rs LinuxSandboxCommand | codex_debug_sandbox_command | 版本漂移 | 树 52baeae 有 --transparent-tcp (occx 接受并 bail requires managed network proxy exit 1), oracle 0.164.0-alpha.9 clap unexpected argument exit 2; occx 随树 |

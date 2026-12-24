@@ -3470,3 +3470,60 @@ Root supply awaiting flip (integrator, not done here):
 2. Managed-network context production (loopback_ports,
    allow_unix_sockets, attribution token env) stays
    network-proxy/core (verdicts 27/105).
+
+## Differential fix round 8 + pass 9 acceptance (2026-12-24, T6 sandbox line)
+Baseline 901db8ff (integrator root wiring landed the sandbox
+dispatch arm); only occx/lib/sandbox/ touched. Pass 9 re-scan:
+442 registered surfaces (ids 1-442 contiguous, machine
+counted): consistent 286, version skew 4 (15/34/79/442),
+true-diff 2 (440/441), blocked-live 28, blocked-platform 122.
+Verdict 51 flipped consistent; deep scan registered 440-442.
+Selftest 233 checks, all pass. Build note: the specified
+/tmp/occx-build-sandbox build failed on assembler errors
+under concurrent tracks on the 512M tmpfs; acceptance ran
+from a clean 901db8ff worktree with a workspace-scratch build
+dir. Toolchain vanished once mid-build; restored via
+occx-toolchain/restore-toolchain.sh and resumed.
+
+- Dispatch flip evidence (binary real-run vs oracle
+  0.164.0-alpha.9, isolated CODEX_HOME): `sandbox -- echo
+  hello` hello exit 0; default read-only
+  CODEX_SANDBOX_NETWORK_DISABLED=1, NoNewPrivs=1, Seccomp=2,
+  workspace write denied (Read-only file system), /etc
+  denied, AF_INET errno 1; seccomp battery identical
+  (AF_INET/AF_INET6/AF_NETLINK/AF_PACKET errno 1,
+  AF_UNIX/socketpair ok); exit 7 passthrough; SIGTERM 143
+  both sides; workspace-write via -c sandbox_mode writes
+  through with /etc denied; danger-full-access marker empty
+  and writes through; env inheritance and stdin pipe
+  identical; `sandbox uninstall` Windows-only error exit 1
+  both; clap required-argument errors (readable-root /
+  disable-network without state-json, -C without -P) and
+  unknown-flag error byte-identical exit 2. Known residuals
+  unchanged: empty command tree wording exit 1 vs oracle
+  panic 101 (N7 skew), missing program panic 101 line/suffix
+  residual (N9).
+- Deep-scan new findings: 440 `-P <profile>` ignored by the
+  root arm (runs hello; oracle errors exit 1 when no
+  [permissions] table) and 441 `--sandbox-state-json`
+  ignored (invalid JSON runs hello; oracle errors exit 1).
+  Sandbox-side decision layer for both was supplied in rounds
+  4-6 (loader gates, state parse/rewrite wordings,
+  start_first_failure order); consumption is cli/root wiring,
+  registered here as the line's remaining true-diffs. 442
+  `--transparent-tcp` exists in tree cli/src/lib.rs
+  LinuxSandboxCommand and occx follows the tree; oracle
+  rejects it -- version skew.
+- Blocked recheck: platform 122 composition identical to
+  pass 8 (windows-sandbox-rs 48, network-proxy 23,
+  windows-sandbox-service 22, sandboxing 15, mxc-sandbox 10,
+  uds 2, shell-command 1, utils 1), seatbelt/windows/MXC
+  surfaces kept honest; live 28 id set identical. ococ has
+  no debug-sandbox equivalent; overlap registered only.
+
+Root supply awaiting flip (integrator, not done here):
+1. Consume -P/--permission-profile and --sandbox-state-json
+   (+ readable-root/disable-network rewrite) in the sandbox
+   arm using the supplied decision layer (verdicts 440/441).
+2. Managed-network context production (verdicts 27/105)
+   stays network-proxy/core.
