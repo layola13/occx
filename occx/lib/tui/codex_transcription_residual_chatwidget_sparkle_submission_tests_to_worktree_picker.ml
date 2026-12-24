@@ -857,22 +857,6 @@ let entries = [
     detail = "pub(crate) fn working_directory_blocker( &self, thread_id: ThreadId, idle_message: &str, ) -> Option<String>" };
   { source = "src/chatwidget/working_directory.rs:50"; kind = "fn"; name = "request_working_directory_change";
     detail = "pub(super) fn request_working_directory_change(&mut self, path: &str)" };
-  { source = "src/chatwidget/worktree_picker.rs:13"; kind = "const"; name = "BROWSER_VIEW_ID";
-    detail = "const BROWSER_VIEW_ID: &str = \"managed-worktrees\"" };
-  { source = "src/chatwidget/worktree_picker.rs:20"; kind = "fn"; name = "show_session_checkout_picker";
-    detail = "pub(super) fn show_session_checkout_picker( &mut self, mode: ManagedWorktreeMode, name: Option<String>, )" };
-  { source = "src/chatwidget/worktree_picker.rs:46"; kind = "fn"; name = "open_session_checkout_picker";
-    detail = "pub(crate) fn open_session_checkout_picker( &mut self, mode: ManagedWorktreeMode, name: Option<String>, )" };
-  { source = "src/chatwidget/worktree_picker.rs:102"; kind = "fn"; name = "show_managed_worktree_picker";
-    detail = "pub(super) fn show_managed_worktree_picker(&mut self)" };
-  { source = "src/chatwidget/worktree_picker.rs:182"; kind = "fn"; name = "on_managed_worktrees_loaded";
-    detail = "pub(crate) fn on_managed_worktrees_loaded( &mut self, request: Request, result: Result<Vec<Entry>, String>, )" };
-  { source = "src/chatwidget/worktree_picker.rs:293"; kind = "fn"; name = "show_managed_worktree_actions";
-    detail = "pub(crate) fn show_managed_worktree_actions(&mut self, request: Request, entry: Entry)" };
-  { source = "src/chatwidget/worktree_picker.rs:363"; kind = "fn"; name = "confirm_managed_worktree_removal";
-    detail = "pub(crate) fn confirm_managed_worktree_removal(&mut self, request: Request, root: PathBuf)" };
-  { source = "src/chatwidget/worktree_picker.rs:397"; kind = "fn"; name = "worktree_updated_ago";
-    detail = "fn worktree_updated_ago(updated_at: i64, now: i64) -> String" };
 ]
 
 let entry_count = List.length entries

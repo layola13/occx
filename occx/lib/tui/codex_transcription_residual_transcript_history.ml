@@ -15,24 +15,6 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/exec_cell/live_output.rs:7"; kind = "const"; name = "LIVE_COMMAND_OUTPUT_MAX_LINES";
-    detail = "const LIVE_COMMAND_OUTPUT_MAX_LINES: usize = 50" };
-  { source = "src/exec_cell/live_output.rs:8"; kind = "const"; name = "LIVE_COMMAND_OUTPUT_MAX_LINE_BYTES";
-    detail = "const LIVE_COMMAND_OUTPUT_MAX_LINE_BYTES: usize = LIVE_COMMAND_OUTPUT_MAX_BYTES / (2 * LIVE_COMMAND_OUTPUT_MAX_LINES + 2)" };
-  { source = "src/exec_cell/live_output.rs:10"; kind = "const"; name = "LIVE_COMMAND_OUTPUT_LINE_HEAD_BYTES";
-    detail = "const LIVE_COMMAND_OUTPUT_LINE_HEAD_BYTES: usize = LIVE_COMMAND_OUTPUT_MAX_LINE_BYTES / 2" };
-  { source = "src/exec_cell/live_output.rs:11"; kind = "const"; name = "LIVE_COMMAND_OUTPUT_LINE_TAIL_BYTES";
-    detail = "const LIVE_COMMAND_OUTPUT_LINE_TAIL_BYTES: usize = LIVE_COMMAND_OUTPUT_MAX_LINE_BYTES - LIVE_COMMAND_OUTPUT_LINE_HEAD_BYTES" };
-  { source = "src/exec_cell/live_output.rs:20"; kind = "struct"; name = "LiveCommandOutput";
-    detail = "pub(super) struct LiveCommandOutput { full_output, truncated, head, tail, current, completed_lines, has_partial_line }" };
-  { source = "src/exec_cell/live_output.rs:55"; kind = "fn"; name = "push_truncated_str";
-    detail = "fn push_truncated_str(&mut self, chunk: &str)" };
-  { source = "src/exec_cell/live_output.rs:77"; kind = "fn"; name = "retained_lines";
-    detail = "pub(super) fn retained_lines(&self) -> usize" };
-  { source = "src/exec_cell/live_output.rs:149"; kind = "fn"; name = "push_lines";
-    detail = "pub(crate) fn push_lines(&mut self, chunk: &str) -> impl DoubleEndedIterator<Item = String>" };
-  { source = "src/exec_cell/live_output.rs:192"; kind = "struct"; name = "LiveCommandOutputLine";
-    detail = "struct LiveCommandOutputLine { head, tail, omitted_bytes, variable_width }" };
   { source = "src/exec_cell/live_output_tests.rs:9"; kind = "fn"; name = "keeps_all_short_lines_and_chunk_boundaries_within_the_live_byte_budget";
     detail = "fn keeps_all_short_lines_and_chunk_boundaries_within_the_live_byte_budget()" };
   { source = "src/exec_cell/live_output_tests.rs:32"; kind = "fn"; name = "switches_to_bounded_storage_after_the_byte_budget_and_preserves_split_crlf";
@@ -657,22 +639,6 @@ let entries = [
     detail = "fn annotated_diff_preserves_the_existing_hard_wrapped_visual_output()" };
   { source = "src/transcript_view/diff_source_tests.rs:63"; kind = "fn"; name = "updated_diff_copy_includes_signs_but_no_line_number_gutters";
     detail = "fn updated_diff_copy_includes_signs_but_no_line_number_gutters()" };
-  { source = "src/transcript_view/document.rs:15"; kind = "struct"; name = "DocumentPosition";
-    detail = "pub(crate) struct DocumentPosition(Position); /// Resolved logical lines and the grapheme-aligned byte offset used for s { first_line, last_line, offset, mark_column }" };
-  { source = "src/transcript_view/document.rs:19"; kind = "struct"; name = "DocumentTarget";
-    detail = "pub(crate) struct DocumentTarget { first_line, last_line, offset, mark_column }" };
-  { source = "src/transcript_view/document.rs:28"; kind = "fn"; name = "source_highlight";
-    detail = "fn source_highlight() -> (Style, Option<Color>)" };
-  { source = "src/transcript_view/document.rs:57"; kind = "fn"; name = "document_position";
-    detail = "pub(crate) fn document_position(&self) -> DocumentPosition" };
-  { source = "src/transcript_view/document.rs:61"; kind = "fn"; name = "restore_document_position";
-    detail = "pub(crate) fn restore_document_position( &mut self, cells: &[Arc<dyn HistoryCell>], position: DocumentPosition, )" };
-  { source = "src/transcript_view/document.rs:78"; kind = "fn"; name = "render_document";
-    detail = "pub(crate) fn render_document( &mut self, area: Rect, buf: &mut Buffer, cells: &[Arc<dyn HistoryCell>], line_starts: &[usize], target: Option<DocumentTarget>, )" };
-  { source = "src/transcript_view/document.rs:144"; kind = "fn"; name = "paint_document_scroll_indicators";
-    detail = "pub(crate) fn paint_document_scroll_indicators( &self, area: Rect, buf: &mut Buffer, cells: &[Arc<dyn HistoryCell>], )" };
-  { source = "src/transcript_view/document.rs:170"; kind = "fn"; name = "document_has_rows_below";
-    detail = "pub(super) fn document_has_rows_below(&self, cells: &[Arc<dyn HistoryCell>]) -> bool" };
   { source = "src/transcript_view/follow_control.rs:21"; kind = "fn"; name = "render_follow_control";
     detail = "pub(crate) fn render_follow_control(&mut self, area: Option<Rect>, buf: &mut Buffer)" };
   { source = "src/transcript_view/follow_control.rs:84"; kind = "fn"; name = "handle_follow_control_mouse";

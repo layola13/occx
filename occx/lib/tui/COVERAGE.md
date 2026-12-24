@@ -4782,3 +4782,106 @@ static 29, trait 3.  ococ overlap registered only
 (tui_input/tui_dialog/tui_message/mini shapes named in
 module headers); no replacement.  Only occx/lib/tui/ files
 changed; not committed, not pushed.
+
+### Body-implementation round eleven (tui line, 2026-12-24)
+
+Completeness deepening round ten: 352 more registered
+declarations moved to semantic 1:1 bodies -- whole
+non-test bodies of the largest remaining main-path
+clusters (chat_composer/resume_picker/textarea residual
+is inline tests only, so the next 9/8/7-declaration
+files); registry entries removed, residual 10,320 ->
+9,968 of 25,710 (12,060 name-present before + 3,682 body
++ 9,968 residual).  New modules (semantic names, each
+<= 2000 lines, 5,648 lines total):
+
+- codex_structured_session_live_image_surface
+  (temporary_structured_request.rs 9: isolation config,
+  profile/read-only verdicts, bounded collect, interrupt/
+  unsubscribe; session_logs/files.rs 9: segment naming,
+  retention cleanup, feedback budget; exec_cell/
+  live_output.rs 9: 50+50 head/tail bounds, line head/tail
+  omission render; transcript_image.rs 9: fit geometry,
+  Sixel pixel/band budgets, pad_to_cells).
+- codex_migration_workspace_worktree_surface
+  (external_agent_config_migration/flow.rs 9: detection
+  outcomes, started/finished lines, handoff;
+  workspace_command.rs 8: argv command, gh requirements
+  gate, command/exec plan; worktree_startup.rs 8: trust
+  checks both spellings, recovery message;
+  app/managed_worktree_creation.rs 7: background-terminal
+  blockers, start/finish guard order, retained error).
+- codex_palette_agent_status_remote_overview_surface
+  (analytics/activity_chart/palette.rs 8: blend alphas,
+  glyph policy; app/agent_status_feed.rs 8: bounded
+  previews, activity summaries; status/remote_connection
+  .rs 7: address/version, notice key identity parts;
+  app/agents_overview_details.rs 7: 512-char previews,
+  reasoning tracking, request previews).
+- codex_dots_images_account_links_sending_surface
+  (app/dots/images.rs 8: 64-preview cache, upload
+  progress; account.rs 7: close/revoke/restart/recheck/
+  forget; links.rs 7: automation/link refresh policy;
+  sending.rs 7: retry reconcile/restore, confirm,
+  ordered send decisions).
+- codex_pets_platform_paste_tab_strip_surface
+  (app/pets.rs 8: render-error taxonomy, selection
+  lifecycle; app/platform_actions.rs 8: sandbox host/
+  setup guards and wording, side-return shortcut;
+  app/right_click_paste.rs 8: environment status reasons,
+  target/guard/invalidate/finish; sidebar_tab_strip.rs 8:
+  strip_targets geometry, paint control/toggle).
+- codex_async_questions_layout_selection_turn_end_surface
+  (async_questions/mod.rs 8: draft answers, save-visible
+  choice, Other placeholder; request_user_input/layout.rs
+  8: spacer/layout arithmetic; selection_row_layout.rs 8:
+  narrow description policy, full-line build;
+  turn_end_questions.rs 8: container name/markers,
+  indent checks, body validation).
+- codex_hook_keymap_model_status_surface
+  (chatwidget/hook_lifecycle.rs 8: cell lifecycle, timer
+  scheduling; keymap_picker.rs 8: picker open/return,
+  apply-update invariant; model_command.rs 8: effort/
+  tier resolution, Persistent toggle; status_state.rs 8:
+  guardian entries, status state, retry header).
+- codex_worktree_picker_config_bindings_cli_surface
+  (chatwidget/worktree_picker.rs 8: checkout/managed
+  pickers, actions, updated-ago; config_panel/input.rs 8:
+  setting index, handoff observation; keymap/bindings.rs
+  8: contexts, overlap rules, full action inventory,
+  configured/runtime binding lookup; cli.rs 8: shared
+  options delegation, mark_tui_args conflicts/help).
+- codex_gateway_welcome_resume_tier_surface
+  (onboarding/gateway.rs 8: step machine, key handling;
+  onboarding/welcome.rs 8: fixed animation stage, step
+  state; resume_permissions.rs 8: direct-choice tracking,
+  fork guards, initial resume update;
+  service_tier_resolution.rs 8: server constraints,
+  configured/launch/effective tier resolution).
+- codex_startup_replay_document_history_surface
+  (terminal_probe/startup_replay.rs 8: pending color
+  replies, frame end, startup input filtering;
+  transcript_view/document.rs 8: position/target,
+  gutter/highlight/scroll indicators;
+  app/history_page_view.rs 7: page target, hidden-prompt
+  removal, prepend/backtrack indices; app/native_history
+  .rs 7: pending cells, printed sources, replay/flush).
+- codex_exit_attachment_rename_tips_chooser_surface
+  (app/exit_summary.rs 7: resume candidate, disconnect
+  info, exit message formatting; app/thread_attachment
+  .rs 7: selection/close states, prepare/install;
+  app/thread_rename.rs 7: shared queue observe/restore/
+  settle; app/turn_tips.rs 7: final-answer, completion
+  frequency, template choice; app/sidebar_input_chooser
+  .rs 7: chooser context/input/target, decode/execute/
+  guard).
+
+Host effects are explicit state records, hooks and
+ordered effect lists; guard order, wording, constants
+and state transitions follow upstream.  selftest +11
+body checks, 347 checks ok.  Remaining residual by kind:
+fn 9,184, const 306, struct 273, enum 97, mod 52,
+type 24, static 29, trait 3.  ococ overlap registered
+only (tui_input/tui_dialog/tui_message/mini shapes named
+in module headers); no replacement.  Only occx/lib/tui/
+files changed; not committed, not pushed.

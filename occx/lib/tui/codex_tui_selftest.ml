@@ -3286,6 +3286,110 @@ let () =
      && D.browsing_details ~overlay_is_transcript:false
           ~overlay_detailed:true ~view_detailed:false
         = false);
+  check "body structured session live image surface"
+    (let module S = Codex_structured_session_live_image_surface in
+     S.structured_turn_timeout_secs = 30
+     && S.structured_response_max_bytes = 8192
+     && S.segment_bytes = 1048576 && S.retention_secs = 259200
+     && S.live_command_output_max_lines = 50
+     && S.sixel_pixels = 12800
+     && (match S.collect_structured_response ~turn_id:"t"
+               [ S.Item_completed_agent ("t", "ok");
+                 S.Turn_completed ("t", "Completed") ] with
+         | Ok "ok" -> true
+         | _ -> false)
+     && S.parse_segment_name
+          "12345678-1234-1234-1234-123456789abc.2.log"
+        = Some ("12345678-1234-1234-1234-123456789abc", 2));
+  check "body migration workspace worktree surface"
+    (let module M = Codex_migration_workspace_worktree_surface in
+     M.external_agent_config_migration_no_items_message
+       = "No compatible setup was found to import."
+     && M.remaining_items_handoff 1 <> None
+     && M.remaining_items_handoff 0 = None
+     && M.workspace_command_new ~argv:[ "git" ] ~cwd:"/r"
+        |> M.disable_output_cap
+        |> fun c -> c.M.wc_disable_output_cap
+     && M.project_is_untrusted ~active_project_present:true
+          ~is_untrusted:true
+     && M.worktree_requires_idle <> "");
+  check "body palette agent status remote overview surface"
+    (let module P =
+       Codex_palette_agent_status_remote_overview_surface in
+     P.agent_status_preview_items = 6
+     && P.palette_glyph
+          (P.palette_from_parts ~default_fg:None ~default_bg:None
+             ~color_level:"Ansi16" ~anchor:None
+             ~fallback_active:"x")
+          ~view:"Daily" ~level:0
+        = P.empty_cell_glyph
+     && P.preview_chars = 512
+     && P.hash_identity_part ~tag:"unix:" ~value:"/s" <> "");
+  check "body dots images account links sending surface"
+    (let module D = Codex_dots_images_account_links_sending_surface in
+     D.max_previews = 64 && D.refresh_interval_secs = 30
+     && D.uploading ~image_count:2 ~completed:(Some 0)
+        = Some "Uploading image 1 of 2\xe2\x80\xa6"
+     && D.dot_is_active ~has_room:true ~feature_enabled:true
+     && not (D.dot_is_active ~has_room:true ~feature_enabled:false));
+  check "body pets platform paste tab strip surface"
+    (let module P = Codex_pets_platform_paste_tab_strip_surface in
+     P.windows_sandbox_ready_timeout_secs = 5
+     && P.side_return_shortcut_matches ~code:'c' ~ctrl:true
+          ~kind:"Press"
+     && P.tab_gap = 1 && P.min_tab_width = 12
+     && P.paint_control_text ~glyph:"+" ~width:3 = " + ");
+  check "body async questions layout selection turn end surface"
+    (let module A =
+       Codex_async_questions_layout_selection_turn_end_surface in
+     A.desired_spacers_between_sections = 2
+     && A.other_placeholder [ "Other" ]
+        = "Other (write an answer)"
+     && A.spacer_rows ~has_options:true ~notes_visible:false = 2
+     && A.container_name ":::question_for_user"
+        = Some "question_for_user"
+     && A.container_name ":::codex-file-citation" = None);
+  check "body hook keymap model status surface"
+    (let module H = Codex_hook_keymap_model_status_surface in
+     H.status_details_default_max_lines = 3
+     && H.default_status_state.H.ss_current_status.H.sis_header
+        = "Working"
+     && H.guardian_status_indicator_state [] = None
+     && H.service_tier_default_request_value = "default");
+  check "body worktree picker config bindings cli surface"
+    (let module W =
+       Codex_worktree_picker_config_bindings_cli_surface in
+     W.browser_view_id = "managed-worktrees"
+     && W.worktree_updated_ago ~updated_at:0 ~now:30 = "just now"
+     && W.worktree_updated_ago ~updated_at:0 ~now:7200 = "2h ago"
+     && W.keymap_action_id ~context:"global"
+          ~action:"hide_all_sidebars"
+        = Some W.hide_all_sidebars
+     && List.length (W.runtime_action_bindings ~lookup:(fun _ -> []))
+        > 150);
+  check "body gateway welcome resume tier surface"
+    (let module G = Codex_gateway_welcome_resume_tier_surface in
+     G.use_custom_provider = "Use a custom provider or gateway"
+     && G.animation_width = 60 && G.min_animation_height = 41
+     && G.preset_permissions.G.rp_confirm_preset
+     && G.configured_service_tier ~tier:None
+          ~fast_default_opt_out:(Some true)
+        = Some "default");
+  check "body startup replay document history surface"
+    (let module S = Codex_startup_replay_document_history_surface in
+     S.max_replayed_osc_bytes = 1024 && S.cells_per_frame = 32
+     && (S.pending_color_replies "\x1b]10;rgb:00/00/00\x07")
+          .S.pcr_foreground
+        = false
+     && S.document_gutter ~line_count:9 ~area_width:80 = 2);
+  check "body exit attachment rename tips chooser surface"
+    (let module E =
+       Codex_exit_attachment_rename_tips_chooser_surface in
+     E.working_delay_secs = 30 && E.completion_limit = 2
+     && E.is_final_answer ~text:"done" ~phase:None
+     && E.chooser_wheel_delta ~scroll_up:true = -3
+     && E.name_update ~thread_id:"t" ~thread_name:None
+        = ("ThreadNameUpdated", "t", None));
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
