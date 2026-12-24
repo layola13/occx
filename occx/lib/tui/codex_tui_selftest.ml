@@ -3963,6 +3963,23 @@ let () =
   check "body transcript input copy mode checks"
     (let module I = Codex_transcript_input_copy_mode_checks in
      List.length I.all_scenarios = 46);
+  check "body chatwidget status indicator checks"
+    (let module S = Codex_chatwidget_status_indicator_checks in
+     List.length S.all_scenarios = 101
+     && (S.make_width_cell ~recorded_width:(ref 69)).S.recorded_width
+        = ref 69
+     && List.length (S.ambient_pet_can_be_disabled ()).S.steps >= 2);
+  check "body chatwidget footer layout checks"
+    (let module F = Codex_chatwidget_footer_layout_checks in
+     List.length F.all_scenarios = 100
+     && (F.make_footer_command_runner ()).F.runner = ());
+  check "body chatwidget slash queue goal checks"
+    (let module Q = Codex_chatwidget_slash_queue_goal_checks in
+     List.length Q.all_scenarios = 88
+     && List.length (Q.force_pet_image_support ()).Q.steps = 1);
+  check "body chatwidget slash picker session checks"
+    (let module P = Codex_chatwidget_slash_picker_session_checks in
+     List.length P.all_scenarios = 88);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

@@ -5450,3 +5450,41 @@ ococ overlap registered only (mini/tui_input/tui_dialog/
 tui_message/tui_notty/permission shapes named in module
 headers); no replacement.  Only occx/lib/tui/ files
 changed; not committed, not pushed.
+
+### Body-implementation round nineteen (tui line, 2026-12-25)
+
+Completeness deepening round eighteen: 379 more registered
+declarations moved to semantic 1:1 bodies -- whole
+inline-test files, transcribed as ordered setup/act/check/
+snapshot step scenarios over the already-transcribed
+chatwidget/status/slash bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow upstream);
+registry entries removed, residual 7,831 -> 7,452 of
+25,710 (12,060 name-present before + 6,198 body + 7,452
+residual), still entirely inline-test declarations.  New
+modules (semantic names, each <= 2000 lines, 6,610 lines
+total):
+
+- codex_chatwidget_status_indicator_checks
+  (chatwidget/tests/status_and_layout.rs declarations
+  1-102: voice/status-line/pet/rate-limit/program-status
+  scenarios, WidthCell struct).
+- codex_chatwidget_footer_layout_checks
+  (status_and_layout.rs declarations 103-203: pet-width/
+  status-cost/hook/footer/metrics/layout scenarios,
+  FooterCommandRunner struct).
+- codex_chatwidget_slash_queue_goal_checks
+  (chatwidget/tests/slash_commands.rs declarations 1-88:
+  slash helpers, queueing, goal, usage and logout).
+- codex_chatwidget_slash_picker_session_checks
+  (slash_commands.rs declarations 89-176: copy, keymap,
+  resume/pets pickers, cd and service-tier commands).
+
+Host effects are explicit ordered steps; guard order,
+wording, constants and asserted outcomes follow upstream.
+selftest +4 body checks, 410 checks ok.  Remaining residual by kind:
+fn 7,199, const 99, struct 54, enum 27, mod 48, type 8,
+static 17, trait 0 -- all inline-test declarations.
+ococ overlap registered only (mini/tui_input/tui_dialog
+shapes named in module headers); no replacement.  Only
+occx/lib/tui/ files changed.

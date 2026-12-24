@@ -367,6 +367,10 @@
   codex_transcript_view_select_checks
   codex_transcript_search_copy_checks
   codex_transcript_input_copy_mode_checks
+  codex_chatwidget_status_indicator_checks
+  codex_chatwidget_footer_layout_checks
+  codex_chatwidget_slash_queue_goal_checks
+  codex_chatwidget_slash_picker_session_checks
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests

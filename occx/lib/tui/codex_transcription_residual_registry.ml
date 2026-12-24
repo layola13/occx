@@ -405,22 +405,36 @@
    codex_transcript_search_copy_checks,
    codex_transcript_input_copy_mode_checks.
    Residual is 7,831.
+   Body round nineteen (completeness deepening round
+   eighteen, 2026-12-25): 379 more registered declarations
+   moved to semantic 1:1 bodies -- whole inline-test files
+   chatwidget/tests/status_and_layout.rs 203 (fn 201,
+   struct WidthCell/FooterCommandRunner) and
+   chatwidget/tests/slash_commands.rs 176, as ordered
+   setup/act/check/snapshot step scenarios; registry
+   entries removed, residual 7,831 -> 7,452, still
+   entirely inline-test declarations.  Modules
+   codex_chatwidget_status_indicator_checks,
+   codex_chatwidget_footer_layout_checks,
+   codex_chatwidget_slash_queue_goal_checks,
+   codex_chatwidget_slash_picker_session_checks.
+   Residual is 7,452.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 5819
-let declarations_registered_residual = 7831
+let declarations_body_implemented_after_registry = 6198
+let declarations_registered_residual = 7452
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (5819 implemented:
-   fn 4382, const 574, struct 562, enum 224, type 37, mod 7,
-   static 26, trait 7): fn 7576, const 99, struct 56,
+(* Residual by kind after body rounds (6198 implemented:
+   fn 4759, const 574, struct 564, enum 224, type 37, mod 7,
+   static 26, trait 7): fn 7199, const 99, struct 54,
    enum 27, mod 48, type 8, static 17, trait 0. *)
 let residual_kinds =
-  [ ("fn", 7576); ("const", 99); ("struct", 56);
+  [ ("fn", 7199); ("const", 99); ("struct", 54);
     ("enum", 27); ("mod", 48); ("type", 8);
     ("static", 17); ("trait", 0) ]
 
@@ -437,8 +451,8 @@ let residual_modules =
     ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 698);
     ("codex_transcription_residual_app_new_session_tests_to_warnings_tests", 624);
     ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 447);
-    ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 902);
-    ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 363);
+    ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 726);
+    ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 160);
     ("codex_transcription_residual_transcript_history", 233);
     ("codex_transcription_residual_analytics_status", 314);
     ("codex_transcription_residual_terminal_render", 350);
