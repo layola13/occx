@@ -1036,21 +1036,26 @@ let exec_request_headers identity ~beta_features =
   @ Codex_auth.default_headers ()
 
 (* Base instructions for a model slug at the provider
-   boundary: the bundled catalog template when the slug is
-   known, else the bundled fallback template
-   (models-manager/prompt.md, model_info_from_slug). A config
-   override / inherited instructions / remote catalog template
-   is root supply through assemble_exec_request_supplied. *)
+   boundary: config instructions override first (config
+   mod.rs), then the bundled catalog template when the slug
+   is known, else the bundled fallback template
+   (models-manager/prompt.md, model_info_from_slug).
+   model_instructions_file / inherited instructions /
+   remote catalog template remain root supply through
+   assemble_exec_request_supplied. *)
 let base_instructions_for_slug model =
-  match M.bundled_models () with
-  | Ok models -> (
-      match M.find_model models model with
-      | Some info -> (
-          match M.instructions_template info with
-          | Some template -> template
+  match Codex_user_config_defaults.instructions () with
+  | Some text when text <> "" -> text
+  | _ -> (
+      match M.bundled_models () with
+      | Ok models -> (
+          match M.find_model models model with
+          | Some info -> (
+              match M.instructions_template info with
+              | Some template -> template
+              | None -> Codex_base_instructions_data.base_instructions)
           | None -> Codex_base_instructions_data.base_instructions)
-      | None -> Codex_base_instructions_data.base_instructions)
-  | Error _ -> Codex_base_instructions_data.base_instructions
+      | Error _ -> Codex_base_instructions_data.base_instructions)
 
 let input_has_developer_message input =
   List.exists
@@ -1420,6 +1425,50 @@ let resolved_reasoning_and_text model =
     create_text_param_for_request ~verbosity ~output_schema:None
       ~output_schema_strict:false )
 
+(* Config service_tier resolution (config mod.rs): fast /
+   priority -> "priority" gated by fast_mode (default true),
+   flex -> "flex", ultrafast gated by ultrafast_mode
+   (default true), anything else verbatim; then
+   openai_models service_tier_for_request filters "default"
+   out and keeps only flex or a catalog-advertised tier
+   (unknown slug advertises none). The Bedrock advertised-
+   tier arm needs the provider and stays root supply. *)
+let configured_service_tier () =
+  let module Cfg = Codex_user_config_defaults in
+  match Cfg.service_tier () with
+  | None -> None
+  | Some ("fast" | "priority") ->
+      if Cfg.feature_enabled ~key:"fast_mode" ~default:true then
+        Some "priority"
+      else None
+  | Some "flex" -> Some "flex"
+  | Some "ultrafast" ->
+      if Cfg.feature_enabled ~key:"ultrafast_mode" ~default:true then
+        Some "ultrafast"
+      else None
+  | Some other -> Some other
+
+(* openai_models supports_service_tier: flex always, else a
+   catalog-advertised tier id. *)
+let service_tier_supported model tier =
+  tier = "flex"
+  ||
+  match M.bundled_models () with
+  | Ok models -> (
+      match M.find_model models model with
+      | Some info ->
+          List.exists
+            (fun (entry : M.model_service_tier) -> entry.id = tier)
+            info.M.service_tiers
+      | None -> false)
+  | Error _ -> false
+
+let resolved_service_tier model =
+  match configured_service_tier () with
+  | None | Some "default" -> None
+  | Some tier ->
+      if service_tier_supported model tier then Some tier else None
+
 let assemble_exec_request_supplied ~identity ~model ~prefix_items
     ~input ~tools =
   let input = prefix_items @ input in
@@ -1430,7 +1479,8 @@ let assemble_exec_request_supplied ~identity ~model ~prefix_items
   let base =
     { (default_request ~model ~input) with
       reasoning = Some reasoning;
-      text }
+      text;
+      service_tier = resolved_service_tier model }
   in
   let effort = reasoning.effort in
   let extra =

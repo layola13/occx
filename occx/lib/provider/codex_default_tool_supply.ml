@@ -21,7 +21,9 @@
      (spawn_agent description carries the picker-visible
      available-model overrides from the bundled catalog,
      priority order; agent_type exposed only when agent
-     roles are configured, spec_plan expose_agent_type);
+     roles are configured, spec_plan expose_agent_type,
+     its description carrying the role listing,
+     agent/role.rs spawn_tool_spec::build);
    - goals get/create/update registration order
      (ext/goal extension).
 
@@ -371,6 +373,158 @@ let spawn_agent_description () =
      advances the main task."
     (spawn_agent_models_description ())
 
+(* agent/role.rs spawn_tool_spec::build: user-defined roles
+   first (BTreeMap name order), then built-ins not shadowed
+   by a user role; each "name: {\n<description><locked
+   note>\n}", or "name: no description". The locked note
+   reads model / model_reasoning_effort from the role's
+   config_file (built-in explorer.toml is empty, so no
+   note); an unreadable or unparseable file yields no note,
+   as upstream. *)
+let builtin_agent_roles =
+  [
+    ("default", "Default agent.");
+    ( "explorer",
+      "Use `explorer` for specific codebase questions.\n\
+       Explorers are fast and authoritative.\n\
+       They must be used to ask specific, well-scoped questions \
+       on the codebase.\n\
+       Rules:\n\
+       - In order to avoid redundant work, you should avoid \
+       exploring the same problem that explorers have already \
+       covered. Typically, you should trust the explorer results \
+       without additional verification. You are still allowed to \
+       inspect the code yourself to gain the needed context!\n\
+       - You are encouraged to spawn up multiple explorers in \
+       parallel when you have multiple distinct questions to ask \
+       about the codebase that can be answered independently. \
+       This allows you to get more information faster without \
+       waiting for one question to finish before asking the \
+       next. While waiting for the explorer results, you can \
+       continue working on other local tasks that do not depend \
+       on those results. This parallelism is a key advantage of \
+       delegation, so use it whenever you have multiple \
+       questions to ask.\n\
+       - Reuse existing explorers for related questions." );
+    ( "worker",
+      "Use for execution and production work.\n\
+       Typical tasks:\n\
+       - Implement part of a feature\n\
+       - Fix tests or bugs\n\
+       - Split large refactors into independent chunks\n\
+       Rules:\n\
+       - Explicitly assign **ownership** of the task (files / \
+       responsibility). When the subtask involves code changes, \
+       you should clearly specify which files or modules the \
+       worker is responsible for. This helps avoid merge \
+       conflicts and ensures accountability. For example, you \
+       can say \"Worker 1 is responsible for updating the \
+       authentication module, while Worker 2 will handle the \
+       database layer.\" By defining clear ownership, you can \
+       delegate more effectively and reduce coordination \
+       overhead.\n\
+       - Always tell workers they are **not alone in the \
+       codebase**, and they should not revert the edits made by \
+       others, and they should adjust their implementation to \
+       accommodate the changes made by others. This is important \
+       because there may be multiple workers making changes in \
+       parallel, and they need to be aware of each other's work \
+       to avoid conflicts and ensure a cohesive final product." );
+  ]
+
+let role_locked_settings_note config_file =
+  let read path =
+    try
+      let ic = open_in_bin path in
+      let contents = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      Some contents
+    with _ -> None
+  in
+  let contents =
+    match read config_file with
+    | Some _ as found -> found
+    | None -> (
+        match Codex_user_config_defaults.codex_home () with
+        | Some home -> read (Filename.concat home config_file)
+        | None -> None)
+  in
+  match contents with
+  | None -> ""
+  | Some contents ->
+      let top_string key =
+        let section = ref "" in
+        let found = ref None in
+        List.iter
+          (fun raw ->
+            let line = String.trim raw in
+            if String.length line >= 1 && line.[0] = '[' then
+              section := line
+            else if !section = "" then
+              match String.index_opt line '=' with
+              | Some i
+                when String.trim (String.sub line 0 i) = key ->
+                  let value =
+                    String.trim
+                      (String.sub line (i + 1)
+                         (String.length line - i - 1))
+                  in
+                  let len = String.length value in
+                  if
+                    len >= 2 && value.[0] = '"'
+                    && value.[len - 1] = '"'
+                  then
+                    found := Some (String.sub value 1 (len - 2))
+              | _ -> ())
+          (String.split_on_char '\n' contents);
+        !found
+      in
+      (match (top_string "model", top_string "model_reasoning_effort") with
+       | Some model, Some effort ->
+           Printf.sprintf
+             "\n\
+              - This role's model is set to `%s` and its reasoning \
+              effort is set to `%s`. These settings cannot be \
+              changed."
+             model effort
+       | Some model, None ->
+           Printf.sprintf
+             "\n- This role's model is set to `%s` and cannot be changed."
+             model
+       | None, Some effort ->
+           Printf.sprintf
+             "\n\
+              - This role's reasoning effort is set to `%s` and \
+              cannot be changed."
+             effort
+       | None, None -> "")
+
+let agent_type_description () =
+  let user_roles = Codex_user_config_defaults.agent_roles () in
+  let seen = List.map (fun role -> role.Codex_user_config_defaults.role_name) user_roles in
+  let format_user role =
+    let module C = Codex_user_config_defaults in
+    match role.C.role_description with
+    | Some description ->
+        let note =
+          match role.C.role_config_file with
+          | Some config_file -> role_locked_settings_note config_file
+          | None -> ""
+        in
+        Printf.sprintf "%s: {\n%s%s\n}" role.C.role_name description
+          note
+    | None -> Printf.sprintf "%s: no description" role.C.role_name
+  in
+  let formatted =
+    List.map format_user user_roles
+    @ List.filter_map
+        (fun (name, description) ->
+          if List.mem name seen then None
+          else Some (Printf.sprintf "%s: {\n%s\n}" name description))
+        builtin_agent_roles
+  in
+  "Available roles:\n" ^ String.concat "\n" formatted
+
 let spawn_agent_tool () =
   let properties =
     [ ( "message",
@@ -401,10 +555,10 @@ let spawn_agent_tool () =
       ( "agent_type",
         schema_string
           (Some
-             "Agent type override for the new agent. Omit to \
-              inherit the parent agent type with a \
-              full-history fork; otherwise, `default` is \
-              used.\n") )
+             ("Agent type override for the new agent. Omit to \
+               inherit the parent agent type with a \
+               full-history fork; otherwise, `default` is used.\n"
+             ^ agent_type_description ())) )
       :: properties
     else properties
   in

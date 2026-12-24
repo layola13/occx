@@ -198,6 +198,17 @@ let web_search_mode () =
 let developer_instructions () =
   string_value ~section:"" ~key:"developer_instructions"
 
+(* Top-level instructions: base-instructions override
+   (config mod.rs base_instructions = override or
+   model_instructions_file or cfg.instructions; the file
+   arm resolves against cwd and stays root supply). *)
+let instructions () = string_value ~section:"" ~key:"instructions"
+
+(* Top-level service_tier raw spelling; request-value
+   mapping and catalog filtering are the caller's
+   (config mod.rs + openai_models service_tier_for_request). *)
+let service_tier () = string_value ~section:"" ~key:"service_tier"
+
 (* Top-level model_reasoning_effort / model_verbosity /
    model_reasoning_summary spellings; validation against
    the model catalog is the caller's (client.rs
@@ -219,11 +230,51 @@ let agents_enabled () =
   | None -> true
 
 (* Any [agents.<role>] table: spec_plan expose_agent_type is
-   !config.agent_roles.is_empty(). Role description listing
-   remains root supply. *)
+   !config.agent_roles.is_empty(). *)
 let agent_roles_configured () =
   List.exists
     (fun (section, _, _) ->
       String.length section > 7
       && String.sub section 0 7 = "agents.")
     (entries ())
+
+(* [agents.<role>] declarations (config agent_roles, a
+   BTreeMap, so name order): (name, description, config_file)
+   with last-definition-wins per key, as in TOML table
+   merging. Only single-segment role names are defaults the
+   provider may guess from; nested tables and array-of-tables
+   stay root supply. The spawn_agent agent_type listing built
+   from these is Codex_default_tool_supply. *)
+type agent_role = {
+  role_name : string;
+  role_description : string option;
+  role_config_file : string option;
+}
+
+let agent_roles () =
+  let names =
+    List.fold_left
+      (fun acc (section, _, _) ->
+        if
+          String.length section > 7
+          && String.sub section 0 7 = "agents."
+        then
+          let name =
+            String.sub section 7 (String.length section - 7)
+          in
+          if String.contains name '.' || List.mem name acc then acc
+          else name :: acc
+        else acc)
+      [] (entries ())
+  in
+  List.sort String.compare names
+  |> List.map (fun name ->
+         {
+           role_name = name;
+           role_description =
+             string_value ~section:("agents." ^ name)
+               ~key:"description";
+           role_config_file =
+             string_value ~section:("agents." ^ name)
+               ~key:"config_file";
+         })

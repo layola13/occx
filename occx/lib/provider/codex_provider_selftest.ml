@@ -1959,6 +1959,101 @@ let () =
      && (not (contains known "\"summary\""))
      && contains plain "\"summary\":\"auto\""
      && (not (contains plain "\"apply_patch\"")));
+  check "agent role listing and exec root supply"
+    (let module R = P.Codex_responses in
+     let module S = P.Codex_exec_root_supply in
+     let home =
+       Filename.concat (Filename.get_temp_dir_name ())
+         ("occx-provider-roles-" ^ string_of_int (Unix.getpid ()))
+     in
+     (try Unix.mkdir home 0o755 with _ -> ());
+     Unix.putenv "CODEX_HOME" home;
+     let write name text =
+       let oc = open_out (Filename.concat home name) in
+       output_string oc text;
+       close_out oc
+     in
+     write "researcher.toml"
+       "model = \"gpt-5.5\"\nmodel_reasoning_effort = \"high\"\n";
+     write "config.toml"
+       "[agents.researcher]\n\
+        description = \"Research role\"\n\
+        config_file = \"researcher.toml\"\n\
+        [agents.explorer]\n\
+        description = \"Custom explorer\"\n\
+        [sandbox_workspace_write]\n\
+        network_access = true\n";
+     let listing = P.Codex_default_tool_supply.agent_type_description () in
+     let contains text sub =
+       P.Codex_encoding_utilities.contains_substring text sub
+     in
+     let openai =
+       { P.Codex_provider_info.default with
+         name = P.Codex_provider_info.openai_provider_name }
+     in
+     let bedrock =
+       { P.Codex_provider_info.default with
+         name = P.Codex_provider_info.amazon_bedrock_provider_name }
+     in
+     let supply =
+       S.supply ~model:"gpt-mock" ~item_id:"item_0"
+         ~auth:(Some P.Codex_auth.Chatgpt) ~provider:openai
+         ~internal_session:false ~post_turn_compaction:false ()
+     in
+     let known =
+       S.supply ~model:"gpt-5.5" ~item_id:"item_0" ~auth:None
+         ~provider:bedrock ~internal_session:false
+         ~post_turn_compaction:false ()
+     in
+     let identity =
+       R.exec_identity ~installation_id:"inst" ~session_id:"s"
+         ~thread_id:"t" ~turn_id:"turn" ~window_number:0
+         ~context_window_id:"t" ~agent_name:""
+     in
+     let read_only =
+       S.resolve_sandbox_identity identity ~cli_mode:"read-only" ()
+     in
+     contains listing "Available roles:\nexplorer: {\nCustom explorer\n}"
+     && contains listing
+          "researcher: {\nResearch role\n\
+           - This role's model is set to `gpt-5.5` and its reasoning \
+           effort is set to `high`. These settings cannot be \
+           changed.\n}"
+     && contains listing "default: {\nDefault agent.\n}"
+     && contains listing "worker: {\nUse for execution"
+     && (not (contains listing "specific codebase questions"))
+     && (match supply.S.warning_item with
+         | Some item ->
+             J.to_string item
+             = "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"error\",\"message\":\"Model metadata for `gpt-mock` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\"}}"
+         | None -> false)
+     && supply.S.compression
+     && supply.S.unbounded_connection_retries
+     && supply.S.retry_options
+          .P.Codex_transport.unbounded_connection_retries
+     && known.S.warning_item = None
+     && (not known.S.compression)
+     && (not known.S.unbounded_connection_retries)
+     && S.final_error_lines ~message:"boom"
+        = [ "{\"type\":\"error\",\"message\":\"boom\"}";
+            "{\"type\":\"turn.failed\",\"error\":{\"message\":\"boom\"}}" ]
+     && read_only.R.metadata.R.sandbox_mode = Some "read-only"
+     && (write "config.toml"
+           "instructions = \"Be brief.\"\nservice_tier = \"flex\"\n";
+         let request, _ =
+           R.assemble_exec_request ~identity ~model:"gpt-mock"
+             ~input:[ R.user_message "hi" ] ~tools:None
+         in
+         let body = J.to_string (R.request_to_json request) in
+         contains body "Be brief."
+         && contains body "\"service_tier\":\"flex\""
+         && (write "config.toml" "service_tier = \"fast\"\n";
+             R.resolved_service_tier "gpt-mock" = None
+             && R.resolved_service_tier "gpt-5.5" = Some "priority"
+             && List.map J.to_string
+                  (S.warning_items ~item_id:"item_0" ~model:"gpt-mock")
+                = [ "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"error\",\"message\":\"Configured service tier `priority` is not advertised as supported for model `gpt-mock` and will be omitted from requests.\"}}";
+                    "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"error\",\"message\":\"Model metadata for `gpt-mock` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\"}}" ])));
   check "socks proxy unsupported route applicability"
     (let module N = P.Codex_native_http in
      Unix.putenv "ALL_PROXY" "socks5h://user:pass@127.0.0.1:1080";

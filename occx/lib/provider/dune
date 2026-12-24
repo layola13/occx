@@ -33,6 +33,7 @@
   codex_retry
   codex_http_client
   codex_provider_info
+  codex_exec_root_supply
   codex_keyring
   codex_auth_modes
   codex_login_pages

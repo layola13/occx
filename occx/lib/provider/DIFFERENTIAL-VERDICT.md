@@ -1,5 +1,77 @@
 # T4 provider differential loop pass 1 — verdict registry (2026-12-23)
 
+## Fix round 14 + pass 15 acceptance (2026-12-24, provider partition only)
+
+Counts: total 172 (170), 一致 111 (109), 真不同 4 (4, net 0),
+版本漂移 18, blocked-live 39. No flip to or from 真不同;
+regression review of previously-flipped 一致 entries:
+0 regressions (一致 -> 真不同 回退 0). New: #171 (agent-role
+listing in spawn_agent agent_type, pinned failing in pass 13
+capture, fixed, 一致), #172 (config instructions +
+service_tier supply incl. unsupported-tier warning, pinned
+by pass 14 unprobed list, fixed, 一致). Three numbers:
+new findings 3 (agent-role listing, instructions override,
+service_tier + warning; severity low, request-shape only),
+source = new coverage 3 / recurrence 0, same-root
+recurrence: root-supply cluster #8/#153 now 6 rounds
+(provider supply complete, root render pending), TLS
+#28/#53 6 rounds (environment-bound). Drift check: no new
+drift; #167/#168/#170 are oracle-older （抄源新版）, not
+occx-stale. Build: provider selftest 177 checks pass
+(1 new); main.exe in clean 4011ee14 worktree + provider
+changes only (shared-tree main build blocked by cli-track
+WIP record fields, located outside provider, stopped
+there). Mock pass 15 (evidence
+~/.cache/occx-provider-r14-pass15, env-key mock provider):
+hi/err401 counts match oracle (1/6), exit codes match;
+agentrole agent_type description byte-identical to oracle;
+instr first developer item "Be brief." both sides; tier
+fast on unknown slug omitted both sides, tierflex sends
+flex both; summary detailed, indexed web_search
+{external,indexed}_web_access, agents-off drops
+multi_agent_v1, knownverb effort low + verbosity high all
+match oracle. Remaining stdout diffs are the root-render
+items under #153 (warning items, bare final error line).
+
+- Exec root supply single entry (new
+  codex_exec_root_supply, 246 lines): supply record =
+  warning_items (unsupported service tier then model
+  metadata, ids incrementing from root's first item id,
+  oracle tier item_0+item_1 order) + compression gate
+  (enable_request_compression feature, default true) +
+  unbounded-retry gate (feature default true; off for
+  internal/Bedrock/post-turn) bound into retry_options;
+  stream_exec_turn applies both gates; final_error_lines
+  renders bare error + turn.failed; resolve_sandbox_
+  identity takes explicit > CLI > project > config
+  (explicit read-only now stampable); engine_frame_
+  executor binds the native engine session. Consumers of
+  the shared assemble/stream layer: occx/lib/codex_turn.ml
+  (exec root), tui session supply/chatwidget/interactive;
+  root wiring sequence is in the module header. Overlap
+  registered: protocol codex_exec_turn_supply, tools
+  spec_plan/multi_agents, cli/protocol config resolution;
+  nothing replaced.
+- Agent-role listing (codex_user_config_defaults
+  agent_roles + codex_default_tool_supply
+  agent_type_description, agent/role.rs
+  spawn_tool_spec::build): user roles in name order then
+  unshadowed built-ins default/explorer/worker verbatim,
+  config_file locked-settings note for model/effort.
+- Config instructions/service_tier supply
+  (codex_user_config_defaults readers, codex_responses
+  base override + configured/resolved_service_tier):
+  instructions replaces the base developer item,
+  service_tier fast/priority -> priority (fast_mode gate),
+  flex verbatim, ultrafast gated, catalog filter keeps
+  flex/advertised only, default omitted. Bedrock
+  advertised-tier arm and model_instructions_file stay
+  root supply (#153).
+- TLS (#28/#53) residual re-probed: OpenSSL 3.0.13 still,
+  MLKEM/pss-pss/ec_point_formats/extension-order
+  fingerprint stands.
+- blocked-live unchanged: no real credentials used.
+
 ## Fix round 13 + pass 14 acceptance (2026-12-24, provider partition only)
 
 Counts: total 170 (168), 一致 109 (108), 真不同 4 (4, net 0),
@@ -837,7 +909,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 5 |  Rate-limit header parsing  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 6 | Retry/backoff schedule | 一致 | pass6 matrix: 400/429/429-usage 1 req, 401/403/408/409/429+Retry-After/SSE 6 req, 500/503/drop 30 req, wording byte-identical to oracle; connection-refused unbounded waiting-for-network ladder cf. #159 |
 | 7 | Transport headers/auth injection | 一致 | pass6 hi: header order/casing oracle-identical modulo source-newer exclude headers (#158), originator/authorization/session/thread/client-request present, UA byte-identical incl. exec suffix; https wire shape remains #157 |
-| 8 | Models list/refresh merge | 真不同 | pass9: debug models wired (catalog source-newer, #88); model-metadata warning supply byte-matches oracle item_0, root rendering still absent in pass13 hi (#153); unknown-slug fallback + known-slug catalog template spliced by assemble_exec_request (#162) |
+| 8 | Models list/refresh merge | 真不同 | pass9: debug models wired (catalog source-newer, #88); model-metadata + unsupported-service-tier warning supply byte-matches oracle item_0/item_1 (pass15 tier), root rendering still absent in pass15 hi (#153); unknown-slug fallback + known-slug catalog template spliced by assemble_exec_request (#162) |
 | 9 |  Provider info/builtin providers  | 一致 | source: builtin provider registry transcribed; live exec used custom mock provider successfully both binaries |
 | 10 | Login OAuth authorize/token exchange | blocked-live | pass4: login status/logout wired, match oracle stderr/exit; live IdP blocked (no credentials) |
 | 11 |  Device-code login polling  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
@@ -983,7 +1055,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 151 |  sqrequest four-capability clearance  | 一致 | round 6: four capabilities executable in native engine (timeout/ws proxy+head/client identity/h2 ALPN) with admission refusal wording; clearance verdicts now backed by execution |
 | 152 |  Adjacent crate census totals  | 一致 | census re-measured: 14 adjacent crates, non-test .rs counts sum 180 |
 
-| 153 | Root integration for provider fixes | 真不同 | landed: originator+suffix, assemble_exec_request (base + skills/permissions developer message + environment, system-skills install in discovery, config sandbox default supply, default tool-set supply), on_retry+reset, recovery, login, debug models, identity defaults. Supply ready one-call: assemble_exec_request_supplied prefix_items, with_sandbox_mode override, instruction_prefix_items, warning item, engine session. Remaining root: warning item render, final error event, compression gate pass-through, unbounded-retry gate (internal/Bedrock/post-turn), engine-session binding, explicit-read-only/project/CLI sandbox resolution, agent-role description listing in spawn_agent |
+| 153 | Root integration for provider fixes | 真不同 | landed: originator+suffix, assemble_exec_request (base + skills/permissions developer message + environment, system-skills install in discovery, config sandbox default supply, default tool-set supply), on_retry+reset, recovery, login, debug models, identity defaults. Supply ready one-call: codex_exec_root_supply.supply (warning_items + compression + unbounded-retry gates bound into retry_options) + stream_exec_turn + final_error_lines + resolve_sandbox_identity (explicit/CLI/project/config) + engine_frame_executor; agent-role listing landed provider-side (#171). Remaining root: call supply and render warning_items before turn.started, print final_error_lines on Error, pass internal/post-turn flags and explicit/CLI/project sandbox mode, bind engine_frame_executor; Bedrock service-tier arm + model_instructions_file |
 | 154 |  Partial output on reconnect  | 一致 | pass4 partial_then_ok: 2 req both, partial text not duplicated, Reconnecting 1/5 identical |
 | 155 | User-Agent OS/terminal shape | 一致 | pass6 hi UA byte-identical to oracle incl. (codex_exec; version) suffix; terminal-detection env table + lsb_release os_info + caching transcribed round 5 |
 | 156 | Usage-limit Display snapshot arms | 一致 | fix round 2: all Display arms + bridge header snapshot/promo/reached-type + prolite/promax spellings; selftest |
@@ -1001,3 +1073,5 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 168 | Tool spec text/catalog drift | 版本漂移 | new pass13: spawn_agent description lists source bundled catalog picker models (12, priority order, gpt-6.3-astra first) vs oracle older catalog (5, gpt-6.1-sol first, cf. #88); exec_command login description source "Request login-shell startup. Omit to inherit." vs oracle older wording; source spelling kept per CONTRACT §7 |
 | 169 | Config gates and model defaults supply | 一致 | new pass14: [features] multi_agent/goals/view_image=false, web_search disabled/live, developer_instructions part, model_reasoning_effort, known-slug apply_patch/tool_search/search_content_types/reasoning-medium-no-summary/verbosity-low/skills-usage all match oracle after provider supply; approval on-request + unknown-slug verbosity are oracle no-ops and match; extsbx error byte-identical |
 | 170 | Known-slug multi-agent version catalog | 版本漂移 | new pass14: oracle gpt-5.5 sends no multi_agent_v1 (older catalog multi-agent version, deferred via tool_search listing); source 52baeae catalog multi_agent_version null + multi_agent feature default true resolves V1, occx keeps multi_agent_v1; source spelling kept per CONTRACT §7 |
+| 171 | Agent-role listing in spawn_agent | 一致 | new pass15: pinned failing pass13 agentrole capture (occx agent_type description lacked Available roles); user roles name-order + unshadowed builtin default/explorer/worker verbatim (agent/role.rs spawn_tool_spec::build) + config_file locked-settings note; pass15 mock agent_type description byte-identical to oracle |
+| 172 | Config instructions + service_tier supply | 一致 | new pass15: pass14 unprobed instr/tier pinned against oracle; instructions replaces base developer item both sides, service_tier fast omitted on unknown slug + flex sent both sides, summary/indexed/agents-off/knownverb also match; unsupported-tier warning supply byte-matches oracle item_0, root render #153 |
