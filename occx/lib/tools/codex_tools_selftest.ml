@@ -13156,6 +13156,64 @@ let () =
      && List.exists Item18_core.is_unit_struct Item18_core.all_items
      && List.exists Item18_core.is_tuple_struct Item18_core.all_items)
 
+(* ---- round 19 impl-block semantics ---- *)
+module Impl19_core = Codex_tools.Codex_core_impl_block_semantics
+module Impl19_mcp = Codex_tools.Codex_mcp_impl_block_semantics
+module Impl19_rmcp = Codex_tools.Codex_rmcp_client_impl_block_semantics
+module Impl19_tools = Codex_tools.Codex_tools_impl_block_semantics
+
+let () =
+  check "impl19 bodied occurrences total 1043"
+    (Impl19_core.bodied_occurrences + Impl19_mcp.bodied_occurrences
+     + Impl19_rmcp.bodied_occurrences + Impl19_tools.bodied_occurrences
+     = 1043
+     && List.length Impl19_core.all_impls = 344
+     && List.length Impl19_mcp.all_impls = 158
+     && List.length Impl19_rmcp.all_impls = 224
+     && List.length Impl19_tools.all_impls = 317);
+  check "impl19 kinds and members total"
+    (Impl19_core.count_kind Impl19_core.Trait Impl19_core.all_impls
+     + Impl19_mcp.count_kind Impl19_mcp.Trait Impl19_mcp.all_impls
+     + Impl19_rmcp.count_kind Impl19_rmcp.Trait Impl19_rmcp.all_impls
+     + Impl19_tools.count_kind Impl19_tools.Trait Impl19_tools.all_impls
+     = 525
+     && Impl19_core.total_members + Impl19_mcp.total_members
+        + Impl19_rmcp.total_members + Impl19_tools.total_members = 3012
+     && List.length (List.filter Impl19_core.is_empty Impl19_core.all_impls)
+        + List.length (List.filter Impl19_mcp.is_empty Impl19_mcp.all_impls)
+        + List.length (List.filter Impl19_rmcp.is_empty Impl19_rmcp.all_impls)
+        + List.length (List.filter Impl19_tools.is_empty Impl19_tools.all_impls)
+        = 35);
+  check "impl19 inherent and empty marker verbatim"
+    (let ctx = Impl19_core.CoreSrcToolsApprovals.impl_approval_context () in
+     let eq =
+       Impl19_mcp.CodexMcpSrcClientToolCatalog
+       .eq_for_client_tool_catalog_revision ()
+     in
+     ctx.kind = Impl19_core.Inherent
+     && ctx.header = "impl ApprovalContext"
+     && Impl19_core.has_member ctx "fn requires_human_approval"
+     && eq.kind = Impl19_mcp.Trait && Impl19_mcp.is_empty eq
+     && Impl19_mcp.run
+          ~check:(fun (b : Impl19_mcp.impl_block) -> b.trait_name = "Eq")
+          eq);
+  check "impl19 blanket where and macro template verbatim"
+    (let blanket = Impl19_rmcp.RmcpClientSrcRmcpClient.byte_stream_for_t () in
+     let boxed = Impl19_tools.ToolsSrcToolOutput.tool_output_for_box () in
+     let templ =
+       Impl19_tools.ExecServerProtocolSrcProtocol.from_for_wire ()
+     in
+     blanket.self_type = "T" && Impl19_rmcp.is_empty blanket
+     && boxed.self_type = "Box<T>"
+     && boxed.where_clause = "where T: ToolOutput + ?Sized,"
+     && Impl19_tools.has_member boxed "fn to_response_item"
+     && templ.header = "impl From<$request> for $wire"
+     && templ.members = [ "fn from" ]
+     && List.for_all
+          (fun (b : Impl19_tools.impl_block) ->
+            b.source <> "" && b.header <> "" && b.self_type <> "")
+          Impl19_tools.all_impls)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

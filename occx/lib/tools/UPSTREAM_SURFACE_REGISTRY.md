@@ -289,3 +289,16 @@ scenarios in three modules, 271 ordered members with
 upstream header/member text verbatim.  Absent after:
 0 of 2,065.  ococ overlap registered only, no
 replacement.  Selftest 1,490/1,490 (+4).
+
+Deepening round 19 (2026-12-25): impl-block layer
+opened with named/fn/non-fn layers at 0.  Masked
+census finds 1,045 line-start impl tokens over the
+18 owning crates; 2 are impl-Trait return types,
+leaving 1,043 impl blocks (525 trait, 518 inherent),
+every header absent verbatim from body text.  Round
+19 bodies all 1,043 as impl scenarios in four
+modules, 3,012 ordered direct members (2,989 fn, 20
+associated type, 3 associated const) with upstream
+header text verbatim.  Absent after: 0 of 1,043.
+ococ overlap registered only, no replacement.
+Selftest 1,494/1,494 (+4).

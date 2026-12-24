@@ -216,7 +216,11 @@
   codex_core_tools_multi_agent_test_semantics
   codex_core_tools_test_item_semantics
   codex_mcp_code_mode_test_item_semantics
-  codex_rmcp_client_test_item_semantics)
+  codex_rmcp_client_test_item_semantics
+  codex_core_impl_block_semantics
+  codex_mcp_impl_block_semantics
+  codex_rmcp_client_impl_block_semantics
+  codex_tools_impl_block_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

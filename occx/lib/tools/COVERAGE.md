@@ -1,5 +1,40 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 19 (2026-12-25, tools
+line): remaining named surface is 0 and the fn and
+non-fn item layers are closed, so the next shallow
+layer opened -- impl blocks.  Masked census over the
+18 owning crates (registry/selftest/named-surface text
+excluded) finds 1,045 line-start impl tokens; 2 are
+impl-Trait return types (core code_mode/mod.rs,
+code-mode-runtime cell_actor/mod.rs), leaving 1,043
+impl blocks, every header absent verbatim from body
+text (525 trait, 518 inherent, 10 where clauses, 6
+cfg-gated, 35 empty marker/default impls, one
+macro_rules template pair in exec-server-protocol).
+This round bodies all 1,043 semantic 1:1 as impl
+scenarios (source, kind, trait, self type, where
+clause, attributes, header verbatim with whitespace
+outside string literals collapsed, and ordered direct
+members with visibility/qualifiers -- 2,989 fn, 20
+associated type, 3 associated const; member bodies
+were bodied in earlier fn rounds; host effects via
+run's check callback):
+- codex_core_impl_block_semantics.ml (1,849):
+  core/tools 313 + core/unified_exec 31 = 344,
+  944 members, 181 trait.
+- codex_mcp_impl_block_semantics.ml (965):
+  codex-mcp 158, 561 members, 67 trait.
+- codex_rmcp_client_impl_block_semantics.ml (1,297):
+  rmcp-client 224, 626 members, 116 trait.
+- codex_tools_impl_block_semantics.ml (1,830):
+  remaining 14 crates 317, 881 members, 161 trait.
+Recount after this round: impl-block header absent
+0 of 1,043 across all 18 owning crates.  ococ
+overlap: ococ has no impl-block surface; registered
+only, no replacement.  Selftest +4 checks
+(1,494/1,494).
+
 Completeness deepening round 18 (2026-12-25, tools
 line): remaining named surface is 0, so the next
 shallow layer opened -- non-fn items (struct/enum/
