@@ -4134,3 +4134,22 @@ encode/decode (21), diff_render detect_lang/snapshots,
 chatwidget/app snapshot+suite (PTY/differential route).
 ococ overlap registered only (tui_input, tui_dialog,
 tui_message, mini); no replacement.
+
+### Transcription completeness registry (tui line)
+
+User redirect: completeness before correctness; stop
+fixing/acceptance. Declaration scan of upstream
+codex-rs/tui at 52baeae (1,529 .rs files): 25,710
+declarations (fn/struct/enum/trait/type/const/static/
+mod); 12,060 names already present in occx/lib/tui
+text; remaining 13,650 registered semantically (kind,
+source file:line, signature / const-type body / struct
+fields / enum variants / trait members) in 20
+`codex_transcription_residual_*` modules grouped by
+area, plus all 1,789 non-.rs files (1,670 .snap
+goldens, themes, fixtures, docs, scripts) in
+`codex_transcription_residual_snapshots_assets`.
+Summary/pins in `codex_transcription_residual_registry`
+(unregistered = 0 under the name-presence metric;
+registry presence does not claim bodies implemented
+or correct). ococ overlap registry only.
