@@ -4835,3 +4835,65 @@ selftest exe green; selftest 335 checks, all pass (330 + 5
 new, incl. real readiness publish/no-clobber, real unix-socket
 connect_policy checks and a full run entry over a temp config
 file).  No commit/push (integrator).
+
+## Completeness deepening round 15: state/secret/context/file (2026-12-24)
+
+Census at 3a313988 vs upstream 52baeae: remaining plan-only 0
+(round 4), exact-name network-proxy census 845/845 (round 6),
+proxy.rs/mitm.rs/main.rs deepened rounds 12-14, but the
+state/secret/context/file cluster was only reached through
+bounds and surface fragments (credential-broker policy bounds,
+upstream-policy constraint projections, request-policy header
+fragments).  Deepened 33 bodies semantic 1:1 in two
+semantic-named modules each <= 2,000 lines:
+codex_proxy_state_secret_context_semantics.ml (1,904;
+state.rs 6: build_policy_state brokerage-created proxy +
+default allowlist + ensure order, validate_policy_against_
+constraints full field order incl. allowlist expansion/
+exact/subset arms, denylist expansion arms, unix-socket
+subset, invalid_mitm_hook_configuration, validate_non_global_
+wildcard_domain_patterns, into_anyhow, network_mode_rank, plus
+NetworkProxyConstraints/PartialNetworkProxyConfig shapes;
+secret_substitution.rs 7: preserve/body_substitution_headers_
+supported identity/framing/event-stream/trailer/digest arms,
+https_port/default_max_body_bytes, validate port/bindings/
+placeholder/overlap, compile secret limit/placeholder
+containment, apply HTTPS-port/original-header/reserve/collect
+timeout+failure/trailers/content-length/search-work charge/
+occurrence cap/overlap/expanded-limit/header rewrite, Debug
+withholding secrets; aws_sigv4.rs ProxySecretSource validate/
+resolve 2; context_text.rs 8: free_of_registered_values,
+mask, redact_blocks block-end rewriting, mask_field,
+identities budget/scoped-alias rules, mask_run borrowed/
+redaction-marker/output-cap/rescan-expected, scan block-edge
+merge + split-token refusal + overlap refusal, scan_field
+known-value alias resolution + provider prefix scan +
+configured check_context_matches; matching.rs
+builtin_credential_candidate + ignored_credential_match 2;
+process_output.rs CapturedOutput from_iter + mask 2 with
+pipe/display views, alias split across runs, marker-once,
+rescan-expected), codex_credential_file_route_semantics.ml
+(779; file.rs mask_credential_file whole-file CRLF trim +
+capture-group-1 extraction over a capture-tracking matcher on
+the live-table regex AST, distinct/placeholder/output caps,
+callback-after-validation; file_routes.rs Default/prepare
+route count/bytes/bypass/scope/duplicate arms, revoke,
+requires_tls, selected_authorization single-header/HTTPS/
+safe-path/route-gated lookup/Bearer b64token/Basic field
+rules/base64/sensitive flag).  Host effects (MITM-hook
+compile/validate, body-budget reserve/collect, secret env/file
+resolution, placeholder randomness) enter as injected inputs
+at the upstream call boundary; constraint validation,
+substitution, masking scans, UTF-8, capture extraction and
+route table execute for real on this Linux host, live
+listener/TLS/stream execution remains unverified
+(platform_verified = false); HashSet Debug order (sorted),
+HeaderValue to_str, Url/Uri split and regex leftmost-first
+approximations registered in module headers.  ococ overlap
+registered only: no ococ network proxy / credential broker;
+domain sets, destinations, provider tables, broker state,
+regex AST and body-budget header rules reused copy-style from
+existing occx modules.  Build: TMPDIR=~/workspace/.tmp-cache
+dune build -j2 --build-dir ~/workspace/.build-sandbox
+selftest exe green; selftest 340 checks, all pass (335 + 5
+new).  No push (integrator).

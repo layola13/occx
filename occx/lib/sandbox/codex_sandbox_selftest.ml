@@ -7544,6 +7544,381 @@ let () =
         = 35
      && not S.platform_verified && not E.platform_verified);
 
+  check "round15 state build_policy_state constraint validation"
+    (let module S = Codex_proxy_state_secret_context_semantics in
+     let module C = Codex_proxy_config_dial_policy in
+     let ops =
+       { S.op_validate_mitm_hook_config = (fun _ -> Ok ());
+         S.op_compile_mitm_hooks = (fun _ -> Ok [ "hook" ]) }
+     in
+     let broker_cfg =
+       { C.default_proxy_config with
+         C.cfg_credential_broker = true; C.cfg_mitm = true }
+     in
+     let built =
+       match
+         S.build_policy_state ops broker_cfg S.default_constraints
+           (Some C.Posix_convention)
+       with
+       | Ok state ->
+           state.S.policy_config.C.cfg_enabled
+           && state.S.policy_brokerage_created_default_allowlist
+           && C.allowed_domains state.S.policy_config = Some [ "*" ]
+           && state.S.policy_mitm = None
+           && state.S.policy_blocked_total = 0
+       | Error _ -> false
+     in
+     let disabled =
+       match
+         S.build_policy_state ops broker_cfg
+           { S.default_constraints with
+             S.constraint_enabled = Some false }
+           (Some C.Posix_convention)
+       with
+       | Ok state ->
+           (not state.S.policy_config.C.cfg_enabled)
+           && not state.S.policy_config.C.cfg_credential_broker
+       | Error _ -> false
+     in
+     let transparent_err =
+       S.build_policy_state ops
+         { C.default_proxy_config with C.cfg_transparent_tcp = true }
+         S.default_constraints (Some C.Posix_convention)
+       = Error "transparent_tcp requires an enabled managed SOCKS5 proxy"
+     in
+     let cfg =
+       C.set_denied_domains
+         (C.set_allowed_domains
+            { C.default_proxy_config with
+              C.cfg_enabled = true; C.cfg_mode = C.Full }
+            [ "api.example.com"; "evil.test" ])
+         [ "blocked.test" ]
+     in
+     let constraints =
+       { S.default_constraints with
+         S.constraint_mode = Some C.Limited;
+         S.constraint_allowed_domains = Some [ "*.example.com" ] }
+     in
+     let mode_err =
+       match S.validate_policy_against_constraints ops cfg constraints with
+       | Error e ->
+           S.constraint_error_display e
+           = "invalid value for network.mode: Full (allowed Limited or \
+              more restrictive)"
+       | Ok () -> false
+     in
+     let subset_err =
+       match
+         S.validate_policy_against_constraints ops
+           { cfg with C.cfg_mode = C.Limited } constraints
+       with
+       | Error e ->
+           S.constraint_error_display e
+           = "invalid value for network.allowed_domains: \
+              [\"evil.test\"] (allowed subset of managed \
+              allowed_domains)"
+       | Ok () -> false
+     in
+     let expansion_err =
+       match
+         S.validate_policy_against_constraints ops
+           { cfg with C.cfg_mode = C.Limited }
+           { S.default_constraints with
+             S.constraint_allowed_domains =
+               Some [ "api.example.com"; "missing.test" ];
+             S.constraint_allowlist_expansion_enabled = Some true }
+       with
+       | Error e ->
+           S.constraint_error_display e
+           = "invalid value for network.allowed_domains: missing \
+              managed allowed_domains entries (allowed \
+              [\"missing.test\"])"
+       | Ok () -> false
+     in
+     let wildcard_err =
+       match
+         S.validate_policy_against_constraints ops
+           (C.set_denied_domains cfg [ "*" ]) S.default_constraints
+       with
+       | Error e ->
+           S.constraint_error_display e
+           = "invalid value for network.denied_domains: * (allowed \
+              exact hosts or scoped wildcards like *.example.com or \
+              **.example.com)"
+       | Ok () -> false
+     in
+     built && disabled && transparent_err && mode_err && subset_err
+     && expansion_err && wildcard_err
+     && S.network_mode_rank C.Limited = 0
+     && S.network_mode_rank C.Full = 1);
+  check "round15 secret substitution validate compile apply"
+    (let module S = Codex_proxy_state_secret_context_semantics in
+     let placeholder = "PLACEHOLDER-00000001" in
+     let config =
+       S.default_body_secret_substitution_config
+         [ { S.replacement_placeholder = placeholder;
+             S.replacement_secret = S.Secret_env_var "BODY_SECRET" } ]
+     in
+     let compiled =
+       S.body_secret_substitution_config_compile
+         ~env:(fun name ->
+           if name = "BODY_SECRET" then Some "s3cr3t-value" else None)
+         ~file:(fun _ -> Error "no file") config
+     in
+     let ops =
+       { S.op_reserve_body = (fun () -> Ok ());
+         S.op_collect_body = (fun body _ -> Ok (body, false)) }
+     in
+     let body = "x " ^ placeholder ^ " y " ^ placeholder in
+     let req =
+       { S.sub_scheme = Some "https"; S.sub_port = None;
+         S.sub_headers =
+           [ ("content-length", Some (string_of_int (String.length body)));
+             ("transfer-encoding", Some "chunked") ];
+         S.sub_original_headers_supported = None; S.sub_body = body;
+         S.sub_trailers = false }
+     in
+     (* chunked + content-length is unsupported framing *)
+     let framing_rejected =
+       match compiled with
+       | Ok sub ->
+           S.body_secret_substitution_apply ops sub req
+           = Error
+               "body substitution does not support encoded, \
+                streaming-signed, or integrity-protected payloads"
+       | Error _ -> false
+     in
+     let req =
+       { req with
+         S.sub_headers =
+           [ ("content-length",
+              Some (string_of_int (String.length body))) ] }
+     in
+     let applied =
+       match compiled with
+       | Ok sub -> (
+           match S.body_secret_substitution_apply ops sub req with
+           | Ok out ->
+               out.S.sub_body = "x s3cr3t-value y s3cr3t-value"
+               && List.assoc_opt "content-length" out.S.sub_headers
+                  = Some (Some "29")
+               && not
+                    (S.contains_sub
+                       (S.body_secret_substitution_debug sub)
+                       "s3cr3t-value")
+           | Error _ -> false)
+       | Error _ -> false
+     in
+     let http_rejected =
+       match compiled with
+       | Ok sub ->
+           S.body_secret_substitution_apply ops sub
+             { req with S.sub_scheme = Some "http" }
+           = Error "body substitution requires its configured HTTPS port"
+       | Error _ -> false
+     in
+     let preserved =
+       let req =
+         { req with
+           S.sub_headers = [ ("content-encoding", Some "gzip") ] }
+       in
+       let once = S.preserve_body_substitution_headers req in
+       let twice =
+         S.preserve_body_substitution_headers
+           { once with S.sub_headers = [] }
+       in
+       once.S.sub_original_headers_supported = Some false
+       && twice.S.sub_original_headers_supported = Some false
+     in
+     framing_rejected && applied && http_rejected && preserved
+     && S.body_secret_substitution_config_validate
+          { config with S.substitution_port = 0 }
+        = Error
+            "invalid body substitution port, bindings, or limit \
+             (maximum 16 MiB)"
+     && S.body_secret_substitution_config_validate
+          (S.default_body_secret_substitution_config
+             [ { S.replacement_placeholder = "short";
+                 S.replacement_secret = S.Secret_env_var "X" } ])
+        = Error
+            "body placeholders must be opaque ASCII markers of 16 to \
+             256 bytes"
+     && S.proxy_secret_source_validate (S.Secret_file "relative")
+        = Error "invalid proxy secret source");
+  check "round15 context mask redact free identities"
+    (let module S = Codex_proxy_state_secret_context_semantics in
+     let module B = Codex_credential_broker_live_table in
+     let state = B.new_broker_state ~enabled:true in
+     state.B.state_credentials <-
+       [ { B.record_env_var = "API_KEY"; B.record_provider_id = "openai";
+           B.record_host_binding =
+             { B.binding_hosts = [ "api.example.com" ];
+               B.binding_label = "openai" };
+           B.record_additional_bindings = [];
+           B.record_fallback_bindings = [];
+           B.record_environment_id = None;
+           B.record_real_value = "real-secret-value-123";
+           B.record_dummy_value = "dummy-alias-value-456";
+           B.record_source_values = [] } ];
+     let masked =
+       S.context_mask state "key=real-secret-value-123 end" None
+       = Some ("key=dummy-alias-value-456 end", false)
+     in
+     let borrowed =
+       S.context_mask state "key=dummy-alias-value-456 end" None
+       = Some ("key=dummy-alias-value-456 end", true)
+     in
+     let redacted =
+       S.redact_blocks state
+         [ "real-secret-"; "value-123 rest" ] None
+       = Some [ "[redacted]"; " rest" ]
+     in
+     let github_token = "ghp_" ^ String.make 36 'a' in
+     let unmatched_redacted =
+       S.redact_blocks state [ "tok " ^ github_token ] None
+       = Some [ "tok [redacted]" ]
+     in
+     let unmatched_strict =
+       S.context_mask state ("tok " ^ github_token) None = None
+     in
+     masked && borrowed && redacted && unmatched_redacted
+     && unmatched_strict
+     && not (S.free_of_registered_values state "x real-secret-value-123")
+     && S.free_of_registered_values state "nothing here"
+     && S.context_mask
+          (B.new_broker_state ~enabled:false)
+          "real-secret-value-123" None
+        = Some ("real-secret-value-123", true));
+  check "round15 process output mask split alias unmatched"
+    (let module S = Codex_proxy_state_secret_context_semantics in
+     let module B = Codex_credential_broker_live_table in
+     let state = B.new_broker_state ~enabled:true in
+     state.B.state_credentials <-
+       [ { B.record_env_var = "API_KEY"; B.record_provider_id = "openai";
+           B.record_host_binding =
+             { B.binding_hosts = [ "api.example.com" ];
+               B.binding_label = "openai" };
+           B.record_additional_bindings = [];
+           B.record_fallback_bindings = [];
+           B.record_environment_id = Some "env1";
+           B.record_real_value = "real-secret-value-123";
+           B.record_dummy_value = "dummy-alias-value-456";
+           B.record_source_values = [] } ];
+     let captured =
+       S.captured_output_from_iter
+         [ S.Stdout_chunk "real-secret-"; S.Stderr_chunk "warn ";
+           S.Stdout_chunk "value-123!" ]
+     in
+     let split_alias =
+       S.captured_output_mask captured state "env1" S.Withhold_output
+       = Some "dummy-alias-warn value-456!"
+     in
+     let unchanged =
+       S.captured_output_mask
+         (S.captured_output_from_iter [ S.Stdout_chunk "hello" ])
+         state "env1" S.Withhold_output
+       = Some "hello"
+     in
+     let github_token = "ghp_" ^ String.make 36 'b' in
+     let withheld =
+       S.captured_output_mask
+         (S.captured_output_from_iter
+            [ S.Stdout_chunk ("tok " ^ github_token) ])
+         state "env1" S.Withhold_output
+       = None
+     in
+     let redacted =
+       S.captured_output_mask
+         (S.captured_output_from_iter
+            [ S.Stdout_chunk ("tok " ^ github_token) ])
+         state "env1" S.Redact
+       = Some "tok [redacted]"
+     in
+     split_alias && unchanged && withheld && redacted);
+  check "round15 credential file mask routes authorization registry"
+    (let module F = Codex_credential_file_route_semantics in
+     let module S = Codex_proxy_state_secret_context_semantics in
+     let counter = ref 0 in
+     let ops =
+       { F.op_sample_placeholder =
+           (fun len ->
+             incr counter;
+             String.make len (Char.chr (Char.code 'A' + !counter - 1))) }
+     in
+     let seen = ref [] in
+     let whole =
+       F.mask_credential_file ops "secret-value\n" F.Whole_file
+         (fun real placeholder -> seen := (real, placeholder) :: !seen)
+       = Ok (Some (String.make 22 'A' ^ "\n"))
+       && !seen = [ ("secret-value", String.make 22 'A') ]
+     in
+     let capture =
+       match
+         F.mask_credential_file ops
+           "token=abc123 other token=abc123"
+           (F.Capture_group1 "token=([A-Za-z0-9]+)")
+           (fun _ _ -> ())
+       with
+       | Ok (Some masked) ->
+           masked
+           = "token=" ^ String.make 22 'B' ^ " other token="
+             ^ String.make 22 'B'
+       | _ -> false
+     in
+     let no_group =
+       F.mask_credential_file ops "token=123"
+         (F.Capture_group1 "token=[0-9]+") (fun _ _ -> ())
+       = Error "credential file pattern requires capture group 1"
+     in
+     let absent_group =
+       F.mask_credential_file ops "b" (F.Capture_group1 "(a)|(b)")
+         (fun _ _ -> ())
+       = Error "credential file capture group 1 was absent"
+     in
+     let execution = F.default_execution_file_credentials () in
+     let prepared =
+       F.execution_file_prepare ops execution "real-token-value"
+         F.Whole_file [ "https://api.example.com/v1" ] false
+     in
+     let placeholder = String.make 22 'C' in
+     let routes_ok =
+       prepared = Ok (Some placeholder)
+       && F.execution_file_requires_tls execution "api.example.com" 443
+       && not
+            (F.execution_file_requires_tls execution "other.test" 443)
+       && F.execution_file_selected_authorization execution
+            "https://api.example.com/v1/chat"
+            [ ("authorization", Some ("Bearer " ^ placeholder)) ]
+          = Some ("Bearer real-token-value", true)
+       && F.execution_file_selected_authorization execution
+            "https://api.example.com/v1/chat"
+            [ ( "authorization",
+                Some
+                  ("Basic "
+                   ^ F.b64_encode ("user:" ^ placeholder))) ]
+          = Some
+              ("Basic " ^ F.b64_encode "user:real-token-value", true)
+       && F.execution_file_selected_authorization execution
+            "https://api.example.com/other"
+            [ ("authorization", Some ("Bearer " ^ placeholder)) ]
+          = None
+     in
+     F.execution_file_revoke execution;
+     let revoked =
+       (not (F.execution_file_requires_tls execution "api.example.com" 443))
+       && F.execution_file_prepare ops execution "x" F.Whole_file
+            [ "https://api.example.com" ] false
+          = Error "credential file scope has ended"
+     in
+     whole && capture && no_group && absent_group && routes_ok
+     && revoked
+     && S.deepened_count = 27 && F.deepened_count = 6
+     && List.length
+          (List.sort_uniq compare
+             (S.deepened_bodies @ F.deepened_bodies))
+        = 33
+     && not S.platform_verified && not F.platform_verified);
+
 
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;

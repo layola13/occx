@@ -61,7 +61,9 @@
   codex_proxy_handle_lifecycle_semantics
   codex_mitm_request_forwarding_semantics
   codex_standalone_proxy_config_semantics
-  codex_standalone_proxy_entry_semantics)
+  codex_standalone_proxy_entry_semantics
+  codex_proxy_state_secret_context_semantics
+  codex_credential_file_route_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
