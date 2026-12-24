@@ -15,6 +15,30 @@
 - blocked-platform: 122
 - 合计: 456
 
+## 单元测试面扫描 (2026-12-24, T6 sandbox 线)
+
+基线 4512af83 + 未提交 pass17 供给 (审查续用, selftest 基线
+242 全过)。只动 occx/lib/sandbox/。选上游 sandbox 测试子集
+207 条 (linux-sandbox bwrap46/linux_run_main35/seccomp9/
+launcher7/bundled8/fd_mount5 + sandboxing manager25/
+policy_transforms34/bwrap17/violation9/linux5 + execpolicy
+amend6/migration1), 主路径+真簇优先; 本轮钉语义断言
+policy_transforms34 (windows-cfg 2 条 platform 保留)/
+violation9/linux5/seccomp 模式选择6/amend6/manager
+select_initial+bwrap warning/wsl1/candidate 搜索, 新增
+selftest 检查 10, 全量 252 全过 (含 bwrap/seccomp 真跑)。
+失败 root 聚类 4 修本线: full-disk narrowing carveout
+(457)、project_roots `./..` 词法规范化 (458)、amend
+create_dir_all (459)、bwrap 相对搜索路径 join command cwd
+(460); 其余钉例首跑即一致 (461)。ococ 重叠只登记:
+permission.ml 为审批弹窗语义, 无 permission-profile 代数/
+sandbox manager 可复用, 不链接。platform blocked 122
+不变 (seatbelt/windows 不冒充), blocked-live 28 不变,
+真不同 6 不变 (443/444/446/447/448 待 root 消费供给、
+455 cli/root arg0)。本线 461 条: 一致 298 / 版本漂移 7 /
+真不同 6 / blocked-live 28 / blocked-platform 122。
+未 commit/push/relay。
+
 ## 修复轮十五 + 第十六遍验收 (2026-12-24, T6 sandbox 线)
 
 基线 a920e208 (fix14 record; root 仍未消费 launch 供给,
@@ -1414,3 +1438,8 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 454 | linux helper execvp error suffix | linux-sandbox/src/linux_run_main.rs exec_or_panic | codex_linux_sandbox | 一致 | 第十五遍新发现并修复: occx Failed to execvp 缺 (os error N) 后缀, 两 exec 站点按 io::Error Display 补; oracle 真跑钉住, main 重建后复跑待确认 |
 | 455 | debug-sandbox arg0 PATH directory suffix | cli arg0 helper dir naming | codex_debug_sandbox_command | 真不同 | 第十五遍新登记 (低, cli/root 归属): env PATH arg0 目录 occx codex-arg0<rand>-0 vs oracle codex-arg0<rand>; 本线只登记 |
 | 456 | defined-profile bare vs scoped filesystem key compilation | core/src/config/permissions.rs compile_filesystem_permission + permission_path.rs | codex_permission_profile_launch | 一致 | 第十六遍新登记 (新覆盖面, 448 同根) 并修复供给: 扁平 ":workspace_roots/inner" bare 键 oracle unknown special 忽略、":root/**" write strip 后 special 生效、deny glob bare 键 absolute-path 错误、scoped deny glob 在 :root/:bogus 下先 glob 错误; 供给 bare/scoped 两臂对齐上游, selftest pass16 钉住, dispatch 翻转仍归 443/448 root 消费 |
+| 457 | full-disk write/read narrowing carveouts | sandboxing/src/policy_transforms_tests.rs root_write_policy_with_carveouts + protocol permissions.rs has_write_narrowing_entries/has_denied_read_restrictions | codex_sandbox_launch | 一致 | 单元扫描新登记并修复: root write + deny carveout 误判 full-disk 跳过 platform sandbox; 补 narrowing (deny/read carveout、deny glob、inherited-metadata、same-target write override) 与 External_sandbox full, selftest 钉住 |
+| 458 | project_roots lexical ./.. normalization | sandboxing/src/policy_transforms_tests.rs materialize/intersect ("."、"../outside") | codex_sandbox_launch | 一致 | 单元扫描新登记并修复: materialize "." 产 /ws/. 未去重、"../outside" read 限制未压 root write 误收 granted write; resolve/materialize 词法规范化, selftest 钉住 |
+| 459 | execpolicy amend create_dir_all | execpolicy/src/amend.rs appends_rule_and_creates_directories | codex_execpolicy | 一致 | 单元扫描新登记并修复: append 只建一层目录, 嵌套 rules/ 父目录缺失报错; 改递归 mkdir_p, amend 6 条断言全钉 |
+| 460 | bwrap candidate relative search path | sandboxing/src/bwrap_tests.rs finds_first_executable_bwrap_in_joined_search_path | codex_bwrap | 一致 | 单元扫描新登记并修复: 相对 PATH 条目按进程 cwd 解析, 上游 cwd.join(path) 按 command cwd; 修复并钉 workspace-local/root-cwd/disabled 三形 |
+| 461 | unit subset pinned-consistent surfaces | sandboxing violation9/linux5/manager select_initial/bwrap warning+wsl1, linux-sandbox seccomp mode selection, policy_transforms 其余断言 | codex_sandbox_selftest | 一致 | 单元扫描登记: 207 条子集选面, 上述断言语义首跑即一致并钉入 selftest (252 全过); windows-cfg/seatbelt 保留 platform blocked, 不冒充 |

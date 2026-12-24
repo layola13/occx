@@ -612,6 +612,12 @@ let find_executable_in_path_for_policy ?path_env ~program ~cwd
     | [] -> None
     | dir :: rest ->
         let dir = if dir = "" then "." else dir in
+        (* upstream cwd.join(path): relative search entries
+           resolve against the command cwd, not the process cwd
+           (finds_first_executable_bwrap_in_joined_search_path) *)
+        let dir =
+          if is_absolute dir then dir else join cwd_canonical dir
+        in
         let candidate = join dir program in
         if not (is_executable_file candidate) then search rest
         else

@@ -753,6 +753,275 @@ let permissions_reserved_name_error names =
       else None)
     (List.sort String.compare names)
 
+(* merge_managed_permission_profiles retain (pass 17): a
+   credentials-only profile constrains another source's
+   profile; it is retained out of the catalog before the
+   reserved-name check, the gate count, and resolution, so
+   selecting or extending it is the undefined-profile error
+   (tree; oracle 0.164.0-alpha.9 still gates on it and
+   resolves it as an empty restricted profile -- drift 452).
+   Root passes retained names to permission_profile_name_error
+   and reads credential rules from the unretained table. *)
+let retained_defined_profiles = function
+  | None -> None
+  | Some profiles ->
+      Some
+        (List.filter
+           (fun (_, profile) -> not (profile_is_credentials_only profile))
+           profiles)
+
+(* compile_resolved_permission_profile startup warnings
+   (pass 17), in upstream order over the merged profile: a
+   profile with no filesystem entries warns missing-entries
+   only; otherwise unsupported read/write glob warnings,
+   then unbounded `**` deny warnings (suppressed by
+   glob_scan_max_depth), then unknown-special warnings as
+   entries compile in BTree order, stopping at the first
+   compile error (earlier warnings already pushed). Root
+   appends these to startup_warnings; the debug-sandbox arm
+   does not print them (pass 13 oracle). *)
+let profile_compile_warnings ~profile_name profile =
+  let entries =
+    (List.map
+       (fun (key, access) -> (key, "", `Bare access))
+       profile.profile_filesystem
+    @ List.map
+        (fun (base, subpath, access) -> (base, subpath, `Scoped access))
+        profile.profile_scoped_filesystem)
+    |> List.sort (fun (a, a_sub, _) (b, b_sub, _) ->
+           match String.compare a b with
+           | 0 -> String.compare a_sub b_sub
+           | c -> c)
+  in
+  if entries = [] then
+    [ Printf.sprintf
+        "Permissions profile `%s` does not define any recognized \
+         filesystem entries for this version of Codex. Filesystem \
+         access will remain restricted. Upgrade Codex if this \
+         profile expects filesystem permissions."
+        profile_name ]
+  else
+    let access_of = function `Bare a | `Scoped a -> a in
+    let strip_trailing_glob path =
+      if
+        String.length path >= 3
+        && String.sub path (String.length path - 3) 3 = "/**"
+      then String.sub path 0 (String.length path - 3)
+      else path
+    in
+    let contains_globstar path =
+      let rec scan i =
+        i + 1 < String.length path
+        && ((path.[i] = '*' && path.[i + 1] = '*') || scan (i + 1))
+      in
+      scan 0
+    in
+    let known_special = function
+      | ":root" | ":minimal" | ":workspace_roots" | ":project_roots"
+      | ":tmpdir" | ":slash_tmp" ->
+          true
+      | _ -> false
+    in
+    let unsupported =
+      List.filter_map
+        (fun (key, subpath, kind) ->
+          let access = access_of kind in
+          if access = "none" || access = "deny" then None
+          else
+            match kind with
+            | `Bare _ ->
+                if
+                  profile_entry_contains_glob (strip_trailing_glob key)
+                then Some key
+                else None
+            | `Scoped _ ->
+                if
+                  profile_entry_contains_glob
+                    (strip_trailing_glob subpath)
+                then Some (key ^ "/" ^ subpath)
+                else None)
+        entries
+      |> List.map (fun pattern ->
+             Printf.sprintf
+               "Filesystem glob `%s` uses `read` or `write` access, \
+                which is not fully supported by this platform's \
+                sandboxing. Use an exact path or trailing `/**` \
+                subtree rule instead. `deny` globs are supported."
+               pattern)
+    in
+    let unbounded =
+      if profile.profile_glob_scan_max_depth <> None then []
+      else
+        List.filter_map
+          (fun (key, subpath, kind) ->
+            let access = access_of kind in
+            if access <> "none" && access <> "deny" then None
+            else
+              match kind with
+              | `Bare _ ->
+                  if contains_globstar key then Some key else None
+              | `Scoped _ ->
+                  if contains_globstar subpath then
+                    Some (key ^ "/" ^ subpath)
+                  else None)
+          entries
+        |> List.map (fun pattern ->
+               Printf.sprintf
+                 "Filesystem deny-read glob `%s` uses `**`. \
+                  Non-macOS sandboxing does not support unbounded \
+                  `**` natively; set `glob_scan_max_depth` in this \
+                  filesystem profile to cap Linux glob expansion \
+                  and silence this warning, or enumerate explicit \
+                  depths such as `*.env`, `*/*.env`, and \
+                  `*/*/*.env`."
+                 pattern)
+    in
+    let unknown_warning key subpath kind =
+      let access = access_of kind in
+      let bare_unknown path =
+        if
+          profile_entry_starts ":" path && not (known_special path)
+        then
+          Some
+            (Printf.sprintf
+               "Configured filesystem path `%s` is not recognized by \
+                this version of Codex and will be ignored. Upgrade \
+                Codex if this path is required."
+               path)
+        else None
+      in
+      match kind with
+      | `Bare _ ->
+          if profile_entry_contains_glob key && access <> "deny"
+             && access <> "none"
+          then bare_unknown (strip_trailing_glob key)
+          else if not (profile_entry_contains_glob key) then
+            bare_unknown key
+          else None
+      | `Scoped _ ->
+          if
+            (key = ":workspace_roots" || key = ":project_roots")
+            && (subpath = "~" || profile_entry_starts "~/" subpath)
+          then None
+          else
+            let stripped = strip_trailing_glob subpath in
+            if stripped = "." then bare_unknown key
+            else if
+              profile_entry_starts ":" key && not (known_special key)
+              && Result.is_ok (profile_entry_relative_subpath stripped)
+            then
+              Some
+                (Printf.sprintf
+                   "Configured filesystem path `%s` with nested \
+                    entry `%s` is not recognized by this version of \
+                    Codex and will be ignored. Upgrade Codex if \
+                    this path is required."
+                   key stripped)
+            else None
+    in
+    let rec compile_warnings acc = function
+      | [] -> List.rev acc
+      | (key, subpath, kind) :: rest -> (
+          let compiled =
+            match kind with
+            | `Bare access ->
+                profile_entry_json ~cwd:"/" ~home_dir:(Some "/")
+                  ~workspace_roots:[] (key, access)
+            | `Scoped access ->
+                profile_scoped_entry_json ~cwd:"/" ~home_dir:(Some "/")
+                  ~workspace_roots:[] (key, subpath, access)
+          in
+          match compiled with
+          | Error _ -> List.rev acc
+          | Ok _ ->
+              let acc =
+                match unknown_warning key subpath kind with
+                | Some warning -> warning :: acc
+                | None -> acc
+              in
+              compile_warnings acc rest)
+    in
+    unsupported @ unbounded @ compile_warnings [] entries
+
+(* Requirements profile selection (pass 17):
+   validate_required_permission_profile_catalog +
+   resolve_default_permissions over the retained catalog.
+   [allowed_permission_profiles] is the requirements map
+   (name, allowed) in BTree order, None when requirements do
+   not force selection; [selected_permissions] is the
+   override-or-configured selection. Returns the effective
+   selected profile id and startup warnings, or the verbatim
+   requirements error. Root feeds the result as
+   selected_profile_id with requirements_force_profile_
+   selection = allowed <> None, or passes the requirements
+   inputs to resolve_debug_sandbox_launch directly. *)
+let requirements_profile_selection ~allowed_permission_profiles
+    ~requirements_default_permissions ~selected_permissions
+    ~defined_profile_names =
+  match allowed_permission_profiles with
+  | None ->
+      if requirements_default_permissions <> None then
+        Error
+          "requirements.toml default_permissions requires \
+           allowed_permission_profiles"
+      else Ok (selected_permissions, [])
+  | Some allowed ->
+      let is_allowed name =
+        Option.value (List.assoc_opt name allowed) ~default:false
+      in
+      let unknown =
+        List.find_opt
+          (fun (name, _) ->
+            not
+              (List.mem name built_in_permission_profiles
+              || List.mem name defined_profile_names))
+          allowed
+      in
+      (match unknown with
+      | Some (name, _) ->
+          Error
+            (Printf.sprintf
+               "requirements.toml allowed_permission_profiles refers \
+                to undefined profile `%s`"
+               name)
+      | None ->
+          let fallback =
+            match requirements_default_permissions with
+            | Some _ as fallback -> fallback
+            | None ->
+                if is_allowed ":workspace" && is_allowed ":read-only"
+                then Some ":workspace"
+                else None
+          in
+          (match fallback with
+          | None ->
+              Error
+                "requirements.toml default_permissions must be set \
+                 unless allowed_permission_profiles allows both \
+                 `:workspace` and `:read-only`"
+          | Some fallback ->
+              if not (is_allowed fallback) then
+                Error
+                  (Printf.sprintf
+                     "requirements.toml default_permissions `%s` \
+                      must be allowed by allowed_permission_profiles"
+                     fallback)
+              else
+                (match selected_permissions with
+                | None -> Ok (Some fallback, [])
+                | Some selected ->
+                    if is_allowed selected then
+                      Ok (Some selected, [])
+                    else
+                      Ok
+                        ( Some fallback,
+                          [ Printf.sprintf
+                              "Configured value for \
+                               `permission_profile` is disallowed by \
+                               requirements; falling back from `%s` \
+                               to required value `%s`."
+                              selected fallback ] ))))
+
 (* ---- pass 15: profile extraction supply ----
    Root maps its effective-config TOML onto profile_toml_value
    (a mechanical recursive map) and calls
@@ -1085,7 +1354,7 @@ let merge_defined_profiles parent child =
    merged network/credential fields for proxy startup and
    credential-file rules. *)
 let resolve_defined_profile ~defined_profiles name =
-  match defined_profiles with
+  match retained_defined_profiles defined_profiles with
   | None ->
       Error "default_permissions requires a `[permissions]` table"
   | Some profiles ->
@@ -1142,7 +1411,7 @@ let permission_profile_launch ?home_dir ~cwd ~defined_profiles name =
     | None -> Sys.getenv_opt "HOME"
   in
   match
-    match defined_profiles with
+    match retained_defined_profiles defined_profiles with
     | Some profiles ->
         permissions_reserved_name_error (List.map fst profiles)
     | None -> None
@@ -1486,9 +1755,15 @@ type debug_sandbox_launch_resolution = {
   (* Bare upstream error wording; root renders "Error: %s"
      exit 1 (verdict 447). *)
   resolution_error : string option;
+  (* Startup warnings in upstream order (requirements
+     fallback, then profile compile warnings); root appends
+     to startup_warnings, the arm does not print them. *)
+  resolution_warnings : string list;
 }
 
-let resolve_debug_sandbox_launch ?home_dir ~cwd ~state_present
+let resolve_debug_sandbox_launch ?home_dir
+    ?requirements_allowed_permission_profiles
+    ?requirements_default_permissions ~cwd ~state_present
     ~config_uses_permission_profiles ~cli_sandbox_mode_override
     ~harness_sandbox_mode ~effective_sandbox_mode
     ~effective_default_permissions ~layers
@@ -1500,15 +1775,49 @@ let resolve_debug_sandbox_launch ?home_dir ~cwd ~state_present
     resolve_permission_config_selection ~harness_sandbox_mode
       ~effective_sandbox_mode ~effective_default_permissions layers
   in
+  let retained = retained_defined_profiles defined_profiles in
   let defined_profile_count =
-    match defined_profiles with
-    | None -> 0
+    match retained with None -> 0 | Some profiles -> List.length profiles
+  in
+  (* Config-build order (pass 17): reserved-name validation
+     over the retained catalog, then requirements catalog /
+     fallback selection, then the profiles gate. When the
+     requirements inputs are supplied they decide
+     selected_profile_id / force here; otherwise root's
+     precomputed values stand. *)
+  let reserved_error =
+    match retained with
     | Some profiles ->
-        List.length
-          (List.filter
-             (fun (_, profile) ->
-               not (profile_is_credentials_only profile))
-             profiles)
+        permissions_reserved_name_error (List.map fst profiles)
+    | None -> None
+  in
+  let requirements_result =
+    if
+      requirements_allowed_permission_profiles = None
+      && requirements_default_permissions = None
+    then Ok (selected_profile_id, [])
+    else
+      requirements_profile_selection
+        ~allowed_permission_profiles:
+          requirements_allowed_permission_profiles
+        ~requirements_default_permissions
+        ~selected_permissions:selected_profile_id
+        ~defined_profile_names:
+          (match retained with
+          | Some profiles -> List.map fst profiles
+          | None -> [])
+  in
+  let selected_profile_id, requirements_warnings, requirements_error =
+    match requirements_result with
+    | Ok (selected, warnings) -> (selected, warnings, None)
+    | Error error -> (selected_profile_id, [], Some error)
+  in
+  let requirements_force_profile_selection =
+    if
+      requirements_allowed_permission_profiles = None
+      && requirements_default_permissions = None
+    then requirements_force_profile_selection
+    else requirements_allowed_permission_profiles <> None
   in
   let decision =
     decide_debug_sandbox_launch ~state_present
@@ -1516,16 +1825,23 @@ let resolve_debug_sandbox_launch ?home_dir ~cwd ~state_present
       ~requirements_force_profile_selection ~selected_profile_id
       ~selection
   in
-  let result launch merged error =
+  let result ?(warnings = requirements_warnings) launch merged error =
     { resolution_decision = decision; resolution_launch = launch;
-      resolution_merged_profile = merged; resolution_error = error }
+      resolution_merged_profile = merged; resolution_error = error;
+      resolution_warnings = warnings }
   in
-  (* The gate is a config-load error: it fires even with a
-     sandbox state, before any launch. *)
+  (* Config-load errors fire even with a sandbox state,
+     before any launch, in build order. *)
   match
-    permissions_profiles_gate_error_for_selection
-      ~defined_profile_count ~selected_profile_id ~selection
-      ~requirements_force_profile_selection
+    match reserved_error with
+    | Some _ as error -> error
+    | None -> (
+        match requirements_error with
+        | Some _ as error -> error
+        | None ->
+            permissions_profiles_gate_error_for_selection
+              ~defined_profile_count ~selected_profile_id ~selection
+              ~requirements_force_profile_selection)
   with
   | Some error -> result None None (Some error)
   | None -> (
@@ -1569,19 +1885,23 @@ let resolve_debug_sandbox_launch ?home_dir ~cwd ~state_present
             | Debug_launch_profile name -> name
             | _ -> implicit_builtin_name
           in
+          let merged =
+            if List.mem name built_in_permission_profiles then None
+            else
+              match resolve_defined_profile ~defined_profiles name with
+              | Ok profile -> Some profile
+              | Error _ -> None
+          in
+          let warnings =
+            requirements_warnings
+            @ (match merged with
+              | Some profile ->
+                  profile_compile_warnings ~profile_name:name profile
+              | None -> [])
+          in
           (match
              permission_profile_launch ?home_dir ~cwd ~defined_profiles
                name
            with
-          | Error error -> result None None (Some error)
-          | Ok launch ->
-              let merged =
-                if List.mem name built_in_permission_profiles then None
-                else
-                  match
-                    resolve_defined_profile ~defined_profiles name
-                  with
-                  | Ok profile -> Some profile
-                  | Error _ -> None
-              in
-              result (Some launch) merged None))
+          | Error error -> result ~warnings None None (Some error)
+          | Ok launch -> result ~warnings (Some launch) merged None))

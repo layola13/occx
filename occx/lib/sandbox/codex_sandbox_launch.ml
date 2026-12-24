@@ -226,9 +226,33 @@ let access_covers requested granted =
   | I.Write -> I.access_can_write requested
   | I.Deny -> false
 
+(* Lexical PathBuf join normalization: `.` components drop and
+   `..` pops the previous component (project_roots subpaths
+   like "." or "../outside" in policy_transforms_tests). *)
+let normalize_lexical_path path =
+  let absolute = is_absolute path in
+  let parts =
+    List.fold_left
+      (fun acc part ->
+        match part with
+        | "" | "." -> acc
+        | ".." -> (
+            match acc with
+            | _ :: rest when absolute -> rest
+            | ".." :: _ | [] -> if absolute then acc else ".." :: acc
+            | _ :: rest -> rest)
+        | part -> part :: acc)
+      [] (String.split_on_char '/' path)
+    |> List.rev
+  in
+  let joined = String.concat "/" parts in
+  if absolute then "/" ^ joined
+  else if joined = "" then "."
+  else joined
+
 let resolve_permission_path path context =
   match path with
-  | Fs_path path -> Some path
+  | Fs_path path -> Some (normalize_lexical_path path)
   | Fs_glob _ -> None
   | Fs_special Root -> Some "/"
   | Fs_special (Project_roots subpath) -> (
@@ -236,7 +260,7 @@ let resolve_permission_path path context =
       | [] -> None
       | root :: _ -> (
           match subpath with
-          | Some subpath -> Some (join root subpath)
+          | Some subpath -> Some (normalize_lexical_path (join root subpath))
           | None -> Some root))
   | Fs_special Tmpdir -> (
       match context.temporary_directories with
@@ -358,7 +382,7 @@ let materialize_cwd_dependent_entry entry context =
                path =
                  Fs_glob
                    (if is_absolute pattern then pattern
-                    else join context.cwd pattern) })
+                    else normalize_lexical_path (join context.cwd pattern)) })
   | Fs_path _ | Fs_special _ -> Some entry
 
 let materialized_path_entry entry path = { entry with path = Fs_path path }
@@ -565,18 +589,78 @@ type fs_policy = {
   glob_scan_max_depth : int option;
 }
 
-let has_full_disk_write_access policy =
-  policy.kind = Unrestricted
-  || List.exists
+(* has_full_disk_*_access (protocol permissions.rs): a root
+   grant is full only without narrowing entries -- a deny/read
+   carveout under a writable root (root_write_policy_with_
+   carveouts_still_uses_platform_sandbox), a deny glob, or a
+   denied-read restriction under a readable root. A same-target
+   write override at higher access un-narrows its entry. *)
+let fs_paths_share_target left right =
+  match (left, right) with
+  | Fs_path a, Fs_path b -> a = b
+  | Fs_special a, Fs_special b -> a = b
+  | Fs_path path, Fs_special Root | Fs_special Root, Fs_path path ->
+      path = "/"
+  | Fs_path path, Fs_special Slash_tmp | Fs_special Slash_tmp, Fs_path path ->
+      path = "/tmp"
+  | Fs_glob a, Fs_glob b -> a = b
+  | _ -> false
+
+let has_same_target_write_override entries (entry : fs_entry) =
+  List.exists
+    (fun (candidate : fs_entry) ->
+      I.access_can_write candidate.access
+      && candidate.access > entry.access
+      && fs_paths_share_target candidate.path entry.path)
+    entries
+
+let has_write_narrowing_entries policy =
+  policy.kind = Restricted
+  && List.exists
        (fun (entry : fs_entry) ->
-         is_root_entry entry && I.access_can_write entry.access)
+         if I.access_can_write entry.access then false
+         else
+           match entry.path with
+           | Fs_path _ ->
+               not (has_same_target_write_override policy.entries entry)
+           | Fs_glob _ -> true
+           | Fs_special Root -> entry.access = I.Deny
+           | Fs_special (Inherited_metadata _) -> true
+           | Fs_special (Minimal | Unknown_special _) -> false
+           | Fs_special _ ->
+               not (has_same_target_write_override policy.entries entry))
        policy.entries
 
-let has_full_disk_read_access policy =
-  policy.kind = Unrestricted
-  || List.exists
-       (fun (entry : fs_entry) -> is_root_entry entry && I.access_can_read entry.access)
+let has_denied_read_restrictions policy =
+  policy.kind = Restricted
+  && List.exists
+       (fun (entry : fs_entry) ->
+         entry.access = I.Deny
+         &&
+         match entry.path with
+         | Fs_special (Inherited_metadata _) -> false
+         | _ -> true)
        policy.entries
+
+let has_full_disk_write_access policy =
+  match policy.kind with
+  | Unrestricted | External_sandbox -> true
+  | Restricted ->
+      List.exists
+        (fun (entry : fs_entry) ->
+          is_root_entry entry && I.access_can_write entry.access)
+        policy.entries
+      && not (has_write_narrowing_entries policy)
+
+let has_full_disk_read_access policy =
+  match policy.kind with
+  | Unrestricted | External_sandbox -> true
+  | Restricted ->
+      List.exists
+        (fun (entry : fs_entry) ->
+          is_root_entry entry && I.access_can_read entry.access)
+        policy.entries
+      && not (has_denied_read_restrictions policy)
 
 let merge_file_system_policy_with_additional (policy : fs_policy)
     (additional : file_system_permissions) =

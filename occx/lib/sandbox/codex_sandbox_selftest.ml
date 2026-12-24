@@ -2702,6 +2702,718 @@ let () =
         = 13
      && Codex_managed_proxy_bridge.errno_of_unix_error Unix.ENOTDIR
         = 20);
+  check "pass17 launch supply: cred-only retain/warnings/requirements"
+    (let open Codex_debug_sandbox_command in
+     let cred_only =
+       { empty_defined_permission_profile with
+         profile_credentials_mask_files = Some true }
+     in
+     let defined =
+       Some
+         [ ("cred", cred_only);
+           ( ":reserved-cred",
+             { cred_only with profile_credentials_mask_files = Some false } );
+           ( "p",
+             { empty_defined_permission_profile with
+               profile_filesystem =
+                 [ (":bogus", "read"); ("/abs/**", "none");
+                   ("/abs/*.txt", "write") ] } ) ]
+     in
+     (* merge_managed retain: credentials-only profiles do not
+        resolve, extend, or trip the reserved-name check (tree;
+        oracle gate/default shapes are drift 452) *)
+     resolve_defined_profile ~defined_profiles:defined "cred"
+     = Error "default_permissions refers to undefined profile `cred`"
+     && (match
+           permission_profile_launch ~cwd:"/ws" ~defined_profiles:defined
+             "p"
+         with
+        | Error _ -> true (* rw glob error, not reserved-name *)
+        | Ok _ -> false)
+     && retained_defined_profiles defined
+        = Some
+            [ ( "p",
+                { empty_defined_permission_profile with
+                  profile_filesystem =
+                    [ (":bogus", "read"); ("/abs/**", "none");
+                      ("/abs/*.txt", "write") ] } ) ]
+     (* compile startup warnings in upstream order: unsupported
+        rw glob, unbounded ** deny, unknown special; missing
+        entries only when no filesystem entries at all *)
+     && profile_compile_warnings ~profile_name:"p"
+          { empty_defined_permission_profile with
+            profile_filesystem_present = true;
+            profile_filesystem =
+              [ (":bogus", "read"); ("/abs/**", "none");
+                ("/abs/*.txt", "write") ] }
+        = [ "Filesystem glob `/abs/*.txt` uses `read` or `write` \
+             access, which is not fully supported by this \
+             platform's sandboxing. Use an exact path or trailing \
+             `/**` subtree rule instead. `deny` globs are supported.";
+            "Filesystem deny-read glob `/abs/**` uses `**`. \
+             Non-macOS sandboxing does not support unbounded `**` \
+             natively; set `glob_scan_max_depth` in this \
+             filesystem profile to cap Linux glob expansion and \
+             silence this warning, or enumerate explicit depths \
+             such as `*.env`, `*/*.env`, and `*/*/*.env`." ]
+     (* BTree compile order: the rw-glob error at /abs/*.txt
+        stops compilation before :bogus warns *)
+     && profile_compile_warnings ~profile_name:"p"
+          { empty_defined_permission_profile with
+            profile_filesystem_present = true;
+            profile_filesystem = [ (":bogus", "read") ] }
+        = [ "Configured filesystem path `:bogus` is not recognized \
+             by this version of Codex and will be ignored. Upgrade \
+             Codex if this path is required." ]
+     && profile_compile_warnings ~profile_name:"empty"
+          empty_defined_permission_profile
+        = [ "Permissions profile `empty` does not define any \
+             recognized filesystem entries for this version of \
+             Codex. Filesystem access will remain restricted. \
+             Upgrade Codex if this profile expects filesystem \
+             permissions." ]
+     && profile_compile_warnings ~profile_name:"p"
+          { empty_defined_permission_profile with
+            profile_filesystem_present = true;
+            profile_glob_scan_max_depth = Some 3;
+            profile_filesystem = [ ("/abs/**", "none") ];
+            profile_scoped_filesystem = [ (":bogus", "inner", "read") ] }
+        = [ "Configured filesystem path `:bogus` with nested entry \
+             `inner` is not recognized by this version of Codex \
+             and will be ignored. Upgrade Codex if this path is \
+             required." ]
+     (* requirements catalog + fallback selection, verbatim *)
+     && requirements_profile_selection
+          ~allowed_permission_profiles:
+            (Some [ (":workspace", true); (":read-only", true) ])
+          ~requirements_default_permissions:None
+          ~selected_permissions:(Some ":danger-full-access")
+          ~defined_profile_names:[ "p" ]
+        = Ok
+            ( Some ":workspace",
+              [ "Configured value for `permission_profile` is \
+                 disallowed by requirements; falling back from \
+                 `:danger-full-access` to required value \
+                 `:workspace`." ] )
+     && requirements_profile_selection
+          ~allowed_permission_profiles:(Some [ ("p", true) ])
+          ~requirements_default_permissions:None
+          ~selected_permissions:None ~defined_profile_names:[ "p" ]
+        = Error
+            "requirements.toml default_permissions must be set \
+             unless allowed_permission_profiles allows both \
+             `:workspace` and `:read-only`"
+     && requirements_profile_selection
+          ~allowed_permission_profiles:None
+          ~requirements_default_permissions:(Some "p")
+          ~selected_permissions:None ~defined_profile_names:[ "p" ]
+        = Error
+            "requirements.toml default_permissions requires \
+             allowed_permission_profiles"
+     && requirements_profile_selection
+          ~allowed_permission_profiles:(Some [ ("nosuch", true) ])
+          ~requirements_default_permissions:(Some "nosuch")
+          ~selected_permissions:None ~defined_profile_names:[ "p" ]
+        = Error
+            "requirements.toml allowed_permission_profiles refers \
+             to undefined profile `nosuch`"
+     && requirements_profile_selection
+          ~allowed_permission_profiles:
+            (Some [ (":workspace", true); ("p", false) ])
+          ~requirements_default_permissions:(Some "p")
+          ~selected_permissions:None ~defined_profile_names:[ "p" ]
+        = Error
+            "requirements.toml default_permissions `p` must be \
+             allowed by allowed_permission_profiles"
+     && requirements_profile_selection
+          ~allowed_permission_profiles:None
+          ~requirements_default_permissions:None
+          ~selected_permissions:(Some "p")
+          ~defined_profile_names:[ "p" ]
+        = Ok (Some "p", []));
+  (* --- unit-test surface scan: upstream sandboxing
+     policy_transforms_tests (34) / violation_tests (9) /
+     linux_tests (5), linux-sandbox seccomp_tests mode
+     selection, execpolicy amend tests (6). Assertion
+     semantics only; windows-cfg cases stay platform. --- *)
+  let module L = Codex_sandbox_launch in
+  let module I = Codex_sandbox_integrity in
+  let ent path access : L.fs_entry = { L.path; access } in
+  let prof ?(network = None) ?(depth = None) entries :
+      L.additional_permissions =
+    { L.network;
+      file_system = Some { L.entries; glob_scan_max_depth = depth } }
+  in
+  let ctx ?(home = None) ?(tmpdirs = None) cwd : L.policy_context =
+    { L.cwd;
+      workspace_roots = [ cwd ];
+      user_home_dir = home;
+      temporary_directories = tmpdirs;
+      convention = L.Posix }
+  in
+  let root_w = ent (L.Fs_special L.Root) I.Write in
+  let pol entries : L.fs_policy =
+    { L.kind = L.Restricted; entries; glob_scan_max_depth = None }
+  in
+  check "unit policy_transforms: should_require + normalize"
+    (L.should_require_platform_sandbox (pol [ root_w ]) L.Network_enabled
+       ~has_managed_network_requirements:false
+     = false
+     && L.should_require_platform_sandbox
+          (pol [ root_w; ent (L.Fs_path "/ws/blocked") I.Deny ])
+          L.Network_enabled ~has_managed_network_requirements:false
+        = true
+     && L.should_require_platform_sandbox (pol [ root_w ])
+          L.Network_restricted ~has_managed_network_requirements:false
+        = true
+     && L.normalize_additional_permissions
+          (prof
+             ~network:(Some { L.enabled = Some true })
+             [ ent (L.Fs_path "/tmp/x") I.Read;
+               ent (L.Fs_path "/tmp/x") I.Write ])
+        = Ok
+            (prof
+               ~network:(Some { L.enabled = Some true })
+               [ ent (L.Fs_path "/tmp/x") I.Read;
+                 ent (L.Fs_path "/tmp/x") I.Write ])
+     && L.normalize_additional_permissions
+          (prof [ ent (L.Fs_path "C:/workspace/out") I.Write ])
+        = Ok (prof [ ent (L.Fs_path "C:/workspace/out") I.Write ])
+     && (match
+           L.normalize_additional_permissions_with_context
+             (prof [ ent (L.Fs_path "C:/workspace/out") I.Write ])
+             (ctx "/workspace")
+         with
+        | Error _ -> true
+        | Ok _ -> false)
+     && L.normalize_additional_permissions
+          (prof [ ent (L.Fs_glob "**/*.env") I.Read ])
+        = Error "glob file system permissions only support deny-read entries"
+     && L.normalize_additional_permissions
+          (prof ~depth:(Some 2) [ ent (L.Fs_glob "**/*.env") I.Deny ])
+        = Ok (prof ~depth:(Some 2) [ ent (L.Fs_glob "**/*.env") I.Deny ])
+     && L.normalize_additional_permissions
+          { L.network = Some { L.enabled = None };
+            file_system = Some { L.entries = []; glob_scan_max_depth = None } }
+        = Ok { L.network = None; file_system = None });
+  check "unit policy_transforms: materialize authority + tmpdir"
+    (let cwd = "/ws" in
+     let home = "/home/u" in
+     let requested =
+       prof ~depth:(Some 3)
+         [ ent (L.Fs_special (L.Project_roots (Some "."))) I.Write;
+           ent (L.Fs_special (L.Project_roots (Some "private"))) I.Deny;
+           ent (L.Fs_special (L.Project_roots (Some "readonly"))) I.Read;
+           ent
+             (L.Fs_special (L.Project_roots (Some "private/reopened")))
+             I.Write;
+           ent (L.Fs_path "/ws/private/reopened") I.Write;
+           ent (L.Fs_glob "**/*.env") I.Deny;
+           ent (L.Fs_glob "~") I.Deny;
+           ent (L.Fs_glob "~/private/*.env") I.Deny ]
+     in
+     L.materialize_additional_permissions_with_context requested
+       (ctx ~home:(Some home) cwd)
+     = Ok
+         (prof ~depth:(Some 3)
+            [ ent (L.Fs_path "/ws") I.Write;
+              ent (L.Fs_path "/ws/private") I.Deny;
+              ent (L.Fs_path "/ws/readonly") I.Read;
+              ent (L.Fs_path "/ws/private/reopened") I.Write;
+              ent (L.Fs_glob "/ws/**/*.env") I.Deny;
+              ent (L.Fs_glob "/home/u") I.Deny;
+              ent (L.Fs_glob "/home/u/private/*.env") I.Deny ])
+     && L.materialize_additional_permissions_with_context
+          (prof
+             [ ent (L.Fs_path "/workspace") I.Write;
+               ent (L.Fs_special L.Tmpdir) I.Deny ])
+          (ctx ~tmpdirs:(Some []) "/workspace")
+        = Ok (prof [ ent (L.Fs_path "/workspace") I.Write ]));
+  check "unit policy_transforms: intersect grants"
+    (let cwd = "/tmp/pt/project" in
+     let proj = ent (L.Fs_special (L.Project_roots None)) I.Write in
+     L.intersect_permission_profiles_with_context (prof [ proj ])
+       (prof [ ent (L.Fs_path (cwd ^ "/child")) I.Write ]) (ctx cwd)
+     = prof [ ent (L.Fs_path (cwd ^ "/child")) I.Write ]
+     && L.intersect_permission_profiles_with_context (prof [ proj ])
+          (prof [ proj ]) (ctx "/tmp/pt/request-cwd")
+        = prof [ ent (L.Fs_path "/tmp/pt/request-cwd") I.Write ]
+     && L.intersect_permission_profiles_with_context
+          (prof [ proj; ent (L.Fs_path "/tmp/pt/cwd") I.Write ])
+          (prof [ proj; ent (L.Fs_path "/tmp/pt/cwd") I.Write ])
+          (ctx "/tmp/pt/cwd")
+        = prof [ ent (L.Fs_path "/tmp/pt/cwd") I.Write ]
+     && L.intersect_permission_profiles_with_context
+          (prof [ ent (L.Fs_path (cwd ^ "/child")) I.Write ])
+          (prof [ proj ]) (ctx cwd)
+        = { L.network = None; file_system = None }
+     && L.intersect_permission_profiles_with_context
+          (prof [ ent (L.Fs_path cwd) I.Read ])
+          { L.network = None; file_system = None } (ctx cwd)
+        = { L.network = None; file_system = None }
+     && L.intersect_permission_profiles_with_context
+          (prof
+             [ root_w;
+               ent
+                 (L.Fs_special (L.Project_roots (Some "../outside")))
+                 I.Read ])
+          (prof [ ent (L.Fs_path "/tmp/pt/outside/child") I.Write ])
+          (ctx cwd)
+        = { L.network = None; file_system = None });
+  check "unit policy_transforms: intersect deny retention"
+    (let cwd = "/tmp/pt/request-cwd" in
+     let proj_w = ent (L.Fs_special (L.Project_roots None)) I.Write in
+     let proj_d = ent (L.Fs_special (L.Project_roots None)) I.Deny in
+     L.intersect_permission_profiles_with_context
+       (prof [ root_w; proj_d ]) (prof [ root_w; proj_d ]) (ctx cwd)
+     = prof [ root_w; ent (L.Fs_path cwd) I.Deny ]
+     && L.intersect_permission_profiles_with_context
+          (prof
+             ~network:(Some { L.enabled = Some true })
+             [ proj_w; ent (L.Fs_path (cwd ^ "/secret")) I.Deny ])
+          { L.network = Some { L.enabled = Some true }; file_system = None }
+          (ctx cwd)
+        = { L.network = Some { L.enabled = Some true }; file_system = None }
+     && L.intersect_permission_profiles_with_context
+          (prof ~depth:(Some 2)
+             [ proj_w; ent (L.Fs_glob "**/*.env") I.Deny ])
+          (prof [ ent (L.Fs_path (cwd ^ "/.env")) I.Write ]) (ctx cwd)
+        = { L.network = None; file_system = None }
+     && L.intersect_permission_profiles_with_context
+          (prof ~depth:(Some 2)
+             [ proj_w; ent (L.Fs_glob "**/*.env") I.Deny ])
+          (prof ~depth:(Some 2)
+             [ proj_w; ent (L.Fs_glob "**/*.env") I.Deny ])
+          (ctx cwd)
+        = prof ~depth:(Some 2)
+            [ ent (L.Fs_path cwd) I.Write;
+              ent (L.Fs_glob (cwd ^ "/**/*.env")) I.Deny ]
+     && (let write = ent (L.Fs_special L.Tmpdir) I.Write in
+         let deny = ent (L.Fs_path "/tmp/private") I.Deny in
+         let grant = prof [ write ] in
+         let grant_deny = prof [ write; deny ] in
+         let c = ctx "/workspace" in
+         L.intersect_permission_profiles_with_context grant_deny grant c
+         = grant_deny
+         && L.intersect_permission_profiles_with_context grant grant_deny c
+            = grant_deny
+         && L.intersect_permission_profiles_with_context grant_deny
+              grant_deny c
+            = grant_deny)
+     && (let grant = ent (L.Fs_path "/fooX") I.Write in
+         let deny = ent (L.Fs_glob "/foo*/*") I.Deny in
+         L.intersect_permission_profiles_with_context
+           (prof [ grant; deny ]) (prof [ grant ]) (ctx "/workspace")
+         = prof [ grant; deny ])
+     && (let grant = ent (L.Fs_path "/tmp/pt") I.Write in
+         let deny = ent (L.Fs_path "/tmp/pt/private-\xff") I.Deny in
+         L.intersect_permission_profiles_with_context
+           (prof [ grant; deny ]) (prof [ grant ]) (ctx "/tmp/pt")
+         = prof [ grant; deny ]));
+  check "unit policy_transforms: glob depth + merge/effective"
+    (let cwd = "/tmp/pt" in
+     let deny = ent (L.Fs_glob "**/*.env") I.Deny in
+     let materialized_deny = ent (L.Fs_glob (cwd ^ "/**/*.env")) I.Deny in
+     L.intersect_permission_profiles_with_context
+       (prof ~depth:(Some 2) [ root_w; deny ])
+       (prof ~depth:(Some 4) [ root_w; deny ]) (ctx cwd)
+     = prof ~depth:(Some 4) [ root_w; materialized_deny ]
+     && L.intersect_permission_profiles_with_context
+          (prof ~depth:(Some 2) [ root_w; deny ])
+          (prof [ root_w; deny ]) (ctx cwd)
+        = prof [ root_w; materialized_deny ]
+     && (let base =
+           pol
+             [ ent (L.Fs_special L.Root) I.Read;
+               ent (L.Fs_path "/tmp/pt/denied") I.Deny ]
+         in
+         let merged =
+           L.merge_file_system_policy_with_additional base
+             { L.entries = [ ent (L.Fs_path "/tmp/pt/allowed") I.Read ];
+               glob_scan_max_depth = None }
+         in
+         List.mem (ent (L.Fs_path "/tmp/pt/denied") I.Deny) merged.L.entries
+         && List.mem (ent (L.Fs_path "/tmp/pt/allowed") I.Read)
+              merged.L.entries
+         && L.effective_file_system_sandbox_policy base None = base
+         && List.mem (ent (L.Fs_path "/tmp/pt/allowed") I.Write)
+              (L.effective_file_system_sandbox_policy base
+                 (Some (prof [ ent (L.Fs_path "/tmp/pt/allowed") I.Write ])))
+                .L.entries)
+     && L.merge_file_system_policy_with_additional (pol [ root_w ])
+          { L.entries = [ deny ]; glob_scan_max_depth = Some 2 }
+        = { L.kind = L.Restricted;
+            entries = [ root_w; deny ];
+            glob_scan_max_depth = Some 2 });
+  check "unit violation: upstream denial classification"
+    (let module M = Codex_sandbox_manager in
+     let out exit_code stdout stderr aggregated : M.exec_output =
+       { M.exit_code; stdout; stderr; aggregated_output = aggregated }
+     in
+     List.for_all
+       (fun keyword ->
+         let o = out 1 "" keyword "" in
+         M.sandbox_denial_detect M.Linux_seccomp o <> None
+         && M.is_likely_executor_managed_sandbox_denied o)
+       [ "operation not permitted"; "permission denied";
+         "read-only file system"; "seccomp"; "sandbox"; "landlock";
+         "failed to write file" ]
+     && List.for_all
+          (fun keyword ->
+            match M.sandbox_denial_detect M.Linux_seccomp (out 1 "" keyword "") with
+            | Some d ->
+                d.M.backend = "linux_sandbox" && d.M.reason = "policy_denied"
+                && M.sandbox_denial_denied_path d = None
+            | None -> false)
+          [ "seccomp"; "sandbox"; "landlock" ]
+     && List.for_all
+          (fun o ->
+            M.sandbox_denial_detect M.Linux_seccomp o = None
+            && not (M.is_likely_executor_managed_sandbox_denied o))
+          [ out 1 "" "" ""; out 127 "" "command not found" "";
+            out 0 "" "Operation not permitted" "" ]
+     && M.sandbox_denial_detect M.Linux_seccomp
+          (out 127 "" "Permission denied" "")
+        <> None
+     && (let o =
+           out 0 "" ""
+             "CODEX_NETWORK_POLICY_DECISION {\"decision\":\"ask\"}"
+         in
+         M.sandbox_denial_detect M.None_type o = None
+         && M.sandbox_denial_detect M.Linux_seccomp o = None)
+     && List.for_all
+          (fun path ->
+            match
+              M.sandbox_denial_detect M.Macos_seatbelt
+                (out 1 "" ("bash: " ^ path ^ ": Operation not permitted") "")
+            with
+            | Some d ->
+                d.M.backend = "seatbelt"
+                && d.M.reason = "operation_not_permitted"
+                && M.sandbox_denial_denied_path d = Some path
+            | None -> false)
+          [ "/private/tmp/denied"; "/private/tmp/\xc4\xb0-denied" ]
+     && (match
+           M.sandbox_denial_detect M.Macos_seatbelt
+             (out 101 "" ""
+                "cargo failed: Read-only file system when writing target")
+         with
+        | Some d ->
+            d.M.reason = "read_only_file_system"
+            && M.sandbox_denial_denied_path d = None
+        | None -> false)
+     && (match
+           M.sandbox_denial_detect M.Macos_seatbelt
+             (out 1 "bash: /private/tmp/denied: Permission denied"
+                "unrelated warning" "bash: /other: Operation not permitted")
+         with
+        | Some d ->
+            d.M.reason = "permission_denied"
+            && M.sandbox_denial_denied_path d = Some "/private/tmp/denied"
+        | None -> false)
+     && (let o = out (128 + 31) "" "" "" in
+         (not (M.is_likely_executor_managed_sandbox_denied o))
+         && M.sandbox_denial_detect M.Macos_seatbelt o = None
+         && (match M.sandbox_denial_detect M.Linux_seccomp o with
+            | Some d ->
+                d.M.backend = "linux_sandbox" && d.M.reason = "sigsys"
+                && M.sandbox_denial_denied_path d = None
+            | None -> false))
+     && M.sandbox_denial_detect M.None_type
+          (out 1 "" "Operation not permitted" "")
+        = None);
+  check "unit seccomp mode selection + linux args/wsl1"
+    (let module S = Codex_seccomp in
+     S.should_install_network_seccomp ~network_enabled:true
+       ~allow_network_for_proxy:true
+     && not
+          (S.should_install_network_seccomp ~network_enabled:true
+             ~allow_network_for_proxy:false)
+     && S.should_install_network_seccomp ~network_enabled:false
+          ~allow_network_for_proxy:false
+     && S.should_install_network_seccomp ~network_enabled:false
+          ~allow_network_for_proxy:true
+     && S.network_seccomp_mode ~network_enabled:true
+          ~allow_network_for_proxy:true ~proxy_routing:(Some S.Explicit)
+        = Some (S.Proxy_routed S.Explicit)
+     && S.network_seccomp_mode ~network_enabled:false
+          ~allow_network_for_proxy:false ~proxy_routing:None
+        = Some S.Restricted
+     && S.network_seccomp_mode ~network_enabled:true
+          ~allow_network_for_proxy:false ~proxy_routing:None
+        = None
+     && (let args mode =
+           L.create_linux_sandbox_command_args ~command:[ "/bin/true" ]
+             ~command_cwd:"/tmp/link" ~permission_profile_json:"{}"
+             ~sandbox_policy_cwd:"/tmp" mode
+         in
+         let has_pair a b l =
+           let rec go = function
+             | x :: (y :: _ as rest) -> (x = a && y = b) || go rest
+             | _ -> false
+           in
+           go l
+         in
+         (not
+            (List.mem "--use-legacy-landlock"
+               (args
+                  (L.linux_sandbox_mode_resolve ~use_legacy_landlock:false
+                     ~managed_network_json:None))))
+         && List.mem "--use-legacy-landlock"
+              (args
+                 (L.linux_sandbox_mode_resolve ~use_legacy_landlock:true
+                    ~managed_network_json:None))
+         && (let managed =
+               args
+                 (L.linux_sandbox_mode_resolve ~use_legacy_landlock:true
+                    ~managed_network_json:(Some "{\"loopback_ports\":[8123]}"))
+             in
+             has_pair "--managed-network" "{\"loopback_ports\":[8123]}"
+               managed
+             && not (List.mem "--use-legacy-landlock" managed))
+         && has_pair "--permission-profile" "{}"
+              (args L.Legacy_landlock_mode)
+         && has_pair "--command-cwd" "/tmp/link" (args L.Legacy_landlock_mode))
+     && (let read_only = pol [ ent (L.Fs_special L.Root) I.Read ] in
+         let disabled : L.fs_policy =
+           { L.kind = L.Unrestricted; entries = []; glob_scan_max_depth = None }
+         in
+         (match
+            L.linux_mode_ensure_supported_on_wsl1
+              (L.Bubblewrap_mode { managed_network_json = None }) read_only
+          with
+         | Error _ -> true
+         | Ok () -> false)
+         && (match
+               L.linux_mode_ensure_supported_on_wsl1
+                 (L.linux_sandbox_mode_resolve ~use_legacy_landlock:true
+                    ~managed_network_json:(Some "{}"))
+                 disabled
+             with
+            | Error _ -> true
+            | Ok () -> false)
+         && L.linux_mode_ensure_supported_on_wsl1
+              (L.Bubblewrap_mode { managed_network_json = None }) disabled
+            = Ok ()
+         && L.linux_mode_ensure_supported_on_wsl1 L.Legacy_landlock_mode
+              read_only
+            = Ok ()));
+  check "unit execpolicy amend: upstream append semantics"
+    (let module E = Codex_execpolicy in
+     let base =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-sandbox-amend-%d" (Unix.getpid ()))
+     in
+     let read path =
+       let ic = open_in_bin path in
+       let s = really_input_string ic (in_channel_length ic) in
+       close_in ic;
+       s
+     in
+     let write path s =
+       let oc = open_out_bin path in
+       output_string oc s;
+       close_out oc
+     in
+     let mkdir_p path =
+       let rec go p =
+         if p <> "/" && p <> "." && not (Sys.file_exists p) then begin
+           go (Filename.dirname p);
+           Unix.mkdir p 0o755
+         end
+       in
+       go path
+     in
+     let case name seed append expected =
+       let dir = Filename.concat base name in
+       let path = Filename.concat (Filename.concat dir "rules") "default.rules" in
+       (match seed with
+       | Some s ->
+           mkdir_p (Filename.dirname path);
+           write path s
+       | None -> ());
+       append path = Ok () && read path = expected
+     in
+     let echo_rule =
+       "prefix_rule(pattern=[\"echo\", \"Hello, world!\"], decision=\"allow\")\n"
+     in
+     let ls_rule = "prefix_rule(pattern=[\"ls\"], decision=\"allow\")\n" in
+     case "create" None
+       (fun path ->
+         E.blocking_append_allow_prefix_rule ~policy_path:path
+           [ "echo"; "Hello, world!" ])
+       echo_rule
+     && case "no-dup-newline" (Some ls_rule)
+          (fun path ->
+            E.blocking_append_allow_prefix_rule ~policy_path:path
+              [ "echo"; "Hello, world!" ])
+          (ls_rule ^ echo_rule)
+     && case "insert-newline"
+          (Some "prefix_rule(pattern=[\"ls\"], decision=\"allow\")")
+          (fun path ->
+            E.blocking_append_allow_prefix_rule ~policy_path:path
+              [ "echo"; "Hello, world!" ])
+          (ls_rule ^ echo_rule)
+     && case "network" None
+          (fun path ->
+            E.blocking_append_network_rule ~policy_path:path
+              ~host:"Api.GitHub.com" ~protocol:E.Https ~decision:E.Allow
+              ~justification:
+                (Some "Allow https_connect access to api.github.com"))
+          "network_rule(host=\"api.github.com\", protocol=\"https\", \
+           decision=\"allow\", justification=\"Allow https_connect access \
+           to api.github.com\")\n"
+     && case "prefix-and-network" None
+          (fun path ->
+            match
+              E.blocking_append_allow_prefix_rule ~policy_path:path [ "curl" ]
+            with
+            | Error _ as e -> e
+            | Ok () ->
+                E.blocking_append_network_rule ~policy_path:path
+                  ~host:"api.github.com" ~protocol:E.Https
+                  ~decision:E.Allow
+                  ~justification:
+                    (Some "Allow https_connect access to api.github.com"))
+          ("prefix_rule(pattern=[\"curl\"], decision=\"allow\")\n"
+          ^ "network_rule(host=\"api.github.com\", protocol=\"https\", \
+             decision=\"allow\", justification=\"Allow https_connect access \
+             to api.github.com\")\n")
+     && (match
+           E.blocking_append_network_rule
+             ~policy_path:
+               (Filename.concat base "wildcard/rules/default.rules")
+             ~host:"*.example.com" ~protocol:E.Https ~decision:E.Allow
+             ~justification:None
+         with
+        | Error e ->
+            E.amend_error_to_string e
+            = "invalid network rule: invalid rule: network_rule host must \
+               be a specific host; wildcards are not allowed"
+        | Ok () -> false));
+  check "unit manager: select_initial upstream cases"
+    (let module M = Codex_sandbox_manager in
+     let danger = Codex_sandbox_policy.Danger_full_access in
+     M.select_initial danger M.Auto ~windows_sandbox_type:M.None_type
+       ~has_managed_network_requirements:false
+     = M.None_type
+     && M.select_initial danger M.Auto ~windows_sandbox_type:M.None_type
+          ~has_managed_network_requirements:true
+        = M.Linux_seccomp
+     && M.select_initial
+          (Codex_sandbox_policy.Read_only { network_access = true })
+          M.Auto ~windows_sandbox_type:M.None_type
+          ~has_managed_network_requirements:false
+        = M.Linux_seccomp
+     && M.select_initial
+          (Codex_sandbox_policy.Read_only { network_access = false })
+          M.Auto ~windows_sandbox_type:M.Windows_mxc
+          ~has_managed_network_requirements:false
+        = M.Linux_seccomp
+     && L.effective_network_sandbox_policy L.Network_restricted
+          (Some
+             (prof ~network:(Some { L.enabled = Some true })
+                [ ent (L.Fs_path "/tmp/x") I.Read ]))
+        = L.Network_enabled
+     && (let base =
+           pol
+             [ ent (L.Fs_special L.Root) I.Read;
+               ent (L.Fs_path "/tmp/denied") I.Deny ]
+         in
+         List.mem (ent (L.Fs_path "/tmp/ca-bundle.pem") I.Read)
+           (L.with_managed_mitm_ca_readable_root base
+              (Some "/tmp/ca-bundle.pem"))
+             .L.entries
+         && L.with_managed_mitm_ca_readable_root base None = base));
+  check "unit bwrap warning + wsl1 + candidate search"
+    (let module W = Codex_windows_setup_diagnostics in
+     W.system_bwrap_warning_for_path ~wsl1:false ~system_bwrap_path:None
+       ~has_user_namespace_access:true
+     = Some W.missing_bwrap_warning
+     && List.for_all
+          (fun failure ->
+            W.system_bwrap_warning_for_path ~wsl1:false
+              ~system_bwrap_path:(Some "/usr/bin/bwrap")
+              ~has_user_namespace_access:
+                (W.system_bwrap_has_user_namespace_access
+                   (W.Probe_finished (false, failure)))
+            = Some W.user_namespace_warning)
+          W.user_namespace_failures
+     && W.system_bwrap_warning_for_path ~wsl1:false
+          ~system_bwrap_path:(Some "/usr/bin/bwrap")
+          ~has_user_namespace_access:
+            (W.system_bwrap_has_user_namespace_access
+               (W.Probe_finished (false, "bwrap: Unknown option --argv0")))
+        = None
+     && W.system_bwrap_has_user_namespace_access W.Probe_timeout
+     && List.for_all W.proc_version_indicates_wsl1
+          [ "Linux version 4.4.0-22621-Microsoft";
+            "Linux version 5.15.0-microsoft-standard-WSL1";
+            "Linux version 5.15.0-wsl-microsoft-standard-WSL1" ]
+     && List.for_all
+          (fun v -> not (W.proc_version_indicates_wsl1 v))
+          [ "Linux version 6.6.87.2-microsoft-standard-WSL2";
+            "Linux version 6.6.87.2-wsl-microsoft-standard-WSL2";
+            "Linux version 4.19.104-microsoft-standard";
+            "Linux version 6.6.87.2-microsoft-standard-WSL3";
+            "Linux version 6.8.0" ]
+     && (let base =
+           Filename.concat (Filename.get_temp_dir_name ())
+             (Printf.sprintf "occx-sandbox-bwrap-%d" (Unix.getpid ()))
+         in
+         let mkdir_p path =
+           let rec go p =
+             if p <> "/" && not (Sys.file_exists p) then begin
+               go (Filename.dirname p);
+               Unix.mkdir p 0o755
+             end
+           in
+           go path
+         in
+         let write_exe path =
+           mkdir_p (Filename.dirname path);
+           let oc = open_out_bin path in
+           output_string oc "#!/bin/sh\nexit 0\n";
+           close_out oc;
+           Unix.chmod path 0o755
+         in
+         let cwd = Filename.concat base "cwd:with-colon" in
+         let first = Filename.concat base "first" in
+         let second = Filename.concat base "second" in
+         mkdir_p cwd;
+         mkdir_p first;
+         write_exe (Filename.concat second "bwrap");
+         let oc = open_out_bin (Filename.concat first "bwrap") in
+         output_string oc "not executable";
+         close_out oc;
+         let expected =
+           Unix.realpath (Filename.concat second "bwrap")
+         in
+         Codex_bwrap.find_executable_in_path_for_policy
+           ~path_env:(first ^ ":" ^ second) ~program:"bwrap" ~cwd
+           ~writable_roots:(Some []) ~full_disk_write:false ()
+         = Some expected
+         && Codex_bwrap.find_executable_in_path_for_policy
+              ~path_env:"../first:../second" ~program:"bwrap" ~cwd
+              ~writable_roots:(Some []) ~full_disk_write:false ()
+            = Some expected
+         && (let local_cwd = Filename.concat base "cwd" in
+             let trusted = Filename.concat base "trusted" in
+             write_exe (Filename.concat local_cwd "bwrap");
+             write_exe (Filename.concat trusted "bwrap");
+             Codex_bwrap.find_executable_in_path_for_policy
+               ~path_env:(local_cwd ^ ":" ^ trusted) ~program:"bwrap"
+               ~cwd:local_cwd ~writable_roots:(Some [])
+               ~full_disk_write:false ()
+             = Some (Unix.realpath (Filename.concat trusted "bwrap"))
+             && Codex_bwrap.find_executable_in_path_for_policy
+                  ~path_env:trusted ~program:"bwrap" ~cwd:"/"
+                  ~writable_roots:(Some []) ~full_disk_write:false ()
+                = Some (Unix.realpath (Filename.concat trusted "bwrap"))
+             && Codex_bwrap.find_executable_in_path_for_policy
+                  ~path_env:trusted ~program:"bwrap" ~cwd:"/"
+                  ~writable_roots:(Some []) ~full_disk_write:true ()
+                = None)));
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

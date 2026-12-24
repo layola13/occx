@@ -3504,15 +3504,29 @@ let append_rule_line policy_path rule =
   match parent_dir policy_path with
   | None -> Error (Missing_parent policy_path)
   | Some dir -> (
+      (* create_dir_all (amend.rs appends_rule_and_creates_
+         directories): nested policy dirs are created whole. *)
       let mkdir_result =
-        try
-          Unix.mkdir dir 0o777;
-          Ok ()
-        with
-        | Unix.Unix_error (Unix.EEXIST, _, _) -> Ok ()
-        | Unix.Unix_error (e, _, _) ->
-            Error
-              (Create_policy_dir { dir; source = Unix.error_message e })
+        let rec mkdir_p path =
+          if path = "/" || path = "." || Sys.file_exists path then Ok ()
+          else
+            match parent_dir path with
+            | Some parent -> (
+                match mkdir_p parent with
+                | Error _ as e -> e
+                | Ok () -> (
+                    try
+                      Unix.mkdir path 0o777;
+                      Ok ()
+                    with
+                    | Unix.Unix_error (Unix.EEXIST, _, _) -> Ok ()
+                    | Unix.Unix_error (e, _, _) ->
+                        Error
+                          (Create_policy_dir
+                             { dir = path; source = Unix.error_message e })))
+            | None -> Ok ()
+        in
+        mkdir_p dir
       in
       match mkdir_result with
       | Error _ as e -> e
