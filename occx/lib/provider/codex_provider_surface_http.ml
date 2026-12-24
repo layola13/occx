@@ -99,7 +99,7 @@ let build_client_without_request_logging ~request_url:request_url ~route_class:r
 
 (* http-client/src/client_builder.rs: fn build_with_macos_rustls *)
 let build_with_macos_rustls ~factory:factory ~route_class:route_class () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_with_macos_rustls" ~params:[("factory", factory); ("route_class", route_class)] ~literals:["h2"; "http/1.1"] ~numbers:["1.1"] ~calls:["ensure_rustls_crypto_provider"; "with_platform_verifier"; "to_vec"; "new"; "with_builder"; "clone"; "into_client"]
+  let plan = Codex_provider_root_tls_semantics.build_with_macos_rustls_plan () in Codex_json.obj [("alpn_protocols", Codex_json.arr (List.map Codex_json.str plan.Codex_provider_root_tls_semantics.alpn_protocols)); ("tls_backend_fallback", Codex_json.bool plan.Codex_provider_root_tls_semantics.tls_backend_fallback); ("factory", factory); ("route_class", route_class)]
 
 (* http-client/src/client_builder.rs: fn without_pool_idle_timeout *)
 let without_pool_idle_timeout  () =
@@ -119,7 +119,7 @@ let follows_redirects  () =
 
 (* http-client/src/client_builder.rs: fn with_rustls_tls *)
 let with_rustls_tls  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"with_rustls_tls" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_root_tls_semantics.reqwest_tls_decision_json (Codex_json.obj [("tls_backend", Codex_json.str "rustls")])
 
 (* http-client/src/client_builder.rs: fn with_chatgpt_cookies *)
 let with_chatgpt_cookies ~http_client_factory:http_client_factory () =
@@ -143,27 +143,27 @@ let build_direct  () =
 
 (* http-client/src/client_builder.rs: fn build_with_transport_default_proxy_and_custom_ca_fallback *)
 let build_with_transport_default_proxy_and_custom_ca_fallback  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_with_transport_default_proxy_and_custom_ca_fallback" ~params:[] ~literals:[] ~numbers:[] ~calls:["build_with_custom_ca_fallback"]
+  Codex_json.obj [("proxy_routing", Codex_json.str "transport_default"); ("custom_ca_fallback", Codex_json.bool true)]
 
 (* http-client/src/client_builder.rs: fn build_direct_with_custom_ca_fallback *)
 let build_direct_with_custom_ca_fallback  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_direct_with_custom_ca_fallback" ~params:[] ~literals:[] ~numbers:[] ~calls:["build_with_custom_ca_fallback"]
+  Codex_json.obj [("proxy_routing", Codex_json.str "direct"); ("custom_ca_fallback", Codex_json.bool true)]
 
 (* http-client/src/client_builder.rs: fn build_with_custom_ca_fallback *)
 let build_with_custom_ca_fallback ~proxy_routing:proxy_routing () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_with_custom_ca_fallback" ~params:[("proxy_routing", proxy_routing)] ~literals:[] ~numbers:[] ~calls:["build_with_custom_ca_fallback_using"]
+  Codex_json.obj [("proxy_routing", proxy_routing); ("custom_ca_fallback", Codex_json.bool true); ("fallback_event", Codex_json.str Codex_provider_root_tls_semantics.custom_ca_fallback_event_name)]
 
 (* http-client/src/custom_ca.rs: fn build_reqwest_client_with_custom_ca *)
 let build_reqwest_client_with_custom_ca ~builder:builder () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/custom_ca.rs" ~name:"build_reqwest_client_with_custom_ca" ~params:[("builder", builder)] ~literals:[] ~numbers:[] ~calls:["build_reqwest_client_with_env"]
+  Codex_json.obj [("builder", builder); ("configured_ca_bundle", Codex_provider_root_tls_semantics.configured_ca_bundle_json Codex_json.Null)]
 
 (* http-client/src/custom_ca.rs: fn maybe_build_rustls_client_config_with_custom_ca *)
 let maybe_build_rustls_client_config_with_custom_ca  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/custom_ca.rs" ~name:"maybe_build_rustls_client_config_with_custom_ca" ~params:[] ~literals:[] ~numbers:[] ~calls:["maybe_build_rustls_client_config_with_env"]
+  Codex_provider_root_tls_semantics.configured_ca_bundle_json Codex_json.Null
 
 (* http-client/src/custom_ca.rs: fn build_rustls_client_config_with_custom_ca *)
 let build_rustls_client_config_with_custom_ca  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/custom_ca.rs" ~name:"build_rustls_client_config_with_custom_ca" ~params:[] ~literals:[] ~numbers:[] ~calls:["build_rustls_client_config_with_env"]
+  Codex_json.obj [("configured_ca_bundle", Codex_provider_root_tls_semantics.configured_ca_bundle_json Codex_json.Null); ("always_builds", Codex_json.bool true)]
 
 (* http-client/src/custom_ca.rs: fn build_reqwest_client_for_subprocess_tests *)
 let build_reqwest_client_for_subprocess_tests ~builder:builder () =
@@ -171,7 +171,7 @@ let build_reqwest_client_for_subprocess_tests ~builder:builder () =
 
 (* http-client/src/custom_ca.rs: fn build_rustls_root_store_with_custom_ca *)
 let build_rustls_root_store_with_custom_ca  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/custom_ca.rs" ~name:"build_rustls_root_store_with_custom_ca" ~params:[] ~literals:[] ~numbers:[] ~calls:["build_rustls_root_store"; "configured_ca_bundle"; "as_ref"]
+  Codex_json.obj [("configured_ca_bundle", Codex_provider_root_tls_semantics.configured_ca_bundle_json Codex_json.Null); ("native_roots_baseline", Codex_json.bool true)]
 
 (* http-client/src/header_map.rs: fn from_http *)
 let from_http ~headers:headers () =
@@ -194,7 +194,7 @@ type platform_trust = {
 
 (* http-client/src/native_roots.rs: fn platform_trust *)
 let native_roots_platform_trust  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/native_roots.rs" ~name:"platform_trust" ~params:[] ~literals:[] ~numbers:["0"; "1"; "2"] ~calls:["trust_settings"]
+  Codex_json.obj [("user_domain", Codex_json.Num (string_of_int Codex_provider_root_tls_semantics.trust_settings_domain_user)); ("admin_domain", Codex_json.Num (string_of_int Codex_provider_root_tls_semantics.trust_settings_domain_admin)); ("system_domain", Codex_json.Num (string_of_int Codex_provider_root_tls_semantics.trust_settings_domain_system))]
 
 (* http-client/src/network_policy.rs: struct NetworkPolicyController *)
 type network_policy_controller = {
@@ -407,7 +407,7 @@ let with_builder_and_initial_route ~http_client_factory:http_client_factory ~rou
 
 (* http-client/src/route_aware_client_pool.rs: fn with_tls_backend_fallback *)
 let with_tls_backend_fallback  () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_tls_backend_fallback" ~params:[] ~literals:[] ~numbers:[] ~calls:["default"]
+  Codex_json.obj [("tls_backend_fallback", Codex_json.bool true); ("max_cached_rustls_destinations", Codex_json.Num (string_of_int Codex_provider_root_tls_semantics.max_cached_rustls_destinations))]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_direct_proxy *)
 let with_direct_proxy  () =
@@ -435,11 +435,11 @@ let with_chatgpt_cloudflare_cookies_without_request_logging ~http_client_factory
 
 (* http-client/src/tls_backend_fallback.rs: fn requires_rustls *)
 let requires_rustls ~url:url ~route:route () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/tls_backend_fallback.rs" ~name:"requires_rustls" ~params:[("url", url); ("route", route)] ~literals:[] ~numbers:[] ~calls:["new"; "lock"; "unwrap_or_else"; "contains"]
+  Codex_provider_root_tls_semantics.requires_rustls_json ~url ~route
 
 (* http-client/src/tls_backend_fallback.rs: fn client_for_route *)
 let client_for_route ~route:route () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/tls_backend_fallback.rs" ~name:"client_for_route" ~params:[("route", route)] ~literals:[] ~numbers:[] ~calls:["lock"; "unwrap_or_else"; "get"; "cloned"]
+  Codex_provider_root_tls_semantics.client_for_route_json ~route
 
 (* http-client/src/transport.rs: type ByteStream *)
 type byte_stream = Codex_json.t

@@ -3500,6 +3500,293 @@ let () =
                ])
           ()
         = J.bool true);
+
+  check "root tls semantics service tier supply"
+    (let module S = P.Codex_provider_root_tls_semantics in
+     S.codex_provider_root_tls_semantics_registry_count = 31
+     && S.normalize_configured_service_tier ~fast_mode:true
+          ~ultrafast_mode:true ~configured:(Some "fast")
+          S.Inherit_configured_tier
+        = Some "priority"
+     && S.normalize_configured_service_tier ~fast_mode:false
+          ~ultrafast_mode:true ~configured:(Some "priority")
+          S.Inherit_configured_tier
+        = None
+     && S.normalize_configured_service_tier ~fast_mode:false
+          ~ultrafast_mode:false ~configured:(Some "flex")
+          S.Clear_to_default_tier
+        = Some "default"
+     && S.normalize_configured_service_tier ~fast_mode:true
+          ~ultrafast_mode:false ~configured:None
+          (S.Set_service_tier "ultrafast")
+        = None
+     && S.service_tier_enabled ~fast_mode:false ~ultrafast_mode:false "flex"
+     && S.service_tier_for_request ~advertised_tier_ids:[]
+          (Some "default")
+        = None
+     && S.service_tier_for_request ~advertised_tier_ids:[] (Some "flex")
+        = Some "flex"
+     && S.unsupported_service_tier_warning ~fast_mode:true
+          ~ultrafast_mode:true ~configured:(Some "priority") ~model:"m"
+          ~advertised_tier_ids:[]
+        = Some
+            "Configured service tier `priority` is not advertised as \
+             supported for model `m` and will be omitted from requests."
+     && S.unsupported_service_tier_warning ~fast_mode:false
+          ~ultrafast_mode:true ~configured:(Some "priority") ~model:"m"
+          ~advertised_tier_ids:[]
+        = None
+     && S.bedrock_advertised_tier_ids S.Bedrock_mantle "openai.gpt-6-astra"
+        = [ "ultrafast" ]
+     && S.bedrock_advertised_tier_ids S.Bedrock_mantle
+          "global.openai.gpt-6-astra"
+        = []
+     && S.bedrock_advertised_tier_ids S.Bedrock_runtime
+          "us.openai.gpt-6.2-astra"
+        = [ "ultrafast" ]
+     && (let normalized =
+           S.normalize_bundled_bedrock_model_tiers S.Bedrock_mantle
+             {
+               S.slug = "openai.gpt-6.1-sol";
+               additional_speed_tiers = [ "fast" ];
+               service_tiers = [ ("priority", "Priority", "x") ];
+               default_service_tier = Some "priority";
+             }
+         in
+         normalized.additional_speed_tiers = []
+         && normalized.default_service_tier = None
+         && List.map (fun (id, _, _) -> id) normalized.service_tiers
+            = [ "ultrafast" ]));
+  check "root tls semantics code mode warnings"
+    (let module S = P.Codex_provider_root_tls_semantics in
+     S.requested_tool_mode ~model_tool_mode:(Some S.Direct)
+       ~code_mode_only:true ~code_mode:true
+     = S.Direct
+     && S.requested_tool_mode ~model_tool_mode:None ~code_mode_only:false
+          ~code_mode:true
+        = S.Code_mode
+     && S.effective_tool_mode ~code_mode_available:false
+          ~disable_in_process_fallback:false ~model_tool_mode:None
+          ~code_mode_only:false ~code_mode:true
+        = S.Direct
+     && S.effective_tool_mode ~code_mode_available:false
+          ~disable_in_process_fallback:true ~model_tool_mode:None
+          ~code_mode_only:false ~code_mode:true
+        = S.Code_mode
+     && S.unsupported_code_mode_warning ~model:"m" ~model_tool_mode:None
+          ~synthetic_origin:false ~code_mode:true ~code_mode_only:false
+        = Some
+            "Code Mode is enabled in configuration, but model `m` does not \
+             advertise Code Mode support. This may degrade model \
+             performance. Disable `features.code_mode` and \
+             `features.code_mode_only`, or select a model whose metadata \
+             enables Code Mode."
+     && S.unsupported_code_mode_warning ~model:"m" ~model_tool_mode:None
+          ~synthetic_origin:true ~code_mode:true ~code_mode_only:false
+        = None
+     && (let service = S.code_mode_service_create (Error "host missing") in
+         let first =
+           S.root_warning_messages ~fast_mode:true ~ultrafast_mode:true
+             ~configured_tier:(Some "priority") ~model:"m"
+             ~advertised_tier_ids:[] ~synthetic_origin:false
+             ~model_tool_mode:None ~code_mode:true ~code_mode_only:false
+             ~code_mode_available:false ~disable_in_process_fallback:false
+             ~service
+         in
+         let second =
+           S.model_warnings_for_turn ~model:"m" ~synthetic_origin:false
+             ~model_tool_mode:None ~code_mode:true ~code_mode_only:false
+             ~code_mode_available:false ~disable_in_process_fallback:false
+             ~service
+         in
+         List.length first = 3
+         && P.Codex_encoding_utilities.contains_substring (List.nth first 0)
+              "Configured service tier"
+         && P.Codex_encoding_utilities.contains_substring (List.nth first 1)
+              "Code Mode is unavailable because host missing. Falling back \
+               to direct tools"
+         && P.Codex_encoding_utilities.contains_substring (List.nth first 2)
+              "does not advertise Code Mode support"
+         && S.model_warnings_for_turn ~model:"m" ~synthetic_origin:true
+              ~model_tool_mode:None ~code_mode:false ~code_mode_only:false
+              ~code_mode_available:true ~disable_in_process_fallback:false
+              ~service
+            = [ "Model metadata for `m` not found. Defaulting to fallback \
+                 metadata; this can degrade performance and cause issues." ]
+         && List.length second = 1
+         && P.Codex_encoding_utilities.contains_substring (List.hd second)
+              "does not advertise Code Mode support"));
+  check "root tls semantics custom ca pem"
+    (let module S = P.Codex_provider_root_tls_semantics in
+     let getenv pairs key = List.assoc_opt key pairs in
+     S.configured_ca_bundle
+       (getenv
+          [ ("CODEX_CA_CERTIFICATE", ""); ("SSL_CERT_FILE", "/tmp/ssl.pem") ])
+     = Some { S.source_env = "SSL_CERT_FILE"; path = "/tmp/ssl.pem" }
+     && S.has_custom_trust (getenv [ ("SSL_CERT_DIR", "") ])
+     && not (S.has_custom_trust (getenv [ ("CODEX_CA_CERTIFICATE", "") ]))
+     && S.der_item_length "\x30\x03\x02\x01\x05\x05\x00" = Some 5
+     && S.der_item_length "\x30\x80\x02\x01\x05" = None
+     && S.der_item_length "\x30\x82\x01\x00\x02" = None
+     && (let bundle = { S.source_env = "CODEX_CA_CERTIFICATE"; path = "ca.pem" } in
+         let pem =
+           "comment\n-----BEGIN TRUSTED CERTIFICATE-----\nMAMCAQUFAA==\n\
+            -----END TRUSTED CERTIFICATE-----\n-----BEGIN X509 \
+            CRL-----\nMAA=\n-----END X509 CRL-----\n"
+         in
+         (match S.parse_ca_certificates bundle pem with
+          | Ok loaded ->
+              loaded.certificates = [ "\x30\x03\x02\x01\x05" ]
+              && loaded.ignored_crl_count = 1
+          | Error _ -> false)
+         && (match S.parse_ca_certificates bundle "" with
+             | Error error ->
+                 S.build_custom_ca_transport_error_io_kind error = "InvalidData"
+                 && P.Codex_encoding_utilities.contains_substring
+                      (S.build_custom_ca_transport_error_to_string error)
+                      "no certificates found in PEM file"
+             | Ok _ -> false)
+         && (match
+               S.parse_ca_certificates bundle
+                 "-----BEGIN CERTIFICATE-----\n!!!\n-----END \
+                  CERTIFICATE-----\n"
+             with
+             | Error error ->
+                 P.Codex_encoding_utilities.contains_substring
+                   (S.build_custom_ca_transport_error_to_string error)
+                   "failed to parse PEM file"
+             | Ok _ -> false))
+     && S.build_custom_ca_transport_error_io_kind
+          (S.Build_client_with_system_roots { source = "x" })
+        = "Other");
+  check "root tls semantics builder and client tls"
+    (let module S = P.Codex_provider_root_tls_semantics in
+     let identity_builder =
+       {
+         S.tls_backend = S.Tls_transport_default;
+         tls =
+           {
+             S.root_certificate_pem = Some "root";
+             client_identity_pem = Some "identity";
+           };
+         http2_prior_knowledge = false;
+       }
+     in
+     let decision = S.reqwest_tls_decision identity_builder in
+     decision.use_rustls_tls && decision.https_only
+     && (not decision.tls_built_in_root_certs)
+     && decision.add_root_certificate && decision.install_identity
+     && S.resolved_route_tls_path identity_builder = S.Explicit_tls_route
+     && (S.reqwest_tls_decision S.http_client_builder_tls_default)
+          .use_rustls_tls
+        = false
+     && (S.build_with_macos_rustls_plan ()).alpn_protocols
+        = [ "h2"; "http/1.1" ]
+     && not (S.build_with_macos_rustls_plan ()).tls_backend_fallback
+     && (S.build_with_tls_plan S.http_client_tls_config_default)
+          .tls_backend_fallback
+     && S.http_client_tls_config_debug identity_builder.tls
+        = "HttpClientTlsConfig { explicit_root: true, client_identity: true }"
+     && (match
+           S.windows_proxy_tls_plan
+             {
+               S.root_certificate_pem = None;
+               client_identity_pem =
+                 Some
+                   "-----BEGIN CERTIFICATE-----\nMAMCAQU=\n-----END \
+                    CERTIFICATE-----\n-----BEGIN PRIVATE \
+                    KEY-----\na2V5Ynl0ZXM=\n-----END PRIVATE KEY-----\n";
+             }
+         with
+         | Ok
+             (S.Windows_proxy_tls_custom
+                {
+                  explicit_root_certificates = None;
+                  client_certificates = [ _ ];
+                  client_private_key = Some "keybytes";
+                }) ->
+             true
+         | _ -> false)
+     && (match
+           S.windows_proxy_tls_plan
+             {
+               S.root_certificate_pem = None;
+               client_identity_pem =
+                 Some
+                   "-----BEGIN CERTIFICATE-----\nMAMCAQU=\n-----END \
+                    CERTIFICATE-----\n";
+             }
+         with
+         | Error "missing private key" -> true
+         | _ -> false)
+     && S.windows_proxy_tls_plan S.http_client_tls_config_default
+        = Ok S.Windows_proxy_tls_default
+     && S.build_with_custom_ca_fallback_outcome
+          ~build_custom_ca:(fun () -> Error "bad ca")
+          ~build_fallback:(fun () -> Error "bad fallback")
+        = (S.Plain_client_fallback, true));
+  check "root tls semantics fallback cache native roots"
+    (let module S = P.Codex_provider_root_tls_semantics in
+     let cache = S.rustls_client_cache_create () in
+     S.rustls_cache_remember cache ~url:"https://Example.COM/path"
+       ~route:"direct" ~client:"c1";
+     S.rustls_cache_remember cache ~url:"http://example.com/" ~route:"direct"
+       ~client:"c2";
+     S.rustls_cache_requires_rustls cache ~url:"https://example.com:443/"
+       ~route:"direct"
+     && S.rustls_cache_client_for_route cache ~route:"direct" = Some "c1"
+     && S.should_retry_with_rustls ~is_connect:true ~is_timeout:false
+          ~sources:
+            [ { S.message = "tlsv1 alert protocol version"; raw_os_error = None } ]
+     && not
+          (S.should_retry_with_rustls ~is_connect:true ~is_timeout:false
+             ~sources:
+               [
+                 { S.message = "bad protocol version"; raw_os_error = None };
+                 { S.message = "certificate expired"; raw_os_error = None };
+               ])
+     && S.has_retryable_tls_error
+          [ { S.message = "schannel"; raw_os_error = Some (-2146893054) } ]
+     && not
+          (S.should_retry_with_rustls ~is_connect:true ~is_timeout:true
+             ~sources:
+               [ { S.message = "bad protocol version"; raw_os_error = None } ])
+     && S.trust_settings_of_status ~status:(-25263) ~data:None = Some ""
+     && S.trust_settings_of_status ~status:0 ~data:None = None
+     && (let loader = S.native_roots_loader_create () in
+         let no_env _ = None in
+         S.native_roots_begin_load loader ~getenv:no_env
+         = S.Start_native_roots_load 0
+         && S.native_roots_begin_load loader ~getenv:no_env
+            = S.Coalesce_in_flight_load 0
+         && (S.native_roots_complete_load loader ~id:0 ~roots:[ "r" ];
+             S.native_roots_begin_load loader ~getenv:no_env
+             = S.Start_native_roots_load 1)
+         && S.native_roots_begin_load loader
+              ~getenv:(fun key ->
+                if key = "SSL_CERT_FILE" then Some "" else None)
+            = S.Fresh_native_roots_read)
+     && S.windows_tls_path (fun _ -> None) = S.Windows_platform_verifier
+     && S.windows_tls_path (fun key ->
+          if key = "SSL_CERT_DIR" then Some "/tmp" else None)
+        = S.Windows_custom_ca_path);
+  check "root tls semantics surface delegation"
+    (P.Codex_provider_surface_http.with_rustls_tls ()
+     = J.obj
+         [
+           ("use_preconfigured_tls", J.bool false);
+           ("use_rustls_tls", J.bool true);
+           ("tls_built_in_root_certs", J.bool true);
+           ("add_root_certificate", J.bool false);
+           ("install_identity", J.bool false);
+           ("https_only", J.bool false);
+         ]
+     && P.Codex_provider_surface_http.requires_rustls
+          ~url:(J.str "https://unknown.example/") ~route:(J.str "direct") ()
+        = J.bool false
+     && P.Codex_provider_surface_http.client_for_route
+          ~route:(J.str "no-such-route") ()
+        = J.Null);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

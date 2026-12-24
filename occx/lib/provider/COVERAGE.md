@@ -3956,3 +3956,91 @@ field types remain Codex_json.t at the JSON boundary.  Overlap
 registered only: sanitize_metric_tag_value already existed in
 codex_string_truncation/codex_analytics_statsig_otel under the
 same name; nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 2: root supply + TLS (2026-12-24)
+
+Registry recheck of the 3,102 figure: it does not reproduce.
+Independent re-census over the 32 provider-scope crates at
+52baeae (pub/pub(crate)/pub(super) fn/struct/enum/trait/const/
+static/type in non-test .rs, deduplicated by crate+name,
+presence = snake_case counterpart identifier in
+occx/lib/provider) gives 3,106 items at indent<=4 and 3,110 at
+any indent; the only three without a counterpart are the
+codex-api files.rs test-module helpers (ChatGptTestAuth,
+default_http_client_pool, base_url_for), correctly
+unregistered.  Production census is therefore 3,103
+(indent<=4) / 3,107 (any indent), missing 0 under both --
+the 3,102 registration claim undercounted by 1/5.  The
+fourteen surface/census registry tables recount exactly to
+their declared counts, 1,650 entries (752 fn, 539 struct, 172
+enum, 133 const, 28 type, 20 trait, 6 static), no duplicate
+crate+name.
+
+Semantic deepening: new codex_provider_root_tls_semantics
+(1,517 lines, semantic name, <=2000) transcribes the root-
+supply and TLS decision bodies the generic engine only
+pinned, 31 registry entries.  Root supply (#8/#153): service-
+tier normalization (tri-state override, fast/priority
+collapse behind FastMode, flex, ultrafast behind
+UltrafastMode, verbatim otherwise), service_tier_enabled,
+supports_service_tier / service_tier_for_request (flex always
+supported, default sentinel filtered),
+unsupported_service_tier_warning with the upstream re-applied
+feature gate, the Bedrock advertised-tier arm of
+normalize_bundled_bedrock_catalog (tier lists cleared, default
+cleared, ultrafast advertised only for the enumerated
+endpoint/slug pairs), and the full maybe_emit_model_warnings_
+for_turn sequence (synthetic metadata, code-mode-host
+unavailable taken once with effective-mode behavior clause,
+unsupported code mode) behind requested/effective tool-mode
+resolution; root_warning_messages orders the initial tier
+warning ahead of the per-turn warnings.  TLS (#28/#53
+decision surface; the OpenSSL-vs-rustls ClientHello
+fingerprint residual itself is environment-bound and
+unchanged): custom_ca env precedence (empty ignored, winning
+variable named), has_custom_trust presence rules, the six
+BuildCustomCaTransportError shapes with verbatim wording and
+io::Error kind mapping, NormalizedPem TRUSTED CERTIFICATE
+label rewrite with first-DER-item trimming (short/long/
+indefinite/overflow length forms), PEM section parsing (CRLs
+ignored and counted, other sections ignored, zero
+certificates is NoItemsFound, malformed sections fail the
+load), root-store and reqwest-client plans with 1-based
+registration error indices; client_tls explicit-root/identity
+config with parse-then-replace, presence-only Debug, and
+windows_proxy_tls (Default vs custom, explicit roots alone vs
+custom-CA store, identity chain + last private key, missing-
+key wording); client_builder TLS arms (macOS platform
+verifier ALPN h2/http1.1 with no fallback, build_with_tls
+fallback pool, transport-default identity forcing rustls +
+https_only, explicit root replacing built-in roots,
+resolved-route explicit-TLS bypass, legacy custom-CA fallback
+outcome ladder); tls_backend_fallback destination cache
+(HTTPS-only lowercased destination, 16 cap, eviction dropping
+orphaned route clients, first client per route sticks) and
+the retryable-negotiation source-chain scan (certificate
+markers veto in chain order, macOS/Linux/Schannel protocol-
+version shapes incl. raw OS error); native_roots PlatformTrust
+domains/status mapping, in-flight load coalescing with
+later-reload and SSL-env fresh-read bypass, parsable-only
+roots with error-count warning; windows_tls platform-verifier
+vs custom-CA precedence.  Thirteen registered surface_http
+functions now delegate here instead of the generic engine
+(build_with_macos_rustls, with_rustls_tls, the three custom-CA
+fallback builders, build_reqwest_client_with_custom_ca,
+maybe/build rustls client config, build_rustls_root_store_
+with_custom_ca, native_roots_platform_trust,
+with_tls_backend_fallback, requires_rustls, client_for_route).
+
+Verification: dune build -j 2 (provider selftest target,
+separate build dir under ~/.cache, TMPDIR under ~/.cache;
+the /tmp tmpfs was full) passes; codex_provider_selftest 212
+checks pass (6 new root/TLS checks).  Remaining shallow
+surface: the other registered functions still run through
+the generic engine as computed plans; struct/enum field
+types remain Codex_json.t at the JSON boundary; root render
+of the warning sequence and the TLS fingerprint remain
+root/environment residuals (#153/#28/#53, no flip proposed).
+Overlap registered only: service-tier and code-mode warning
+decisions also exist root-side in protocol/cli tracks;
+nothing replaced.  ococ overlap unchanged.

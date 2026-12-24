@@ -129,7 +129,8 @@
   codex_provider_census_api
   codex_provider_census_transport
   codex_provider_census_media_plugin
-  codex_provider_shallow_semantics))
+  codex_provider_shallow_semantics
+  codex_provider_root_tls_semantics))
 
 (executable
  (name codex_provider_selftest)
