@@ -213,181 +213,280 @@ let stop_words =
     "wasn"; "wasn't"; "weren"; "weren't"; "won"; "won't"; "wouldn"; "wouldn't";
   ]
 
-(* Porter stemmer (the English stemmer the bm25 crate applies
-   via rust-stemmers): steps 1a-5b with the standard measure
-   m = [C](VC)^m[V] and conditions *v*, *d, *o. *)
+(* Porter2 (Snowball English) stemmer: the English
+   stemmer the bm25 crate applies via rust-stemmers
+   (Algorithm::English).  R1/R2 regions, valid
+   s-/li-endings, short syllables/words, exception
+   lists.  Input is a lowercase token. *)
 let stem word =
-  let n = String.length word in
-  if n <= 2 then word
-  else begin
-    let b = Bytes.of_string word in
-    let k = ref (n - 1) in
-    let j = ref 0 in
-    let rec cons i =
-      match Bytes.get b i with
-      | 'a' | 'e' | 'i' | 'o' | 'u' -> false
-      | 'y' -> if i = 0 then true else not (cons (i - 1))
-      | _ -> true
-    in
-    let m () =
-      let rec go i count =
-        if i > !j then count
-        else if cons i then go (i + 1) count
-        else begin
-          let rec skip_v i = if i <= !j && not (cons i) then skip_v (i + 1) else i in
-          let i = skip_v i in
-          if i > !j then count
-          else begin
-            let rec skip_c i = if i <= !j && cons i then skip_c (i + 1) else i in
-            go (skip_c i) (count + 1)
-          end
-        end
-      in
-      go 0 0
-    in
-    let vowel_in_stem () =
-      let rec go i = i <= !j && ((not (cons i)) || go (i + 1)) in
-      go 0
-    in
-    let doublec () = !k >= 1 && Bytes.get b !k = Bytes.get b (!k - 1) && cons !k in
-    let cvc i =
-      i >= 2 && cons (i - 2) && not (cons (i - 1)) && cons i
-      && (match Bytes.get b i with 'w' | 'x' | 'y' -> false | _ -> true)
-    in
-    let ends suffix =
-      let len = String.length suffix in
-      if len > !k + 1 then false
-      else if String.sub (Bytes.to_string b) (!k - len + 1) len <> suffix then false
+  let exceptions1 =
+    [
+      ("skis", "ski"); ("skies", "sky"); ("dying", "die");
+      ("lying", "lie"); ("tying", "tie"); ("idly", "idl");
+      ("gently", "gentl"); ("ugly", "ugli"); ("early", "earli");
+      ("only", "onli"); ("singly", "singl"); ("sky", "sky");
+      ("news", "news"); ("howe", "howe"); ("atlas", "atlas");
+      ("cosmos", "cosmos"); ("bias", "bias"); ("andes", "andes");
+    ]
+  in
+  let exceptions2 =
+    [
+      "inning"; "outing"; "canning"; "herring"; "earring";
+      "proceed"; "exceed"; "succeed";
+    ]
+  in
+  match List.assoc_opt word exceptions1 with
+  | Some stemmed -> stemmed
+  | None ->
+      if String.length word <= 2 then word
       else begin
-        j := !k - len;
-        true
+        let b = Bytes.of_string word in
+        let len = ref (String.length word) in
+        (* mark y as consonant Y at start or after vowel *)
+        if Bytes.get b 0 = 'y' then Bytes.set b 0 'Y';
+        for i = 1 to !len - 1 do
+          if
+            Bytes.get b i = 'y'
+            && List.mem (Bytes.get b (i - 1))
+                 [ 'a'; 'e'; 'i'; 'o'; 'u' ]
+          then Bytes.set b i 'Y'
+        done;
+        let is_vowel_at i =
+          List.mem (Bytes.get b i) [ 'a'; 'e'; 'i'; 'o'; 'u' ]
+        in
+        let region_start from =
+          (* index just after first non-vowel following a
+             vowel, searching from [from]; len if none *)
+          let rec go i =
+            if i >= !len then !len
+            else if
+              (not (is_vowel_at i)) && i > 0 && is_vowel_at (i - 1)
+            then i + 1
+            else go (i + 1)
+          in
+          go (max from 1)
+        in
+        let r1 =
+          if
+            String.length word >= 5
+            && String.sub word 0 5 = "gener"
+          then 5
+          else if
+            String.length word >= 6
+            && String.sub word 0 6 = "commun"
+          then 6
+          else if
+            String.length word >= 5
+            && String.sub word 0 5 = "arsen"
+          then 5
+          else region_start 0
+        in
+        let r2 = region_start r1 in
+        let ends suffix =
+          let sl = String.length suffix in
+          !len >= sl
+          && Bytes.sub_string b (!len - sl) sl = suffix
+        in
+        let suffix_start suffix = !len - String.length suffix in
+        let in_r1 suffix = suffix_start suffix >= r1 in
+        let in_r2 suffix = suffix_start suffix >= r2 in
+        let replace suffix replacement =
+          let start = suffix_start suffix in
+          let rl = String.length replacement in
+          Bytes.blit_string replacement 0 b start rl;
+          len := start + rl
+        in
+        let delete_suffix suffix =
+          len := suffix_start suffix
+        in
+        let short_syllable_at i =
+          (* syllable ending at i (inclusive) *)
+          if i >= 2 then
+            (not (is_vowel_at (i - 2)))
+            && is_vowel_at (i - 1)
+            && (not (is_vowel_at i))
+            && not (List.mem (Bytes.get b i) [ 'w'; 'x'; 'Y' ])
+          else if i = 1 then
+            is_vowel_at 0 && not (is_vowel_at 1)
+          else false
+        in
+        let is_short_word () =
+          r1 >= !len && short_syllable_at (!len - 1)
+        in
+        (* step 0 *)
+        if ends "'s'" then delete_suffix "'s'"
+        else if ends "'s" then delete_suffix "'s"
+        else if ends "'" then delete_suffix "'";
+        (* step 1a *)
+        if ends "sses" then replace "sses" "ss"
+        else if ends "ies" || ends "ied" then begin
+          let suffix = if ends "ies" then "ies" else "ied" in
+          if suffix_start suffix > 1 then replace suffix "i"
+          else replace suffix "ie"
+        end
+        else if ends "us" || ends "ss" then ()
+        else if ends "s" then begin
+          (* delete if some vowel in word part before the
+             letter immediately preceding s *)
+          let rec has_vowel i =
+            i < !len - 2 && (is_vowel_at i || has_vowel (i + 1))
+          in
+          if has_vowel 0 then delete_suffix "s"
+        end;
+        if List.mem (Bytes.sub_string b 0 !len) exceptions2 then
+          Bytes.sub_string b 0 !len
+        else begin
+          (* step 1b *)
+          let step1b_done = ref false in
+          if ends "eedly" then begin
+            if in_r1 "eedly" then replace "eedly" "ee";
+            step1b_done := true
+          end
+          else if ends "eed" then begin
+            if in_r1 "eed" then replace "eed" "ee";
+            step1b_done := true
+          end;
+          if not !step1b_done then begin
+            let suffix_opt =
+              List.find_opt ends [ "ingly"; "edly"; "ing"; "ed" ]
+            in
+            match suffix_opt with
+            | Some suffix ->
+                let stem_end = suffix_start suffix in
+                let rec has_vowel i =
+                  i < stem_end
+                  && (is_vowel_at i || has_vowel (i + 1))
+                in
+                if has_vowel 0 then begin
+                  delete_suffix suffix;
+                  if ends "at" || ends "bl" || ends "iz" then begin
+                    Bytes.set b !len 'e';
+                    incr len
+                  end
+                  else if
+                    !len >= 2
+                    && Bytes.get b (!len - 1)
+                       = Bytes.get b (!len - 2)
+                    && List.mem (Bytes.get b (!len - 1))
+                         [ 'b'; 'd'; 'f'; 'g'; 'm'; 'n'; 'p'; 'r'; 't' ]
+                  then decr len
+                  else if is_short_word () then begin
+                    Bytes.set b !len 'e';
+                    incr len
+                  end
+                end
+            | None -> ()
+          end;
+          (* step 1c *)
+          if
+            !len > 2
+            && (Bytes.get b (!len - 1) = 'y'
+                || Bytes.get b (!len - 1) = 'Y')
+            && not (is_vowel_at (!len - 2))
+          then Bytes.set b (!len - 1) 'i';
+          (* step 2, longest match in R1 *)
+          let step2 =
+            [
+              ("ization", "ize"); ("ational", "ate");
+              ("fulness", "ful"); ("ousness", "ous");
+              ("tional", "tion"); ("alness", "al");
+              ("biliti", "ble"); ("lessli", "less");
+              ("fulli", "ful"); ("entli", "ent");
+              ("ousli", "ous"); ("iviti", "ive");
+              ("enci", "ence"); ("anci", "ance");
+              ("abli", "able"); ("izer", "ize");
+              ("alli", "al");
+            ]
+          in
+          let sorted2 =
+            List.sort
+              (fun (a, _) (c, _) ->
+                compare (String.length c) (String.length a))
+              step2
+          in
+          (match
+             List.find_opt
+               (fun (suffix, _) -> ends suffix)
+               sorted2
+           with
+           | Some (suffix, replacement) ->
+               if in_r1 suffix then replace suffix replacement
+           | None ->
+               if ends "ogi" && in_r1 "ogi" then begin
+                 let start = suffix_start "ogi" in
+                 if start > 0 && Bytes.get b (start - 1) = 'l' then
+                   replace "ogi" "og"
+               end
+               else if ends "li" && in_r1 "li" then begin
+                 let start = suffix_start "li" in
+                 if
+                   start > 0
+                   && List.mem (Bytes.get b (start - 1))
+                        [ 'c'; 'd'; 'e'; 'g'; 'h'; 'k'; 'm'; 'n';
+                          'r'; 't' ]
+                 then delete_suffix "li"
+               end);
+          (* step 3 *)
+          let step3 =
+            [
+              ("ational", "ate"); ("tional", "tion");
+              ("alize", "al"); ("icate", "ic");
+              ("iciti", "ic"); ("ical", "ic");
+              ("ness", ""); ("ful", "");
+            ]
+          in
+          let sorted3 =
+            List.sort
+              (fun (a, _) (c, _) ->
+                compare (String.length c) (String.length a))
+              step3
+          in
+          (match
+             List.find_opt
+               (fun (suffix, _) -> ends suffix)
+               sorted3
+           with
+           | Some (suffix, replacement) ->
+               if in_r1 suffix then replace suffix replacement
+           | None ->
+               if ends "ative" && in_r2 "ative" then
+                 delete_suffix "ative");
+          (* step 4, longest match in R2 *)
+          let step4 =
+            [
+              "ement"; "ance"; "ence"; "able"; "ible"; "ment";
+              "ant"; "ent"; "ism"; "ate"; "iti"; "ous"; "ive";
+              "ize"; "ion"; "al"; "er"; "ic";
+            ]
+          in
+          let sorted4 =
+            List.sort
+              (fun a c -> compare (String.length c) (String.length a))
+              step4
+          in
+          (match List.find_opt ends sorted4 with
+           | Some "ion" ->
+               let start = suffix_start "ion" in
+               if
+                 in_r2 "ion" && start > 0
+                 && List.mem (Bytes.get b (start - 1)) [ 's'; 't' ]
+               then delete_suffix "ion"
+           | Some suffix ->
+               if in_r2 suffix then delete_suffix suffix
+           | None -> ());
+          (* step 5 *)
+          if ends "e" then begin
+            if in_r2 "e" then delete_suffix "e"
+            else if
+              in_r1 "e"
+              && not (short_syllable_at (!len - 2))
+            then delete_suffix "e"
+          end
+          else if ends "ll" && in_r2 "l" then decr len;
+          let result = Bytes.sub_string b 0 !len in
+          String.map (fun c -> if c = 'Y' then 'y' else c) result
+        end
       end
-    in
-    let setto suffix =
-      let len = String.length suffix in
-      Bytes.blit_string suffix 0 b (!j + 1) len;
-      k := !j + len
-    in
-    let r suffix = if m () > 0 then setto suffix in
-    (* step 1a *)
-    if Bytes.get b !k = 's' then begin
-      if ends "sses" then k := !k - 2
-      else if ends "ies" then setto "i"
-      else if Bytes.get b (!k - 1) <> 's' then k := !k - 1
-    end;
-    (* step 1b *)
-    let step1b_flag = ref false in
-    if ends "eed" then begin
-      if m () > 0 then k := !k - 1
-    end
-    else if (ends "ed" || ends "ing") && vowel_in_stem () then begin
-      k := !j;
-      step1b_flag := true
-    end;
-    if !step1b_flag then begin
-      if ends "at" then setto "ate"
-      else if ends "bl" then setto "ble"
-      else if ends "iz" then setto "ize"
-      else if doublec () then begin
-        k := !k - 1;
-        match Bytes.get b !k with 'l' | 's' | 'z' -> k := !k + 1 | _ -> ()
-      end
-      else if m () = 1 && cvc !k then begin
-        k := !k + 1;
-        Bytes.set b !k 'e'
-      end
-    end;
-    (* step 1c *)
-    if ends "y" && vowel_in_stem () then Bytes.set b !k 'i';
-    (* step 2 *)
-    (match (if !k >= 1 then Bytes.get b (!k - 1) else '\000') with
-     | 'a' ->
-         if ends "ational" then r "ate"
-         else if ends "tional" then r "tion"
-     | 'c' ->
-         if ends "enci" then r "ence"
-         else if ends "anci" then r "ance"
-     | 'e' -> if ends "izer" then r "ize"
-     | 'l' ->
-         if ends "bli" then r "ble"
-         else if ends "alli" then r "al"
-         else if ends "entli" then r "ent"
-         else if ends "eli" then r "e"
-         else if ends "ousli" then r "ous"
-     | 'o' ->
-         if ends "ization" then r "ize"
-         else if ends "ation" then r "ate"
-         else if ends "ator" then r "ate"
-     | 's' ->
-         if ends "alism" then r "al"
-         else if ends "iveness" then r "ive"
-         else if ends "fulness" then r "ful"
-         else if ends "ousness" then r "ous"
-     | 't' ->
-         if ends "aliti" then r "al"
-         else if ends "iviti" then r "ive"
-         else if ends "biliti" then r "ble"
-     | 'g' -> if ends "logi" then r "log"
-     | _ -> ());
-    (* step 3 *)
-    (match Bytes.get b !k with
-     | 'e' ->
-         if ends "icate" then r "ic"
-         else if ends "ative" then r ""
-         else if ends "alize" then r "al"
-     | 'i' -> if ends "iciti" then r "ic"
-     | 'l' ->
-         if ends "ical" then r "ic"
-         else if ends "ful" then r ""
-     | 's' -> if ends "ness" then r ""
-     | _ -> ());
-    (* step 4 *)
-    let step4_matched = ref false in
-    let ends4 suffix =
-      if ends suffix then begin
-        step4_matched := true;
-        true
-      end
-      else false
-    in
-    (match (if !k >= 1 then Bytes.get b (!k - 1) else '\000') with
-     | 'a' -> if ends4 "al" then ()
-     | 'c' ->
-         if ends4 "ance" then ()
-         else if ends4 "ence" then ()
-     | 'e' -> if ends4 "er" then ()
-     | 'l' -> if ends4 "ic" then ()
-     | 'n' ->
-         if ends4 "able" then ()
-         else if ends4 "ible" then ()
-         else if ends4 "ant" then ()
-         else if ends4 "ement" then ()
-         else if ends4 "ment" then ()
-         else if ends4 "ent" then ()
-     | 'o' ->
-         if ends4 "ion" && !j >= 0
-            && (Bytes.get b !j = 's' || Bytes.get b !j = 't')
-         then ()
-         else if ends4 "ou" then ()
-     | 's' -> if ends4 "ism" then ()
-     | 't' ->
-         if ends4 "ate" then ()
-         else if ends4 "iti" then ()
-     | 'u' -> if ends4 "ous" then ()
-     | 'v' -> if ends4 "ive" then ()
-     | 'z' -> if ends4 "ize" then ()
-     | _ -> ());
-    if !step4_matched && m () > 1 then k := !j;
-    (* step 5a *)
-    j := !k;
-    if Bytes.get b !k = 'e' then begin
-      let a = m () in
-      if a > 1 || (a = 1 && not (cvc (!k - 1))) then k := !k - 1
-    end;
-    (* step 5b *)
-    if Bytes.get b !k = 'l' && doublec () && m () > 1 then k := !k - 1;
-    String.sub (Bytes.to_string b) 0 (!k + 1)
-  end
 
 let tokenize text =
   let buf = Buffer.create 16 in

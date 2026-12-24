@@ -959,13 +959,81 @@ let fragment_step state header =
   | Frag_open { opcode; _ }, Op_continuation, true ->
       (Frag_idle, Frag_deliver_message opcode)
 
-(* Close codes: 1005/1006/1015 are reserved and never appear
-   on the wire; a close payload of exactly 1 byte is invalid;
-   the reason must be valid UTF-8. *)
+(* Close codes (tungstenite CloseCode): named 1000-1013
+   except 1004, Tls 1015, Reserved 1004/1014 (and other
+   1016-2999), Iana 3000-3999, Library 4000-4999, Bad
+   otherwise.  is_allowed (may appear on the wire):
+   named/Iana/Library only; Status 1005, Abnormal 1006
+   and Tls 1015 are API-only and never on the wire.
+   A close payload of exactly 1 byte is invalid; the
+   reason must be valid UTF-8. *)
+type close_code =
+  | Close_normal
+  | Close_away
+  | Close_protocol
+  | Close_unsupported
+  | Close_status
+  | Close_abnormal
+  | Close_invalid
+  | Close_policy
+  | Close_size
+  | Close_extension
+  | Close_library_error
+  | Close_restart
+  | Close_again
+  | Close_tls
+  | Close_reserved of int
+  | Close_iana of int
+  | Close_library of int
+  | Close_bad of int
+
+let close_code_of_int = function
+  | 1000 -> Close_normal
+  | 1001 -> Close_away
+  | 1002 -> Close_protocol
+  | 1003 -> Close_unsupported
+  | 1005 -> Close_status
+  | 1006 -> Close_abnormal
+  | 1007 -> Close_invalid
+  | 1008 -> Close_policy
+  | 1009 -> Close_size
+  | 1010 -> Close_extension
+  | 1011 -> Close_library_error
+  | 1012 -> Close_restart
+  | 1013 -> Close_again
+  | 1015 -> Close_tls
+  | code when code >= 3000 && code <= 3999 -> Close_iana code
+  | code when code >= 4000 && code <= 4999 -> Close_library code
+  | code when code >= 1000 && code <= 2999 -> Close_reserved code
+  | code -> Close_bad code
+
+let int_of_close_code = function
+  | Close_normal -> 1000
+  | Close_away -> 1001
+  | Close_protocol -> 1002
+  | Close_unsupported -> 1003
+  | Close_status -> 1005
+  | Close_abnormal -> 1006
+  | Close_invalid -> 1007
+  | Close_policy -> 1008
+  | Close_size -> 1009
+  | Close_extension -> 1010
+  | Close_library_error -> 1011
+  | Close_restart -> 1012
+  | Close_again -> 1013
+  | Close_tls -> 1015
+  | Close_reserved code
+  | Close_iana code
+  | Close_library code
+  | Close_bad code -> code
+
+let close_code_is_allowed = function
+  | Close_status | Close_abnormal | Close_tls
+  | Close_reserved _ | Close_bad _ -> false
+  | _ -> true
+
 let close_code_on_wire_valid code =
-  (code >= 1000 && code <= 1014 && code <> 1004 && code <> 1005
-   && code <> 1006)
-  || (code >= 3000 && code <= 4999)
+  close_code_is_allowed (close_code_of_int code)
 
 let close_payload_valid ~len ~reason_utf8_valid =
   len <> 1 && reason_utf8_valid

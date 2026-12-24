@@ -565,6 +565,9 @@ let parse_pattern ~lite pattern =
       | None -> syntax_error "unclosed character class"
     in
     let ranges = parse_items [] in
+    let ranges =
+      if flags.flag_i then expand_case_fold ranges else ranges
+    in
     if negated then range_complement ranges else ranges
   and parse_atom flags =
     skip_verbose flags;
@@ -933,7 +936,7 @@ let search_regex compiled input =
     || insensitive
        && List.exists
             (range_set_contains ranges)
-            (Uni.fold_codepoint_wide cp)
+            (Uni.fold_equivalents cp)
   in
   let line_terminator crlf cp =
     cp = 0x0A || crlf && cp = 0x0D

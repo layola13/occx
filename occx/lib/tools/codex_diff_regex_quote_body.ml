@@ -887,7 +887,7 @@ let regex_search compiled input =
           || flags.flag_i
              && List.exists
                   (fun folded -> class_item_matches item folded)
-                  (Uni.fold_codepoint_wide cp))
+                  (Uni.fold_equivalents cp))
         items
     in
     if negated then not hit else hit

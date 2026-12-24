@@ -3688,7 +3688,7 @@ let () =
   check "tokenize punctuation/digits"
     (Search.tokenize "read_file-v2 NOW" = [ "read"; "file"; "v2" ]);
   check "stem short words no crash"
-    (Search.tokenize "ies ed ing sses" = [ "i"; "ed"; "ing"; "ss" ]);
+    (Search.tokenize "ies ed ing sses" = [ "ie"; "ed"; "ing"; "ss" ]);
   check "stem classic porter cases"
     (List.map Search.stem
        [ "caresses"; "ponies"; "ties"; "cats"; "agreed"; "plastered";
@@ -3698,10 +3698,10 @@ let () =
          "predication"; "operator"; "feudalism"; "decisiveness";
          "hopefulness"; "callousness"; "formaliti"; "sensitiviti";
          "sensibiliti" ]
-     = [ "caress"; "poni"; "ti"; "cat"; "agre"; "plaster"; "motor";
+     = [ "caress"; "poni"; "tie"; "cat"; "agre"; "plaster"; "motor";
          "conflat"; "troubl"; "relat"; "condit"; "ration"; "valenc";
          "hesit"; "digit"; "radic"; "differ"; "vile"; "analog";
-         "vietnam"; "predic"; "oper"; "feudal"; "decis"; "hope";
+         "vietnam"; "predicat"; "operator"; "feudal"; "decis"; "hope";
          "callous"; "formal"; "sensit"; "sensibl" ]);
   let corpus =
     [
@@ -4965,6 +4965,188 @@ let () =
              })
         = "eof; process cleanup failed: kill failed")
 
+
+
+(* ---- fix round 7: unicode tables / nucleo / fold ---- *)
+let () =
+  let module T = Codex_tools.Codex_unicode_tables_body in
+  let module Fs = Codex_tools.Codex_file_search_watcher_body in
+  let module U = Codex_tools.Codex_unicode_nucleo_ansi_body in
+  let module P = Codex_tools.Codex_unicode_property_ranges_body in
+  let module Txt = Codex_tools.Codex_utils_text_body in
+  (* simple vs full folding *)
+  check "simple fold sharp s identity" (T.simple_fold 0xDF = 0xDF);
+  check "simple fold capital sharp s" (T.simple_fold 0x1E9E = 0xDF);
+  check "full fold sharp s" (T.full_fold 0xDF = [ 0x73; 0x73 ]);
+  check "simple fold ligature identity" (T.simple_fold 0xFB00 = 0xFB00);
+  check "simple fold sigma" (T.simple_fold 0x3A3 = 0x3C3 && T.simple_fold 0x3C2 = 0x3C3);
+  check "simple fold cherokee" (T.simple_fold 0xAB70 = 0x13A0);
+  check "simple fold long s" (T.simple_fold 0x17F = 0x73);
+  check "lowercase dotted I" (T.lowercase 0x130 = [ 0x69; 0x307 ]);
+  check "nfd precomposed" (T.nfd_codepoints [ 0xE9 ] = [ 0x65; 0x301 ]);
+  check "nfd ordering"
+    (T.nfd_codepoints [ 0x61; 0x315; 0x300 ] = [ 0x61; 0x300; 0x315 ]);
+  check "nfd hangul" (T.nfd_codepoints [ 0xAC00 ] = [ 0x1100; 0x1161 ]);
+  (* fuzzy-match upstream tests *)
+  check "fuzzy sharp s no expand"
+    (Txt.fuzzy_match "straße" "strasse" = None);
+  check "fuzzy long s" (Txt.fuzzy_match "ſ" "s" = Some ([ 0 ], -100));
+  check "fuzzy sigma"
+    (Txt.fuzzy_match "ΟΣ" "ος" = Some ([ 0; 1 ], -100)
+     && Txt.fuzzy_match "ος" "σ" = Some ([ 1 ], 0));
+  check "fuzzy istanbul"
+    (Txt.fuzzy_match "İstanbul" "is" = Some ([ 0; 1 ], -99));
+  check "fuzzy cherokee fold"
+    (Txt.fuzzy_match "ᎠᎡ" "ꭰꭱ" = Some ([ 0; 1 ], -100));
+  (* grapheme clusters *)
+  check "grapheme zwj family"
+    (U.grapheme_count "👨‍👩‍👧" = 1);
+  check "grapheme flag pair" (U.grapheme_count "🇺🇸🇨🇦" = 2);
+  check "grapheme indic conjunct" (U.grapheme_count "क्ष" = 1);
+  check "grapheme combining" (U.grapheme_count "éx" = 2);
+  check "grapheme crlf" (U.grapheme_count "a\r\nb" = 3);
+  check "grapheme skin tone" (U.grapheme_count "👍🏽!" = 2);
+  (* nucleo exact scores (match_paths config) *)
+  let score query hay =
+    Fs.score_pattern (Fs.parse_pattern query) hay
+  in
+  check "nucleo bet beta.txt 84"
+    (score "bet" "beta.txt" = Some (84, [ 0; 1; 2 ]));
+  check "nucleo no leading gap penalty"
+    (score "bet" "xxbet" = Some (56, [ 2; 3; 4 ]));
+  check "nucleo camel bonus 5"
+    (score "fb" "fooBar" = Some (51, [ 0; 3 ]));
+  check "nucleo snake boundary"
+    (score "fb" "foo_bar" = Some (53, [ 0; 4 ]));
+  check "nucleo path delimiter bonus"
+    (score "bet" "src/beta.txt" = Some (84, [ 4; 5; 6 ]));
+  check "nucleo exact atom"
+    (score "'bet" "a/bet" = Some (84, [ 2; 3; 4 ]));
+  check "nucleo prefix atom"
+    (score "^bet" "beta.txt" = Some (84, [ 0; 1; 2 ]));
+  check "nucleo suffix atom"
+    (score "txt$" "beta.txt" = Some (80, [ 5; 6; 7 ]));
+  check "nucleo equal atom"
+    (score "^beta.txt$" "beta.txt"
+     = Some (209, [ 0; 1; 2; 3; 4; 5; 6; 7 ]));
+  check "nucleo negated substring"
+    (score "!bet" "beta.txt" = None
+     && score "!xyz" "beta.txt" = Some (0, []));
+  check "nucleo normalize smart"
+    (score "cafe" "café.txt" <> None
+     && score "café" "cafe.txt" = None);
+  check "nucleo sharp s normalize"
+    (score "strase" "straße" <> None);
+  check "nucleo grapheme indices"
+    (score "b" "éb" = Some (16, [ 1 ]));
+  check "nucleo optimal alignment"
+    (match score "foo" "xf foo" with
+     | Some (_, idx) -> idx = [ 3; 4; 5 ]
+     | None -> false);
+  (* unicode property ranges *)
+  let in_prop name cp =
+    match P.property_ranges name with
+    | Some ranges -> P.range_set_contains ranges cp
+    | None -> false
+  in
+  check "property Lu" (in_prop "Lu" 0x41 && not (in_prop "Lu" 0x61));
+  check "property gc Mn vs Mc"
+    (in_prop "gc=Mn" 0x301 && not (in_prop "gc=Mn" 0x93E)
+     && in_prop "gc=Mc" 0x93E);
+  check "property script han" (in_prop "sc=Han" 0x6F22);
+  check "property script code" (in_prop "sc=Latn" 0x41);
+  check "property alphabetic ordinal" (in_prop "Alphabetic" 0xAA);
+  check "property assigned" (in_prop "Assigned" 0x41 && not (in_prop "Assigned" 0x0378));
+  check "posix blank unicode"
+    (match P.posix_class_ranges ~unicode:true "blank" with
+     | Some r -> P.range_set_contains r 0x2003
+     | None -> false);
+  check "posix punct excludes currency"
+    (match P.posix_class_ranges ~unicode:true "punct" with
+     | Some r ->
+         P.range_set_contains r 0x21 && not (P.range_set_contains r 0x24)
+     | None -> false);
+  check "posix graph print"
+    (match
+       ( P.posix_class_ranges ~unicode:true "graph",
+         P.posix_class_ranges ~unicode:true "print" )
+     with
+     | Some g, Some p ->
+         P.range_set_contains g 0x24
+         && not (P.range_set_contains g 0x20)
+         && P.range_set_contains p 0x20
+         && not (P.range_set_contains p 0x09)
+     | _ -> false);
+  (* regex (?i) simple folding *)
+  let module R = Codex_tools.Codex_regex_unicode_syntax_body in
+  let matches pattern input =
+    match R.compile_regex pattern with
+    | Ok compiled -> R.regex_is_match compiled input
+    | Error _ -> false
+  in
+  check "regex case fold sharp s"
+    (matches "(?i)^ß$" "ẞ" && not (matches "(?i)^ß$" "ss"));
+  check "regex property class" (matches "^\\p{Lu}+$" "ABC");
+  check "regex case fold class range"
+    (matches "(?i)^[A-Z]+$" "abc" && matches "(?i)^[a-z]+$" "ABC"
+     && matches "(?i)^[k]$" "K"
+     && not (matches "(?i)^[^a]$" "A")
+     && matches "(?i)^[^a]$" "b");
+  check "regex posix blank" (matches "^[[:blank:]]$" " ");
+  (* execpolicy canonical key *)
+  let module E = Codex_tools.Codex_execpolicy_body in
+  check "canonical precomposed decomposed"
+    (E.canonical_key "café" = E.canonical_key "café");
+  check "canonical sharp s" (E.canonical_key "straße" = E.canonical_key "STRASSE");
+  check "canonical marks retained"
+    (E.canonical_key "cafe" <> E.canonical_key "café");
+  (* websocket close codes *)
+  let module W = Codex_tools.Codex_spawn_socket_dial_body in
+  check "ws close code classes"
+    (W.close_code_of_int 1014 = W.Close_reserved 1014
+     && W.close_code_of_int 1015 = W.Close_tls
+     && W.close_code_of_int 3000 = W.Close_iana 3000
+     && W.close_code_of_int 4000 = W.Close_library 4000
+     && W.close_code_of_int 999 = W.Close_bad 999
+     && not (W.close_code_on_wire_valid 1014)
+     && W.close_code_on_wire_valid 1013
+     && not (W.close_code_on_wire_valid 1005));
+
+
+
+  (* Porter2 stemmer vectors *)
+  let module Search = Codex_tools.Codex_tool_search in
+  List.iter
+    (fun (word, expected) ->
+      check_eq ("stem " ^ word) expected (Search.stem word))
+    [
+      ("caresses", "caress"); ("ponies", "poni");
+      ("ties", "tie"); ("cats", "cat"); ("feed", "feed");
+      ("agreed", "agre"); ("plastered", "plaster");
+      ("motoring", "motor"); ("conflated", "conflat");
+      ("troubled", "troubl"); ("sized", "size");
+      ("hopping", "hop"); ("falling", "fall");
+      ("hissing", "hiss"); ("failing", "fail");
+      ("filing", "file"); ("happy", "happi"); ("sky", "sky");
+      ("skies", "sky"); ("dying", "die"); ("news", "news");
+      ("inning", "inning"); ("proceed", "proceed");
+      ("relational", "relat"); ("conditional", "condit");
+      ("rational", "ration"); ("digitizer", "digit");
+      ("vietnamization", "vietnam"); ("operator", "operator");
+      ("decisiveness", "decis"); ("hopefulness", "hope");
+      ("formaliti", "formal"); ("sensitiviti", "sensit");
+      ("triplicate", "triplic"); ("formative", "format");
+      ("electriciti", "electr"); ("hopeful", "hope");
+      ("goodness", "good"); ("revival", "reviv");
+      ("allowance", "allow"); ("inference", "infer");
+      ("airliner", "airlin"); ("adjustable", "adjust");
+      ("dependent", "depend"); ("adoption", "adopt");
+      ("communism", "communism"); ("activate", "activ");
+      ("effective", "effect"); ("probate", "probat");
+      ("rate", "rate"); ("cease", "ceas");
+      ("controll", "control"); ("roll", "roll");
+      ("generously", "generous");
+    ]
 
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"

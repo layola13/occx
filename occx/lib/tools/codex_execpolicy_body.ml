@@ -19,6 +19,8 @@
 module Json = Codex_json
 module Small = Codex_ansi_ids_diagnostics_attachment_body
 module Snapshot = Codex_shell_snapshot_body
+module Tables = Codex_unicode_tables_body
+module Fs = Codex_file_search_watcher_body
 
 let trim = Small.trim
 let starts_with = Small.starts_with
@@ -165,49 +167,17 @@ let executable_path_lookup_key ~windows path =
 (* rule.rs: pattern tokens, prefix pattern, network rule        *)
 (* ============================================================ *)
 
-(* canonical_key: NFD, full case folding, NFD.  Modelled
-   with ASCII + Latin-1 folding and combining-mark
-   stripping for the common precomposed range; full
-   unicode tables are a registered precision differential
-   (small-crates-policy scan), equality structure is exact. *)
+(* canonical_key: NFD, full case folding, NFD
+   (caseless default_case_fold + unicode-normalization),
+   over the exact UCD 15.1 tables.  Combining marks are
+   retained; ß folds to ss; precomposed and decomposed
+   forms compare equal. *)
 let canonical_key token =
-  let buf = Buffer.create (String.length token) in
-  let len = String.length token in
-  let rec go i =
-    if i < len then begin
-      let c = token.[i] in
-      let code = Char.code c in
-      if code < 0x80 then begin
-        Buffer.add_char buf (Char.lowercase_ascii c);
-        go (i + 1)
-      end
-      else if code = 0xCC && i + 1 < len then
-        (* combining diacritical U+0300..U+036F lead byte:
-           dropped, matching NFD-then-compare only when the
-           base was precomposed-folded the same way *)
-        go (i + 2)
-      else if code = 0xC3 && i + 1 < len then begin
-        (* Latin-1 supplement letters: fold A-grave..Thorn
-           capitals (0x80..0x9E except multiplication sign)
-           to lowercase by +0x20 on the second byte. *)
-        let second = Char.code token.[i + 1] in
-        let second =
-          if second >= 0x80 && second <= 0x9E && second <> 0x97
-          then second + 0x20
-          else second
-        in
-        Buffer.add_char buf c;
-        Buffer.add_char buf (Char.chr second);
-        go (i + 2)
-      end
-      else begin
-        Buffer.add_char buf c;
-        go (i + 1)
-      end
-    end
-  in
-  go 0;
-  Buffer.contents buf
+  Fs.decode_utf8 token
+  |> Tables.nfd_codepoints
+  |> List.concat_map Tables.full_fold
+  |> Tables.nfd_codepoints
+  |> Fs.encode_utf8
 
 type pattern_token = Single of string | Alts of string list
 

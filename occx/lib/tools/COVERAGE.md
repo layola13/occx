@@ -2363,3 +2363,25 @@ upstream source with upstream tests ported; byte-precision
 tables (Unicode 16 / nucleo / tree-sitter / miniz, crates
 not vendored) and root-owned wiring remain.  ococ overlap
 table above unchanged; no replacement this round.
+
+## Fix round 7 / pass 8 (2026-12-24)
+
+Differential verdicts: 一致 267 / 版本漂移 12 / 真不同 83 /
+blocked-live 36 / total 398 (4 flips: nucleo score
+tables/DP/atom kinds/constants, see
+DIFFERENTIAL_SCAN_VERDICTS.md pass 8 section).  Selftest
+777 -> 884/884.  New module codex_unicode_tables_body.ml
+(1,343 lines, semantic name) with exact UCD 15.1 tables
+generated from local /usr/share/unicode; nucleo matcher
+rewritten exact for match_paths config; Porter2 stemmer;
+regex (?i)/property/POSIX exact tables; execpolicy
+canonical_key exact; tungstenite CloseCode table.
+Residual byte-precision item is now the pinned-crate
+Unicode version delta (tables exact at 15.1), plus
+nucleo normalize IPA rows / non-ASCII char class,
+tree-sitter and miniz unchanged.  ococ overlap: tui
+codex_nucleo_fold simple-fold table is the same surface
+as the new tables module (registered, not replaced);
+ococ lib/unicode_norm.ml + lib/fuzzy_accents.ml remain
+candidates for the overlap phase.  No replacement,
+no commit/push/relay this round.

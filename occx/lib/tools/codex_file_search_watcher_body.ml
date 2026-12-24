@@ -20,6 +20,7 @@
    exists. *)
 
 module Trunc = Codex_truncation
+module Tables = Codex_unicode_tables_body
 
 (* ============================================================ *)
 (* 0. UTF-8 codepoint helpers (shared by matcher + indices)     *)
@@ -100,65 +101,56 @@ let is_valid_utf8 s =
   in
   go 0
 
-(* Simple case folding (nucleo chars::to_lower_case then
-   char::to_lowercase): ASCII fast path, common Latin /
-   Greek / Cyrillic ranges, dotted capital I expands,
-   final sigma folds to sigma, long s folds to s. Full
-   Unicode tables are a registered differential item. *)
-let fold_codepoint cp =
-  if cp < 0x80 then
-    [ (if cp >= 0x41 && cp <= 0x5A then cp + 32 else cp) ]
-  else if cp = 0x130 then [ 0x69; 0x307 ]
-  else if cp = 0x3C2 then [ 0x3C3 ]
-  else if cp = 0x17F then [ 0x73 ]
-  else if cp >= 0xC0 && cp <= 0xDE && cp <> 0xD7 then [ cp + 32 ]
-  else if cp >= 0x100 && cp <= 0x12F && cp mod 2 = 0 then [ cp + 1 ]
-  else if cp >= 0x132 && cp <= 0x137 && cp mod 2 = 0 then [ cp + 1 ]
-  else if cp >= 0x139 && cp <= 0x148 && cp mod 2 = 1 then [ cp + 1 ]
-  else if cp >= 0x14A && cp <= 0x177 && cp mod 2 = 0 then [ cp + 1 ]
-  else if cp = 0x178 then [ 0xFF ]
-  else if cp >= 0x391 && cp <= 0x3A1 then [ cp + 32 ]
-  else if cp >= 0x3A3 && cp <= 0x3AB then [ cp + 32 ]
-  else if cp >= 0x410 && cp <= 0x42F then [ cp + 32 ]
-  else if cp >= 0x400 && cp <= 0x40F then [ cp + 80 ]
-  else [ cp ]
+(* fold_char (utils/fuzzy-match): non-ASCII via nucleo
+   chars::to_lower_case (simple case folding, CaseFolding
+   C+S; ß does not expand), then char::to_lowercase
+   (U+0130 expands to i + U+0307).  ASCII fast path is
+   the same mapping.  Tables: Codex_unicode_tables_body
+   (UCD 15.1; nucleo fold table is Unicode 15.0, no
+   case-folding delta between them). *)
+let fold_codepoint cp = Tables.lowercase (Tables.simple_fold cp)
 
 let fold_string s =
   encode_utf8 (List.concat_map fold_codepoint (decode_utf8 s))
 
-(* Smart normalization: strip diacritics from Latin
-   letters when the needle itself is plain (nucleo
-   Normalization::Smart). Returns the base codepoint. *)
-let strip_diacritic cp =
+(* nucleo chars::normalize: Latin variants of ASCII
+   letters map to the ASCII base (single codepoint;
+   æ/þ/ð/ŋ are not in the table and stay themselves,
+   ß -> s, ø -> o, đ -> d, ł -> l, ħ -> h, ŧ -> t,
+   ı -> i, ſ -> s, ƒ -> f).  Generated here from
+   canonical decomposition to an ASCII base plus the
+   explicit non-decomposing letters; the crate table
+   also covers some IPA/turned letters without
+   decomposition (registered byte-verify residual). *)
+let normalize_codepoint cp =
   match cp with
-  | 0xE0 | 0xE1 | 0xE2 | 0xE3 | 0xE4 | 0xE5 | 0x101 | 0x103 | 0x105 ->
-      0x61
-  | 0xE7 | 0x107 | 0x109 | 0x10B | 0x10D -> 0x63
-  | 0x10F | 0x111 -> 0x64
-  | 0xE8 | 0xE9 | 0xEA | 0xEB | 0x113 | 0x115 | 0x117 | 0x119
-  | 0x11B ->
-      0x65
-  | 0x11D | 0x11F | 0x121 | 0x123 -> 0x67
-  | 0x125 | 0x127 -> 0x68
-  | 0xEC | 0xED | 0xEE | 0xEF | 0x129 | 0x12B | 0x12D | 0x12F
-  | 0x131 ->
-      0x69
-  | 0x135 -> 0x6A
-  | 0x137 -> 0x6B
-  | 0x13A | 0x13C | 0x13E | 0x140 | 0x142 -> 0x6C
-  | 0xF1 | 0x144 | 0x146 | 0x148 | 0x14B -> 0x6E
-  | 0xF2 | 0xF3 | 0xF4 | 0xF5 | 0xF6 | 0xF8 | 0x14D | 0x14F
-  | 0x151 ->
-      0x6F
-  | 0x155 | 0x157 | 0x159 -> 0x72
-  | 0x15B | 0x15D | 0x15F | 0x161 -> 0x73
-  | 0x163 | 0x165 | 0x167 -> 0x74
-  | 0xF9 | 0xFA | 0xFB | 0xFC | 0x169 | 0x16B | 0x16D | 0x16F
-  | 0x171 | 0x173 ->
-      0x75
-  | 0xFD | 0xFF | 0x177 -> 0x79
-  | 0x17A | 0x17C | 0x17E -> 0x7A
-  | _ -> cp
+  | 0xDF -> 0x73 (* ß -> s *)
+  | 0xD8 -> 0x4F | 0xF8 -> 0x6F (* ø *)
+  | 0x110 -> 0x44 | 0x111 -> 0x64 (* đ *)
+  | 0x141 -> 0x4C | 0x142 -> 0x6C (* ł *)
+  | 0x126 -> 0x48 | 0x127 -> 0x68 (* ħ *)
+  | 0x166 -> 0x54 | 0x167 -> 0x74 (* ŧ *)
+  | 0x131 -> 0x69 (* ı *)
+  | 0x17F -> 0x73 (* ſ *)
+  | 0x192 -> 0x66 (* ƒ *)
+  | 0x130 -> 0x49 (* İ -> I in normalize table *)
+  | _ ->
+      if cp < 0xC0 then cp
+      else
+        match Tables.decompose_canonical cp with
+        | base :: rest
+          when base < 0x80
+               && ((base >= 0x41 && base <= 0x5A)
+                   || (base >= 0x61 && base <= 0x7A))
+               && rest <> []
+               && List.for_all
+                    (fun part -> Tables.combining_class part <> 0)
+                    rest ->
+            base
+        | _ -> cp
+
+(* Smart normalization base codepoint (kept name). *)
+let strip_diacritic cp = normalize_codepoint cp
 
 (* ============================================================ *)
 (* 1. file-search types + options (lib.rs)                      *)
@@ -488,6 +480,10 @@ let parse_atom raw =
       (Prefix, String.sub raw 1 (n - 1))
     else if n >= 1 && raw.[n - 1] = '$' then
       (Suffix, String.sub raw 0 (n - 1))
+    else if negative then
+      (* nucleo: negated fuzzy is not supported, !foo is
+         a negated substring atom *)
+      (Exact, raw)
     else (Fuzzy, raw)
   in
   { kind; negative; needle = fold_string text; needle_text = text }
@@ -503,146 +499,337 @@ let parse_pattern query =
 let reparse_append ~last_query ~query =
   String.starts_with ~prefix:last_query query
 
-(* Normalized haystack for one atom: fold, then strip
-   diacritics when the needle has none to preserve
-   (Smart), keeping a map back to original positions. *)
-let normalize_for_atom atom haystack =
-  let cps = decode_utf8 haystack in
-  let needle_cps = decode_utf8 atom.needle in
-  let smart =
-    List.for_all (fun cp -> strip_diacritic cp = cp) needle_cps
-  in
-  let out = ref [] and map = ref [] in
-  List.iteri
-    (fun orig_idx cp ->
-      List.iter
-        (fun folded ->
-          let cp' = if smart then strip_diacritic folded else folded in
-          out := cp' :: !out;
-          map := orig_idx :: !map)
-        (fold_codepoint cp))
-    cps;
-  (Array.of_list (List.rev !out), Array.of_list (List.rev !map))
+(* Nucleo matcher (nucleo-matcher 0.3.1, Config::DEFAULT
+   .match_paths() as file-search constructs it):
+   delimiter_chars "/" (unix; "/:\\" on windows),
+   bonus_boundary_white = BONUS_BOUNDARY (8),
+   bonus_boundary_delimiter = 9, initial_char_class =
+   Delimiter, prefer_prefix off.  CaseMatching::Ignore,
+   Normalization::Smart at this call site.
+   Haystack/needle are grapheme sequences matched by
+   first codepoint; indices are grapheme indices.
+   Constants: SCORE_MATCH 16, PENALTY_GAP_START 3,
+   PENALTY_GAP_EXTENSION 1, BONUS_BOUNDARY 8,
+   BONUS_CAMEL123 5 (= 8 - 3, nucleo's retune from
+   fzf's 7), BONUS_NON_WORD 8, BONUS_CONSECUTIVE 4,
+   BONUS_FIRST_CHAR_MULTIPLIER 2.  No leading-gap or
+   trailing-gap penalty (substring matching tool);
+   scores are u16 saturating. *)
 
-(* Fuzzy subsequence match with nucleo-shaped bonuses:
-   boundary/camelCase/separator bonus, consecutive bonus,
-   gap penalty. Exact nucleo score tables are a
-   registered differential surface; ordering-relevant
-   structure (match/no-match, indices) is exact. *)
-let score_fuzzy atom haystack =
-  let hay, map = normalize_for_atom atom haystack in
-  let needle = Array.of_list (decode_utf8 atom.needle) in
+type char_class =
+  | Cls_whitespace
+  | Cls_delimiter
+  | Cls_non_word
+  | Cls_lower
+  | Cls_upper
+  | Cls_letter
+  | Cls_number
+
+(* CharClass ordering matters in bonus_for
+   (class > Delimiter). *)
+let char_class_rank = function
+  | Cls_whitespace -> 0
+  | Cls_delimiter -> 1
+  | Cls_non_word -> 2
+  | Cls_lower -> 3
+  | Cls_upper -> 4
+  | Cls_letter -> 5
+  | Cls_number -> 6
+
+let char_class_of cp =
+  if cp = 0x2F then Cls_delimiter
+  else if Tables.in_property "White_Space" cp then Cls_whitespace
+  else
+    match Tables.category_of cp with
+    | "Ll" -> Cls_lower
+    | "Lu" | "Lt" -> Cls_upper
+    | "Nd" -> Cls_number
+    | cat when String.length cat = 2 && cat.[0] = 'L' -> Cls_letter
+    | _ -> Cls_non_word
+
+let bonus_boundary = 8
+let bonus_boundary_white = 8 (* match_paths *)
+let bonus_boundary_delimiter = 9
+let bonus_camel123 = 5
+let bonus_non_word = 8
+let bonus_consecutive = 4
+let bonus_first_char_multiplier = 2
+let score_match = 16
+let penalty_gap_start = 3
+let penalty_gap_extension = 1
+
+let bonus_for prev_class class_ =
+  if char_class_rank class_ > char_class_rank Cls_delimiter then
+    match prev_class with
+    | Cls_whitespace -> bonus_boundary_white
+    | Cls_delimiter -> bonus_boundary_delimiter
+    | Cls_non_word -> bonus_boundary
+    | _ ->
+        if
+          (prev_class = Cls_lower && class_ = Cls_upper)
+          || (prev_class <> Cls_number && class_ = Cls_number)
+        then bonus_camel123
+        else 0
+  else if
+    (prev_class = Cls_lower && class_ = Cls_upper)
+    || (prev_class <> Cls_number && class_ = Cls_number)
+  then bonus_camel123
+  else if class_ = Cls_whitespace then bonus_boundary_white
+  else if class_ = Cls_non_word then bonus_non_word
+  else 0
+
+(* Grapheme first codepoints of a string. *)
+let grapheme_first_codepoints s =
+  Tables.grapheme_clusters_codepoints (decode_utf8 s)
+  |> List.map List.hd |> Array.of_list
+
+(* Smart normalization: normalize (Latin -> ASCII) is
+   applied when the needle itself contains no character
+   that normalization would change.  Case folding is
+   simple folding (single codepoint). *)
+let needle_normalizes needle_text =
+  grapheme_first_codepoints needle_text
+  |> Array.exists (fun cp -> normalize_codepoint cp <> cp)
+
+let prepare_atom_needle atom =
+  let normalize = not (needle_normalizes atom.needle_text) in
+  grapheme_first_codepoints atom.needle_text
+  |> Array.map (fun cp ->
+         let cp = if normalize then normalize_codepoint cp else cp in
+         Tables.simple_fold cp)
+
+let prepare_haystack ~normalize haystack =
+  grapheme_first_codepoints haystack
+  |> Array.map (fun cp ->
+         let class_ = char_class_of cp in
+         let cp = if normalize then normalize_codepoint cp else cp in
+         (Tables.simple_fold cp, class_))
+
+(* calculate_score: contiguous span [start, end) of the
+   prepared haystack matched against the needle; the
+   caller guarantees the span matches.  Consecutive
+   chunk bonus: first_bonus propagates, rising when a
+   later bonus >= BONUS_BOUNDARY exceeds it. *)
+let calculate_score hay start end_ =
+  let prev_class =
+    if start = 0 then Cls_delimiter
+    else snd hay.(start - 1)
+  in
+  let first_bonus = ref (bonus_for prev_class (snd hay.(start))) in
+  let score =
+    ref (score_match + (!first_bonus * bonus_first_char_multiplier))
+  in
+  let prev_class = ref (snd hay.(start)) in
+  for i = start + 1 to end_ - 1 do
+    let class_ = snd hay.(i) in
+    let bonus = bonus_for !prev_class class_ in
+    if bonus >= bonus_boundary && bonus > !first_bonus then
+      first_bonus := bonus;
+    let bonus =
+      max (max bonus !first_bonus) bonus_consecutive
+    in
+    score := !score + score_match + bonus;
+    prev_class := class_;
+    ignore i
+  done;
+  min !score 0xFFFF
+
+(* Optimal fuzzy alignment: two-matrix Smith-Waterman
+   with affine gaps, expressed with match-ending (D),
+   gap-ending (G) and best (M) rows; each D cell also
+   carries the consecutive-chunk first_bonus.  Scores
+   saturate at 0 like the crate's u16 arithmetic. *)
+let fuzzy_score_prepared hay needle =
   let hn = Array.length hay and nn = Array.length needle in
   if nn = 0 then Some (0, [])
   else if nn > hn then None
   else
-    (* greedy earliest match for indices; score from span *)
-    let positions = ref [] in
-    let cur = ref 0 in
-    let ok = ref true in
-    for i = 0 to nn - 1 do
-      let found = ref (-1) in
-      while !cur < hn && !found < 0 do
-        if hay.(!cur) = needle.(i) then found := !cur;
-        incr cur
-      done;
-      if !found < 0 then ok := false else positions := !found :: !positions
-    done;
-    if not !ok then None
-    else
-      let positions = List.rev !positions in
-      let orig = decode_utf8 haystack in
-      let boundary_bonus pos =
-        if pos = 0 then 90
-        else
-          let prev = List.nth orig (map.(pos) - 1) in
-          let cur_cp = List.nth orig map.(pos) in
-          if
-            List.mem prev [ 0x2F; 0x5C; 0x2D; 0x5F; 0x20; 0x2E ]
-          then 80
-          else if
-            prev >= 0x61 && prev <= 0x7A && cur_cp >= 0x41
-            && cur_cp <= 0x5A
-          then 70
-          else 0
-      in
-      let score = ref 0 in
-      let prev_pos = ref (-2) in
-      List.iter
-        (fun pos ->
-          score := !score + 16 + boundary_bonus pos;
-          if pos = !prev_pos + 1 then score := !score + 40;
-          if !prev_pos >= 0 && pos > !prev_pos + 1 then
-            score := !score - (pos - !prev_pos - 1);
-          prev_pos := pos)
-        positions;
-      let first = List.hd positions in
-      score := !score - first;
-      let indices =
-        positions |> List.map (fun p -> map.(p))
-        |> List.sort_uniq compare
-      in
-      Some (max 0 !score, indices)
-
-let find_substring ~needle haystack =
-  let hn = String.length haystack and nn = String.length needle in
-  if nn = 0 then Some 0
-  else
-    let rec go i =
-      if i + nn > hn then None
-      else if String.sub haystack i nn = needle then Some i
-      else go (i + 1)
+    let bonus =
+      Array.init hn (fun j ->
+          let prev_class =
+            if j = 0 then Cls_delimiter else snd hay.(j - 1)
+          in
+          bonus_for prev_class (snd hay.(j)))
     in
-    go 0
+    let neg = -1_000_000 in
+    (* d.(i).(j): match needle i at hay j; chunk.(i).(j):
+       first_bonus of the consecutive chunk ending there;
+       m.(i).(j): best matching needle[..i] in hay[..j];
+       parent pointers for backtracking *)
+    let d = Array.make_matrix nn hn neg in
+    let chunk = Array.make_matrix nn hn 0 in
+    let m = Array.make_matrix nn hn neg in
+    let d_from = Array.make_matrix nn hn (-1) in
+    (* d_from: -1 = from m[i-1][j-1] (or start), else
+       j-1 consecutive; m_from: 0 = d, 1 = gap *)
+    let m_from = Array.make_matrix nn hn 0 in
+    for i = 0 to nn - 1 do
+      let gap = ref neg in
+      for j = 0 to hn - 1 do
+        if fst hay.(j) = needle.(i) then begin
+          if i = 0 then begin
+            d.(i).(j) <-
+              score_match + (bonus.(j) * bonus_first_char_multiplier);
+            chunk.(i).(j) <- bonus.(j)
+          end
+          else if j > 0 && m.(i - 1).(j - 1) > neg / 2 then begin
+            let from_m =
+              m.(i - 1).(j - 1) + score_match + bonus.(j)
+            in
+            let from_d, chunk_d =
+              if d.(i - 1).(j - 1) > neg / 2 then
+                let prev_chunk = chunk.(i - 1).(j - 1) in
+                let chunk' =
+                  if bonus.(j) >= bonus_boundary
+                     && bonus.(j) > prev_chunk
+                  then bonus.(j)
+                  else prev_chunk
+                in
+                let eff =
+                  max (max bonus.(j) chunk') bonus_consecutive
+                in
+                (d.(i - 1).(j - 1) + score_match + eff, chunk')
+              else (neg, bonus.(j))
+            in
+            if from_d >= from_m then begin
+              d.(i).(j) <- from_d;
+              chunk.(i).(j) <- chunk_d;
+              d_from.(i).(j) <- j - 1
+            end
+            else begin
+              d.(i).(j) <- from_m;
+              chunk.(i).(j) <- bonus.(j)
+            end
+          end
+        end;
+        (* gap-ending score at j: extend gap from j-1 *)
+        if j > 0 then begin
+          let start_gap =
+            if d.(i).(j - 1) > neg / 2 then
+              max 0 (d.(i).(j - 1) - penalty_gap_start)
+            else neg
+          in
+          let extend_gap =
+            if !gap > neg / 2 then max 0 (!gap - penalty_gap_extension)
+            else neg
+          in
+          gap := max start_gap extend_gap
+        end;
+        if d.(i).(j) >= !gap then begin
+          m.(i).(j) <- d.(i).(j);
+          m_from.(i).(j) <- 0
+        end
+        else begin
+          m.(i).(j) <- !gap;
+          m_from.(i).(j) <- 1
+        end
+      done
+    done;
+    (* answer: best match-ending cell in last row,
+       earliest position on ties *)
+    let best_j = ref (-1) and best = ref neg in
+    for j = 0 to hn - 1 do
+      if d.(nn - 1).(j) > !best then begin
+        best := d.(nn - 1).(j);
+        best_j := j
+      end
+    done;
+    if !best_j < 0 || !best <= neg / 2 then None
+    else
+      let positions = ref [] in
+      let i = ref (nn - 1) and j = ref !best_j in
+      while !i >= 0 do
+        positions := !j :: !positions;
+        if !i = 0 then i := -1
+        else if d_from.(!i).(!j) >= 0 then begin
+          j := d_from.(!i).(!j);
+          decr i
+        end
+        else begin
+          (* came from m[i-1][j-1]: walk left through
+             gap cells to the match-ending cell *)
+          let pi = !i - 1 and pj = ref (!j - 1) in
+          while !pj > 0 && m_from.(pi).(!pj) = 1 do
+            decr pj
+          done;
+          j := !pj;
+          i := pi
+        end
+      done;
+      Some (min !best 0xFFFF, List.rev !positions)
+
+let score_fuzzy atom haystack =
+  let normalize = not (needle_normalizes atom.needle_text) in
+  fuzzy_score_prepared
+    (prepare_haystack ~normalize haystack)
+    (prepare_atom_needle atom)
 
 (* Score one atom against a haystack; None = no match.
-   Non-fuzzy kinds score by matched length with a kind
-   bonus (nucleo: exact/prefix/suffix/equal outrank
-   fuzzy of the same length). *)
+   Indices are grapheme indices. *)
 let score_atom atom haystack =
-  let folded_hay =
-    encode_utf8
-      (Array.to_list (fst (normalize_for_atom atom haystack)))
+  let normalize = not (needle_normalizes atom.needle_text) in
+  let hay = prepare_haystack ~normalize haystack in
+  let needle = prepare_atom_needle atom in
+  let hn = Array.length hay and nn = Array.length needle in
+  let matches_at pos =
+    pos + nn <= hn
+    &&
+    let rec go k =
+      k >= nn || (fst hay.(pos + k) = needle.(k) && go (k + 1))
+    in
+    go 0
   in
+  let indices_of pos = List.init nn (fun k -> pos + k) in
   match atom.kind with
-  | Fuzzy -> score_fuzzy atom haystack
-  | Exact -> (
-      match find_substring ~needle:atom.needle folded_hay with
-      | None -> None
-      | Some _ ->
-          let _, indices =
-            match score_fuzzy atom haystack with
-            | Some v -> v
-            | None -> (0, [])
-          in
-          Some (1000 + (16 * String.length atom.needle), indices))
+  | Fuzzy -> fuzzy_score_prepared hay needle
+  | Exact ->
+      if nn = 0 then Some (0, [])
+      else
+        (* occurrence with the highest first-char bonus,
+           earliest on ties, early exit at boundary-white *)
+        let best = ref None in
+        let pos = ref 0 in
+        let stop = ref false in
+        while !pos + nn <= hn && not !stop do
+          if matches_at !pos then begin
+            let prev_class =
+              if !pos = 0 then Cls_delimiter
+              else snd hay.(!pos - 1)
+            in
+            let bonus = bonus_for prev_class (snd hay.(!pos)) in
+            (match !best with
+             | Some (best_bonus, _) when best_bonus >= bonus -> ()
+             | _ -> best := Some (bonus, !pos));
+            if bonus >= bonus_boundary_white then stop := true
+          end;
+          incr pos
+        done;
+        (match !best with
+         | None -> None
+         | Some (_, start) ->
+             Some
+               ( calculate_score hay start (start + nn),
+                 indices_of start ))
   | Prefix ->
-      if String.starts_with ~prefix:atom.needle folded_hay then
-        Some
-          ( 2000 + (16 * String.length atom.needle),
-            List.init (List.length (decode_utf8 atom.needle_text))
-              (fun i -> i) )
+      if nn = 0 then Some (0, [])
+      else if matches_at 0 then
+        Some (calculate_score hay 0 nn, indices_of 0)
       else None
   | Suffix ->
-      if String.ends_with ~suffix:atom.needle folded_hay then
-        let total = List.length (decode_utf8 haystack) in
-        let nlen = List.length (decode_utf8 atom.needle_text) in
+      if nn = 0 then Some (0, [])
+      else if matches_at (hn - nn) then
         Some
-          ( 2000 + (16 * String.length atom.needle),
-            List.init nlen (fun i -> total - nlen + i) )
+          ( calculate_score hay (hn - nn) hn,
+            indices_of (hn - nn) )
       else None
   | Equal ->
-      if folded_hay = atom.needle then
-        Some
-          ( 3000 + (16 * String.length atom.needle),
-            List.init (List.length (decode_utf8 haystack)) (fun i -> i)
-          )
+      if hn = nn && matches_at 0 then
+        Some (calculate_score hay 0 hn, indices_of 0)
       else None
 
 (* Whole pattern: every positive atom must match, no
-   negative atom may match; scores sum (u16 per atom
-   upstream, widened here). Empty pattern matches all
-   with score 0. *)
+   negative atom may match; scores sum (u16 per atom).
+   Empty pattern matches all with score 0. *)
 let score_pattern atoms haystack =
   let total = ref 0 and indices = ref [] and ok = ref true in
   List.iter
@@ -756,37 +943,10 @@ let ranking_select ~limit scores =
 let ranking_slice_deadline_check ~next ~deadline_reached =
   next mod 64 = 0 && deadline_reached
 
-(* Grapheme clusters (extended, approximation): base +
-   combining marks / variation selectors / skin tones,
-   ZWJ joins, regional-indicator pairs. Byte-verify
-   against unicode-segmentation is registered. *)
+(* Extended grapheme clusters (UAX #29 over the UCD
+   15.1 GCB/InCB tables in Codex_unicode_tables_body). *)
 let grapheme_clusters s =
-  let cps = decode_utf8 s in
-  let is_extend cp =
-    (cp >= 0x300 && cp <= 0x36F)
-    || (cp >= 0x1AB0 && cp <= 0x1AFF)
-    || (cp >= 0x1DC0 && cp <= 0x1DFF)
-    || (cp >= 0x20D0 && cp <= 0x20FF)
-    || (cp >= 0xFE00 && cp <= 0xFE0F)
-    || (cp >= 0xFE20 && cp <= 0xFE2F)
-    || (cp >= 0x1F3FB && cp <= 0x1F3FF)
-    || cp = 0x200D
-  in
-  let is_regional cp = cp >= 0x1F1E6 && cp <= 0x1F1FF in
-  let rec go clusters current regional_open = function
-    | [] -> List.rev (if current = [] then clusters else List.rev current :: clusters)
-    | cp :: rest ->
-        if current = [] then go clusters [ cp ] (is_regional cp) rest
-        else if is_extend cp then
-          go clusters (cp :: current) regional_open rest
-        else if List.hd current = 0x200D then
-          go clusters (cp :: current) false rest
-        else if is_regional cp && regional_open then
-          go clusters (cp :: current) false rest
-        else
-          go (List.rev current :: clusters) [ cp ] (is_regional cp) rest
-  in
-  go [] [] false cps
+  Tables.grapheme_clusters_codepoints (decode_utf8 s)
 
 (* collect(): indices computed on basename when the name
    matched (then offset by the basename start), else on
@@ -798,7 +958,8 @@ let collect_indices ~unit ~atom ~item ~matched_name =
   let path = item.item_path in
   let haystack = if matched_name then basename_of path else path in
   let offset =
-    List.length (decode_utf8 path) - List.length (decode_utf8 haystack)
+    List.length (grapheme_clusters path)
+    - List.length (grapheme_clusters haystack)
   in
   let raw =
     match score_atom atom haystack with
