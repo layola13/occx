@@ -42,13 +42,6 @@ let canonical_field = function
 
 let err fmt = Printf.ksprintf (fun s -> Error s) fmt
 
-let validate_unknown_fields ~context allowed value =
-  match
-    List.find_opt (fun (k, _) -> not (List.mem k allowed)) (entries_of value)
-  with
-  | Some (k, _) -> err "unknown field `%s` in %s" k context
-  | None -> Ok ()
-
 let ( let* ) = Result.bind
 
 (* Full typed validation lives in Codex_config_requirements since
@@ -816,40 +809,34 @@ type mcp_identity =
     }
   | Matcher_url of mcp_value_matcher
 
-(* Full-value regex match via Str (anchored); invalid patterns and
-   patterns that cannot be wrapped for full matching are rejected. *)
-let regex_full_match pattern value =
-  try
-    let re = Str.regexp ("\\(" ^ pattern ^ "\\)") in
-    Str.string_match re value 0 && Str.match_end () = String.length value
-  with _ -> false
+(* Matcher semantics delegate to Codex_config_mcp, which carries
+   the regex_lite engine and mcp_requirements.rs wording verbatim
+   (compile_full_regex wraps \\A(?:expression)\\z; validate
+   reports "invalid regex `..`: <regex_lite Display>" or the
+   cannot-be-used-for-full-value-matching wrap failure).  The
+   typed-surface matcher type stays as the decode carrier. *)
+module Mcp = Codex_config_mcp
 
-let regex_valid pattern =
-  try
-    ignore (Str.regexp ("\\(" ^ pattern ^ "\\)"));
-    (* reject constructs that break wrapping: backreferences / lookahead *)
-    not
-      (String.contains pattern '\\'
-      && (let rec go i =
-            i + 1 < String.length pattern
-            && ((pattern.[i] = '\\'
-                 && pattern.[i + 1] >= '1'
-                 && pattern.[i + 1] <= '9')
-                || go (i + 1))
-          in
-          go 0))
-  with _ -> false
+let mcp_matcher = function
+  | Exact value -> Mcp.Exact { value }
+  | Prefix value -> Mcp.Prefix { value }
+  | Regex expression -> Mcp.Regex { expression }
 
 let matcher_matches matcher value =
-  match matcher with
-  | Exact expected -> expected = value
-  | Prefix prefix ->
-      String.length value >= String.length prefix
-      && String.sub value 0 (String.length prefix) = prefix
-  | Regex pattern -> regex_full_match pattern value
+  Mcp.matches_value (mcp_matcher matcher) value
+
+(* Serde untagged RawMcpServerIdentity: every inner failure (bad
+   matcher tag/payload, unknown fields, missing executable/args,
+   sibling keys beside a matcher table, ill-typed command/url) is
+   buffered and discarded; a table matching no variant reports
+   only this bare message.  A regex expression is a plain string
+   at deserialize time: compilability is loader-side validation
+   (validate_mcp_requirements below), never a decode error. *)
+let no_identity_variant =
+  "data did not match any variant of untagged enum RawMcpServerIdentity"
 
 (* McpServerValueMatcher: serde tag [match], deny_unknown_fields. *)
-let decode_value_matcher context value =
+let decode_value_matcher value =
   match value with
   | T.Table entries -> (
       match List.assoc_opt "match" entries with
@@ -858,72 +845,66 @@ let decode_value_matcher context value =
           | [ ("match", _); ("value", T.String v) ]
           | [ ("value", T.String v); ("match", _) ] ->
               Ok (Exact v)
-          | _ -> err "invalid exact matcher in %s" context)
+          | _ -> Error no_identity_variant)
       | Some (T.String "prefix") -> (
           match entries with
           | [ ("match", _); ("value", T.String v) ]
           | [ ("value", T.String v); ("match", _) ] ->
               Ok (Prefix v)
-          | _ -> err "invalid prefix matcher in %s" context)
+          | _ -> Error no_identity_variant)
       | Some (T.String "regex") -> (
           match entries with
           | [ ("match", _); ("expression", T.String pattern) ]
           | [ ("expression", T.String pattern); ("match", _) ] ->
-              if regex_valid pattern then Ok (Regex pattern)
-              else err "invalid regex `%s`" pattern
-          | _ -> err "invalid regex matcher in %s" context)
-      | _ -> err "invalid matcher in %s" context)
-  | _ -> err "invalid type for matcher in %s" context
+              Ok (Regex pattern)
+          | _ -> Error no_identity_variant)
+      | _ -> Error no_identity_variant)
+  | _ -> Error no_identity_variant
 
 let decode_mcp_identity _server_name value =
-  match get "identity" value with
-  | None -> err "missing field `identity`"
-  | Some identity -> (
-      let keys = List.map fst (entries_of identity) in
-      (* RawMcpServerIdentity is untagged, tried in declaration
-         order: Exact(McpServerIdentity) first -- itself untagged
-         Command{command: String} then Url{url: String}, neither
-         deny_unknown_fields, so a string command/url wins over
-         every sibling (unknown keys, the other key in any shape,
-         even a well-formed matcher table) and command wins over
-         url -- then the deny-unknown command matcher, then the
-         deny-unknown url value matcher.  A matcher table with any
-         sibling key therefore matches no variant. *)
-      match (get "command" identity, get "url" identity) with
-      | Some (T.String command), _ -> Ok (Legacy_command command)
-      | _, Some (T.String url) -> Ok (Legacy_url url)
-      | Some (T.Table _ as matcher), None when keys = [ "command" ] ->
-          let* () =
-            validate_unknown_fields ~context:"identity.command"
-              [ "executable"; "args" ] matcher
-          in
-          (match (get "executable" matcher, get "args" matcher) with
-          | Some (T.String executable), Some (T.Array items) ->
-              let rec go index acc = function
-                | [] -> Ok (List.rev acc)
-                | item :: rest -> (
-                    match
-                      decode_value_matcher "identity.command.args" item
-                    with
-                    | Ok m -> go (index + 1) (m :: acc) rest
-                    | Error reason ->
-                        err "invalid argument matcher at index %d: %s"
-                          index reason)
-              in
-              let* args = go 0 [] items in
-              Ok (Matcher_command { executable; args })
-          | _ ->
-              err "identity.command matcher requires executable and args")
-      | None, Some (T.Table _ as matcher) when keys = [ "url" ] ->
-          let* m = decode_value_matcher "identity.url" matcher in
-          Ok (Matcher_url m)
-      | Some (T.Table _), _ ->
-          let extra = List.find (fun k -> k <> "command") keys in
-          err "unknown field `%s` in mcp identity" extra
-      | _, Some (T.Table _) ->
-          let extra = List.find (fun k -> k <> "url") keys in
-          err "unknown field `%s` in mcp identity" extra
-      | _ -> err "mcp identity requires exactly one of command or url")
+  match value with
+  | T.Table _ -> (
+      match get "identity" value with
+      | None -> err "missing field `identity`"
+      | Some identity -> (
+          let keys = List.map fst (entries_of identity) in
+          (* RawMcpServerIdentity is untagged, tried in declaration
+             order: Exact(McpServerIdentity) first -- itself untagged
+             Command{command: String} then Url{url: String}, neither
+             deny_unknown_fields, so a string command/url wins over
+             every sibling (unknown keys, the other key in any shape,
+             even a well-formed matcher table) and command wins over
+             url -- then the deny-unknown command matcher, then the
+             deny-unknown url value matcher.  A matcher table with any
+             sibling key therefore matches no variant. *)
+          match (get "command" identity, get "url" identity) with
+          | Some (T.String command), _ -> Ok (Legacy_command command)
+          | _, Some (T.String url) -> Ok (Legacy_url url)
+          | Some (T.Table _ as matcher), None when keys = [ "command" ] -> (
+              match
+                ( List.sort String.compare (List.map fst (entries_of matcher)),
+                  get "executable" matcher,
+                  get "args" matcher )
+              with
+              | [ "args"; "executable" ], Some (T.String executable),
+                Some (T.Array items) ->
+                  let rec go acc = function
+                    | [] -> Ok (List.rev acc)
+                    | item :: rest -> (
+                        match decode_value_matcher item with
+                        | Ok m -> go (m :: acc) rest
+                        | Error _ as e -> e)
+                  in
+                  let* args = go [] items in
+                  Ok (Matcher_command { executable; args })
+              | _ -> Error no_identity_variant)
+          | None, Some (T.Table _ as matcher) when keys = [ "url" ] ->
+              let* m = decode_value_matcher matcher in
+              Ok (Matcher_url m)
+          | _ -> Error no_identity_variant))
+  | other ->
+      err "invalid type: %s, expected struct RawMcpServerRequirement"
+        (T.type_name other)
 
 let mcp_identity_matches identity ~command ~args ~url =
   match identity with
@@ -936,16 +917,48 @@ let mcp_identity_matches identity ~command ~args ~url =
       && List.length matchers = List.length args
       && List.for_all2 matcher_matches matchers args
 
-(* Validate every mcp_servers / plugins.*.mcp_servers requirement;
-   regex failures report server (or plugin/server) name + source. *)
+(* Loader-side regex validation (config_requirements.rs
+   validate_mcp_server_requirements, called from TryFrom after
+   deserialize): identity forms need no validation; command args
+   validate in index order with the index wrapper; url matchers
+   validate bare.  mcp_servers and plugins are BTreeMaps upstream,
+   so iteration is sorted by server / plugin name (byte order),
+   top-level servers before plugins however the document orders
+   them.  Failures report server (or plugin/server) name + source
+   via ConstraintError::McpServerRequirementParse. *)
+let validate_mcp_identity_regex = function
+  | Legacy_command _ | Legacy_url _ -> Ok ()
+  | Matcher_url matcher -> Mcp.validate_value_matcher (mcp_matcher matcher)
+  | Matcher_command { args; _ } ->
+      let rec go index = function
+        | [] -> Ok ()
+        | matcher :: rest -> (
+            match Mcp.validate_value_matcher (mcp_matcher matcher) with
+            | Ok () -> go (index + 1) rest
+            | Error reason ->
+                err "invalid argument matcher at index %d: %s" index reason)
+      in
+      go 0 args
+
+let sorted_entries value =
+  List.sort (fun (a, _) (b, _) -> String.compare a b) (entries_of value)
+
 let validate_mcp_requirements ~source raw =
   let check_servers prefix servers =
     List.fold_left
       (fun acc (name, requirement) ->
         let* () = acc in
-        match decode_mcp_identity name requirement with
-        | Ok _ -> Ok ()
-        | Error reason ->
+        let reason =
+          match decode_mcp_identity name requirement with
+          | Error reason -> Some reason
+          | Ok identity -> (
+              match validate_mcp_identity_regex identity with
+              | Ok () -> None
+              | Error reason -> Some reason)
+        in
+        match reason with
+        | None -> Ok ()
+        | Some reason ->
             Error
               (Req.constraint_error_to_string
                  (Req.Mcp_server_requirement_parse
@@ -954,7 +967,7 @@ let validate_mcp_requirements ~source raw =
                       requirement_source = source;
                       reason;
                     })))
-      (Ok ()) (entries_of servers)
+      (Ok ()) (sorted_entries servers)
   in
   let* () =
     match get "mcp_servers" raw with
@@ -970,7 +983,7 @@ let validate_mcp_requirements ~source raw =
           match get "mcp_servers" plugin with
           | None -> Ok ()
           | Some servers -> check_servers (plugin_id ^ "/") servers)
-        (Ok ()) (entries_of plugins)
+        (Ok ()) (sorted_entries plugins)
 
 (* ---------- exec policy requirements ---------- *)
 

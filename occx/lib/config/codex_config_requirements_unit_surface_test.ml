@@ -2780,7 +2780,8 @@ let () =
     | Error e ->
         e
         = "invalid requirement for MCP server `broken_rule` (set by \
-           <unspecified>): invalid regex `[`"
+           <unspecified>): invalid regex `[`: regex parse error:\n    \
+           [\n    ^\nerror: unclosed character class"
     | Ok () -> false);
   check "deserialize_plugin_mcp_server_requirements"
     (let contents =
@@ -2859,7 +2860,8 @@ let () =
          e
          = "invalid requirement for MCP server \
             `sample@test/broken_rule` (set by <unspecified>): invalid \
-            regex `[`"
+            regex `[`: regex parse error:\n    [\n    ^\nerror: \
+            unclosed character class"
      | Ok () -> false);
 
   check "deserialize_exec_policy_requirements"
@@ -3484,7 +3486,7 @@ let () =
     && Typed.matcher_matches (Typed.Regex ".*mcp") "prefix-mcp");
   check "regex_matcher_allows_a_later_alternative_to_match_the_full_value"
     (Typed.matcher_matches
-       (Typed.Regex "https://api\\.example\\.com/.*\\|https://api\\.example\\.com/mcp")
+       (Typed.Regex "https://api\\.example\\.com|https://api\\.example\\.com/mcp")
        "https://api.example.com/mcp");
 
   check "regex_matcher_validation_rejects_expression_that_cannot_be_wrapped"
@@ -3543,10 +3545,12 @@ let () =
        [
          ( "[identity]\nunknown = 'value'\n\
             command = { executable = 'company-cli', args = [] }\n",
-           "unknown field `unknown` in mcp identity" );
+           "data did not match any variant of untagged enum \
+            RawMcpServerIdentity" );
          ( "[identity]\ncommand = { executable = 'company-cli', args = [], \
             unknown = 'value' }\n",
-           "unknown field `unknown` in identity.command" );
+           "data did not match any variant of untagged enum \
+            RawMcpServerIdentity" );
        ]
      && identity
           "[identity]\ncommand = { executable = 'company-cli', \

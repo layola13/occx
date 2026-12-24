@@ -7015,3 +7015,77 @@ HOME="" is treated as no home; valid/decode_ok boolean
 helpers remain where the exact value is already pinned by
 sibling assertions; async transport / OAuth session manager /
 production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 31 (2026-12-25)
+
+Registry unchanged: 640/640 (upstream 147, requirements 160,
+loader 92, misc 135, cloud 59, model-provider 47); one new
+config_test check name, remaining unregistered 0, blocked 0.
+No new file.
+
+Cluster: mcp identity serde wording + regex-matcher loader
+validation + BTreeMap iteration order (round 30's long-tail
+items; protocol mcp_policy.rs, config mcp_requirements.rs,
+config_requirements.rs validate_mcp_server_requirements).
+88 exact pins deepened in one new check (23 no-variant decode
+shapes, 10 uncompilable-regex decode accepts, 15 loader
+validation exact wordings incl. 3 source spellings, 6
+no-regex-to-compile accepts, 10 BTreeMap order pins, 18
+regex_lite matcher semantics, 6 non-table requirement), plus
+round 30's 38 no-variant pins, 2 requirements-unit regex
+pins and 2 requirements-unit unknown-field pins updated to the exact wording, and the later-alternative
+pin restored to the upstream `|` spelling.
+
+Production fixes from the deepened pins:
+- Typed decode (decode_mcp_identity) reported field-level
+  reasons (unknown field / matcher requires / invalid matcher /
+  exactly-one) for a no-variant identity; serde's untagged
+  RawMcpServerIdentity buffers and discards every inner error,
+  so all no-variant shapes now report the bare "data did not
+  match any variant of untagged enum RawMcpServerIdentity".
+  Missing identity stays missing-field; a non-table requirement
+  is invalid type against struct RawMcpServerRequirement.
+- Regex compilability was a decode error with a bare
+  "invalid regex `..`" reason (Str-based validity); upstream
+  deserialize accepts any expression string and loader-side
+  validate_mcp_server_requirements compiles it.  Decode now
+  accepts, and validate_mcp_requirements reports the regex_lite
+  Display verbatim ("invalid regex `..`: regex parse error:
+  ..."), the cannot-be-used-for-full-value-matching wrap
+  failure, the command-args index wrapper, and the
+  server/plugin + source ConstraintError wrapper, delegating
+  to Codex_config_mcp's regex_lite engine.
+- validate_mcp_requirements iterated document order;
+  mcp_servers and plugins are BTreeMaps upstream, so servers
+  and plugins now iterate sorted by name (byte order),
+  top-level before plugins.
+- matcher_matches used OCaml Str (so `\|` alternation, `\d`
+  literal, backreferences rejected); it now delegates to the
+  regex_lite full-value matcher (\A(?:..)\z).
+
+ococ overlap registration (registration only, no linking):
+mcp identity wording / regex loader validation / BTreeMap
+order have no verified ococ counterpart beyond topic-only
+overlaps registered in earlier rounds; no reuse was available
+this round (the regex_lite engine reused is occx's own
+Codex_config_mcp).
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 1,
+separate build dir): config_test 245, upstream 147
+(146 consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.  Long tail,
+honestly: the requirements validator keeps its field-level
+wording for a no-variant identity instead of serde's bare
+did-not-match-any-variant message (accept set exact; the
+typed decoder now matches serde); validate_mcp_requirements
+still wraps decode shape failures in the server/source
+ConstraintError where upstream fails earlier at deserialize;
+BTreeMap-valued fields other than application domains and
+mcp_servers/plugins have no post-deserialize semantic pass to
+order; Windows-convention deny_read resolution stays with the
+supplied-facts modules; HOME="" is treated as no home;
+valid/decode_ok boolean helpers remain where the exact value
+is already pinned by sibling assertions; async transport /
+OAuth session manager / production-loader timing stay with
+their owning tracks.

@@ -4985,7 +4985,10 @@ all "inv" (fun src -> err src = gateway_err)
        | Ok v -> Req.validate_requirements_toml v
        | Error e -> Error ("parse: " ^ e.T.message)
      in
-     let exactly_one = "mcp identity requires exactly one of command or url" in
+     let exactly_one =
+       "data did not match any variant of untagged enum \
+        RawMcpServerIdentity"
+     in
      (* typed decode: exact values and variant precedence (20) *)
      List.for_all
        (fun (src, expected) -> ident src = Ok expected)
@@ -5057,78 +5060,72 @@ all "inv" (fun src -> err src = gateway_err)
             ("[identity]\nurl = []\n", exactly_one);
             ( "[identity]\nunknown = 'v'\n\
                command = { executable = 'e', args = [] }\n",
-              "unknown field `unknown` in mcp identity" );
+              exactly_one );
             ( "[identity]\ncommand = { executable = 'e', args = [] }\n\
                unknown = 'v'\n",
-              "unknown field `unknown` in mcp identity" );
+              exactly_one );
             ( "[identity]\ncommand = { executable = 'e', args = [] }\n\
                url = { match = 'exact', value = 'https://u' }\n",
-              "unknown field `url` in mcp identity" );
+              exactly_one );
             ( "[identity]\nurl = { match = 'exact', value = 'https://u' }\n\
                unknown = 'v'\n",
-              "unknown field `unknown` in mcp identity" );
+              exactly_one );
             ( "[identity]\ncommand = 7\n\
                url = { match = 'exact', value = 'https://u' }\n",
-              "unknown field `command` in mcp identity" );
+              exactly_one );
             ( "[identity]\nurl = { match = 'exact', value = 'https://u' }\n\
                command = { executable = 'e', args = [] }\n",
-              "unknown field `url` in mcp identity" );
+              exactly_one );
             ( "[identity]\ncommand = { executable = 'e', args = [] }\n\
                url = 7\n",
-              "unknown field `url` in mcp identity" );
+              exactly_one );
             ( "[identity]\ncommand = { executable = 'e', args = [], \
                unknown = 'v' }\n",
-              "unknown field `unknown` in identity.command" );
+              exactly_one );
             ( "[identity]\ncommand = { args = [] }\n",
-              "identity.command matcher requires executable and args" );
+              exactly_one );
             ( "[identity]\ncommand = { executable = 'e' }\n",
-              "identity.command matcher requires executable and args" );
+              exactly_one );
             ( "[identity]\ncommand = { executable = 7, args = [] }\n",
-              "identity.command matcher requires executable and args" );
+              exactly_one );
             ( "[identity]\ncommand = { executable = 'e', args = 'x' }\n",
-              "identity.command matcher requires executable and args" );
+              exactly_one );
             ( "[identity]\ncommand = { executable = 'e', args = [7] }\n",
-              "invalid argument matcher at index 0: invalid type for \
-               matcher in identity.command.args" );
+              exactly_one );
             ( "[identity]\ncommand = { executable = 'e', args = [\
                { match = 'bogus', value = 'x' }] }\n",
-              "invalid argument matcher at index 0: invalid matcher in \
-               identity.command.args" );
+              exactly_one );
             ( "[identity]\ncommand = { executable = 'e', args = [\
                { match = 'exact' }] }\n",
-              "invalid argument matcher at index 0: invalid exact \
-               matcher in identity.command.args" );
+              exactly_one );
             ( "[identity]\ncommand = { executable = 'e', args = [\
                { value = 'x' }] }\n",
-              "invalid argument matcher at index 0: invalid matcher in \
-               identity.command.args" );
+              exactly_one );
             ( "[identity]\ncommand = { executable = 'e', args = [\
                { match = 'exact', value = 7 }] }\n",
-              "invalid argument matcher at index 0: invalid exact \
-               matcher in identity.command.args" );
+              exactly_one );
             ( "[identity]\ncommand = { executable = 'e', args = [\
                { match = 'exact', value = 'x', bogus = 1 }] }\n",
-              "invalid argument matcher at index 0: invalid exact \
-               matcher in identity.command.args" );
+              exactly_one );
             ( "[identity]\nurl = { match = 'bogus', value = 'x' }\n",
-              "invalid matcher in identity.url" );
+              exactly_one );
             ( "[identity]\nurl = { value = 'x' }\n",
-              "invalid matcher in identity.url" );
+              exactly_one );
             ( "[identity]\nurl = { match = 'exact' }\n",
-              "invalid exact matcher in identity.url" );
+              exactly_one );
             ( "[identity]\nurl = { match = 'exact', value = 7 }\n",
-              "invalid exact matcher in identity.url" );
+              exactly_one );
             ( "[identity]\nurl = { match = 'exact', value = 'x', \
                bogus = 1 }\n",
-              "invalid exact matcher in identity.url" );
+              exactly_one );
             ( "[identity]\nurl = { match = 'regex' }\n",
-              "invalid regex matcher in identity.url" );
+              exactly_one );
             ( "[identity]\nurl = { match = 'regex', expression = 7 }\n",
-              "invalid regex matcher in identity.url" );
+              exactly_one );
             ( "[identity]\nurl = { match = 'exact', expression = 'x' }\n",
-              "invalid exact matcher in identity.url" );
+              exactly_one );
             ( "[identity]\nurl = { match = 'regex', value = 'x' }\n",
-              "invalid regex matcher in identity.url" );
+              exactly_one );
           ]
      (* requirements validator: same accept set (10) *)
      && List.for_all (fun src -> req src = Ok ())
@@ -5205,6 +5202,260 @@ all "inv" (fun src -> err src = gateway_err)
             ( "[mcp_servers]\ndocs = 7\n",
               "invalid type for `mcp_servers.docs`, expected a table" );
           ]);
+
+
+  (* round 31: mcp identity serde wording + regex loader validation
+     + BTreeMap order (round 30's long-tail items; protocol
+     mcp_policy.rs, config mcp_requirements.rs /
+     config_requirements.rs validate_mcp_server_requirements).
+     Deserialize: RawMcpServerIdentity is untagged, so every
+     no-variant shape reports only the bare did-not-match message
+     and a regex expression is a plain string.  Loader validation
+     then compiles regexes (regex_lite wording verbatim, index
+     wrapper for command args, server/plugin + source wrapper),
+     iterating mcp_servers / plugins as BTreeMaps (sorted, top
+     level before plugins).  matcher_matches uses the regex_lite
+     full-value engine, not Str. *)
+  check "round31 mcp identity wording regex loader btreemap order"
+    (let module Typed =
+       Codex_config.Codex_config_requirements_typed_surface
+     in
+     let ident src =
+       match T.parse src with
+       | Ok v -> Typed.decode_mcp_identity "s" v
+       | Error e -> Error ("parse: " ^ e.T.message)
+     in
+     let validate ?(source = Req.Unknown) src =
+       match T.parse src with
+       | Ok v -> Typed.validate_mcp_requirements ~source v
+       | Error e -> Error ("parse: " ^ e.T.message)
+     in
+     let no_variant =
+       "data did not match any variant of untagged enum \
+        RawMcpServerIdentity"
+     in
+     let unclosed_class =
+       "invalid regex `[`: regex parse error:\n    [\n    ^\nerror: \
+        unclosed character class"
+     in
+     let wrap_failure =
+       "regex `(?x)mcp # trailing comment` cannot be used for \
+        full-value matching: regex parse error:\n    \
+        \\A(?:(?x)mcp # trailing comment)\\z\n      ^\nerror: \
+        unclosed group"
+     in
+     let wrapped name reason =
+       "invalid requirement for MCP server `" ^ name
+       ^ "` (set by <unspecified>): " ^ reason
+     in
+     let broken key =
+       Printf.sprintf
+         "[mcp_servers.%s.identity]\n\
+          url = { match = 'regex', expression = '[' }\n"
+         key
+     in
+     (* decode: no variant matches (23) *)
+     List.for_all
+       (fun src -> ident src = Error no_variant)
+       [
+         "identity = 1979-05-27\n";
+         "[identity]\ncommand = 1979-05-27\n";
+         "[identity]\nurl = 1979-05-27\n";
+         "[identity]\ncommand = { executable = 'e', args = [1979-05-27] }\n";
+         "[identity]\nurl = { match = 7, value = 'x' }\n";
+         "[identity]\nurl = { match = 'Regex', expression = 'x' }\n";
+         "[identity]\nurl = { match = 'exact ', value = 'x' }\n";
+         "[identity]\nurl = { match = 'exact', value = 'x', expression = 'y' }\n";
+         "[identity]\nurl = { match = 'regex', expression = 'x', value = 'y' }\n";
+         "[identity]\nurl = { match = 'prefix', expression = 'x' }\n";
+         "[identity]\ncommand = { executable = [], args = [] }\n";
+         "[identity]\ncommand = { executable = 'e', args = [[]] }\n";
+         "[identity]\ncommand = { args = [], extra = 1 }\n";
+         "identity = { command = { executable = 'e', args = [] }, other = {} }\n";
+         "[identity]\nurl = { match = 'exact', value = 1979-05-27 }\n";
+         "[identity]\ncommand = { executable = 1979-05-27, args = [] }\n";
+         "[identity]\ncommand = true\nurl = { match = 'exact', value = 'x' }\n";
+         "[identity]\nurl = false\ncommand = { executable = 'e', args = [] }\n";
+         "[identity]\ncommand = { executable = 'e', args = [{ match = 'exact', value = 'x' }, 7] }\n";
+         "[identity]\ncommand = { executable = 'e', args = [{ match = 'regex' }] }\n";
+         "[identity]\nurl = { expression = 'x' }\n";
+         "[identity]\nurl = { match = 'regex', expression = ['x'] }\n";
+         "[identity]\ncommand = { executable = 'e', args = [{ match = 'prefix', value = 'x', bogus = 1 }] }\n";
+       ]
+     (* decode: uncompilable regex is still a string (10) *)
+     && List.for_all
+          (fun (src, expected) -> ident src = Ok expected)
+          [
+            ( "[identity]\nurl = { match = 'regex', expression = '[' }\n",
+              Typed.Matcher_url (Typed.Regex "[") );
+            ( "[identity]\nurl = { match = 'regex', expression = '(?=a)' }\n",
+              Typed.Matcher_url (Typed.Regex "(?=a)") );
+            ( "[identity]\nurl = { match = 'regex', expression = '(?x)mcp # trailing comment' }\n",
+              Typed.Matcher_url (Typed.Regex "(?x)mcp # trailing comment") );
+            ( "[identity]\nurl = { match = 'regex', expression = '\\y' }\n",
+              Typed.Matcher_url (Typed.Regex "\\y") );
+            ( "[identity]\nurl = { match = 'regex', expression = 'a{2,1}' }\n",
+              Typed.Matcher_url (Typed.Regex "a{2,1}") );
+            ( "[identity]\nurl = { match = 'regex', expression = '[z-a]' }\n",
+              Typed.Matcher_url (Typed.Regex "[z-a]") );
+            ( "[identity]\nurl = { match = 'regex', expression = '(a' }\n",
+              Typed.Matcher_url (Typed.Regex "(a") );
+            ( "[identity]\nurl = { match = 'regex', expression = '\\p{Nope}' }\n",
+              Typed.Matcher_url (Typed.Regex "\\p{Nope}") );
+            ( "[identity]\nurl = { match = 'regex', expression = '' }\n",
+              Typed.Matcher_url (Typed.Regex "") );
+            ( "[identity]\ncommand = { executable = 'e', args = [{ match = 'regex', expression = '[' }] }\n",
+              Typed.Matcher_command
+                { executable = "e"; args = [ Typed.Regex "[" ] } );
+          ]
+     (* loader validation: exact wrapped wording (15) *)
+     && List.for_all
+          (fun (src, message) -> validate src = Error message)
+          [
+            (broken "docs", wrapped "docs" unclosed_class);
+            ( "[mcp_servers.docs.identity]\nurl = { match = 'regex', expression = '(?=a)' }\n",
+              wrapped "docs"
+                "invalid regex `(?=a)`: regex parse error:\n    (?=a)\n    ^^^\nerror: look-around, including look-ahead and look-behind, is not supported" );
+            ( "[mcp_servers.docs.identity]\nurl = { match = 'regex', expression = '(a' }\n",
+              wrapped "docs"
+                "invalid regex `(a`: regex parse error:\n    (a\n    ^\nerror: unclosed group" );
+            ( "[mcp_servers.docs.identity]\nurl = { match = 'regex', expression = '\\y' }\n",
+              wrapped "docs"
+                "invalid regex `\\y`: regex parse error:\n    \\y\n    ^^\nerror: unrecognized escape sequence" );
+            ( "[mcp_servers.docs.identity]\nurl = { match = 'regex', expression = '[z-a]' }\n",
+              wrapped "docs"
+                "invalid regex `[z-a]`: regex parse error:\n    [z-a]\n     ^^^\nerror: invalid character class range, the start must be <= the end" );
+            ( "[mcp_servers.docs.identity]\nurl = { match = 'regex', expression = 'a{2,1}' }\n",
+              wrapped "docs"
+                "invalid regex `a{2,1}`: regex parse error:\n    a{2,1}\n     ^^^^^\nerror: the range start is greater than the range end in a counted repetition" );
+            ( "[mcp_servers.docs.identity]\nurl = { match = 'regex', expression = '\\p{Nope}' }\n",
+              wrapped "docs"
+                "invalid regex `\\p{Nope}`: regex parse error:\n    \\p{Nope}\n    ^^^^^^^^\nerror: unrecognized Unicode property name" );
+            ( "[mcp_servers.docs.identity]\nurl = { match = 'regex', expression = '(?x)mcp # trailing comment' }\n",
+              wrapped "docs" wrap_failure );
+            ( "[mcp_servers.docs.identity]\ncommand = { executable = 'e', args = [{ match = 'exact', value = 'x' }, { match = 'regex', expression = '[' }] }\n",
+              wrapped "docs"
+                ("invalid argument matcher at index 1: " ^ unclosed_class) );
+            ( "[mcp_servers.docs.identity]\ncommand = { executable = 'e', args = [{ match = 'regex', expression = '(?x)mcp # trailing comment' }] }\n",
+              wrapped "docs"
+                ("invalid argument matcher at index 0: " ^ wrap_failure) );
+            ( "[mcp_servers.docs.identity]\ncommand = { executable = 'e', args = [{ match = 'regex', expression = '[' }, { match = 'regex', expression = '(a' }] }\n",
+              wrapped "docs"
+                ("invalid argument matcher at index 0: " ^ unclosed_class) );
+            ( "[plugins.'sample@test'.mcp_servers.broken.identity]\nurl = { match = 'regex', expression = '[' }\n",
+              wrapped "sample@test/broken" unclosed_class );
+          ]
+     && validate
+          ~source:(Req.System_requirements_toml { file = "/etc/codex/requirements.toml" })
+          (broken "docs")
+        = Error
+            ("invalid requirement for MCP server `docs` (set by \
+              /etc/codex/requirements.toml): " ^ unclosed_class)
+     && validate
+          ~source:(Req.Enterprise_managed { id = "ent-1"; name = "Acme" })
+          (broken "docs")
+        = Error
+            ("invalid requirement for MCP server `docs` (set by \
+              enterprise-managed requirements Acme (ent-1)): "
+            ^ unclosed_class)
+     && validate
+          ~source:
+            (Req.Mdm_managed_preferences
+               { domain = "com.example"; key = "requirements" })
+          (broken "docs")
+        = Error
+            ("invalid requirement for MCP server `docs` (set by MDM \
+              com.example:requirements): " ^ unclosed_class)
+     (* loader validation: no regex to compile (6) *)
+     && List.for_all
+          (fun src -> validate src = Ok ())
+          [
+            "[mcp_servers.docs.identity]\ncommand = '['\n";
+            "[mcp_servers.docs.identity]\nurl = '['\n";
+            "[mcp_servers.docs.identity]\nurl = { match = 'exact', value = '[' }\n";
+            "[mcp_servers.docs.identity]\nurl = { match = 'prefix', value = '[' }\n";
+            "[mcp_servers.docs.identity]\nurl = { match = 'regex', expression = 'https://.*' }\n";
+            "[mcp_servers.docs.identity]\ncommand = { executable = 'e', args = [{ match = 'exact', value = '[' }, { match = 'regex', expression = 'a|b' }] }\n";
+          ]
+     (* BTreeMap iteration order (10) *)
+     && validate (broken "zeta" ^ broken "alpha")
+        = Error (wrapped "alpha" unclosed_class)
+     && validate
+          ("[mcp_servers.alpha.identity]\ncommand = 'c'\n" ^ broken "zeta")
+        = Error (wrapped "zeta" unclosed_class)
+     && validate
+          ("[plugins.'zeta@test'.mcp_servers.s.identity]\nurl = { match = 'regex', expression = '[' }\n"
+          ^ "[plugins.'alpha@test'.mcp_servers.s.identity]\nurl = { match = 'regex', expression = '[' }\n")
+        = Error (wrapped "alpha@test/s" unclosed_class)
+     && validate
+          ("[plugins.'p@test'.mcp_servers.zeta.identity]\nurl = { match = 'regex', expression = '[' }\n"
+          ^ "[plugins.'p@test'.mcp_servers.alpha.identity]\nurl = { match = 'regex', expression = '[' }\n")
+        = Error (wrapped "p@test/alpha" unclosed_class)
+     && validate
+          (broken "zeta"
+          ^ "[plugins.'alpha@test'.mcp_servers.s.identity]\nurl = { match = 'regex', expression = '[' }\n")
+        = Error (wrapped "zeta" unclosed_class)
+     && validate
+          ("[mcp_servers.alpha.identity]\ncommand = 'c'\n"
+          ^ "[plugins.'p@test'.mcp_servers.s.identity]\nurl = { match = 'regex', expression = '[' }\n")
+        = Error (wrapped "p@test/s" unclosed_class)
+     && validate (broken "a" ^ broken "B")
+        = Error (wrapped "B" unclosed_class)
+     && validate (broken "'2'" ^ broken "'10'")
+        = Error (wrapped "10" unclosed_class)
+     && validate (broken "'a_b'" ^ broken "'a-b'")
+        = Error (wrapped "a-b" unclosed_class)
+     && validate (broken "'\xc3\xa9'" ^ broken "z")
+        = Error (wrapped "z" unclosed_class)
+     (* matcher_matches: regex_lite full-value semantics (18) *)
+     && List.for_all
+          (fun (expression, value, expected) ->
+            Typed.matcher_matches (Typed.Regex expression) value = expected)
+          [
+            ("a|ab", "ab", true);
+            ("a|ab", "b", false);
+            ("\\d+", "123", true);
+            ("\\d+", "12a", false);
+            ("(?:ab)+", "abab", true);
+            ("(?i)MCP", "mcp", true);
+            ("a{2,3}", "aaa", true);
+            ("a{2,3}", "aaaa", false);
+            ("[a-z]+", "abc", true);
+            ("a\\.b", "a.b", true);
+            ("a\\.b", "axb", false);
+            ("", "", true);
+            ("", "x", false);
+            ("[", "[", false);
+            ("(?=a)a", "a", false);
+            ("(a)\\1", "aa", true);
+            ("^mcp$", "mcp", true);
+            ("mcp|mcp-proxy", "mcp-proxy", true);
+          ]
+     (* non-table requirement (6) *)
+     && List.for_all
+          (fun (value, message) ->
+            Typed.decode_mcp_identity "s" value = Error message)
+          [
+            ( T.Integer 7L,
+              "invalid type: integer, expected struct \
+               RawMcpServerRequirement" );
+            ( T.String "x",
+              "invalid type: string, expected struct \
+               RawMcpServerRequirement" );
+            ( T.Boolean true,
+              "invalid type: boolean, expected struct \
+               RawMcpServerRequirement" );
+            ( T.Float 1.5,
+              "invalid type: float, expected struct \
+               RawMcpServerRequirement" );
+            ( T.Array [],
+              "invalid type: array, expected struct \
+               RawMcpServerRequirement" );
+            ( T.Datetime ("1979-05-27", T.Local_date),
+              "invalid type: datetime, expected struct \
+               RawMcpServerRequirement" );
+          ]);
+
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
