@@ -5955,3 +5955,71 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 29 new deepening32 pins; full appserver selftest
   831 checks, 0 failures (dune -j1, unique build dir and TMPDIR
   under ~/workspace/.tmp-cache/app31).
+
+### Completeness deepening round 33 (catalog listing/refresh; appserver round32 dispatch)
+
+- New `codex_appserver_catalog_listing_refresh_semantics.ml`
+  (647 lines): executable decision core for 50 of the 58 blocked
+  entries across `app-server/tests/suite/v2/skills_list.rs` (13),
+  `hooks_list.rs` (9), `plugin_read.rs` (16) and `model_list.rs`
+  (12), with filesystem contents, remote plugin detail/installed
+  payloads, app-metadata batches and model catalog payloads
+  injected as host effects: skills per-cwd bundled/config_tools
+  gating, disabled-bundled preserving the shared system cache and
+  runtime-enable refresh removing stale skills, remote_plugin
+  toggle hiding local curated skills, environment-disabled
+  skipping cwd roots, relative cwd verbatim, requested cwd order
+  with per-cwd plugins-feature/plugin matrix, externally updated
+  plugin versions incl. rollback, force_reload refreshing plugin
+  roots for other cwds, per-cwd cache surviving session-default
+  writes until force_reload, extraRoots set/replace/clear with
+  skills/changed each time and no persistence across restart;
+  hooks key derivation (config vs plugin), declaration defaults,
+  mcp_tool handler mapping, parse-failure warning, per-cwd
+  feature gate, linked-worktree root hook key/source/trust,
+  hooks.state toggle and trust lifecycle (untrusted/modified do
+  not run, trusted runs, disable applies to the loaded session);
+  plugin/read marketplace canonicalization
+  (workspace-shared-with-me-private), default_prompt legacy/list
+  precedence, uninstalled remote MCP servers excluding
+  app-manifest-backed servers, scheduled-task mapping,
+  admin-disabled availability/share_url/disabled skill/app
+  templates, share context with principals present vs missing
+  (only id+version survive), local share fallback without auth,
+  malformed share mapping -32603, shared-remote hooks only for
+  the matching bundle, remote skill contents, agent-plugin
+  nested-skill exclusion, bundle category override/product
+  policy/hook ordering/app install URL, app-metadata 100-id
+  batching with sorted ids, API-key auth hiding apps, uninstalled
+  git source described without cloning; model discovery
+  enablement table (user > app > default-on, catalog opt-in
+  required, disabled+opt-in = empty catalog, fetch suppression
+  only on user opt-out / no opt-in), HTTPS gateway picker
+  preservation for non-catalog/error responses vs Codex catalog
+  replacement, remote catalog source of truth (priority order,
+  picker default, retirementAt epoch, access-program camelCase
+  mapping with unknown -> default, reasoning-effort order). The
+  8 entries whose core assertion is live
+  concurrency/watcher/transport sequencing stay blocked: config
+  reads alongside skills/list, skills watcher notification,
+  remote installed-plugin refresh sequencing, automatic
+  marketplace upgrade git gating, hooks/list warming live plugin
+  MCP startup, external hook update and plugin upgrade across
+  live turns, and app-metadata batch failure sequencing. ococ
+  overlap (JSON framing) registered only.
+- Production deviation fixed in `codex_processors.ml`:
+  `skills/extraRoots/set` replaced the runtime roots silently;
+  upstream `skills_extra_roots_set_response` emits
+  `skills/changed` on every set (catalog_processor.rs). Now the
+  notification is emitted before the empty response.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,776 consistent / 1,643 blocked -> 1,826 consistent / 1,593
+  blocked (50 catalog listing/refresh entries blocked ->
+  consistent, 8 live-sequencing entries remain blocked,
+  0 real differences).
+- Selftest: 30 new deepening33 pins; full appserver selftest
+  861 checks, 0 failures (dune -j 2, unique build dir and TMPDIR
+  under ~/workspace/.tmp-cache/app32; /tmp was full from
+  concurrent tracks).

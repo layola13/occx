@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1776 && V.blocked_count = 1643
+     (V.consistent_count = 1826 && V.blocked_count = 1593
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -20224,6 +20224,472 @@ for line in sys.stdin:
         = Ok ()
      && T.legacy_listing_during_failed_startup ~legacy_tools:[ "drive_search" ]
         = ([ "drive_search" ], [], [], None)));
+
+  (* deepening round 33: catalog listing/refresh core *)
+  (let module T =
+     Codex_appserver.Codex_appserver_catalog_listing_refresh_semantics
+   in
+   check_eq "deepening33 modules transcribed" "6"
+     (string_of_int (List.length T.transcribed_modules));
+   check "skills bundled per cwd and config tools gate"
+     (let system =
+        [
+          T.make_skill ~name:"imagegen" ~scope:T.System;
+          T.make_skill ~name:"match-settings-to-the-task" ~scope:T.System;
+        ]
+      in
+      let cfg bundled config_tools =
+        {
+          T.cwd = "/c";
+          T.bundled_enabled = bundled;
+          T.config_tools;
+          T.plugins_feature = true;
+          T.plugin_enabled = true;
+        }
+      in
+      T.system_skills_for (cfg false false) system = []
+      && List.map
+           (fun (s : T.skill) -> s.T.name)
+           (T.system_skills_for (cfg true false) system)
+         = [ "imagegen" ]
+      && List.length (T.system_skills_for (cfg true true) system) = 2);
+   check "disabled bundled preserves shared cache runtime enable refreshes"
+     (let cache = { T.files = [ "/sys/a"; "/sys/stale" ] } in
+      T.list_with_bundled ~bundled_enabled:false cache [ "/sys/a" ] = []
+      && cache.T.files = [ "/sys/a"; "/sys/stale" ]
+      && T.runtime_enable_refresh cache [ "/sys/a"; "/sys/b" ]
+         = [ "/sys/stale" ]
+      && cache.T.files = [ "/sys/a"; "/sys/b" ]);
+   check "remote plugin toggle hides local curated skill"
+     (T.local_curated_skill ~remote_plugin_enabled:true
+        ~cached_description:"Prepare for meetings"
+      = None
+      && (match
+            T.local_curated_skill ~remote_plugin_enabled:false
+              ~cached_description:"Updated meeting preparation"
+          with
+         | Some skill ->
+             skill.T.name = "google-calendar:meeting-prep"
+             && skill.T.description = "Updated meeting preparation"
+             && skill.T.plugin_id = Some "google-calendar@openai-curated"
+         | None -> false));
+   check "skills env disabled skips cwd roots relative cwd verbatim"
+     (T.skills_for_environment ~environment_enabled:false
+        ~home_skills:[ "home-skill" ] ~repo_skills:[ "repo-skill" ]
+      = [ "home-skill" ]
+      && T.entry_cwd "relative-cwd" = "relative-cwd");
+   check "skills cwd order and per cwd plugin matrix"
+     (let cfg cwd plugins_feature plugin_enabled =
+        {
+          T.cwd;
+          T.bundled_enabled = true;
+          T.config_tools = false;
+          T.plugins_feature;
+          T.plugin_enabled;
+        }
+      in
+      let entries =
+        T.skills_list_entries
+          [ cfg "first" true true; cfg "second" false true; cfg "third" true false ]
+          ~home_skill:"shared-skill"
+          ~project_skill_of:(fun cwd -> cwd ^ "-project-skill")
+          ~plugin_skill:"google-calendar:meeting-prep"
+      in
+      List.map fst entries = [ "first"; "second"; "third" ]
+      && List.map snd entries
+         = [
+             [ "shared-skill"; "first-project-skill"; "google-calendar:meeting-prep" ];
+             [ "shared-skill"; "second-project-skill" ];
+             [ "shared-skill"; "third-project-skill" ];
+           ]);
+   check "externally updated plugin versions incl rollback"
+     (List.map
+        (fun version ->
+          T.externally_updated_skill
+            { T.version; T.root = "/cache/sample/" ^ version })
+        [ "1.0.0"; "2.0.0"; "0.9.0" ]
+      = [
+          ( "/cache/sample/1.0.0/skills/SKILL.md",
+            "version 1.0.0",
+            "---\nname: search\ndescription: version 1.0.0\n---\n" );
+          ( "/cache/sample/2.0.0/skills/SKILL.md",
+            "version 2.0.0",
+            "---\nname: search\ndescription: version 2.0.0\n---\n" );
+          ( "/cache/sample/0.9.0/skills/SKILL.md",
+            "version 0.9.0",
+            "---\nname: search\ndescription: version 0.9.0\n---\n" );
+        ]);
+   check "force reload refreshes plugin roots for other cwds"
+     (let cache =
+        { T.skills_dir = "skills"; T.skill = "google-calendar:meeting-prep" }
+      in
+      T.plugin_skill_after_read cache ~force_reload:false
+        ~manifest_skills_dir:"./replacement-skills"
+        ~manifest_skill:"google-calendar:refreshed-skill"
+      = "google-calendar:meeting-prep"
+      && T.plugin_skill_after_read cache ~force_reload:true
+           ~manifest_skills_dir:"./replacement-skills"
+           ~manifest_skill:"google-calendar:refreshed-skill"
+         = "google-calendar:refreshed-skill"
+      && T.plugin_skill_after_read cache ~force_reload:false
+           ~manifest_skills_dir:"skills"
+           ~manifest_skill:"google-calendar:meeting-prep"
+         = "google-calendar:refreshed-skill");
+   check "skills cache survives session default writes until force reload"
+     (List.for_all
+        (fun key -> not (T.session_default_write_invalidates_skills key))
+        [
+          "plan_mode_reasoning_effort";
+          "service_tier";
+          "personality";
+          "model";
+          "model_reasoning_effort";
+        ]
+      && (let cache = { T.seeded = None } in
+          T.skills_cached_read cache ~force_reload:false ~on_disk:[ "a" ]
+          = [ "a" ]
+          && T.skills_cached_read cache ~force_reload:false
+               ~on_disk:[ "a"; "late-extra-skill" ]
+             = [ "a" ]
+          && T.skills_cached_read cache ~force_reload:true
+               ~on_disk:[ "a"; "late-extra-skill" ]
+             = [ "a"; "late-extra-skill" ]));
+   check "extra roots set notifies replaces clears not persisted"
+     (let state = { T.roots = [] } in
+      T.extra_roots_set state [ "/extra/skills" ] = [ "skills/changed" ]
+      && T.extra_root_skills state
+           ~skills_of_root:(fun root ->
+             if root = "/extra/skills" then [ "runtime-skill" ] else [])
+         = [ "runtime-skill" ]
+      && T.extra_roots_set state [ "/extra/missing-skills" ]
+         = [ "skills/changed" ]
+      && T.extra_root_skills state ~skills_of_root:(fun _ -> []) = []
+      && T.extra_roots_set state [] = [ "skills/changed" ]
+      && (T.extra_roots_after_restart ()).T.roots = []);
+   check "extraRoots set emits skills changed notification"
+     (match
+        feed session10
+          {|{"id":900,"method":"skills/extraRoots/set","params":{"extraRoots":[]}}|}
+      with
+     | [ notification; response ] ->
+         contains10 "skills/changed" notification
+         && contains10 "\"id\":900" response
+     | _ -> false);
+   check "hook keys user plugin and defaults"
+     (T.config_hook_key ~source_path:"/home/config.toml" ~event:"pre_tool_use"
+        ~group:0 ~index:0
+      = "/home/config.toml:pre_tool_use:0:0"
+      && T.plugin_hook_key ~plugin_id:"demo@test" ~event:"pre_tool_use"
+           ~group:0 ~index:0
+         = "demo@test:hooks/hooks.json:pre_tool_use:0:0"
+      && (let hook =
+            T.discovered_hook ~key:"k" ~event_name:"pre_tool_use"
+              ~handler:(T.Command ("echo plugin hook", false))
+              ~source_path:"/p/hooks.json" ~source:T.Hook_plugin
+          in
+          hook.T.enabled && not hook.T.is_managed
+          && hook.T.trust_status = T.Untrusted && hook.T.display_order = 0
+          && hook.T.handler = T.Command ("echo plugin hook", false)));
+   check "plugin mcp tool hook handler mapping"
+     (let hook =
+        T.discovered_hook
+          ~key:
+            (T.plugin_hook_key ~plugin_id:"demo@test" ~event:"pre_tool_use"
+               ~group:0 ~index:0)
+          ~event_name:"pre_tool_use"
+          ~handler:(T.Mcp_tool ("security", "inspect"))
+          ~source_path:"/p/hooks.json" ~source:T.Hook_plugin
+      in
+      {
+        hook with
+        T.matcher = Some "Bash";
+        T.timeout_sec = 9;
+        T.status_message = Some "checking security policy";
+        T.additional_context_limit = Some 4096;
+        T.plugin_id = Some "demo@test";
+      }
+      |> fun h ->
+      h.T.handler = T.Mcp_tool ("security", "inspect")
+      && h.T.timeout_sec = 9 && h.T.additional_context_limit = Some 4096);
+   check "plugin hook load warning and per cwd feature gate"
+     (T.plugin_hook_load ~parse_ok:false
+      = ([], [ "failed to parse plugin hooks config" ])
+      && T.hooks_for_cwd ~hooks_feature:false [ "hook" ] = []
+      && T.hooks_for_cwd ~hooks_feature:true [ "hook" ] = [ "hook" ]);
+   check "linked worktree uses root hook key and trust"
+     (let root =
+        {
+          (T.discovered_hook ~key:"/repo/.codex/config.toml:pre_tool_use:0:0"
+             ~event_name:"pre_tool_use"
+             ~handler:(T.Command ("echo root hook", false))
+             ~source_path:"/repo/.codex/config.toml" ~source:T.Hook_project)
+          with
+          T.current_hash = "hash1";
+        }
+      in
+      let worktree = T.worktree_hook ~root_hook:root in
+      worktree.T.key = root.T.key
+      && worktree.T.source_path = "/repo/.codex/config.toml"
+      && (T.apply_hook_state worktree
+            {
+              T.state_enabled = None;
+              T.trusted_hash = Some "hash1";
+              T.trusted_content_hash = None;
+            })
+           .T.trust_status
+         = T.Trusted);
+   check "hook state toggle trust lifecycle loaded session"
+     (let hook =
+        {
+          (T.discovered_hook ~key:"k" ~event_name:"user_prompt_submit"
+             ~handler:(T.Command ("python3 hook.py", false))
+             ~source_path:"/home/config.toml" ~source:T.Hook_user)
+          with
+          T.current_hash = "hash1";
+        }
+      in
+      let state enabled trusted =
+        {
+          T.state_enabled = enabled;
+          T.trusted_hash = trusted;
+          T.trusted_content_hash = None;
+        }
+      in
+      (not (T.hook_runs hook))
+      && T.hook_runs_after_state hook (state None (Some "hash1"))
+      && (not (T.hook_runs_after_state hook (state (Some false) (Some "hash1"))))
+      && (let modified = { hook with T.current_hash = "hash2" } in
+          (T.apply_hook_state modified (state None (Some "hash1"))).T.trust_status
+          = T.Modified
+          && not (T.hook_runs_after_state modified (state None (Some "hash1"))))
+      && (T.apply_hook_state hook (state (Some false) None)).T.enabled = false
+      && (T.apply_hook_state hook (state (Some true) None)).T.enabled);
+   check "plugin read marketplace canonical and summary id"
+     (T.canonical_marketplace_name "workspace-shared-with-me-private"
+      = "workspace-shared-with-me"
+      && T.canonical_marketplace_name "openai-curated-remote"
+         = "openai-curated-remote"
+      && T.summary_id ~name:"shared-linear"
+           ~marketplace_name:"workspace-shared-with-me"
+         = "shared-linear@workspace-shared-with-me");
+   check "plugin default prompt legacy and list precedence"
+     (T.default_prompt_of ~legacy:(Some "Use the legacy example prompt")
+        ~prompts:[]
+      = Some [ "Use the legacy example prompt" ]
+      && T.default_prompt_of ~legacy:(Some "Use the legacy example prompt")
+           ~prompts:[ "Create an example item"; "Review example projects" ]
+         = Some [ "Create an example item"; "Review example projects" ]
+      && T.default_prompt_of ~legacy:None ~prompts:[] = None
+      && T.default_prompt_of
+           ~legacy:(Some "Starter prompt for trying a plugin") ~prompts:[]
+         = Some [ "Starter prompt for trying a plugin" ]);
+   check "remote uninstalled mcp servers exclude app manifest"
+     (let detail =
+        {
+          T.remote_id = "plugins~Plugin_0";
+          T.name = "example-plugin";
+          T.scope = "GLOBAL";
+          T.status = None;
+          T.share_url = None;
+          T.discoverability = None;
+          T.creator_account_user_id = None;
+          T.creator_name = None;
+          T.share_principals = None;
+          T.version = Some "1.2.1";
+          T.description = Some "Example plugin";
+          T.keywords = [];
+          T.install_policy_source = Some "implicitCanonicalApp";
+          T.must_show_installation_interstitial = Some true;
+          T.legacy_default_prompt = Some "Use the legacy example prompt";
+          T.default_prompts = [];
+          T.logo_url_dark = Some "https://example.com/example-plugin-dark.png";
+          T.app_manifest_keys = [ "example-server" ];
+          T.mcp_server_keys = [ "example-server"; "other-server" ];
+          T.scheduled_tasks =
+            [
+              ("weekday-triage", "Weekday triage", "Triage the support queue.", `Weekdays "08:30");
+              ("queue-monitor", "Queue monitor", "Check the queue.", `Hourly (2, Some [ "MO"; "WE"; "FR" ]));
+            ];
+        }
+      in
+      T.remote_mcp_servers detail = [ "other-server" ]
+      && T.summary_id ~name:detail.T.name
+           ~marketplace_name:"openai-curated-remote"
+         = "example-plugin@openai-curated-remote"
+      && List.length detail.T.scheduled_tasks = 2);
+   check "admin disabled availability share url skill and templates"
+     (T.availability_of_status (Some "DISABLED_BY_ADMIN") = "disabledByAdmin"
+      && T.availability_of_status None = "available"
+      && not (T.remote_skill_enabled ~disabled_skill_names:[ "plan-work" ] "plan-work")
+      && T.app_template_reason (Some "NOT_CONFIGURED_FOR_WORKSPACE")
+         = Some "notConfiguredForWorkspace"
+      && T.app_template_reason None = None);
+   check "share context principals present and missing"
+     (let base =
+        {
+          T.remote_id = "plugins_123";
+          T.name = "demo-plugin";
+          T.scope = "WORKSPACE";
+          T.status = None;
+          T.share_url = Some "https://chatgpt.example/plugins/share/share-key-1";
+          T.discoverability = Some "UNLISTED";
+          T.creator_account_user_id = Some "user-owner__account-123";
+          T.creator_name = Some "Owner";
+          T.share_principals =
+            Some
+              [
+                ("user", "user-owner__account-123", "owner", "Owner");
+                ("user", "user-editor__account-123", "editor", "Editor");
+              ];
+          T.version = Some "1.2.4";
+          T.description = None;
+          T.keywords = [];
+          T.install_policy_source = None;
+          T.must_show_installation_interstitial = None;
+          T.legacy_default_prompt = None;
+          T.default_prompts = [];
+          T.logo_url_dark = None;
+          T.app_manifest_keys = [];
+          T.mcp_server_keys = [];
+          T.scheduled_tasks = [];
+        }
+      in
+      let full = T.share_context_of_detail base in
+      full.T.ctx_remote_version = Some "1.2.4"
+      && full.T.ctx_discoverability = Some "unlisted"
+      && full.T.ctx_share_url = base.T.share_url
+      && (match full.T.ctx_share_principals with
+         | Some [ _; (_, _, "editor", "Editor") ] -> true
+         | _ -> false)
+      && (let missing =
+            T.share_context_of_detail { base with T.share_principals = None }
+          in
+          missing.T.ctx_remote_version = Some "1.2.4"
+          && missing.T.ctx_discoverability = None
+          && missing.T.ctx_share_url = None
+          && missing.T.ctx_creator_name = None
+          && missing.T.ctx_share_principals = None));
+   check "share fallback without auth and malformed mapping error"
+     (let ctx = T.local_share_fallback ~remote_plugin_id:"plugins_123" in
+      ctx.T.ctx_remote_plugin_id = "plugins_123"
+      && ctx.T.ctx_remote_version = None && ctx.T.ctx_share_url = None
+      && T.share_mapping_error
+         = (-32603, "failed to load plugin share local path mapping"));
+   check "shared remote hooks only matching bundle"
+     (T.shared_remote_hooks ~detail_id:"plugins~Plugin_1"
+        ~installed_bundle_id:(Some "plugins~Plugin_1") ~hooks:[ "check" ]
+      = [ "check" ]
+      && T.shared_remote_hooks ~detail_id:"plugins~Plugin_1"
+           ~installed_bundle_id:(Some "plugins~Plugin_2") ~hooks:[ "check" ]
+         = []
+      && T.shared_remote_hooks ~detail_id:"plugins~Plugin_1"
+           ~installed_bundle_id:None ~hooks:[ "check" ]
+         = []);
+   check "plugin skill read contents and agent nested exclusion"
+     (T.plugin_skill_read_contents
+        ~skill_md_contents:"# Plan Work\n\nUse Linear issues to create a plan."
+      = Some "# Plan Work\n\nUse Linear issues to create a plan."
+      && T.agent_plugin_skills ~plugin_name:"demo-plugin"
+           [ (1, "direct"); (2, "nested") ]
+         = [ "demo-plugin:direct" ]);
+   check "bundle contents category product hooks app url"
+     (T.bundle_category ~marketplace_category:(Some "Design")
+        ~manifest_category:(Some "Productivity")
+      = Some "Design"
+      && T.skill_product_visible [ "CODEX" ]
+      && not (T.skill_product_visible [ "CHATGPT" ])
+      && T.app_install_url "gmail" = "https://chatgpt.com/apps/gmail/gmail"
+      && T.bundle_hook_summaries ~plugin_id:"demo-plugin@codex-curated"
+           [
+             ("session_start", 0, 0);
+             ("pre_tool_use", 0, 0);
+             ("pre_tool_use", 0, 1);
+           ]
+         = [
+             ( "demo-plugin@codex-curated:hooks/hooks.json:pre_tool_use:0:0",
+               "pre_tool_use" );
+             ( "demo-plugin@codex-curated:hooks/hooks.json:pre_tool_use:0:1",
+               "pre_tool_use" );
+             ( "demo-plugin@codex-curated:hooks/hooks.json:session_start:0:0",
+               "session_start" );
+           ]);
+   check "app metadata batching chunks and sorted ids"
+     (let ids = List.init 101 (fun i -> Printf.sprintf "app-%03d" i) in
+      List.map List.length (T.app_metadata_chunks ids) = [ 100; 1 ]
+      && T.sorted_app_ids [ "app-100"; "app-000" ] = [ "app-000"; "app-100" ]
+      && T.plugin_apps_for_auth ~api_key_auth:true [ "alpha" ] = []
+      && T.plugin_apps_for_auth ~api_key_auth:false [ "alpha" ] = [ "alpha" ]);
+   check "git source described without cloning"
+     (T.git_source_description ~url:"file:///missing-remote-plugin-repo/"
+        ~path:"plugins/toolkit"
+      = "This is a cross-repo plugin. Install it to view more detailed \
+         information. The source of the plugin is \
+         file:///missing-remote-plugin-repo/, path `plugins/toolkit`."
+      && T.git_source_contents = ([], [], []));
+   check "model discovery enablement table"
+     (let cases =
+        [
+          (None, None, true, T.Remote_catalog);
+          (None, Some false, true, T.Empty_catalog);
+          (None, Some true, true, T.Remote_catalog);
+          (Some false, Some true, true, T.Empty_catalog);
+          (Some true, Some false, true, T.Remote_catalog);
+          (Some true, Some false, false, T.Bundled_catalog);
+        ]
+      in
+      List.for_all
+        (fun (user, app, catalog, expected) ->
+          T.catalog_source ~user_enablement:user ~app_enablement:app
+            ~catalog_opt_in:catalog
+          = expected)
+        cases
+      && T.discovery_fetch_suppressed ~user_enablement:(Some false)
+           ~catalog_opt_in:true
+      && T.discovery_fetch_suppressed ~user_enablement:(Some true)
+           ~catalog_opt_in:false
+      && not
+           (T.discovery_fetch_suppressed ~user_enablement:None
+              ~catalog_opt_in:true));
+   check "https gateway picker preserved without codex catalog"
+     (T.gateway_picker ~bundled_ids:[ "bundled-a"; "bundled-b" ]
+        T.Openai_style_list
+      = [ "bundled-a"; "bundled-b" ]
+      && T.gateway_picker ~bundled_ids:[ "bundled-a" ] (T.Http_error 403)
+         = [ "bundled-a" ]
+      && T.gateway_picker ~bundled_ids:[ "bundled-a" ]
+           (T.Codex_catalog [ "gateway-coder" ])
+         = [ "gateway-coder" ]);
+   check "remote catalog source of truth ordering and mapping"
+     (let model priority programs =
+        {
+          T.slug = Printf.sprintf "remote-only-%d" priority;
+          T.priority;
+          T.visibility_list = true;
+          T.retirement_at_epoch =
+            (if priority = 0 then Some T.retirement_epoch_2030 else None);
+          T.access_programs = programs;
+          T.reasoning_efforts = [ "max"; "low"; "focused" ];
+          T.specialty = Some "cyber";
+        }
+      in
+      let models =
+        T.sort_remote_models
+          [
+            model 2 (Some ([], "unavailable_for_model"));
+            model 0 (Some ([ "standard"; "daybreak_blue" ], "available"));
+            model 1 (Some ([ "daybreak_red" ], "available"));
+          ]
+      in
+      List.map (fun m -> m.T.slug) models
+      = [ "remote-only-0"; "remote-only-1"; "remote-only-2" ]
+      && List.map snd (T.mark_picker_default models) = [ true; false; false ]
+      && (List.hd models).T.retirement_at_epoch = Some 1_893_456_000
+      && T.access_programs_json (List.hd models).T.access_programs
+         = Some ([ "standard"; "daybreakBlue" ], "available")
+      && T.access_programs_json (Some ([ "standard" ], "future_status"))
+         = Some ([ "standard" ], "default")
+      && T.access_programs_json None = None
+      && (List.hd models).T.reasoning_efforts = [ "max"; "low"; "focused" ]));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

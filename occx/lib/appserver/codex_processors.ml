@@ -3677,7 +3677,9 @@ let dispatch ctx id wire raw_params =
               (function J.String s -> Some s | _ -> None)
               roots
       | _ -> ());
-      empty id
+      (* upstream skills_extra_roots_set_response emits
+         skills/changed on every set (catalog_processor.rs) *)
+      ctx.notify "skills/changed" (J.Object []) @ empty id
   | "skills/config/write" -> empty id
   | "hooks/list" ->
       (* one entry per requested cwd (hooks_processor list) *)
