@@ -3123,6 +3123,14 @@ let () =
     (Codex_protocol.Codex_app_server_projection_surface_semantics
      .check_count
      = 27);
+  List.iter
+    (fun (name, ok) ->
+      check ("app server mcp wire surface: " ^ name) ok)
+    Codex_protocol.Codex_app_server_mcp_wire_surface_semantics.checks;
+  check "app server mcp wire surface pin count"
+    (Codex_protocol.Codex_app_server_mcp_wire_surface_semantics
+     .check_count
+     = 47);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

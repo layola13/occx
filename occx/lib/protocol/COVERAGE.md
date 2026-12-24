@@ -5709,3 +5709,55 @@ reused.
 Remaining shallow pins: 803 (rollout 185, state 267,
 app-server-protocol 351, of which turn_metadata_extractors
 mcp_tests 23).
+
+## Completeness deepening round 11: app-server MCP extraction +
+## wire surface (2026-12-24)
+
+Shallow pins deepened: 47 Registered_semantics cases of the
+app-server-protocol crate (turn_metadata_extractors/mcp_tests.rs
+23, protocol/common_tests.rs 5, experimental_api.rs 5,
+protocol/v2/user_verification_tests.rs 4,
+protocol/v2/remote_control_tests.rs 3, protocol/v2/config_tests.rs
+2, protocol/voice_backend_contract_tests.rs 2,
+protocol/v2/model_provider_error_tests.rs 1,
+export_user_verification_tests.rs 2) are now executable semantic
+1:1 pins in codex_app_server_mcp_wire_surface_semantics (1,588
+lines), run by codex_protocol_selfcheck (851 -> 899 checks incl.
+pin count, all green, dune -j 2), and flipped to Already_pinned in
+codex_app_server_protocol_unit_test_registry (app-server-protocol
+Registered_semantics 351 -> 304; total Registered_semantics
+803 -> 756). Modelled deltas pin their observable surface as in
+prior rounds: items fed as camelCase ThreadItemPayload wire JSON,
+records compared through serde wire rendering, canonical JSON
+equality, the generated elicitation TS/JSON fed to the export
+filters in upstream generated shape (verification arm first), and
+the non-UTF8 PathBuf carried as raw bytes where upstream
+serialization fails.
+
+Production-body deviations the pins exposed, fixed 1:1:
+unwrap_or_skip fields are absent-or-value, not degrade-to-None --
+a present null/wrong-typed title/mimeType (external resource),
+accessMode/delayMinutes (provider credit), icon theme (inside
+DefaultOnError icons, so the icon list drops) and BrowserTab
+title/url/faviconUrl now fail the decode as upstream
+serde_with::rust::unwrap_or_skip does; SiteScheduleSuggestion
+schedule serializes as null when None (no skip_serializing_none
+on that struct). New codex_app_server_wire_codecs (828 lines)
+transcribes the small v2/common wire bodies the pins exercise
+(user-verification proof/status/enroll/verify/error-details with
+older-server Option omission and deny-unknown closed categories,
+remote-control clients list/revoke nullable Option rendering,
+ConfigReadParams default/skip rules, RequestHeader +
+BrowserUseRequirements redacted Debug, ThreadRealtimeStartTransport
+existingCall observer default/skip plus the thread/realtime/start
+envelope and Thread serialization scope, ModelProviderError
+tagged variants/title/Display/JsonSchema oneOf, ClientResponse
+Payload untagged serialization with FsReadFileBytes -> FsReadFile,
+InterruptConversation JSON-RPC-only, jsonrpc-parts request-id and
+serialization-error preservation, and the experimental_api derive
+shapes over the registry check fold). ococ overlap registered
+only (ococ has no codex app-server MCP/wire surface); nothing
+reused.
+
+Remaining shallow pins: 756 (rollout 185, state 267,
+app-server-protocol 304).

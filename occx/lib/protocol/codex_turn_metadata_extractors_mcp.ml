@@ -643,7 +643,9 @@ let url_has_credentials_or_data raw =
 (* ---------- strict-ish serde decoders ----------
    Missing fields can default where upstream declares
    it; a present field must have the declared type.
-   unwrap_or_skip fields degrade to None instead. *)
+   unwrap_or_skip fields are absent-or-value: a present
+   null / wrong-typed value fails the whole decode
+   (serde_with::rust::unwrap_or_skip on Option<T>). *)
 
 let dec_string j = as_str j
 let dec_bool j = J.as_bool j
@@ -688,8 +690,12 @@ let optional_field obj key dec =
   | None -> Some None
   | Some v -> (match dec v with Some x -> Some (Some x) | None -> None)
 
+(* None = decode failure; Some None = absent; Some (Some s)
+   = present string. *)
 let unwrap_or_skip_string obj key =
-  match J.find key obj with Some v -> as_str v | None -> None
+  match J.find key obj with
+  | None -> Some None
+  | Some v -> (match as_str v with Some s -> Some (Some s) | None -> None)
 
 let dec_site_automation j =
   match (dec_string (get "id" j), dec_string (get "title" j),
@@ -720,14 +726,16 @@ let dec_site_automation j =
   | _ -> None
 
 let dec_browser_tab j =
-  match dec_u64 (get "id" j) with
-  | None -> None
-  | Some id ->
+  match
+    ( dec_u64 (get "id" j), unwrap_or_skip_string j "title",
+      unwrap_or_skip_string j "url",
+      unwrap_or_skip_string j "faviconUrl" )
+  with
+  | Some id, Some title, Some url, Some favicon_url ->
       Some
-        { bt_id = id;
-          bt_title = unwrap_or_skip_string j "title";
-          bt_url = unwrap_or_skip_string j "url";
-          bt_favicon_url = unwrap_or_skip_string j "faviconUrl" }
+        { bt_id = id; bt_title = title; bt_url = url;
+          bt_favicon_url = favicon_url }
+  | _ -> None
 
 let dec_browser_history j =
   match (dec_string (get "provider" j), dec_string (get "browser_id" j))
@@ -781,14 +789,15 @@ let dec_external_resource j =
             | Some a, Some aa -> Some (a :: aa)
             | _ -> None)
       in
-      (match go acts with
-       | Some activities ->
+      (match
+         ( go acts, unwrap_or_skip_string j "title",
+           unwrap_or_skip_string j "mimeType" )
+       with
+       | Some activities, Some title, Some mime_type ->
            Some
-             { er_id = id; er_url = url;
-               er_title = unwrap_or_skip_string j "title";
-               er_mime_type = unwrap_or_skip_string j "mimeType";
-               er_activities = activities }
-       | None -> None)
+             { er_id = id; er_url = url; er_title = title;
+               er_mime_type = mime_type; er_activities = activities }
+       | _ -> None)
   | _ -> None
 
 let dec_provider_credit j =
@@ -806,23 +815,31 @@ let dec_provider_credit j =
                 let rec go = function
                   | [] -> Some []
                   | x :: rest -> (
-                      match (dec_string (get "src" x), go rest) with
-                      | Some src, Some ss ->
-                          Some
-                            ({ pi_src = src;
-                               pi_theme = unwrap_or_skip_string x "theme" }
-                            :: ss)
+                      match
+                        ( dec_string (get "src" x),
+                          unwrap_or_skip_string x "theme", go rest )
+                      with
+                      | Some src, Some theme, Some ss ->
+                          Some ({ pi_src = src; pi_theme = theme } :: ss)
                       | _ -> None)
                 in
                 go xs)
       in
-      Some
-        { pc_id = id; pc_title = title; pc_icons = icons;
-          pc_access_mode = unwrap_or_skip_string j "accessMode";
-          pc_delay_minutes =
-            (match J.find "delayMinutes" j with
-             | Some v -> dec_u32 v
-             | None -> None) }
+      (match
+         ( unwrap_or_skip_string j "accessMode",
+           match J.find "delayMinutes" j with
+           | None -> Some None
+           | Some v -> (
+               match dec_u32 v with
+               | Some minutes -> Some (Some minutes)
+               | None -> None) )
+       with
+       | Some access_mode, Some delay_minutes ->
+           Some
+             { pc_id = id; pc_title = title; pc_icons = icons;
+               pc_access_mode = access_mode;
+               pc_delay_minutes = delay_minutes }
+       | _ -> None)
   | _ -> None
 
 let dec_list dec j =

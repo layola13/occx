@@ -578,9 +578,9 @@ let site_receipt_to_json r =
           | Some None -> Some J.Null
           | Some (Some s) ->
               Some
-                (obj_skip
-                   [ ("title", Some (J.String s.sss_title));
-                     ("schedule", some_str s.sss_schedule) ]) ) ])
+                (J.Object
+                   [ ("title", J.String s.sss_title);
+                     ("schedule", opt_str s.sss_schedule) ]) ) ])
 
 let site_automation_to_json a =
   obj_skip

@@ -143,7 +143,9 @@
   codex_history_retained_surface_semantics
   codex_history_wire_surface_semantics
   codex_turn_metadata_extraction_surface_semantics
-  codex_app_server_projection_surface_semantics))
+  codex_app_server_projection_surface_semantics
+  codex_app_server_wire_codecs
+  codex_app_server_mcp_wire_surface_semantics))
 
 (executable
  (name codex_protocol_selfcheck)
