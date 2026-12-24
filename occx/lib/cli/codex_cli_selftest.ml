@@ -3215,5 +3215,10 @@ let () =
     (fun (name, ok) ->
       check ("live test environment surface: " ^ name) ok)
     (Live_test_environment_surface.live_environment_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check ("live test configuration surface: " ^ name) ok)
+    (Live_test_configuration_surface
+     .live_configuration_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

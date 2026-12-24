@@ -4621,3 +4621,58 @@ live-test surface); environment-surface data is
 upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.  Values deliberately not copied,
 only keys and value forms.
+
+## Completeness deepening round 16: live-test configuration surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow configuration surface of the 424
+live tests (doctor 18 + integration 270 + exec 136),
+previously pinned only as undifferentiated argv
+(round 5 stimulus) and config.toml path segments
+(round 8 filesystem fixture) but not by the
+configuration each case installs or selects.
+Independently re-extracted from upstream 52baeae
+bodies anchored by the round-2 registry spans
+(string/comment/raw-string aware; extracted (file,
+name) set equals the round-2 registry exactly, 424
+cases, no duplicates): 607 entries in 144 cases
+(doctor 49/14, integration 362/91, exec 196/39;
+max 36), 280 cases configuring wholly through
+helpers. Override_arg 116/65 (53 distinct keys, 4
+long-form incl. 2 inline --config=; forms bool 44,
+string 37, bare 17, dynamic 9, table 5, number 3,
+array 1; default_permissions:string 7; 6 git -c
+user.name/email and 34 non-key=value -c literals
+excluded and counted). Feature_toggle_arg 7/3
+(enable 4, disable 3), Profile_arg 6/6 (work 3;
+1 dynamic excluded). Toml_section 105/60 from 90
+TOML-shaped literals ([features] 18, [projects.{}]
+7, [[environments]] 3 array-of-tables) and
+Toml_key 243/70 (89 distinct, 13 quoted;
+cli_auth_credentials_store:string 18; forms string
+153, bool 60, dynamic 12, table 7, array 6, number
+5; 9 non-configuration TOML-shaped literals
+excluded: execpolicy prefix_rule x2, git-credential,
+env assignments, python script, [PID]/[HOME] x2/
+[thread-id] placeholders). Config_path 117/85
+(config.toml 106, .codex/config.toml 9,
+managed_config.toml 2; 74 write-context).
+Builder_config 13/5 (with_root_config 6); zero
+census with_config/write_config/requirements.toml.
+Deepened in codex_cli_live_test_configuration_
+surface (1,336 lines, typed kind variants, wired
+into codex_cli_selftest: 901 checks, 0 failures;
+dune build -j 2, isolated build dir +
+TMPDIR=~/workspace/.tmp-cache). Goldens pin exact
+set equality against the round-2 registry, every
+aggregate and per-domain split, override/seed/path
+overlaps and detail shapes. Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); configuration-surface data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+Values deliberately not copied, only keys, sections
+and value forms.
