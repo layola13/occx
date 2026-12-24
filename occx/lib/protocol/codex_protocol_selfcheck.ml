@@ -3092,6 +3092,11 @@ let () =
     (Codex_protocol.Codex_utils_truncation_surface_semantics
      .check_count
      = 55);
+  List.iter
+    (fun (name, ok) -> check ("prompts surface: " ^ name) ok)
+    Codex_protocol.Codex_prompts_surface_semantics.checks;
+  check "prompts surface pin count"
+    (Codex_protocol.Codex_prompts_surface_semantics.check_count = 74);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -5578,3 +5578,43 @@ nothing reused.
 
 Remaining shallow pins: 961 (rollout/history 229, state
 267, app-server-protocol 391, prompts 74).
+
+## Completeness deepening round 8: prompts surface
+## (2026-12-24)
+
+Shallow pins deepened: all 74 Registered_semantics cases of
+the prompts crate (guardian_instructions 5,
+model_instructions 4, model_messages apps 2 +
+incremental_tools 2 + plugins 5, multi_agent_instructions 1,
+permissions_instructions approval_instructions 2 +
+writable_roots 5, permissions_instructions 35, realtime 4,
+review_exit 2, review_request 4, update_plan_instructions 3)
+are now executable semantic 1:1 pins in
+codex_prompts_surface_semantics (1,613 lines), run by
+codex_protocol_selfcheck (689 -> 764 checks incl. pin count,
+all green, dune -j 2), and flipped to Already_pinned in
+codex_prompts_utils_unit_test_registry (prompts/utils
+Registered_semantics 74 -> 0, that registry is fully pinned;
+total Registered_semantics 961 -> 887). Modelled deltas pin
+their observable surface as in prior rounds: PermissionProfile
+fact gathering injected as prepared facts, guardian-context
+TRANSCRIPT_JSON_INSTRUCTIONS/truncate_text supplied to the
+guardian bodies (truncate_text transcribed from
+guardian-context/src/truncation.rs), realtime name lookup
+injected, CodexCachedStr storage sharing as physical string
+identity, fragment role/kind/markers asserted alongside the
+rendered text.
+
+Production-body deviations the pins exposed: none. The
+prompts production bodies (Codex_prompts_model_messages,
+Codex_model_message_families,
+Codex_permissions_instructions_composition,
+Codex_multi_agent_role_instructions) already matched every
+upstream assertion, including catalog-vs-bundled whitespace
+identity, suppressed-roots budget refund, path-warning
+presentation bounds, and granular heading gates. ococ
+overlap registered only (ococ has no codex prompts surface);
+nothing reused.
+
+Remaining shallow pins: 887 (rollout/history 229, state
+267, app-server-protocol 391).
