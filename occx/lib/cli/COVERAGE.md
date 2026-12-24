@@ -3507,3 +3507,36 @@ pass re-run.
 | codex_cli_process_terminal_bodies (terminal size, colour, title) | lib/tui_util.ml, lib/pty_info.ml, lib/platform.ml | medium: terminal detection |
 | codex_arg0 (helper dispatch, PATH aliases) | lib/private_executable.ml, lib/bun_path.ml, lib/platform.ml | weak-medium: self-exe/helper layout |
 | scan-registry / census / goldens modules (data tables) | none | no overlap: codex-specific registries |
+
+## Differential fix round 6 (2026-12-24, T3 cli)
+
+Pass-7 acceptance + cli-side residual fixes.  Full evidence
+and verdict deltas in DIFFERENTIAL_SCAN_VERDICTS.md (fix
+round 6 section): cli true differences 52 -> 50 net
+(missing-required-transitive-order to 一致,
+unexpected-value-group-usage to 版本漂移, 7 new 一致
+findings fixed same round; registered 386).  Selftest 429
+checks, 0 failures; error-surface matrices 61/64 and 46/52
+byte-exact vs oracle (residuals are registered drift).
+
+Modules touched: codex_clap (smart-usage caller order +
+positional-form dedup, unexpected-value prior-flag/group
+alternation usage, missing-required gather order, global-
+before-subcommand requirement rule, unified arg/positional
+conflicts with argv subject, Multi arg display ellipsis),
+codex_cli_spec (usage_group annotations: doctor, login, mcp
+list/get, plugin list, plugin marketplace list, debug
+models, exec resume, exec review), codex_cli_subcommand_
+driver (login credential-source/device/api-key order),
+codex_arg0 (prepare_path_env temp-home validation wired),
+codex_cli_doctor_assembly (DNS IPv4 family count + address
+dedup), codex_cli_selftest (round-6 checks; exec-server
+forward fixture moved globals after the subcommand, matching
+oracle).
+
+Reuse: no ococ code carried verbatim this round; fixes are
+transcriptions of upstream clap validator/usage behaviour,
+cli/src/main.rs login dispatch order and arg0/src/lib.rs
+alias validation, verified byte-wise against the oracle and,
+where the oracle is older, against source 52baeae per
+CONTRACT section 7 (drift registered, spec not rolled back).

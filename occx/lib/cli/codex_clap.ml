@@ -244,12 +244,17 @@ type command = {
   positional_fallback : bool;
   (* clap ArgGroup: (name, member arg/positional ids, required, multiple) *)
   arg_groups : (string * string list * bool * bool) list;
+  (* Implicit derive struct group whose members clap renders as an
+     alternation in unexpected-value smart usage when a prior flag
+     member was used (doctor/login/plugin list/...); empty when the
+     command's struct does not produce that rendering. *)
+  usage_group : string list;
 }
 
 let command ?long_about ?alias ?(hidden = false) ?(version_flag = false)
     ?override_usage ?after_help ?(args = []) ?(positionals = []) ?(subcommands = [])
     ?(subcommand_required = false) ?(positional_fallback = false)
-    ?(arg_groups = []) ~name
+    ?(arg_groups = []) ?(usage_group = []) ~name
     ~bin_path ~about () =
   {
     name;
@@ -267,6 +272,7 @@ let command ?long_about ?alias ?(hidden = false) ?(version_flag = false)
     subcommand_required;
     positional_fallback;
     arg_groups;
+    usage_group;
   }
 
 (* ---------- parse result ---------- *)
@@ -399,10 +405,12 @@ let arg_display a =
   let value_part =
     match a.kind with
     | Flag -> ""
-    | Value | Append | Multi | Fixed_values _ ->
+    | Value | Append | Fixed_values _ ->
         if a.value_names <> [] then
           String.concat "" (List.map (fun n -> " <" ^ n ^ ">") a.value_names)
         else " <" ^ Option.value a.value_name ~default:"VALUE" ^ ">"
+    | Multi ->
+        " <" ^ Option.value a.value_name ~default:"VALUE" ^ ">..."
   in
   match a.long with
   | Some l -> "--" ^ l ^ value_part
@@ -523,12 +531,15 @@ let usage_line ?(has_options = true) ?(inherited = []) cmd =
       Buffer.contents buf
 
 (* Clap "smart usage" for missing-required, conflict and
-   unknown-flag errors: the required args plus every positional
-   (optional ones included, e.g. exec fork <SESSION_ID>
-   [PROMPT]) plus [extra] displays the caller names (conflict
-   subject, present/suggested args), in declaration order, no
+   unknown-flag errors: [extra] displays in the caller's order
+   (clap's required-set / argv order, not declaration order:
+   doctor --summary --json --unknown keeps argv order, the OIDC
+   missing-required usage keeps gather order), then required
+   args not already named, then every positional not already
+   named in either form (a present positional arrives as
+   <COMMAND>... and must not repeat as [COMMAND]...), no
    [OPTIONS].  override_usage still wins (root, exec, mcp add). *)
-let smart_usage_line ?(inherited = []) ?(extra = []) cmd =
+let smart_usage_line ?inherited:_ ?(extra = []) cmd =
   match cmd.override_usage with
   | Some u -> "Usage: " ^ u
   | None ->
@@ -540,11 +551,17 @@ let smart_usage_line ?(inherited = []) ?(extra = []) cmd =
       List.iter
         (fun a -> if a.required then push (arg_display a))
         cmd.args;
-      List.iter (fun p -> push (positional_usage p)) cmd.positionals;
+      List.iter
+        (fun p ->
+          let required_form =
+            "<" ^ p.pvalue_name ^ ">"
+            ^ if p.ptrailing_var_arg then "..." else ""
+          in
+          if not (List.mem required_form !parts) then
+            push (positional_usage p))
+        cmd.positionals;
       "Usage: " ^ cmd.bin_path
-      ^ String.concat ""
-          (List.map (fun d -> " " ^ d)
-             (sort_usage_displays ~inherited cmd !parts))
+      ^ String.concat "" (List.map (fun d -> " " ^ d) !parts)
 
 (* Help display order: sort by display_order (explicit, else
    position in the owning list scaled x10), inherited globals
@@ -985,16 +1002,92 @@ let err_unexpected_argument ?inherited ?(used = []) cmd ~arg_str ?tip () =
     (Printf.sprintf "error: unexpected argument '%s' found%s%s" arg_str
        tip_part footer)
 
-(* Unexpected value for a flag: smart usage naming the flag
-   (plus any args already used at this level). *)
-let err_unexpected_value ?inherited ?(used = []) cmd ~value ~flag_display =
+(* Unexpected value for a flag.  Clap's usage here names the
+   required args, the prior *flag* args used at this level
+   (prior value args do not appear: doctor -c k=v --json=x is
+   just --json, resume --model m --last=x is just --last), then
+   the flag itself, then positionals.  When a prior flag belongs
+   to the command's implicit derive group, the group renders as
+   an alternation instead (doctor --summary --json=x, mcp list
+   --json --json=x, exec resume --all --json=x); a flag outside
+   the group (--help, --json on exec resume) precedes it. *)
+let err_unexpected_value ?inherited:_ ?(used = []) ?(flag_id = "") cmd ~value
+    ~flag_display =
+  let usage =
+    match cmd.override_usage with
+    | Some u -> "Usage: " ^ u
+    | None ->
+        let required_displays =
+          List.filter_map
+            (fun a -> if a.required then Some (arg_display a) else None)
+            cmd.args
+        in
+        let prior_flags =
+          List.filter (fun (id, _) -> id <> "") used
+        in
+        let group_triggered =
+          cmd.usage_group <> []
+          && List.exists
+               (fun (id, _) -> List.mem id cmd.usage_group)
+               prior_flags
+        in
+        let member_display id =
+          match List.find_opt (fun a -> a.id = id) cmd.args with
+          | Some a -> (
+              match (a.long, a.default_missing_value) with
+              | Some l, Some _ ->
+                  "--" ^ l ^ " [<"
+                  ^ Option.value a.value_name ~default:"VALUE"
+                  ^ ">]"
+              | _ -> arg_display a)
+          | None -> (
+              match List.find_opt (fun q -> q.pid = id) cmd.positionals with
+              | Some q -> q.pvalue_name
+              | None -> id)
+        in
+        let positional_displays =
+          List.filter_map
+            (fun q ->
+              if group_triggered && List.mem q.pid cmd.usage_group then None
+              else Some (positional_usage q))
+            cmd.positionals
+        in
+        let parts =
+          if group_triggered then
+            let group =
+              "<"
+              ^ String.concat "|"
+                  (List.map member_display cmd.usage_group)
+              ^ ">"
+            in
+            required_displays
+            @ (if List.mem flag_id cmd.usage_group then [ group ]
+               else [ flag_display; group ])
+            @ positional_displays
+          else
+            let seen = ref [] in
+            let dedup ds =
+              List.filter
+                (fun d ->
+                  if List.mem d !seen then false
+                  else (
+                    seen := d :: !seen;
+                    true))
+                ds
+            in
+            dedup
+              (required_displays
+              @ List.map snd prior_flags
+              @ [ flag_display ] @ positional_displays)
+        in
+        "Usage: " ^ cmd.bin_path
+        ^ String.concat "" (List.map (fun d -> " " ^ d) parts)
+  in
   Error
     (Printf.sprintf
        "error: unexpected value '%s' for '%s' found; no more were expected%s"
        value flag_display
-       ("\n\n"
-       ^ smart_usage_line ?inherited ~extra:(used @ [ flag_display ]) cmd
-       ^ "\n\nFor more information, try '--help'.\n"))
+       ("\n\n" ^ usage ^ "\n\nFor more information, try '--help'.\n"))
 
 let err_unrecognized_subcommand ?inherited cmd name =
   let candidates =
@@ -1060,30 +1153,24 @@ let smart_error_footer ?inherited ?extra cmd =
   "\n\n" ^ smart_usage_line ?inherited ?extra cmd
   ^ "\n\nFor more information, try '--help'.\n"
 
-(* Conflict: [a] is the argument that appeared first in argv,
-   [b] the later one (clap's subject order); smart usage names
-   the subject. *)
-let err_conflict ?inherited cmd a b =
+(* Conflict: [subject]/[other] are error-text displays, subject
+   first in argv; [usage_extra] is the used set minus [other]
+   in argv order (present positionals in required form). *)
+let err_conflict ?inherited cmd ~subject ~other ~usage_extra =
   Error
     (Printf.sprintf "error: the argument '%s' cannot be used with '%s'%s"
-       (arg_display a) (arg_display b)
-       (smart_error_footer ?inherited ~extra:[ arg_display a ] cmd))
+       subject other
+       (smart_error_footer ?inherited ~extra:usage_extra cmd))
 
-(* Smart usage names missing + present + required displays in
-   declaration order (smart_usage_line sorts). *)
-let err_required ?inherited ?(present = []) cmd displays =
-  let required_displays =
-    List.filter_map
-      (fun a -> if a.required then Some (arg_display a) else None)
-      cmd.args
-  in
+(* [usage_extra] carries clap's required-set order plus present
+   displays; smart_usage_line appends any required/positional
+   displays not already named. *)
+let err_required ?inherited ?(usage_extra = []) cmd displays =
   Error
     (Printf.sprintf
        "error: the following required arguments were not provided:\n%s%s"
        (String.concat "\n" (List.map (fun d -> "  " ^ d) displays))
-       (smart_error_footer ?inherited
-          ~extra:(required_displays @ displays @ present)
-          cmd))
+       (smart_error_footer ?inherited ~extra:usage_extra cmd))
 
 let err_multiple ?inherited cmd a =
   Error
@@ -1831,6 +1918,13 @@ let parse root argv =
     let available = cmd.args @ inherited_globals in
     let occurrences = ref [] in
     let positionals = ref [] in
+    (* Arg/positional ids in argv order at this level, for clap
+       smart-usage ordering and conflict subject choice. *)
+    let present_order = ref [] in
+    let note_present id =
+      if not (List.mem id !present_order) then
+        present_order := !present_order @ [ id ]
+    in
     let seen_positional = ref 0 in
     let sub_result = ref None in
     let record a values =
@@ -1847,7 +1941,8 @@ let parse root argv =
             && not (List.mem a.id a.overrides_with)
           then raise_err (err_multiple ~inherited:inherited_globals cmd a)
       | Append | Multi | Fixed_values _ -> ());
-      occurrences := !occurrences @ [ { arg_id = a.id; values } ]
+      occurrences := !occurrences @ [ { arg_id = a.id; values } ];
+      note_present a.id
     in
     let check_value a v =
       (* clap NonEmptyStringValueParser: an empty value is
@@ -1881,19 +1976,26 @@ let parse root argv =
           else raise_err (err_invalid_value_reason a v reason)
     in
     let record_values a vs = record a (List.map (check_value a) vs) in
-    (* Displays of args used so far at this level (ancestors'
-       globals do not count), for clap smart usage. *)
+    (* Displays of args used so far at this level, in argv order,
+       for clap smart usage. *)
     let used_displays () =
       List.filter_map
-        (fun o ->
-          Option.map arg_display
-            (List.find_opt (fun a -> a.id = o.arg_id) available))
-        !occurrences
-      @ List.filter_map
-          (fun (pid, _) ->
-            Option.map positional_usage
-              (List.find_opt (fun p -> p.pid = pid) cmd.positionals))
-          !positionals
+        (fun id ->
+          match List.find_opt (fun a -> a.id = id) available with
+          | Some a -> Some (arg_display a)
+          | None ->
+              Option.map positional_usage
+                (List.find_opt (fun q -> q.pid = id) cmd.positionals))
+        !present_order
+    in
+    (* Prior flag args only, for unexpected-value usage. *)
+    let used_flags () =
+      List.filter_map
+        (fun id ->
+          match List.find_opt (fun a -> a.id = id) available with
+          | Some a when a.kind = Flag -> Some (a.id, arg_display a)
+          | _ -> None)
+        !present_order
     in
     let add_positional v =
       let specs = cmd.positionals in
@@ -1930,10 +2032,12 @@ let parse root argv =
                         v (positional_usage p) reason))
           in
           positionals := (p.pid, [ v ]) :: !positionals;
+          note_present p.pid;
           incr seen_positional
       | Some p ->
           (* trailing var arg swallows everything, handled by caller *)
-          positionals := (p.pid, [ v ]) :: !positionals
+          positionals := (p.pid, [ v ]) :: !positionals;
+          note_present p.pid
       | None ->
           let tip =
             match did_you_mean
@@ -1962,7 +2066,8 @@ let parse root argv =
              with
             | Some p ->
                 positionals :=
-                  (p.pid, tok :: rest) :: !positionals
+                  (p.pid, tok :: rest) :: !positionals;
+                note_present p.pid
             | None -> List.iter add_positional (tok :: rest));
             ())
           else if tok = "--" then loop rest true
@@ -2097,8 +2202,7 @@ let parse root argv =
         match inline_val with
         | Some v ->
             raise_err
-              (err_unexpected_value ~inherited:inherited_globals
-                 ~used:(used_displays ()) cmd ~value:v
+              (err_unexpected_value ~used:(used_flags ()) cmd ~value:v
                  ~flag_display:"--help")
         | None ->
             raise_err
@@ -2110,8 +2214,7 @@ let parse root argv =
         match inline_val with
         | Some v ->
             raise_err
-              (err_unexpected_value ~inherited:inherited_globals
-                 ~used:(used_displays ()) cmd ~value:v
+              (err_unexpected_value ~used:(used_flags ()) cmd ~value:v
                  ~flag_display:"--version")
         | None -> raise_err (note_version cmd))
       else
@@ -2156,8 +2259,8 @@ let parse root argv =
                 match inline_val with
                 | Some v ->
                     raise_err
-                      (err_unexpected_value ~inherited:inherited_globals
-                         ~used:(used_displays ()) cmd ~value:v
+                      (err_unexpected_value ~used:(used_flags ())
+                         ~flag_id:a.id cmd ~value:v
                          ~flag_display:("--" ^ name))
                 | None ->
                     record a [];
@@ -2420,12 +2523,12 @@ let parse root argv =
     in
     let present_ids = inherited_ids @ List.map (fun o -> o.arg_id) occurrences in
     let is_present id = List.mem id present_ids in
-    let present_index id =
-      let rec go i = function
-        | [] -> max_int
-        | x :: tl -> if x = id then i else go (i + 1) tl
-      in
-      go 0 present_ids
+    (* A global arg supplied before the subcommand does not
+       satisfy requirements at this level (clap stores it on the
+       parent matcher: exec-server --remote URL forward still
+       reports --remote missing). *)
+    let local_present id =
+      List.exists (fun o -> o.arg_id = id) occurrences
     in
     (* Displays of present args (own, inherited, and parent-level)
        and present positionals, for smart usage.  A present
@@ -2458,7 +2561,7 @@ let parse root argv =
       "<" ^ String.concat "|" (List.map display_of_id members) ^ ">"
     in
     let requirement_met r =
-      is_present r
+      local_present r
       || List.mem_assoc r positional_values
       ||
       match
@@ -2466,7 +2569,7 @@ let parse root argv =
       with
       | Some (_, members, _, _) ->
           List.exists
-            (fun m -> is_present m || List.mem_assoc m positional_values)
+            (fun m -> local_present m || List.mem_assoc m positional_values)
             members
       | None -> false
     in
@@ -2489,7 +2592,7 @@ let parse root argv =
                 && not
                      (List.exists
                         (fun m ->
-                          is_present m
+                          local_present m
                           || List.mem_assoc m positional_values)
                         members))
               cmd.arg_groups
@@ -2500,144 +2603,199 @@ let parse root argv =
               | Some b -> arg_display b
               | None -> r))
     in
-    let missing_displays_of ids =
-      ids
+    let dedup_displays ds =
+      let seen = ref [] in
+      List.filter
+        (fun d ->
+          if List.mem d !seen then false
+          else (
+            seen := d :: !seen;
+            true))
+        ds
+    in
+    (* Present ids in argv order (parent-level globals first),
+       then env/default-injected args. *)
+    let present_all_ids =
+      dedup_displays
+        (inherited_ids @ !present_order
+        @ List.filter
+            (fun id ->
+              is_present id || List.mem_assoc id positional_values)
+            present_ids)
+      |> List.filter (fun id ->
+             is_present id || List.mem_assoc id positional_values)
+    in
+    let display_of_present_id id =
+      match List.find_opt (fun a -> a.id = id) available with
+      | Some a -> arg_display a
+      | None -> (
+          match List.find_opt (fun q -> q.pid = id) cmd.positionals with
+          | Some q ->
+              "<" ^ q.pvalue_name ^ ">"
+              ^ if q.ptrailing_var_arg then "..." else ""
+          | None -> id)
+    in
+    let error_display_of_id id =
+      match List.find_opt (fun a -> a.id = id) available with
+      | Some a -> arg_display a
+      | None -> (
+          match List.find_opt (fun q -> q.pid = id) cmd.positionals with
+          | Some q -> positional_usage q
+          | None -> id)
+    in
+    (* Conflicts first.  Subject is the earlier conflicting arg
+       in argv (exec review --uncommitted PROMPT vs PROMPT
+       --uncommitted; resume --last SESSION_ID PROMPT subject
+       --last, other [PROMPT]); usage names the used set minus
+       the other arg, present positionals in required form. *)
+    let conflicts_of id =
+      match List.find_opt (fun a -> a.id = id) available with
+      | Some a -> a.conflicts_with
+      | None -> (
+          match List.find_opt (fun q -> q.pid = id) cmd.positionals with
+          | Some q -> q.pconflicts_with
+          | None -> [])
+    in
+    List.iter
+      (fun subject_id ->
+        let partners =
+          List.filter
+            (fun other_id ->
+              other_id <> subject_id
+              && (List.mem other_id (conflicts_of subject_id)
+                 || List.mem subject_id (conflicts_of other_id)))
+            present_all_ids
+        in
+        match partners with
+        | other_id :: _ ->
+            (* Only the earlier of the pair is the subject; the
+               iteration reaches it first, so raise here. *)
+            let usage_extra =
+              present_all_ids
+              |> List.filter (fun id -> id <> other_id)
+              |> List.map display_of_present_id
+            in
+            raise_err
+              (err_conflict ~inherited:inherited_globals cmd
+                 ~subject:(error_display_of_id subject_id)
+                 ~other:(error_display_of_id other_id)
+                 ~usage_extra)
+        | [] -> ())
+      present_all_ids;
+    (* Clap's required set, in gather order.  Plain required
+       args seed the set in declaration order with their
+       requires closure (breadth-first) inserted before them
+       (exec-server forward: --remote, --environment-id,
+       --connect).  Present args' requires are gathered
+       post-order: a requirement's own requirements enter
+       before it (responses-api-proxy --oidc-audience x:
+       identity, service, request-url, then --github-oidc;
+       exec-server --use-agent-identity-auth:
+       --environment-id before --remote).  Missing displays and
+       smart usage both follow this order, present displays
+       not in the set appended in argv order. *)
+    let member_present id =
+      local_present id || List.mem_assoc id positional_values
+    in
+    let ordered_required =
+      let ordered = ref [] in
+      let add id =
+        if not (List.mem id !ordered) then ordered := !ordered @ [ id ]
+      in
+      let insert_before anchor ids =
+        let fresh =
+          List.filter (fun id -> not (List.mem id !ordered)) ids
+        in
+        ordered :=
+          List.concat_map
+            (fun id -> if id = anchor then fresh @ [ id ] else [ id ])
+            !ordered
+      in
+      if !sub_result = None then
+        List.iter
+          (fun a ->
+            if a.required then (
+              add a.id;
+              insert_before a.id
+                (requires_closure_ids
+                   ~available:(inherited_globals @ cmd.args) cmd
+                   a.requires)))
+          cmd.args;
+      let rec visit visiting id =
+        if List.mem id !ordered || List.mem id visiting then ()
+        else (
+          (* A present requirement enters the set without
+             expanding its own requires (they are gathered from
+             the present arg itself): --github-oidc alone yields
+             github, audience, identity, service, request. *)
+          if not (member_present id) then
+            (match List.find_opt (fun a -> a.id = id) available with
+            | Some a -> List.iter (visit (id :: visiting)) a.requires
+            | None -> ());
+          add id)
+      in
+      (* Gather iterates present args in reverse argv order
+         (--github-oidc --oidc-audience x usage starts
+         --github-oidc --oidc-audience, not the reverse). *)
+      List.iter
+        (fun id ->
+          match List.find_opt (fun a -> a.id = id) available with
+          | Some a -> List.iter (visit []) a.requires
+          | None -> ())
+        (List.rev
+           (List.filter local_present present_all_ids));
+      (* requires_if conditional requirements, same gather. *)
+      List.iter
+        (fun a ->
+          if a.requires_if <> [] then
+            let vs =
+              List.concat_map
+                (fun o -> if o.arg_id = a.id then o.values else [])
+                occurrences
+            in
+            let effective_values =
+              match (vs, a.kind, a.default_value) with
+              | [], Flag, _ ->
+                  [ if is_present a.id then "true" else "false" ]
+              | [], _, Some d -> [ d ]
+              | vs, _, _ -> vs
+            in
+            List.iter
+              (fun (trigger, r) ->
+                if List.mem trigger effective_values then visit [] r)
+              a.requires_if)
+        available;
+      !ordered
+    in
+    let missing_ordered =
+      ordered_required
       |> List.filter (fun r -> not (requirement_met r))
       |> List.map display_of_requirement
-      |> sort_usage_displays ~inherited:inherited_globals cmd
+      |> dedup_displays
     in
-    (* Conflicts first (clap subject = first in argv). *)
-    List.iter
-      (fun a ->
-        if is_present a.id then
-          List.iter
-            (fun other_id ->
-              if is_present other_id then
-                match List.find_opt (fun x -> x.id = other_id) available with
-                | Some b ->
-                    if present_index a.id <= present_index b.id then
-                      raise_err
-                        (err_conflict ~inherited:inherited_globals cmd a b)
-                    else
-                      raise_err
-                        (err_conflict ~inherited:inherited_globals cmd b a)
-                | None -> ())
-            a.conflicts_with)
-      available;
-    (* Present args' requires, transitively, plus requires_if
-       conditional requirements: clap aggregates every missing
-       requirement into one error. *)
-    let present_requirement_ids =
-      let seeds =
-        List.filter_map
-          (fun a -> if is_present a.id then Some a.id else None)
-          available
-      in
-      let closure =
-        requires_closure_ids ~available:(inherited_globals @ cmd.args) cmd
-          seeds
-      in
-      let conditional =
-        List.concat_map
-          (fun a ->
-            if a.requires_if = [] then []
-            else
-              let vs =
-                List.concat_map
-                  (fun o -> if o.arg_id = a.id then o.values else [])
-                  occurrences
-              in
-              let effective_values =
-                match (vs, a.kind, a.default_value) with
-                | [], Flag, _ ->
-                    [ if is_present a.id then "true" else "false" ]
-                | [], _, Some d -> [ d ]
-                | vs, _, _ -> vs
-              in
-              List.filter_map
-                (fun (trigger, r) ->
-                  if List.mem trigger effective_values then Some r else None)
-                a.requires_if)
-          available
-      in
-      closure @ conditional
-    in
-    let present_missing = missing_displays_of present_requirement_ids in
-    if present_missing <> [] then begin
-      (* Clap aggregates present-arg requirements with plain
-         required args in one error (exec-server forward
-         --remote reports --environment-id and the required
-         --connect together). *)
-      let required_missing =
-        if !sub_result <> None then []
-        else
-          missing_displays_of
-            (requires_closure_ids
-               ~available:(inherited_globals @ cmd.args) cmd
-               (List.filter_map
-                  (fun a -> if a.required then Some a.id else None)
-                  cmd.args))
-      in
-      let all_missing =
-        present_missing
-        @ List.filter
-            (fun d -> not (List.mem d present_missing))
-            required_missing
-      in
-      raise_err
-        (err_required ~inherited:inherited_globals
-           ~present:present_displays cmd all_missing)
-    end;
-    (* positional conflicts (clap mut_arg conflicts_with, e.g. resume/fork
-       prompt vs --last): positional display is <VALUE_NAME>. *)
-    List.iter
-      (fun p ->
-        if List.mem_assoc p.pid positional_values then
-          List.iter
-            (fun other_id ->
-              if is_present other_id then
-                match List.find_opt (fun x -> x.id = other_id) available with
-                | Some b ->
-                    raise_err
-                      (Error
-                         (Printf.sprintf
-                            "error: the argument '<%s>' cannot be used with                              '%s'%s"
-                            p.pvalue_name (arg_display b) (error_footer ~inherited:inherited_globals cmd)))
-                | None -> ())
-            p.pconflicts_with)
-      cmd.positionals;
-    if !sub_result = None then (
-      (* required args / positionals / subcommand; a required
-         arg's requires closure is required too (forward) *)
-      let missing_arg_ids =
-        requires_closure_ids
-          ~available:(inherited_globals @ cmd.args)
-          cmd
-          (List.filter_map
-             (fun a -> if a.required then Some a.id else None)
-             cmd.args)
-        |> List.filter (fun r -> not (requirement_met r))
-      in
-      let missing_arg_displays =
-        List.map display_of_requirement missing_arg_ids
-      in
+    if !sub_result <> None then (
+      if missing_ordered <> [] then
+        raise_err
+          (err_required ~inherited:inherited_globals
+             ~usage_extra:
+               (dedup_displays
+                  (List.map display_of_requirement ordered_required
+                  @ present_displays))
+             cmd missing_ordered))
+    else (
       let missing_pos =
         List.filter
-          (fun p ->
-            p.prequired
-            && not (List.mem_assoc p.pid positional_values))
+          (fun q ->
+            q.prequired && not (List.mem_assoc q.pid positional_values))
           cmd.positionals
       in
       let missing_unless =
         List.filter
           (fun a ->
             a.required_unless <> []
-            && (not (is_present a.id))
-            && not (List.exists is_present a.required_unless))
+            && (not (local_present a.id))
+            && not (List.exists local_present a.required_unless))
           cmd.args
-      in
-      let member_present id =
-        is_present id || List.mem_assoc id positional_values
       in
       let missing_groups =
         List.filter_map
@@ -2648,15 +2806,19 @@ let parse root argv =
           cmd.arg_groups
       in
       let missing_displays =
-        missing_groups
-        @ sort_usage_displays ~inherited:inherited_globals cmd
-            (missing_arg_displays
-             @ List.map arg_display missing_unless)
-        @ List.map positional_usage missing_pos
+        dedup_displays
+          (missing_ordered @ missing_groups
+          @ List.map arg_display missing_unless
+          @ List.map positional_usage missing_pos)
       in
       if missing_displays <> [] then
         raise_err
-          (err_required ~inherited:inherited_globals ~present:present_displays cmd missing_displays);
+          (err_required ~inherited:inherited_globals
+             ~usage_extra:
+               (dedup_displays
+                  (List.map display_of_requirement ordered_required
+                  @ List.map display_of_present_id present_all_ids))
+             cmd missing_displays);
       (* ArgGroup non-multiple validation: two distinct members
          present is a conflict. *)
       let display_of_id id =

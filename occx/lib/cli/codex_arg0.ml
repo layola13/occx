@@ -457,11 +457,21 @@ let release_alias_guard guard =
 (* prepare_path_env_var_with_aliases: on alias failure warn and
    proceed with the package PATH (here: existing PATH unchanged). *)
 let prepare_path_env ~codex_home ~os ~current_exe ~existing_path =
-  match prepare_aliases_in_home ~codex_home ~os ~current_exe ~existing_path with
-  | Ok guard -> (Some guard, Some guard.updated_path_env)
+  match
+    validate_codex_home_for_aliases ~codex_home
+      ~temp_root:(Filename.get_temp_dir_name ())
+  with
   | Error err ->
       prerr_endline (aliases_warning err);
       (None, existing_path)
+  | Ok () -> (
+      match
+        prepare_aliases_in_home ~codex_home ~os ~current_exe ~existing_path
+      with
+      | Ok guard -> (Some guard, Some guard.updated_path_env)
+      | Error err ->
+          prerr_endline (aliases_warning err);
+          (None, existing_path))
 
 (* windows_batch_executable_path / batch alias body (windows arm of
    prepare_aliases_in_home), transcribed for completeness. *)

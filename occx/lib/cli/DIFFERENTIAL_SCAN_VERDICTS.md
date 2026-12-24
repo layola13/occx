@@ -986,3 +986,124 @@ bin Version arm use Clap.last_version_name (bin-version-name,
 unchanged); arg0 PATH-alias creation + /tmp refusal warning
 (path-aliases-tmp-warning, arg0-helper-dispatch); tools
 execpolicy parse-error starlark wording.
+
+## Fix round 6 (2026-12-24, T3 cli) + pass-7 acceptance
+
+Baseline: pass-6 cli 379 registered (一致 174, 版本漂移 99,
+真不同 52, blocked-live 54).  Probes: isolated CODEX_HOME
+under ~/workspace/occx-scan-home/cli6, stdin closed, dead
+proxy 127.0.0.1:18301, TERM=xterm-256color; oracle
+0.164.0-alpha.9 vs a cli-library probe executable (parse
+facade) because sibling tracks' uncommitted breakage
+(appserver syntax error) blocks the shared main.exe rebuild
+in a separate build dir; cli library + selftest build clean
+there, selftest 429 checks, 0 failures.  Error-surface
+matrix 64 cases: 61 byte-exact, 3 diffs are doctor
+--network-only group-member drift only; second matrix 52
+cases: 46 exact, 4 drift (tcp-tunnel/git-credential/cloud
+command-set), 2 parsed-skip.
+
+Cli-side fixes this round:
+
+- Clap smart usage ordering modelled as clap actually emits:
+  caller order preserved (unknown-flag usage keeps argv order,
+  doctor --summary --json --unknown; suggested arg last),
+  present positional in required form suppresses the optional
+  form (sandbox missing-required no longer duplicates
+  [COMMAND]... after <COMMAND>...).
+- Unexpected-value usage: only prior flag args appear (prior
+  value args dropped: doctor -c k=v --json=x, resume
+  --model m --last=x); a prior flag in the command's implicit
+  derive group renders the group alternation (new
+  usage_group annotation on doctor/login/mcp list/mcp get/
+  plugin list/plugin marketplace list/debug models/exec
+  resume/exec review, member displays incl. --api-key
+  [<API_KEY>]); an outside flag (--help, exec-resume --json)
+  precedes the group.  Doctor group residual is the
+  --network-only member (source) vs oracle: drift.
+- Missing-required gather order: plain required args seed
+  the set with their requires closure inserted before them
+  (forward --remote/--environment-id/--connect); present
+  args' requires gather post-order in reverse argv order, a
+  present requirement entering without expansion (OIDC:
+  --oidc-audience x lists identity/service/request-url/
+  --github-oidc, usage in gather order; --github-oidc alone
+  and with audience both exact; exec-server
+  --use-agent-identity-auth lists environment before
+  remote).  Group/positional/required-unless missing
+  aggregate into the same error (mcp add
+  --bearer-token-env-var X now also lists <NAME>).
+- A global arg supplied before the subcommand does not
+  satisfy requirements at the subcommand level (clap parent
+  matcher): exec-server --remote URL --environment-id e
+  forward --connect ws://x reports both missing, byte-exact.
+- Conflicts unified over args+positionals with argv subject:
+  exec review --uncommitted PROMPT vs PROMPT --uncommitted,
+  resume --last SESSION_ID PROMPT (subject --last, other
+  [PROMPT], usage --last <SESSION_ID> [PROMPT]) and the
+  reverse order, sandbox state-json vs --cd usage
+  <COMMAND>...; exec review prompt conflict now detected
+  (was parsed through to exec startup).
+- Multi-value arg display carries the ellipsis
+  (--image <FILE>... in missing-value errors, root/resume/
+  debug prompt-input).
+- Login driver order transcribed from cli/src/main.rs:
+  both credential sources -> "Choose one login credential
+  source..." exit 1; device-auth arm before the deprecated
+  --api-key arm, which precedes the stdin-secret arms
+  (login --with-api-key --api-key x now deprecated message,
+  was stdin read).
+- arg0 prepare_path_env now validates CODEX_HOME against
+  the system temp dir before alias preparation
+  (validate_codex_home_for_aliases was dead code); warning
+  wording is source 52baeae, oracle wording differs
+  ("Refusing to create helper binaries under temporary
+  dir..."), so path-aliases-tmp-warning stays 真不同 until
+  bin/main calls prepare_path_env, then residual is drift.
+- Doctor assembly DNS detail: IPv4 counted by address
+  family (OCaml ADDR_INET also matches IPv6) and identical
+  addresses deduplicated.  doctor-dns-lookup stays 真不同
+  (oracle resolver fails in this cell, assembly adoption is
+  root supply).
+
+Verdict flips measured (pass-7):
+
+- 真不同 -> 一致 (1): missing-required-transitive-order.
+- 真不同 -> 版本漂移 (1): unexpected-value-group-usage
+  (group rendering exact; doctor member --network-only is
+  source-vs-oracle drift).
+
+New findings registered this round (7, all fixed same round):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| smart-usage-argv-order | 一致 | clap-error | unknown-flag usage argv order; unexpected-value drops prior value args |
+| sandbox-smart-usage-duplicate-command | 一致 | clap-error | sandbox --cd /tmp -- echo usage <COMMAND>... once |
+| positional-conflict-subject | 一致 | clap-error | review/resume prompt conflict subject+usage both orders |
+| login-credential-source-order | 一致 | subcommand-output | both-sources and --api-key precedence wording |
+| multi-image-missing-value-display | 一致 | clap-error | --image <FILE>... missing-value display |
+| mcp-add-bearer-name-aggregate | 一致 | clap-error | bearer missing aggregates <COMMAND\|--url> + <NAME> |
+| global-before-subcommand-requires | 一致 | clap-error | exec-server globals before forward do not satisfy requires |
+
+Counts: cli true 52 -> 50 net (-1 to 一致, -1 to 版本漂移,
++0 new true), registered 379 -> 386 (一致 182, 版本漂移
+100, 真不同 50, blocked-live 54).  Remaining true clusters
+unchanged in shape: integration suites (12) + exec tests
+(7) turn surfaces, doctor binary assembly adoption
+(3 + dns), standalone/root wiring (6), sandbox launch (2),
+startup identity/oauth (3), miniz/serde goldens (2),
+broken-pipe / arg0 / legacy-keys / execpolicy parse
+wording (tools/root/sandbox), top-level review routing and
+bin version name (root).  Registry .ml tables not synced
+this round (verdict md is the record, as in rounds 1-5).
+
+Root supply needed (coordinator): bin/main doctor_outcome
+adopt Doctor_assembly.outcome with real inputs (unchanged,
+flips doctor-human-report/doctor-json-report/
+env-proxy-both-cases); bin route top-level review through
+run_exec_startup (top-level-review-routing, unchanged); bin
+Version arm use Clap.last_version_name (bin-version-name,
+unchanged); bin call Arg0.prepare_path_env at startup
+(path-aliases-tmp-warning, arg0-helper-dispatch; cli side
+now validates); tools/sandbox execpolicy parse-error
+starlark wording (unchanged).

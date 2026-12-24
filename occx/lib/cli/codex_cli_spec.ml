@@ -302,6 +302,7 @@ let review_args =
 
 let exec_resume_command =
   command ~name:"resume" ~bin_path:"codex exec resume"
+    ~usage_group:[ "session_id"; "last"; "all"; "images"; "prompt" ]
     ~about:"Resume a previous session by id or pick the most recent with --last."
     ~args:
       (prompt_options_args
@@ -379,6 +380,7 @@ let exec_fork_command =
 
 let exec_review_command =
   command ~name:"review" ~bin_path:"codex exec review"
+    ~usage_group:[ "uncommitted"; "base"; "commit"; "commit_title"; "prompt" ]
     ~about:"Run a code review against the current repository."
     ~args:
       (review_args
@@ -576,6 +578,15 @@ let review_command =
 
 let login_command =
   command ~name:"login" ~bin_path:"codex login" ~about:"Manage login."
+    ~usage_group:
+      [
+        "with_api_key";
+        "with_access_token";
+        "api_key";
+        "use_device_code";
+        "issuer_base_url";
+        "client_id";
+      ]
     ~args:
       [
         flag ~id:"with_api_key" ~long:"with-api-key"
@@ -640,6 +651,17 @@ let update_command =
 
 let doctor_command =
   command ~name:"doctor" ~bin_path:"codex doctor"
+    ~usage_group:
+      [
+        "probe_filesystem_path";
+        "json";
+        "network_only";
+        "feedback";
+        "summary";
+        "all";
+        "no_color";
+        "ascii";
+      ]
     ~about:
       "Diagnose local Codex installation, config, auth, and runtime health."
     ~args:
@@ -752,6 +774,7 @@ let debug_command =
     ~subcommands:
       [
         command ~name:"models" ~bin_path:"codex debug models"
+          ~usage_group:[ "bundled" ]
           ~about:"Render the raw model catalog as JSON."
           ~args:
             [
@@ -1458,6 +1481,7 @@ let mcp_command =
     ~subcommands:
       [
         command ~name:"list" ~bin_path:"codex mcp list" ~about:""
+          ~usage_group:[ "json" ]
           ~args:
             [
               flag ~id:"json" ~long:"json"
@@ -1465,6 +1489,7 @@ let mcp_command =
             ]
           ();
         command ~name:"get" ~bin_path:"codex mcp get" ~about:""
+          ~usage_group:[ "name"; "json" ]
           ~args:
             [
               flag ~id:"json" ~long:"json"
@@ -1603,6 +1628,7 @@ let plugin_command =
             ]
           ();
         command ~name:"list" ~bin_path:"codex plugin list"
+          ~usage_group:[ "marketplace_name"; "json"; "available" ]
           ~about:"List plugins available from configured and remote marketplaces."
           ~after_help:
             "Examples:\n  codex plugin list\n  codex plugin list \
@@ -1655,6 +1681,7 @@ let plugin_command =
                   ]
                 ();
               command ~name:"list" ~bin_path:"codex plugin marketplace list"
+                ~usage_group:[ "json" ]
                 ~about:
                   "List plugin marketplaces Codex is currently considering and \
                    their roots."

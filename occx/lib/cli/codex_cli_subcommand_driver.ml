@@ -1209,7 +1209,21 @@ let run_login (effects : effects) (m : Clap.matches) =
             ran ~stderr:(reading_message ^ "\n" ^ empty_message ^ "\n") 1
           else Not_cli_owned)
   in
-  if Clap.get_flag m "with_api_key" then
+  if Clap.get_flag m "with_api_key" && Clap.get_flag m "with_access_token"
+  then
+    ran
+      ~stderr:
+        "Choose one login credential source: --with-api-key or \
+         --with-access-token.\n"
+      1
+  else if Clap.get_flag m "use_device_code" then Not_cli_owned
+  else if Clap.present m "api_key" then
+    ran
+      ~stderr:
+        "The --api-key flag is no longer supported. Pipe the key instead, \
+         e.g. `printenv OPENAI_API_KEY | codex login --with-api-key`.\n"
+      1
+  else if Clap.get_flag m "with_api_key" then
     secret_arm
       ~terminal_message:
         "--with-api-key expects the API key on stdin. Try piping it, e.g. \

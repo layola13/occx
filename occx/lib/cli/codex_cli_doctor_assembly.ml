@@ -214,9 +214,22 @@ let dns_lookup_detail host =
   with
   | [] -> "DNS: 0 IPv4, 0 IPv6, first none"
   | addresses ->
-      let is_v4 (a : Unix.addr_info) =
-        match a.Unix.ai_addr with Unix.ADDR_INET _ -> true | _ -> false
+      let addresses =
+        let seen = ref [] in
+        List.filter
+          (fun (a : Unix.addr_info) ->
+            let key =
+              match a.Unix.ai_addr with
+              | Unix.ADDR_INET (addr, _) -> Unix.string_of_inet_addr addr
+              | Unix.ADDR_UNIX path -> path
+            in
+            if List.mem key !seen then false
+            else (
+              seen := key :: !seen;
+              true))
+          addresses
       in
+      let is_v4 (a : Unix.addr_info) = a.Unix.ai_family = Unix.PF_INET in
       let is_v6 (a : Unix.addr_info) =
         match a.Unix.ai_family with Unix.PF_INET6 -> true | _ -> false
       in

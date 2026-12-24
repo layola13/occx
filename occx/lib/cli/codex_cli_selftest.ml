@@ -378,8 +378,8 @@ let () =
     [ "exec-server"; "--remote"; "https://x" ] "--environment-id <ID>";
   let m =
     expect_parsed "exec-server forward"
-      [ "exec-server"; "--remote"; "https://x"; "--environment-id"; "e1";
-        "forward"; "--connect"; "ws://127.0.0.1:9" ]
+      [ "exec-server"; "forward"; "--remote"; "https://x";
+        "--environment-id"; "e1"; "--connect"; "ws://127.0.0.1:9" ]
   in
   check "exec-server forward connect"
     (Clap.get_one m "connect" = Some "ws://127.0.0.1:9");
@@ -1518,6 +1518,86 @@ let () =
     [ "responses-api-proxy"; "--github-oidc" ] "--oidc-audience <AUDIENCE>";
   expect_error "forward remote aggregates required connect"
     [ "exec-server"; "forward"; "--remote"; "ws://x" ] "--connect <URL>";
+
+  (* fix round 6: unexpected-value group alternation, missing
+     gather order, conflict subject, argv-order smart usage *)
+  expect_error "unexpected value group usage"
+    [ "doctor"; "--summary"; "--json=x" ]
+    "Usage: codex doctor <--probe-filesystem-path \
+     <PROBE_FILESYSTEM_PATH>|--json|--network-only|--feedback|--summary|--all|--no-color|--ascii>";
+  expect_error "unexpected value prior value arg dropped"
+    [ "doctor"; "-c"; "model=x"; "--json=y" ] "Usage: codex doctor --json\n";
+  expect_error "unexpected value group outside flag"
+    [ "exec"; "resume"; "--all"; "--json=x" ]
+    "Usage: codex exec resume --json \
+     <SESSION_ID|--last|--all|--image <FILE>|PROMPT>";
+  expect_error "unknown flag argv order usage"
+    [ "doctor"; "--summary"; "--json"; "--unknown" ]
+    "Usage: codex doctor --summary --json";
+  expect_error "oidc missing gather order"
+    [ "responses-api-proxy"; "--oidc-audience"; "x" ]
+    "--identity-provider-id <ID>\n  --service-account-id <ID>\n  \
+     --github-oidc-request-url <URL>\n  --github-oidc\n\nUsage: codex \
+     responses-api-proxy --oidc-audience <AUDIENCE> \
+     --identity-provider-id <ID> --service-account-id <ID> \
+     --github-oidc-request-url <URL> --github-oidc";
+  expect_error "oidc github present gather order"
+    [ "responses-api-proxy"; "--github-oidc"; "--oidc-audience"; "x" ]
+    "Usage: codex responses-api-proxy --github-oidc --oidc-audience \
+     <AUDIENCE> --identity-provider-id <ID>";
+  expect_error "exec-server agent identity missing order"
+    [ "exec-server"; "--use-agent-identity-auth" ]
+    "--environment-id <ID>\n  --remote <URL>";
+  expect_error "sandbox smart usage no duplicate command"
+    [ "sandbox"; "--cd"; "/tmp"; "--"; "echo" ]
+    "Usage: codex sandbox --permission-profile <NAME> --cd <DIR> \
+     <COMMAND>...\n";
+  expect_error "mcp add bearer aggregates name"
+    [ "mcp"; "add"; "--bearer-token-env-var"; "X" ]
+    "<COMMAND|--url <URL>>\n  <NAME>";
+  expect_error "review prompt conflict subject flag"
+    [ "exec"; "review"; "--uncommitted"; "myprompt" ]
+    "the argument '--uncommitted' cannot be used with '[PROMPT]'\n\n\
+     Usage: codex exec review --uncommitted [PROMPT]";
+  expect_error "review prompt conflict subject positional"
+    [ "exec"; "review"; "myprompt"; "--uncommitted" ]
+    "the argument '[PROMPT]' cannot be used with '--uncommitted'\n\n\
+     Usage: codex exec review <PROMPT>";
+  expect_error "resume last prompt conflict"
+    [ "resume"; "--last"; "sess"; "myprompt" ]
+    "the argument '--last' cannot be used with '[PROMPT]'\n\nUsage: \
+     codex resume --last <SESSION_ID> [PROMPT]";
+  check "login both credential sources"
+    (match
+       driver_outcome "login both parse"
+         [ "login"; "--with-api-key"; "--with-access-token" ]
+     with
+    | Some o ->
+        o.exit_code = 1
+        && o.stderr
+           = "Choose one login credential source: --with-api-key or \
+              --with-access-token.\n"
+    | None -> false);
+  check "login api-key deprecated before stdin secret"
+    (match
+       driver_outcome "login api-key parse"
+         [ "login"; "--with-api-key"; "--api-key"; "x" ]
+     with
+    | Some o ->
+        o.exit_code = 1 && contains o.stderr "no longer supported"
+    | None -> false);
+  expect_error "global before subcommand does not satisfy requires"
+    [ "exec-server"; "--remote"; "https://example.com"; "forward" ]
+    "--remote <URL>\n  --environment-id <ID>\n  --connect <URL>";
+  expect_error "multi image missing value display" [ "--image" ]
+    "'--image <FILE>...'";
+  check "arg0 temp home validation"
+    (match
+       Arg0.validate_codex_home_for_aliases ~codex_home:"/tmp/cli6home"
+         ~temp_root:"/tmp"
+     with
+    | Error msg -> contains msg "Cannot create Codex helper binaries"
+    | Ok () -> false);
 
 
   (* round-13: executable root, daemon/remote-control entry,
