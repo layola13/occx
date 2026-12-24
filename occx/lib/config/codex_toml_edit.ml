@@ -1848,30 +1848,159 @@ let resolve_local_marketplace_source ~cwd ~source =
                    manifest_path message)))
 
 (* One-call local add: resolve, record, render.  Lines are
-   oracle byte shape (fix round 14 probe). *)
+   oracle byte shape (fix round 14/15 probes).  Re-adding the
+   same local source answers already_added without rewriting;
+   the same name from a different source is an error (core-
+   plugins add_marketplace).  Error strings are bare: the
+   root/cli dispatcher adds the "Error: " prefix. *)
+type marketplace_add_outcome = {
+  marketplace_name : string;
+  installed_root : string;
+  source_display : string;
+  already_added : bool;
+}
+
+let marketplace_add_text outcome =
+  if outcome.already_added then
+    Printf.sprintf
+      "Marketplace `%s` is already added from %s.\n\
+       Installed marketplace root: %s"
+      outcome.marketplace_name outcome.source_display
+      outcome.installed_root
+  else
+    Printf.sprintf
+      "Added marketplace `%s` from %s.\n\
+       Installed marketplace root: %s"
+      outcome.marketplace_name outcome.source_display
+      outcome.installed_root
+
+let json_escape_string value =
+  let buf = Buffer.create (String.length value + 2) in
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | c when Char.code c < 0x20 ->
+          Buffer.add_string buf
+            (Printf.sprintf "\\u%04x" (Char.code c))
+      | c -> Buffer.add_char buf c)
+    value;
+  Buffer.contents buf
+
+(* JsonMarketplaceAddOutput (cli marketplace_cmd.rs), serde
+   pretty shape. *)
+let marketplace_add_json outcome =
+  Printf.sprintf
+    "{\n  \"marketplaceName\": \"%s\",\n  \"installedRoot\": \
+     \"%s\",\n  \"alreadyAdded\": %s\n}"
+    (json_escape_string outcome.marketplace_name)
+    (json_escape_string outcome.installed_root)
+    (if outcome.already_added then "true" else "false")
+
+let marketplace_remove_json ~name ~installed_root =
+  Printf.sprintf
+    "{\n  \"marketplaceName\": \"%s\",\n  \"installedRoot\": %s\n}"
+    (json_escape_string name)
+    (match installed_root with
+    | None -> "null"
+    | Some root ->
+        Printf.sprintf "\"%s\"" (json_escape_string root))
+
+(* marketplace list --json: {"marketplaces":[{name,root,
+   marketplaceSource:{sourceType,source}}]} (oracle probe). *)
+let marketplace_list_json entries =
+  let entry (name, root, source_type, source) =
+    Printf.sprintf
+      "    {\n      \"name\": \"%s\",\n      \"root\": \"%s\",\n      \
+       \"marketplaceSource\": {\n        \"sourceType\": \"%s\",\n        \
+       \"source\": \"%s\"\n      }\n    }"
+      (json_escape_string name) (json_escape_string root)
+      (json_escape_string source_type)
+      (json_escape_string source)
+  in
+  match entries with
+  | [] -> "{\n  \"marketplaces\": []\n}"
+  | _ ->
+      Printf.sprintf "{\n  \"marketplaces\": [\n%s\n  ]\n}"
+        (String.concat ",\n" (List.map entry entries))
+
+let marketplace_remove_missing_error name =
+  Printf.sprintf
+    "marketplace `%s` is not configured or installed" name
+
+let marketplace_upgrade_not_git_error name =
+  Printf.sprintf
+    "marketplace `%s` is not configured as a Git marketplace"
+    name
+
 let add_local_marketplace ~codex_home ~cwd ~source =
   match resolve_local_marketplace_source ~cwd ~source with
   | Error _ as err -> err
   | Ok resolution -> (
-      match
-        record_user_marketplace ~codex_home
-          ~marketplace_name:resolution.resolved_marketplace_name
-          {
-            source_type = "local";
-            source = resolution.marketplace_root;
-            ref_name = None;
-            sparse_paths = [];
-          }
-      with
-      | Error _ as err -> err
-      | Ok () ->
+      let name = resolution.resolved_marketplace_name in
+      let config_path =
+        Filename.concat codex_home config_toml_file
+      in
+      let existing =
+        if Sys.file_exists config_path then
+          match read_or_create config_path with
+          | Ok raw -> get_value raw [ "marketplaces"; name ]
+          | Error _ -> None
+        else None
+      in
+      let existing_source =
+        match existing with
+        | Some (T.Table _ as entry) -> (
+            match
+              (T.get "source_type" entry, T.get "source" entry)
+            with
+            | Some (T.String source_type), Some (T.String src) ->
+                Some (source_type, src)
+            | _ -> None)
+        | _ -> None
+      in
+      match existing_source with
+      | Some ("local", src)
+        when paths_match_after_normalization src
+               resolution.marketplace_root ->
           Ok
+            {
+              marketplace_name = name;
+              installed_root = resolution.marketplace_root;
+              source_display = resolution.marketplace_root;
+              already_added = true;
+            }
+      | Some _ ->
+          Error
             (Printf.sprintf
-               "Added marketplace `%s` from %s.\n\
-                Installed marketplace root: %s"
-               resolution.resolved_marketplace_name
-               resolution.marketplace_root
-               resolution.marketplace_root))
+               "marketplace '%s' is already added from a \
+                different source; remove it before adding this \
+                source"
+               name)
+      | None -> (
+          match
+            record_user_marketplace ~codex_home
+              ~marketplace_name:name
+              {
+                source_type = "local";
+                source = resolution.marketplace_root;
+                ref_name = None;
+                sparse_paths = [];
+              }
+          with
+          | Error _ as err -> err
+          | Ok () ->
+              Ok
+                {
+                  marketplace_name = name;
+                  installed_root = resolution.marketplace_root;
+                  source_display = resolution.marketplace_root;
+                  already_added = false;
+                }))
 
 (* ---------- project trust (core/src/config/edit.rs) ---------- *)
 
@@ -3067,6 +3196,251 @@ let mcp_add_discovery_needed ~is_http ~bearer_token_env_var
     ~store_disabled ~oauth_client_id =
   is_http && bearer_token_env_var = None
   && ((not store_disabled) || oauth_client_id <> None)
+
+(* resolve_mcp_oauth_callback_url (rmcp-client
+   oauth_callback.rs, CallbackSpecific arm -- the oracle arm;
+   source-newer IssuerBound keeps the configured URL verbatim
+   and is registered drift, cfg-288): the callback id is
+   base64url-no-pad of the first 9 bytes of SHA-256 over the
+   WHATWG-normalized server URL minus fragment, appended as
+   the last path segment of the configured global callback
+   URL (default http://127.0.0.1/callback), preserving query
+   and fragment.  Normalization transcribed for the arms
+   oracle-probed fix round 15: scheme/host lowercased,
+   default port dropped, empty path becomes "/", extra
+   leading slashes on special schemes collapse into the
+   authority.  Error strings are bare (dispatcher adds
+   "Error: ") with the anyhow cause chain inline. *)
+let url_parse_normalized raw =
+  let is_scheme_char c =
+    (c >= 'a' && c <= 'z')
+    || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9')
+    || c = '+' || c = '-' || c = '.'
+  in
+  match String.index_opt raw ':' with
+  | None -> Error "relative URL without a base"
+  | Some colon ->
+      let scheme =
+        String.lowercase_ascii (String.sub raw 0 colon)
+      in
+      if
+        colon = 0
+        || not (String.for_all is_scheme_char scheme)
+        || String.contains raw ' '
+      then Error "relative URL without a base"
+      else
+        let rest =
+          String.sub raw (colon + 1)
+            (String.length raw - colon - 1)
+        in
+        let special =
+          List.mem scheme [ "http"; "https"; "ws"; "wss"; "ftp" ]
+        in
+        if not special then
+          (* opaque-path URL: no host (source host_str gate) *)
+          Ok (scheme, None, rest, None, None)
+        else
+          let rest =
+            let rec strip s =
+              if String.length s > 0 && s.[0] = '/' then
+                strip (String.sub s 1 (String.length s - 1))
+              else if String.length s > 0 && s.[0] = '\\' then
+                strip (String.sub s 1 (String.length s - 1))
+              else s
+            in
+            strip rest
+          in
+          let authority_end =
+            let rec find i =
+              if i >= String.length rest then i
+              else if
+                rest.[i] = '/' || rest.[i] = '?' || rest.[i] = '#'
+              then i
+              else find (i + 1)
+            in
+            find 0
+          in
+          let authority = String.sub rest 0 authority_end in
+          let tail =
+            String.sub rest authority_end
+              (String.length rest - authority_end)
+          in
+          if authority = "" then Error "empty host"
+          else
+            let userinfo, host_port =
+              match String.rindex_opt authority '@' with
+              | Some at ->
+                  ( Some (String.sub authority 0 at),
+                    String.sub authority (at + 1)
+                      (String.length authority - at - 1) )
+              | None -> (None, authority)
+            in
+            let host, port =
+              match String.rindex_opt host_port ':' with
+              | Some c
+                when c + 1 < String.length host_port
+                     && String.for_all
+                          (fun ch -> ch >= '0' && ch <= '9')
+                          (String.sub host_port (c + 1)
+                             (String.length host_port - c - 1)) ->
+                  ( String.sub host_port 0 c,
+                    Some
+                      (int_of_string
+                         (String.sub host_port (c + 1)
+                            (String.length host_port - c - 1))) )
+              | _ -> (host_port, None)
+            in
+            let default_port =
+              match scheme with
+              | "http" | "ws" -> Some 80
+              | "https" | "wss" -> Some 443
+              | "ftp" -> Some 21
+              | _ -> None
+            in
+            let port =
+              if port = default_port then None else port
+            in
+            let authority =
+              (match userinfo with
+              | Some u -> u ^ "@"
+              | None -> "")
+              ^ String.lowercase_ascii host
+              ^ match port with
+                | Some p -> ":" ^ string_of_int p
+                | None -> ""
+            in
+            let path, query, fragment =
+              let frag_at = String.index_opt tail '#' in
+              let before_frag, fragment =
+                match frag_at with
+                | Some i ->
+                    ( String.sub tail 0 i,
+                      Some
+                        (String.sub tail (i + 1)
+                           (String.length tail - i - 1)) )
+                | None -> (tail, None)
+              in
+              match String.index_opt before_frag '?' with
+              | Some i ->
+                  ( String.sub before_frag 0 i,
+                    Some
+                      (String.sub before_frag (i + 1)
+                         (String.length before_frag - i - 1)),
+                    fragment )
+              | None -> (before_frag, None, fragment)
+            in
+            let path = if path = "" then "/" else path in
+            Ok
+              ( scheme,
+                Some authority,
+                path,
+                query,
+                fragment )
+
+let url_render (scheme, authority, path, query, fragment) =
+  scheme ^ "://"
+  ^ Option.value authority ~default:""
+  ^ path
+  ^ (match query with Some q -> "?" ^ q | None -> "")
+  ^ match fragment with Some f -> "#" ^ f | None -> ""
+
+let base64_url_no_pad_encode data =
+  let alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+  in
+  let buf = Buffer.create ((String.length data * 4 / 3) + 4) in
+  let n = String.length data in
+  let rec go i =
+    if i < n then (
+      let a = Char.code data.[i] in
+      let b = if i + 1 < n then Char.code data.[i + 1] else 0 in
+      let c = if i + 2 < n then Char.code data.[i + 2] else 0 in
+      Buffer.add_char buf alphabet.[a lsr 2];
+      Buffer.add_char buf alphabet.[((a land 3) lsl 4) lor (b lsr 4)];
+      if i + 1 < n then
+        Buffer.add_char buf
+          alphabet.[((b land 15) lsl 2) lor (c lsr 6)];
+      if i + 2 < n then Buffer.add_char buf alphabet.[c land 63];
+      go (i + 3))
+  in
+  go 0;
+  Buffer.contents buf
+
+let mcp_oauth_callback_id ~server_url =
+  match url_parse_normalized server_url with
+  | Error cause ->
+      Error
+        (Printf.sprintf
+           "invalid MCP server URL `%s`\n\nCaused by:\n    %s"
+           server_url cause)
+  | Ok ((_, None, _, _, _) as _parsed) ->
+      Error
+        (Printf.sprintf
+           "MCP server URL `%s` must include a host" server_url)
+  | Ok (scheme, authority, path, query, _fragment) ->
+      let normalized =
+        url_render (scheme, authority, path, query, None)
+      in
+      let digest =
+        Codex_config_tls_crypto.sha256 normalized
+      in
+      Ok
+        (base64_url_no_pad_encode (String.sub digest 0 9))
+
+let resolve_mcp_oauth_callback_url ~server_url
+    ~global_callback_url =
+  match mcp_oauth_callback_id ~server_url with
+  | Error _ as err -> err
+  | Ok callback_id -> (
+      let redirect =
+        Option.value global_callback_url
+          ~default:"http://127.0.0.1/callback"
+      in
+      match url_parse_normalized redirect with
+      | Error cause ->
+          Error
+            (Printf.sprintf
+               "invalid redirect URI `%s`\n\nCaused by:\n    %s"
+               redirect cause)
+      | Ok (scheme, authority, path, query, fragment) ->
+          let last_segment =
+            match String.rindex_opt path '/' with
+            | Some i ->
+                String.sub path (i + 1)
+                  (String.length path - i - 1)
+            | None -> path
+          in
+          if last_segment = callback_id then
+            Ok (url_render (scheme, authority, path, query, fragment))
+          else
+            let path =
+              if
+                String.length path > 0
+                && path.[String.length path - 1] = '/'
+              then path ^ callback_id
+              else path ^ "/" ^ callback_id
+            in
+            Ok
+              (url_render
+                 (scheme, authority, path, query, fragment)))
+
+(* run_add: a callback URL is resolved (and persisted) only
+   when an oauth client id is present; root passes the result
+   as ~callback_url into add_mcp_server_url_oauth instead of
+   None, and prints outcome.oauth_callback_line. *)
+let mcp_add_callback_url_of_config
+    (config : Codex_config_toml_types.config_toml) ~server_url
+    ~oauth_client_id =
+  match oauth_client_id with
+  | None -> Ok None
+  | Some _ -> (
+      match
+        resolve_mcp_oauth_callback_url ~server_url
+          ~global_callback_url:config.mcp_oauth_callback_url
+      with
+      | Ok url -> Ok (Some url)
+      | Error _ as err -> err)
 
 let mcp_add_login_action ~store_disabled ~support =
   if store_disabled then No_login_action

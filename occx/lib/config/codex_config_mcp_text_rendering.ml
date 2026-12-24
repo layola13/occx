@@ -313,24 +313,29 @@ type mcp_server_auth_kind = Auth_oauth | Auth_chatgpt | Auth_ema
 (* ensure_oauth_storage_enabled (rmcp-client oauth.rs): the
    first gate in run_login, before the server lookup. *)
 let mcp_oauth_storage_disabled_error =
-  "Error: local MCP OAuth credential storage is disabled by \
+  "local MCP OAuth credential storage is disabled by \
    `mcp_oauth_credentials_store`"
 
 (* run_login gate: storage, then existence, then EMA, then
-   transport.  Ok () means proceed to discovery/flow. *)
+   transport.  Ok () means proceed to discovery/flow.  Error
+   strings are BARE messages: the root/cli dispatcher adds
+   the "Error: " prefix (fix round 15 oracle probe: prefixed
+   gate errors printed "Error: Error: ..." at the binary;
+   mcp add errors in codex_toml_edit keep their prefix
+   because that dispatch prints them raw). *)
 let mcp_login_gate ~store_disabled ~name ~server =
   if store_disabled then Error mcp_oauth_storage_disabled_error
   else
     match server with
     | None ->
-        Error (Printf.sprintf "Error: No MCP server named '%s' found." name)
+        Error (Printf.sprintf "No MCP server named '%s' found." name)
     | Some (Auth_ema, _) ->
         Error
-          "Error: Enterprise MCP authorization is managed by Codex \
+          "Enterprise MCP authorization is managed by Codex \
            account sign-in. Open Codex to sign in."
     | Some (_, false) ->
         Error
-          "Error: OAuth login is only supported for streamable HTTP \
+          "OAuth login is only supported for streamable HTTP \
            servers."
     | Some (_, true) -> Ok ()
 
@@ -350,13 +355,13 @@ let mcp_logout_gate ~store_disabled ~name ~server =
   | None ->
       Error
         (Printf.sprintf
-           "Error: No MCP server named '%s' found in configuration."
+           "No MCP server named '%s' found in configuration."
            name)
   | Some _ when store_disabled -> Ok Logout_skip_disabled
   | Some (Auth_ema, _) -> Ok Logout_enterprise
   | Some (_, false) ->
       Error
-        "Error: OAuth logout is only supported for streamable_http \
+        "OAuth logout is only supported for streamable_http \
          transports."
   | Some (_, true) -> Ok Logout_delete_tokens
 
@@ -864,7 +869,7 @@ let mcp_get_json_of_config (config : Cfg.config_toml) ~name =
    from stored auth and [stored] from the credential store;
    the line/exit decision is here. *)
 let mcp_enterprise_logout_sign_in_error =
-  "Error: Sign in to your Codex account before removing \
+  "Sign in to your Codex account before removing \
    enterprise authorization"
 
 let mcp_logout_outcome_line ~name ~action ~signed_in ~stored =

@@ -4455,3 +4455,108 @@ above flip on rebuild through already-wired root calls.
 - ococ overlap (round 14, registered only): doctor feature
   rows reuse the in-library registry state (copy-style, as
   registered); no replacement this round.
+
+## Fix round 15 / sixteenth-pass acceptance (2026-12-24, HEAD a920e208)
+
+Frozen list = pass-15 true-diff 13 (cfg-13/263 mcp add/list/
+get/login/logout, cfg-26 login status, cfg-146/147 CODEX_HOME,
+cfg-259/266 config/read, cfg-63 marketplace, cfg-181 doctor,
+cfg-10 provider, cfg-14 regex_lite, cfg-15/165 hybrid
+approval).  Root fix14 wired mcp login/logout gates and doctor
+supply: doctor --json now matches oracle modulo paths/time/
+duration in the probed arm; config/read layers populated but
+system layer still missing at binary (oracle user+system,
+occx user only; loader.load includes system, appserver must
+pass its layers into config_read_parts).
+
+Pinned failing cases first (self-check 239, then 240), one
+root cluster at a time, fixed in library (cfg-288/290
+consistent, cfg-289 drift):
+
+- cfg-13 callback: oracle `mcp add --url --oauth-client-id`
+  persists callback_url = global mcp_oauth_callback_url (or
+  http://127.0.0.1/callback) + "/" + base64url(sha256(
+  normalized server URL minus fragment)[..9]) and prints
+  "OAuth callback URL: ..."; occx passed callback_url None.
+  Codex_toml_edit.resolve_mcp_oauth_callback_url
+  ~server_url ~global_callback_url and
+  mcp_add_callback_url_of_config config ~server_url
+  ~oauth_client_id (None without client id) supply it;
+  normalization oracle-probed (host lowercase, default port
+  dropped, empty path "/", fragment stripped, query/fragment
+  of redirect preserved, trailing slash, already-suffixed
+  unchanged, invalid server/redirect wording + cause).
+  Source-newer IssuerBound arm registered in cfg-288 note.
+- cfg-63 marketplace: add_local_marketplace now returns
+  marketplace_add_outcome {marketplace_name; installed_root;
+  source_display; already_added}; same-source re-add answers
+  already-added lines without rewrite, same name different
+  source errors "marketplace '<name>' is already added from
+  a different source; remove it before adding this source".
+  marketplace_add_text/json, marketplace_remove_json,
+  marketplace_list_json, marketplace_remove_missing_error,
+  marketplace_upgrade_not_git_error supplied (oracle --json
+  shapes probed).
+- cfg-263 gates: login/logout/enterprise gate errors carried
+  "Error: " and the binary printed "Error: Error: ...".
+  Gate errors are now bare messages (root dispatcher adds
+  the prefix; mcp add errors in codex_toml_edit keep their
+  prefix because that dispatch prints raw -- both probed).
+- Pass-16 fresh scan (10-case config-key decode + otel arms,
+  new coverage): present-field type/variant errors were
+  masked by missing-required in FTableDeny/FTableReq/
+  FArrayTableReq (otel protocol=bogus answered missing
+  endpoint).  Decode now follows serde derive order:
+  document-order entry errors, then missing-required
+  (cfg-290).  Oracle does not validate otel tls at bootstrap
+  (ca_certificate float/bool accepted) -- source-strict
+  registered cfg-289 drift, not copied-old.  Store-disabled
+  variant list and features stage rows remain cfg-284/
+  registry drift.
+
+Self-check 240 checks, 0 failures (238 + 2 composite).
+Verdict counts: 225 consistent / 21 drift / 13 true /
+31 blocked = 290 (was 223/20/13/31 = 287).  True-diff
+unchanged at 13: every remaining arm is root/cli/appserver
+consumption or registered deviation; decode precedence and
+gate-prefix flips land on rebuild through wired root calls.
+No regressions: full config selftest green; the one pin
+changed is the otel tls precedence arm (cfg-289).
+
+### Root consumption supply list, round 15 (pending flips)
+
+- cfg-13: mcp add --url arm: callback_url from
+  Codex_toml_edit.mcp_add_callback_url_of_config config
+  ~server_url:url ~oauth_client_id (Error is bare, print
+  with Error: prefix, rc1, no write); store_disabled from
+  Codex_config_mcp_text_rendering.mcp_store_disabled_of_config
+  config; support from real discovery (example.com
+  Unsupported = no hint).  Pass all three into
+  add_mcp_server_url_oauth instead of None/false/Login_unknown.
+- cfg-63: marketplace add local arm ->
+  add_local_marketplace outcome, print marketplace_add_text
+  or marketplace_add_json (--json); remove missing ->
+  marketplace_remove_missing_error, remove --json ->
+  marketplace_remove_json ~installed_root; list --json ->
+  marketplace_list_json; upgrade non-git ->
+  marketplace_upgrade_not_git_error.
+- cfg-263: gate errors now bare -- no root change needed,
+  rebuild flips double-prefix.  Auth column still needs
+  discovery outcome via mcp_auth_status_decision; logout
+  credential deletion failure arm (oracle keyring rc1) is
+  provider/root.
+- cfg-26: login_status_decision_of_config (round 13) plus
+  auth.json parse errors must keep serde location ("invalid
+  ID token format at line 1 column 25", occx drops location)
+  -- auth/provider surface, registered.
+- cfg-146/147: resolve_codex_home_for_command on every arm
+  (round 14); binary still ignores missing CODEX_HOME on
+  features/mcp/plugin/marketplace/login arms (rc0/bare).
+- cfg-259/266: config_read_parts over Loader.load layers
+  (includes system layer; binary currently user-only).
+- cfg-181: doctor --json probed consistent modulo
+  paths/time; CODEX_HOME-missing doctor notes arm remains
+  cli-owned.
+- ococ overlap (round 15, registered only): callback id
+  reuses in-library sha256 (tls_crypto) + new base64url
+  encoder (auth_claims has decoder only); no replacement.

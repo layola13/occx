@@ -2918,7 +2918,14 @@ code_mode = { enabled = true }
             ( [ "otel"; "tool_result"; "max_bytes" ],
               "invalid type: string \"yes\", expected usize" )
      && err_path "[otel.exporter.otlp-http.tls]\nca_certificate = 1.5\n"
-        = Some ([ "otel"; "exporter" ], "missing field `endpoint`")
+        = Some
+            ( [ "otel"; "exporter"; "tls"; "ca_certificate" ],
+              "invalid type: floating point `1.5`, expected path \
+               string" )
+     (* pass 16: present-field error now beats missing endpoint
+        (source serde order); oracle predates otel tls
+        validation and answers missing endpoint / accepts the
+        float -- registered drift cfg-289, not copied-old *)
      && err_path "[[hooks.PreToolUse]]\nmatcher = 1.5\n"
         = Some
             ( [ "hooks" ],
@@ -3450,12 +3457,11 @@ code_mode = { enabled = true }
      && McpText.mcp_login_gate ~store_disabled:false ~name:"s"
           ~server:(Some (McpText.Auth_oauth, false))
         = Error
-            "Error: OAuth login is only supported for streamable \
-             HTTP servers."
+            "OAuth login is only supported for streamable HTTP \
+             servers."
      && McpText.mcp_logout_gate ~store_disabled:false ~name:"s"
           ~server:None
-        = Error
-            "Error: No MCP server named 's' found in configuration."
+        = Error "No MCP server named 's' found in configuration."
      && McpText.mcp_logout_gate ~store_disabled:true ~name:"s"
           ~server:(Some (McpText.Auth_oauth, false))
         = Ok McpText.Logout_skip_disabled
@@ -3603,8 +3609,8 @@ code_mode = { enabled = true }
          && McpText.mcp_login_gate_of_servers ~store_disabled:false
               ~name:"s1" servers
             = Error
-                "Error: OAuth login is only supported for \
-                 streamable HTTP servers."
+                "OAuth login is only supported for streamable HTTP \
+                 servers."
          && McpText.mcp_logout_gate_of_servers ~store_disabled:false
               ~name:"h1" servers
             = Ok McpText.Logout_delete_tokens
@@ -3767,6 +3773,149 @@ code_mode = { enabled = true }
              with
             | Ok _ -> true
             | Error text -> contains text "WARNING: proceeding"));
+
+  (* fix round 15 / pass 16: cfg-13 callback resolution,
+     cfg-63 marketplace already-added/different-source/JSON,
+     cfg-263 gate errors bare (root dispatcher adds "Error: ";
+     oracle-probed double-prefix at a920e208 binary). *)
+  check "fix15 callback/marketplace/gate supply"
+    (Edit.resolve_mcp_oauth_callback_url
+       ~server_url:"https://example.com/mcp#frag"
+       ~global_callback_url:None
+     = Ok "http://127.0.0.1/callback/w9gKTtkB7gWy"
+     && Edit.resolve_mcp_oauth_callback_url
+          ~server_url:"https://EXAMPLE.com:443/mcp"
+          ~global_callback_url:
+            (Some "https://cb.example.com/callback?x=1")
+        = Ok "https://cb.example.com/callback/w9gKTtkB7gWy?x=1"
+     && Edit.resolve_mcp_oauth_callback_url
+          ~server_url:"https://example.com"
+          ~global_callback_url:(Some "https://cb.example.com/")
+        = Ok "https://cb.example.com/DxFdsGK3wN0D"
+     && Edit.resolve_mcp_oauth_callback_url ~server_url:"not-a-url"
+          ~global_callback_url:None
+        = Error
+            "invalid MCP server URL `not-a-url`\n\nCaused by:\n    \
+             relative URL without a base"
+     && Edit.resolve_mcp_oauth_callback_url
+          ~server_url:"https://example.com/mcp"
+          ~global_callback_url:(Some "not a url")
+        = Error
+            "invalid redirect URI `not a url`\n\nCaused by:\n    \
+             relative URL without a base"
+     && McpText.mcp_login_gate ~store_disabled:false ~name:"s"
+          ~server:(Some (McpText.Auth_oauth, false))
+        = Error
+            "OAuth login is only supported for streamable HTTP \
+             servers."
+     && McpText.mcp_logout_gate ~store_disabled:false ~name:"s"
+          ~server:None
+        = Error "No MCP server named 's' found in configuration."
+     && McpText.mcp_enterprise_logout_sign_in_error
+        = "Sign in to your Codex account before removing \
+           enterprise authorization"
+     && Edit.marketplace_remove_missing_error "mymkt"
+        = "marketplace `mymkt` is not configured or installed"
+     && Edit.marketplace_upgrade_not_git_error "mymkt"
+        = "marketplace `mymkt` is not configured as a Git \
+           marketplace"
+     && (let base =
+           Filename.concat (Filename.get_temp_dir_name ())
+             (Printf.sprintf "occx-cfg15-%d" (Unix.getpid ()))
+         in
+         let mkdir_p path =
+           let rec go p =
+             if p <> "/" && p <> "." && not (Sys.file_exists p)
+             then (
+               go (Filename.dirname p);
+               Unix.mkdir p 0o755)
+           in
+           go path
+         in
+         let write path contents =
+           let oc = open_out_bin path in
+           output_string oc contents;
+           close_out oc
+         in
+         let home = Filename.concat base "home" in
+         let mk name =
+           let root = Filename.concat base name in
+           mkdir_p (Filename.concat root ".agents/plugins");
+           write
+             (Filename.concat root ".agents/plugins/marketplace.json")
+             "{\"name\":\"mymkt\",\"plugins\":[]}";
+           Unix.realpath root
+         in
+         mkdir_p home;
+         let root1 = mk "mk1" in
+         let root2 = mk "mk2" in
+         match
+           Edit.add_local_marketplace ~codex_home:home ~cwd:base
+             ~source:root1
+         with
+         | Error _ -> false
+         | Ok first ->
+             (not first.Edit.already_added)
+             && first.Edit.marketplace_name = "mymkt"
+             && first.Edit.installed_root = root1
+             && Edit.marketplace_add_text first
+                = Printf.sprintf
+                    "Added marketplace `mymkt` from %s.\nInstalled \
+                     marketplace root: %s"
+                    root1 root1
+             && (match
+                   Edit.add_local_marketplace ~codex_home:home
+                     ~cwd:base ~source:root1
+                 with
+                | Ok again ->
+                    again.Edit.already_added
+                    && Edit.marketplace_add_text again
+                       = Printf.sprintf
+                           "Marketplace `mymkt` is already added \
+                            from %s.\nInstalled marketplace root: %s"
+                           root1 root1
+                    && Edit.marketplace_add_json again
+                       = Printf.sprintf
+                           "{\n  \"marketplaceName\": \"mymkt\",\n  \
+                            \"installedRoot\": \"%s\",\n  \
+                            \"alreadyAdded\": true\n}"
+                           root1
+                | Error _ -> false)
+             && Edit.add_local_marketplace ~codex_home:home
+                  ~cwd:base ~source:root2
+                = Error
+                    "marketplace 'mymkt' is already added from a \
+                     different source; remove it before adding \
+                     this source"
+             && Edit.marketplace_remove_json ~name:"mymkt"
+                  ~installed_root:None
+                = "{\n  \"marketplaceName\": \"mymkt\",\n  \
+                   \"installedRoot\": null\n}"));
+
+  (* pass 16 scan, new coverage: serde struct decode reports
+     present-field errors before missing-required (otel
+     exporter endpoint/protocol/headers arms, oracle-probed). *)
+  check "pass16 present-field error beats missing-required"
+    (let err src =
+       match T.parse src with
+       | Error _ -> None
+       | Ok v -> (
+           match Ty.decode v with
+           | Ok _ -> None
+           | Error e -> Some (e.Ty.path, e.Ty.message))
+     in
+     err "[otel.trace_exporter.otlp-http]\nprotocol = \"bogus\"\n"
+     = Some
+         ( [ "otel"; "trace_exporter"; "protocol" ],
+           "unknown variant `bogus`, expected `binary` or `json`" )
+     && err "[otel.exporter.otlp-http]\nendpoint = 5\n"
+        = Some
+            ( [ "otel"; "exporter"; "endpoint" ],
+              "invalid type: integer `5`, expected a string" )
+     && err "[otel.exporter.otlp-http.headers]\nx = 5\n"
+        = Some
+            ( [ "otel"; "exporter"; "headers"; "x" ],
+              "invalid type: integer `5`, expected a string" ));
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

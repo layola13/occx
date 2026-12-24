@@ -2491,44 +2491,63 @@ let rec check_value path check value =
             "one of "
             ^ String.concat ", " (List.map (Printf.sprintf "`%s`") many)
       in
-      match
-        List.find_opt (fun (k, _) -> not (List.mem_assoc k fields)) entries
-      with
-      | Some (k, _) ->
-          err path
-            (Printf.sprintf "unknown field `%s`, expected %s" k expected)
-      | None -> (
+      (* serde derive: entries decode in document order
+         (unknown-field and present-field type errors first),
+         missing-required is checked only at end of map.
+         Pass 16 oracle probe: otel exporter protocol variant
+         error beats missing endpoint. *)
+      let rec go = function
+        | [] -> (
+            match
+              List.find_opt
+                (fun r -> not (List.mem_assoc r entries))
+                required
+            with
+            | Some r ->
+                err path (Printf.sprintf "missing field `%s`" r)
+            | None -> Ok ())
+        | (k, v) :: rest -> (
+            match List.assoc_opt k fields with
+            | None ->
+                err path
+                  (Printf.sprintf
+                     "unknown field `%s`, expected %s" k expected)
+            | Some check -> (
+                match check_value (path @ [ k ]) check v with
+                | Ok () -> go rest
+                | Error _ as e -> e))
+      in
+      go entries)
+  | FTableDeny (name, _, _), v -> invalid_type path v ("struct " ^ name)
+  | FMitm, T.Table entries -> check_mitm path entries
+  | FMitm, v -> invalid_type path v "struct NetworkMitmToml"
+  | FTableReq (_name, required, fields), T.Table entries -> (
+      match check_table_fields path fields entries with
+      | Error _ as e -> e
+      | Ok () -> (
           match
             List.find_opt
               (fun r -> not (List.mem_assoc r entries))
               required
           with
           | Some r -> err path (Printf.sprintf "missing field `%s`" r)
-          | None -> check_table_fields path fields entries))
-  | FTableDeny (name, _, _), v -> invalid_type path v ("struct " ^ name)
-  | FMitm, T.Table entries -> check_mitm path entries
-  | FMitm, v -> invalid_type path v "struct NetworkMitmToml"
-  | FTableReq (_name, required, fields), T.Table entries -> (
-      match
-        List.find_opt (fun r -> not (List.mem_assoc r entries)) required
-      with
-      | Some r -> err path (Printf.sprintf "missing field `%s`" r)
-      | None -> check_table_fields path fields entries)
+          | None -> Ok ()))
   | FTableReq (name, _, _), v -> invalid_type path v ("struct " ^ name)
   | FArrayTableReq (_name, required, fields), T.Array xs ->
       let rec go = function
         | [] -> Ok ()
         | T.Table entries :: rest -> (
-            match
-              List.find_opt
-                (fun r -> not (List.mem_assoc r entries))
-                required
-            with
-            | Some r -> err path (Printf.sprintf "missing field `%s`" r)
-            | None -> (
-                match check_table_fields path fields entries with
-                | Ok () -> go rest
-                | Error _ as e -> e))
+            match check_table_fields path fields entries with
+            | Error _ as e -> e
+            | Ok () -> (
+                match
+                  List.find_opt
+                    (fun r -> not (List.mem_assoc r entries))
+                    required
+                with
+                | Some r ->
+                    err path (Printf.sprintf "missing field `%s`" r)
+                | None -> go rest))
         | v :: _ -> invalid_type path v "a map"
       in
       go xs
