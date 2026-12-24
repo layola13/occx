@@ -3190,5 +3190,8 @@ let () =
     (fun (name, ok) ->
       check ("live test filesystem fixture: " ^ name) ok)
     (Live_test_filesystem_fixture.live_fs_goldens_check ());
+  List.iter
+    (fun (name, ok) -> check ("live test json surface: " ^ name) ok)
+    (Live_test_json_surface.live_json_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

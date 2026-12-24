@@ -4179,3 +4179,55 @@ Reuse: no ococ code carried verbatim and no ococ
 overlap found to register (ococ has no codex live-test
 surface); filesystem-fixture data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.
+
+## Completeness deepening round 9: live-test JSON surface (2026-12-24)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow structured-data surface of the
+424 live tests (doctor 18 + integration 270 + exec
+136), previously pinned by stimulus (round 5),
+expected output (round 6), exit status (round 7) and
+filesystem fixture (round 8) but not by how each case
+builds, parses and navigates the JSON it asserts on.
+Independently re-extracted from upstream 52baeae
+bodies anchored by the round-2 registry spans
+(string/comment/raw-string aware; extracted
+(file, name) set equals the round-2 registry
+exactly, 424 cases, no duplicates): 1,047 entries in
+171 cases (doctor 159/14, integration 632/110, exec
+256/47; max 27), 253 cases with none.  Parsing
+always serde_json::-qualified (6 bare from_str are
+toml::, excluded): Parse_slice 62/49, Parse_str
+55/36 (11 function-reference .map(from_str::<T>)
+over JSONL), Parse_value 4/3, To_value 2/2, detail
+= turbofish target or inferred.  Json_macro 256/110
+(50 serde_json::json!, 206 bare; 2 use imports
+excluded), detail = shape: object:<first key> 217
+(62 distinct first keys), string 11, bool 10, array
+9, dynamic 8, number 1, null 0; values not copied.
+Serialize 40/28 (to_vec 18, to_string 16,
+to_string_pretty 3 doctor-only, to_vec_pretty 3; no
+to_writer/from_reader).  Index_key 449/100
+(111/252/86; 145 distinct keys, status 43, checks
+28, method 21), with the 51 single-string array
+literals excluded by receiver context reconciling
+the raw 500 [".."] census; Index_position 35/22,
+Get_key 33/26 (1 dynamic), Contains_key 9/5
+(4 dynamic); receivers syntactic, not typed.
+Accessor 83/45 (as_str 53 incl. 2 Value:: path
+forms, as_array 11, as_object_mut 5, as_object 4;
+as_bool/as_f64/as_number/.pointer zero census),
+Value_variant 19/11 (String 11, Null 8; toml
+Value::Table excluded).  Deepened in
+codex_cli_live_test_json_surface (767 lines, typed
+kind variants, wired into codex_cli_selftest).
+Goldens pin exact set equality against the round-2
+registry, every aggregate and per-domain split, and
+detail shapes.  Remaining untranscribed cli
+surface: none known; live replay of the 424 stays
+with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); JSON-surface data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.

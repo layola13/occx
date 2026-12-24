@@ -80,6 +80,7 @@ module Live_test_expected_output = Codex_cli_live_test_expected_output
 module Live_test_exit_status = Codex_cli_live_test_exit_status
 module Live_test_filesystem_fixture =
   Codex_cli_live_test_filesystem_fixture
+module Live_test_json_surface = Codex_cli_live_test_json_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches
