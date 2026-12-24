@@ -1198,7 +1198,60 @@ let () =
                                 ] );
                           ];
                       ])
-        | None -> false));
+        | None -> false)
+     (* round 20: ManagedHooksRequirementsToml / HookHandlerConfig
+        shapes fail deserialize exactly instead of being dropped by
+        the hooks composer *)
+     && List.for_all
+          (fun (src, message) -> invalid_exact src message)
+          [
+            ("hooks = 7\n", "invalid type for `hooks`, expected a table");
+            ( "[hooks]\nmanaged_dir = 1\n",
+              "invalid type for `hooks.managed_dir`, expected a string" );
+            ( "[hooks]\nwindows_managed_dir = true\n",
+              "invalid type for `hooks.windows_managed_dir`, expected a \
+               string" );
+            ( "[hooks]\nPreToolUse = 'x'\n",
+              "invalid type for `hooks.PreToolUse`, expected a list" );
+            ( "[[hooks.PreToolUse]]\nmatcher = 1\n",
+              "invalid type for `hooks.PreToolUse.matcher`, expected a \
+               string" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'bogus'\n",
+              "unknown variant `bogus` for `hooks.PreToolUse.hooks.type`, \
+               expected one of `command`, `mcp_tool`, `prompt`, `agent`" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ncommand = 'x'\n",
+              "missing field `type` in hooks.PreToolUse.hooks" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n",
+              "missing field `command` in hooks.PreToolUse.hooks" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
+               command = 'x'\ntimeout = -1\n",
+              "invalid type for `hooks.PreToolUse.hooks.timeout`, expected \
+               a nonnegative integer" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
+               command = 'x'\nonFailure = 'explode'\n",
+              "unknown variant `explode` for \
+               `hooks.PreToolUse.hooks.onFailure`, expected one of \
+               `continue`, `block`" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
+               command = 'x'\ncommandWindows = 'y'\ncommand_windows = 'z'\n",
+              "duplicate field `commandWindows` in hooks.PreToolUse.hooks" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'mcp_tool'\n\
+               server = 's'\n",
+              "missing field `tool` in hooks.PreToolUse.hooks" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'mcp_tool'\n\
+               server = 's'\ntool = 't'\ninput = 7\n",
+              "invalid type for `hooks.PreToolUse.hooks.input`, expected a \
+               table" );
+          ]
+     && List.for_all valid
+          [
+            "[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = 'prompt'\n\
+             [[hooks.Stop.hooks]]\ntype = 'agent'\n";
+            "[hooks]\nfuture_event = [{bogus = 1}]\n";
+            "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'mcp_tool'\n\
+             server = 's'\ntool = 't'\ninput = {path = '/tmp'}\n\
+             timeout = 5\nonFailure = 'block'\n";
+          ]);
   check "managed_hooks_constraint_rejects_drift"
     (let raw =
        parse
@@ -1268,7 +1321,61 @@ let () =
                      "duplicate field `network` in requirements.toml \
                       (network_proxy / experimental_network)")
                  [ ""; "enabled = true" ])
-          [ "network_proxy"; "experimental_network" ]);
+          [ "network_proxy"; "experimental_network" ]
+     (* round 20: RawNetworkRequirementsToml typed scalars, ports,
+        permission maps and header injections fail deserialize
+        exactly (both spellings, plus permissions.network) *)
+     && List.for_all
+          (fun (src, message) -> invalid_exact src message)
+          [
+            ( "[network_proxy]\nenabled = 'yes'\n",
+              "invalid type for `network_proxy.enabled`, expected a boolean" );
+            ( "[experimental_network]\nhttp_port = 70000\n",
+              "invalid value: integer `70000`, expected u16 for \
+               `experimental_network.http_port`" );
+            ( "[network_proxy]\nsocks_port = -1\n",
+              "invalid value: integer `-1`, expected u16 for \
+               `network_proxy.socks_port`" );
+            ( "[network_proxy]\nhttp_port = '8080'\n",
+              "invalid type for `network_proxy.http_port`, expected u16" );
+            ( "[network_proxy.domains]\n'a.test' = 'maybe'\n",
+              "unknown variant `maybe` for `network_proxy.domains.a.test`, \
+               expected one of `allow`, `deny`" );
+            ( "[network_proxy]\ndomains = 7\n",
+              "invalid type for `network_proxy.domains`, expected a table" );
+            ( "[network_proxy]\nreview_domains = [1]\n",
+              "invalid type for `network_proxy.review_domains`, expected a \
+               list of strings" );
+            ( "[network_proxy.unix_sockets]\n'/tmp/x.sock' = 1\n",
+              "invalid type for `network_proxy.unix_sockets./tmp/x.sock`, \
+               expected a string" );
+            ( "[[network_proxy.header_injections]]\nmethods = ['GET']\n\
+               path_prefixes = ['/']\n\
+               [network_proxy.header_injections.headers]\n'x-a' = 'b'\n",
+              "missing field `host` in network_proxy.header_injections" );
+            ( "[[network_proxy.header_injections]]\nhost = 'a.test'\n\
+               methods = 'GET'\npath_prefixes = ['/']\n\
+               [network_proxy.header_injections.headers]\n'x-a' = 'b'\n",
+              "invalid type for `network_proxy.header_injections.methods`, \
+               expected a list of strings" );
+            ( "[[network_proxy.header_injections]]\nhost = 'a.test'\n\
+               methods = ['GET']\npath_prefixes = ['/']\n",
+              "missing field `headers` in network_proxy.header_injections" );
+            ( "[permissions.network]\nenabled = 'yes'\n",
+              "invalid type for `permissions.network.enabled`, expected a \
+               boolean" );
+            ( "[permissions.network]\nhttp_port = 65536\n",
+              "invalid value: integer `65536`, expected u16 for \
+               `permissions.network.http_port`" );
+          ]
+     && List.for_all valid
+          [
+            "[network_proxy]\nhttp_port = 0\nsocks_port = 65535\n\
+             future_setting = 1\n";
+            "[[experimental_network.header_injections]]\n\
+             host = 'a.test'\nmethods = []\npath_prefixes = []\n\
+             [experimental_network.header_injections.headers]\n";
+          ]);
   check "permissions_network_requirements_are_preserved_as_constraints_with_source"
     (let contents =
        "[permissions.network]\nenabled = true\n\
@@ -1430,7 +1537,67 @@ let () =
         = Ok (Typed.Legacy_command "codex-mcp")
      && Typed.decode_mcp_identity "remote"
           (Option.get (T.get_path [ "mcp_servers"; "remote" ] raw))
-        = Ok (Typed.Legacy_url "https://example.com/mcp"));
+        = Ok (Typed.Legacy_url "https://example.com/mcp")
+     (* round 20: McpServerRequirement / PluginMcpRequirements
+        untagged identity shapes fail deserialize exactly; exact
+        variants ignore extra keys, a regex expression is only a
+        string until loader-side validation names the server *)
+     && List.for_all
+          (fun (src, message) -> invalid_exact src message)
+          [
+            ( "mcp_servers = 7\n",
+              "invalid type for `mcp_servers`, expected a table" );
+            ( "[mcp_servers]\ndocs = 7\n",
+              "invalid type for `mcp_servers.docs`, expected a table" );
+            ( "[mcp_servers.docs]\ndescription = 'x'\n",
+              "missing field `identity` in mcp_servers.docs" );
+            ( "[mcp_servers.docs]\nidentity = 7\n",
+              "invalid type for `mcp_servers.docs.identity`, expected a \
+               table" );
+            ( "[mcp_servers.docs.identity]\n",
+              "mcp_servers.docs.identity requires exactly one of command or \
+               url" );
+            ( "[mcp_servers.docs.identity]\ncommand = 7\nurl = 7\n",
+              "mcp_servers.docs.identity requires exactly one of command or \
+               url" );
+            ( "[mcp_servers.docs.identity.command]\nexecutable = 'x'\n",
+              "missing field `args` in mcp_servers.docs.identity.command" );
+            ( "[mcp_servers.docs.identity.command]\nexecutable = 7\n\
+               args = []\n",
+              "invalid type for \
+               `mcp_servers.docs.identity.command.executable`, expected a \
+               string" );
+            ( "[mcp_servers.docs.identity.command]\nexecutable = 'x'\n\
+               args = []\nbogus = 1\n",
+              "unknown field `bogus` in mcp_servers.docs.identity.command" );
+            ( "[mcp_servers.docs.identity]\n\
+               url = {match = 'bogus', value = 'x'}\n",
+              "unknown variant `bogus` for `mcp_servers.docs.identity.url.match`, \
+               expected one of `exact`, `prefix`, `regex`" );
+            ( "[mcp_servers.docs.identity]\nurl = {match = 'exact'}\n",
+              "missing field `value` in mcp_servers.docs.identity.url \
+               (exact matcher)" );
+            ( "[mcp_servers.docs.identity]\nurl = {match = 'regex'}\n",
+              "missing field `expression` in mcp_servers.docs.identity.url \
+               (regex matcher)" );
+            ( "[mcp_servers.docs.identity]\n\
+               url = {match = 'exact', value = 'x', bogus = 1}\n",
+              "unknown field `bogus` in mcp_servers.docs.identity.url" );
+            ("plugins = 7\n", "invalid type for `plugins`, expected a table");
+            ( "[plugins]\n'sample@test' = 7\n",
+              "invalid type for `plugins.sample@test`, expected a table" );
+            ( "[plugins.'sample@test'.mcp_servers.sample]\n",
+              "missing field `identity` in \
+               plugins.sample@test.mcp_servers.sample" );
+          ]
+     && List.for_all valid
+          [
+            "[mcp_servers.docs.identity]\ncommand = 'x'\n\
+             url = 'https://example.com'\nextra = 1\n";
+            "[mcp_servers.docs.identity]\n\
+             url = {match = 'regex', expression = '['}\n";
+            "[plugins.'sample@test']\nfuture_field = 1\n";
+          ]);
   check "deserialize_mcp_server_matcher_requirements"
     (let raw =
        parse
@@ -2385,7 +2552,55 @@ let () =
          e
          = "invalid rules in requirements (set by <unspecified>): rules \
             prefix_rules cannot be empty"
-     | Ok _ -> false)
+     | Ok _ -> false
+  (* round 20: RequirementsExecPolicyToml deserialize shapes;
+     empty/missing-decision/allow stay to_policy errors, so they
+     remain deserialize-valid here *)
+  && List.for_all
+       (fun (src, message) -> invalid_exact src message)
+       [
+         ("rules = 7\n", "invalid type for `rules`, expected a table");
+         ("[rules]\n", "missing field `prefix_rules` in rules");
+         ( "[rules]\nprefix_rules = 7\n",
+           "invalid type for `rules.prefix_rules`, expected a list" );
+         ( "[rules]\nprefix_rules = [7]\n",
+           "invalid type for `rules.prefix_rules`, expected a table" );
+         ( "[rules]\nprefix_rules = [{decision = 'forbidden'}]\n",
+           "missing field `pattern` in rules.prefix_rules" );
+         ( "[rules]\nprefix_rules = [{pattern = 'rm'}]\n",
+           "invalid type for `rules.prefix_rules.pattern`, expected a list" );
+         ( "[rules]\nprefix_rules = [{pattern = [7]}]\n",
+           "invalid type for `rules.prefix_rules.pattern`, expected a table" );
+         ( "[rules]\nprefix_rules = [{pattern = [{token = 7}]}]\n",
+           "invalid type for `rules.prefix_rules.pattern.token`, expected \
+            a string" );
+         ( "[rules]\nprefix_rules = [{pattern = [{any_of = [1]}]}]\n",
+           "invalid type for `rules.prefix_rules.pattern.any_of`, expected \
+            a list of strings" );
+         ( "[rules]\nprefix_rules = [{pattern = [{token = 'rm'}], \
+            canonical_matching = 'yes'}]\n",
+           "invalid type for `rules.prefix_rules.canonical_matching`, \
+            expected a boolean" );
+         ( "[rules]\nprefix_rules = [{pattern = [{token = 'rm'}], \
+            justification = 7}]\n",
+           "invalid type for `rules.prefix_rules.justification`, expected \
+            a string" );
+         ( "[rules]\nprefix_rules = [{pattern = [{token = 'rm'}], \
+            decision = 'bogus'}]\n",
+           "unknown variant `bogus` for `rules.prefix_rules.decision`, \
+            expected `allow`, `prompt`, `prompt-user`, `forbidden`" );
+         ( "[rules]\nprefix_rules = [{pattern = [{token = 'rm'}], \
+            decision = 7}]\n",
+           "invalid type for `rules.prefix_rules.decision`, expected a \
+            string" );
+       ]
+  && List.for_all valid
+       [
+         "[rules]\nprefix_rules = []\n";
+         "[rules]\nprefix_rules = [{pattern = [{token = 'rm'}]}]\n";
+         "[rules]\nprefix_rules = [{pattern = [{token = 'rm'}], \
+          decision = 'allow', future_field = 1}]\n";
+       ])
 
 (* ---------- requirements_layers/policy_tests ---------- *)
 
@@ -3945,6 +4160,20 @@ let () =
             a list of strings" );
          ( "[feedback]\nenabled = 'yes'\n",
            "invalid type for `feedback.enabled`, expected a boolean" );
+         (* round 20: nested domain shapes name their layer too *)
+         ( "[network_proxy]\nenabled = 'yes'\n",
+           "invalid type for `network_proxy.enabled`, expected a boolean" );
+         ( "[hooks]\nmanaged_dir = 1\n",
+           "invalid type for `hooks.managed_dir`, expected a string" );
+         ( "[mcp_servers.docs]\ndescription = 'x'\n",
+           "missing field `identity` in mcp_servers.docs" );
+         ( "[rules]\nprefix_rules = [{pattern = [{token = 'rm'}], \
+            decision = 'bogus'}]\n",
+           "unknown variant `bogus` for `rules.prefix_rules.decision`, \
+            expected `allow`, `prompt`, `prompt-user`, `forbidden`" );
+         ("plugins = 7\n", "invalid type for `plugins`, expected a table");
+         ( "permissions = 7\n",
+           "invalid type for `permissions`, expected a table" );
        ]
      (* a higher layer overriding the field does not rescue an
         ill-typed lower layer *)
@@ -4384,7 +4613,54 @@ let () =
             and MDM com.openai.codex:requirements_toml_base64: \
             [gateway] supplies config_server; remove the separate \
             requirement" );
-       ]);
+       ]
+     (* round 20: gateway / config_server / permissions /
+        model_providers shapes also fail the typed deserialize
+        directly, with the same wording composition surfaces *)
+     && List.for_all
+          (fun (src, message) -> invalid_exact src message)
+          [
+            ( "gateway = 7\n",
+              "invalid type: integer, expected struct \
+               GatewayRequirementsToml" );
+            ( "[gateway]\nname = 'Gateway'\n",
+              "missing field `base_url` in gateway" );
+            ( "[gateway]\nbase_url = 7\n",
+              "invalid type: integer, expected a string for key `base_url`" );
+            ( "[gateway]\nbase_url = 'https://gateway.example'\n\
+               bogus = 1\n",
+              "unknown field `bogus`, expected `name`, `base_url`, \
+               `requires_openai_auth` or `auth`" );
+            ( "[gateway]\nbase_url = 'https://gateway.example'\n\
+               requires_openai_auth = 'yes'\n",
+              "invalid type for `gateway.requires_openai_auth`, expected a \
+               boolean" );
+            ( "[gateway]\nbase_url = 'https://gateway.example'\nname = 7\n",
+              "invalid type for `gateway.name`, expected a string" );
+            ( "[gateway]\nbase_url = 'https://gateway.example'\nauth = 7\n",
+              "invalid type: integer, expected struct GatewayAuth" );
+            ( "[gateway]\nbase_url = 'http://gateway.example'\n",
+              "gateway must use HTTPS (or loopback HTTP), without userinfo \
+               or a fragment" );
+            ( "config_server = 7\n",
+              "invalid type: integer, expected struct ConfigServer" );
+            ("[config_server]\n", "missing field `base_url`");
+            ( "[config_server]\nbase_url = 'https://cfg.example'\n\
+               bogus = 1\n",
+              "unknown field `bogus`, expected `base_url` or `oauth`" );
+            ( "permissions = 7\n",
+              "invalid type for `permissions`, expected a table" );
+            ( "model_providers = 7\n",
+              "invalid type for `model_providers`, expected a table" );
+            ( "[model_providers]\nacme = 7\n",
+              "invalid type for `model_providers.acme`, expected a table" );
+          ]
+     && List.for_all valid
+          [
+            "[gateway]\nbase_url = 'https://gateway.example'\n";
+            "[config_server]\nbase_url = 'https://cfg.example'\n";
+            "workload_grants = [{any = 'shape'}]\n";
+          ]);
   check "higher_priority_config_server_replaces_previous_oauth_settings"
     (let layers =
        [

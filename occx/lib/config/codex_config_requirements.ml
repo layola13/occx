@@ -3837,6 +3837,485 @@ let validate_otel value =
           string_map ("otel.tracestate." ^ member) (Some fields))
         (Ok ()) (entries_of tracestate)
 
+(* ---------- nested domain shapes (round 20) ----------
+   gateway / config_server / hooks / mcp_servers / plugins / rules /
+   network deserialize as part of ConfigRequirementsToml upstream
+   (requirements_layers/gateway.rs, config_server.rs, hook_config.rs
+   + protocol hooks.rs, protocol mcp_policy.rs,
+   requirements_exec_policy.rs, RawNetworkRequirementsToml), so an
+   ill-typed nested shape fails its own layer even when a higher
+   layer overrides it.  Before this round these keys fell through
+   to the domain composers, which silently dropped ill-typed
+   fields (network enabled = "yes", hooks.managed_dir = 1, a rules
+   decision typo, an mcp identity with neither command nor url).
+   deny_unknown_fields applies only where upstream has it
+   (gateway, config_server, value/command matchers); elsewhere
+   unknown keys are ignored, matching the serde derives. *)
+
+let fold_ok f items =
+  List.fold_left (fun acc item -> let* () = acc in f item) (Ok ()) items
+
+let validate_opt_nonnegative_int context value key =
+  match get key value with
+  | None -> Ok ()
+  | Some (T.Integer n) when n >= 0L -> Ok ()
+  | Some _ ->
+      err "invalid type for `%s.%s`, expected a nonnegative integer" context
+        key
+
+(* GatewayRequirementsToml: deny_unknown_fields, base_url required,
+   auth = delivery + flattened ConfigServerOAuth, then the same
+   validated_base_url / reserved-name checks into_requirements
+   applies (gateway.rs), so a bad enrollment fails at deserialize
+   time in its own layer. *)
+let validate_gateway_requirements value =
+  let* entries =
+    match value with
+    | T.Table entries -> Ok entries
+    | v ->
+        err "invalid type: %s, expected struct GatewayRequirementsToml"
+          (T.type_name v)
+  in
+  let* () =
+    match
+      List.find_opt
+        (fun (k, _) ->
+          not
+            (List.mem k
+               [ "name"; "base_url"; "requires_openai_auth"; "auth" ]))
+        entries
+    with
+    | Some (k, _) ->
+        err
+          "unknown field `%s`, expected `name`, `base_url`, \
+           `requires_openai_auth` or `auth`"
+          k
+    | None -> Ok ()
+  in
+  let* base_url =
+    match get "base_url" value with
+    | Some (T.String s) -> Ok s
+    | Some v ->
+        err "invalid type: %s, expected a string for key `base_url`"
+          (T.type_name v)
+    | None -> err "missing field `base_url` in gateway"
+  in
+  let* () = validate_string_field "gateway" value "name" in
+  let* () = validate_bool_field "gateway" value "requires_openai_auth" in
+  let* oauth =
+    match get "auth" value with
+    | None -> Ok None
+    | Some (T.Table _ as auth) ->
+        let* _delivery = Prov.decode_delivery auth in
+        (match parse_configured_oauth ~extra_keys:[ "delivery" ] auth with
+        | Ok oauth -> Ok (Some oauth)
+        | Error message -> err "gateway.auth: %s" message)
+    | Some v ->
+        err "invalid type: %s, expected struct GatewayAuth" (T.type_name v)
+  in
+  let rename message =
+    let needle = "config_server" in
+    let n = String.length needle and m = String.length message in
+    let buf = Buffer.create m in
+    let rec go i =
+      if i >= m then ()
+      else if i + n <= m && String.sub message i n = needle then (
+        Buffer.add_string buf "gateway";
+        go (i + n))
+      else (
+        Buffer.add_char buf message.[i];
+        go (i + 1))
+    in
+    go 0;
+    Buffer.contents buf
+  in
+  let* () =
+    match validated_configured_base_url { base_url; oauth } with
+    | Ok _ -> Ok ()
+    | Error message -> err "%s" (rename message)
+  in
+  let name =
+    String.trim
+      (Option.value
+         (Option.bind (get "name" value) string_of_value)
+         ~default:"Gateway")
+  in
+  if
+    name = "" || Prov.uses_builtin_auth name
+    || String.lowercase_ascii name = "azure"
+  then err "gateway.name must be a non-empty, non-reserved provider name"
+  else Ok ()
+
+(* ManagedHooksRequirementsToml: managed_dir / windows_managed_dir
+   strings plus the flattened HookEventsToml.  Unknown keys are
+   ignored (flatten drops them); the snake_case event spellings
+   occx accepts on read are shape-checked too.  Handler variants
+   are the serde-tagged HookHandlerConfig (command / mcp_tool /
+   prompt / agent) with their typed optional fields. *)
+let validate_hook_handler context handler =
+  let* () = require_table context handler in
+  let opt_string key = validate_string_field context handler key in
+  let opt_bool key = validate_bool_field context handler key in
+  let common () =
+    let* () = validate_opt_nonnegative_int context handler "timeout" in
+    let* () = opt_string "statusMessage" in
+    let* () =
+      match get "onFailure" handler with
+      | None | Some (T.String ("continue" | "block")) -> Ok ()
+      | Some v ->
+          unknown_variant (context ^ ".onFailure")
+            "one of `continue`, `block`" v
+    in
+    let* () = opt_bool "includeWorkspaceRoots" in
+    validate_opt_nonnegative_int context handler "additionalContextLimit"
+  in
+  match get "type" handler with
+  | Some (T.String "command") ->
+      let* () =
+        match get "command" handler with
+        | Some (T.String _) -> Ok ()
+        | Some _ ->
+            err "invalid type for `%s.command`, expected a string" context
+        | None -> err "missing field `command` in %s" context
+      in
+      let* () =
+        if
+          get "commandWindows" handler <> None
+          && get "command_windows" handler <> None
+        then err "duplicate field `commandWindows` in %s" context
+        else Ok ()
+      in
+      let* () = opt_string "commandWindows" in
+      let* () = opt_string "command_windows" in
+      let* () = opt_bool "async" in
+      common ()
+  | Some (T.String "mcp_tool") ->
+      let* () =
+        fold_ok
+          (fun key ->
+            match get key handler with
+            | Some (T.String _) -> Ok ()
+            | Some _ ->
+                err "invalid type for `%s.%s`, expected a string" context key
+            | None -> err "missing field `%s` in %s" key context)
+          [ "server"; "tool" ]
+      in
+      let* () =
+        match get "input" handler with
+        | None -> Ok ()
+        | Some input -> require_table (context ^ ".input") input
+      in
+      common ()
+  | Some (T.String ("prompt" | "agent")) -> Ok ()
+  | Some v ->
+      unknown_variant (context ^ ".type")
+        "one of `command`, `mcp_tool`, `prompt`, `agent`" v
+  | None -> err "missing field `type` in %s" context
+
+let validate_hooks_requirements value =
+  let* () = require_table "hooks" value in
+  let* () = validate_string_field "hooks" value "managed_dir" in
+  let* () = validate_string_field "hooks" value "windows_managed_dir" in
+  let events =
+    [
+      "PreModelRequest";
+      "PostModelRequest";
+      "PreToolUse";
+      "PermissionRequest";
+      "PostToolUse";
+      "PreCompact";
+      "PostCompact";
+      "SessionStart";
+      "SessionEnd";
+      "UserPromptSubmit";
+      "SubagentStart";
+      "SubagentStop";
+      "Stop";
+      "Interrupt";
+      "pre_model_request";
+      "post_model_request";
+      "pre_tool_use";
+      "permission_request";
+      "post_tool_use";
+      "pre_compact";
+      "post_compact";
+      "session_start";
+      "session_end";
+      "user_prompt_submit";
+      "subagent_start";
+      "subagent_stop";
+      "stop";
+      "interrupt";
+    ]
+  in
+  fold_ok
+    (fun event ->
+      match get event value with
+      | None -> Ok ()
+      | Some (T.Array groups) ->
+          fold_ok
+            (fun group ->
+              let context = "hooks." ^ event in
+              let* () = require_table context group in
+              let* () = validate_string_field context group "matcher" in
+              match get "hooks" group with
+              | None -> Ok ()
+              | Some (T.Array handlers) ->
+                  fold_ok (validate_hook_handler (context ^ ".hooks"))
+                    handlers
+              | Some _ ->
+                  err "invalid type for `%s.hooks`, expected a list" context)
+            groups
+      | Some _ ->
+          err "invalid type for `hooks.%s`, expected a list" event)
+    events
+
+(* McpServerRequirement (protocol mcp_policy.rs): the identity is
+   an untagged union tried in order -- exact {command: String} /
+   {url: String} (extra keys ignored), then the deny-unknown
+   command matcher, then the deny-unknown url value matcher.  A
+   regex expression is only a string at deserialize time; compile
+   failures stay with the loader-side requirement validation that
+   names the server. *)
+let validate_mcp_value_matcher context value =
+  let* () = require_table context value in
+  match get "match" value with
+  | Some (T.String ("exact" | "prefix" as kind)) ->
+      let* () =
+        validate_unknown_fields ~context [ "match"; "value" ] value
+      in
+      (match get "value" value with
+      | Some (T.String _) -> Ok ()
+      | Some _ -> err "invalid type for `%s.value`, expected a string" context
+      | None -> err "missing field `value` in %s (%s matcher)" context kind)
+  | Some (T.String "regex") ->
+      let* () =
+        validate_unknown_fields ~context [ "match"; "expression" ] value
+      in
+      (match get "expression" value with
+      | Some (T.String _) -> Ok ()
+      | Some _ ->
+          err "invalid type for `%s.expression`, expected a string" context
+      | None -> err "missing field `expression` in %s (regex matcher)" context)
+  | Some v ->
+      unknown_variant (context ^ ".match")
+        "one of `exact`, `prefix`, `regex`" v
+  | None -> err "missing field `match` in %s" context
+
+let validate_mcp_server_requirement context value =
+  let* () = require_table context value in
+  match get "identity" value with
+  | None -> err "missing field `identity` in %s" context
+  | Some identity ->
+      let* () = require_table (context ^ ".identity") identity in
+      (match (get "command" identity, get "url" identity) with
+      | Some (T.String _), _ | _, Some (T.String _) -> Ok ()
+      | Some (T.Table _ as matcher), _ ->
+          let mcontext = context ^ ".identity.command" in
+          let* () =
+            validate_unknown_fields ~context:mcontext
+              [ "executable"; "args" ] matcher
+          in
+          let* () =
+            match get "executable" matcher with
+            | Some (T.String _) -> Ok ()
+            | Some _ ->
+                err "invalid type for `%s.executable`, expected a string"
+                  mcontext
+            | None -> err "missing field `executable` in %s" mcontext
+          in
+          (match get "args" matcher with
+          | Some (T.Array items) ->
+              fold_ok (validate_mcp_value_matcher (mcontext ^ ".args")) items
+          | Some _ -> err "invalid type for `%s.args`, expected a list" mcontext
+          | None -> err "missing field `args` in %s" mcontext)
+      | _, Some (T.Table _ as matcher) ->
+          validate_mcp_value_matcher (context ^ ".identity.url") matcher
+      | _ ->
+          err "%s.identity requires exactly one of command or url" context)
+
+let validate_mcp_servers_map context value =
+  let* () = require_table context value in
+  fold_ok
+    (fun (name, requirement) ->
+      validate_mcp_server_requirement (context ^ "." ^ name) requirement)
+    (entries_of value)
+
+(* PluginRequirementsToml = PluginMcpRequirements: only
+   mcp_servers is typed; other plugin keys are ignored. *)
+let validate_plugins_requirements value =
+  let* () = require_table "plugins" value in
+  fold_ok
+    (fun (plugin_id, plugin) ->
+      let context = "plugins." ^ plugin_id in
+      let* () = require_table context plugin in
+      match get "mcp_servers" plugin with
+      | None -> Ok ()
+      | Some servers -> validate_mcp_servers_map (context ^ ".mcp_servers") servers)
+    (entries_of value)
+
+(* RequirementsExecPolicyToml: prefix_rules is required (no serde
+   default); each rule's pattern is required, canonical_matching
+   defaults false, decision is the kebab-case enum or absent
+   (missing/allow/empty-pattern are to_policy errors, not
+   deserialize errors, so they stay accepted here). *)
+let validate_rules_requirements value =
+  let* () = require_table "rules" value in
+  match get "prefix_rules" value with
+  | None -> err "missing field `prefix_rules` in rules"
+  | Some (T.Array rules) ->
+      fold_ok
+        (fun rule ->
+          let* () = require_table "rules.prefix_rules" rule in
+          let* () =
+            validate_bool_field "rules.prefix_rules" rule
+              "canonical_matching"
+          in
+          let* () =
+            validate_string_field "rules.prefix_rules" rule "justification"
+          in
+          let* () =
+            match get "decision" rule with
+            | None -> Ok ()
+            | Some v ->
+                validate_enum_field "rules.prefix_rules.decision"
+                  [ "allow"; "prompt"; "prompt-user"; "forbidden" ] v
+          in
+          match get "pattern" rule with
+          | None -> err "missing field `pattern` in rules.prefix_rules"
+          | Some (T.Array tokens) ->
+              fold_ok
+                (fun token ->
+                  let context = "rules.prefix_rules.pattern" in
+                  let* () = require_table context token in
+                  let* () = validate_string_field context token "token" in
+                  validate_string_list_field context token "any_of")
+                tokens
+          | Some _ ->
+              err
+                "invalid type for `rules.prefix_rules.pattern`, expected a \
+                 list")
+        rules
+  | Some _ -> err "invalid type for `rules.prefix_rules`, expected a list"
+
+(* RawNetworkRequirementsToml: typed scalars (u16 ports, booleans),
+   allow/deny permission maps, legacy list spellings, and the two
+   verbatim combination errors.  Unknown keys are ignored. *)
+let validate_network_requirements ~context value =
+  let* () = require_table context value in
+  let* () =
+    fold_ok
+      (fun key -> validate_bool_field context value key)
+      [
+        "enabled";
+        "allow_upstream_proxy";
+        "transparent_tcp";
+        "dangerously_allow_non_loopback_proxy";
+        "dangerously_allow_all_unix_sockets";
+        "managed_allowed_domains_only";
+        "allow_local_binding";
+      ]
+  in
+  let* () =
+    fold_ok
+      (fun key ->
+        match get key value with
+        | None -> Ok ()
+        | Some (T.Integer n) when n >= 0L && n <= 65535L -> Ok ()
+        | Some (T.Integer n) ->
+            err "invalid value: integer `%Ld`, expected u16 for `%s.%s`" n
+              context key
+        | Some _ ->
+            err "invalid type for `%s.%s`, expected u16" context key)
+      [ "http_port"; "socks_port" ]
+  in
+  let permission_map key =
+    match get key value with
+    | None -> Ok ()
+    | Some table ->
+        let mcontext = context ^ "." ^ key in
+        let* () = require_table mcontext table in
+        fold_ok
+          (fun (pattern, permission) ->
+            match permission with
+            | T.String ("allow" | "deny") -> Ok ()
+            | v ->
+                unknown_variant (mcontext ^ "." ^ pattern)
+                  "one of `allow`, `deny`" v)
+          (entries_of table)
+  in
+  let* () = permission_map "domains" in
+  let* () = permission_map "unix_sockets" in
+  let* () =
+    fold_ok
+      (fun key -> validate_string_list_field context value key)
+      [
+        "review_domains";
+        "allowed_domains";
+        "denied_domains";
+        "allow_unix_sockets";
+      ]
+  in
+  let* () =
+    if
+      get "domains" value <> None
+      && (get "allowed_domains" value <> None
+         || get "denied_domains" value <> None)
+    then
+      err
+        "`domains` cannot be combined with legacy `allowed_domains` or \
+         `denied_domains` in managed network requirements"
+    else Ok ()
+  in
+  let* () =
+    if
+      get "unix_sockets" value <> None
+      && get "allow_unix_sockets" value <> None
+    then
+      err
+        "`unix_sockets` cannot be combined with legacy \
+         `allow_unix_sockets` in managed network requirements"
+    else Ok ()
+  in
+  match get "header_injections" value with
+  | None -> Ok ()
+  | Some (T.Array injections) ->
+      fold_ok
+        (fun injection ->
+          let icontext = context ^ ".header_injections" in
+          let* () = require_table icontext injection in
+          let* () =
+            match get "host" injection with
+            | Some (T.String _) -> Ok ()
+            | Some _ ->
+                err "invalid type for `%s.host`, expected a string" icontext
+            | None -> err "missing field `host` in %s" icontext
+          in
+          let* () =
+            fold_ok
+              (fun key ->
+                match get key injection with
+                | None -> err "missing field `%s` in %s" key icontext
+                | Some _ -> validate_string_list_field icontext injection key)
+              [ "methods"; "path_prefixes" ]
+          in
+          match get "headers" injection with
+          | None -> err "missing field `headers` in %s" icontext
+          | Some headers ->
+              let hcontext = icontext ^ ".headers" in
+              let* () = require_table hcontext headers in
+              fold_ok
+                (fun (name, v) ->
+                  match v with
+                  | T.String _ -> Ok ()
+                  | _ ->
+                      err "invalid type for `%s.%s`, expected a string"
+                        hcontext name)
+                (entries_of headers))
+        injections
+  | Some _ ->
+      err "invalid type for `%s.header_injections`, expected a list" context
+
 (* Full typed decode validation of one requirements table. *)
 let validate_requirements_toml raw =
   match raw with
@@ -4002,6 +4481,29 @@ let validate_requirements_toml raw =
               let* () = require_table "feedback" value in
               validate_bool_field "feedback" value "enabled"
           | "otel" -> validate_otel value
+          | "gateway" -> validate_gateway_requirements value
+          | "config_server" -> (
+              match parse_config_server_table value with
+              | Ok _ -> Ok ()
+              | Error message -> Error message)
+          | "hooks" -> validate_hooks_requirements value
+          | "mcp_servers" -> validate_mcp_servers_map "mcp_servers" value
+          | "plugins" -> validate_plugins_requirements value
+          | "rules" -> validate_rules_requirements value
+          | "network" -> validate_network_requirements ~context:key value
+          | "permissions" ->
+              let* () = require_table "permissions" value in
+              (match get "network" value with
+              | None -> Ok ()
+              | Some network ->
+                  validate_network_requirements
+                    ~context:"permissions.network" network)
+          | "model_providers" ->
+              let* () = require_table "model_providers" value in
+              fold_ok
+                (fun (id, provider) ->
+                  require_table ("model_providers." ^ id) provider)
+                (entries_of value)
           | _ -> Ok ())
         (Ok ()) entries
   | v ->

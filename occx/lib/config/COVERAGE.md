@@ -6248,3 +6248,78 @@ valid/decode_ok boolean helpers remain where the exact value
 is already pinned by sibling assertions; async transport /
 OAuth session manager / production-loader timing stay with
 their owning tracks.
+
+## Completeness deepening round 20 (2026-12-25)
+
+Registry unchanged: 640/640 (upstream 147, requirements 160,
+loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  No new file needed.
+
+Closed round 19's long-tail item: hooks / mcp_servers / plugins /
+rules / gateway / config_server / network nested shapes now
+validate through the typed validator (`validate_requirements_toml`)
+instead of falling through to their domain composers, which
+silently dropped ill-typed fields.  89 exact pins deepened inside
+existing checks (75 exact-error + 14 exact-accept across the
+managed-hooks, network-alias, mcp-requirements, empty-prefix-rules,
+gateway-enrollment and parse-error-names-layer checks).
+
+Production fixes from the deepened pins:
+- network (network_proxy / experimental_network /
+  permissions.network): non-boolean flags, out-of-u16 or
+  non-integer http/socks ports, non-allow/deny domain and
+  unix-socket permission values, non-string review/legacy lists,
+  and ill-typed header_injections (missing host/methods/
+  path_prefixes/headers, non-string header values) were dropped
+  to None by decode_network_requirements; all now fail their own
+  layer exactly, with the two legacy-combination errors verbatim.
+- hooks: scalar hooks/managed_dir/windows_managed_dir, non-list
+  events, non-string matcher, and HookHandlerConfig shape errors
+  (unknown/missing type, missing command/server/tool, negative
+  timeout/additionalContextLimit, unknown onFailure, duplicate
+  commandWindows/command_windows alias, non-table mcp_tool input)
+  were ignored by the hooks composer; all now error exactly.
+  Unknown hook keys stay ignored (flatten), prompt/agent handlers
+  stay field-free.
+- mcp_servers / plugins: scalar maps/entries, missing identity,
+  identity with neither command nor url, command-matcher
+  missing/ill-typed executable/args and unknown fields, and
+  value-matcher unknown match kind / missing value/expression /
+  unknown fields now error exactly.  Untagged order preserved:
+  exact command/url strings win and ignore extra keys; a regex
+  expression is only a string at deserialize time (compile
+  failures stay with loader-side validation naming the server).
+- rules: scalar rules, missing prefix_rules (no serde default),
+  missing/ill-typed pattern and pattern tokens, non-boolean
+  canonical_matching, non-string justification, and unknown
+  decision variants now error exactly.  Empty prefix_rules,
+  missing decision and decision = "allow" stay deserialize-valid
+  (to_policy errors, already pinned).
+- gateway / config_server: the typed validator now applies the
+  same deny_unknown_fields, required base_url, auth delivery +
+  flattened OAuth, validated-base-url and reserved-name checks
+  composition already surfaced, so direct validation and merged
+  re-validation agree with per-layer composition wording.
+- permissions and model_providers scalar shapes (and scalar
+  provider entries in the merged/direct table; per-layer provider
+  fragments stay exempt) now error instead of being ignored.
+
+ococ overlap registration (registration only, no linking): typed
+requirements nested-shape validation has no verified ococ
+counterpart beyond topic-only overlaps registered in earlier
+rounds; no reuse was available this round.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2
+--force, separate build dir): config_test 241, upstream 147
+(146 consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider 47/47.
+Remaining: 0 unregistered, 0 blocked.  Long tail, honestly:
+model_providers entries validate shape-only in the typed
+validator (full ModelProviderInfo typing stays with the provider
+composer / merged validation); permissions profile tables beyond
+permissions.network still validate through their domain composer;
+snake_case hook event spellings remain an occx read extension
+(shape-checked, canonicalized by the composer); valid/decode_ok
+boolean helpers remain where the exact value is already pinned by
+sibling assertions; async transport / OAuth session manager /
+production-loader timing stay with their owning tracks.
