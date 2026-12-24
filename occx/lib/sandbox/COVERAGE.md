@@ -5206,3 +5206,78 @@ JSON/base64 reused copy-style. Build: TMPDIR=
 ~/workspace/.tmp-cache dune build -j2 --build-dir
 ~/workspace/.build-sandbox selftest exe green; selftest 357
 checks, all pass (354 + 3 new). No commit/push (integrator).
+
+## Completeness deepening round 21: windows sandbox mode / fs helper (2026-12-25)
+
+Census at 9101c75e vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified); a function-name sweep over the sandbox
+crates (linux-sandbox, sandboxing, execpolicy{,-rules},
+shell-command, network-proxy, windows-sandbox-{rs,service},
+mxc-sandbox, guardian-context, network-policy-types, bwrap)
+plus adjacent core/cli/exec-server sandbox files found
+core/src/windows_sandbox.rs (509, 20 bodies absent by name
+across all of occx), core/src/config/windows_sandbox_
+config.rs (191, 6 absent) and exec-server/src/fs_sandbox.rs
+(977, 10 absent) named by no sandbox module.  Deepened 46
+bodies semantic 1:1 in two semantic-named modules each
+<= 2,000 lines: codex_windows_sandbox_mode_setup_semantics.ml
+(837; windows_sandbox.rs 21: startup/change/selection logging
+with MXC-availability + backend tag order, local-binding
+RequireTrue only for MXC on windows, legacy-check level
+adaptation, from_config/from_features mode-over-features,
+resolve/legacy mode with elevated > experimental/alias keys,
+setup-complete cfg arms, prepare_elevated resolve+setup only
+when incomplete then always refresh, provisioning_settings
+disabled-spec default without touching ports, elevated/
+legacy/refresh off-Windows bail wording verbatim,
+setup-and-persist spawn_blocking join wording + persist edits
+(windows.sandbox set, three legacy feature keys cleared) +
+persist-failure wrapping, success/failure metrics names/tags
+incl. double extract_setup_failure for the canceled-vs-failure
+metric name and legacy preflight-failed counter, mode tag;
+windows_sandbox_config.rs 8: require_mxc validation wording +
+InvalidInput, configured vs effective-local type with
+prefer_mxc override, prepare config MXC can_set gate +
+feature-level selected mode + requirement fallback warning +
+source-gated reported mode + type/level table, config_allows_
+mxc allow_mxc=false / constraint / profile-binding gates,
+windows_mxc_allowed_by_config managed-requirements >
+feature-table denial > profile binding precedence),
+codex_fs_sandbox_helper_semantics.ml (772; fs_sandbox.rs 17:
+runner construction manager flags + macOS symlinked-home arm,
+run read-only writable-bind downgrade gate order (linux,
+read-only kind, non-legacy, can_drop, Managed Restricted),
+prepare_command integrity check after transform,
+sandbox_command root cwd retaining drive/share, relative
+TMPDIR freeze against executor temporary directories with
+mismatch/unresolvable wording + restore into helper env,
+transform request shape + SandboxUnavailable/InvalidPolicy/
+other error mapping, can_drop_writable_binds deny-entry
+exceptions (glob/root) + /,/dev,/proc exclusion + closest
+existing ancestor canonical identity, helper env allowlist
+PATH/TMPDIR/TMP/TEMP + macOS __CF_USER_TEXT_ENCODING +
+debug Bazel keys + windows case-insensitive SystemDrive/
+SystemRoot/LOCALAPPDATA, run_command windows newline+flush+
+stdout-take+drain+read+reap-before-response vs unix shutdown+
+wait-with-output, empty-stdout wording, stderr drain 4096
+retained cap, reap 2s join/kill timeouts + status/stderr
+wording, spawn empty-command invalid vs cwd io error,
+non-inheritable env stripping, ReturnError fallback, macOS
+Explicit descriptor policy, io/json error codes -32603).
+Host effects (dir creation, MXC probe, log append,
+spawn_blocking, setup/refresh/provisioning, config-edit
+apply, metrics, originator, transform, integrity checks,
+helper pool, serde, temporary-directory discovery,
+canonicalize, child spawn/stdio/wait/kill) enter as injected
+inputs; cfg windows/macos/linux/debug arms execute via
+parameters, unverified on this Linux host
+(platform_verified = false).  Approximations in module
+headers (profile/PathUri/exec-request projections, HashMap
+env assoc order, lossy identity, stderr-drain thunk,
+ExitStatus Display supplied, byte-wise metric-tag sanitize,
+FeaturesToml::entries projection).  ococ overlap registered
+only: no ococ windows sandbox mode/setup or fs-helper runner.
+Build: TMPDIR=~/workspace/.tmp-cache dune build -j2
+--build-dir ~/workspace/.build-sandbox selftest exe green;
+selftest 360 checks, all pass (357 + 3 new).  No commit/push
+(integrator).

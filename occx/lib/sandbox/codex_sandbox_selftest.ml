@@ -8890,6 +8890,293 @@ let () =
      && supervisor.L.writer_aborted && supervisor.L.out_closed
      && L.deepened_count = 8);
 
+  check "round21 windows sandbox mode legacy prepare mxc gate"
+    (let module W = Codex_windows_sandbox_mode_setup_semantics in
+     let toml entries =
+       { W.toml_windows = None;
+         toml_feature_entries = Some entries;
+         toml_network_proxy = None }
+     in
+     W.resolve_windows_sandbox_mode
+       (toml [ ("elevated_windows_sandbox", true);
+               ("experimental_windows_sandbox", true) ])
+     = Some W.Mode_elevated
+     && W.resolve_windows_sandbox_mode
+          (toml [ ("enable_experimental_windows_sandbox", true) ])
+        = Some W.Mode_unelevated
+     && W.from_config
+          { W.cfg_codex_home = "/home";
+            cfg_windows_sandbox_mode = Some W.Mode_mxc;
+            cfg_features = [ (W.Windows_sandbox_elevated, true) ];
+            cfg_windows_sandbox_type = W.St_windows_mxc;
+            cfg_prefer_mxc = false;
+            cfg_require_mxc = Some true }
+        = W.Wsl_disabled
+     && W.local_binding_policy_for_sandbox W.St_windows_mxc
+          (Some "windows")
+        = W.Require_true
+     && W.windows_sandbox_level_for_legacy_checks W.St_windows_mxc
+          W.Wsl_disabled
+        = W.Wsl_restricted_token
+     && (let constraint_ =
+           { W.constrained_value = Some W.Mode_unelevated;
+             constrained_validator =
+               (fun candidate ->
+                 if candidate = Some W.Mode_elevated then
+                   Error "elevated disallowed"
+                 else Ok ());
+             constrained_normalizer = None;
+             constrained_source = Some "requirements" }
+         in
+         let warnings = ref [] in
+         match
+           W.prepare_windows_sandbox_config (Some W.Mode_elevated)
+             W.Wsl_disabled constraint_ warnings
+         with
+         | Ok prepared ->
+             prepared.W.prepared_mode = Some W.Mode_unelevated
+             && prepared.W.prepared_sandbox_type
+                = W.St_windows_restricted_token
+             && prepared.W.prepared_level = W.Wsl_restricted_token
+             && List.length !warnings = 1
+         | Error _ -> false)
+     && (match
+           W.validate_windows_mxc_requirement ~on_windows:true
+             { W.cfg_codex_home = "/home";
+               cfg_windows_sandbox_mode = None;
+               cfg_features = [];
+               cfg_windows_sandbox_type = W.St_windows_restricted_token;
+               cfg_prefer_mxc = false;
+               cfg_require_mxc = Some true }
+         with
+         | Error err -> err.W.io_kind = "InvalidInput"
+         | Ok () -> false)
+     && W.sanitize_metric_tag_value "__a b/c__" = "a_b/c"
+     && W.sanitize_metric_tag_value "___" = "unspecified"
+     && W.deepened_count = 29);
+
+  check "round21 windows sandbox setup persist metrics failure"
+    (let module W = Codex_windows_sandbox_mode_setup_semantics in
+     let log = ref [] in
+     let note entry = log := !log @ [ entry ] in
+     let host =
+       { W.create_dir_all = (fun dir -> note ("mkdir:" ^ dir));
+         windows_mxc_available = (fun () -> true);
+         log_note =
+           (fun msg _ -> note ("log:" ^ msg));
+         spawn_blocking = (fun f -> f ());
+         host_sandbox_setup_is_complete = (fun _ -> false);
+         resolve_permissions = (fun _ _ -> Ok "perms");
+         run_elevated_setup =
+           (fun ~permissions:_ ~command_cwd:_ ~env_map:_ ~codex_home:_
+                ~proxy_enforced ->
+             note (Printf.sprintf "setup:%b" proxy_enforced);
+             Ok ());
+         run_setup_refresh =
+           (fun _ _ _ _ _ ~proxy_enforced:_ ->
+             note "refresh";
+             Ok ());
+         run_elevated_provisioning = (fun _ _ _ -> Ok ());
+         run_legacy_preflight = (fun _ _ _ _ _ -> Ok ());
+         run_setup_refresh_with_extra =
+           (fun _ _ _ _ _ _ ~proxy_enforced:_ -> Ok ());
+         extract_setup_failure =
+           (fun _ ->
+             Some
+               { W.failure_code = "orchestrator_helper_launch_canceled";
+                 failure_message = "canceled" });
+         sanitize_setup_metric_tag_value = (fun value -> value);
+         originator_value = (fun () -> "codex_cli");
+         metrics =
+           Some
+             { W.record_duration =
+                 (fun name _ tags ->
+                   note
+                     ("duration:" ^ name ^ ":"
+                      ^ List.assoc "result" tags));
+               counter =
+                 (fun name _ _ -> note ("counter:" ^ name)) };
+         apply_config_edits =
+           (fun _ edits ->
+             note (Printf.sprintf "edits:%d" (List.length edits));
+             Ok ());
+         spawn_setup_blocking = (fun f -> Ok (f ()));
+         elapsed_ms = (fun () -> 42) }
+     in
+     let config =
+       { W.cfg_codex_home = "/home";
+         cfg_windows_sandbox_mode = Some W.Mode_mxc;
+         cfg_features = [];
+         cfg_windows_sandbox_type = W.St_windows_mxc;
+         cfg_prefer_mxc = false;
+         cfg_require_mxc = None }
+     in
+     W.log_windows_sandbox_startup host ~on_windows:true config;
+     let request =
+       { W.setup_mode = W.Setup_elevated;
+         setup_permission_profile =
+           W.Profile_managed { network_enabled = true };
+         setup_workspace_roots = [ "/ws" ];
+         setup_command_cwd = "/ws";
+         setup_env_map = [];
+         setup_codex_home = "/home" }
+     in
+     W.run_windows_sandbox_setup host ~on_windows:true request = Ok ()
+     && !log
+        = [ "mkdir:/home/.sandbox";
+            "log:MXC availability: true";
+            "mkdir:/home/.sandbox";
+            "log:Windows sandbox selection: mxc";
+            "setup:false";
+            "refresh";
+            "edits:4";
+            "duration:codex.windows_sandbox.setup_duration_ms:success";
+            "counter:codex.windows_sandbox.setup_success" ]
+     && W.prepare_elevated_sandbox host ~on_windows:false
+          request.W.setup_permission_profile [] "/ws" [] "/home"
+        = Error
+            "elevated Windows sandbox setup is only supported on \
+             Windows"
+     && (log := [];
+         W.emit_windows_sandbox_setup_failure_metrics host
+           ~on_windows:true W.Setup_elevated 7 "boom";
+         List.mem
+           "counter:codex.windows_sandbox.elevated_setup_canceled" !log)
+     && (match
+           W.provisioning_settings
+             (Some
+                { W.spec_enabled = false;
+                  spec_configured_proxy_ports =
+                    Error (W.io_invalid_input "bad ports");
+                  spec_allow_local_binding = true })
+         with
+         | Ok settings -> settings = W.default_provisioning_settings
+         | Error _ -> false));
+
+  check "round21 fs sandbox helper env downgrade tmpdir run"
+    (let module F = Codex_fs_sandbox_helper_semantics in
+     let log = ref [] in
+     let note entry = log := !log @ [ entry ] in
+     let entries =
+       [ { F.entry_path = F.Path_concrete "/ws";
+           entry_access = F.Access_write };
+         { F.entry_path = F.Path_special F.Special_tmpdir;
+           entry_access = F.Access_write } ]
+     in
+     let sandbox =
+       { F.ctx_permissions = F.Profile_managed_restricted entries;
+         ctx_policy_entries = entries;
+         ctx_cwd_uri = "file:///ws/sub";
+         ctx_cwd_abs = Ok "/ws/sub";
+         ctx_workspace_roots = [ "/ws" ];
+         ctx_use_legacy_landlock = false;
+         ctx_temporary_directories = Some [ "file:///tmp" ];
+         ctx_sandbox_override = "NoOverride";
+         ctx_selection = "selection";
+         ctx_windows_sandbox_level = "Disabled" }
+     in
+     let host =
+       { F.transform =
+           (fun _manager request ->
+             note
+               ("transform:"
+                ^ List.assoc "TMPDIR"
+                    request.F.transform_command.F.cmd_env);
+             (match request.F.transform_permissions with
+              | F.Profile_managed_restricted downgraded ->
+                  note
+                    (if
+                       List.for_all
+                         (fun entry ->
+                           entry.F.entry_access = F.Access_read)
+                         downgraded
+                     then "downgraded"
+                     else "not-downgraded")
+              | _ -> note "not-managed");
+             Ok
+               { F.exec_command = [ "/bin/codex"; F.codex_fs_helper_arg1 ];
+                 exec_cwd_uri = request.F.transform_command.F.cmd_cwd_uri;
+                 exec_cwd_abs = Ok "/";
+                 exec_env = request.F.transform_command.F.cmd_env;
+                 exec_attached_fds = [];
+                 exec_arg0 = None;
+                 exec_sandbox_override = "unset";
+                 exec_sandbox_policy_cwd = "/ws/sub";
+                 exec_permission_profile =
+                   request.F.transform_permissions });
+         into_command_request = (fun request -> Ok request);
+         run_integrity_checks = (fun _ -> note "integrity");
+         serialize_request = (fun _ -> Ok "{}");
+         deserialize_response = (fun _ -> Ok (F.Response_ok "payload"));
+         try_read = (fun _ _ _ -> None);
+         local_temporary_directories = (fun () -> [ "file:///tmp" ]);
+         temporary_directory_abs = (fun _ -> Some "/tmp");
+         resolved_entries =
+           (fun _ _ -> [ ("/ws", F.Access_write) ]);
+         entry_abs_path = (fun uri -> Ok uri);
+         canonicalize = (fun path -> Ok path);
+         spawn =
+           (fun spec ->
+             note
+               ("spawn:" ^ List.assoc "TMPDIR" spec.F.spawn_env
+                ^ ":" ^ spec.F.spawn_cwd);
+             Ok
+               { F.child_stdin = Some "stdin";
+                 child_stdout = Some "stdout";
+                 child_stderr = Some "stderr" });
+         write_all = (fun _ data -> note ("write:" ^ data); Ok ());
+         flush_stdin = (fun _ -> Ok ());
+         shutdown_stdin = (fun _ -> note "shutdown"; Ok ());
+         read_until_newline = (fun _ -> Ok "{}\n");
+         drain_stderr_pipe = (fun _ _ -> Ok "");
+         reap_join = (fun _ _ _ -> F.Reap_completed (Ok ("exit status: 0", true, "")));
+         kill_child = (fun _ _ -> Ok ());
+         wait_with_output =
+           (fun _ ->
+             Ok
+               { F.output_status = "exit status: 0";
+                 output_status_success = true;
+                 output_stdout = "{}";
+                 output_stderr = "" }) }
+     in
+     let runner =
+       F.new_runner ~on_macos:false ~on_windows:false
+         ~debug_assertions:false ~bazel_package:false
+         ~vars_os:
+           [ ("PATH", "/usr/bin");
+             ("TMPDIR", "relative-tmp");
+             ("OPENAI_API_KEY", "secret");
+             ("SystemRoot", "C:\\Windows") ]
+         { F.codex_self_exe = "/bin/codex";
+           codex_linux_sandbox_exe = Some "/bin/codex-linux-sandbox";
+           linux_sandbox_pid_namespace = true;
+           allowed_symlinked_codex_home = None }
+     in
+     runner.F.runner_helper_env
+     = [ ("PATH", "/usr/bin"); ("TMPDIR", "relative-tmp") ]
+     && F.run host ~on_linux:true ~on_windows:false ~on_unix:true
+          ~on_macos:false runner sandbox (F.request_of_kind "ReadFile")
+        = Ok "payload"
+     && !log
+        = [ "transform:/tmp";
+            "downgraded";
+            "integrity";
+            "spawn:relative-tmp:/";
+            "write:{}";
+            "shutdown" ]
+     && F.helper_env_key_is_allowed ~on_macos:false ~on_windows:true
+          ~debug_assertions:false ~bazel_package:false "systemROOT"
+     && not
+          (F.helper_env_key_is_allowed ~on_macos:false ~on_windows:false
+             ~debug_assertions:false ~bazel_package:false "SystemRoot")
+     && F.can_drop_writable_binds host
+          { sandbox with
+            F.ctx_policy_entries =
+              entries
+              @ [ { F.entry_path = F.Path_concrete "/ws/secret";
+                    entry_access = F.Access_deny } ] }
+        = false
+     && F.deepened_count = 17);
 
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;

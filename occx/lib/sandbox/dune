@@ -72,7 +72,9 @@
   codex_shell_detection_semantics
   codex_powershell_ast_parser_semantics
   codex_network_proxy_spec_launch_semantics
-  codex_shared_sandbox_launcher_semantics)
+  codex_shared_sandbox_launcher_semantics
+  codex_windows_sandbox_mode_setup_semantics
+  codex_fs_sandbox_helper_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
