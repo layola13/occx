@@ -133,7 +133,8 @@
   codex_provider_root_tls_semantics
   codex_provider_otel_trace_semantics
   codex_provider_plugin_root_semantics
-  codex_provider_root_tls_supply_semantics))
+  codex_provider_root_tls_supply_semantics
+  codex_provider_login_root_supply_semantics))
 
 (executable
  (name codex_provider_selftest)

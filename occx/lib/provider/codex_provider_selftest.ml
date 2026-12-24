@@ -4408,6 +4408,220 @@ let () =
      && T.codex_provider_root_tls_supply_semantics_registry_count = 40);
 
 
+  check "login root supply originator and user agent"
+    (let module T = P.Codex_provider_login_root_supply_semantics in
+     (T.get_originator_value ~env_override:(Some "env_orig")
+        ~provided:(Some "provided"))
+       .T.resolved_originator.T.originator_value
+     = "env_orig"
+     && (T.get_originator_value ~env_override:(Some "bad\nvalue")
+           ~provided:(Some "provided"))
+          .T.resolved_originator.T.originator_value
+        = T.default_originator
+     && T.is_first_party_originator "Codex Desktop"
+     && not (T.is_first_party_originator "codex_atlas")
+     && T.is_first_party_chat_originator "codex_atlas"
+     && (T.compose_user_agent ~originator_value:"codex_cli_rs"
+           ~build_version:"1.0" ~os_type:"Linux" ~os_version:"6"
+           ~architecture:None ~terminal_user_agent:"term"
+           ~suffix:(Some "  mcp  "))
+          .T.user_agent
+        = "codex_cli_rs/1.0 (Linux 6; unknown) term (mcp)"
+     && T.add_originator_header ~process_originator:"codex_cli_rs"
+          ~thread_originator:"codex_cli_rs"
+        = T.Originator_header_unchanged
+     && T.default_headers ~originator_value:"codex_cli_rs"
+          ~user_agent:"ua" ~residency:(Some T.Residency_us)
+        = [ ("originator", "codex_cli_rs"); ("user-agent", "ua");
+            (T.residency_header_name, "us") ]);
+  check "login root supply client route ladders"
+    (let module T = P.Codex_provider_login_root_supply_semantics in
+     T.route_legacy_fallback ~redirect_policy:T.Redirect_reject
+       ~protects_sensitive_headers:true
+     = false
+     && (match
+           T.create_client_for_route_decision ~network_policy_managed:false
+             ~protects_sensitive_headers:false ~legacy_fallback:false
+             ~sandboxed:true ~outbound_proxy_policy:T.Respect_system_proxy
+             ~route_class:"api" ~builder_arms:[]
+         with
+         | T.Routed_pool { pool_fallback = T.Pool_direct_proxy; _ } -> true
+         | _ -> false)
+     && T.create_client_for_route_decision ~network_policy_managed:false
+          ~protects_sensitive_headers:false ~legacy_fallback:true
+          ~sandboxed:false ~outbound_proxy_policy:T.Respect_system_proxy
+          ~route_class:"api" ~builder_arms:[]
+        = T.Routed_respecting_outbound_proxy_policy
+     && T.create_transport_for_routes_decision
+          ~redirect_policy:T.Redirect_default
+          ~network_policy_managed:false ~protects_sensitive_headers:false
+          ~sandboxed:true ~outbound_proxy_policy:T.Respect_system_proxy
+          ~route_class:"api"
+        = T.Transport_from_default_client
+     && (let config =
+           T.auth_route_config_with_local_bootstrap_factory
+             (T.auth_route_config_from_factory ~factory:"main"
+                ~factory_network_policy:"app")
+             "bootstrap"
+         in
+         (T.authentication_factory config ~endpoint:"not a url"
+            ~endpoint_parses:false)
+           .T.bootstrap_restricted_endpoints
+         = []
+         && (T.authentication_factory config
+               ~endpoint:"https://auth.example" ~endpoint_parses:true)
+              .T.bootstrap_factory
+            = "bootstrap"));
+  check "login root supply grant revision and preference key"
+    (let module T = P.Codex_provider_login_root_supply_semantics in
+     let tokens =
+       { T.login_owner_id = Some "owner"; account_id = Some "acct";
+         chatgpt_user_id = Some "user"; oauth_issuer = Some "iss";
+         oauth_client_id = Some "client"; refresh_token = "refresh" }
+     in
+     T.same_credential ~generation_a:3L ~tokens_a:tokens ~generation_b:3L
+       ~tokens_b:tokens
+     && not
+          (T.same_credential ~generation_a:3L ~tokens_a:tokens
+             ~generation_b:4L ~tokens_b:tokens)
+     && not
+          (T.same_account_grant tokens
+             { tokens with T.oauth_client_id = Some "other" })
+     && T.current_tokens_decision ~owner_current_before:true
+          ~storage_ok:false ~stored_tokens:None
+          ~owner_current_after:true ~grant_tokens:tokens
+        = T.Current_tokens_storage_error
+     && (match
+           T.chatgpt_preference_key ~is_chatgpt_auth:true
+             ~api_auth_mode:T.Auth_chatgpt ~user_id:(Some "user")
+             ~workspace_id:(Some "acct")
+             ~owner_generation_for_auth:(Some 7L) ~owner_generation:7L
+             ~is_current:true
+         with
+         | Some key -> String.length key = 64
+         | None -> false)
+     && T.chatgpt_preference_key ~is_chatgpt_auth:true
+          ~api_auth_mode:T.Auth_chatgpt ~user_id:(Some "  ")
+          ~workspace_id:(Some "acct") ~owner_generation_for_auth:(Some 7L)
+          ~owner_generation:7L ~is_current:true
+        = None
+     && T.compare_for_request
+          { T.auth_change_state_default with
+            T.change_owner_generation = 2L }
+          ~expected_owner:1L ~prepared:T.auth_change_state_default
+        = T.Request_owner_changed);
+  check "login root supply saved accounts and oauth callback"
+    (let module T = P.Codex_provider_login_root_supply_semantics in
+     T.supports_saved_accounts ~has_external_auth:false ~is_chatgpt:true
+       ~storage_saved_accounts_enabled:true
+     && T.selected_login_decision ~is_chatgpt:true
+          ~has_external_auth:true ~has_current_token_data:true
+        = T.Selected_login_unsupported
+     && (match
+           T.saved_accounts_listing
+             [ (Some "a", true, Some "u1", None, Some "w1");
+               (Some "b", true, Some "u2", None, Some "w2") ]
+         with
+         | Ok [ first; second ] ->
+             first.T.listing_active && not second.T.listing_active
+         | _ -> false)
+     && T.authorization_query_pairs ~client_id:"cid"
+          ~redirect_uri:"http://localhost/cb" ~code_challenge:"chal"
+          ~state:"st" ~scope:(Some "openid") ~resource:None
+          ~extra_parameters:[ ("prompt", "login") ]
+        = [ ("response_type", "code"); ("client_id", "cid");
+            ("redirect_uri", "http://localhost/cb");
+            ("code_challenge", "chal");
+            ("code_challenge_method", "S256"); ("state", "st");
+            ("scope", "openid"); ("prompt", "login") ]
+     && T.callback_validate
+          (T.callback_parameters_from_pairs
+             [ ("code", "abc"); ("state", "wrong");
+               ("error", "access_denied") ])
+          ~expected_state:"st"
+        = T.Callback_state_mismatch
+     && T.callback_validate
+          (T.callback_parameters_from_pairs
+             [ ("code", "abc"); ("state", "st");
+               ("error", "access_denied") ])
+          ~expected_state:"st"
+        = T.Callback_provider_error ("access_denied", None)
+     && T.needs_login_decision ~resolve_ok:true
+          ~snapshot_status:T.Status_not_ready
+          ~error_login_required:false
+        = T.Needs_login_yes
+     && (T.publish_status_decision
+           ~previous_status:(Some T.Status_started)
+           ~previous_credential_equal:false ~status:T.Status_started)
+          .T.publish_notified
+        = false);
+  check "login root supply provider auth selection"
+    (let module T = P.Codex_provider_login_root_supply_semantics in
+     T.resolve_provider_auth_decision ~has_bearer:false
+       ~requires_openai_auth:true ~has_command_auth:false
+       ~auth_is_bedrock:true ~has_auth:true
+     = T.Resolve_bedrock_unsupported
+     && T.resolve_provider_auth_decision ~has_bearer:true
+          ~requires_openai_auth:true ~has_command_auth:false
+          ~auth_is_bedrock:true ~has_auth:true
+        = T.Resolve_bearer
+     && T.resolve_provider_auth_for_scope_decision
+          ~auth_is_agent_identity:false ~should_bootstrap:true
+          ~fallback_engaged:false ~has_auth_manager:true
+          ~bootstrap_outcome:`Bootstrap_unavailable
+        = T.Scope_bootstrap_fallback_engaged
+     && T.bearer_auth_source ~has_api_key:true
+          ~has_experimental_token:true
+        = T.Bearer_from_api_key
+     && T.uses_fedramp_api_key ~is_openai:true ~has_command_auth:false
+          ~bearer_fedramp:(Some true) ~requires_openai_auth:false
+          ~auth_is_api_key:false ~auth_is_fedramp:false
+     && T.auth_selection_mode_label (Some T.Runtime_dual_header)
+        = "dual_header"
+     && T.refresh_after_unauthorized_first ~has_current_auth:true
+          ~headers_ok:true ~headers_empty:false
+          ~headers_differ_from_rejected:true ~has_refresh_failure:false
+          ~recovery_has_next:false
+        = T.Refresh_retry_with_current_headers
+     && (match
+           T.auth_manager_for_provider_decision ~has_command_auth:true
+             ~is_gcp:true ~credential_file:(Some "/tmp/creds.json")
+             ~has_base_manager:true
+         with
+         | T.Manager_external_bearer_with_env
+             [ ("GOOGLE_APPLICATION_CREDENTIALS", "/tmp/creds.json") ] ->
+             true
+         | _ -> false));
+  check "login root supply gateway shared state and delegation"
+    (let module T = P.Codex_provider_login_root_supply_semantics in
+     T.gateway_check_sessions [ true; false ]
+     = Error T.gateway_sign_in_changed_message
+     && T.gateway_prepare_retry T.Gateway_export = `Recovered
+     && (T.gateway_resolve_headers_plan T.Gateway_oauth
+           ~deliveries_per_sign_in:[ 2; 1 ])
+          .T.gateway_header_count
+        = 3
+     && T.shared_state_lookup [ ("a", false); ("b", true) ] ~key:"b"
+        = T.Shared_reuse 1
+     && T.shared_state_lookup [ ("a", false) ] ~key:"a" = T.Shared_create
+     && T.provider_uses_first_party_auth_path ~requires_openai_auth:true
+          ~has_env_key:false ~has_experimental_bearer:false
+          ~has_command_auth:false ~has_aws:false
+     && T.create_model_provider_kind ~is_amazon_bedrock:true ~is_gcp:true
+        = T.Provider_amazon_bedrock
+     && T.http_redirect_policy ~has_account_routing_header:true
+          ~stored:T.Redirect_default
+        = T.Redirect_reject
+     && T.resolve_request_auth_revision ~runtime_generation:(Some 9L)
+          ~state_generation:(Some 3L)
+        = Some 9L
+     && P.Codex_provider_surface_login.supports_saved_accounts ()
+        = J.bool false
+     && P.Codex_provider_surface_login.check_sessions ()
+        = J.str "ok"
+     && T.codex_provider_login_root_supply_semantics_registry_count = 42);
+
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -26,11 +26,11 @@ type account_o_auth_grant_lease = {
 
 (* login/src/auth/account_grant.rs: fn same_credential *)
 let same_credential ~other:other () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/account_grant.rs" ~name:"same_credential" ~params:[("other", other)] ~literals:[] ~numbers:[] ~calls:["from"]
+  Codex_json.obj [("other", other); ("same_credential", Codex_json.bool (Codex_provider_login_root_supply_semantics.same_credential ~generation_a:0L ~tokens_a:{ Codex_provider_login_root_supply_semantics.login_owner_id = None; account_id = None; chatgpt_user_id = None; oauth_issuer = None; oauth_client_id = None; refresh_token = "" } ~generation_b:0L ~tokens_b:{ Codex_provider_login_root_supply_semantics.login_owner_id = None; account_id = None; chatgpt_user_id = None; oauth_issuer = None; oauth_client_id = None; refresh_token = "" }))]
 
 (* login/src/auth/account_grant.rs: fn current_tokens *)
 let current_tokens  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/account_grant.rs" ~name:"current_tokens" ~params:[] ~literals:[] ~numbers:[] ~calls:["owner_is_current"; "read_account_grant_tokens"; "filter"; "from"]
+  Codex_json.str (match Codex_provider_login_root_supply_semantics.current_tokens_decision ~owner_current_before:false ~storage_ok:true ~stored_tokens:None ~owner_current_after:false ~grant_tokens:{ Codex_provider_login_root_supply_semantics.login_owner_id = None; account_id = None; chatgpt_user_id = None; oauth_issuer = None; oauth_client_id = None; refresh_token = "" } with Codex_provider_login_root_supply_semantics.Current_tokens_none -> "none" | Codex_provider_login_root_supply_semantics.Current_tokens_storage_error -> "storage_error" | Codex_provider_login_root_supply_semantics.Current_tokens_some -> "some")
 
 (* login/src/auth/change_state.rs: struct AuthOwner *)
 type auth_owner = {
@@ -41,34 +41,34 @@ type auth_owner = {
 
 (* login/src/auth/change_state.rs: fn with_oauth *)
 let with_oauth ~bindings:bindings () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/change_state.rs" ~name:"with_oauth" ~params:[("bindings", bindings)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_json.obj [("bindings", bindings); ("owner", Codex_json.str (Codex_provider_login_root_supply_semantics.auth_owner_debug (Codex_provider_login_root_supply_semantics.auth_owner_with_oauth (Codex_provider_login_root_supply_semantics.auth_owner_new ~manager_id:"" ~generation:0L) [])))]
 
 (* login/src/auth/change_state.rs: fn chatgpt_preference_key *)
 let chatgpt_preference_key  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/change_state.rs" ~name:"chatgpt_preference_key" ~params:[] ~literals:[] ~numbers:[] ~calls:["auth_cached"; "filter"; "get_chatgpt_user_id"; "get_account_id"; "trim"; "is_empty"; "auth_owner_for"; "is_current"; "api_auth_mode"; "digest"; "to_vec"; "ok"]
+  (match Codex_provider_login_root_supply_semantics.chatgpt_preference_key ~is_chatgpt_auth:false ~api_auth_mode:Codex_provider_login_root_supply_semantics.Auth_chatgpt ~user_id:None ~workspace_id:None ~owner_generation_for_auth:None ~owner_generation:0L ~is_current:false with Some key -> Codex_json.str key | None -> Codex_json.null)
 
 (* login/src/auth/default_client.rs: const CODEX_INTERNAL_ORIGINATOR_OVERRIDE_ENV_VAR *)
 let codex_internal_originator_override_env_var = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"
 
 (* login/src/auth/default_client.rs: fn create_client *)
 let create_client  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/default_client.rs" ~name:"create_client" ~params:[] ~literals:[] ~numbers:[] ~calls:["build_default_client"; "default_http_client_builder"]
+  Codex_provider_login_root_supply_semantics.default_client_json ~without_request_logging:false
 
 (* login/src/auth/default_client.rs: fn create_client_with_chatgpt_cookies *)
 let create_client_with_chatgpt_cookies ~http_client_factory:http_client_factory () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/default_client.rs" ~name:"create_client_with_chatgpt_cookies" ~params:[("http_client_factory", http_client_factory)] ~literals:[] ~numbers:[] ~calls:["default_http_client_builder"; "with_chatgpt_cookies"; "without_request_logging"; "network_policy"; "is_managed"; "protects_sensitive_headers"; "build_default_client"; "with_builder"; "clone"; "is_sandboxed"; "with_legacy_direct_proxy_and_custom_ca_fallback"; "outbound_proxy_policy"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("decision", Codex_provider_login_root_supply_semantics.routed_decision_json (Codex_provider_login_root_supply_semantics.create_client_with_chatgpt_cookies_decision ~network_policy_managed:false ~protects_sensitive_headers:false ~sandboxed:false ~outbound_proxy_policy:Codex_provider_login_root_supply_semantics.Reqwest_default))]
 
 (* login/src/auth/default_client.rs: fn create_client_without_request_logging *)
 let create_client_without_request_logging  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/default_client.rs" ~name:"create_client_without_request_logging" ~params:[] ~literals:[] ~numbers:[] ~calls:["build_default_client"; "default_http_client_builder"; "without_request_logging"]
+  Codex_provider_login_root_supply_semantics.default_client_json ~without_request_logging:true
 
 (* login/src/auth/default_client.rs: fn create_client_for_route *)
 let create_client_for_route ~http_client_factory:http_client_factory ~request_url:request_url ~route_class:route_class ~redirect_policy:redirect_policy () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/default_client.rs" ~name:"create_client_for_route" ~params:[("http_client_factory", http_client_factory); ("request_url", request_url); ("route_class", route_class); ("redirect_policy", redirect_policy)] ~literals:[] ~numbers:[] ~calls:["create_client_for_route_with_settings"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("request_url", request_url); ("route_class", route_class); ("redirect_policy", redirect_policy); ("legacy_fallback", Codex_json.bool (Codex_provider_login_root_supply_semantics.route_legacy_fallback ~redirect_policy:Codex_provider_login_root_supply_semantics.Redirect_default ~protects_sensitive_headers:false))]
 
 (* login/src/auth/default_client.rs: fn create_client_for_route_with_settings *)
 let create_client_for_route_with_settings ~http_client_factory:http_client_factory ~request_url:request_url ~route_class:route_class ~redirect_policy:redirect_policy ~settings:settings () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/default_client.rs" ~name:"create_client_for_route_with_settings" ~params:[("http_client_factory", http_client_factory); ("request_url", request_url); ("route_class", route_class); ("redirect_policy", redirect_policy); ("settings", settings)] ~literals:[] ~numbers:[] ~calls:["protects_sensitive_headers"; "default_http_client_builder"; "without_redirects"; "with_reuse_key"; "create_client_for_route_with_builder"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("request_url", request_url); ("route_class", route_class); ("redirect_policy", redirect_policy); ("settings", settings); ("builder_arms", Codex_json.arr (List.map Codex_json.str (Codex_provider_login_root_supply_semantics.routed_builder_arms ~redirect_policy:Codex_provider_login_root_supply_semantics.Redirect_default ~has_settings:true ~without_logging:false)))]
 
 (* login/src/auth/default_client.rs: enum ClientRedirectPolicy *)
 type client_redirect_policy =
@@ -77,23 +77,23 @@ type client_redirect_policy =
 
 (* login/src/auth/default_client.rs: fn create_client_for_route_async *)
 let create_client_for_route_async ~http_client_factory:http_client_factory ~request_url:request_url ~route_class:route_class ~redirect_policy:redirect_policy () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/default_client.rs" ~name:"create_client_for_route_async" ~params:[("http_client_factory", http_client_factory); ("request_url", request_url); ("route_class", route_class); ("redirect_policy", redirect_policy)] ~literals:[] ~numbers:[] ~calls:["protects_sensitive_headers"; "create_client_for_route_async_with_builder"; "default_http_client_builder"; "without_redirects"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("request_url", request_url); ("route_class", route_class); ("redirect_policy", redirect_policy); ("build_permit_count", Codex_json.int Codex_provider_login_root_supply_semantics.route_aware_client_build_permit_count)]
 
 (* login/src/auth/default_client.rs: fn create_client_for_route_without_request_logging_async *)
 let create_client_for_route_without_request_logging_async ~http_client_factory:http_client_factory ~request_url:request_url ~route_class:route_class () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/default_client.rs" ~name:"create_client_for_route_without_request_logging_async" ~params:[("http_client_factory", http_client_factory); ("request_url", request_url); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["create_client_for_route_async_with_builder"; "default_http_client_builder"; "without_request_logging"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("request_url", request_url); ("route_class", route_class); ("build_permit_count", Codex_json.int Codex_provider_login_root_supply_semantics.route_aware_client_build_permit_count); ("legacy_fallback", Codex_json.bool true)]
 
 (* login/src/auth/default_client.rs: fn create_transport_for_routes_async *)
 let create_transport_for_routes_async ~http_client_factory:http_client_factory ~route_class:route_class ~redirect_policy:redirect_policy () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/default_client.rs" ~name:"create_transport_for_routes_async" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class); ("redirect_policy", redirect_policy)] ~literals:[] ~numbers:[] ~calls:["acquire"; "map_err"; "spawn_blocking"; "is_sandboxed"; "outbound_proxy_policy"; "network_policy"; "is_managed"; "protects_sensitive_headers"; "from_http_client"; "create_client"; "with_builder"; "default_http_client_builder"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("route_class", route_class); ("redirect_policy", redirect_policy); ("transport", Codex_json.str (match Codex_provider_login_root_supply_semantics.create_transport_for_routes_decision ~redirect_policy:Codex_provider_login_root_supply_semantics.Redirect_default ~network_policy_managed:false ~protects_sensitive_headers:false ~sandboxed:false ~outbound_proxy_policy:Codex_provider_login_root_supply_semantics.Reqwest_default ~route_class:"api" with Codex_provider_login_root_supply_semantics.Transport_from_default_client -> "default_client" | Codex_provider_login_root_supply_semantics.Transport_from_pool _ -> "route_aware_pool"))]
 
 (* login/src/auth/default_client.rs: fn create_raw_auth_client *)
 let create_raw_auth_client ~endpoint:endpoint ~auth_route_config:auth_route_config () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/default_client.rs" ~name:"create_raw_auth_client" ~params:[("endpoint", endpoint); ("auth_route_config", auth_route_config)] ~literals:[] ~numbers:[] ~calls:["authentication_factory"; "build_client_without_request_logging"]
+  Codex_json.obj [("endpoint", endpoint); ("auth_route_config", auth_route_config); ("plan", Codex_json.arr (List.map Codex_json.str Codex_provider_login_root_supply_semantics.create_raw_auth_client_plan))]
 
 (* login/src/auth/default_client.rs: fn create_default_auth_client *)
 let create_default_auth_client ~endpoint:endpoint ~auth_route_config:auth_route_config () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/default_client.rs" ~name:"create_default_auth_client" ~params:[("endpoint", endpoint); ("auth_route_config", auth_route_config)] ~literals:[] ~numbers:[] ~calls:["create_client_for_route"; "authentication_factory"]
+  Codex_json.obj [("endpoint", endpoint); ("auth_route_config", auth_route_config); ("plan", Codex_json.arr (List.map Codex_json.str Codex_provider_login_root_supply_semantics.create_default_auth_client_plan))]
 
 (* login/src/auth/manager/saved_accounts.rs: trait SavedAccountWorkspaceLoader *)
 let saved_account_workspace_loader_methods = [ "load" ]
@@ -105,15 +105,15 @@ let source_auth  () =
 
 (* login/src/auth/manager/saved_accounts.rs: fn safe_to_auto_logout *)
 let safe_to_auto_logout  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager/saved_accounts.rs" ~name:"safe_to_auto_logout" ~params:[] ~literals:[] ~numbers:[] ~calls:["auth_cached"; "has_external_auth"; "storage"; "safe_to_auto_logout"]
+  Codex_json.str (match Codex_provider_login_root_supply_semantics.safe_to_auto_logout_decision ~is_chatgpt:false ~has_external_auth:false with Codex_provider_login_root_supply_semantics.Auto_logout_safe -> "safe" | Codex_provider_login_root_supply_semantics.Auto_logout_consult_storage -> "consult_storage")
 
 (* login/src/auth/manager/saved_accounts.rs: fn supports_saved_accounts *)
 let supports_saved_accounts  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager/saved_accounts.rs" ~name:"supports_saved_accounts" ~params:[] ~literals:[] ~numbers:[] ~calls:["has_external_auth"; "auth_cached"; "storage"; "saved_accounts_enabled"]
+  Codex_json.bool (Codex_provider_login_root_supply_semantics.supports_saved_accounts ~has_external_auth:false ~is_chatgpt:false ~storage_saved_accounts_enabled:false)
 
 (* login/src/auth/manager/saved_accounts.rs: fn inactive_accounts_for_logout *)
 let inactive_accounts_for_logout  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager/saved_accounts.rs" ~name:"inactive_accounts_for_logout" ~params:[] ~literals:["Failed to read inactive enterprise logout identities"] ~numbers:[] ~calls:["new"; "acquire"; "auth_cached"; "storage"; "inactive_grants_for_logout"; "resolved_mode"; "refresh_inactive_credential"; "push"]
+  Codex_json.arr (List.map Codex_json.bool (Codex_provider_login_root_supply_semantics.inactive_accounts_for_logout_plan ~refresh_lock_ok:true ~is_chatgpt:false ~grants_read_ok:true ~grant_modes:[] ~refresh_results:[]).Codex_provider_login_root_supply_semantics.inactive_logout_collect)
 
 (* login/src/auth/manager/workspace_routing.rs: struct WorkspaceRoutingSession *)
 type workspace_routing_session = {
@@ -134,7 +134,7 @@ let set_workspace_routing_resolver ~resolver:resolver () =
 
 (* login/src/auth/manager/workspace_switching.rs: fn managed_account_session_id *)
 let managed_account_session_id  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager/workspace_switching.rs" ~name:"managed_account_session_id" ~params:[] ~literals:[] ~numbers:[] ~calls:["get_current_token_data"; "managed_session_id"; "map"]
+  (match Codex_provider_login_root_supply_semantics.managed_session_id ~chatgpt_user_id:None ~login_owner_id:None with Some id -> Codex_json.str id | None -> Codex_json.null)
 
 (* login/src/auth/manager/workspace_switching.rs: fn switch_workspace *)
 let switch_workspace ~session_id:session_id ~workspace_id:workspace_id () =
@@ -192,11 +192,11 @@ type authorization_request = {
 
 (* login/src/oauth/authorization.rs: fn build_authorization_url *)
 let build_authorization_url ~request:request () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth/authorization.rs" ~name:"build_authorization_url" ~params:[("request", request)] ~literals:["response_type"; "code"; "client_id"; "redirect_uri"; "code_challenge"; "code_challenge_method"; "S256"; "state"; "scope"; "resource"] ~numbers:[] ~calls:["parse"; "query_pairs_mut"; "append_pair"; "extend_pairs"; "iter"; "copied"]
+  Codex_json.obj [("request", request); ("pairs", Codex_json.arr (List.map (fun (k, v) -> Codex_json.arr [Codex_json.str k; Codex_json.str v]) (Codex_provider_login_root_supply_semantics.authorization_query_pairs ~client_id:"" ~redirect_uri:"" ~code_challenge:"" ~state:"" ~scope:None ~resource:None ~extra_parameters:[])))]
 
 (* login/src/oauth/authorization.rs: fn from_url *)
 let from_url ~url:url () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth/authorization.rs" ~name:"from_url" ~params:[("url", url)] ~literals:["code"; "state"; "error"; "error_description"] ~numbers:[] ~calls:["default"; "for"; "query_pairs"; "as_ref"; "into_owned"]
+  Codex_json.obj [("url", url); ("validate", Codex_json.str (match Codex_provider_login_root_supply_semantics.callback_validate Codex_provider_login_root_supply_semantics.callback_parameters_default ~expected_state:"" with Codex_provider_login_root_supply_semantics.Callback_state_mismatch -> "state_mismatch" | Codex_provider_login_root_supply_semantics.Callback_missing_code -> "missing_code" | Codex_provider_login_root_supply_semantics.Callback_provider_error _ -> "provider_error" | Codex_provider_login_root_supply_semantics.Callback_code _ -> "code"))]
 
 (* login/src/oauth/client.rs: struct AuthorizationCodeGrant *)
 type authorization_code_grant = {
@@ -317,19 +317,19 @@ let try_start_login  () =
 
 (* login/src/oauth_session_login.rs: fn start_login_if_missing *)
 let start_login_if_missing  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_login.rs" ~name:"start_login_if_missing" ~params:[] ~literals:[] ~numbers:[] ~calls:["lock_credentials"; "load_token_async"; "is_some_and"; "is_some"; "try_start_login"; "map"]
+  Codex_json.str (match Codex_provider_login_root_supply_semantics.start_login_if_missing_decision ~load_ok:true ~has_token:false ~has_authorization_id:false with Codex_provider_login_root_supply_semantics.Start_login_reserve -> "reserve" | Codex_provider_login_root_supply_semantics.Start_login_reuse_saved -> "reuse_saved" | Codex_provider_login_root_supply_semantics.Start_login_error -> "error")
 
 (* login/src/oauth_session_login.rs: fn needs_login *)
 let needs_login  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_login.rs" ~name:"needs_login" ~params:[] ~literals:[] ~numbers:[] ~calls:["clone"; "without_interactive_login"; "resolve_access_token"; "snapshot_status"; "login_required"]
+  Codex_json.str (match Codex_provider_login_root_supply_semantics.needs_login_decision ~resolve_ok:true ~snapshot_status:Codex_provider_login_root_supply_semantics.Status_succeeded ~error_login_required:false with Codex_provider_login_root_supply_semantics.Needs_login_yes -> "yes" | Codex_provider_login_root_supply_semantics.Needs_login_no -> "no" | Codex_provider_login_root_supply_semantics.Needs_login_error -> "error")
 
 (* login/src/oauth_session_login.rs: fn start_reauth_if_required *)
 let start_reauth_if_required  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_login.rs" ~name:"start_reauth_if_required" ~params:[] ~literals:[] ~numbers:[] ~calls:["clone"; "without_interactive_login"; "resolve_access_token"; "lock_cached_token"; "login_required"; "is_some"; "new"; "lock_credentials"; "reconcile_stored_token"; "is_none"; "load_token_async"; "try_start_login"]
+  Codex_json.str (match Codex_provider_login_root_supply_semantics.start_reauth_decision ~resolve_ok:true ~error_login_required:false ~has_pending:false ~cached_login_required_present:false ~stored_matches_cached:false with Codex_provider_login_root_supply_semantics.Reauth_reserve -> "reserve" | _ -> "none")
 
 (* login/src/oauth_session_login.rs: fn shares_credentials_with *)
 let shares_credentials_with ~config:config () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_login.rs" ~name:"shares_credentials_with" ~params:[("config", config)] ~literals:[] ~numbers:[] ~calls:["config"; "credential_id"; "storage_id"]
+  Codex_json.obj [("config", config); ("shares", Codex_json.bool (Codex_provider_login_root_supply_semantics.shares_credentials_with ~store_equal:false ~credential_id_equal:false))]
 
 (* login/src/oauth_session_login.rs: fn snapshot_status *)
 let snapshot_status  () =
@@ -372,27 +372,27 @@ type auth_route_config = {
 
 (* login/src/outbound_proxy.rs: fn from_http_client_factory *)
 let from_http_client_factory ~http_client_factory:http_client_factory () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/outbound_proxy.rs" ~name:"from_http_client_factory" ~params:[("http_client_factory", http_client_factory)] ~literals:[] ~numbers:[] ~calls:["network_policy"; "clone"]
+  Codex_json.obj [("http_client_factory", http_client_factory); ("config", Codex_provider_login_root_supply_semantics.auth_route_config_json (Codex_provider_login_root_supply_semantics.auth_route_config_from_factory ~factory:"" ~factory_network_policy:""))]
 
 (* login/src/outbound_proxy.rs: fn with_application_network_policy *)
 let with_application_network_policy ~policy:policy () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/outbound_proxy.rs" ~name:"with_application_network_policy" ~params:[("policy", policy)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_json.obj [("policy", policy); ("config", Codex_provider_login_root_supply_semantics.auth_route_config_json (Codex_provider_login_root_supply_semantics.auth_route_config_with_application_network_policy (Codex_provider_login_root_supply_semantics.auth_route_config_from_factory ~factory:"" ~factory_network_policy:"") ""))]
 
 (* login/src/outbound_proxy.rs: fn with_local_bootstrap_factory *)
 let with_local_bootstrap_factory ~factory:factory () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/outbound_proxy.rs" ~name:"with_local_bootstrap_factory" ~params:[("factory", factory)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_json.obj [("factory", factory); ("config", Codex_provider_login_root_supply_semantics.auth_route_config_json (Codex_provider_login_root_supply_semantics.auth_route_config_with_local_bootstrap_factory (Codex_provider_login_root_supply_semantics.auth_route_config_from_factory ~factory:"" ~factory_network_policy:"") ""))]
 
 (* login/src/outbound_proxy.rs: fn authentication_factory *)
 let authentication_factory ~endpoint:endpoint () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/outbound_proxy.rs" ~name:"authentication_factory" ~params:[("endpoint", endpoint)] ~literals:[] ~numbers:[] ~calls:["is_none"; "clone"; "http_client_factory_for_bootstrap"]
+  Codex_json.obj [("endpoint", endpoint); ("factory", Codex_provider_login_root_supply_semantics.bootstrap_factory_plan_json (Codex_provider_login_root_supply_semantics.authentication_factory (Codex_provider_login_root_supply_semantics.auth_route_config_from_factory ~factory:"" ~factory_network_policy:"") ~endpoint:"" ~endpoint_parses:false))]
 
 (* login/src/outbound_proxy.rs: fn http_client_factory_for_bootstrap *)
 let http_client_factory_for_bootstrap ~endpoints:endpoints () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/outbound_proxy.rs" ~name:"http_client_factory_for_bootstrap" ~params:[("endpoints", endpoints)] ~literals:[] ~numbers:[] ~calls:["bootstrap_http_client_factory"; "clone"; "with_network_policy"; "network_policy"; "restrict_to_endpoints"; "into_iter"; "collect"]
+  Codex_json.obj [("endpoints", endpoints); ("factory", Codex_provider_login_root_supply_semantics.bootstrap_factory_plan_json (Codex_provider_login_root_supply_semantics.http_client_factory_for_bootstrap (Codex_provider_login_root_supply_semantics.auth_route_config_from_factory ~factory:"" ~factory_network_policy:"") ~endpoints:[]))]
 
 (* login/src/outbound_proxy.rs: fn application_network_policy *)
 let application_network_policy  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/outbound_proxy.rs" ~name:"application_network_policy" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_json.str (Codex_provider_login_root_supply_semantics.auth_route_config_application_network_policy (Codex_provider_login_root_supply_semantics.auth_route_config_from_factory ~factory:"" ~factory_network_policy:""))
 
 (* login/src/server.rs: fn block_until_done_with_callback_result *)
 let block_until_done_with_callback_result  () =
@@ -421,11 +421,11 @@ type account_o_auth_provenance = {
 
 (* login/src/token_data.rs: fn get_chatgpt_plan_type *)
 let get_chatgpt_plan_type  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/token_data.rs" ~name:"get_chatgpt_plan_type" ~params:[] ~literals:[] ~numbers:[] ~calls:["as_ref"; "map"; "display_name"; "to_string"; "clone"]
+  (match Codex_provider_login_root_supply_semantics.chatgpt_plan_type_display None with Some v -> Codex_json.str v | None -> Codex_json.null)
 
 (* login/src/token_data.rs: fn get_chatgpt_plan_type_raw *)
 let get_chatgpt_plan_type_raw  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/token_data.rs" ~name:"get_chatgpt_plan_type_raw" ~params:[] ~literals:[] ~numbers:[] ~calls:["as_ref"; "map"; "raw_value"; "to_string"; "clone"]
+  (match Codex_provider_login_root_supply_semantics.chatgpt_plan_type_raw None with Some v -> Codex_json.str v | None -> Codex_json.null)
 
 (* login/src/token_data.rs: enum IdTokenInfoError *)
 type id_token_info_error =
@@ -435,7 +435,7 @@ type id_token_info_error =
 
 (* login/src/token_data.rs: fn parse_chatgpt_account_user_id *)
 let parse_chatgpt_account_user_id ~jwt:jwt ~account_id:account_id () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/token_data.rs" ~name:"parse_chatgpt_account_user_id" ~params:[("jwt", jwt); ("account_id", account_id)] ~literals:[] ~numbers:["3"] ~calls:["is_empty"; "trim"; "split"; "count"; "decode_jwt_payload"; "as_deref"; "filter"; "as_str"]
+  Codex_json.obj [("jwt", jwt); ("account_id", account_id); ("result", Codex_json.str (match Codex_provider_login_root_supply_semantics.parse_chatgpt_account_user_id ~jwt:"" ~account_id:"" with Codex_provider_login_root_supply_semantics.Account_user_id _ -> "ok" | Codex_provider_login_root_supply_semantics.Account_user_id_invalid_format -> "invalid_format" | Codex_provider_login_root_supply_semantics.Account_user_id_decode_error -> "decode_error"))]
 
 (* model-provider/src/amazon_bedrock/catalog.rs: fn static_model_catalog *)
 let static_model_catalog  () =
@@ -483,7 +483,7 @@ type agent_identity_session_fallback = {
 
 (* model-provider/src/auth.rs: fn is_engaged *)
 let is_engaged  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/auth.rs" ~name:"is_engaged" ~params:[] ~literals:[] ~numbers:[] ~calls:["load"]
+  Codex_json.bool (fst (Codex_provider_login_root_supply_semantics.fallback_engage false) && not (snd (Codex_provider_login_root_supply_semantics.fallback_engage true)))
 
 (* model-provider/src/auth.rs: struct ResolvedProviderAuth *)
 type resolved_provider_auth = {
@@ -496,43 +496,43 @@ type resolved_provider_auth = {
 
 (* model-provider/src/auth.rs: fn for_runtime *)
 let auth_for_runtime ~selected:selected ~mode:mode () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/auth.rs" ~name:"for_runtime" ~params:[("selected", selected); ("mode", mode)] ~literals:[] ~numbers:[] ~calls:["auth"; "clone"; "into_auth_provider"; "default"]
+  Codex_json.obj [("selected", selected); ("mode", mode); ("runtime_present", Codex_json.bool Codex_provider_login_root_supply_semantics.resolved_provider_auth_for_runtime.Codex_provider_login_root_supply_semantics.resolved_runtime_present)]
 
 (* model-provider/src/auth.rs: fn auth_owner *)
 let auth_auth_owner ~primary:primary () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/auth.rs" ~name:"auth_owner" ~params:[("primary", primary)] ~literals:[] ~numbers:[] ~calls:["as_ref"; "map"; "auth_owner"; "clone"; "or"; "with_oauth"]
+  Codex_json.obj [("primary", primary); ("source", Codex_json.str (match Codex_provider_login_root_supply_semantics.resolved_auth_owner_source Codex_provider_login_root_supply_semantics.resolved_provider_auth_for_runtime ~has_primary_owner:true with Codex_provider_login_root_supply_semantics.Owner_from_runtime -> "runtime" | Codex_provider_login_root_supply_semantics.Owner_from_primary -> "primary" | Codex_provider_login_root_supply_semantics.Owner_none -> "none"))]
 
 (* model-provider/src/auth.rs: fn bind_http_client_pool *)
 let bind_http_client_pool ~pool:pool () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/auth.rs" ~name:"bind_http_client_pool" ~params:[("pool", pool)] ~literals:["runtime credentials and transport must share the application network policy"] ~numbers:[] ~calls:["with_account_binding"; "http_client_factory"; "network_policy"; "ok_or_else"; "to_string"; "clone"]
+  Codex_json.obj [("pool", pool); ("decision", Codex_json.str (match Codex_provider_login_root_supply_semantics.bind_http_client_pool_decision (Codex_provider_login_root_supply_semantics.resolved_provider_auth_new Codex_provider_login_root_supply_semantics.Provider_auth_bearer) ~account_binding_ok:false with Codex_provider_login_root_supply_semantics.Bind_pool_clone -> "clone" | Codex_provider_login_root_supply_semantics.Bind_pool_bound -> "bound" | Codex_provider_login_root_supply_semantics.Bind_pool_error _ -> "error"))]
 
 (* model-provider/src/auth.rs: fn unauthenticated_auth_provider *)
 let unauthenticated_auth_provider  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/auth.rs" ~name:"unauthenticated_auth_provider" ~params:[] ~literals:[] ~numbers:[] ~calls:["new"]
+  Codex_json.str "unauthenticated"
 
 (* model-provider/src/auth.rs: fn auth_manager_for_provider *)
 let auth_manager_for_provider ~auth_manager:auth_manager ~provider:provider () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/auth.rs" ~name:"auth_manager_for_provider" ~params:[("auth_manager", auth_manager); ("provider", provider)] ~literals:["GOOGLE_APPLICATION_CREDENTIALS"] ~numbers:[] ~calls:["clone"; "is_gcp"; "new"; "insert"; "to_string"; "as_os_str"; "to_os_string"; "external_bearer_only_with_env"; "process_shared_state"; "command_credentials"; "runtime_config"; "external_bearer_only"]
+  Codex_json.obj [("auth_manager", auth_manager); ("provider", provider); ("decision", Codex_json.str (match Codex_provider_login_root_supply_semantics.auth_manager_for_provider_decision ~has_command_auth:false ~is_gcp:false ~credential_file:None ~has_base_manager:false with Codex_provider_login_root_supply_semantics.Manager_none -> "none" | Codex_provider_login_root_supply_semantics.Manager_caller_supplied -> "caller_supplied" | Codex_provider_login_root_supply_semantics.Manager_shared_command_credentials -> "shared_command_credentials" | Codex_provider_login_root_supply_semantics.Manager_external_bearer_only -> "external_bearer_only" | Codex_provider_login_root_supply_semantics.Manager_external_bearer_with_env _ -> "external_bearer_with_env"))]
 
 (* model-provider/src/auth.rs: fn resolve_provider_auth_for_scope *)
 let resolve_provider_auth_for_scope ~auth_manager:auth_manager ~auth:auth ~provider:provider ~scope:scope () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/auth.rs" ~name:"resolve_provider_auth_for_scope" ~params:[("auth_manager", auth_manager); ("auth", auth); ("provider", provider); ("scope", scope)] ~literals:["agent identity bootstrap unavailable; using ChatGPT bearer auth for this session"] ~numbers:[] ~calls:["for_agent_identity"; "clone"; "should_bootstrap_chatgpt_agent_identity"; "is_engaged"; "resolve_provider_auth"; "map"; "agent_identity_auth"; "get_ref"; "and_then"; "engage"; "into"]
+  Codex_json.obj [("auth_manager", auth_manager); ("auth", auth); ("provider", provider); ("scope", scope); ("decision", Codex_json.str (match Codex_provider_login_root_supply_semantics.resolve_provider_auth_for_scope_decision ~auth_is_agent_identity:false ~should_bootstrap:false ~fallback_engaged:false ~has_auth_manager:false ~bootstrap_outcome:`None_available with Codex_provider_login_root_supply_semantics.Scope_plain_resolve -> "plain" | Codex_provider_login_root_supply_semantics.Scope_agent_identity_direct -> "agent_identity" | Codex_provider_login_root_supply_semantics.Scope_bootstrap_agent_identity -> "bootstrap_agent_identity" | Codex_provider_login_root_supply_semantics.Scope_bootstrap_fallback_engaged -> "fallback_engaged" | Codex_provider_login_root_supply_semantics.Scope_bootstrap_error -> "error"))]
 
 (* model-provider/src/auth.rs: fn bearer_auth_for_provider *)
 let bearer_auth_for_provider ~provider:provider () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/auth.rs" ~name:"bearer_auth_for_provider" ~params:[("provider", provider)] ~literals:[] ~numbers:[] ~calls:["api_key"; "new"; "clone"; "into_inner"]
+  Codex_json.obj [("provider", provider); ("source", Codex_json.str (match Codex_provider_login_root_supply_semantics.bearer_auth_source ~has_api_key:false ~has_experimental_token:false with Codex_provider_login_root_supply_semantics.Bearer_none -> "none" | Codex_provider_login_root_supply_semantics.Bearer_from_api_key -> "api_key" | Codex_provider_login_root_supply_semantics.Bearer_from_experimental_token -> "experimental_token"))]
 
 (* model-provider/src/auth.rs: fn auth_provider_for_request *)
 let auth_provider_for_request ~auth:auth ~runtime:runtime ~headers:headers () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/auth.rs" ~name:"auth_provider_for_request" ~params:[("auth", auth); ("runtime", runtime); ("headers", headers)] ~literals:["request"] ~numbers:[] ~calls:["observe_auth_selection"; "map"; "clone"; "resource_selection"; "finish_runtime_selection"; "auth_for"; "for_runtime"; "new"; "auth_provider_from_auth"]
+  Codex_json.obj [("auth", auth); ("runtime", runtime); ("headers", headers); ("decision", Codex_json.str (match Codex_provider_login_root_supply_semantics.auth_provider_for_request_decision ~has_runtime:false with Codex_provider_login_root_supply_semantics.Request_auth_plain_with_credential -> "plain" | Codex_provider_login_root_supply_semantics.Request_auth_runtime -> "runtime"))]
 
 (* model-provider/src/auth.rs: fn observe_auth_selection *)
 let observe_auth_selection ~mode:mode ~operation:operation ~selection:selection () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/auth.rs" ~name:"observe_auth_selection" ~params:[("mode", mode); ("operation", operation); ("selection", selection)] ~literals:["ordinary"; "dual_header"; "assertion_only"; "codex.auth.selection"; "codex.auth.selection.duration"; "mode"; "operation"; "outcome"; "success"; "error"] ~numbers:[] ~calls:["now"; "record_global_operation"; "elapsed"; "is_ok"]
+  Codex_json.obj [("mode", mode); ("operation", operation); ("selection", selection); ("mode_label", Codex_json.str (Codex_provider_login_root_supply_semantics.auth_selection_mode_label None))]
 
 (* model-provider/src/auth.rs: fn auth_provider_from_auth_manager *)
 let auth_provider_from_auth_manager ~auth_manager:auth_manager ~expected_auth:expected_auth () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/auth.rs" ~name:"auth_provider_from_auth_manager" ~params:[("auth_manager", auth_manager); ("expected_auth", expected_auth)] ~literals:[] ~numbers:[] ~calls:["is_api_key_auth"; "auth_owner_for"; "new"; "clone"]
+  Codex_json.obj [("auth_manager", auth_manager); ("expected_auth", expected_auth); ("expected_api_owner_captured", Codex_json.bool (Codex_provider_login_root_supply_semantics.expected_api_owner_captured ~expected_is_api_key:false))]
 
 (* model-provider/src/catalog_factory.rs: trait ModelCatalogFactory *)
 let model_catalog_factory_methods = [ "build"; "set_api_key_model_discovery_enabled" ]
@@ -552,27 +552,27 @@ type gateway_headers = {
 
 (* model-provider/src/gateway_auth.rs: fn check_sessions *)
 let check_sessions  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/gateway_auth.rs" ~name:"check_sessions" ~params:[] ~literals:["Gateway sign-in changed. Please retry the request."] ~numbers:[] ~calls:["iter"; "any"; "is_current"; "into"]
+  (match Codex_provider_login_root_supply_semantics.gateway_check_sessions [] with Ok () -> Codex_json.str "ok" | Error e -> Codex_json.str e)
 
 (* model-provider/src/gateway_auth.rs: fn shared_oauth_session *)
 let shared_oauth_session ~settings:settings ~runtime:runtime () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/gateway_auth.rs" ~name:"shared_oauth_session" ~params:[("settings", settings); ("runtime", runtime)] ~literals:[] ~numbers:[] ~calls:["process_shared_state"; "gateway_oauth_session"]
+  Codex_json.obj [("settings", settings); ("runtime", runtime); ("key_fields", Codex_json.arr (List.map Codex_json.str Codex_provider_login_root_supply_semantics.gateway_oauth_session_key_fields))]
 
 (* model-provider/src/gateway_auth.rs: fn prepare_retry *)
 let prepare_retry  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/gateway_auth.rs" ~name:"prepare_retry" ~params:[] ~literals:[] ~numbers:[] ~calls:["invalidate"]
+  Codex_json.str (match Codex_provider_login_root_supply_semantics.gateway_prepare_retry Codex_provider_login_root_supply_semantics.Gateway_oauth with `Recovered -> "recovered" | `Not_configured -> "not_configured")
 
 (* model-provider/src/gateway_auth.rs: fn oauth_sessions *)
 let oauth_sessions  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/gateway_auth.rs" ~name:"oauth_sessions" ~params:[] ~literals:[] ~numbers:[] ~calls:["as_slice"; "iter"; "map"]
+  Codex_json.int (Codex_provider_login_root_supply_semantics.gateway_oauth_session_count Codex_provider_login_root_supply_semantics.Gateway_export 0)
 
 (* model-provider/src/gateway_auth.rs: fn ensure_authenticated *)
 let ensure_authenticated  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/gateway_auth.rs" ~name:"ensure_authenticated" ~params:[] ~literals:[] ~numbers:[] ~calls:["resolve_headers"; "map"]
+  Codex_json.int (Codex_provider_login_root_supply_semantics.gateway_resolve_headers_plan Codex_provider_login_root_supply_semantics.Gateway_oauth ~deliveries_per_sign_in:[]).Codex_provider_login_root_supply_semantics.gateway_header_count
 
 (* model-provider/src/gateway_auth.rs: fn resolve_headers *)
 let resolve_headers  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/gateway_auth.rs" ~name:"resolve_headers" ~params:[] ~literals:[] ~numbers:[] ~calls:["new"; "token"; "push"; "header"; "map_err"; "as_ref"; "clone"; "without_interactive_login"; "let"; "resolve_bound_access_token"; "into"; "check_sessions"]
+  Codex_json.int (Codex_provider_login_root_supply_semantics.gateway_resolve_headers_plan Codex_provider_login_root_supply_semantics.Gateway_export ~deliveries_per_sign_in:[]).Codex_provider_login_root_supply_semantics.gateway_header_count
 
 (* model-provider/src/gcp/mod.rs: struct GcpModelProvider *)
 type gcp_model_provider = {
@@ -609,11 +609,11 @@ type shared_model_provider = Codex_json.t
 
 (* model-provider/src/provider.rs: fn create_model_provider_from_local_config *)
 let create_model_provider_from_local_config ~provider_info:provider_info ~config:config () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/provider.rs" ~name:"create_model_provider_from_local_config" ~params:[("provider_info", provider_info); ("config", config)] ~literals:[] ~numbers:[] ~calls:["shared_from_config"; "create_model_provider"]
+  Codex_json.obj [("provider_info", provider_info); ("config", config); ("plan", Codex_json.arr (List.map Codex_json.str Codex_provider_login_root_supply_semantics.create_model_provider_from_local_config_plan))]
 
 (* model-provider/src/provider.rs: fn create_model_provider_with_runtime *)
 let create_model_provider_with_runtime ~provider_info:provider_info ~auth_manager:auth_manager ~runtime_auth:runtime_auth () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/provider.rs" ~name:"create_model_provider_with_runtime" ~params:[("provider_info", provider_info); ("auth_manager", auth_manager); ("runtime_auth", runtime_auth)] ~literals:[] ~numbers:[] ~calls:["is_amazon_bedrock"; "new"; "is_gcp"]
+  Codex_json.obj [("provider_info", provider_info); ("auth_manager", auth_manager); ("runtime_auth", runtime_auth); ("kind", Codex_json.str (match Codex_provider_login_root_supply_semantics.create_model_provider_kind ~is_amazon_bedrock:false ~is_gcp:false with Codex_provider_login_root_supply_semantics.Provider_configured -> "configured" | Codex_provider_login_root_supply_semantics.Provider_gcp -> "gcp" | Codex_provider_login_root_supply_semantics.Provider_amazon_bedrock -> "amazon_bedrock"))]
 
 (* model-provider/src/provider.rs: fn runtime_model_provider *)
 let runtime_model_provider ~info:info ~credentials:credentials ~runtime:runtime () =
@@ -621,11 +621,11 @@ let runtime_model_provider ~info:info ~credentials:credentials ~runtime:runtime 
 
 (* model-provider/src/request_setup.rs: fn resolve_request_auth *)
 let resolve_request_auth ~info:info ~manager:manager ~runtime:runtime ~scope:scope ~destination:destination () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/request_setup.rs" ~name:"resolve_request_auth" ~params:[("info", info); ("manager", manager); ("runtime", runtime); ("scope", scope); ("destination", destination)] ~literals:["model"; "selected runtime authentication"] ~numbers:[] ~calls:["spawn"; "observe_auth_selection"; "as_ref"; "map"; "validate_runtime_destination"; "as_deref"; "validate_runtime_environment"; "select_runtime_provider"; "build_header_map"; "select_runtime_auth"; "for_runtime"; "validate_headers"]
+  Codex_json.obj [("info", info); ("manager", manager); ("runtime", runtime); ("scope", scope); ("destination", destination); ("operation", Codex_json.str Codex_provider_login_root_supply_semantics.resolve_request_auth_operation); ("decision", Codex_json.str (match Codex_provider_login_root_supply_semantics.resolve_request_auth_decision ~has_runtime:false ~has_bearer:false ~has_scope:false ~first_party_auth_path:false with Codex_provider_login_root_supply_semantics.Request_auth_plain -> "plain" | Codex_provider_login_root_supply_semantics.Request_auth_runtime_validated -> "runtime" | Codex_provider_login_root_supply_semantics.Request_auth_provider_bearer -> "bearer" | Codex_provider_login_root_supply_semantics.Request_auth_scope_first_party -> "scope_first_party"))]
 
 (* model-provider/src/request_setup.rs: fn request_auth_owner *)
 let request_auth_owner ~provider:provider () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/request_setup.rs" ~name:"request_auth_owner" ~params:[("provider", provider)] ~literals:[] ~numbers:[] ~calls:["auth_manager"; "runtime_auth"; "select_runtime_provider"; "info"; "as_ref"; "ok"; "map"; "auth_owner"; "gateway_auth_manager"; "oauth_sessions"; "binding"; "collect"]
+  Codex_json.obj [("provider", provider); ("has_owner", Codex_json.bool (fst (Codex_provider_login_root_supply_semantics.request_auth_owner_decision ~has_runtime:false ~runtime_select_ok:false ~has_credentials:false ~has_gateway:false) <> None))]
 
 (* model-provider/src/request_setup.rs: struct ResolvedProviderRequest *)
 type resolved_provider_request = {
@@ -642,7 +642,7 @@ type resolved_provider_request = {
 
 (* model-provider/src/request_setup.rs: fn http_transport *)
 let http_transport ~endpoint:endpoint () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/request_setup.rs" ~name:"http_transport" ~params:[("endpoint", endpoint)] ~literals:[] ~numbers:[] ~calls:["url_for_path"; "create_client_for_route"; "http_redirect_policy"; "map_err"; "from_http_client"]
+  Codex_json.obj [("endpoint", endpoint); ("plan", Codex_json.arr (List.map Codex_json.str Codex_provider_login_root_supply_semantics.http_transport_plan)); ("redirect_policy", Codex_json.str (Codex_provider_login_root_supply_semantics.client_redirect_policy_to_string (Codex_provider_login_root_supply_semantics.http_redirect_policy ~has_account_routing_header:false ~stored:Codex_provider_login_root_supply_semantics.Redirect_default)))]
 
 (* model-provider/src/runtime_auth.rs: fn select_runtime_auth *)
 let select_runtime_auth ~manager:manager ~headers:headers () =
@@ -666,19 +666,19 @@ type model_provider_shared_state = {
 
 (* model-provider/src/shared_state.rs: fn process_shared_state *)
 let process_shared_state  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/shared_state.rs" ~name:"process_shared_state" ~params:[] ~literals:[] ~numbers:[] ~calls:["new"; "get_or_init"]
+  Codex_json.str "process_shared_state"
 
 (* model-provider/src/shared_state.rs: fn command_credentials *)
 let command_credentials ~config:config ~runtime:runtime () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/shared_state.rs" ~name:"command_credentials" ~params:[("config", config); ("runtime", runtime)] ~literals:[] ~numbers:["0"] ~calls:["lock"; "unwrap_or_else"; "retain"; "strong_count"; "iter"; "find"; "and_then"; "upgrade"; "external_bearer_with_runtime"; "clone"; "push"; "downgrade"]
+  Codex_json.obj [("config", config); ("runtime", runtime); ("lookup", Codex_provider_login_root_supply_semantics.shared_lookup_json (Codex_provider_login_root_supply_semantics.shared_state_lookup [] ~key:""))]
 
 (* model-provider/src/shared_state.rs: fn gateway_oauth_session *)
 let gateway_oauth_session ~config:config ~runtime:runtime () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/shared_state.rs" ~name:"gateway_oauth_session" ~params:[("config", config); ("runtime", runtime)] ~literals:[] ~numbers:["0"] ~calls:["clone"; "lock"; "unwrap_or_else"; "retain"; "strong_count"; "iter"; "find"; "and_then"; "upgrade"; "new"; "http_client_factory"; "push"]
+  Codex_json.obj [("config", config); ("runtime", runtime); ("lookup", Codex_provider_login_root_supply_semantics.shared_lookup_json (Codex_provider_login_root_supply_semantics.shared_state_lookup [] ~key:""))]
 
 (* model-provider/src/shared_state.rs: fn aws_credential_export *)
 let shared_state_aws_credential_export ~aws:aws () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/shared_state.rs" ~name:"aws_credential_export" ~params:[("aws", aws)] ~literals:[] ~numbers:["0"] ~calls:["as_ref"; "lock"; "unwrap_or_else"; "retain"; "strong_count"; "iter"; "find"; "and_then"; "upgrade"; "new"; "clone"; "push"]
+  Codex_json.obj [("aws", aws); ("lookup", match Codex_provider_login_root_supply_semantics.aws_shared_lookup_decision ~has_config:false [] ~key:"" with None -> Codex_json.null | Some lookup -> Codex_provider_login_root_supply_semantics.shared_lookup_json lookup)]
 
 (* model-provider-info/src/gateway_oauth.rs: enum GatewayOAuthConfig *)
 type gateway_o_auth_config =

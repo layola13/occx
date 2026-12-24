@@ -117,7 +117,7 @@ let account_login_is_current ~expected:expected () =
 
 (* login/src/auth/manager.rs: fn account_oauth_grant *)
 let account_oauth_grant ~self:self () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"account_oauth_grant" ~params:[("self", self)] ~literals:[] ~numbers:[] ~calls:["borrow"; "read_account_grant_tokens"; "clone"; "owner_is_current"]
+  Codex_json.obj [("self", self); ("debug", Codex_json.str Codex_provider_login_root_supply_semantics.account_oauth_grant_debug); ("revision_debug", Codex_json.str Codex_provider_login_root_supply_semantics.account_oauth_grant_revision_debug)]
 
 (* login/src/auth/manager.rs: fn account_plan_type *)
 let account_plan_type  () =
@@ -137,7 +137,7 @@ let auth_change_receiver  () =
 
 (* login/src/auth/manager.rs: fn auth_change_state_for *)
 let auth_change_state_for ~expected:expected () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"auth_change_state_for" ~params:[("expected", expected)] ~literals:[] ~numbers:[] ~calls:["read"; "ok"; "same_source"; "as_ref"; "borrow"]
+  Codex_json.obj [("expected", expected); ("compare", Codex_json.str (match Codex_provider_login_root_supply_semantics.compare_for_request Codex_provider_login_root_supply_semantics.auth_change_state_default ~expected_owner:0L ~prepared:Codex_provider_login_root_supply_semantics.auth_change_state_default with Codex_provider_login_root_supply_semantics.Request_unchanged -> "unchanged" | Codex_provider_login_root_supply_semantics.Request_credentials_changed -> "credentials_changed" | Codex_provider_login_root_supply_semantics.Request_owner_changed -> "owner_changed"))]
 
 (* login/src/auth/manager.rs: fn auth_change_state_receiver *)
 let auth_change_state_receiver  () =
@@ -213,7 +213,7 @@ let get_api_auth_mode  () =
 
 (* login/src/auth/manager.rs: fn get_chatgpt_account_user_id *)
 let get_chatgpt_account_user_id  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"get_chatgpt_account_user_id" ~params:[] ~literals:[] ~numbers:[] ~calls:["get_current_token_data"; "parse_chatgpt_account_user_id"; "as_deref"; "ok"; "flatten"]
+  (match Codex_provider_login_root_supply_semantics.parse_chatgpt_account_user_id ~jwt:"" ~account_id:"" with Codex_provider_login_root_supply_semantics.Account_user_id (Some id) -> Codex_json.str id | _ -> Codex_json.null)
 
 (* login/src/auth/manager.rs: fn get_token_data *)
 let get_token_data  () =
@@ -241,7 +241,7 @@ let is_login_method_allowed ~method_:method_ () =
 
 (* login/src/auth/manager.rs: fn lease_account_oauth_grant *)
 let lease_account_oauth_grant ~self:self () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager.rs" ~name:"lease_account_oauth_grant" ~params:[("self", self)] ~literals:["Account refresh coordination is unavailable."] ~numbers:[] ~calls:["clone"; "acquire_owned"; "map_err"; "other"; "account_oauth_grant"; "map"]
+  Codex_json.obj [("self", self); ("debug", Codex_json.str Codex_provider_login_root_supply_semantics.account_oauth_grant_lease_debug)]
 
 (* login/src/auth/manager.rs: fn load_auth_dot_json *)
 let load_auth_dot_json ~codex_home:codex_home ~auth_credentials_store_mode:auth_credentials_store_mode ~keyring_backend_kind:keyring_backend_kind () =

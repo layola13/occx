@@ -4275,3 +4275,148 @@ fingerprint remain environment residuals.  Overlap registered
 only: SHA-256 reused from Codex_encoding_utilities; endpoint URL
 validation already lives in codex_http_client; nothing replaced.
 ococ overlap unchanged.
+
+## Completeness deepening round 6: login root supply + provider auth (2026-12-24)
+
+Semantic deepening: new codex_provider_login_root_supply_semantics
+(1,982 lines, semantic name, <=2000) transcribes the login
+root-supply / provider-auth selection shallow surface the generic
+engine only pinned, 42 registry entries.  default_client.rs
+(originator env-over-provided-over-default resolution with
+invalid-header fallback to the default, set_default_originator
+validation/poison/already-initialized ladder, originator()
+cache-on-env-only read, add_originator_header no-op/insert/
+ignore-invalid, first-party and first-party-chat originator
+predicates, user-agent compose with unknown arch and trimmed
+suffix plus sanitize ladder with verbatim warnings, default
+headers with residency us arm, default builder arms,
+build_default_client sandbox terminal, create_client(_without_
+request_logging), create_client_with_chatgpt_cookies managed/
+sensitive-header gate and pool fallback arms,
+create_client_for_route(_with_settings/_async/without-logging
+async) legacy-fallback rule and builder arms,
+create_client_for_route_with_builder pool/default/respecting-
+policy ladder in upstream order, one-permit async build
+serialization, create_transport_for_routes_async legacy
+transport gate and pool fallback split, raw/default auth client
+plans, CODEX_SANDBOX=seatbelt gate); outbound_proxy.rs
+AuthRouteConfig (factory/policy construction, both mutators,
+bootstrap factory selection, endpoint restriction, and
+authentication_factory where an unparseable endpoint restricts
+to the empty list); account_grant.rs (revision SHA-256 over
+length-prefixed login-owner/account/user/issuer/client/refresh
+fields, same_credential, same_account_grant/login,
+owner_is_current, current_tokens stale/storage-error/revision
+ladder, non-exhaustive Debug); change_state.rs (AuthOwner
+with_oauth/is_current/equality/Debug, chatgpt_preference_key
+gates and hex SHA-256 of the serde_json [api_auth_mode, user,
+workspace] tuple with verbatim AuthMode serde names,
+compare_for_request owner-over-credentials precedence,
+same_owner workload/blank/login-owner rules, same_login);
+saved_accounts.rs (safe_to_auto_logout and supports_saved_
+accounts gates, selected-login Unsupported/missing ladder,
+document_for active-account-changed, accounts listing with
+index-0 active and missing-login failure, SavedAccount::active,
+account-change source check, one-shot add-account callback,
+add-account enabled/can-add gates, inactive logout lock/auth/
+read-failure empty arms with verbatim log and ChatGPT-mode
+filter, cache_saved_workspaces noop/write/workspace-changed);
+oauth/authorization.rs (pair order response_type/client/
+redirect/challenge/S256/state/scope/resource/extras appended to
+an existing query, generate_state 32-byte base64url shape,
+callback last-wins extraction, validate state-before-error-
+before-code ladder with empty code missing);
+oauth_session_login.rs (publish_status Started-drops-credential
+and notify-only-on-status-change dedup, login-required
+republish, needs_login Failed/NotReady-after-success rule,
+start_login_if_missing authorization-id reuse, start_reauth
+resolve/pending/stale-credential ladder, shares_credentials_
+with store+id key, lock_cached_token WouldBlock gate, login
+control retain rule and (home, factory) lookup, session
+(id, store) lookup ignoring redirect port, explicit-login flag,
+authorization_id presence); token_data.rs (managed_session_id
+owner-over-user with empty filtering, plan-type display/raw/
+workspace over the transcribed PlanType, parse_chatgpt_
+account_user_id empty/untrimmed account short-circuit,
+three-segment InvalidFormat, auth-claims account match and
+trimmed non-empty user id); model-provider auth.rs (fallback
+engage newly-engaged bit, ResolvedProviderAuth new/for_runtime/
+for_agent_identity telemetry, auth-owner runtime-over-primary,
+bind pool verbatim policy-mismatch error, validate-headers
+runtime gate, agent-identity header insert-only-if-valid plan
+with FedRAMP header, is_expected_auth API-owner vs backend
+identity arms, managed-auth transient wording, refresh-after-
+unauthorized both ladders, auth_manager_for_provider GCP
+GOOGLE_APPLICATION_CREDENTIALS env / shared command / external-
+bearer-only / caller-supplied ladder, resolve_provider_auth
+bearer/unauthenticated/Bedrock-unsupported ladder with verbatim
+message, resolve-for-scope direct/plain/bootstrap/fallback-
+engaged/error ladder with verbatim bootstrap warning,
+should_bootstrap gate, bearer api-key-over-experimental
+precedence, uses_fedramp_api_key gates, auth-provider-for-
+request runtime/plain split, selection telemetry mode/outcome
+labels and metric names, auth-provider dispatch with Bedrock
+unreachable, expected API owner capture gate); gateway_auth.rs
+(check_sessions verbatim retry error, prepare_retry export-
+recovered vs oauth-not-configured, oauth_sessions export-empty,
+without-interactive-login flag flip, resolve_headers binding/
+header counts with session re-check, gateway_auth_error login-
+required/invalid-request/bounded-io mapping with verbatim
+diagnostic); shared_state.rs (weak-cache retain/find/upgrade-
+or-create shape, gateway OAuth session key-field projection
+dropping delivery, gateway export dual-alive retention, AWS
+export/recovery absent-config None); provider.rs +
+request_setup.rs (first-party auth path predicate, Bedrock-
+over-GCP-over-configured construction dispatch, local-config
+enable_codex_api_key_env=false plan, configured gateway eager
+validate/manager/construct error ladder with verbatim wording,
+resolve_request_auth runtime/bearer/scope-first-party/plain
+ladder under operation "model", request_auth_owner runtime/
+credentials/gateway-binding selection, account-routing header
+forces redirect Reject, http transport plan, gateway
+rejects_redirects export-or-openai-delivery, resolve_request
+runtime-over-state revision, gateway redirect override and
+check_auth gate).  Sixty-three registered surface_login /
+census_login functions now delegate here instead of the generic
+engine (same_credential, current_tokens, with_oauth,
+chatgpt_preference_key, the eleven create_client/transport/auth
+client constructors, safe_to_auto_logout, supports_saved_
+accounts, inactive_accounts_for_logout, managed_account_
+session_id, build_authorization_url, from_url,
+start_login_if_missing, needs_login, start_reauth_if_required,
+shares_credentials_with, the six AuthRouteConfig functions,
+plan-type display/raw, parse_chatgpt_account_user_id,
+is_engaged, auth_for_runtime, auth_auth_owner,
+bind_http_client_pool, unauthenticated_auth_provider,
+auth_manager_for_provider, resolve_provider_auth_for_scope,
+bearer_auth_for_provider, auth_provider_for_request,
+observe_auth_selection, auth_provider_from_auth_manager,
+check_sessions, shared_oauth_session, prepare_retry,
+oauth_sessions, ensure_authenticated, resolve_headers,
+create_model_provider_from_local_config,
+create_model_provider_with_runtime, resolve_request_auth,
+request_auth_owner, http_transport, process_shared_state,
+command_credentials, gateway_oauth_session,
+shared_state_aws_credential_export, account_oauth_grant,
+lease_account_oauth_grant, get_chatgpt_account_user_id,
+auth_change_state_for); the no-parameter registry entries
+delegate over empty/default inputs, as registered.  Missing
+remains 0: no registry entry was removed or renamed, counts
+unchanged.
+
+Verification: dune build -j 2 (provider selftest target,
+separate build dir under ~/.cache, TMPDIR under ~/.cache; the
+/tmp tmpfs was full) passes; codex_provider_selftest 236 checks
+pass (6 new login root supply checks).  Remaining shallow
+surface: the other registered functions still run through the
+generic engine as computed plans; struct/enum field types
+remain Codex_json.t at the JSON boundary; live effects (HTTP
+sends, browser/device login, storage I/O, token refresh, lock
+and semaphore waits) remain decisions over supplied state, and
+the header-value parse error text inside the originator logs is
+rendered by failure class rather than the http crate's exact
+Display string.  Overlap registered only: SHA-256, base64url
+and query encoding reused from Codex_encoding_utilities,
+PlanType rendering from Codex_auth, same_owner/same_login also
+exist in codex_provider_shallow_semantics (census entries still
+delegate there); nothing replaced.  ococ overlap unchanged.
