@@ -8,6 +8,10 @@ module J = Codex_json
 module Cfg = Codex_config_types
 module Proto = Codex_protocol_types
 
+(* Fields without skip_serializing_if serialize None as null;
+   [null_or] is that arm, J.opt is the skip arm. *)
+let null_or f = function None -> J.Null | Some v -> f v
+
 let model_specialty_cyber = "cyber"
 let speed_tier_fast = "fast"
 
@@ -728,10 +732,10 @@ type approval_messages = {
 let approval_messages_to_json (e : approval_messages) =
   J.obj
     ([
-       ("on_request", J.opt (fun v -> J.String v) e.on_request);
-       ("on_request_auto_review", J.opt (fun v -> J.String v) e.on_request_auto_review);
-       ("never", J.opt (fun v -> J.String v) e.never);
-       ("unless_trusted", J.opt (fun v -> J.String v) e.unless_trusted);
+       ("on_request", J.some (null_or (fun v -> J.String v) e.on_request));
+       ("on_request_auto_review", J.some (null_or (fun v -> J.String v) e.on_request_auto_review));
+       ("never", J.some (null_or (fun v -> J.String v) e.never));
+       ("unless_trusted", J.some (null_or (fun v -> J.String v) e.unless_trusted));
        ("request_permissions", J.opt (fun v -> J.String v) e.request_permissions);
        ("auto_review_suffix", J.opt (fun v -> J.String v) e.auto_review_suffix);
        ("granular", J.opt (fun v -> granular_approval_messages_to_json v) e.granular);
@@ -742,10 +746,17 @@ let approval_messages_of_json j : approval_messages =
     on_request_auto_review = (match J.find "on_request_auto_review" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     never = (match J.find "never" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     unless_trusted = (match J.find "unless_trusted" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    request_permissions = (match J.find "request_permissions" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
+    request_permissions =
+      (match
+         (match J.find "request_permissions" j with
+          | Some _ as v -> v
+          | None -> J.find "request_permissions_tool" j)
+       with
+       | None | Some J.Null -> None
+       | Some v -> Some (match v with J.String s -> s | _ -> ""));
     auto_review_suffix = (match J.find "auto_review_suffix" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     granular = (match J.find "granular" j with None | Some J.Null -> None | Some v -> Some (granular_approval_messages_of_json v));
-    extra = Proto.extra_fields j [ "on_request"; "on_request_auto_review"; "never"; "unless_trusted"; "request_permissions"; "auto_review_suffix"; "granular" ];
+    extra = Proto.extra_fields j [ "on_request"; "on_request_auto_review"; "never"; "unless_trusted"; "request_permissions"; "request_permissions_tool"; "auto_review_suffix"; "granular" ];
   }
 
 (* CollaborationModeMessages (openai_models.rs) *)
@@ -759,8 +770,8 @@ let collaboration_mode_messages_to_json (e : collaboration_mode_messages) =
   J.obj
     ([
        ("initial", J.opt (fun v -> J.String v) e.initial);
-       ("default", J.opt (fun v -> J.String v) e.default);
-       ("plan", J.opt (fun v -> J.String v) e.plan);
+       ("default", J.some (null_or (fun v -> J.String v) e.default));
+       ("plan", J.some (null_or (fun v -> J.String v) e.plan));
      ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra)
 let collaboration_mode_messages_of_json j : collaboration_mode_messages =
   {
@@ -784,11 +795,11 @@ let auto_review_messages_to_json (e : auto_review_messages) =
   J.obj
     ([
        ("deny_threshold_basis_points", J.opt (fun v -> J.int64 v) e.deny_threshold_basis_points);
-       ("policy", J.opt (fun v -> J.String v) e.policy);
-       ("policy_template", J.opt (fun v -> J.String v) e.policy_template);
+       ("policy", J.some (null_or (fun v -> J.String v) e.policy));
+       ("policy_template", J.some (null_or (fun v -> J.String v) e.policy_template));
        ("node_repl_policy", J.opt (fun v -> J.String v) e.node_repl_policy);
-       ("rejection_instructions", J.opt (fun v -> J.String v) e.rejection_instructions);
-       ("timeout_instructions", J.opt (fun v -> J.String v) e.timeout_instructions);
+       ("rejection_instructions", J.some (null_or (fun v -> J.String v) e.rejection_instructions));
+       ("timeout_instructions", J.some (null_or (fun v -> J.String v) e.timeout_instructions));
      ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra)
 let auto_review_messages_of_json j : auto_review_messages =
   {
@@ -817,9 +828,9 @@ type permission_messages = {
 let permission_messages_to_json (e : permission_messages) =
   J.obj
     ([
-       ("danger_full_access", J.opt (fun v -> J.String v) e.danger_full_access);
-       ("workspace_write", J.opt (fun v -> J.String v) e.workspace_write);
-       ("read_only", J.opt (fun v -> J.String v) e.read_only);
+       ("danger_full_access", J.some (null_or (fun v -> J.String v) e.danger_full_access));
+       ("workspace_write", J.some (null_or (fun v -> J.String v) e.workspace_write));
+       ("read_only", J.some (null_or (fun v -> J.String v) e.read_only));
        ("approved_prefixes", J.opt (fun v -> J.String v) e.approved_prefixes);
        ("approved_command_prefix_saved", J.opt (fun v -> J.String v) e.approved_command_prefix_saved);
        ("writable_root", J.opt (fun v -> J.String v) e.writable_root);
@@ -850,8 +861,8 @@ type multi_agent_role_messages = {
 let multi_agent_role_messages_to_json (e : multi_agent_role_messages) =
   J.obj
     ([
-       ("root", J.opt (fun v -> J.String v) e.root);
-       ("subagent", J.opt (fun v -> J.String v) e.subagent);
+       ("root", J.some (null_or (fun v -> J.String v) e.root));
+       ("subagent", J.some (null_or (fun v -> J.String v) e.subagent));
      ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra)
 let multi_agent_role_messages_of_json j : multi_agent_role_messages =
   {
@@ -870,9 +881,9 @@ type multi_agent_mode_messages = {
 let multi_agent_mode_messages_to_json (e : multi_agent_mode_messages) =
   J.obj
     ([
-       ("explicit", J.opt (fun v -> J.String v) e.explicit);
-       ("proactive", J.opt (fun v -> J.String v) e.proactive);
-       ("hint_text", J.opt (fun v -> J.String v) e.hint_text);
+       ("explicit", J.some (null_or (fun v -> J.String v) e.explicit));
+       ("proactive", J.some (null_or (fun v -> J.String v) e.proactive));
+       ("hint_text", J.some (null_or (fun v -> J.String v) e.hint_text));
      ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra)
 let multi_agent_mode_messages_of_json j : multi_agent_mode_messages =
   {
@@ -891,8 +902,8 @@ type multi_agent_messages = {
 let multi_agent_messages_to_json (e : multi_agent_messages) =
   J.obj
     ([
-       ("role", J.opt (fun v -> multi_agent_role_messages_to_json v) e.role);
-       ("mode", J.opt (fun v -> multi_agent_mode_messages_to_json v) e.mode);
+       ("role", J.some (null_or multi_agent_role_messages_to_json e.role));
+       ("mode", J.some (null_or multi_agent_mode_messages_to_json e.mode));
      ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra)
 let multi_agent_messages_of_json j : multi_agent_messages =
   {
@@ -1073,12 +1084,12 @@ let model_messages_to_json (e : model_messages) =
        ("content_filter_guidance", J.opt (fun v -> J.String v) e.content_filter_guidance);
        ("persistent_instructions", J.opt (fun v -> J.String v) e.persistent_instructions);
        ("tools", J.opt (fun v -> tool_messages_to_json v) e.tools);
-       ("instructions_template", J.opt (fun v -> J.String v) e.instructions_template);
-       ("approvals", J.opt (fun v -> approval_messages_to_json v) e.approvals);
-       ("collaboration_modes", J.opt (fun v -> collaboration_mode_messages_to_json v) e.collaboration_modes);
-       ("auto_review", J.opt (fun v -> auto_review_messages_to_json v) e.auto_review);
-       ("permissions", J.opt (fun v -> permission_messages_to_json v) e.permissions);
-       ("multi_agent", J.opt (fun v -> multi_agent_messages_to_json v) e.multi_agent);
+       ("instructions_template", J.some (null_or (fun v -> J.String v) e.instructions_template));
+       ("approvals", J.some (null_or approval_messages_to_json e.approvals));
+       ("collaboration_modes", J.some (null_or collaboration_mode_messages_to_json e.collaboration_modes));
+       ("auto_review", J.some (null_or auto_review_messages_to_json e.auto_review));
+       ("permissions", J.some (null_or permission_messages_to_json e.permissions));
+       ("multi_agent", J.some (null_or multi_agent_messages_to_json e.multi_agent));
        ("token_budget", J.opt (fun v -> model_token_budget_config_to_json v) e.token_budget);
        ("guardian_v2", J.opt (fun v -> guardian_v2_model_config_to_json v) e.guardian_v2);
        ("confirmation_policies", J.opt (fun v -> confirmation_policies_to_json v) e.confirmation_policies);
@@ -1103,7 +1114,10 @@ let model_messages_of_json j : model_messages =
     token_budget = (match J.find "token_budget" j with None | Some J.Null -> None | Some v -> Some (model_token_budget_config_of_json v));
     guardian_v2 = (match J.find "guardian_v2" j with None | Some J.Null -> None | Some v -> Some (guardian_v2_model_config_of_json v));
     confirmation_policies = (match J.find "confirmation_policies" j with None | Some J.Null -> None | Some v -> Some (confirmation_policies_of_json v));
-    intelligent_ui_instructions = (match J.find "intelligent_ui_instructions" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
+    intelligent_ui_instructions =
+      (match J.find "intelligent_ui_instructions" j with
+       | Some (J.String v) -> Some v
+       | _ -> None);
     extra = Proto.extra_fields j [ "async_compaction"; "persistent_turn_budget"; "persistent_cost_budget"; "apps"; "plugins"; "content_filter_guidance"; "persistent_instructions"; "tools"; "instructions_template"; "approvals"; "collaboration_modes"; "auto_review"; "permissions"; "multi_agent"; "token_budget"; "guardian_v2"; "confirmation_policies"; "intelligent_ui_instructions" ];
   }
 
@@ -1114,6 +1128,48 @@ type model_info_upgrade = {
   retirement_at : string option;
   extra : (string * J.t) list;
 }
+(* DateTime::parse_from_rfc3339 acceptance shape: full date, T/t/space
+   separator in chrono is T only for RFC3339, seconds required,
+   optional fractional seconds, Z or numeric offset. *)
+let is_rfc3339_timestamp v =
+  let n = String.length v in
+  let digit i = i < n && v.[i] >= '0' && v.[i] <= '9' in
+  let num i len =
+    let rec go k acc =
+      if k = len then Some acc
+      else if digit (i + k) then
+        go (k + 1) ((acc * 10) + (Char.code v.[i + k] - Char.code '0'))
+      else None
+    in
+    go 0 0
+  in
+  let range i len lo hi =
+    match num i len with Some x -> x >= lo && x <= hi | None -> false
+  in
+  n >= 20
+  && range 0 4 0 9999 && v.[4] = '-' && range 5 2 1 12 && v.[7] = '-'
+  && range 8 2 1 31
+  && (v.[10] = 'T' || v.[10] = 't')
+  && range 11 2 0 23 && v.[13] = ':' && range 14 2 0 59 && v.[16] = ':'
+  && range 17 2 0 60
+  &&
+  let i = ref 19 in
+  (if !i < n && v.[!i] = '.' then begin
+     incr i;
+     let start = !i in
+     while !i < n && digit !i do
+       incr i
+     done;
+     !i > start
+   end
+   else true)
+  &&
+  if !i < n && (v.[!i] = 'Z' || v.[!i] = 'z') then !i + 1 = n
+  else
+    !i + 6 = n
+    && (v.[!i] = '+' || v.[!i] = '-')
+    && range (!i + 1) 2 0 23 && v.[!i + 3] = ':' && range (!i + 4) 2 0 59
+
 let model_info_upgrade_to_json (e : model_info_upgrade) =
   J.obj
     ([
@@ -1125,7 +1181,10 @@ let model_info_upgrade_of_json j : model_info_upgrade =
   {
     model = (match (Option.value (J.find "model" j) ~default:J.Null) with J.String s -> s | _ -> "");
     migration_markdown = (match (Option.value (J.find "migration_markdown" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    retirement_at = (match J.find "retirement_at" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
+    retirement_at =
+      (match J.find "retirement_at" j with
+       | Some (J.String v) when is_rfc3339_timestamp v -> Some v
+       | _ -> None);
     extra = Proto.extra_fields j [ "model"; "migration_markdown"; "retirement_at" ];
   }
 
@@ -1539,11 +1598,19 @@ let model_info_known_fields =
     "multi_agent_tools_in_code_mode"; "code_mode_all_tools_schema";
     "compress_skill_paths"; "model_etag"; "pathless_host_skills";
     "injected_additional_context_keys";
+    (* consumed by the ModelsResponse legacy-base wrapper, never
+       retained as an unknown field *)
+    "base_instructions";
   ]
 
+(* Field order is upstream declaration order (serde byte surface):
+   guardian first, available_access_programs before availability_nux,
+   model_messages right after upgrade, skill/defer options before the
+   include_* bools, deferred/defer skip-if-false only. *)
 let model_info_to_json m =
   J.obj
     ([
+       ("guardian", J.opt guardian_policy_to_json m.guardian);
        ("slug", J.some (J.String m.slug));
        ("display_name", J.some (J.String m.display_name));
        ( "description",
@@ -1559,12 +1626,19 @@ let model_info_to_json m =
          J.some (J.Array (List.map (fun s -> J.String s) m.additional_speed_tiers)) );
        ("service_tiers", J.some (J.Array (List.map model_service_tier_to_json m.service_tiers)));
        ("default_service_tier", J.opt (fun s -> J.String s) m.default_service_tier);
+       ( "available_access_programs",
+         J.opt model_access_programs_to_json m.available_access_programs );
        ( "availability_nux",
          J.some
            (Proto.opt_or_null
               (fun msg -> J.obj [ ("message", J.some (J.String msg)) ])
               m.availability_nux) );
        ("upgrade", J.some (Proto.opt_or_null model_info_upgrade_to_json m.upgrade));
+       ("model_messages", J.opt model_messages_to_json m.model_messages);
+       ("skill_catalog_layout", J.opt (fun v -> J.String v) m.skill_catalog_layout);
+       ("defer_skill_tools", J.opt J.bool m.defer_skill_tools);
+       ( "short_skill_tool_descriptions",
+         J.opt J.bool m.short_skill_tool_descriptions );
        ( "include_skills_usage_instructions",
          J.some (J.Bool m.include_skills_usage_instructions) );
        ( "include_plugin_usage_instructions",
@@ -1604,46 +1678,33 @@ let model_info_to_json m =
            (J.Array
               (List.map (fun m -> J.String (input_modality_to_string m)) m.input_modalities)) );
        ("supports_search_tool", J.some (J.Bool m.supports_search_tool));
-       ("guardian", J.opt guardian_policy_to_json m.guardian);
-       ("available_access_programs",
-        J.opt model_access_programs_to_json m.available_access_programs);
-       ("model_messages", J.opt model_messages_to_json m.model_messages);
-       ("skill_catalog_layout", J.opt (fun v -> J.String v) m.skill_catalog_layout);
-       ("defer_skill_tools", J.opt J.bool m.defer_skill_tools);
-       ("short_skill_tool_descriptions",
-        J.opt J.bool m.short_skill_tool_descriptions);
-       ("deferred_message_user_tools",
-        if m.deferred_message_user_tools then J.some (J.Bool true) else None);
-       ("defer_environment_context",
-        if m.defer_environment_context then J.some (J.Bool true) else None);
-       ("supports_experimental_context",
-        if m.supports_experimental_context then J.some (J.Bool true) else None);
-       ("use_responses_lite",
-        if m.use_responses_lite then J.some (J.Bool true) else None);
-       ("supports_reasoning_effort_updates",
-        if m.supports_reasoning_effort_updates then J.some (J.Bool true) else None);
-       ("node_repl_auto_review_required",
-        if m.node_repl_auto_review_required then J.some (J.Bool true) else None);
-       ("node_repl_disabled",
-        if m.node_repl_disabled then J.some (J.Bool true) else None);
-       ("auto_review_model_override",
-        J.opt (fun v -> J.String v) m.auto_review_model_override);
+       ( "deferred_message_user_tools",
+         if m.deferred_message_user_tools then J.some (J.Bool true) else None );
+       ( "defer_environment_context",
+         if m.defer_environment_context then J.some (J.Bool true) else None );
+       ("supports_experimental_context", J.some (J.Bool m.supports_experimental_context));
+       ("use_responses_lite", J.some (J.Bool m.use_responses_lite));
+       ("supports_reasoning_effort_updates", J.some (J.Bool m.supports_reasoning_effort_updates));
+       ("node_repl_auto_review_required", J.some (J.Bool m.node_repl_auto_review_required));
+       ("node_repl_disabled", J.some (J.Bool m.node_repl_disabled));
+       ( "auto_review_model_override",
+         J.opt (fun v -> J.String v) m.auto_review_model_override );
        ("model_specialty", J.opt (fun v -> J.String v) m.model_specialty);
        ("tool_mode", J.opt (fun v -> J.String v) m.tool_mode);
-       ("multi_agent_version",
-        J.opt (fun v -> J.String (Proto.multi_agent_version_to_string v))
-          m.multi_agent_version);
-       ("multi_agent_reasoning_effort",
-        J.opt Cfg.reasoning_effort_to_json m.multi_agent_reasoning_effort);
-       ("multi_agent_tools_in_code_mode",
-        J.opt J.bool m.multi_agent_tools_in_code_mode);
+       ( "multi_agent_version",
+         J.opt (fun v -> J.String (Proto.multi_agent_version_to_string v))
+           m.multi_agent_version );
+       ( "multi_agent_reasoning_effort",
+         J.opt Cfg.reasoning_effort_to_json m.multi_agent_reasoning_effort );
+       ( "multi_agent_tools_in_code_mode",
+         J.opt J.bool m.multi_agent_tools_in_code_mode );
        ("code_mode_all_tools_schema", J.opt J.bool m.code_mode_all_tools_schema);
        ("compress_skill_paths", J.opt J.bool m.compress_skill_paths);
        ("model_etag", J.opt (fun v -> J.String v) m.model_etag);
        ("pathless_host_skills", J.opt J.bool m.pathless_host_skills);
-       ("injected_additional_context_keys",
-        J.opt (fun xs -> J.Array (List.map (fun v -> J.String v) xs))
-          m.injected_additional_context_keys);
+       ( "injected_additional_context_keys",
+         J.opt (fun xs -> J.Array (List.map (fun v -> J.String v) xs))
+           m.injected_additional_context_keys );
      ]
      @ List.map (fun (k, v) -> (k, J.some v)) m.extra)
 
@@ -1761,7 +1822,10 @@ let model_info_of_json j =
       node_repl_disabled = J.bool_or j "node_repl_disabled" false;
       auto_review_model_override = J.opt_string j "auto_review_model_override";
       model_specialty = J.opt_string j "model_specialty";
-      tool_mode = J.opt_string j "tool_mode";
+      tool_mode =
+        (match J.opt_string j "tool_mode" with
+         | Some ("direct" | "code_mode" | "code_mode_only") as v -> v
+         | _ -> None);
       multi_agent_version =
         (match J.opt_string j "multi_agent_version" with
          | Some v -> Proto.multi_agent_version_of_string v
@@ -1960,7 +2024,8 @@ let model_info_with_legacy_base_to_json m =
     | Some msgs -> msgs.instructions_template
     | None -> None
   in
-  match model_info_to_json m, base with
-  | J.Object fields, Some template ->
+  let template = Option.value base ~default:"" in
+  match model_info_to_json m with
+  | J.Object fields ->
       J.Object (fields @ [ ("base_instructions", J.String template) ])
-  | json, _ -> json
+  | json -> json

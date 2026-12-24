@@ -646,7 +646,7 @@ type response_input_item =
     }
   | Input_custom_tool_call_output of {
       call_id : string;
-      name : string;
+      name : string option;
       output : Models.function_call_output_payload;
     }
   | Input_tool_search_output of {
@@ -684,7 +684,7 @@ let response_item_of_response_input_item = function
           passthrough = None }
   | Input_custom_tool_call_output { call_id; name; output } ->
       Models.Custom_tool_call_output
-        { id = None; call_id; name = Some name; output; passthrough = None }
+        { id = None; call_id; name; output; passthrough = None }
   | Input_tool_search_output { call_id; status; execution; tools } ->
       Models.Tool_search_output
         { id = None;
@@ -693,3 +693,97 @@ let response_item_of_response_input_item = function
           execution;
           tools;
           passthrough = None }
+
+(* ResponseInputItem wire codec (models.rs, tag="type", snake_case;
+   phase/name skip_serializing_if none, payload body is the plain
+   string-or-array FunctionCallOutputBody shape). *)
+let response_input_item_to_json = function
+  | Input_message { role; content; phase } ->
+      J.obj
+        [ ("type", J.some (J.String "message"));
+          ("role", J.some (J.String role));
+          ( "content",
+            J.some (J.Array (List.map Models.content_item_to_json content)) );
+          ( "phase",
+            J.opt (fun p -> J.String (Models.message_phase_to_string p)) phase )
+        ]
+  | Input_function_call_output { call_id; output } ->
+      J.obj
+        [ ("type", J.some (J.String "function_call_output"));
+          ("call_id", J.some (J.String call_id));
+          ("output", J.some (Models.fco_payload_to_json output)) ]
+  | Input_mcp_tool_call_output { call_id; output } ->
+      J.obj
+        [ ("type", J.some (J.String "mcp_tool_call_output"));
+          ("call_id", J.some (J.String call_id));
+          ( "output",
+            J.some
+              (J.obj
+                 [ ( "content",
+                     J.some (J.Array output.ctr_content) );
+                   ( "structuredContent",
+                     J.opt (fun v -> v) output.ctr_structured_content );
+                   ("isError", J.opt J.bool output.ctr_is_error);
+                   ("_meta", J.opt (fun v -> v) output.ctr_meta) ]) ) ]
+  | Input_custom_tool_call_output { call_id; name; output } ->
+      J.obj
+        [ ("type", J.some (J.String "custom_tool_call_output"));
+          ("call_id", J.some (J.String call_id));
+          ("name", J.opt (fun s -> J.String s) name);
+          ("output", J.some (Models.fco_payload_to_json output)) ]
+  | Input_tool_search_output { call_id; status; execution; tools } ->
+      J.obj
+        [ ("type", J.some (J.String "tool_search_output"));
+          ("call_id", J.some (J.String call_id));
+          ("status", J.some (J.String status));
+          ("execution", J.some (J.String execution));
+          ("tools", J.some (J.Array tools)) ]
+
+let response_input_item_of_json j =
+  match J.opt_string j "type" with
+  | Some "message" ->
+      let rec go acc = function
+        | [] -> Ok (List.rev acc)
+        | x :: rest -> (
+            match Models.content_item_of_json x with
+            | Ok c -> go (c :: acc) rest
+            | Error e -> Error e)
+      in
+      (match go [] (J.array_or j "content") with
+       | Error e -> Error e
+       | Ok content ->
+           Ok
+             (Input_message
+                { role = J.req_string "response_input_item" j "role";
+                  content;
+                  phase =
+                    (match J.opt_string j "phase" with
+                     | Some s -> Models.message_phase_of_string s
+                     | None -> None) }))
+  | Some "function_call_output" -> (
+      match Models.fco_payload_of_json (J.field "response_input_item" j "output") with
+      | Ok output ->
+          Ok
+            (Input_function_call_output
+               { call_id = J.req_string "response_input_item" j "call_id";
+                 output })
+      | Error e -> Error e)
+  | Some "custom_tool_call_output" -> (
+      match Models.fco_payload_of_json (J.field "response_input_item" j "output") with
+      | Ok output ->
+          Ok
+            (Input_custom_tool_call_output
+               { call_id = J.req_string "response_input_item" j "call_id";
+                 name = J.opt_string j "name";
+                 output })
+      | Error e -> Error e)
+  | Some "tool_search_output" ->
+      Ok
+        (Input_tool_search_output
+           { call_id = J.req_string "response_input_item" j "call_id";
+             status = J.req_string "response_input_item" j "status";
+             execution = J.req_string "response_input_item" j "execution";
+             tools = J.array_or j "tools" })
+  | Some other ->
+      Error (Printf.sprintf "unknown response input item type: %s" other)
+  | None -> Error "response_input_item: missing type"

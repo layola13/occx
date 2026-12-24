@@ -692,13 +692,19 @@ let managed_fs_of_json j =
       (match fs_entries_of_json (J.array_or j "entries") with
        | Error e -> Error e
        | Ok entries ->
-           let glob_scan_max_depth =
-             match J.opt_int64 j "glob_scan_max_depth" with
-             | Some n when n > 0L -> Some (Int64.to_int n)
-             | Some _ -> None (* NonZeroUsize rejects 0 upstream *)
-             | None -> None
-           in
-           Ok (Managed_restricted { entries; glob_scan_max_depth }))
+           (match J.opt_int64 j "glob_scan_max_depth" with
+            | Some n when n <= 0L ->
+                (* Option<NonZeroUsize>: 0 fails deserialization *)
+                Error
+                  (Printf.sprintf
+                     "invalid value: integer `%Ld`, expected a nonzero usize"
+                     n)
+            | depth ->
+                Ok
+                  (Managed_restricted
+                     { entries;
+                       glob_scan_max_depth =
+                         Option.map Int64.to_int depth })))
   | Some "unrestricted" -> Ok Managed_unrestricted
   | Some other -> Error ("unknown variant `" ^ other ^ "` for managed_file_system_permissions")
   | None -> Error "managed_file_system_permissions: missing field `type`"
@@ -773,12 +779,36 @@ let fsp_to_json p =
 let fsp_of_json j =
   let has k = J.find k j <> None in
   if has "entries" || has "glob_scan_max_depth" then
-    match fs_entries_of_json (J.array_or j "entries") with
-    | Error e -> Error e
-    | Ok fsp_entries ->
-        Ok { fsp_entries;
-             fsp_glob_scan_max_depth =
-               Option.map Int64.to_int (J.opt_int64 j "glob_scan_max_depth") }
+    (* CanonicalFileSystemPermissions is deny_unknown_fields; the
+       untagged legacy arm rejects these keys too, so a mixed
+       {entries, read} object fails both arms upstream. *)
+    let unknown =
+      match j with
+      | J.Object fs ->
+          List.find_opt
+            (fun (k, _) -> k <> "entries" && k <> "glob_scan_max_depth")
+            fs
+      | _ -> None
+    in
+    (match unknown with
+     | Some (k, _) ->
+         Error
+           ("unknown field `" ^ k
+            ^ "`, expected `entries` or `glob_scan_max_depth`")
+     | None -> (
+         match J.opt_int64 j "glob_scan_max_depth" with
+         | Some n when n <= 0L ->
+             Error
+               (Printf.sprintf
+                  "invalid value: integer `%Ld`, expected a nonzero usize" n)
+         | depth -> (
+             match fs_entries_of_json (J.array_or j "entries") with
+             | Error e -> Error e
+             | Ok fsp_entries ->
+                 Ok
+                   { fsp_entries;
+                     fsp_glob_scan_max_depth =
+                       Option.map Int64.to_int depth })))
   else
     (* LegacyReadWriteRoots, deny_unknown_fields *)
     let unknown =
@@ -1115,7 +1145,52 @@ let permission_profile_of_json j =
             | Error e -> Error e)
        | None -> Ok (Permission_external { network = Network_restricted }))
   | Some other -> Error (Printf.sprintf "unknown permission profile type: %s" other)
-  | None -> Error "permission_profile: missing type"
+  | None ->
+      (* LegacyPermissionProfile (pre-tagged rollout shape,
+         deny_unknown_fields): {network: {enabled}, file_system:
+         FileSystemPermissions}; missing file_system is an empty
+         restricted policy, network enabled only on Some true. *)
+      let unknown =
+        match j with
+        | J.Object fs ->
+            List.find_opt
+              (fun (k, _) -> k <> "network" && k <> "file_system")
+              fs
+        | _ -> None
+      in
+      (match unknown with
+       | Some (k, _) ->
+           Error
+             ("unknown field `" ^ k
+              ^ "`, expected `network` or `file_system`")
+       | None ->
+           let network =
+             match J.find "network" j with
+             | Some (J.Object _ as n) ->
+                 if J.opt_bool n "enabled" = Some true then Network_enabled
+                 else Network_restricted
+             | _ -> Network_restricted
+           in
+           (match J.find "file_system" j with
+            | Some (J.Object _ as fs) -> (
+                match fsp_of_json fs with
+                | Ok p ->
+                    Ok
+                      (Permission_managed
+                         { file_system =
+                             Managed_restricted
+                               { entries = p.fsp_entries;
+                                 glob_scan_max_depth =
+                                   p.fsp_glob_scan_max_depth };
+                           network })
+                | Error e -> Error e)
+            | _ ->
+                Ok
+                  (Permission_managed
+                     { file_system =
+                         Managed_restricted
+                           { entries = []; glob_scan_max_depth = None };
+                       network })))
 
 type active_permission_profile = { id : string; extends : string option }
 
@@ -1819,15 +1894,27 @@ let permission_profile_network_policy = function
   | Permission_disabled -> Network_enabled
   | Permission_external { network } -> network
 
-let permission_profile_from_runtime_permissions policy network =
+(* from_runtime_permissions_with_enforcement (models.rs): only an
+   unrestricted policy under Disabled enforcement collapses to
+   Permission_disabled; External kind is always External. *)
+let permission_profile_from_runtime_permissions_with_enforcement enforcement
+    policy network =
   match policy.fs_kind with
   | Fs_kind_external_sandbox -> Permission_external { network }
-  | Fs_kind_unrestricted
-    when policy.fs_entries = [] && network = Network_enabled ->
+  | Fs_kind_unrestricted when enforcement = Enforce_disabled ->
       Permission_disabled
-  | _ ->
+  | Fs_kind_restricted | Fs_kind_unrestricted ->
       Permission_managed
         { file_system = managed_fs_from_sandbox_policy policy; network }
+
+let permission_profile_from_runtime_permissions policy network =
+  let enforcement =
+    match policy.fs_kind with
+    | Fs_kind_restricted | Fs_kind_unrestricted -> Enforce_managed
+    | Fs_kind_external_sandbox -> Enforce_external
+  in
+  permission_profile_from_runtime_permissions_with_enforcement enforcement
+    policy network
 
 let permission_profile_read_only () =
   Permission_managed

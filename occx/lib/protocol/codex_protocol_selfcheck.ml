@@ -3036,6 +3036,12 @@ let () =
           .residual_pubfn_module_count
           "codex_pubfn_residual_state_threads"
         = 31);
+  List.iter
+    (fun (name, ok) ->
+      check ("model byte surface: " ^ name) ok)
+    Codex_protocol.Codex_model_byte_surface_semantics.checks;
+  check "model byte surface pin count"
+    (Codex_protocol.Codex_model_byte_surface_semantics.check_count = 105);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

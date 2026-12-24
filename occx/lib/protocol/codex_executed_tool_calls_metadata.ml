@@ -734,7 +734,8 @@ type mcp_tool_output =
   | Mcp_image of { image_url : string; detail : string }
   | Mcp_audio of string
 
-let default_image_detail = "auto"
+(* DEFAULT_IMAGE_DETAIL = ImageDetail::High (models.rs) *)
+let default_image_detail = "high"
 
 let mcp_media_data_url data mime_type =
   let prefix = "data:" in

@@ -54,6 +54,19 @@ let reasoning_effort_of_json = function
   | J.String s -> reasoning_effort_of_string s
   | _ -> Error "reasoning_effort: expected string"
 
+(* ReasoningEffort JsonSchema (openai_models.rs): an open string,
+   not an enum -- custom model-defined values stay valid. *)
+let reasoning_effort_schema_name = "ReasoningEffort"
+
+let reasoning_effort_json_schema =
+  J.obj
+    [ ("type", J.some (J.String "string"));
+      ( "description",
+        J.some
+          (J.String
+             "A non-empty reasoning effort value advertised by the model.") );
+      ("minLength", J.some (J.int 1)) ]
+
 (* --- ReasoningSummary (config_types.rs, lowercase) --- *)
 type reasoning_summary = Summary_auto | Summary_concise | Summary_detailed | Summary_none
 

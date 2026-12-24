@@ -6,10 +6,18 @@
    semantic descriptor (input/state -> asserted
    outcome named by the case); no test code copied.
    Already_pinned = one of the 109 fix-round-16 cases
-   with a selfcheck pin + verdict; Registered_semantics
-   = assertion semantics registered against the
-   transcribed production body, correctness verdict
-   deferred per redirect. *)
+   with a selfcheck pin + verdict, plus (2026-12-24
+   completeness deepening, protocol line) all 105
+   models.rs/openai_models.rs cases, now executable
+   semantic 1:1 pins in
+   Codex_model_byte_surface_semantics run by the
+   selfcheck; Registered_semantics = assertion
+   semantics registered against the transcribed
+   production body, correctness verdict deferred per
+   redirect. Registry re-verified 2026-12-24 against
+   upstream 52baeae: 1564 registered unit-test cases
+   across the six registry modules, 0 missing,
+   0 duplicates. *)
 
 open Codex_upstream_unit_test_registry
 
@@ -88,69 +96,69 @@ let codex_protocol_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "protocol" "codex-rs/protocol/src/mcp.rs" "node_repl_backed_tool_recognizes_namespaces_and_legacy_names" "node repl backed tool recognizes namespaces and legacy names" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/mcp.rs" "client_mcp_extensions_for_mcp_servers_excludes_client_only_extensions" "client mcp extensions for mcp servers excludes client only extensions" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/mcp.rs" "resource_size_deserializes_without_narrowing" "resource size deserializes without narrowing" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "base_instructions_preserve_provenance_and_accept_legacy_rollouts" "base instructions preserve provenance and accept legacy rollouts" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "plaintext_agent_message_content_rejects_mixed_encrypted_content" "plaintext agent message content rejects mixed encrypted content" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "response_input_message_conversion_preserves_phase" "response input message conversion preserves phase" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "response_item_passthrough_metadata_round_trips_and_stamps_turn_ids" "response item passthrough metadata round trips and stamps turn ids" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "response_item_id_getter_and_setter" "response item id getter and setter" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "image_detail_roundtrips_all_wire_values" "image detail roundtrips all wire values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "sandbox_permissions_helpers_match_documented_semantics" "sandbox permissions helpers match documented semantics" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "convert_mcp_content_to_items_preserves_data_urls" "convert mcp content to items preserves data urls" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "response_item_parses_image_generation_call" "response item parses image generation call" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "response_item_parses_image_generation_call_without_revised_prompt" "response item parses image generation call without revised prompt" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "additional_permission_profile_is_empty_when_all_fields_are_none" "additional permission profile is empty when all fields are none" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "additional_permission_profile_is_not_empty_when_field_is_present_but_nested_empty" "additional permission profile is not empty when field is present but nested empty" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_round_trip_preserves_glob_scan_max_depth" "permission profile round trip preserves glob scan max depth" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_round_trip_preserves_ambiguous_native_denies" "permission profile round trip preserves ambiguous native denies" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_deserializes_legacy_rollout_shape" "permission profile deserializes legacy rollout shape" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_presets_match_legacy_defaults" "permission profile presets match legacy defaults" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_round_trip_preserves_disabled_sandbox" "permission profile round trip preserves disabled sandbox" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "disabled_permission_profile_ignores_runtime_network_policy" "disabled permission profile ignores runtime network policy" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_from_runtime_permissions_preserves_external_sandbox" "permission profile from runtime permissions preserves external sandbox" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_from_runtime_permissions_preserves_unrestricted_managed_network" "permission profile from runtime permissions preserves unrestricted managed network" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_round_trip_preserves_external_sandbox" "permission profile round trip preserves external sandbox" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "file_system_permissions_with_glob_scan_depth_uses_canonical_json" "file system permissions with glob scan depth uses canonical json" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "file_system_permissions_rejects_zero_glob_scan_depth" "file system permissions rejects zero glob scan depth" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "convert_mcp_content_to_items_builds_data_urls_when_missing_prefix" "convert mcp content to items builds data urls when missing prefix" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "tool_audio_references_round_trip_in_the_responses_wire_shape" "tool audio references round trip in the responses wire shape" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "convert_mcp_audio_content_builds_data_urls_and_preserves_existing_data_urls" "convert mcp audio content builds data urls and preserves existing data urls" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "convert_mcp_content_to_items_converts_text_without_media" "convert mcp content to items converts text without media" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "function_call_output_content_items_to_text_joins_text_segments" "function call output content items to text joins text segments" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "function_call_output_content_items_to_text_ignores_blank_text_and_media" "function call output content items to text ignores blank text and media" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "function_call_output_body_to_text_returns_plain_text_content" "function call output body to text returns plain text content" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "function_call_output_body_to_text_uses_content_item_fallback" "function call output body to text uses content item fallback" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "function_call_deserializes_optional_namespace" "function call deserializes optional namespace" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "paired_function_call_output_preserves_existing_wire_shape" "paired function call output preserves existing wire shape" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "named_unpaired_function_call_output_round_trips_without_call_id" "named unpaired function call output round trips without call id" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "function_call_preserves_empty_encrypted_function_args" "function call preserves empty encrypted function args" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "render_command_prefix_list_sorts_by_len_then_total_len_then_alphabetical" "render command prefix list sorts by len then total len then alphabetical" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "render_command_prefix_list_limits_output_to_max_prefixes" "render command prefix list limits output to max prefixes" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "format_allow_prefixes_limits_output" "format allow prefixes limits output" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "serializes_success_as_plain_string" "serializes success as plain string" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "serializes_failure_as_string" "serializes failure as string" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "converts_unstructured_mcp_content_to_items" "converts unstructured mcp content to items" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "preserves_structured_and_unstructured_mcp_content" "preserves structured and unstructured mcp content" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "equivalent_mcp_json_fallbacks_leave_a_text_payload" "equivalent mcp json fallbacks leave a text payload" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "mixed_mcp_output_keeps_distinct_or_annotated_text_and_errors" "mixed mcp output keeps distinct or annotated text and errors" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "serializes_image_outputs_as_array" "serializes image outputs as array" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "serializes_audio_outputs_as_array" "serializes audio outputs as array" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "serializes_custom_tool_image_outputs_as_array" "serializes custom tool image outputs as array" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "serializes_encrypted_function_output_content_as_array" "serializes encrypted function output content as array" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "preserves_existing_image_data_urls" "preserves existing image data urls" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "preserves_original_detail_metadata_on_mcp_images" "preserves original detail metadata on mcp images" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "preserves_standard_detail_metadata_on_mcp_images" "preserves standard detail metadata on mcp images" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "deserializes_array_payload_into_items" "deserializes array payload into items" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "deserializes_encrypted_array_payload_into_items" "deserializes encrypted array payload into items" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "deserializes_compaction_alias" "deserializes compaction alias" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "deserializes_context_compaction" "deserializes context compaction" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "serializes_compaction_trigger_without_payload" "serializes compaction trigger without payload" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "deserializes_compaction_trigger_without_payload" "deserializes compaction trigger without payload" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "deserializes_legacy_ghost_snapshot_as_other" "deserializes legacy ghost snapshot as other" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "roundtrips_web_search_call_actions" "roundtrips web search call actions" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "tool_search_call_roundtrips" "tool search call roundtrips" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "tool_search_output_roundtrips" "tool search output roundtrips" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "tool_search_server_items_allow_null_call_id" "tool search server items allow null call id" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models.rs" "local_image_open_tag_preserves_path" "local image open tag preserves path" Registered_semantics;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "base_instructions_preserve_provenance_and_accept_legacy_rollouts" "base instructions preserve provenance and accept legacy rollouts" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "plaintext_agent_message_content_rejects_mixed_encrypted_content" "plaintext agent message content rejects mixed encrypted content" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "response_input_message_conversion_preserves_phase" "response input message conversion preserves phase" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "response_item_passthrough_metadata_round_trips_and_stamps_turn_ids" "response item passthrough metadata round trips and stamps turn ids" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "response_item_id_getter_and_setter" "response item id getter and setter" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "image_detail_roundtrips_all_wire_values" "image detail roundtrips all wire values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "sandbox_permissions_helpers_match_documented_semantics" "sandbox permissions helpers match documented semantics" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "convert_mcp_content_to_items_preserves_data_urls" "convert mcp content to items preserves data urls" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "response_item_parses_image_generation_call" "response item parses image generation call" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "response_item_parses_image_generation_call_without_revised_prompt" "response item parses image generation call without revised prompt" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "additional_permission_profile_is_empty_when_all_fields_are_none" "additional permission profile is empty when all fields are none" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "additional_permission_profile_is_not_empty_when_field_is_present_but_nested_empty" "additional permission profile is not empty when field is present but nested empty" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_round_trip_preserves_glob_scan_max_depth" "permission profile round trip preserves glob scan max depth" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_round_trip_preserves_ambiguous_native_denies" "permission profile round trip preserves ambiguous native denies" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_deserializes_legacy_rollout_shape" "permission profile deserializes legacy rollout shape" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_presets_match_legacy_defaults" "permission profile presets match legacy defaults" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_round_trip_preserves_disabled_sandbox" "permission profile round trip preserves disabled sandbox" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "disabled_permission_profile_ignores_runtime_network_policy" "disabled permission profile ignores runtime network policy" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_from_runtime_permissions_preserves_external_sandbox" "permission profile from runtime permissions preserves external sandbox" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_from_runtime_permissions_preserves_unrestricted_managed_network" "permission profile from runtime permissions preserves unrestricted managed network" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "permission_profile_round_trip_preserves_external_sandbox" "permission profile round trip preserves external sandbox" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "file_system_permissions_with_glob_scan_depth_uses_canonical_json" "file system permissions with glob scan depth uses canonical json" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "file_system_permissions_rejects_zero_glob_scan_depth" "file system permissions rejects zero glob scan depth" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "convert_mcp_content_to_items_builds_data_urls_when_missing_prefix" "convert mcp content to items builds data urls when missing prefix" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "tool_audio_references_round_trip_in_the_responses_wire_shape" "tool audio references round trip in the responses wire shape" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "convert_mcp_audio_content_builds_data_urls_and_preserves_existing_data_urls" "convert mcp audio content builds data urls and preserves existing data urls" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "convert_mcp_content_to_items_converts_text_without_media" "convert mcp content to items converts text without media" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "function_call_output_content_items_to_text_joins_text_segments" "function call output content items to text joins text segments" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "function_call_output_content_items_to_text_ignores_blank_text_and_media" "function call output content items to text ignores blank text and media" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "function_call_output_body_to_text_returns_plain_text_content" "function call output body to text returns plain text content" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "function_call_output_body_to_text_uses_content_item_fallback" "function call output body to text uses content item fallback" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "function_call_deserializes_optional_namespace" "function call deserializes optional namespace" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "paired_function_call_output_preserves_existing_wire_shape" "paired function call output preserves existing wire shape" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "named_unpaired_function_call_output_round_trips_without_call_id" "named unpaired function call output round trips without call id" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "function_call_preserves_empty_encrypted_function_args" "function call preserves empty encrypted function args" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "render_command_prefix_list_sorts_by_len_then_total_len_then_alphabetical" "render command prefix list sorts by len then total len then alphabetical" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "render_command_prefix_list_limits_output_to_max_prefixes" "render command prefix list limits output to max prefixes" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "format_allow_prefixes_limits_output" "format allow prefixes limits output" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "serializes_success_as_plain_string" "serializes success as plain string" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "serializes_failure_as_string" "serializes failure as string" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "converts_unstructured_mcp_content_to_items" "converts unstructured mcp content to items" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "preserves_structured_and_unstructured_mcp_content" "preserves structured and unstructured mcp content" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "equivalent_mcp_json_fallbacks_leave_a_text_payload" "equivalent mcp json fallbacks leave a text payload" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "mixed_mcp_output_keeps_distinct_or_annotated_text_and_errors" "mixed mcp output keeps distinct or annotated text and errors" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "serializes_image_outputs_as_array" "serializes image outputs as array" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "serializes_audio_outputs_as_array" "serializes audio outputs as array" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "serializes_custom_tool_image_outputs_as_array" "serializes custom tool image outputs as array" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "serializes_encrypted_function_output_content_as_array" "serializes encrypted function output content as array" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "preserves_existing_image_data_urls" "preserves existing image data urls" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "preserves_original_detail_metadata_on_mcp_images" "preserves original detail metadata on mcp images" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "preserves_standard_detail_metadata_on_mcp_images" "preserves standard detail metadata on mcp images" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "deserializes_array_payload_into_items" "deserializes array payload into items" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "deserializes_encrypted_array_payload_into_items" "deserializes encrypted array payload into items" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "deserializes_compaction_alias" "deserializes compaction alias" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "deserializes_context_compaction" "deserializes context compaction" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "serializes_compaction_trigger_without_payload" "serializes compaction trigger without payload" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "deserializes_compaction_trigger_without_payload" "deserializes compaction trigger without payload" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "deserializes_legacy_ghost_snapshot_as_other" "deserializes legacy ghost snapshot as other" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "roundtrips_web_search_call_actions" "roundtrips web search call actions" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "tool_search_call_roundtrips" "tool search call roundtrips" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "tool_search_output_roundtrips" "tool search output roundtrips" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "tool_search_server_items_allow_null_call_id" "tool search server items allow null call id" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models.rs" "local_image_open_tag_preserves_path" "local image open tag preserves path" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/models/configuration_update_tests.rs" "configuration_update_round_trips_without_message_fields" "configuration update round trips without message fields" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/models/configuration_update_tests.rs" "configuration_update_preserves_model_defined_effort" "configuration update preserves model defined effort" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "result_metadata_comparison_tracks_raw_values_and_call_bindings" "result metadata comparison tracks raw values and call bindings" Registered_semantics;
@@ -173,48 +181,48 @@ let codex_protocol_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "protocol" "codex-rs/protocol/src/models/item_metadata_tests.rs" "malformed_content_kinds_do_not_prevent_loading_response_item" "malformed content kinds do not prevent loading response item" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/models/item_metadata_tests.rs" "malformed_content_token_counts_do_not_prevent_loading_response_item" "malformed content token counts do not prevent loading response item" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/models/item_metadata_tests.rs" "content_token_counts_are_not_replayed_into_requests" "content token counts are not replayed into requests" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "legacy_shell_model_metadata_deserializes_as_unified_exec" "legacy shell model metadata deserializes as unified exec" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_messages_deserialize_without_optional_sections" "model messages deserialize without optional sections" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_messages_share_text_across_fields_and_decodes" "model messages share text across fields and decodes" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "apps_messages_preserve_nullable_and_literal_wire_values" "apps messages preserve nullable and literal wire values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "send_user_message_async_description_preserves_missing_null_and_empty_values" "send user message async description preserves missing null and empty values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "spawn_agent_messages_preserve_sparse_and_empty_values" "spawn agent messages preserve sparse and empty values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "approval_messages_preserve_missing_and_empty_values" "approval messages preserve missing and empty values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "auto_review_messages_preserve_missing_and_empty_values" "auto review messages preserve missing and empty values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "permission_messages_preserve_missing_and_empty_values" "permission messages preserve missing and empty values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "permission_messages_preserve_sparse_wire_values" "permission messages preserve sparse wire values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "multi_agent_messages_preserve_missing_and_empty_values" "multi agent messages preserve missing and empty values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "collaboration_mode_messages_preserve_missing_and_empty_values" "collaboration mode messages preserve missing and empty values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "reasoning_effort_accepts_known_and_custom_values" "reasoning effort accepts known and custom values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "reasoning_effort_rejects_empty_values" "reasoning effort rejects empty values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "reasoning_effort_json_schema_is_an_open_string" "reasoning effort json schema is an open string" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "models_response_promotes_legacy_base_instructions" "models response promotes legacy base instructions" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "models_response_rejects_model_without_instruction_source" "models response rejects model without instruction source" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "models_response_serializes_literal_legacy_base_instructions" "models response serializes literal legacy base instructions" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "persistent_deadline_renewal_requires_a_positive_catalog_interval" "persistent deadline renewal requires a positive catalog interval" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "models_response_ignores_a_malformed_intelligent_ui_guide" "models response ignores a malformed intelligent ui guide" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "models_response_prefers_template_and_preserves_message_siblings" "models response prefers template and preserves message siblings" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_defaults_availability_nux_to_none_when_omitted" "model info defaults availability nux to none when omitted" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_preserves_independent_skill_tool_options" "model info preserves independent skill tool options" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_round_trips_skill_catalog_layout" "model info round trips skill catalog layout" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_preserves_multi_agent_code_mode_presence" "model info preserves multi agent code mode presence" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_preserves_code_mode_all_tools_schema_presence" "model info preserves code mode all tools schema presence" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_preserves_pathless_host_skills_override" "model info preserves pathless host skills override" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_deserializes_multi_agent_reasoning_effort" "model info deserializes multi agent reasoning effort" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_deserializes_optional_upgrade_retirement_at" "model info deserializes optional upgrade retirement at" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_preserves_explicit_apps_guidance_opt_out" "model info preserves explicit apps guidance opt out" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_deserializes_known_tool_mode" "model info deserializes known tool mode" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_treats_unknown_tool_mode_as_omitted" "model info treats unknown tool mode as omitted" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_treats_unknown_multi_agent_version_as_omitted" "model info treats unknown multi agent version as omitted" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "resolved_context_window_prefers_context_window" "resolved context window prefers context window" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "resolved_context_window_falls_back_to_max_context_window" "resolved context window falls back to max context window" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_context_window_limits_preserve_their_distinct_meanings" "model context window limits preserve their distinct meanings" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_preset_preserves_availability_nux" "model preset preserves availability nux" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_access_programs_preserve_explicit_selection_availability" "model access programs preserve explicit selection availability" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_preset_supports_fast_mode_from_service_tiers" "model preset supports fast mode from service tiers" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "service_tier_for_request_omits_explicit_default_tier" "service tier for request omits explicit default tier" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "service_tier_for_request_preserves_flex_without_catalog_support" "service tier for request preserves flex without catalog support" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "service_tier_for_request_filters_unsupported_tiers" "service tier for request filters unsupported tiers" Registered_semantics;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "legacy_shell_model_metadata_deserializes_as_unified_exec" "legacy shell model metadata deserializes as unified exec" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_messages_deserialize_without_optional_sections" "model messages deserialize without optional sections" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_messages_share_text_across_fields_and_decodes" "model messages share text across fields and decodes" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "apps_messages_preserve_nullable_and_literal_wire_values" "apps messages preserve nullable and literal wire values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "send_user_message_async_description_preserves_missing_null_and_empty_values" "send user message async description preserves missing null and empty values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "spawn_agent_messages_preserve_sparse_and_empty_values" "spawn agent messages preserve sparse and empty values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "approval_messages_preserve_missing_and_empty_values" "approval messages preserve missing and empty values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "auto_review_messages_preserve_missing_and_empty_values" "auto review messages preserve missing and empty values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "permission_messages_preserve_missing_and_empty_values" "permission messages preserve missing and empty values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "permission_messages_preserve_sparse_wire_values" "permission messages preserve sparse wire values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "multi_agent_messages_preserve_missing_and_empty_values" "multi agent messages preserve missing and empty values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "collaboration_mode_messages_preserve_missing_and_empty_values" "collaboration mode messages preserve missing and empty values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "reasoning_effort_accepts_known_and_custom_values" "reasoning effort accepts known and custom values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "reasoning_effort_rejects_empty_values" "reasoning effort rejects empty values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "reasoning_effort_json_schema_is_an_open_string" "reasoning effort json schema is an open string" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "models_response_promotes_legacy_base_instructions" "models response promotes legacy base instructions" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "models_response_rejects_model_without_instruction_source" "models response rejects model without instruction source" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "models_response_serializes_literal_legacy_base_instructions" "models response serializes literal legacy base instructions" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "persistent_deadline_renewal_requires_a_positive_catalog_interval" "persistent deadline renewal requires a positive catalog interval" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "models_response_ignores_a_malformed_intelligent_ui_guide" "models response ignores a malformed intelligent ui guide" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "models_response_prefers_template_and_preserves_message_siblings" "models response prefers template and preserves message siblings" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_defaults_availability_nux_to_none_when_omitted" "model info defaults availability nux to none when omitted" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_preserves_independent_skill_tool_options" "model info preserves independent skill tool options" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_round_trips_skill_catalog_layout" "model info round trips skill catalog layout" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_preserves_multi_agent_code_mode_presence" "model info preserves multi agent code mode presence" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_preserves_code_mode_all_tools_schema_presence" "model info preserves code mode all tools schema presence" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_preserves_pathless_host_skills_override" "model info preserves pathless host skills override" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_deserializes_multi_agent_reasoning_effort" "model info deserializes multi agent reasoning effort" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_deserializes_optional_upgrade_retirement_at" "model info deserializes optional upgrade retirement at" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_preserves_explicit_apps_guidance_opt_out" "model info preserves explicit apps guidance opt out" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_deserializes_known_tool_mode" "model info deserializes known tool mode" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_treats_unknown_tool_mode_as_omitted" "model info treats unknown tool mode as omitted" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_info_treats_unknown_multi_agent_version_as_omitted" "model info treats unknown multi agent version as omitted" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "resolved_context_window_prefers_context_window" "resolved context window prefers context window" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "resolved_context_window_falls_back_to_max_context_window" "resolved context window falls back to max context window" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_context_window_limits_preserve_their_distinct_meanings" "model context window limits preserve their distinct meanings" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_preset_preserves_availability_nux" "model preset preserves availability nux" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_access_programs_preserve_explicit_selection_availability" "model access programs preserve explicit selection availability" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_preset_supports_fast_mode_from_service_tiers" "model preset supports fast mode from service tiers" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "service_tier_for_request_omits_explicit_default_tier" "service tier for request omits explicit default tier" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "service_tier_for_request_preserves_flex_without_catalog_support" "service tier for request preserves flex without catalog support" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "service_tier_for_request_filters_unsupported_tiers" "service tier for request filters unsupported tiers" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/openai_models/access_programs_tests.rs" "unknown_programs_do_not_hide_known_choices_or_change_the_wire_shape" "unknown programs do not hide known choices or change the wire shape" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/openai_models/access_programs_tests.rs" "selects_only_advertised_programs_with_blue_preferred" "selects only advertised programs with blue preferred" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/openai_models/catalog_selection_tests.rs" "selects_hidden_models_but_only_suggests_visible_names_in_catalog_order" "selects hidden models but only suggests visible names in catalog order" Registered_semantics;

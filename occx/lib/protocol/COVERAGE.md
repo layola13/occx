@@ -5222,3 +5222,54 @@ Production registries updated: Present_exact 1112 -> 1403,
 Unmapped_name 292 -> 0. Live backends (SQLite pool/tokio/ripgrep/
 zstd/blake3) enter as callbacks or row/path inputs; decision
 logic, SQL semantics, constants and error strings are upstream.
+
+## Completeness deepening: model byte surface (2026-12-24)
+
+Registry re-verified name-by-name against upstream 52baeae:
+1,564 unit-test cases across the six registry modules
+(protocol 399, rollout/history 243, state 267,
+app-server-protocol 393, prompts/utils 262), 0 missing,
+0 duplicates; remaining unregistered 0 confirmed.
+
+Shallow pins deepened: all 105 Registered_semantics cases
+from protocol/src/models.rs (63) and
+protocol/src/openai_models.rs (42) are now executable
+semantic 1:1 pins in codex_model_byte_surface_semantics
+(1,718 lines), run by codex_protocol_selfcheck
+(187 -> 293 checks, all green, dune -j 2), and flipped to
+Already_pinned in codex_protocol_crate_unit_test_registry
+(protocol Registered_semantics 341 -> 236).
+
+Production-body deviations the pins exposed, fixed 1:1:
+DEFAULT_IMAGE_DETAIL is High (MCP image projection said
+auto); PermissionProfile legacy pre-tagged rollout shape
+deserializes (deny_unknown_fields, network/file_system);
+glob_scan_max_depth 0 rejected as NonZeroUsize in
+FileSystemPermissions (canonical arm also deny_unknown)
+and ManagedFileSystemPermissions;
+PermissionProfile::from_runtime_permissions no longer
+collapses unrestricted+enabled to Disabled (only
+with_enforcement Disabled does; new
+permission_profile_from_runtime_permissions_with_enforcement);
+ModelMessages-tree fields without skip_serializing_if
+serialize null (instructions_template, approvals,
+collaboration_modes, auto_review, permissions,
+multi_agent, and their nested non-skip fields);
+ApprovalMessages request_permissions_tool alias accepted;
+intelligent_ui_instructions malformed value dropped
+(DefaultOnError); unknown tool_mode omitted on decode;
+malformed upgrade retirement_at omitted
+(deserialize_optional_rfc3339_timestamp);
+ModelsResponse legacy base_instructions always emitted
+(empty string when no template) and consumed on decode
+instead of retained in extra; ModelInfo serialization in
+upstream declaration order (guardian first,
+available_access_programs before availability_nux,
+model_messages after upgrade) with
+supports_experimental_context/use_responses_lite/
+supports_reasoning_effort_updates/node_repl_* always
+emitted; ReasoningEffort open-string JsonSchema
+(minLength 1) transcribed; ResponseInputItem wire codec
+added to Codex_response_item_content_projection
+(custom-tool name is Option upstream); test_model fixture
+presence fields back to None.
