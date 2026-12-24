@@ -3097,6 +3097,14 @@ let () =
     Codex_protocol.Codex_prompts_surface_semantics.checks;
   check "prompts surface pin count"
     (Codex_protocol.Codex_prompts_surface_semantics.check_count = 74);
+  List.iter
+    (fun (name, ok) -> check ("history surface: " ^ name) ok)
+    (Codex_protocol.Codex_history_retained_surface_semantics.checks
+    @ Codex_protocol.Codex_history_wire_surface_semantics.checks);
+  check "history surface pin count"
+    (Codex_protocol.Codex_history_retained_surface_semantics.check_count
+     + Codex_protocol.Codex_history_wire_surface_semantics.check_count
+     = 44);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

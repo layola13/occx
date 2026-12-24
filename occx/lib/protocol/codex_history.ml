@@ -390,7 +390,9 @@ let retained_context_default =
     rc_verified_answers = [];
     rc_verified_answers_incomplete = false;
     rc_user_messages = [];
-    rc_user_messages_incomplete = true (* missing_message_history *);
+    (* Default derive: false in memory; missing_message_history=true
+       is only the serde default for legacy checkpoints. *)
+    rc_user_messages_incomplete = false;
     rc_assistant_messages = [];
     rc_message_retention = None;
     rc_assistant_messages_incomplete = false;
@@ -960,7 +962,8 @@ let rc_record_event ctx ~next_revision event =
                rc_verified_answers = items;
                rc_verified_answers_incomplete = incomplete },
              true, None ))
-  | Event_delivered_assistant_message { message; acceptance_order; _ } ->
+  | Event_delivered_assistant_message
+      { message; acceptance_order; retained_source } ->
       let message =
         retained_message_bound (rc_assistant_record_bytes ctx) message
       in
@@ -975,10 +978,13 @@ let rc_record_event ctx ~next_revision event =
        | Some e -> (ctx, false, ordered_source Role_assistant e)
        | None ->
            let ctx, order = rc_record_order ctx (Some acceptance_order) in
+           (* record_assistant_message_with_revision: a host-captured
+              source revision is reused on replay, never re-minted. *)
            let revision =
-             match message.rum_message_id with
-             | Some _ -> Some (next_revision ())
-             | None -> None
+             match (message.rum_message_id, retained_source) with
+             | Some _, Some source -> Some source.source_revision
+             | Some _, None -> Some (next_revision ())
+             | None, _ -> None
            in
            let entry =
              { ord_revision = revision;
@@ -2464,3 +2470,110 @@ let initialize_context_ids ~resumed =
       | Some window -> window
       | None -> thread_context_ids_next_window ())
   | None -> thread_context_ids_next_window ()
+
+(* ---- Round 9 (history crate surface): lib.rs / retained_context.rs
+   bodies the history unit tests exercise that earlier rounds only
+   registered. ---- *)
+
+(* retained_source.rs RetainedContext::source: the entry must be the
+   retained record itself (pointer identity upstream; value identity
+   within its family here, first match), verified answers have none. *)
+let rc_source ctx entry =
+  let find role entries message =
+    Option.bind
+      (List.find_opt (fun e -> e.ord_value = message) entries)
+      (ordered_source role)
+  in
+  match entry with
+  | Entry_user_message message -> find Role_user ctx.rc_user_messages message
+  | Entry_assistant_message message ->
+      find Role_assistant ctx.rc_assistant_messages message
+  | Entry_verified_answer _ -> None
+
+(* retained_context.rs record_and_capture: bound the event first
+   (delivered message at the assistant record limit, verified answer
+   at MAX_RECORD_BYTES), record it, and fill the captured event's
+   retained_source from the retained record. Returns
+   (ctx, recorded, captured_event). *)
+let rc_record_and_capture ctx ~next_revision event =
+  let event =
+    match event with
+    | Event_delivered_assistant_message
+        { message; acceptance_order; retained_source } ->
+        Event_delivered_assistant_message
+          { message =
+              retained_message_bound (rc_assistant_record_bytes ctx) message;
+            acceptance_order;
+            retained_source }
+    | Event_verified_answer { answer; acceptance_order } ->
+        Event_verified_answer
+          { answer = verified_answer_bound answer; acceptance_order }
+    | Event_accepted_file_audio _ as event -> event
+  in
+  let ctx, recorded, source = rc_record_event ctx ~next_revision event in
+  let captured =
+    match event with
+    | Event_delivered_assistant_message
+        { message; acceptance_order; retained_source = _ } ->
+        Event_delivered_assistant_message
+          { message; acceptance_order; retained_source = source }
+    | other -> other
+  in
+  (ctx, recorded, captured)
+
+(* retained_context.rs MessageRetention::saved: scan backwards; the
+   latest owned ThreadSettingsApplied snapshot decides (its
+   guardian_retention, possibly cleared), otherwise a compacted
+   checkpoint's retained_context.message_retention for this thread. *)
+let message_retention_saved items thread_id =
+  let rec scan = function
+    | [] -> None
+    | R.Item_event_msg
+        { event = Proto.ThreadSettingsApplied_event e; _ } :: _
+      when e.thread_id = Some thread_id ->
+        Option.map
+          (fun policy ->
+            { retention_thread_id = thread_id;
+              retention_policy =
+                { assistant_record_bytes =
+                    Option.map Int64.to_int policy.P.assistant_record_bytes;
+                  user_record_bytes =
+                    Option.map Int64.to_int policy.P.user_record_bytes } })
+          e.thread_settings.P.tss_guardian_retention
+    | R.Item_compacted c :: rest -> (
+        match
+          Option.bind c.retained_context (fun j ->
+              (retained_context_of_json j).rc_message_retention)
+        with
+        | Some retention when retention.retention_thread_id = thread_id ->
+            Some retention
+        | _ -> scan rest)
+    | _ :: rest -> scan rest
+  in
+  scan (List.rev items)
+
+(* lib.rs InitialHistory::get_history_mode / get_dynamic_tools /
+   get_multi_agent_version over the rollout-item history. *)
+let initial_history_get_history_mode history default_history_mode =
+  match history with
+  | R.Initial_new | R.Initial_cleared -> default_history_mode
+  | R.Initial_resumed _ | R.Initial_forked _ -> (
+      match
+        List.find_map
+          (function
+            | R.Item_session_meta line -> Some line.meta.history_mode
+            | _ -> None)
+          (R.initial_history_items history)
+      with
+      | Some mode -> mode
+      | None -> default_history_mode)
+
+let initial_history_get_dynamic_tools history =
+  latest_dynamic_tools_full (R.initial_history_items history)
+
+let initial_history_get_multi_agent_version history =
+  match history with
+  | R.Initial_new | R.Initial_cleared -> None
+  | R.Initial_resumed r ->
+      multi_agent_version_from_items r.history (Some r.conversation_id)
+  | R.Initial_forked items -> multi_agent_version_from_items items None

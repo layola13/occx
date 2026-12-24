@@ -5618,3 +5618,46 @@ nothing reused.
 
 Remaining shallow pins: 887 (rollout/history 229, state
 267, app-server-protocol 391).
+
+## Completeness deepening round 9: history crate surface
+## (2026-12-24)
+
+Shallow pins deepened: all 44 Registered_semantics cases of the
+history crate (compaction_checkpoint 1, heartbeat 1,
+reconciled_retained_context 3, retained_context 10, tests.rs 29)
+are now executable semantic 1:1 pins in
+codex_history_retained_surface_semantics (901 lines) +
+codex_history_wire_surface_semantics (1,434 lines), run by
+codex_protocol_selfcheck (764 -> 809 checks incl. pin count,
+dune -j 2; the pre-existing compress-rollout check is flaky under
+concurrent load, failing identically on the round-8 baseline),
+and flipped to Already_pinned in
+codex_rollout_history_unit_test_registry (rollout/history
+Registered_semantics 229 -> 185, all rollout; total
+Registered_semantics 887 -> 843). Modelled deltas pin their
+observable surface as in prior rounds: canonical JSON equality,
+ThreadContextIds revision allocator injected deterministically,
+restore surviving-item orders and turn_context compatibility
+fields caller-supplied per the production bodies' documented
+deltas, text capacity as empty text, earlier-reader shapes
+decoded through the typed wire.
+
+Production-body deviations the pins exposed, fixed 1:1:
+RetainedContext default user_messages_incomplete is false in
+memory (missing_message_history=true is only the serde default
+for legacy checkpoints); delivered-assistant record reuses a
+host-captured retained_source revision on replay instead of
+re-minting; Typed_inter_agent_communication preserves its
+sibling id_allocation (dropped before). Bodies transcribed:
+RetainedContext::source, record_and_capture (bound-first +
+captured source fill), MessageRetention::saved,
+InitialHistory get_history_mode/get_dynamic_tools/
+get_multi_agent_version, ResponseItemEnvelope realtime handoff /
+session-input projections, RolloutItem realtime_item/event_msg
+accessors, and the RolloutItemWire JsonSchema shape (13 oneOf
+variants, sibling metadata, ItemPayload/CompactedItem sidecar
+refs). ococ overlap registered only (ococ has no codex history
+surface); nothing reused.
+
+Remaining shallow pins: 843 (rollout 185, state 267,
+app-server-protocol 391).

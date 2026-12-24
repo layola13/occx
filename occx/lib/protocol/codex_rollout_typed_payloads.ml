@@ -1473,7 +1473,10 @@ type rollout_item_typed =
       tools : Proto.dynamic_tool_spec list;
     }
   | Typed_response_item of response_item_envelope
-  | Typed_inter_agent_communication of Proto.inter_agent_communication
+  | Typed_inter_agent_communication of {
+      communication : Proto.inter_agent_communication;
+      id_allocation : P.response_item_id_allocation option;
+    }
   | Typed_inter_agent_communication_metadata of { trigger_turn : bool }
   | Typed_compacted of compacted_item_typed
   | Typed_turn_context of Proto.turn_context_item
@@ -1628,12 +1631,13 @@ let rollout_item_typed_of_json j =
             (List.filter (fun (k, _) -> k <> "id_allocation") payload_fields)
         in
         let* communication = Proto.inter_agent_communication_of_json stripped in
-        let communication =
-          match (allocation, communication.Proto.id) with
-          | Some _alloc, Some _id -> communication
-          | _ -> communication
+        (* ItemPayload: allocation reattaches only beside an id. *)
+        let id_allocation =
+          match communication.Proto.id with
+          | Some _ -> allocation
+          | None -> None
         in
-        Ok (Typed_inter_agent_communication communication)
+        Ok (Typed_inter_agent_communication { communication; id_allocation })
     | "inter_agent_communication_metadata" ->
         let* payload_fields = fields_of payload in
         let* trigger_json = req_field payload_fields "trigger_turn" in
@@ -1716,11 +1720,20 @@ let rollout_item_typed_to_json item =
           ( "metadata",
             J.opt codex_harness_metadata_to_json envelope.rie_metadata );
         ]
-  | Typed_inter_agent_communication communication ->
+  | Typed_inter_agent_communication { communication; id_allocation } ->
       tagged "inter_agent_communication"
         [
           ( "payload",
-            J.some (Proto.inter_agent_communication_to_json communication) );
+            J.some
+              (match Proto.inter_agent_communication_to_json communication with
+               | J.Object fields ->
+                   J.Object
+                     (fields
+                     @ (match id_allocation with
+                        | Some alloc ->
+                            [ ("id_allocation", P.allocation_to_json alloc) ]
+                        | None -> []))
+               | other -> other) );
         ]
   | Typed_inter_agent_communication_metadata { trigger_turn } ->
       tagged "inter_agent_communication_metadata"
@@ -1762,3 +1775,167 @@ let rollout_item_typed_to_json item =
   | Typed_realtime_item item ->
       tagged "realtime_item"
         [ ("payload", J.some (realtime_item_strict_to_json item)) ]
+
+(* ---- Round 9 (history crate surface): lib.rs realtime projection
+   and rollout_payload.rs JsonSchema shape. ---- *)
+
+(* ResponseItemEnvelope::validated_realtime_handoff /
+   realtime_handoff_item: a user message with an id, a single
+   input_text and a passthrough turn_id, beside realtime_handoff
+   metadata. *)
+let envelope_realtime_handoff_item envelope =
+  match envelope.rie_metadata with
+  | Some { chm_realtime_handoff = Some metadata; _ } -> (
+      match envelope.rie_item with
+      | Models.Message
+          { id = Some input_item_id; role = "user";
+            content = [ Models.Input_text { text } ]; passthrough; _ } -> (
+          match
+            Option.bind passthrough (fun p -> p.Models.pt_turn_id)
+          with
+          | Some turn_id ->
+              Some
+                { P.ri_id = metadata.rhm_event_id;
+                  ri_realtime_session_id = metadata.rhm_realtime_session_id;
+                  ri_observed_at_ms = Some metadata.rhm_observed_at_ms;
+                  ri_content =
+                    P.Realtime_turn_input_accepted
+                      { handoff_id = metadata.rhm_handoff_id;
+                        turn_id;
+                        mode = metadata.rhm_mode;
+                        source_event_ids = metadata.rhm_source_event_ids;
+                        input_item_id;
+                        input = text } }
+          | None -> None)
+      | _ -> None)
+  | _ -> None
+
+(* ResponseItemEnvelope::realtime_session_input_item: chunk receipt
+   projected from its canonical model input (no turn_id required). *)
+let envelope_realtime_session_input_item envelope =
+  match envelope.rie_metadata with
+  | Some { chm_realtime_session_input = Some metadata; _ } -> (
+      match envelope.rie_item with
+      | Models.Message
+          { id = Some input_item_id; role = "user";
+            content = [ Models.Input_text { text } ]; _ } ->
+          Some
+            { P.ri_id = metadata.rsim_event_id;
+              ri_realtime_session_id = metadata.rsim_realtime_session_id;
+              ri_observed_at_ms = Some metadata.rsim_observed_at_ms;
+              ri_content =
+                P.Realtime_session_input_saved
+                  { reason = P.Session_input_chunk;
+                    source_event_ids = metadata.rsim_source_event_ids;
+                    input_item_id;
+                    input = text } }
+      | _ -> None)
+  | _ -> None
+
+(* RolloutItem::realtime_item / event_msg accessors. *)
+let rollout_item_typed_realtime_item = function
+  | Typed_realtime_item item -> Some item
+  | Typed_response_item envelope -> (
+      match envelope_realtime_handoff_item envelope with
+      | Some _ as item -> item
+      | None -> envelope_realtime_session_input_item envelope)
+  | _ -> None
+
+let rollout_item_typed_event_msg = function
+  | Typed_event_msg { event; _ } -> Some event
+  | _ -> None
+
+(* rollout_payload.rs RolloutItemWire JsonSchema (schemars derive):
+   oneOf over the 13 tagged variants, each requiring type+payload;
+   response_item alone carries sibling metadata; its payload is the
+   flattened ItemPayload definition (item fields + id_allocation),
+   shared by CompactedItem.replacement_history items, whose
+   metadata sidecar items reference CodexHarnessMetadata. Neither
+   replacement_history nor its sidecar is required. *)
+let rollout_item_schema =
+  let ref name = J.obj [ ("$ref", J.some (J.String ("#/definitions/" ^ name))) ] in
+  let variant tag payload_ref extra_properties =
+    J.obj
+      [ ("type", J.some (J.String "object"));
+        ("required",
+         J.some (J.Array [ J.String "type"; J.String "payload" ]));
+        ("properties",
+         J.some
+           (J.obj
+              ([ ("type",
+                  J.some
+                    (J.obj
+                       [ ("type", J.some (J.String "string"));
+                         ("enum", J.some (J.Array [ J.String tag ])) ]));
+                 ("payload", J.some (ref payload_ref)) ]
+              @ extra_properties))) ]
+  in
+  let payload_item_ref = "ItemPayload_ResponseItem" in
+  J.obj
+    [ ("$schema", J.some (J.String "http://json-schema.org/draft-07/schema#"));
+      ("title", J.some (J.String "RolloutItem"));
+      ("oneOf",
+       J.some
+         (J.Array
+            [ variant "session_meta" "SessionMetaLine" [];
+              variant "dynamic_tools_updated" "DynamicToolsUpdatedPayload" [];
+              variant "response_item" payload_item_ref
+                [ ("metadata", J.some (ref "CodexHarnessMetadata")) ];
+              variant "inter_agent_communication"
+                "ItemPayload_InterAgentCommunication" [];
+              variant "inter_agent_communication_metadata"
+                "InterAgentCommunicationMetadataPayload" [];
+              variant "compacted" "CompactedItem" [];
+              variant "turn_context" "TurnContextItem" [];
+              variant "token_usage_record" "TokenUsageRecord" [];
+              variant "world_state" "WorldStateItem" [];
+              variant "retained_context" "RetainedContextEvent" [];
+              variant "security_risk_score" "SecurityRiskScore" [];
+              variant "event_msg" "EventMsg" [];
+              variant "realtime_item" "RealtimeItem" [] ]));
+      ("definitions",
+       J.some
+         (J.obj
+            [ (payload_item_ref,
+               J.some
+                 (J.obj
+                    [ ("type", J.some (J.String "object"));
+                      ("properties",
+                       J.some
+                         (J.obj
+                            [ ("id_allocation",
+                               J.some (ref "ResponseItemIdAllocation")) ])) ]));
+              ("CompactedItem",
+               J.some
+                 (J.obj
+                    [ ("type", J.some (J.String "object"));
+                      ("required",
+                       J.some
+                         (J.Array
+                            [ J.String "message";
+                              J.String "compaction_response_id";
+                              J.String "latest_token_usage_record" ]));
+                      ("properties",
+                       J.some
+                         (J.obj
+                            [ ("message",
+                               J.some
+                                 (J.obj
+                                    [ ("type", J.some (J.String "string")) ]));
+                              ("replacement_history",
+                               J.some
+                                 (J.obj
+                                    [ ("type", J.some (J.String "array"));
+                                      ("items", J.some (ref payload_item_ref)) ]));
+                              ("replacement_history_metadata",
+                               J.some
+                                 (J.obj
+                                    [ ("type", J.some (J.String "array"));
+                                      ("items",
+                                       J.some (ref "CodexHarnessMetadata")) ])) ])) ]));
+              ("CodexHarnessMetadata",
+               J.some
+                 (J.obj
+                    [ ("type", J.some (J.String "object"));
+                      ("required",
+                       J.some (J.Array [ J.String "client_authored" ])) ])) ])) ]
