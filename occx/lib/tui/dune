@@ -264,6 +264,18 @@
   codex_markdown_links_surface
   codex_popup_catalog_surface
   codex_launch_statusline_surface
+  codex_pager_sixel_surface
+  codex_windows_console_ui_tree_surface
+  codex_image_protocol_submission_surface
+  codex_async_question_picker_usage_surface
+  codex_clipboard_permission_surface
+  codex_statusline_reader_asset_pack_surface
+  codex_windows_probe_dot_upload_surface
+  codex_effort_ignition_surface
+  codex_local_settings_reflow_surface
+  codex_agent_navigation_voice_owner_surface
+  codex_mcp_startup_exec_model_surface
+  codex_thread_usage_session_recovery_surface
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests

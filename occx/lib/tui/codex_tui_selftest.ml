@@ -2933,6 +2933,96 @@ let () =
      && L.status_line_run_state ~mcp_startup_status_present:true
           ~is_task_running:false ~terminal_title_status:"working"
         = L.Run_starting);
+
+  check "body pager sixel surface"
+    (let module P = Codex_pager_sixel_surface in
+     P.actions_per_hint = 2
+     && P.has_unloaded_history P.History_partial
+     && not (P.has_unloaded_history P.History_complete)
+     && P.rgb332_index 255 0 0 = 224
+     && (match P.encode_rgba "\xff\x00\x00\xff" 1 1 with
+         | Ok s -> String.length s > 10
+         | Error _ -> false)
+     && P.encode_rgba "" 0 1
+        = Error "sixel image dimensions must be non-zero");
+  check "body windows console ui tree surface"
+    (let module W = Codex_windows_console_ui_tree_surface in
+     W.input_record_mode 0x2ff = 0xff
+     && W.restored_input_mode 0xff W.Vt_enabled = 0x2ff
+     && W.ui_extensions_version = 1
+     && W.icon_name_token W.Icon_empty_circle = "empty-circle"
+     && W.badge_children_count (W.Badge_label "x") = 1);
+  check "body image protocol submission surface"
+    (let module I = Codex_image_protocol_submission_surface in
+     I.parse_dotted_version (Some "3.6") = Some (3, 6, 0)
+     && I.version_is_at_least (Some "3.6.1") I.iterm2_kitty_min_version
+     && I.same_cloud_speed "fast" "priority"
+     && I.jsonrpc_server_overloaded = -32001
+     && (match
+           I.active_turn_steer_race
+             { I.message = "expected active turn id `a` but found `b`";
+               is_model_provider_error = false;
+               is_unsupported_legacy_permission_profile = false;
+               server_code = Some (-32600);
+               server_method = Some "turn/steer";
+               turn_error_not_steerable = false }
+         with
+         | Some (I.Race_expected_turn_mismatch "b") -> true
+         | _ -> false));
+  check "body async question picker usage surface"
+    (let module A = Codex_async_question_picker_usage_surface in
+     A.history_limit = 50 && A.mention_file = "mention_usage.json"
+     && A.append_recent [ "a" ] "b" = [ "a"; "b" ]
+     && A.lock_path "x/mention_usage.json" = "x/mention_usage.lock");
+  check "body clipboard permission surface"
+    (let module C = Codex_clipboard_permission_surface in
+     C.image_paste_repeat_window_ms = 250
+     && C.view_id = "permission-profiles"
+     && C.parse_reviewer "auto_review" = Ok "auto_review"
+     && Result.is_error (C.parse_reviewer "root"));
+  check "body statusline reader asset pack surface"
+    (let module S = Codex_statusline_reader_asset_pack_surface in
+     S.input_debounce_ms = 300 && S.retry_delays_ms = [ 1000; 2000 ]
+     && S.pet_pack_version = "v1"
+     && S.builtin_pet_url "dewey-spritesheet-v4.webp"
+        = Ok
+            "https://persistent.oaistatic.com/codex/pets/v1/dewey-spritesheet-v4.webp"
+     && Result.is_error
+          (S.append_download_chunk "1234" "56789" 8 "https://x/y"));
+  check "body windows probe dot upload surface"
+    (let module D = Codex_windows_probe_dot_upload_surface in
+     D.max_windows_probe_records = 65536
+     && D.max_image_bytes = 20 * 1024 * 1024
+     && D.is_image_type "image/png; charset=x" = Some true
+     && D.is_image_type "text/plain" = Some false
+     && D.valid_id "abc-1_2" && not (D.valid_id "a/b"));
+  check "body effort ignition surface"
+    (let module E = Codex_effort_ignition_surface in
+     E.ignition_frame_tick_ms = 33
+     && E.total_duration_ms E.Style_wave E.Tier_ultra = 1300
+     && E.from_effort (Some "max") = Some E.Tier_max
+     && E.crest 0.0 = 1.0 && E.ease_in_out 0.5 = 0.5);
+  check "body local settings reflow surface"
+    (let module L = Codex_local_settings_reflow_surface in
+     L.transcript_reflow_debounce_ms = 75
+     && (let state, change = L.note_width L.reflow_state_default 80 in
+         change.L.initialized
+         && not (L.reflow_needed_for_width state 80)));
+  check "body agent navigation voice owner surface"
+    (let module N = Codex_agent_navigation_voice_owner_surface in
+     N.status_columns_min_width = 57
+     && N.selection_index N.Row_show_more = Some max_int
+     && N.selection_index (N.Row_group 3) = None);
+  check "body mcp startup exec model surface"
+    (let module M = Codex_mcp_startup_exec_model_surface in
+     M.mcp_startup_single_header_prefix = "Booting MCP server:"
+     && M.is_diagnostic M.Mcp_cancelled
+     && not (M.is_diagnostic M.Mcp_ready));
+  check "body thread usage session recovery surface"
+    (let module T = Codex_thread_usage_session_recovery_surface in
+     T.format_credit_micros 1_500_000 = "1.5"
+     && T.format_estimated_usd_micros 50 = Some "~$0.000050"
+     && T.models_label = "  Models");
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

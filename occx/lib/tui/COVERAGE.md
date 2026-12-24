@@ -4527,3 +4527,74 @@ ococ overlap registered only (tui_input/tui_dialog/
 tui_message/mini shapes named in module headers); no
 replacement. Only occx/lib/tui/ files changed; not
 committed, not pushed.
+
+### Body-implementation round eight (tui line, 2026-12-24)
+
+Completeness deepening round seven: 364 more registered
+declarations moved to semantic 1:1 bodies -- whole non-test
+bodies of the largest remaining main-path clusters
+(inline-test modules stay registered; keymap_setup.rs 17
+non-test deferred, 2,181 lines with 61 inline-test
+residual); registry entries removed, residual
+11,397 -> 11,033 of 25,710 (12,060 name-present before +
+2,617 body + 11,033 residual). New modules (semantic
+names, each <= 2000 lines, 5,682 lines total):
+
+- codex_pager_sixel_surface (pager_overlay.rs 21: overlay
+  routing, key/navigation hints, header/content/bottom-bar
+  paint plans, cached renderable, history state, static
+  overlay events; pets/sixel.rs 20: RGB332 palette, band
+  encoding, run compression, byte-exact DCS output) and
+  codex_windows_console_ui_tree_surface (tui/
+  windows_console.rs 20: VT/reporting session state,
+  probe/framed/handoff guards; ui_tree.rs 18: element,
+  icon/badge/list/text/link/row props, href validation).
+- codex_image_protocol_submission_surface
+  (terminal_capabilities/images.rs 15: Orca/iTerm2/Kitty/
+  Sixel detection, version gate; user_message_submission.rs
+  15: admission/failure classification, cloud settings
+  staging/toggle, steer-race parsing) and
+  codex_async_question_picker_usage_surface (async_questions/
+  state.rs 15: append/skip/confirm/reconcile/retire/restore;
+  picker_usage.rs 14: bounded history, lock/merge persist).
+- codex_clipboard_permission_surface (chatwidget/
+  clipboard.rs 14: image-paste lifecycle, repeat suppression,
+  copy feedback; permission_discovery.rs 14: arg parsing,
+  inline selection, discovery cache/retry) and
+  codex_statusline_reader_asset_pack_surface (statusline_
+  reader.rs 14: selection gates, debounce/refresh/retry
+  timing, failure wording; pets/asset_pack.rs 14: CDN URL
+  policy, download limit, staging/install fallback).
+- codex_windows_probe_dot_upload_surface (terminal_probe/
+  windows.rs 14: peek/replay record preservation, OSC vs
+  console palette; dot/upload.rs 14: MIME/ID checks,
+  download-location policy, preview retry, upload guards/
+  multipart/reuse) and codex_effort_ignition_surface
+  (effort_ignition.rs 14 + styles 13: tiers/hues/durations,
+  bands/crest/ease/envelope, tint/glyph paint plans).
+- codex_local_settings_reflow_surface (local_settings.rs
+  13: feature pins, host-only audio/analytics, live-setting
+  preservation, copy-on-select, reflow config;
+  transcript_reflow.rs 13: width/pending/stream-repair
+  state) and codex_agent_navigation_voice_owner_surface
+  (agent_center/navigation.rs 13: row layout, visible page,
+  section/page jumps, mouse/click; voice_owner.rs 13:
+  background owner routing, control/retire/restore/detach).
+- codex_mcp_startup_exec_model_surface (mcp_startup.rs 13:
+  diagnostic dedup, header, summary warnings, lag finish;
+  exec_cell/model.rs 13: output line counts, exploring
+  grouping, completion routing) and
+  codex_thread_usage_session_recovery_surface (status/
+  thread_usage.rs 13: labels, grouped percentages, credit/
+  USD formatting; session_state.rs 12: confirmed
+  permissions, roots retargeting; startup_recovery.rs 12:
+  draft/migration-hint stages, unsent-draft escaping).
+
+Host effects are explicit state records, hooks and ordered
+effect lists; guard order, wording, constants and state
+transitions follow upstream. selftest +12 body checks.
+Remaining residual by kind: fn 9,916, const 438, struct
+414, enum 144, mod 54, type 30, static 34, trait 3.
+ococ overlap registered only (tui_dialog/tui_message/mini
+shapes named in module headers); no replacement. Only
+occx/lib/tui/ files changed.
