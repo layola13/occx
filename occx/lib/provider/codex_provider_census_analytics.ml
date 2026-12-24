@@ -4,14 +4,16 @@
    2,627-item census missed by name. Structs carry upstream
    fields plus a _make constructor, enums upstream variants,
    constants upstream literal values, traits upstream method
-   lists, and functions delegate to
-   codex_provider_surface_semantics with the literals,
-   numeric constants and callee chain transcribed from the
-   upstream body (semantic deepening pass, 2026-12-24). *)
+   lists, and functions delegate to the round-10
+   analytics-client / feedback-metrics root semantics modules
+   transcribing the upstream bodies (semantic deepening
+   round 10, 2026-12-24; zero generic-engine bodies remain
+   here). *)
+
 
 (* analytics/src/event_transport.rs: fn retain_http_events *)
 let retain_http_events ~events:events ~product_sku:product_sku ~transport:transport () =
-  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/event_transport.rs" ~name:"retain_http_events" ~params:[("events", events); ("product_sku", product_sku); ("transport", transport)] ~literals:["failed to prepare event for host analytics transport"] ~numbers:[] ~calls:["with_capacity"; "len"; "event_type"; "selects"; "push"; "to_value"; "publish"; "map"]
+  Codex_provider_analytics_client_root_semantics.retain_http_events_json ~events ~product_sku ~transport
 
 (* analytics/src/events.rs: enum AppServerRpcTransport *)
 type app_server_rpc_transport =
@@ -904,7 +906,7 @@ let budget_writer_make ~inner ~remaining ~limit_error () = Codex_json.Obj [("inn
 
 (* feedback/src/feedback_diagnostics.rs: fn attachment_text *)
 let attachment_text  () =
-  Codex_provider_surface_semantics.apply ~crate:"feedback" ~file:"feedback/src/feedback_diagnostics.rs" ~name:"attachment_text" ~params:[] ~literals:["Connectivity diagnostics"; "- {}"; "  - {detail}"; "\\n"] ~numbers:[] ~calls:["is_empty"; "to_string"; "new"; "push"; "extend"; "iter"; "map"; "join"]
+  Codex_provider_feedback_metrics_root_semantics.attachment_text_json ()
 
 (* feedback/src/lib.rs: struct CodexFeedback *)
 type codex_feedback = {
@@ -976,7 +978,7 @@ let validate_span_attributes ~attributes:attributes () =
 
 (* otel/src/events/session_telemetry.rs: fn log_request *)
 let log_request ~attempt:attempt ~f:f () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/events/session_telemetry.rs" ~name:"log_request" ~params:[("attempt", attempt); ("f", f)] ~literals:["unknown"] ~numbers:[] ~calls:["now"; "f"; "elapsed"; "let"; "status"; "as_u16"; "map"; "to_string"; "record_api_request"; "as_deref"]
+  Codex_provider_feedback_metrics_root_semantics.log_request_json ~attempt ~f
 
 (* otel/src/lib.rs: enum TelemetryAuthMode *)
 type telemetry_auth_mode =
@@ -993,7 +995,7 @@ let tool_decision_source_variants = ["AutomatedReviewer"; "Config"; "User"]
 
 (* otel/src/metrics/catalog_lookups.rs: fn dispatch_target *)
 let dispatch_target ~matches_endpoint:matches_endpoint () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/catalog_lookups.rs" ~name:"dispatch_target" ~params:[("matches_endpoint", matches_endpoint)] ~literals:["configured"; "other"; "unclassified"] ~numbers:[] ~calls:["try_with"; "matches_endpoint"]
+  Codex_provider_feedback_metrics_root_semantics.dispatch_target_json ~matches_endpoint
 
 (* otel/src/metrics/client.rs: struct MetricsClient *)
 type metrics_client = {
@@ -1022,35 +1024,35 @@ let metrics_client_inner_make ~catalog_lookups ~network_policy ~meter_provider ~
 
 (* otel/src/metrics/client.rs: fn counter_with_analytics_consent *)
 let counter_with_analytics_consent ~name:name ~inc:inc ~tags:tags ~analytics_enabled:analytics_enabled () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/client.rs" ~name:"counter_with_analytics_consent" ~params:[("name", name); ("inc", inc); ("tags", tags); ("analytics_enabled", analytics_enabled)] ~literals:[] ~numbers:[] ~calls:["active_inner"; "is_some"; "counter"]
+  Codex_provider_feedback_metrics_root_semantics.counter_with_analytics_consent_json ~name ~inc ~tags ~analytics_enabled
 
 (* otel/src/metrics/client.rs: fn counter_with_description *)
 let counter_with_description ~name:name ~description:description ~inc:inc ~tags:tags () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/client.rs" ~name:"counter_with_description" ~params:[("name", name); ("description", description); ("inc", inc); ("tags", tags)] ~literals:[] ~numbers:[] ~calls:["record_if_active"; "counter"]
+  Codex_provider_feedback_metrics_root_semantics.counter_with_description_json ~name ~description ~inc ~tags
 
 (* otel/src/metrics/client.rs: fn disable_global_recording *)
 let disable_global_recording  () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/client.rs" ~name:"disable_global_recording" ~params:[] ~literals:[] ~numbers:[] ~calls:["disable"]
+  Codex_provider_feedback_metrics_root_semantics.disable_global_recording_json ()
 
 (* otel/src/metrics/client.rs: fn gauge_with_description *)
 let gauge_with_description ~name:name ~description:description ~value:value ~tags:tags () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/client.rs" ~name:"gauge_with_description" ~params:[("name", name); ("description", description); ("value", value); ("tags", tags)] ~literals:[] ~numbers:[] ~calls:["record_if_active"; "gauge"]
+  Codex_provider_feedback_metrics_root_semantics.gauge_with_description_json ~name ~description ~value ~tags
 
 (* otel/src/metrics/client.rs: fn new_with_exporters *)
 let new_with_exporters ~config:config () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/client.rs" ~name:"new_with_exporters" ~params:[("config", config)] ~literals:["OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE"; "macos"] ~numbers:["4"; "1.2"] ~calls:["validate_tags"; "validate_resource_attributes"; "map_err"; "to_string"; "is_some"; "with_capacity"; "push"; "new"; "extend"; "os_resource_attributes"; "merge_resource_attributes"; "builder"]
+  Codex_provider_feedback_metrics_root_semantics.new_with_exporters_json ~config
 
 (* otel/src/metrics/client.rs: fn record_duration_ms_f64 *)
 let record_duration_ms_f64 ~name:name ~duration_ms:duration_ms ~tags:tags () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/client.rs" ~name:"record_duration_ms_f64" ~params:[("name", name); ("duration_ms", duration_ms); ("tags", tags)] ~literals:[] ~numbers:[] ~calls:["record_if_active"; "duration_histogram"]
+  Codex_provider_feedback_metrics_root_semantics.record_duration_ms_f64_json ~name ~duration_ms ~tags
 
 (* otel/src/metrics/client.rs: fn record_duration_seconds_with_description *)
 let record_duration_seconds_with_description ~name:name ~description:description ~duration:duration ~tags:tags () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/client.rs" ~name:"record_duration_seconds_with_description" ~params:[("name", name); ("description", description); ("duration", duration); ("tags", tags)] ~literals:[] ~numbers:[] ~calls:["record_if_active"; "duration_histogram"; "as_secs_f64"]
+  Codex_provider_feedback_metrics_root_semantics.record_duration_seconds_with_description_json ~name ~description ~duration ~tags
 
 (* otel/src/metrics/client.rs: fn register_observable_gauge_with_description *)
 let register_observable_gauge_with_description ~name:name ~description:description ~observe:observe () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/client.rs" ~name:"register_observable_gauge_with_description" ~params:[("name", name); ("description", description); ("observe", observe)] ~literals:[] ~numbers:[] ~calls:["record_if_active"; "register_observable_gauge"]
+  Codex_provider_feedback_metrics_root_semantics.register_observable_gauge_with_description_json ~name ~description ~observe
 
 (* otel/src/metrics/client/histograms.rs: enum HistogramExporter *)
 type histogram_exporter =
@@ -1067,7 +1069,7 @@ let versioned_histogram_make ~original ~v2 () = Codex_json.Obj [("original", ori
 
 (* otel/src/metrics/client/histograms.rs: fn with_v2_reader *)
 let with_v2_reader ~exporter:exporter ~resource:resource ~interval:interval () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/client/histograms.rs" ~name:"with_v2_reader" ~params:[("exporter", exporter); ("resource", resource); ("interval", interval)] ~literals:[] ~numbers:["160"; "20"] ~calls:["new"; "periodic_reader"; "clone"; "builder"; "with_resource"; "with_reader"; "with_view"; "with_aggregation"; "build"; "ok"; "meter"]
+  Codex_provider_feedback_metrics_root_semantics.with_v2_reader_json ~exporter ~resource ~interval
 
 (* otel/src/metrics/config.rs: struct MetricsConfig *)
 type metrics_config = {
@@ -1112,7 +1114,7 @@ let metrics_error_variants = ["OperationMetadataTooLarge"; "EmptyMetricName"; "I
 
 (* otel/src/metrics/runtime_metrics.rs: fn from_snapshot *)
 let from_snapshot ~snapshot:snapshot () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/runtime_metrics.rs" ~name:"from_snapshot" ~params:[("snapshot", snapshot)] ~literals:[] ~numbers:[] ~calls:["sum_counter"; "sum_histogram_ms"; "sum_histogram_f64"]
+  Codex_provider_feedback_metrics_root_semantics.from_snapshot_json ~snapshot
 
 (* otel/src/metrics/validation.rs: fn validate_metric_name *)
 let validate_metric_name ~name:name () =
@@ -1122,11 +1124,11 @@ let validate_metric_name ~name:name () =
 
 (* otel/src/metrics/validation.rs: fn validate_tag_key *)
 let validate_tag_key ~key:key () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/validation.rs" ~name:"validate_tag_key" ~params:[("key", key)] ~literals:["tag key"] ~numbers:[] ~calls:["validate_tag_component"]
+  Codex_provider_feedback_metrics_root_semantics.validate_tag_key_json ~key
 
 (* otel/src/metrics/validation.rs: fn validate_tag_value *)
 let validate_tag_value ~value:value () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/validation.rs" ~name:"validate_tag_value" ~params:[("value", value)] ~literals:["tag value"] ~numbers:[] ~calls:["validate_tag_component"; "is_tag_key_char"]
+  Codex_provider_feedback_metrics_root_semantics.validate_tag_value_json ~value
 
 (* otel/src/metrics/validation.rs: fn validate_tags *)
 let validate_tags ~tags:tags () =

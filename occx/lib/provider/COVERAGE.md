@@ -4718,3 +4718,96 @@ Codex_provider_shallow_semantics, revocable_token /
 selected_workspace_tokens typed bodies already in
 Codex_auth_modes / Codex_saved_accounts; nothing replaced.
 ococ overlap unchanged.
+
+## Completeness deepening round 10: analytics client + feedback/metrics root supply (2026-12-24)
+
+Semantic deepening: two new modules (semantic names, each
+<=2000 lines: codex_provider_analytics_client_root_semantics
+1,988, codex_provider_feedback_metrics_root_semantics 1,740)
+transcribe the analytics-client / feedback / otel-metrics
+root-supply shallow surface the generic engine only pinned in
+codex_provider_surface_telemetry and
+codex_provider_census_analytics, 93 registry entries (67 + 26).
+AnalyticsEventsDestination from_base_url (ChatgptBaseUrl
+resolve incl. FedRAMP api-key arm, capture-file debug arm with
+verbatim initialize/enabled logs, openai-organization/project
+header allowlist), url_for_auth, analytics_capture append plan
+(create+append 0o600, InvalidData arm); constructors
+new_with_event_transport / new_with_runtime (runtime-auth
+filter via classify_openai_api_url, analytics_enabled gate,
+queue 256 / timeout 10s / flush 25s constants);
+update_thread_product_sku Set/Clear with generation bump +
+queue_drop report on try_send failure; should_enqueue_app_used
+(no-connector bypass) / should_enqueue_plugin_used (clear at
+4096 before id resolution, PluginId as_key or remote id);
+track_plugin_measurements guard ladder (100-row cap, identifier
+grammar, row retain), empty skill-invocation/app-mention drops,
+app/plugin-used dedupe admission, guardian-review event_params
+(outcome-gated response id, whole-second stamps, tool_call_count
+None), collab started-InProgress/completed pair, guardian
+session-event conversion (turn synthesize, error blanking,
+tracked-tool-item gate), notification allowlist with realtime
+started/closed/handoff arms, response variant + serializable
+gate, and every remaining track_* fact construction verbatim;
+events metadata (artifact operation, guardian result
+without/from session, app/plugin/hook metadata with install-
+telemetry flatten and hook name/source/status normalization,
+compaction voice_session_id None / goal params, runtime
+metadata, subagent thread-started + source kind), facts
+build_track_events_context, reducer tracked_tool_item_id /
+normalize_path_for_skill_id, accepted-lines repo hash
+(canonicalize_git_remote_url本体, origin-first), event_transport
+retain_http_events (select/publish/Http-vs-Handled, prepare
+failure warning).  Feedback: daemon_log_attachments (suffix-
+major, legacy fallback break, symlink/non-regular rejection,
+256KiB tail, NotFound silent vs verbatim warning; real disk arm
+plus supplied-state arm), diagnostics collect_from_pairs /
+attachment_text, guardian review-record retention (64/8/8MiB
+caps, per-thread + global eviction, snapshot jsonl +
+most-recent thread order, 250ms persist fallback warning),
+request-tag emission (debug fields, auth-env presence fields),
+make_writer / logger_layer (TRACE default + verbatim target
+caps) / metadata_layer, read_rollout_attachment ladder
+(undecodable raw .zst fallback, custom-archive exact-bytes
+fallback, size/growth gates, content-type arms), snapshot
+refresh_logs / with_feedback_diagnostics.  Metrics:
+counter/gauge/duration/observable admission in upstream
+validation order (name, negative counter, attributes merge,
+statsig-disabled skip, instrument key), analytics-consent gate,
+new_with_exporters (validate tags/resource, service.version/env/
+os attributes, merge suppression for Statsig/None, temporality
+preference, macOS rustls transport arm, OTLP grpc/http exporter
+arms, catalog-lookups registration), with_v2_reader
+(Base2ExponentialHistogram 160/20, v2 name grammar),
+runtime-metrics from_snapshot aggregation, session log_request
+record_api_request defaults, catalog dispatch_target, tag
+validation wording, global-recording disable transitions.
+All 93 telemetry/census_analytics generic functions now delegate
+here instead of the generic engine; both files carry zero
+generic-engine bodies.  Missing remains 0: no registry entry was
+removed or renamed, counts unchanged (167 / 131).
+
+Verification: TMPDIR=~/workspace/occx-tmp dune build -j 2
+(provider selftest target, separate build dir under
+~/workspace/occx-tmp because parallel tracks held the shared
+_build lock) passes; codex_provider_selftest 260 checks pass
+(6 new analytics-client / feedback-metrics checks).  Remaining
+shallow surface: 314 registered functions in the other
+surface/census files still run through the generic engine as
+computed plans (cloud 64, otel 46, api 42, surface_login 35,
+plugin 33, census_media_plugin 33, census_api 26, census_cloud
+24, surface_backend 11); struct/enum field types remain
+Codex_json.t at the JSON boundary; live effects (queue worker,
+HTTP sends, git probes, SDK exporters, DB persistence) remain
+decisions over supplied state, and credential values cross the
+JSON boundary by presence/shape only (proxy env values and
+exporter header values redacted at the adapter; typed
+collect_from_pairs keeps upstream verbatim values in-process).
+Overlap registered only: fingerprint_hash /
+accepted_line_fingerprint_event_requests / validate_tag_* /
+dispatch_target / sanitize + resource-attribute helpers reused
+from Codex_provider_shallow_semantics, classify_openai_api_url
+from Codex_http_client, originator from Codex_auth, ring buffer
++ request-tag snapshot + attachment content type from
+Codex_sentry_feedback; nothing replaced.  ococ overlap
+unchanged.

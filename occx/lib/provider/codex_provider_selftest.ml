@@ -5341,6 +5341,215 @@ let () =
             [ ("allowed_login_methods",
                J.arr [ J.str "api"; J.str "chatgpt" ]) ]);
 
+  check "analytics client destination and constructors"
+    (let module T = P.Codex_provider_analytics_client_root_semantics in
+     T.destination_url_for_auth
+       (fst
+          (T.destination_from_base_url T.Base_default []
+             ~debug_assertions:false ~capture_file:None
+             ~capture_initialize_error:None))
+       ~is_api_key_auth:true ~is_fedramp_account:true
+     = Some "https://gov.chatgpt.com/backend-api/codex/analytics-events/events"
+     && (let dest, _ =
+           T.destination_from_base_url
+             (T.Base_configured "https://example.com/")
+             [ ("OpenAI-Organization", "org-1");
+               ("authorization", "Bearer x");
+               ("openai-project", "proj-1") ]
+             ~debug_assertions:false ~capture_file:None
+             ~capture_initialize_error:None
+         in
+         match dest with
+         | T.Destination_http { api_key_headers; _ } ->
+             api_key_headers
+             = [ ("openai-organization", "org-1");
+                 ("openai-project", "proj-1") ]
+         | T.Destination_capture_file _ -> false)
+     && not
+          (T.runtime_auth_kept
+             (T.Base_configured "https://example.com") true)
+     && T.runtime_auth_kept
+          (T.Base_configured "https://api.openai.com") true
+     && T.codex_provider_analytics_client_root_registry_count = 67);
+  check "analytics client dedupe measurements and queue drop"
+    (let module T = P.Codex_provider_analytics_client_root_semantics in
+     let tracking =
+       J.obj [ ("turn_id", J.str "turn-1") ]
+     in
+     let app = J.obj [ ("connector_id", J.str "conn-1") ] in
+     let client, first =
+       T.should_enqueue_app_used T.client_default ~tracking ~app
+     in
+     let _, second = T.should_enqueue_app_used client ~tracking ~app in
+     let _, no_connector =
+       T.should_enqueue_app_used client ~tracking ~app:(J.obj [])
+     in
+     first && not second && no_connector
+     && T.valid_plugin_measurement_identifier "abc_123"
+     && not (T.valid_plugin_measurement_identifier "Abc")
+     && not (T.valid_plugin_measurement_identifier "1abc")
+     && (let dropped =
+           T.update_thread_product_sku_decision T.client_default
+             ~thread_id:"thread-1" ~update:(J.str "sku")
+             ~send_error:(Some "full")
+         in
+         J.get_string "reason" dropped = Some "queue_drop"
+         && (match J.get "client" dropped with
+             | Some client ->
+                 J.get_int64 "product_generation" client = Some 1L
+             | None -> false)));
+  check "analytics events metadata guardian and delegation"
+    (let module T = P.Codex_provider_analytics_client_root_semantics in
+     T.canonicalize_git_remote_url "git@github.com:OpenAI/Codex.git"
+     = Some "github.com/openai/codex"
+     && T.canonicalize_git_remote_url "https://token@example.com/Owner/Repo/"
+        = Some "example.com/Owner/Repo"
+     && T.subagent_source_name (J.obj [ ("variant", J.str "ThreadSpawn") ])
+        = "thread_spawn"
+     && J.get_string "decision" T.guardian_result_without_session
+        = Some "Denied"
+     && T.tracked_tool_item_id
+          (J.obj
+             [ ("variant", J.str "CommandExecution");
+               ("id", J.str "item-1") ])
+        = Some "item-1"
+     && T.tracked_tool_item_id
+          (J.obj [ ("variant", J.str "AgentMessage"); ("id", J.str "m") ])
+        = None
+     && (let meta =
+           T.codex_plugin_metadata
+             (J.obj
+                [ ( "plugin_id",
+                    J.obj
+                      [ ("plugin_name", J.str "plug");
+                        ("marketplace_name", J.str "market") ] );
+                  ("remote_plugin_id", J.Null);
+                  ("capability_summary", J.Null) ])
+         in
+         J.get_string "plugin_id" meta = Some "plug@market"
+         && J.get "has_skills" meta = Some J.Null)
+     && (let delegated =
+           P.Codex_provider_surface_telemetry.track_compaction
+             ~event:(J.obj [ ("x", J.int 1) ]) ()
+         in
+         J.get_bool "enqueued" delegated = Some true));
+  check "feedback daemon diagnostics and guardian retention"
+    (let module T = P.Codex_provider_feedback_metrics_root_semantics in
+     let diagnostics =
+       T.collect_diagnostics_from_pairs
+         [ ("HTTPS_PROXY", "https://proxy.example:443");
+           ("http_proxy", "proxy.example:8080") ]
+     in
+     T.attachment_text_of_diagnostics diagnostics
+     = Some
+         "Connectivity diagnostics\n\n- Proxy environment variables are \
+          set and may affect connectivity.\n  - http_proxy = \
+          proxy.example:8080\n  - HTTPS_PROXY = \
+          https://proxy.example:443"
+     && T.attachment_text_of_diagnostics [] = None
+     && (let state =
+           List.fold_left T.review_records_push T.review_records_empty
+             (List.init 9 (fun i ->
+                  { T.record_id = string_of_int i;
+                    thread_id = "thread-1";
+                    record = "{}" }))
+         in
+         List.length state.records = 8 && state.discarded_records = 1)
+     && (let result =
+           T.daemon_log_attachments_of_states ~codex_home:"/home/x"
+             ~states:
+               [ ( "daemon-updater.stderr.log",
+                   { T.symlink_is_file = true; is_file = true; len = 3;
+                     buffer = "log"; error_kind = None } );
+                 ( "app-server-updater.stderr.log",
+                   { T.symlink_is_file = true; is_file = true; len = 5;
+                     buffer = "other"; error_kind = None } ) ]
+         in
+         match J.get "attachments" result with
+         | Some (J.Arr [ one ]) ->
+             J.get_string "filename" one
+             = Some "daemon-updater.stderr.log"
+         | _ -> false));
+  check "metrics admission consent and validation order"
+    (let module T = P.Codex_provider_feedback_metrics_root_semantics in
+     let statsig_client =
+       { T.metrics_client_default with
+         statsig_settings_present = true;
+         disabled_metrics = T.statsig_disabled_metrics }
+     in
+     (let skipped =
+        T.counter_with_analytics_consent_decision statsig_client
+          ~name:"codex.tool.call" ~inc:1L ~tags:[] ~analytics_enabled:false
+      in
+      J.get_string "reason" skipped = Some "analytics_consent_disabled")
+     && (let disabled =
+           T.counter_decision statsig_client ~name:"codex.tool.call"
+             ~description:None ~inc:1L ~tags:[]
+         in
+         J.get_string "reason" disabled = Some "statsig_disabled_metric")
+     && (let negative =
+           T.counter_decision T.metrics_client_default ~name:"codex.x"
+             ~description:None ~inc:(-1L) ~tags:[ ("bad key", "v") ]
+         in
+         match J.get "error" negative with
+         | Some e ->
+             J.get_string "variant" e = Some "NegativeCounterIncrement"
+         | None -> false)
+     && (let recorded =
+           T.gauge_decision
+             { T.metrics_client_default with
+               default_tags = [ ("env", "prod") ] }
+             ~name:"codex.gauge" ~description:None ~value:3L
+             ~tags:[ ("env", "dev") ]
+         in
+         match J.get "recorded" recorded with
+         | Some r -> (
+             match J.get "attributes" r with
+             | Some attrs -> J.get_string "env" attrs = Some "dev"
+             | None -> false)
+         | None -> false));
+  check "metrics construction snapshot and delegation"
+    (let module T = P.Codex_provider_feedback_metrics_root_semantics in
+     T.v2_histogram_name "codex.tool.call.duration_ms"
+     = "codex.tool.call.v2.duration_ms"
+     && T.v2_histogram_name "goal_duration_seconds"
+        = "goal_v2_duration_seconds"
+     && T.otlp_metrics_temporality "OtlpHttp" (Some "Cumulative")
+        = "Cumulative"
+     && T.otlp_metrics_temporality "Statsig" (Some "cumulative") = "Delta"
+     && (let summary =
+           T.from_snapshot_decision
+             (J.obj
+                [ ( "metrics",
+                    J.arr
+                      [ J.obj
+                          [ ("name", J.str "codex.tool.call");
+                            ("kind", J.str "sum_u64");
+                            ( "data_points",
+                              J.arr
+                                [ J.obj [ ("value", J.int 2) ];
+                                  J.obj [ ("value", J.int 3) ] ] ) ];
+                        J.obj
+                          [ ( "name",
+                              J.str "codex.tool.call.duration_ms" );
+                            ("kind", J.str "histogram_f64");
+                            ( "data_points",
+                              J.arr
+                                [ J.obj [ ("sum", J.float 10.4) ] ] ) ]
+                      ] ) ])
+         in
+         match J.get "tool_calls" summary with
+         | Some totals ->
+             J.get_int64 "count" totals = Some 5L
+             && J.get_int64 "duration_ms" totals = Some 10L
+         | None -> false)
+     && T.codex_provider_feedback_metrics_root_registry_count = 26
+     && (let delegated =
+           P.Codex_provider_census_analytics.validate_tag_value
+             ~value:(J.str "a:b/c+d") ()
+         in
+         J.get_bool "ok" delegated = Some true));
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

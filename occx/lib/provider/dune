@@ -139,7 +139,9 @@
   codex_provider_http_root_tls_execution_semantics
   codex_provider_aws_keyring_websocket_root_semantics
   codex_provider_auth_manager_root_semantics
-  codex_provider_auth_storage_provider_root_semantics))
+  codex_provider_auth_storage_provider_root_semantics
+  codex_provider_analytics_client_root_semantics
+  codex_provider_feedback_metrics_root_semantics))
 
 (executable
  (name codex_provider_selftest)
