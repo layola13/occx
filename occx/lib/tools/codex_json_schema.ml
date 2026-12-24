@@ -372,7 +372,7 @@ let ensure_default_children fields schema_types =
 let has_composition_keyword fields =
   List.exists (obj_mem fields) composition_schema_keys
 
-let is_number = function Json.Int _ | Json.Float _ -> true | _ -> false
+let is_number = Json.is_number
 
 (* Returns (sanitized value, hints with paths relative to it). *)
 let rec sanitize_json_schema value =

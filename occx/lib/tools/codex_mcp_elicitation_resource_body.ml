@@ -179,7 +179,8 @@ let cancelled_response ~user_verification reason =
       (if user_verification then
          Some
            (Json.Object
-              [ ("reason", Json.String (verification_reason_name reason)) ])
+              [ ("openai/userVerificationReason",
+                 Json.String (verification_reason_name reason)) ])
        else None);
   }
 

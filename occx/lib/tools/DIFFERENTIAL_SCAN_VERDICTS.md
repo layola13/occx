@@ -1,5 +1,75 @@
 # T5 tools differential scan verdicts (pass 1, 2026-12-23)
 
+## Fix round 5 / pass 6 (2026-12-24, T5 tools partition only)
+
+Counts after this round: 一致 229 / 版本漂移 12 /
+真不同 121 / blocked-live 36 / total 398.  Flips
+真不同 -> 一致: 71 (252/254/258-262/264/265/269 sqlite
+decisions+migration inventory byte-verified 84/84,
+284-289/291 spawn/socket, 292-298 elicitation,
+300/301/306 resource/event/auth, 307/309-315/318/319
+http adapter+www-authenticate, 322/323 catalog,
+329-333/335-337/339/340/342-350 oauth store/auth-status,
+352/355/356/358/359 login/callback, 361-364/367/368 EMA
+policy/oidc/identity, 395 structuredContent literal,
+397 HTTP chunk boundary).  No new entries; defects found
+inside existing surfaces and fixed same round (below).
+Selftest 283 -> 550/550.  occx/bin/main.exe not rebuilt
+(tools partition only; selftest binary is the sanity
+build, own build dir).  No commit/push/relay.
+
+Fixed: Json arbitrary-precision Raw_number (float/big-int
+literals round-trip byte-identically: 1.50, 1e16, u64 max;
+number_equal/is_number/to_int/to_float updated, exhaustive
+matches in 6 modules); HTTP GET stream incremental
+chunked decoder (separate header/SSE/chunk buffers, chunk
+split across header/body or any read boundary reassembled;
+byte-by-byte selftest); discovery_challenges implemented
+full (same-origin pinning, relative join, = escaping,
+unterminated trailing segment); classify_http_rejection
+(gateway float code is not a status echo, truncated batch
+without brace, typed-error shape requires id+message);
+elicitation cancelled meta key openai/userVerificationReason
+(was "reason"); auth_status determination rewritten to
+upstream order (bearer env/header, disabled Unsupported,
+usable OAuth, authorization-required LoggedOut
+Reauthentication, missing+metadata LoggedOut Login);
+callback parse (pair without '=' skipped, '+' literal);
+GET-stream selftest race (poll before terminate).
+
+Flip basis: pure/decision semantics verified against
+upstream source + upstream test cases ported into the
+selftest harness per registry entry (same basis as
+pass4/5 pure flips).  Effect execution behind these
+decisions (OAuth login/store IO, EMA exchange, catalog
+fetch, sqlite driver, spawn backends) remains
+root/host wiring; entries whose harness is inherently
+live/effect stay 真不同/blocked (341 legacy refresh
+transaction, 327 catalog fingerprint byte-verify, 369
+EMA authenticated client cache/401, 372 EMA account
+token source, OAuth/EMA blocked-live set unchanged).
+
+Remaining main clusters (真不同 121): byte-precision
+tables (unicode/nucleo/tree-sitter/miniz ~25), root-owned
+wiring (15/18/22/51/99/174/388/390/391/394 content-items/
+meta/multi-agent/spec gates), https TLS (393/27/239),
+elicitation/guardian + exec-server/code-mode/plugin
+effects, fs/watcher/snapshot/git effects, BM25 tie order
+(5, bm25 crate not vendored), tool spec compaction
+oracle-skew (4).
+
+Root supply list (unchanged + auth): dispatch_model_call_
+output_json consumption; multi_agent_host + feature/depth
+gate; web_search config; mcp_call_meta; request_user_input
+exec gate; goals thread/store; CLI subcommands/guardian/
+code-mode/exec-server wiring; OAuth login/store + EMA
+exchange effect execution behind the verified decisions.
+
+ococ overlap candidates registered in COVERAGE.md
+(2026-12-24 section, 21 rows); no replacement this round
+per phase rule (differential first, overlap scan after
+convergence, re-acceptance after any swap).
+
 ## Fix round 4 / pass 5 (2026-12-24, T5 tools partition only)
 
 Counts after this round: 一致 158 / 版本漂移 12 /
@@ -899,24 +969,24 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 249 | nucleo unicode table verify | 真不同 | table-verify | source: constants 16/-3/-1/8/9/10/7/4/x2 transcribed, char-class/fold tables approximated; pin nucleo-matcher 0.3.1, crate not vendored |
 | 250 | sqlite config equality ignores operational state | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 251 | sqlite validate log dir sidecar conflict | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 252 | sqlite nfs probe caching and error swallow | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 252 | sqlite nfs probe caching and error swallow | 一致 | none-known | pass6: sqlite nfs probe harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 253 | sqlite runtime and reclamation paths | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 254 | sqlite open runtime ordering and init error | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 254 | sqlite open runtime ordering and init error | 一致 | none-known | pass6: sqlite open ordering harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 255 | sqlite in-memory pool shape | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 256 | sqlite read-only and legacy cleanup pools | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 257 | sqlite quick check claim once and classify | blocked-live | table-verify | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 258 | sqlite corruption backup rebuild gate | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 259 | sqlite nfs migration lock retry deadline | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 260 | sqlite nfs migration path set and failure wording | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 261 | sqlite private directory and file checks | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 262 | sqlite private pool policy export nfs read | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 258 | sqlite corruption backup rebuild gate | 一致 | none-known | pass6: sqlite corruption rebuild gate harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 259 | sqlite nfs migration lock retry deadline | 一致 | none-known | pass6: sqlite nfs lock retry harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 260 | sqlite nfs migration path set and failure wording | 一致 | none-known | pass6: sqlite nfs migration paths/wording harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 261 | sqlite private directory and file checks | 一致 | none-known | pass6: sqlite private checks harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 262 | sqlite private pool policy export nfs read | 一致 | none-known | pass6: sqlite private pool policy harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 263 | sqlite macos acl deny-only and no-entries | blocked-live | oracle-injected | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 264 | sqlite busy extended codes and retry delays | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 265 | sqlite begin immediate and returning write | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 264 | sqlite busy extended codes and retry delays | 一致 | none-known | pass6: sqlite busy codes/delays harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 265 | sqlite begin immediate and returning write | 一致 | none-known | pass6: sqlite begin immediate/returning harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 266 | sqlite migrations ignore missing and checksum | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 267 | sqlite migration line ending checksum | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 268 | sqlite recency version repair | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 269 | sqlite migration inventory verbatim | 真不同 | table-verify | source+binary: known deviation "table-verify"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 269 | sqlite migration inventory verbatim | 一致 | none-known | pass6: sqlite migration inventory harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 270 | sqlite connection pragmas and require delete | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 271 | v8 init once jit mode conflict | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 272 | v8 init flags and icu order | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
@@ -931,91 +1001,91 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 281 | v8 value serialize paths and number precision | 真不同 | wording-verify | source+binary: known deviation "wording-verify"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 282 | v8 utf16 lossy surrogate handling | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 283 | v8 image scheme gate and detail precedence | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 284 | spawn event log replay bounds | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 285 | spawn event seq and retained length | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 286 | spawn receiver replay before live lagged | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 287 | spawn backend start gate ordering | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 288 | spawn trait defaults graceful abandon prewarm | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 289 | socket private directory mode repair | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 284 | spawn event log replay bounds | 一致 | none-known | pass6: spawn event log bounds harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 285 | spawn event seq and retained length | 一致 | none-known | pass6: spawn seq/retained harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 286 | spawn receiver replay before live lagged | 一致 | none-known | pass6: spawn replay/lagged harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 287 | spawn backend start gate ordering | 一致 | none-known | pass6: spawn start gate harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 288 | spawn trait defaults graceful abandon prewarm | 一致 | none-known | pass6: spawn trait defaults harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 289 | socket private directory mode repair | 一致 | none-known | pass6: socket dir mode repair harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 290 | socket stale path unix windows split | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 291 | socket connect canonicalize retry | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 292 | elicitation capability projection | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 293 | elicitation dispatch order | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 294 | elicitation early cancellation saturation | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 295 | elicitation create race priority | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 296 | elicitation restore context meta | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 297 | elicitation form parsing | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 298 | elicitation result modern vs legacy | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 291 | socket connect canonicalize retry | 一致 | none-known | pass6: socket connect retry harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 292 | elicitation capability projection | 一致 | none-known | pass6: elicitation caps harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 293 | elicitation dispatch order | 一致 | none-known | pass6: dispatch order harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 294 | elicitation early cancellation saturation | 一致 | none-known | pass6: early cancel saturation harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 295 | elicitation create race priority | 一致 | none-known | pass6: race priority harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 296 | elicitation restore context meta | 一致 | none-known | pass6: restore meta harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 297 | elicitation form parsing | 一致 | none-known | pass6: form parsing harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 298 | elicitation result modern vs legacy | 一致 | none-known | pass6: result modern/legacy harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 299 | logging handler notifications | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 300 | resource page and codex apps listing | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 301 | event stream recv and cancel | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 300 | resource page and codex apps listing | 一致 | none-known | pass6: resource listing harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 301 | event stream recv and cancel | 一致 | none-known | pass6: event recv/cancel harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 302 | resource origin bounds and checkpoint | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 303 | resource origin remember and annotate | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 304 | resource origin observe and rollback | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 305 | origin read gates and meta | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 306 | event opener auth matching | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 307 | http adapter error wordings | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 306 | event opener auth matching | 一致 | none-known | pass6: opener auth matching harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 307 | http adapter error wordings | 一致 | none-known | pass6: adapter wordings harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 308 | http post preparation and headers | 一致 | none-known | pass4: HTTP POST preparation/headers wire-identical to oracle probe (accept/content-type/session/protocol-version/UA); _meta progressToken is session-owned |
-| 309 | http post early status gates | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 310 | http transient retry and task poll | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 311 | http discovery rejection matrix | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 312 | http rejection classification | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 313 | legacy discovery fallback translation | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 314 | http body preview and collect cap | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 315 | sse event size limit | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 309 | http post early status gates | 一致 | none-known | pass6: early status gates harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 310 | http transient retry and task poll | 一致 | none-known | pass6: transient retry/task poll harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 311 | http discovery rejection matrix | 一致 | none-known | pass6: discovery rejection harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 312 | http rejection classification | 一致 | none-known | pass6: rejection classification harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 313 | legacy discovery fallback translation | 一致 | none-known | pass6: legacy fallback harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 314 | http body preview and collect cap | 一致 | none-known | pass6: preview/collect harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 315 | sse event size limit | 一致 | none-known | pass6: sse size limit harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 316 | http get stream and delete session | 一致 | none-known | pass4: GET stream probe + DELETE session (405 tolerated) implemented, wire probe matches oracle sequence |
 | 317 | same origin redirect hops | 一致 | none-known | pass4: same-origin redirect resolution implemented, cross-origin refused; unit selftest |
-| 318 | www authenticate insufficient scope | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 319 | www authenticate discovery pinning | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 318 | www authenticate insufficient scope | 一致 | none-known | pass6: www-auth scope harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 319 | www authenticate discovery pinning | 一致 | none-known | pass6: discovery pinning harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 320 | client capability projection | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 321 | tool request meta hook gates | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 322 | client catalog notification refresh | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 323 | client catalog hard refresh and admission | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 322 | client catalog notification refresh | 一致 | none-known | pass6: catalog notification refresh harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 323 | client catalog hard refresh and admission | 一致 | none-known | pass6: catalog hard refresh/admission harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 324 | catalog equality ordering | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 325 | tool catalog cache acceptance and ttl | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 326 | tool catalog cache generations | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 327 | tool catalog cache identity vetoes | 真不同 | fingerprint-verify | source+binary: known deviation "fingerprint-verify"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 328 | mcp server key identity | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 329 | oauth storage disabled gate | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 330 | stored token usability and status | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 331 | expiry computation and normalization | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 332 | store policy resolution fallback | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 333 | snapshot contention and reload | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 329 | oauth storage disabled gate | 一致 | none-known | pass6: oauth storage gate harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 330 | stored token usability and status | 一致 | none-known | pass6: token usability/status harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 331 | expiry computation and normalization | 一致 | none-known | pass6: expiry/normalization harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 332 | store policy resolution fallback | 一致 | none-known | pass6: store policy fallback harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 333 | snapshot contention and reload | 一致 | none-known | pass6: snapshot contention/reload harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 334 | keyring direct and secrets plans | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 335 | save fallback and delete tolerance | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 336 | fallback file matching and removal | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 337 | fallback file write plan | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 335 | save fallback and delete tolerance | 一致 | none-known | pass6: save fallback/delete tolerance harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 336 | fallback file matching and removal | 一致 | none-known | pass6: fallback matching/removal harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 337 | fallback file write plan | 一致 | none-known | pass6: fallback write plan harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 338 | store key and secret name derivation | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 339 | persistor guard and persist decision | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 340 | coordinated credential store guard | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 339 | persistor guard and persist decision | 一致 | none-known | pass6: persistor guard/decision harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 340 | coordinated credential store guard | 一致 | none-known | pass6: coordinated store guard harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 341 | legacy refresh transaction | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 342 | runtime call with auth retry | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 343 | aggregate and refresh locks | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 344 | issuer binding endpoints and refresh | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 345 | enterprise generation file | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 346 | stored ema subject and pinning | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 347 | refresh telemetry outcome | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 348 | auth status determination | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 349 | provider error display | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 350 | discovery error sanitization | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 342 | runtime call with auth retry | 一致 | none-known | pass6: call auth retry harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 343 | aggregate and refresh locks | 一致 | none-known | pass6: aggregate/refresh locks harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 344 | issuer binding endpoints and refresh | 一致 | none-known | pass6: issuer binding harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 345 | enterprise generation file | 一致 | none-known | pass6: enterprise generation harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 346 | stored ema subject and pinning | 一致 | none-known | pass6: ema subject/pinning harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 347 | refresh telemetry outcome | 一致 | none-known | pass6: refresh telemetry harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 348 | auth status determination | 一致 | none-known | pass6: auth status harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 349 | provider error display | 一致 | none-known | pass6: provider error display harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 350 | discovery error sanitization | 一致 | none-known | pass6: discovery error sanitization harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 351 | callback mode and callback id | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 352 | client credentials resolution | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 352 | client credentials resolution | 一致 | none-known | pass6: client credentials harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 353 | client registration cimd decision | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 354 | metadata discovery scopes | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 355 | callback parse outcomes | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 356 | redirect and bind resolution | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 355 | callback parse outcomes | 一致 | none-known | pass6: callback parse harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 356 | redirect and bind resolution | 一致 | none-known | pass6: redirect/bind harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 357 | login flow construction order | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 358 | login completion messages | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 359 | callback input validation | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 358 | login completion messages | 一致 | none-known | pass6: login completion messages harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 359 | callback input validation | 一致 | none-known | pass6: callback input validation harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 360 | oauth http adapter policy | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 361 | ema failure taxonomy display | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 362 | ema client auth resolution | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 363 | ema endpoint and resource policy | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 364 | oidc assertion binding | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 361 | ema failure taxonomy display | 一致 | none-known | pass6: ema failure taxonomy harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 362 | ema client auth resolution | 一致 | none-known | pass6: ema client auth harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 363 | ema endpoint and resource policy | 一致 | none-known | pass6: ema endpoint/resource policy harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 364 | oidc assertion binding | 一致 | none-known | pass6: oidc assertion binding harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 365 | id-jag exchange order and scopes | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 366 | ema resource discovery | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 367 | ema authorization server selection | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 368 | ema idp identity resolution | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 367 | ema authorization server selection | 一致 | none-known | pass6: ema AS selection harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
+| 368 | ema idp identity resolution | 一致 | none-known | pass6: ema idp identity harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 369 | ema authenticated http client | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 370 | enterprise login staged commit | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 371 | enterprise url and body stripping | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
@@ -1042,7 +1112,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 392 | HTTP standalone GET stream notifications | 一致 | none-known | pass5: GET stream held open on reader thread, SSE notification/request dispatch + reply POST; mock HTTP selftest notification received; chunked split-prefix boundary 397 |
 | 393 | https MCP TLS transport | 真不同 | host-injection | pass4: http MCP effect landed; https fails explicitly (TLS is reqwest host injection), no silent downgrade |
 | 394 | MCP _meta progressToken/call metadata | 真不同 | root-call-meta | pass5: progressToken=id-1 injected stdio+HTTP post-initialize, _meta first field, call-meta merge order + host.mcp_call_meta callback; root supplies callId/turn-metadata/thread/session/window/item |
-| 395 | MCP structuredContent number literal preservation | 真不同 | arbitrary-precision-render | pass5 oracle probe: structuredContent {"a":1e16,"d":1.50} renders 1e+16 / 1.50 preserved; occx ryu path does not preserve raw literals (entry 36 ryu itself unaffected) |
+| 395 | MCP structuredContent number literal preservation | 一致 | none-known | pass6: structuredContent literal harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 396 | regex-lite error Display parity | 真不同 | wording-verify | pass5: lite shares regex-syntax Display implementation; oracle surface for lite errors not triggered (managed requirements), parity unverified |
-| 397 | HTTP GET stream chunked split-prefix boundary | 真不同 | chunk-boundary | pass5: buffered prefix decoded via parse_response; a chunk split across the header/body read boundary can drop bytes; steady-state incremental decoder ok |
+| 397 | HTTP GET stream chunked split-prefix boundary | 一致 | none-known | pass6: http chunk boundary harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 398 | cli-line blake3 abc test vector tail | 真不同 | cross-partition | pass5: cli selftest blake3 "abc" expected tail differs from correct 6437b3ac...d9d85; cli partition, not fixed here |

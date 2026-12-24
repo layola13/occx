@@ -259,8 +259,9 @@ let rec json_equivalent left right =
   | Json.Array left_items, Json.Array right_items ->
       List.length left_items = List.length right_items
       && List.for_all2 json_equivalent left_items right_items
-  | Json.Int left, Json.Float right -> float_of_int left = right
-  | Json.Float left, Json.Int right -> left = float_of_int right
+  | (Json.Int _ | Json.Float _ | Json.Raw_number _),
+    (Json.Int _ | Json.Float _ | Json.Raw_number _) ->
+      Json.number_equal left right
   | _ -> left = right
 
 let is_json_fallback block structured =

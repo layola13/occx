@@ -213,6 +213,18 @@ let rec canonicalize = function
   | Json.Float f when Float.is_integer f && Float.abs f < 9.007199254740992e15
     ->
       Json.Int (int_of_float f)
+  | Json.Raw_number text -> (
+      match Json.to_int_opt (Json.Raw_number text) with
+      | Some i
+        when Float.abs (float_of_int i) < 9.007199254740992e15
+             && (match float_of_string_opt text with
+                 | Some f -> Float.is_integer f
+                 | None -> false) ->
+          Json.Int i
+      | _ -> (
+          match float_of_string_opt text with
+          | Some f -> Json.Float f
+          | None -> Json.Raw_number text))
   | other -> other
 
 let rec json_equal a b =

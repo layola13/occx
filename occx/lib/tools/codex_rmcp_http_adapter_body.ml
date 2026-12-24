@@ -530,10 +530,19 @@ let looks_like_rpc status value =
   || (match Json.member "error" value with
       | Some error -> (
           match Json.member "code" error with
-          | Some (Json.Int code) ->
-              json_member_present "id" value || code <> status
-          | Some (Json.Float _) ->
+          | Some code when Json.is_number code ->
+              (* code.as_u64() != Some(status): only a plain
+                 integer literal equal to the status is a
+                 gateway echo; 404.0 / 1e3 are not as_u64 *)
               json_member_present "id" value
+              || not
+                   (match code with
+                    | Json.Int n -> n = status
+                    | Json.Raw_number text ->
+                        text = string_of_int status
+                    | Json.Float f ->
+                        Float.is_integer f && int_of_float f = status
+                    | _ -> false)
           | _ -> false)
       | None -> false)
 
@@ -546,7 +555,11 @@ let classify_http_rejection ~status body =
   match Json.of_string body with
   | Ok value -> (
       match (Json.member "error" value, Json.member "jsonrpc" value) with
-      | Some error, Some _ -> (
+      | Some error, Some _
+        when json_member_present "id" value
+             && (match Json.member "message" error with
+                 | Some (Json.String _) -> true
+                 | _ -> false) -> (
           match Json.member "code" error with
           | Some (Json.Int code) ->
               Rejection_rpc_error
@@ -563,8 +576,14 @@ let classify_http_rejection ~status body =
   | Error _ ->
       let trimmed = trim body in
       if starts_with "{" trimmed then Rejection_unexpected_rpc
-      else if starts_with "[" trimmed && contains_substring "{" trimmed
-      then Rejection_unexpected_rpc
+      else if
+        starts_with "[" trimmed
+        && (contains_substring "{" trimmed
+           || not (contains_substring "]" trimmed))
+      then
+        (* truncated batch (EOF) or batch containing RPC
+           objects; bracketed plain text stays HTTP *)
+        Rejection_unexpected_rpc
       else Rejection_http
 
 (* ---- legacy discovery fallback ---- *)
@@ -1243,3 +1262,204 @@ let discovery_challenge_render ~is_bearer fields =
           (List.map
              (fun (name, value) -> discovery_field_render name value)
              fields))
+
+(* discovery_challenges (www_authenticate.rs): keep each
+   Bearer challenge separate; only resource_metadata
+   (same-origin http(s), relative joined to the resource)
+   and scope fields survive, re-rendered quoted with
+   backslash/quote/'=' escaped.  A malformed trailing
+   parameter does not hide an earlier complete pointer:
+   split_unquoted_segments drops only the unterminated
+   trailing segment here (completeness is not required). *)
+type url_parts = {
+  url_scheme : string;
+  url_host : string;
+  url_port : int option;
+  url_path_query : string;
+}
+
+let url_default_port = function "http" -> Some 80 | "https" -> Some 443 | _ -> None
+
+let parse_url_parts value =
+  match String.index_opt value ':' with
+  | None -> None
+  | Some colon ->
+      let scheme =
+        String.lowercase_ascii (String.sub value 0 colon)
+      in
+      let rest =
+        String.sub value (colon + 1) (String.length value - colon - 1)
+      in
+      if not (starts_with "//" rest) then None
+      else
+        let rest = String.sub rest 2 (String.length rest - 2) in
+        let authority_end =
+          let rec go i =
+            if i >= String.length rest then i
+            else if rest.[i] = '/' || rest.[i] = '?' || rest.[i] = '#'
+            then i
+            else go (i + 1)
+          in
+          go 0
+        in
+        let authority = String.sub rest 0 authority_end in
+        let path_query =
+          String.sub rest authority_end (String.length rest - authority_end)
+        in
+        let host, port =
+          match String.rindex_opt authority ':' with
+          | Some at -> (
+              match
+                int_of_string_opt
+                  (String.sub authority (at + 1)
+                     (String.length authority - at - 1))
+              with
+              | Some port ->
+                  (String.sub authority 0 at, Some port)
+              | None -> (authority, None))
+          | None -> (authority, None)
+        in
+        if host = "" then None
+        else
+          Some
+            {
+              url_scheme = scheme;
+              url_host = String.lowercase_ascii host;
+              url_port = port;
+              url_path_query =
+                (if path_query = "" then "/" else path_query);
+            }
+
+let url_origin parts =
+  ( parts.url_scheme,
+    parts.url_host,
+    match parts.url_port with
+    | Some _ as port -> port
+    | None -> url_default_port parts.url_scheme )
+
+let url_render parts =
+  let port =
+    match parts.url_port with
+    | Some port when Some port <> url_default_port parts.url_scheme ->
+        ":" ^ string_of_int port
+    | _ -> ""
+  in
+  parts.url_scheme ^ "://" ^ parts.url_host ^ port ^ parts.url_path_query
+
+let url_join resource value =
+  match parse_url_parts value with
+  | Some _ as parsed -> parsed
+  | None ->
+      if starts_with "//" value then
+        parse_url_parts (resource.url_scheme ^ ":" ^ value)
+      else if starts_with "/" value then
+        Some { resource with url_path_query = value }
+      else if value = "" then Some resource
+      else
+        let base_path =
+          match String.index_opt resource.url_path_query '?' with
+          | Some at -> String.sub resource.url_path_query 0 at
+          | None -> resource.url_path_query
+        in
+        let directory =
+          match String.rindex_opt base_path '/' with
+          | Some at -> String.sub base_path 0 (at + 1)
+          | None -> "/"
+        in
+        Some
+          {
+            resource with
+            url_path_query =
+              (if starts_with "?" value then base_path ^ value
+               else directory ^ value);
+          }
+
+let discovery_challenge segments resource =
+  match segments with
+  | [] -> None
+  | first :: _ -> (
+      let scheme =
+        match
+          List.filter (fun part -> part <> "")
+            (String.split_on_char ' ' (trim first))
+        with
+        | scheme :: _ -> scheme
+        | [] -> ""
+      in
+      if not (eq_ignore_case scheme "Bearer") then None
+      else
+        let fields =
+          List.filter_map
+            (fun segment ->
+              match String.index_opt segment '=' with
+              | None -> None
+              | Some eq -> (
+                  let key = String.sub segment 0 eq in
+                  let name =
+                    match
+                      List.filter (fun part -> part <> "")
+                        (String.split_on_char ' ' (trim key))
+                    with
+                    | [] -> None
+                    | parts -> Some (List.nth parts (List.length parts - 1))
+                  in
+                  let raw =
+                    trim
+                      (String.sub segment (eq + 1)
+                         (String.length segment - eq - 1))
+                  in
+                  let value =
+                    if starts_with "\"" raw then
+                      parse_auth_param_value raw
+                    else
+                      match
+                        List.filter (fun part -> part <> "")
+                          (String.split_on_char ' ' raw)
+                      with
+                      | token :: _ -> Some token
+                      | [] -> None
+                  in
+                  match (name, value) with
+                  | Some name, Some value
+                    when eq_ignore_case name "resource_metadata" -> (
+                      let value = trim value in
+                      match url_join resource value with
+                      | Some url
+                        when value <> ""
+                             && (url.url_scheme = "http"
+                                || url.url_scheme = "https")
+                             && url_origin url = url_origin resource ->
+                          Some
+                            (discovery_field_render name (url_render url))
+                      | _ -> None)
+                  | Some name, Some value
+                    when eq_ignore_case name "scope" ->
+                      Some (discovery_field_render name value)
+                  | _ -> None))
+            segments
+        in
+        if fields = [] then None
+        else Some ("Bearer " ^ String.concat ", " fields))
+
+let discovery_challenges header ~resource =
+  match parse_url_parts resource with
+  | None -> []
+  | Some resource ->
+      let segments, _complete = split_unquoted_segments header in
+      (* chunk_by: a new challenge starts at a segment that
+         is neither blank nor an auth-param *)
+      let groups =
+        List.fold_left
+          (fun groups segment ->
+            if trim segment = "" || parse_auth_param segment <> None
+            then
+              match groups with
+              | [] -> [ [ segment ] ]
+              | group :: rest -> (group @ [ segment ]) :: rest
+            else [ segment ] :: groups)
+          [] segments
+        |> List.rev
+      in
+      List.filter_map
+        (fun group -> discovery_challenge group resource)
+        groups

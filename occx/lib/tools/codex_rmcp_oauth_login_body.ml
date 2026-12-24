@@ -401,10 +401,6 @@ let percent_decode value =
           Buffer.add_char buf (Char.chr ((hi lsl 4) lor lo));
           loop (i + 3)
         end
-    else if value.[i] = '+' then begin
-      Buffer.add_char buf ' ';
-      loop (i + 1)
-    end
     else begin
       Buffer.add_char buf value.[i];
       loop (i + 1)
@@ -422,7 +418,7 @@ let parse_oauth_callback ~path ~expected_callback_path =
       List.iter
         (fun pair ->
           match String.split_on_char '=' pair with
-          | key :: value_parts -> (
+          | key :: (_ :: _ as value_parts) -> (
               let value = String.concat "=" value_parts in
               match percent_decode value with
               | Error () -> ()
@@ -434,7 +430,7 @@ let parse_oauth_callback ~path ~expected_callback_path =
                   | "error_description" -> description := Some decoded
                   | "iss" -> issuer := Some decoded
                   | _ -> ()))
-          | [] -> ())
+          | _ -> ())
         (String.split_on_char '&' query);
       (match (!code, !state) with
       | Some code, Some state ->

@@ -1213,8 +1213,18 @@ let () =
                  check
                    ("http elicitation call: " ^ Http.error_to_string error)
                    false);
+            (* wait for the GET-stream notification before
+               terminating (closing the stream fd races it) *)
+            let deadline = Unix.gettimeofday () +. 3.0 in
+            while
+              (not
+                 (List.mem "notifications/tools/list_changed"
+                    !stream_notifications))
+              && Unix.gettimeofday () < deadline
+            do
+              Unix.sleepf 0.02
+            done;
             Http.terminate client);
-       Unix.sleepf 0.3;
        check "http get stream notification"
          (List.mem "notifications/tools/list_changed"
             !stream_notifications);
@@ -1792,6 +1802,1717 @@ let () =
     (match P.plugin_frame_encode (String.make (1024 * 1024 + 1) 'x') with
      | Error _ -> true
      | Ok _ -> false)
+
+
+(* ---- pass6: arbitrary-precision numbers (395) ---- *)
+let () =
+  let roundtrip text =
+    match Json.of_string text with
+    | Ok value -> Json.to_string value
+    | Error e -> "ERR:" ^ e
+  in
+  check_eq "json raw 1.50" "{\"d\":1.50}" (roundtrip "{\"d\":1.50}");
+  check_eq "json raw 1e16" "{\"a\":1e16}" (roundtrip "{\"a\":1e16}");
+  check_eq "json raw 1e+16" "{\"a\":1e+16}" (roundtrip "{\"a\":1e+16}");
+  check_eq "json raw big u64" "18446744073709551615"
+    (roundtrip "18446744073709551615");
+  check_eq "json raw neg zero float" "-0.0" (roundtrip "-0.0");
+  check_eq "json int plain" "42" (roundtrip "42");
+  check "json raw to_float"
+    (match Json.of_string "1.50" with
+     | Ok v -> Json.to_float_opt v = Some 1.5
+     | Error _ -> false);
+  check "json raw number_equal int"
+    (match Json.of_string "2.0" with
+     | Ok v -> Json.number_equal v (Json.Int 2)
+     | Error _ -> false);
+  check "json raw is_number"
+    (match Json.of_string "2.0" with
+     | Ok v -> Json.is_number v
+     | Error _ -> false)
+
+(* ---- pass6: incremental chunked decoder (397) ---- *)
+let () =
+  let module H = Codex_tools.Codex_mcp_http_client in
+  let feed_all pieces =
+    let decoder = H.chunked_decoder_new () in
+    String.concat "" (List.map (H.chunked_decoder_feed decoder) pieces)
+  in
+  let wire = "5\r\nhello\r\n6;ext=1\r\n world\r\n0\r\nX-T: 1\r\n\r\n" in
+  check_eq "chunked whole" "hello world" (feed_all [ wire ]);
+  check_eq "chunked byte by byte" "hello world"
+    (feed_all
+       (List.init (String.length wire) (fun i -> String.sub wire i 1)));
+  check_eq "chunked split size and crlf" "hello world"
+    (feed_all [ "5\r"; "\nhel"; "lo\r"; "\n6;ext=1\r\n wor"; "ld\r\n0\r\n\r\n" ]);
+  check_eq "chunked split after data cr" "ab"
+    (feed_all [ "2\r\nab\r"; "\n0\r\n\r\n" ]);
+  check_eq "chunked bare lf" "ab" (feed_all [ "2\nab\n0\n\n" ])
+
+(* ---- pass6: elicitation service (292-298) ---- *)
+let () =
+  let module E = Codex_tools.Codex_mcp_elicitation_resource_body in
+  let caps =
+    E.elicitation_capabilities_of_extensions
+      [
+        ("openai/form", Json.Object []);
+        ( "openai/elicitation",
+          Json.Object
+            [ ("form", Json.Object []); ("userVerification", Json.String "x") ]
+        );
+      ]
+  in
+  check "elicitation caps form key" caps.E.supports_openai_form;
+  check "elicitation caps elicitation form object"
+    caps.E.supports_openai_elicitation_form;
+  check "elicitation caps verification non-object unsupported"
+    (not caps.E.supports_user_verification);
+  let caps2 =
+    E.elicitation_capabilities_of_extensions
+      [
+        ( "openai/elicitation",
+          Json.Object [ ("userVerification", Json.Object []) ] );
+      ]
+  in
+  let dispatch caps method_ mode =
+    E.elicitation_dispatch caps
+      ~user_verification_mode:"openai/userVerification"
+      (E.Request_custom { method_; mode })
+  in
+  check "elicitation dispatch typed"
+    (E.elicitation_dispatch caps
+       ~user_verification_mode:"openai/userVerification"
+       E.Request_typed_elicit
+     = E.Dispatch_mcp_typed);
+  check "elicitation dispatch custom create"
+    (dispatch caps "elicitation/create" None = E.Dispatch_mcp_custom);
+  check "elicitation dispatch verification mode"
+    (dispatch caps2 "openai/elicitation/create"
+       (Some "openai/userVerification")
+     = E.Dispatch_user_verification);
+  check "elicitation dispatch openai form"
+    (dispatch caps "openai/form" None = E.Dispatch_openai_form);
+  check "elicitation dispatch elicitation form"
+    (dispatch caps "openai/elicitation/create" (Some "form")
+     = E.Dispatch_openai_elicitation_form);
+  check "elicitation dispatch invalid mode"
+    (dispatch caps2 "openai/elicitation/create" (Some "bogus")
+     = E.Dispatch_invalid_mode);
+  check_eq "elicitation invalid mode wording" "invalid elicitation mode"
+    E.invalid_elicitation_mode_wording;
+  check "elicitation dispatch fallback"
+    (dispatch caps "other/method" None = E.Dispatch_logging_fallback);
+  (* early cancellation saturation *)
+  let cancellations = E.verification_cancellations_create () in
+  for i = 1 to 1024 do
+    ignore
+      (E.verification_note_cancelled cancellations
+         (E.Request_id_number i))
+  done;
+  check "elicitation early retained not saturated"
+    (not cancellations.E.saturated);
+  ignore
+    (E.verification_note_cancelled cancellations
+       (E.Request_id_number 1025));
+  check "elicitation early 1025th saturates"
+    (cancellations.E.saturated && cancellations.E.early = []);
+  (match
+     E.elicitation_admit cancellations (E.Request_id_number 7)
+       ~user_verification:true
+   with
+   | E.Admission_cancelled response ->
+       check_eq "elicitation saturated reason meta"
+         "{\"action\":\"cancel\",\"_meta\":{\"openai/userVerificationReason\":\"approvalUnavailable\"}}"
+         (Json.to_string (E.elicitation_response_result response))
+   | E.Admission_pending -> check "elicitation saturated cancels" false);
+  let cancellations2 = E.verification_cancellations_create () in
+  ignore
+    (E.verification_note_cancelled cancellations2
+       (E.Request_id_string (String.make 1025 'x')));
+  check "elicitation oversized id saturates" cancellations2.E.saturated;
+  let cancellations3 = E.verification_cancellations_create () in
+  ignore
+    (E.verification_note_cancelled cancellations3
+       (E.Request_id_number 9));
+  ignore
+    (E.verification_note_cancelled cancellations3
+       (E.Request_id_number 9));
+  check "elicitation duplicate early ignored"
+    (List.length cancellations3.E.early = 1);
+  (match
+     E.elicitation_admit cancellations3 (E.Request_id_number 9)
+       ~user_verification:true
+   with
+   | E.Admission_cancelled response ->
+       check_eq "elicitation early reason meta"
+         "{\"action\":\"cancel\",\"_meta\":{\"openai/userVerificationReason\":\"interrupted\"}}"
+         (Json.to_string (E.elicitation_response_result response))
+   | E.Admission_pending -> check "elicitation early cancels" false);
+  (* race priority: context/verification cancel over host *)
+  (match
+     E.elicitation_create_finish ~user_verification:false
+       ~validate:(fun r -> r) E.Race_context_cancelled
+   with
+   | E.Create_responded response ->
+       check "elicitation race context cancel no meta"
+         (response.E.action = E.Action_cancel && response.E.meta = None)
+   | E.Create_internal_error _ -> check "elicitation race context" false);
+  (match
+     E.elicitation_create_finish ~user_verification:true
+       ~validate:(fun r -> r) (E.Race_host_failed "boom")
+   with
+   | E.Create_internal_error message ->
+       check_eq "elicitation host error wording" "boom" message
+   | E.Create_responded _ -> check "elicitation host error" false);
+  (* restore context meta *)
+  let restored =
+    E.restore_context_meta
+      (E.Elicitation_mcp
+         (Json.Object [ ("message", Json.String "Confirm?") ]))
+      [
+        ("progressToken", Json.String "progress-token");
+        ("persist", Json.Array [ Json.String "session" ]);
+      ]
+  in
+  (match restored with
+   | E.Elicitation_mcp params ->
+       check_eq "elicitation restore meta drops progressToken"
+         "{\"message\":\"Confirm?\",\"_meta\":{\"persist\":[\"session\"]}}"
+         (Json.to_string params)
+   | _ -> check "elicitation restore shape" false);
+  let restored_non_object =
+    E.restore_context_meta
+      (E.Elicitation_openai_form
+         {
+           meta = Some (Json.String "keep");
+           message = "m";
+           requested_schema = Json.Object [];
+         })
+      [ ("persist", Json.String "always") ]
+  in
+  (match restored_non_object with
+   | E.Elicitation_openai_form form ->
+       check "elicitation restore non-object meta drops context"
+         (form.meta = Some (Json.String "keep"))
+   | _ -> check "elicitation restore non-object shape" false);
+  (* form parsing *)
+  check "elicitation custom missing params"
+    (E.custom_mcp_elicitation None = Error E.Parse_missing_params);
+  check_eq "elicitation missing params wording" "missing params"
+    (E.elicitation_parse_error_wording E.Parse_missing_params);
+  check "elicitation openai form parse"
+    (match
+       E.openai_form_elicitation
+         (Some
+            (Json.Object
+               [
+                 ("message", Json.String "Select");
+                 ("requestedSchema", Json.Object []);
+               ]))
+     with
+     | Ok (E.Elicitation_openai_form form) -> form.message = "Select"
+     | _ -> false);
+  check "elicitation form unknown mode tag"
+    (match
+       E.openai_elicitation_form
+         (Some
+            (Json.Object
+               [
+                 ("mode", Json.String "url");
+                 ("message", Json.String "m");
+                 ("requestedSchema", Json.Object []);
+               ]))
+     with
+     | Error (E.Parse_invalid_params _) -> true
+     | _ -> false);
+  (* result rendering modern vs legacy *)
+  let response =
+    {
+      E.action = E.Action_accept;
+      content = Some (Json.Object [ ("confirmed", Json.Bool true) ]);
+      meta = Some (Json.Object [ ("persist", Json.String "always") ]);
+    }
+  in
+  check_eq "elicitation legacy result"
+    "{\"action\":\"accept\",\"content\":{\"confirmed\":true},\"_meta\":{\"persist\":\"always\"}}"
+    (Json.to_string (E.elicitation_response_result response));
+  check "elicitation modern result ok"
+    (match E.elicitation_result_for_session ~modern:true response with
+     | Ok _ -> true
+     | Error _ -> false);
+  check "elicitation modern non-object meta rejected"
+    (match
+       E.elicitation_result_for_session ~modern:true
+         { response with meta = Some (Json.Array [ Json.String "invalid" ]) }
+     with
+     | Error message ->
+         contains message
+           "MCP elicitation response _meta must be an object, got [\"invalid\"]"
+     | Ok _ -> false);
+  check "elicitation legacy non-object meta kept"
+    (match
+       E.elicitation_result_for_session ~modern:false
+         { response with meta = Some (Json.Array []) }
+     with
+     | Ok _ -> true
+     | Error _ -> false);
+  check "elicitation modern session gate"
+    (E.modern_session (Some "2026-07-28")
+     && not (E.modern_session (Some "2025-11-25"))
+     && not (E.modern_session None))
+
+
+(* ---- pass6: http adapter decisions (307,309-315,318,319) ---- *)
+let () =
+  let module A = Codex_tools.Codex_rmcp_http_adapter_body in
+  check_eq "adapter session expired wording"
+    "streamable HTTP session expired with 404 Not Found"
+    (A.adapter_error_wording A.Adapter_session_expired_404);
+  check_eq "adapter hook wording"
+    "MCP request hook rejected the message: nope"
+    (A.adapter_error_wording (A.Adapter_request_hook "nope"));
+  check_eq "adapter status wording"
+    "unexpected server response: HTTP 500: body"
+    (A.adapter_error_wording
+       (A.Adapter_http_status
+          { status = 500; body = "body"; retryable = true;
+            retry_after_present = false }));
+  check_eq "adapter header wording" "invalid HTTP header: bad"
+    (A.adapter_error_wording (A.Adapter_header "bad"));
+  check_eq "adapter too large wording"
+    "MCP response body exceeds 14 bytes"
+    (A.adapter_error_wording (A.Adapter_response_too_large 14));
+  (* early status gates *)
+  let early ~status ~has_session_id ~challenges ~scope ~reply =
+    A.post_early_outcome ~status ~is_handshake:false ~has_session_id
+      ~www_authenticate_challenges:challenges ~insufficient_scope:scope
+      ~message_is_reply:reply
+  in
+  check "adapter 404 session expired"
+    (early ~status:404 ~has_session_id:true ~challenges:[] ~scope:None
+       ~reply:false
+     = Some A.Outcome_session_expired);
+  check "adapter 404 no session falls through"
+    (early ~status:404 ~has_session_id:false ~challenges:[] ~scope:None
+       ~reply:false
+     = None);
+  check "adapter 401 challenges joined"
+    (early ~status:401 ~has_session_id:false
+       ~challenges:[ "Bearer a"; "Basic b" ] ~scope:None ~reply:false
+     = Some (A.Outcome_auth_required "Bearer a, Basic b"));
+  check "adapter 401 no challenge falls through"
+    (early ~status:401 ~has_session_id:false ~challenges:[] ~scope:None
+       ~reply:false
+     = None);
+  check "adapter 403 insufficient scope"
+    (early ~status:403 ~has_session_id:false ~challenges:[]
+       ~scope:(Some ("Bearer x", Some "read")) ~reply:false
+     = Some
+         (A.Outcome_insufficient_scope
+            { challenge = "Bearer x"; required_scope = Some "read" }));
+  check "adapter 202 accepted"
+    (early ~status:202 ~has_session_id:false ~challenges:[] ~scope:None
+       ~reply:false
+     = Some A.Outcome_accepted);
+  check "adapter 204 accepted"
+    (early ~status:204 ~has_session_id:false ~challenges:[] ~scope:None
+       ~reply:false
+     = Some A.Outcome_accepted);
+  check "adapter reply body error"
+    (early ~status:200 ~has_session_id:false ~challenges:[] ~scope:None
+       ~reply:true
+     = Some (A.Outcome_reply_acknowledgement_error 200));
+  check_eq "adapter reply ack wording"
+    "expected acknowledgement for MCP reply, got HTTP 200"
+    (A.reply_acknowledgement_wording 200);
+  (* transient retry + task poll *)
+  check "adapter transient statuses"
+    (List.for_all A.status_is_transient [ 408; 429; 500; 502; 503; 504 ]
+     && not (A.status_is_transient 501)
+     && not (A.status_is_transient 404));
+  check "adapter retry gates"
+    (A.post_can_retry ~is_handshake:true ~is_task_poll:false ~method_:None
+     && A.post_can_retry ~is_handshake:false ~is_task_poll:true
+          ~method_:(Some "tasks/get")
+     && A.post_can_retry ~is_handshake:false ~is_task_poll:false
+          ~method_:(Some "tools/list")
+     && not
+          (A.post_can_retry ~is_handshake:false ~is_task_poll:false
+             ~method_:(Some "tools/call")));
+  check_eq "adapter task failure preview hidden"
+    "MCP task request failed"
+    (A.failure_preview ~task_request:true "secret body");
+  (* discovery rejection matrix *)
+  let rejection ~status ~sessionless ~initial ~final =
+    A.discovery_rejection ~status ~is_discovery:true
+      ~sessionless_discovery:sessionless ~initial_discovery:initial
+      ~final_attempt:final
+  in
+  check "adapter discovery 503 final initial rejects"
+    (rejection ~status:503 ~sessionless:true ~initial:true ~final:true
+     = A.Rejection_discovery true);
+  check "adapter discovery 503 not final no reject"
+    (rejection ~status:503 ~sessionless:true ~initial:true ~final:false
+     = A.Rejection_discovery false);
+  check "adapter discovery 501 final not transient"
+    (rejection ~status:501 ~sessionless:true ~initial:true ~final:true
+     = A.Rejection_discovery false);
+  check "adapter discovery 302 plain http"
+    (rejection ~status:302 ~sessionless:true ~initial:true ~final:true
+     = A.Rejection_plain_http_error);
+  check "adapter discovery 401 plain http"
+    (rejection ~status:401 ~sessionless:true ~initial:true ~final:true
+     = A.Rejection_plain_http_error);
+  check "adapter discovery 404 sessionless rejects"
+    (rejection ~status:404 ~sessionless:true ~initial:false ~final:false
+     = A.Rejection_discovery true);
+  check "adapter discovery 404 with session no reject"
+    (rejection ~status:404 ~sessionless:false ~initial:false ~final:false
+     = A.Rejection_discovery false);
+  (* rejection classification *)
+  check "adapter classify rpc error"
+    (A.classify_http_rejection ~status:400
+       "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32600,\"message\":\"bad\"}}"
+     = A.Rejection_rpc_error { code = -32600; id_present = true });
+  check "adapter classify gateway status echo"
+    (A.classify_http_rejection ~status:404 "{\"error\":{\"code\":404}}"
+     = A.Rejection_http);
+  check "adapter classify gateway float code not echo"
+    (A.classify_http_rejection ~status:404 "{\"error\":{\"code\":404.0}}"
+     = A.Rejection_unexpected_rpc);
+  check "adapter classify gateway json"
+    (A.classify_http_rejection ~status:502 "{\"detail\":\"down\"}"
+     = A.Rejection_http);
+  check "adapter classify batch rpc"
+    (A.classify_http_rejection ~status:400
+       "[{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}]"
+     = A.Rejection_unexpected_rpc);
+  check "adapter classify truncated object"
+    (A.classify_http_rejection ~status:400 "{\"jsonrpc\":"
+     = A.Rejection_unexpected_rpc);
+  check "adapter classify truncated batch no brace"
+    (A.classify_http_rejection ~status:400 "[1,2"
+     = A.Rejection_unexpected_rpc);
+  check "adapter classify bracketed plain text"
+    (A.classify_http_rejection ~status:400 "[ERROR] Expected initialize"
+     = A.Rejection_http);
+  check "adapter classify plain text"
+    (A.classify_http_rejection ~status:500 "oops" = A.Rejection_http);
+  (* legacy discovery fallback *)
+  let fallback reply =
+    A.legacy_discovery_fallback ~is_discover_request:true
+      ~allow_uncorrelated_http_rejection:true reply
+  in
+  check "adapter fallback legacy-only result"
+    (fallback
+       (A.Reply_discover_result
+          { id_matches = true; supported_versions = [ "2025-06-18" ] })
+     = A.Fallback_legacy_initialization);
+  check "adapter fallback modern offered unchanged"
+    (fallback
+       (A.Reply_discover_result
+          { id_matches = true;
+            supported_versions = [ "2025-06-18"; "2026-07-28" ] })
+     = A.Fallback_unchanged);
+  check "adapter fallback uncorrelated -32000 evidence"
+    (fallback
+       (A.Reply_error
+          { id_matches = false; id_present = false;
+            kind = A.Error_other (-32000); code = -32000;
+            message = "Bad Request: No valid session ID provided";
+            supported_versions = None })
+     = A.Fallback_legacy_initialization);
+  check "adapter fallback id mismatch"
+    (fallback
+       (A.Reply_error
+          { id_matches = false; id_present = true;
+            kind = A.Error_method_not_found; code = -32601;
+            message = "nope"; supported_versions = None })
+     = A.Fallback_id_mismatch_error);
+  check_eq "adapter legacy wording"
+    "MCP discovery requires legacy initialization"
+    A.legacy_initialization_wording;
+  (* body preview + collect cap *)
+  let preview = A.body_preview (String.make 9000 'a') in
+  check "adapter preview truncated count"
+    (contains preview "... (truncated 808 bytes)"
+     && String.length preview = 8192 + String.length "... (truncated 808 bytes)");
+  let multibyte =
+    String.make 8191 'a' ^ "\xc3\xa9" ^ String.make 100 'b'
+  in
+  let preview2 = A.body_preview multibyte in
+  check "adapter preview char boundary"
+    (contains preview2 "... (truncated 102 bytes)");
+  check "adapter collect under cap"
+    (A.collect_body_chunks ~maximum_bytes:(Some 10) [ "abc"; "def" ]
+     = Ok "abcdef");
+  check "adapter collect crossing cap"
+    (match
+       A.collect_body_chunks ~maximum_bytes:(Some 6) [ "abc"; "defg" ]
+     with
+     | Error error ->
+         A.adapter_error_wording error
+         = "MCP response body exceeds 6 bytes"
+     | Ok _ -> false);
+  (* sse event size limit *)
+  let limit = A.sse_size_limit_create (Some 10) in
+  check "adapter sse under cap"
+    (A.sse_observe limit "data: hi\n" = Ok ());
+  check "adapter sse blank resets"
+    (A.sse_observe limit "\n" = Ok ()
+     && A.sse_observe limit "data: hi\n" = Ok ());
+  let limit2 = A.sse_size_limit_create (Some 30) in
+  check "adapter sse comment not retained"
+    (A.sse_observe limit2 ": a long comment line\n" = Ok ()
+     && limit2.A.sse_retained = 0);
+  let limit2b = A.sse_size_limit_create (Some 5) in
+  check "adapter sse long comment line still capped"
+    (match A.sse_observe limit2b ": a long comment line\n" with
+     | Error _ -> true
+     | Ok () -> false);
+  let limit3 = A.sse_size_limit_create (Some 5) in
+  check "adapter sse over cap latched"
+    (match A.sse_observe limit3 "data: too long\n" with
+     | Error _ -> (
+         match A.sse_observe limit3 "x" with
+         | Error message ->
+             message = "oversized MCP SSE event was already rejected"
+         | Ok () -> false)
+     | Ok () -> false);
+  let limit4 = A.sse_size_limit_create (Some 20) in
+  check "adapter sse crlf split"
+    (A.sse_observe limit4 "data: a\r" = Ok ()
+     && A.sse_observe limit4 "\n\r\n" = Ok ()
+     && limit4.A.sse_retained = 0);
+  (* www-authenticate insufficient scope (upstream cases) *)
+  let scope_of header = A.parse_bearer_insufficient_scope header in
+  check "www scope basic"
+    (scope_of
+       "Bearer error=\"insufficient_scope\", scope=\"files:read files:write\""
+     = Some (Some "files:read files:write"));
+  check "www scope case and spacing"
+    (scope_of "Bearer error=\"insufficient_scope\", ScOpE = \"files:read\""
+     = Some (Some "files:read"));
+  check "www scope before error"
+    (scope_of "Bearer scope=\"read:data\", error=\"insufficient_scope\""
+     = Some (Some "read:data"));
+  check "www scope unquoted"
+    (scope_of "Bearer error=\"insufficient_scope\", scope=read"
+     = Some (Some "read"));
+  check "www scope other error"
+    (scope_of "Bearer error=\"invalid_token\", scope=\"files:read\"" = None);
+  check "www scope duplicate invalid"
+    (scope_of
+       "Bearer error=\"insufficient_scope\", scope=\"read\", scope=\"write\""
+     = Some None);
+  check "www scope double space invalid"
+    (scope_of "Bearer error=\"insufficient_scope\", scope=\"read  write\""
+     = Some None);
+  check "www scope unterminated rejected"
+    (scope_of "Bearer error=\"insufficient_scope\", scope=\"read" = None);
+  check "www scope later challenge"
+    (scope_of
+       "Basic realm=\"example\", Bearer error=\"insufficient_scope\", scope=\"files:read\""
+     = Some (Some "files:read"));
+  check "www scope text outside param"
+    (scope_of "Bearer error_description=\"request scope=admin\"" = None);
+  (* discovery pinning (upstream cases) *)
+  check_eq "www discovery cross-origin dropped scope kept"
+    "Bearer scope=\"read resource_metadata\\=value\", resource_metadata=\"https://mcp.example/info?v\\=1\""
+    (String.concat "|"
+       (A.discovery_challenges
+       "Bearer resource_metadata=\"https://other.example/info\", scope=\"read resource_metadata=value\", resource_metadata=\"/info?v=1\""
+          ~resource:"https://mcp.example/mcp"));
+  check "www discovery scheme host port pinning"
+    (A.discovery_challenges
+       "Bearer resource_metadata=\"http://mcp.example/info\", scope=\"read\""
+       ~resource:"https://mcp.example/mcp"
+     = [ "Bearer scope=\"read\"" ]
+     && A.discovery_challenges
+          "Bearer resource_metadata=\"https://mcp.example:443/info\""
+          ~resource:"https://mcp.example/mcp"
+        = [ "Bearer resource_metadata=\"https://mcp.example/info\"" ]);
+  check "www discovery unterminated trailing kept"
+    (A.discovery_challenges
+       "Bearer resource_metadata=\"/metadata\", scope=\"read\", realm=\"unfinished"
+       ~resource:"https://mcp.example/mcp"
+     = [ "Bearer resource_metadata=\"https://mcp.example/metadata\", scope=\"read\"" ]);
+  check "www discovery scopes stay with challenge"
+    (A.discovery_challenges
+       "Basic scope=\"basic\", bEaReR scope=\"read\", Bearer error=\"insufficient_scope\", scope=\"list\", Digest scope=\"digest\""
+       ~resource:"https://mcp.example"
+     = [ "Bearer scope=\"read\""; "Bearer scope=\"list\"" ])
+
+
+(* ---- pass6: oauth store decisions (329-337,339,340,343-349) ---- *)
+let () =
+  let module O = Codex_tools.Codex_rmcp_oauth_store_body in
+  check "oauth disabled gate"
+    (O.ensure_oauth_storage_enabled O.Store_disabled
+     = Error
+         "local MCP OAuth credential storage is disabled by `mcp_oauth_credentials_store`"
+     && O.ensure_oauth_storage_enabled O.Store_auto = Ok O.Enabled_auto
+     && O.ensure_oauth_storage_enabled O.Store_file = Ok O.Enabled_file
+     && O.ensure_oauth_storage_enabled O.Store_keyring
+        = Ok O.Enabled_keyring);
+  let now = 1_000_000 in
+  let tokens =
+    {
+      O.server_name = "srv";
+      url = "https://mcp.example/mcp";
+      issuer = Some "https://issuer.example";
+      client_id = "client";
+      token_response =
+        {
+          O.bearer_token_response with
+          refresh_present = true;
+          refresh_blank = false;
+        };
+      expires_at_millis = Some (now + 3_600_000);
+    }
+  in
+  check "oauth usable unexpired" (O.oauth_tokens_are_usable ~now_millis:now tokens);
+  check "oauth usable unknown expiry"
+    (O.oauth_tokens_are_usable ~now_millis:now
+       { tokens with expires_at_millis = None });
+  check "oauth usable expired refreshable"
+    (O.oauth_tokens_are_usable ~now_millis:now
+       { tokens with expires_at_millis = Some (now - 1) });
+  check "oauth unusable expired no refresh"
+    (not
+       (O.oauth_tokens_are_usable ~now_millis:now
+          {
+            tokens with
+            expires_at_millis = Some (now - 1);
+            token_response = O.bearer_token_response;
+          }));
+  check "oauth unusable inside skew no refresh"
+    (not
+       (O.oauth_tokens_are_usable ~now_millis:now
+          {
+            tokens with
+            expires_at_millis = Some (now + 29_999);
+            token_response = O.bearer_token_response;
+          }));
+  check "oauth unusable blank client"
+    (not
+       (O.oauth_tokens_are_usable ~now_millis:now
+          { tokens with client_id = "  " }));
+  check "oauth status missing/usable/required"
+    (O.oauth_token_status_of_resolved ~now_millis:now None = O.Status_missing
+     && O.oauth_token_status_of_resolved ~now_millis:now (Some tokens)
+        = O.Status_usable
+     && O.oauth_token_status_of_resolved ~now_millis:now
+          (Some { tokens with client_id = "" })
+        = O.Status_authorization_required);
+  (* expiry computation + normalization *)
+  check "oauth compute expires"
+    (O.compute_expires_at_millis ~now_millis:now ~expires_in_secs:(Some 60)
+     = Some (now + 60_000)
+     && O.compute_expires_at_millis ~now_millis:now ~expires_in_secs:None
+        = None);
+  check "oauth expires_in from timestamp"
+    (O.expires_in_from_timestamp ~now_millis:now (now + 90_500) = Some 90
+     && O.expires_in_from_timestamp ~now_millis:now now = None);
+  let expired =
+    O.refresh_expires_in_from_timestamp ~now_millis:now
+      { tokens with expires_at_millis = Some (now - 5) }
+  in
+  check "oauth expired explicit zero"
+    (expired.O.token_response.O.expires_in_secs = Some 0);
+  let normalized =
+    O.normalized_file_oauth_credentials
+      {
+        tokens with
+        token_response =
+          {
+            O.bearer_token_response with
+            token_type = "MAC";
+            extra_fields_present = true;
+            scopes = Some [];
+            expires_in_secs = Some 10;
+          };
+      }
+  in
+  check "oauth file normalization"
+    (normalized.O.token_response.O.token_type = "Bearer"
+     && not normalized.O.token_response.O.extra_fields_present
+     && normalized.O.token_response.O.scopes = None
+     && normalized.O.token_response.O.expires_in_secs = None);
+  (* store policy resolution *)
+  let resolve mode keyring file =
+    O.resolve_from_store_policy ~mode ~keyring_outcome:keyring
+      ~file_outcome:file
+  in
+  check "oauth policy disabled none"
+    (resolve O.Store_disabled (O.Load_found tokens) (O.Load_found tokens)
+     = O.Policy_none);
+  check "oauth policy auto keyring wins"
+    (resolve O.Store_auto (O.Load_found tokens) O.Load_missing
+     = O.Policy_from_keyring tokens);
+  check "oauth policy auto missing falls to file"
+    (resolve O.Store_auto O.Load_missing (O.Load_found tokens)
+     = O.Policy_from_file tokens);
+  check "oauth policy auto backend error falls to file"
+    (resolve O.Store_auto (O.Load_error "kerr") (O.Load_found tokens)
+     = O.Policy_from_file tokens);
+  check "oauth policy auto lock never falls back"
+    (resolve O.Store_auto (O.Load_store_lock_failure "locked")
+       (O.Load_found tokens)
+     = O.Policy_error "locked");
+  check "oauth policy auto chained context"
+    (resolve O.Store_auto (O.Load_error "kerr") (O.Load_error "ferr")
+     = O.Policy_error
+         "ferr: failed to read OAuth tokens from keyring: kerr");
+  check "oauth policy file only"
+    (resolve O.Store_file (O.Load_found tokens) O.Load_missing
+     = O.Policy_none);
+  (* snapshot contention + reload *)
+  let snapshot = O.snapshot_new tokens O.resolved_file_store in
+  check "oauth snapshot normalized"
+    (snapshot.O.credentials.O.token_response.O.expires_in_secs = None
+     && not snapshot.O.store_was_contended);
+  check "oauth contended zero timeout only"
+    (O.oauth_store_is_contended
+       (Some
+          {
+            O.store_label = "file";
+            acquire_timeout_millis = 0;
+            path = "/x";
+            failure_kind = "timeout";
+          })
+     && not
+          (O.oauth_store_is_contended
+             (Some
+                {
+                  O.store_label = "file";
+                  acquire_timeout_millis = 60_000;
+                  path = "/x";
+                  failure_kind = "timeout";
+                })));
+  (match
+     O.for_runtime_refresh ~previous:(Some snapshot) ~server_name:"srv"
+       ~url:"https://mcp.example/mcp" `Contended
+   with
+   | O.Runtime_kept_contended kept -> check "oauth contended kept" kept.O.store_was_contended
+   | _ -> check "oauth contended kept" false);
+  check "oauth contended mismatched absent"
+    (O.for_runtime_refresh ~previous:(Some snapshot) ~server_name:"other"
+       ~url:"https://mcp.example/mcp" `Contended
+     = O.Runtime_absent);
+  check "oauth reload plans"
+    (O.reload_plan ~mode:O.Store_disabled snapshot = O.Reload_none_disabled
+     && O.reload_plan ~mode:O.Store_auto snapshot
+        = O.Reload_reresolve_policy
+     && O.reload_plan ~mode:O.Store_file snapshot = O.Reload_pinned_store);
+  (* save fallback + delete tolerance *)
+  check "oauth save fallback decision"
+    (O.save_fallback_decision ~keyring_error:"kerr"
+       ~is_store_lock_failure:false
+     = `Save_file_with_context "failed to write OAuth tokens to keyring: kerr"
+     && O.save_fallback_decision ~keyring_error:"locked"
+          ~is_store_lock_failure:true
+        = `Propagate "locked");
+  check "oauth delete failure tolerance"
+    (O.delete_keyring_failure_decision O.Enabled_file "kerr"
+     = O.Delete_tolerate_as_not_removed
+     && O.delete_keyring_failure_decision O.Enabled_auto "kerr"
+        = O.Delete_propagate "failed to delete OAuth tokens from keyring");
+  (* fallback file matching + removal *)
+  let entry =
+    {
+      O.entry_server_name = "srv";
+      entry_server_url = "https://mcp.example/mcp";
+      entry_issuer = None;
+      entry_client_id = "client";
+      entry_access_present = true;
+      entry_expires_at_millis = None;
+      entry_refresh_present = false;
+      entry_scopes = [];
+      entry_executor_owned = false;
+    }
+  in
+  check "oauth fallback legacy match"
+    (O.file_entry_matches ~stored_key:"old|abc" ~key:"srv|def"
+       ~server_name:"srv" ~url:"https://mcp.example/mcp" entry);
+  check "oauth fallback executor mismatch"
+    (not
+       (O.file_entry_matches ~stored_key:"executor:srv:abc"
+          ~key:"executor:srv:abc" ~server_name:"executor:srv"
+          ~url:"https://mcp.example/mcp" entry));
+  check "oauth fallback local stripped match"
+    (O.file_entry_matches ~stored_key:"srv|abc" ~key:"srv|abc"
+       ~server_name:"local:srv" ~url:"https://mcp.example/mcp" entry);
+  let kept =
+    O.remove_file_credential ~server_name:"ema-idp:srv"
+      ~url:"https://mcp.example/mcp" ~key:"ema-idp:srv|abc"
+      [ ("ema-idp:srv|abc", entry); ("legacy|def", entry) ]
+  in
+  check "oauth fallback ema keeps legacy rows" (List.length kept = 1);
+  let removed =
+    O.remove_file_credential ~server_name:"srv"
+      ~url:"https://mcp.example/mcp" ~key:"srv|abc"
+      [ ("srv|abc", entry); ("legacy|def", entry) ]
+  in
+  check "oauth fallback ordinary drops legacy" (removed = []);
+  check "oauth fallback write plan empty deletes"
+    (O.fallback_write_plan ~store_empty:true ~path_exists:true
+     = [ "remove_file" ]
+     && O.fallback_write_plan ~store_empty:true ~path_exists:false = []);
+  check "oauth executor conflict guard"
+    (O.save_to_file_decision ~server_name:"executor:srv"
+       ~existing_executor_owned:(Some false)
+     = Error O.executor_key_conflict_error
+     && O.save_to_file_decision ~server_name:"srv"
+          ~existing_executor_owned:(Some false)
+        = Ok ());
+  (* persistor + coordinated guard *)
+  check "oauth persistor fresh token"
+    (O.persistor_fresh_access_token ~now_millis:now
+       ~manager_client_id:"client"
+       ~manager_response:tokens.O.token_response ~last:(Some tokens)
+     = Some `Access_token);
+  check "oauth persistor changed detection"
+    (O.persistor_credentials_changed ~manager_client_id:"client"
+       ~manager_response:None ~last:(Some tokens)
+     && not
+          (O.persistor_credentials_changed ~manager_client_id:"client"
+             ~manager_response:(Some tokens.O.token_response)
+             ~last:(Some tokens)));
+  check "oauth credential store validate connection"
+    (O.credential_store_validate_connection ~client_id:"client"
+       ~issuer:(Some "https://issuer.example") tokens
+     = Ok ()
+     && (match
+           O.credential_store_validate_connection ~client_id:"other"
+             ~issuer:(Some "https://issuer.example") tokens
+         with
+         | Error _ -> true
+         | Ok () -> false));
+  (* aggregate/refresh locks *)
+  check "oauth lock filenames"
+    (O.store_lock_path ~codex_home:"/home" O.Store_kind_file
+     = "/home/mcp-oauth-locks/file-store.lock"
+     && O.store_lock_acquire_timeout_secs = 60
+     && O.refresh_lock_retry_sleep_millis = 50);
+  check "oauth refresh lock filename hash"
+    (String.length (O.refresh_lock_filename "identity") = 64 + 5);
+  (* issuer binding *)
+  let endpoint_input =
+    {
+      O.authorization_endpoint = "https://issuer.example/authorize";
+      token_endpoint = "https://issuer.example/token";
+      issuer = Some "https://issuer.example";
+      iss_parameter_supported = false;
+      authorization_origin = Some "https://issuer.example";
+      token_origin = Some "https://issuer.example";
+      issuer_origin = Some "https://issuer.example";
+    }
+  in
+  check "oauth issuer endpoints same origin"
+    (O.validate_authorization_server_endpoints endpoint_input = Ok ());
+  check "oauth issuer endpoints cross origin rejected"
+    (match
+       O.validate_authorization_server_endpoints
+         { endpoint_input with token_origin = Some "https://other.example" }
+     with
+     | Error _ -> true
+     | Ok () -> false);
+  check "oauth issuer endpoints iss-bound cross origin ok"
+    (O.validate_authorization_server_endpoints
+       {
+         endpoint_input with
+         iss_parameter_supported = true;
+         token_origin = Some "https://other.example";
+       }
+     = Ok ());
+  check "oauth refresh issuer equality"
+    (O.validate_refresh_token_issuer ~server:"srv"
+       ~stored_issuer:(Some "https://issuer.example")
+       ~discovered_issuer:(Some "https://issuer.example")
+     = Ok ()
+     && (match
+           O.validate_refresh_token_issuer ~server:"srv"
+             ~stored_issuer:None
+             ~discovered_issuer:(Some "https://issuer.example")
+         with
+         | Error message -> contains message "missing an authorization server issuer"
+         | Ok () -> false));
+  (* stored ema subject + generation *)
+  check "oauth ema subject decisions"
+    (O.stored_ema_subject_decision ~has_id_token:true ~identity_valid:true
+       ~expired:false ~has_refresh:true
+     = Ok `Refresh_token_subject
+     && O.stored_ema_subject_decision ~has_id_token:true
+          ~identity_valid:true ~expired:false ~has_refresh:false
+        = Ok `Id_token_subject
+     && (match
+           O.stored_ema_subject_decision ~has_id_token:false
+             ~identity_valid:true ~expired:false ~has_refresh:false
+         with
+         | Error _ -> true
+         | Ok _ -> false));
+  check "oauth generation file decision"
+    (O.generation_current_decision ~file_len:None = Ok None
+     && O.generation_current_decision ~file_len:(Some 32)
+        = Ok (Some `Generation)
+     && (match O.generation_current_decision ~file_len:(Some 31) with
+         | Error "invalid enterprise generation file" -> true
+         | _ -> false)
+     && O.invalidate_credential_version_applies "ema-idp:srv"
+     && not (O.invalidate_credential_version_applies "srv"));
+  (* refresh telemetry outcome *)
+  check "oauth refresh telemetry classification"
+    (O.refresh_outcome_classification ~status:(Some 200) ~error_code:None
+       ~adapter_timed_out:false ~deadline_elapsed:false
+     = "response_ok"
+     && O.refresh_outcome_classification ~status:(Some 400)
+          ~error_code:(Some "invalid_grant") ~adapter_timed_out:false
+          ~deadline_elapsed:false
+        = "invalid_grant"
+     && O.refresh_outcome_classification ~status:None ~error_code:None
+          ~adapter_timed_out:true ~deadline_elapsed:false
+        = "timeout");
+  (* auth status determination *)
+  let auth_input =
+    {
+      O.has_bearer_token_env_var = false;
+      has_authorization_header = false;
+      has_env_authorization_header = false;
+      store_disabled = false;
+      stored_status = O.Status_missing;
+      discovery = `None;
+    }
+  in
+  check "oauth auth bearer env pre-discovery"
+    ((O.determine_auth_status
+        { auth_input with has_bearer_token_env_var = true })
+       .O.state
+     = O.Auth_bearer_token);
+  check "oauth auth disabled unsupported"
+    ((O.determine_auth_status { auth_input with store_disabled = true }).O.state
+     = O.Auth_unsupported);
+  check "oauth auth usable oauth pre-discovery"
+    ((O.determine_auth_status
+        { auth_input with stored_status = O.Status_usable })
+       .O.state
+     = O.Auth_oauth);
+  check "oauth auth required reauthentication"
+    ((O.determine_auth_status
+        { auth_input with stored_status = O.Status_authorization_required })
+       .O.state
+     = O.Auth_logged_out O.Login_reauthentication);
+  check "oauth auth missing metadata login"
+    ((O.determine_auth_status
+        { auth_input with discovery = `Metadata [ "read"; "" ] })
+       .O.state
+     = O.Auth_logged_out O.Login_login);
+  check "oauth auth missing no metadata unsupported"
+    ((O.determine_auth_status auth_input).O.state = O.Auth_unsupported);
+  (* call with auth retry *)
+  check "oauth call auth retry once"
+    (O.call_with_auth_decision ~status:401 ~already_retried:false
+     = O.Call_force_refresh_retry_once
+     && O.call_with_auth_decision ~status:401 ~already_retried:true
+        = O.Call_propagate
+     && O.call_with_auth_decision ~status:200 ~already_retried:false
+        = O.Call_proceed)
+
+
+(* ---- pass6: oauth login/callback/ema (349-372) ---- *)
+let () =
+  let module L = Codex_tools.Codex_rmcp_oauth_login_body in
+  check_eq "provider error display both"
+    "OAuth provider returned `invalid_scope`: scope rejected"
+    (L.provider_error_display
+       { L.error = Some "invalid_scope";
+         error_description = Some "scope rejected" });
+  check_eq "provider error display none" "OAuth provider returned an error"
+    (L.provider_error_display { L.error = None; error_description = None });
+  check_eq "discovery error sanitized status"
+    "OAuth metadata discovery failed: HTTP 503"
+    (L.login_discovery_error
+       (L.Discovery_request_failed "unexpected HTTP status 503 signed-url"));
+  check_eq "discovery error sanitized transport"
+    "OAuth metadata discovery failed: HTTP transport error"
+    (L.login_discovery_error
+       (L.Discovery_request_failed "https://signed.example/?token=x"));
+  check_eq "discovery error protected resource"
+    "Invalid OAuth protected resource metadata: resource mismatch"
+    (L.login_discovery_error (L.Protected_resource_invalid "resource_mismatch"));
+  check "callback mode iss requires issuer"
+    (L.callback_mode ~iss_supported:true ~issuer:None
+     |> (function Error _ -> true | Ok _ -> false));
+  check "callback mode specific default"
+    (L.callback_mode ~iss_supported:false ~issuer:None
+     = Ok L.Callback_specific);
+  check_eq "callback id bound to server url" "XuuuHAzzHOni"
+    (match
+       L.callback_id_from_server_url
+         ~server_url:"https://mcp.example.com/mcp?tenant=one#unused"
+         ~has_host:true
+     with
+     | Ok id -> id
+     | Error e -> e);
+  check "append callback id idempotent"
+    (L.append_callback_id_to_path ~path:"/callback/abc123"
+       ~callback_id:"abc123"
+     = "/callback/abc123"
+     && L.append_callback_id_to_path ~path:"/callback" ~callback_id:"abc123"
+        = "/callback/abc123"
+     && L.append_callback_id_to_path ~path:"/callback/" ~callback_id:"abc123"
+        = "/callback/abc123");
+  check "validate callback redirect"
+    (L.validate_callback_redirect ~path:"/callback/abc123"
+       ~callback_id:"abc123" L.Callback_specific
+     = Ok ()
+     && (match
+           L.validate_callback_redirect ~path:"/callback"
+             ~callback_id:"abc123" L.Callback_specific
+         with
+         | Error _ -> true
+         | Ok () -> false)
+     && L.validate_callback_redirect ~path:"/callback"
+          ~callback_id:"abc123" L.Issuer_bound
+        = Ok ());
+  (* client credentials *)
+  check "client credentials secret needs id"
+    (match
+       L.resolve_client_credentials ~client_id:None ~secret_present:true
+         ~secret_blank:false
+     with
+     | Error "MCP OAuth client_secret requires a nonempty client_id" -> true
+     | _ -> false);
+  check "client credentials blank secret"
+    (match
+       L.resolve_client_credentials ~client_id:(Some "id")
+         ~secret_present:true ~secret_blank:true
+     with
+     | Error "MCP OAuth client_secret must not be empty" -> true
+     | _ -> false);
+  check "client credentials blank id filtered"
+    (match
+       L.resolve_client_credentials ~client_id:(Some "  ")
+         ~secret_present:false ~secret_blank:false
+     with
+     | Ok creds -> creds.L.client_id = None
+     | Error _ -> false);
+  (* callback parse outcomes *)
+  check "callback parse success iss"
+    (match
+       L.parse_oauth_callback
+         ~path:"/callback?code=abc&state=xyz&iss=https%3A%2F%2Fissuer.example"
+         ~expected_callback_path:"/callback"
+     with
+     | L.Callback_success result ->
+         result.L.code = "abc" && result.L.state = "xyz"
+         && result.L.issuer = Some "https://issuer.example"
+     | _ -> false);
+  check "callback parse wrong path invalid"
+    (L.parse_oauth_callback ~path:"/callback?code=abc&state=xyz"
+       ~expected_callback_path:"/oauth/callback"
+     = L.Callback_invalid);
+  check "callback parse provider error"
+    (match
+       L.parse_oauth_callback
+         ~path:"/callback?error=invalid_scope&error_description=scope%20rejected"
+         ~expected_callback_path:"/callback"
+     with
+     | L.Callback_provider error ->
+         error.L.error = Some "invalid_scope"
+         && error.L.error_description = Some "scope rejected"
+     | _ -> false);
+  check "callback parse pair without equals skipped"
+    (L.parse_oauth_callback ~path:"/callback?code&state=xyz"
+       ~expected_callback_path:"/callback"
+     = L.Callback_invalid);
+  check "callback parse plus literal"
+    (match
+       L.parse_oauth_callback ~path:"/callback?code=a+b&state=xyz"
+         ~expected_callback_path:"/callback"
+     with
+     | L.Callback_success result -> result.L.code = "a+b"
+     | _ -> false);
+  check "callback parse code beats error"
+    (match
+       L.parse_oauth_callback
+         ~path:"/callback?error=bad&code=abc&state=xyz"
+         ~expected_callback_path:"/callback"
+     with
+     | L.Callback_success _ -> true
+     | _ -> false);
+  (* redirect and bind resolution *)
+  check "callback port zero invalid"
+    (match L.resolve_callback_port (Some 0) with
+     | Error _ -> true
+     | Ok _ -> false);
+  check "redirect add listener port"
+    (L.resolve_redirect_decision
+       ~callback_url:(Some "http://127.0.0.1/callback") ~scheme:"http"
+       ~is_loopback_ip:true ~explicit_port:None
+     = L.Redirect_add_listener_port
+     && L.resolve_redirect_decision ~callback_url:None ~scheme:"http"
+          ~is_loopback_ip:true ~explicit_port:None
+        = L.Redirect_local);
+  check "callback bind ip"
+    (L.callback_bind_ip ~callback_url:None ~parse_ok:true ~host:None
+       ~loopback_ip:None ~scheme:"http" ~explicit_port:None
+       ~listener_port:None
+     = L.Bind_ipv4_localhost
+     && L.callback_bind_ip
+          ~callback_url:(Some "http://example.com/callback") ~parse_ok:true
+          ~host:(Some "example.com") ~loopback_ip:None ~scheme:"http"
+          ~explicit_port:None ~listener_port:None
+        = L.Bind_unspecified
+     && L.callback_bind_ip
+          ~callback_url:(Some "http://[::1]/callback") ~parse_ok:true
+          ~host:(Some "::1") ~loopback_ip:(Some "::1") ~scheme:"http"
+          ~explicit_port:None ~listener_port:None
+        = L.Bind_loopback "::1");
+  (* login completion messages *)
+  let messages = L.complete_messages "srv" "https://issuer.example/auth" in
+  check "login complete messages"
+    (List.mem "timed out waiting for OAuth callback" messages
+     && List.mem "OAuth provider did not return credentials" messages
+     && contains (List.hd messages) "Authorize `srv`");
+  check "login timeout floor"
+    (L.login_timeout_secs None = 300 && L.login_timeout_secs (Some 0) = 1);
+  (* callback input validation *)
+  let input_check =
+    {
+      L.byte_len = 100;
+      parse_ok = true;
+      has_credentials_or_fragment = false;
+      matches_redirect = true;
+      redirect_query_unchanged = true;
+      duplicate_params = false;
+      state = Some "xyz";
+      expected_state = "xyz";
+      has_code = true;
+      has_error = false;
+      issuer_matches = true;
+    }
+  in
+  check "callback input valid" (L.validate_callback_input input_check = Ok ());
+  check "callback input oversized"
+    (L.validate_callback_input { input_check with byte_len = 64 * 1024 + 1 }
+     = Error "OAuth callback URL exceeds 64 KiB");
+  check "callback input duplicate"
+    (L.validate_callback_input { input_check with duplicate_params = true }
+     = Error "OAuth callback URL contains duplicate parameters");
+  check "callback input code and error"
+    (L.validate_callback_input { input_check with has_error = true }
+     = Error "OAuth callback URL contains both a code and an error");
+  check "callback input state mismatch"
+    (L.validate_callback_input { input_check with state = Some "no" }
+     = Error "OAuth callback state does not match this login");
+  (* EMA policy *)
+  let module E = Codex_tools.Codex_rmcp_ema_auth_body in
+  check_eq "ema failure display" "invalid_grant"
+    (E.ema_auth_failure_display
+       (E.Failure_invalid_grant E.Source_enterprise_identity));
+  check "ema auth required matrix"
+    (E.is_authentication_required
+       (E.Source_auth_failure
+          ( E.Credential_keyring,
+            E.Failure_invalid_grant E.Source_enterprise_identity ))
+     && not
+          (E.is_authentication_required
+             (E.Source_auth_failure
+                ( E.Credential_keyring,
+                  E.Failure_invalid_grant E.Source_resource_authorization )))
+     && E.is_authentication_required
+          (E.Source_auth_failure
+             (E.Credential_account, E.Failure_identity_client_rejected))
+     && not
+          (E.is_authentication_required
+             (E.Source_auth_failure
+                (E.Credential_keyring, E.Failure_identity_client_rejected))));
+  check_eq "ema token source display resource invalid grant"
+    "The MCP authorization server rejected the enterprise grant: invalid_grant"
+    (E.token_source_error_display
+       (E.Source_auth_failure
+          ( E.Credential_keyring,
+            E.Failure_invalid_grant E.Source_resource_authorization )));
+  check "ema client auth secret default basic"
+    (E.resolve_ema_client_auth ~advertised:None ~secret_present:true
+       ~secret_blank:false ~configured_method:None ~description:"IdP"
+     = Ok E.Client_auth_basic);
+  check "ema client auth post not advertised"
+    (match
+       E.resolve_ema_client_auth ~advertised:None ~secret_present:true
+         ~secret_blank:false
+         ~configured_method:(Some E.Auth_client_secret_post)
+         ~description:"IdP"
+     with
+     | Error _ -> true
+     | Ok _ -> false);
+  check "ema client auth public needs none"
+    (E.resolve_ema_client_auth
+       ~advertised:(Some (`Methods [ "none" ])) ~secret_present:false
+       ~secret_blank:false ~configured_method:None ~description:"IdP"
+     = Ok E.Client_auth_none
+     && (match
+           E.resolve_ema_client_auth ~advertised:None ~secret_present:false
+             ~secret_blank:false ~configured_method:None ~description:"IdP"
+         with
+         | Error _ -> true
+         | Ok _ -> false));
+  let https_url =
+    {
+      E.scheme = "https";
+      host = Some "issuer.example";
+      host_is_loopback_ip = false;
+      has_userinfo = false;
+      has_fragment = false;
+      has_query = false;
+      query = None;
+      path = "/token";
+      origin = "https://issuer.example";
+    }
+  in
+  check "ema endpoint https ok"
+    (E.validate_ema_oauth_endpoint ~parse_ok:true https_url
+       ~description:"token endpoint"
+     = Ok ());
+  check "ema endpoint http non-loopback rejected"
+    (match
+       E.validate_ema_oauth_endpoint ~parse_ok:true
+         { https_url with scheme = "http"; origin = "http://issuer.example" }
+         ~description:"token endpoint"
+     with
+     | Error _ -> true
+     | Ok () -> false);
+  check "ema endpoint http loopback ok"
+    (E.validate_ema_oauth_endpoint ~parse_ok:true
+       {
+         https_url with
+         scheme = "http";
+         host = Some "localhost";
+         origin = "http://localhost";
+       }
+       ~description:"token endpoint"
+     = Ok ());
+  check "ema resource containment"
+    (E.validate_ema_auth_resource
+       ~server:{ https_url with path = "/mcp/tools" }
+       ~resource:(Some { https_url with path = "/mcp" })
+     = Ok ()
+     && (match
+           E.validate_ema_auth_resource
+             ~server:{ https_url with path = "/other" }
+             ~resource:(Some { https_url with path = "/mcp" })
+         with
+         | Error _ -> true
+         | Ok () -> false))
+
+
+(* ---- pass6: ema oidc/exchange/discovery/identity (364,367-369,372) ---- *)
+let () =
+  let module E = Codex_tools.Codex_rmcp_ema_auth_body in
+  check "ema jwt shape"
+    (E.validate_signed_jwt_shape
+       { E.segments = 3; empty_segment = false; alg = Some "RS256";
+         claims_parse_ok = true }
+     = Ok ()
+     && (match
+           E.validate_signed_jwt_shape
+             { E.segments = 3; empty_segment = false; alg = Some "none";
+               claims_parse_ok = true }
+         with
+         | Error "identity assertion is unsigned" -> true
+         | _ -> false)
+     && (match
+           E.validate_signed_jwt_shape
+             { E.segments = 2; empty_segment = false; alg = Some "RS256";
+               claims_parse_ok = true }
+         with
+         | Error _ -> true
+         | Ok () -> false));
+  let claims =
+    {
+      E.iss = "https://idp.example";
+      sub = "user-1";
+      aud = [ "client-1" ];
+      aud_multiple = false;
+      azp = None;
+      exp = 2_000_000_000;
+    }
+  in
+  check "ema oidc identity ok"
+    (match
+       E.oidc_identity claims ~expected_issuer:"https://idp.example"
+         ~expected_audience:"client-1"
+     with
+     | Ok _ -> true
+     | Error _ -> false);
+  check "ema oidc audience mismatch"
+    (match
+       E.oidc_identity claims ~expected_issuer:"https://idp.example"
+         ~expected_audience:"other"
+     with
+     | Error _ -> true
+     | Ok _ -> false);
+  check "ema oidc multiple aud needs azp"
+    (match
+       E.oidc_identity
+         { claims with aud = [ "client-1"; "other" ]; aud_multiple = true }
+         ~expected_issuer:"https://idp.example"
+         ~expected_audience:"client-1"
+     with
+     | Error _ -> true
+     | Ok _ -> false);
+  check "ema oidc expired"
+    (match
+       E.validate_oidc_identity_assertion claims
+         ~expected_issuer:"https://idp.example"
+         ~expected_audience:"client-1" ~now_secs:2_000_000_000
+     with
+     | Error "OIDC identity assertion is expired" -> true
+     | _ -> false);
+  check "ema scopes subset"
+    (E.scopes_subset ~token_scopes:[ "read" ]
+       ~granted_scopes:[ "read"; "write" ]
+     && not
+          (E.scopes_subset ~token_scopes:[ "admin" ]
+             ~granted_scopes:[ "read" ]));
+  check "ema exchange failure classification"
+    (E.exchange_failure
+       { E.stage = Some E.Source_enterprise_identity;
+         kind = "oauth_rejected"; code = Some "invalid_client" }
+     = Some E.Failure_identity_client_rejected
+     && E.exchange_failure
+          { E.stage = Some E.Source_resource_authorization;
+            kind = "invalid_grant"; code = None }
+        = Some (E.Failure_invalid_grant E.Source_resource_authorization)
+     && E.exchange_failure
+          { E.stage = None; kind = "invalid_grant"; code = None }
+        = None);
+  check "ema discovery hop decisions"
+    (E.discovery_hop_decision ~method_is_get:true ~status:503
+       ~has_location:false ~same_origin:true ~hop:0
+     |> (function E.Hop_bail _ -> true | _ -> false)
+     && E.discovery_hop_decision ~method_is_get:true ~status:302
+          ~has_location:true ~same_origin:true ~hop:0
+        = E.Hop_follow_redirect
+     && E.discovery_hop_decision ~method_is_get:true ~status:302
+          ~has_location:true ~same_origin:false ~hop:0
+        |> (function E.Hop_bail _ -> true | _ -> false)
+     && E.discovery_hop_decision ~method_is_get:false ~status:302
+          ~has_location:true ~same_origin:true ~hop:0
+        = E.Hop_return_response
+     && E.discovery_hop_decision ~method_is_get:true ~status:302
+          ~has_location:true ~same_origin:true ~hop:10
+        |> (function E.Hop_bail _ -> true | _ -> false));
+  check "ema metadata host disallowed"
+    (E.metadata_host_disallowed "metadata.google.internal"
+     && E.metadata_host_disallowed "foo.localhost"
+     && not (E.metadata_host_disallowed "issuer.example"));
+  check "ema resource metadata acceptance cap"
+    (match
+       E.resource_metadata_acceptance ~resource_blank:false
+         ~configured_resource:None ~metadata_resource:"https://mcp.example"
+         ~issuer_count:17 ~expected_issuer:None ~issuers:[]
+     with
+     | Error _ -> true
+     | Ok () -> false);
+  check "ema issuer candidate decisions"
+    (E.issuer_candidate_decision ~expected_configured:false
+       ~issuer_parse_ok:false ~issuer_valid:false
+       ~metadata_issuer_matches:false ~profile:None ~grant:None
+       ~client_auth_ok:false
+     = E.Issuer_skip
+     && E.issuer_candidate_decision ~expected_configured:true
+          ~issuer_parse_ok:true ~issuer_valid:true
+          ~metadata_issuer_matches:true ~profile:(Some true)
+          ~grant:(Some true) ~client_auth_ok:true
+        = E.Issuer_accept
+     && E.issuer_candidate_decision ~expected_configured:false
+          ~issuer_parse_ok:true ~issuer_valid:true
+          ~metadata_issuer_matches:true ~profile:(Some false)
+          ~grant:(Some true) ~client_auth_ok:true
+        = E.Issuer_break);
+  check "ema account identity precheck"
+    (match
+       E.account_identity_precheck ~refresh_blank:true ~secret_present:false
+         ~client_matches_idp:true
+     with
+     | Error _ -> true
+     | Ok () -> false);
+  check "ema stored identity usable"
+    (E.stored_identity_is_usable ~url:"https://idp.example"
+       ~bound_issuer:(Some "https://idp.example") ~client_id:"c1"
+       ~issuer:"https://idp.example" ~expected_client_id:"c1"
+       ~subject_ok:true
+     && not
+          (E.stored_identity_is_usable ~url:"https://idp.example"
+             ~bound_issuer:None ~client_id:"c1"
+             ~issuer:"https://idp.example" ~expected_client_id:"c1"
+             ~subject_ok:true));
+  let authority = { E.revoked = false; policy_pending = true } in
+  check "ema authority policy pending"
+    (E.authority_check authority = Ok ()
+     && (match E.authority_check_new_request authority with
+         | Error _ -> true
+         | Ok () -> false));
+  authority.E.revoked <- true;
+  check "ema authority revoked"
+    (match E.authority_check authority with
+     | Error _ -> true
+     | Ok () -> false)
+
+(* ---- pass6: catalog cache (322,323,327) ---- *)
+let () =
+  let module C = Codex_tools.Codex_mcp_catalog_cache_body in
+  let state =
+    C.catalog_create ~tools:[ "a" ] ~meta:None ~live_tools_version:None
+  in
+  check "catalog notification already current"
+    (C.notification_refresh_plan state ~current:0 ~now_ms:0 ~deadline_ms:1000
+     = C.Refresh_already_current);
+  check "catalog notification fetch arms cooldown"
+    (match
+       C.notification_refresh_plan state ~current:1 ~now_ms:0
+         ~deadline_ms:1000
+     with
+     | C.Refresh_published _ -> state.C.retry_after_ms = Some 6000
+     | _ -> false);
+  check "catalog notification cooldown active"
+    (C.notification_refresh_plan state ~current:1 ~now_ms:100
+       ~deadline_ms:1000
+     = C.Refresh_cooldown_active);
+  ignore
+    (C.notification_refresh_finish state ~now_ms:100
+       (C.Refresh_fetch_failed "boom"));
+  check "catalog cooldown reset on error" (state.C.retry_after_ms = Some 5100);
+  check "catalog attempt churn retries"
+    (C.notification_refresh_attempt state ~revision_before:1
+       ~revision_after:2 ~fetch_result:(Ok ()) ~tools:[ "b" ] ~meta:None
+     = `Retry);
+  check "catalog attempt publish"
+    (C.notification_refresh_attempt state ~revision_before:1
+       ~revision_after:1 ~fetch_result:(Ok ()) ~tools:[ "b" ] ~meta:None
+     = `Published
+     && state.C.revision = 1
+     && state.C.listed_notification_revision = 1);
+  (* hard refresh + admission *)
+  C.catalog_hard_install state ~tools:[ "b" ] ~meta:None ~live_version:None;
+  check "catalog hard install bumps"
+    (state.C.revision = 2 && state.C.last_refresh_revision = 2);
+  check "catalog admission after hard refresh rejected"
+    (not
+       (C.catalog_call_admitted state ~expected_revision:1
+          ~snapshot_revision:1 ~catalogs_equal:true));
+  check "catalog admission equivalent preserved"
+    (C.catalog_call_admitted
+       { state with last_refresh_revision = 0 }
+       ~expected_revision:1 ~snapshot_revision:2 ~catalogs_equal:true);
+  check "catalog admission changed rejected"
+    (not
+       (C.catalog_call_admitted
+          { state with last_refresh_revision = 0 }
+          ~expected_revision:1 ~snapshot_revision:2 ~catalogs_equal:false));
+  (* identity vetoes *)
+  check "catalog http cacheable"
+    (C.http_catalog_cacheable ~has_headers_helper:false
+       ~has_connection_identity:true ~has_oauth_config:false
+       ~has_scopes:false ~has_oauth_resource:false ~chatgpt_auth:false
+       ~explicit_authorization:false ~stored_oauth_credentials:false);
+  check "catalog http vetoes"
+    (not
+       (C.http_catalog_cacheable ~has_headers_helper:true
+          ~has_connection_identity:true ~has_oauth_config:false
+          ~has_scopes:false ~has_oauth_resource:false ~chatgpt_auth:false
+          ~explicit_authorization:false ~stored_oauth_credentials:false)
+     && not
+          (C.http_catalog_cacheable ~has_headers_helper:false
+             ~has_connection_identity:true ~has_oauth_config:false
+             ~has_scopes:false ~has_oauth_resource:false ~chatgpt_auth:true
+             ~explicit_authorization:false ~stored_oauth_credentials:false)
+     && C.http_catalog_cacheable ~has_headers_helper:false
+          ~has_connection_identity:true ~has_oauth_config:false
+          ~has_scopes:false ~has_oauth_resource:false ~chatgpt_auth:true
+          ~explicit_authorization:true ~stored_oauth_credentials:true);
+  check "catalog stdio vetoes"
+    (C.stdio_catalog_cacheable ~discover_local_stdio:false
+       ~has_remote_env_var:false
+     && not
+          (C.stdio_catalog_cacheable ~discover_local_stdio:true
+             ~has_remote_env_var:false)
+     && not
+          (C.stdio_catalog_cacheable ~discover_local_stdio:false
+             ~has_remote_env_var:true));
+  check "catalog fingerprint stable"
+    (C.catalog_fingerprint [ "a"; "b" ] = C.catalog_fingerprint [ "ab" ]
+     && String.length (C.catalog_fingerprint [ "a" ]) = 20)
+
+(* ---- pass6: spawn/socket runtime (284-289,291) ---- *)
+let () =
+  let module S = Codex_tools.Codex_process_spawn_socket_runtime in
+  check "spawn replay bound example" (S.replay_bound_example () = [ 2; 3 ]);
+  let log = S.event_log_new ~event_capacity:2 ~byte_capacity:100 in
+  S.event_log_publish log
+    (S.Event_output { seq = 1; stream = S.Stream_stdout; chunk = "a" });
+  S.event_log_publish log
+    (S.Event_output { seq = 2; stream = S.Stream_stdout; chunk = "b" });
+  S.event_log_publish log
+    (S.Event_output { seq = 3; stream = S.Stream_stdout; chunk = "c" });
+  check "spawn event count eviction"
+    (List.filter_map S.event_seq log.S.history = [ 2; 3 ]
+     && log.S.retained_bytes = 2);
+  check "spawn failed unsequenced retained"
+    (S.event_seq (S.Event_failed "boom") = None
+     && S.event_retained_len (S.Event_failed "boom") = 4);
+  let receiver = S.event_log_subscribe log in
+  check "spawn replay before live"
+    (match S.receiver_recv receiver with
+     | S.Recv_replay event -> S.event_seq event = Some 2
+     | _ -> false);
+  check "spawn lagged recovery" (S.lagged_recovery = S.Recv_lagged_recover_via_read);
+  check "spawn trait defaults"
+    (not S.default_exit_reported && S.graceful_falls_back_to_terminate
+     && S.abandon_start_ignores_result && S.prewarm_failure_retryable);
+  check "spawn start gate ordering"
+    (S.start_decision
+       { S.network_policy_decider_present = true;
+         cancel_before_start = Some true }
+     = S.Start_protocol_error S.network_policy_unsupported_error
+     && S.start_decision
+          { S.network_policy_decider_present = false;
+            cancel_before_start = Some true }
+        = S.Start_cancelled
+     && S.start_decision
+          { S.network_policy_decider_present = false;
+            cancel_before_start = None }
+        = S.Start_dispatch);
+  check "socket dir mode repair"
+    (S.socket_dir_decision ~create_outcome:`Already_exists ~is_dir:true
+       ~mode:0o755 ~path:"/tmp/x"
+     = S.Socket_dir_fix_mode_to_0700
+     && S.socket_dir_decision ~create_outcome:`Already_exists ~is_dir:true
+          ~mode:0o700 ~path:"/tmp/x"
+        = S.Socket_dir_already_private
+     && S.socket_dir_decision ~create_outcome:`Created ~is_dir:false
+          ~mode:0 ~path:"/tmp/x"
+        = S.Socket_dir_created);
+  check "socket dir not a directory wording"
+    (match
+       S.socket_dir_decision ~create_outcome:`Already_exists ~is_dir:false
+         ~mode:0o700 ~path:"/tmp/x"
+     with
+     | S.Socket_dir_not_a_directory message ->
+         message = "socket directory path exists and is not a directory: /tmp/x"
+     | _ -> false);
+  check "socket stale decisions"
+    (S.stale_decision_unix ~exists:true ~is_socket:true = S.Stale_yes
+     && S.stale_decision_unix ~exists:true ~is_socket:false = S.Stale_no
+     && S.stale_decision_unix ~exists:false ~is_socket:false
+        = S.Stale_missing_error
+     && S.stale_decision_windows ~exists:true = S.Stale_yes);
+  check "socket connect canonicalize retry"
+    (S.connect_decision ~error_kind:(Some "InvalidInput")
+     = S.Connect_canonicalize_retry
+     && S.connect_decision ~error_kind:(Some "ConnectionRefused")
+        = S.Connect_propagate
+     && S.connect_decision ~error_kind:None = S.Connect_ok)
+
+(* ---- pass6: sqlite runtime decisions (252,254,258-262,264,265,269) ---- *)
+let () =
+  let module Q = Codex_tools.Codex_sqlite_state_runtime in
+  let config = Q.sqlite_config_from_home "/home/codex" in
+  let cell = ref None in
+  let calls = ref 0 in
+  let probe () =
+    incr calls;
+    if !calls = 1 then Error "probe failed" else Ok true
+  in
+  check "sqlite nfs probe error not cached"
+    (Q.probe_nfs cell ~probe = Error "probe failed" && !cell = None);
+  check "sqlite nfs probe cached"
+    (Q.probe_nfs cell ~probe = Ok true
+     && Q.probe_nfs cell ~probe = Ok true && !calls = 2);
+  check "sqlite prefers rollback swallows error"
+    (let config2 = Q.sqlite_config_from_home "/home/codex" in
+     not
+       (Q.prefers_rollback_journal config2
+          ~probe:(fun () -> Error "nope")));
+  check "sqlite open steps ordering"
+    (Q.open_runtime_db_steps ~require_delete:true
+     = [
+         Q.Prepare_logs_directory;
+         Q.Probe_database_nfs;
+         Q.Prepare_nfs_migration_lock;
+         Q.Connect_read_write_pool;
+         Q.Quick_check_once;
+         Q.Record_open_telemetry;
+         Q.Migrate_in_transaction;
+         Q.Record_migrate_telemetry;
+       ]
+     && not
+          (List.mem Q.Prepare_nfs_migration_lock
+             (Q.open_runtime_db_steps ~require_delete:false)));
+  check_eq "sqlite init error wording" "state open failed for /x/state.sqlite"
+    (Q.runtime_db_init_error ~label:"state" ~phase:"open"
+       ~path:"/x/state.sqlite");
+  check "sqlite corruption action"
+    (Q.corruption_action ~outcome:Q.Quick_corrupted_needs_fixed
+       ~recovery:Codex_tools.Codex_goals_sqlite_pool.Backup_and_rebuild
+     = Q.Close_backup_rebuild_reconnect
+     && Q.corruption_action ~outcome:Q.Quick_complete
+          ~recovery:Codex_tools.Codex_goals_sqlite_pool.Backup_and_rebuild
+        = Q.Keep_pool);
+  check "sqlite quick check classify"
+    (Q.quick_check_classify ~result:(Ok "ok") ~is_corruption_error:false
+     = Q.Quick_complete
+     && Q.quick_check_classify ~result:(Ok "row 1 missing")
+          ~is_corruption_error:false
+        = Q.Quick_corrupted_needs_fixed
+     && Q.quick_check_classify ~result:(Error "timeout")
+          ~is_corruption_error:false
+        = Q.Quick_incomplete);
+  check "sqlite nfs lock retry deadline"
+    (Q.nfs_lock_decision ~would_block:true ~elapsed_ms:100
+     = `Retry_after_ms 100
+     && Q.nfs_lock_decision ~would_block:true ~elapsed_ms:6000 = `Give_up
+     && Q.nfs_lock_decision ~would_block:false ~elapsed_ms:0 = `Propagate);
+  check "sqlite nfs migration failure wording"
+    (contains
+       (Q.nfs_migration_failure config ~path:"/home/codex/state_5.sqlite"
+          ~error:"boom")
+       "rerun codex migrate-nfs-db");
+  check "sqlite private decisions"
+    (Q.private_directory_decision ~is_dir:true ~mode:0o700 = Q.Private_ok
+     && Q.private_directory_decision ~is_dir:true ~mode:0o755
+        = Q.Private_directory_not_private
+     && Q.private_file_decision ~is_file:true ~mode:0o600 ~nlink:1
+        = Q.Private_ok
+     && Q.private_file_decision ~is_file:true ~mode:0o644 ~nlink:1
+        = Q.Private_file_not_private
+     && Q.private_file_decision ~is_file:true ~mode:0o600 ~nlink:2
+        = Q.Private_file_not_private
+     && Q.private_file_decision ~is_file:false ~mode:0o600 ~nlink:1
+        = Q.Private_expected_regular_file);
+  check "sqlite private pool policy"
+    (Q.private_pool_policy ~access:Q.Access_export ~is_nfs:false
+       ~file_len:10 ~needs_migration:false
+     = Ok Codex_tools.Codex_goals_sqlite_pool.Require_delete
+     && (match
+           Q.private_pool_policy ~access:Q.Access_write ~is_nfs:true
+             ~file_len:10 ~needs_migration:true
+         with
+         | Error _ -> true
+         | Ok _ -> false));
+  check "sqlite busy extended codes"
+    (Q.is_busy_extended 5 && Q.is_busy_extended (5 lor (1 lsl 8))
+     && Q.is_busy_extended (5 lor (2 lsl 8))
+     && Q.is_busy_extended (5 lor (3 lsl 8))
+     && not (Q.is_busy_extended 6));
+  check "sqlite busy retry delays"
+    (Q.busy_retry_next_delay ~attempt_index:0 ~is_busy:true = Some 100
+     && Q.busy_retry_next_delay ~attempt_index:1 ~is_busy:true = Some 200
+     && Q.busy_retry_next_delay ~attempt_index:2 ~is_busy:true = None
+     && Q.busy_retry_next_delay ~attempt_index:0 ~is_busy:false = None
+     && Q.busy_retry_max_attempts = 3);
+  check_eq "sqlite begin immediate" "BEGIN IMMEDIATE" Q.begin_immediate_sql;
+  check "sqlite migration inventory"
+    (Q.migration_total_count = 84 && Q.migration_inventory_well_formed
+     && List.length Q.state_migrations = 64)
+
+
+(* ---- pass6: resource/event/auth matching (300,301,306) ---- *)
+let () =
+  let module R = Codex_tools.Codex_mcp_elicitation_resource_body in
+  check_eq "resource codex apps params cursor"
+    "{\"cursor\":\"c1\",\"mimeType\":\"mcp/plugin\"}"
+    (Json.to_string
+       (R.codex_apps_resource_list_params (Some "c1") "mcp/plugin"));
+  check_eq "resource codex apps params no cursor"
+    "{\"mimeType\":\"text/html\"}"
+    (Json.to_string (R.codex_apps_resource_list_params None "text/html"));
+  check "resource catalog mime route"
+    (R.codex_apps_list_route "mcp/plugin" ~early_available:true
+     = R.Route_early_discovery
+     && R.codex_apps_list_route "mcp/plugin" ~early_available:false
+        = R.Route_managed_client
+     && R.codex_apps_list_route "text/html" ~early_available:true
+        = R.Route_managed_client);
+  check "resource list result shapes"
+    (R.codex_apps_list_result_accepted R.Result_list_resources
+     && R.codex_apps_list_result_accepted R.Result_custom
+     && not (R.codex_apps_list_result_accepted R.Result_other)
+     && R.events_list_result_accepted R.Result_custom
+     && not (R.events_list_result_accepted R.Result_list_resources));
+  check_eq "resource unknown server wording" "unknown MCP server 'srv'"
+    (R.unknown_mcp_server_wording "srv");
+  (* event stream recv/cancel *)
+  let state = { R.stream_open = true; stream_client_held = true } in
+  let notification =
+    R.event_notification_with_meta "events/changed" None
+      [ ("trace", Json.String "t1") ]
+  in
+  check_eq "event notification meta folded"
+    "{\"_meta\":{\"trace\":\"t1\"}}"
+    (match notification.R.notification_params with
+     | Some params -> Json.to_string params
+     | None -> "none");
+  check "event notification empty meta untouched"
+    ((R.event_notification_with_meta "m" None []).R.notification_params
+     = None);
+  check "event completion ended clears"
+    (R.event_stream_recv_completion state R.Completion_cancelled
+     = R.Recv_ended
+     && not state.R.stream_open && not state.R.stream_client_held);
+  let state2 = { R.stream_open = true; stream_client_held = true } in
+  check "event completion service error"
+    (R.event_stream_recv_completion state2
+       (R.Completion_service_error "boom")
+     = R.Recv_failed "boom");
+  let state3 = { R.stream_open = true; stream_client_held = true } in
+  check "event cancel steps bounded"
+    (R.event_stream_cancel_steps state3
+     = [
+         R.Cancel_drop_notifications;
+         R.Cancel_spawn_bounded
+           { timeout_secs = 30; reason = "event subscription closed" };
+         R.Cancel_drop_client;
+       ]
+     && R.event_stream_cancel_steps state3 = []);
+  (* opener auth matching *)
+  let account account_id full =
+    R.Auth_account
+      {
+        account_id;
+        chatgpt_user_id = Some "user";
+        workspace_account = false;
+        fedramp_account = false;
+        full_identity = full;
+      }
+  in
+  check "event auth agent identity"
+    (R.matches_auth (R.Auth_agent_identity "a") (R.Auth_agent_identity "a")
+     && not
+          (R.matches_auth (R.Auth_agent_identity "a")
+             (R.Auth_agent_identity "b"))
+     && not (R.matches_auth (R.Auth_agent_identity "a") R.Auth_none));
+  check "event auth account id present ignores full"
+    (R.matches_auth (account (Some "acct") "full-1")
+       (account (Some "acct") "full-2"));
+  check "event auth no account id needs full equality"
+    (not (R.matches_auth (account None "full-1") (account None "full-2"))
+     && R.matches_auth (account None "full-1") (account None "full-1"));
+  check "event auth none only none"
+    (R.matches_auth R.Auth_none R.Auth_none
+     && not (R.matches_auth R.Auth_none (account (Some "a") "f")));
+  check "event opener steps"
+    (R.event_opener_steps ~configured_startup_timeout_secs:None
+       ~default_startup_timeout_secs:30 ~has_auth_manager:true
+     = [
+         R.Opener_wait_access_change;
+         R.Opener_recheck_account;
+         R.Opener_make_client_bounded 30;
+         R.Opener_initialize_bounded 30;
+         R.Opener_open_stream;
+       ])
 
 
 let () =

@@ -13,6 +13,12 @@ type t =
   | Bool of bool
   | Int of int
   | Float of float
+  (* serde_json arbitrary_precision Number: the exact
+     literal as parsed (1.50, 1e16, u64/i128-range ints),
+     rendered back byte-identically.  Float literals and
+     ints outside OCaml int range parse to this; Int/Float
+     remain for constructed values. *)
+  | Raw_number of string
   | String of string
   | Array of t list
   | Object of (string * t) list
@@ -27,12 +33,35 @@ let to_bool_opt = function Bool b -> Some b | _ -> None
 let to_int_opt = function
   | Int i -> Some i
   | Float f when Float.is_integer f -> Some (int_of_float f)
+  | Raw_number text -> (
+      match int_of_string_opt text with
+      | Some _ as value -> value
+      | None -> (
+          match float_of_string_opt text with
+          | Some f when Float.is_integer f -> Some (int_of_float f)
+          | _ -> None))
   | _ -> None
 
 let to_float_opt = function
   | Int i -> Some (float_of_int i)
   | Float f -> Some f
+  | Raw_number text -> float_of_string_opt text
   | _ -> None
+
+let is_number = function
+  | Int _ | Float _ | Raw_number _ -> true
+  | Null | Bool _ | String _ | Array _ | Object _ -> false
+
+(* serde_json Number equality under arbitrary_precision is
+   numeric for values that fit i64/u64/f64; compare through
+   f64 when either side is not a plain int. *)
+let number_equal a b =
+  match (a, b) with
+  | Int x, Int y -> x = y
+  | _ -> (
+      match (to_float_opt a, to_float_opt b) with
+      | Some x, Some y -> x = y
+      | _ -> false)
 
 (* ---- serialization ---- *)
 
@@ -62,6 +91,7 @@ let rec write buf = function
       if Float.is_integer f && Float.abs f < 1e15 then
         Buffer.add_string buf (Printf.sprintf "%.1f" f)
       else Buffer.add_string buf (Printf.sprintf "%g" f)
+  | Raw_number text -> Buffer.add_string buf text
   | String s -> escape_into buf s
   | Array items ->
       Buffer.add_char buf '[';
@@ -232,14 +262,14 @@ let parse_number p =
   if text = "" || text = "-" then error p "invalid number";
   if !is_float then
     match float_of_string_opt text with
-    | Some f -> Float f
+    | Some _ -> Raw_number text
     | None -> error p "invalid number"
   else
     match int_of_string_opt text with
     | Some i -> Int i
     | None -> (
         match float_of_string_opt text with
-        | Some f -> Float f
+        | Some _ -> Raw_number text
         | None -> error p "invalid number")
 
 let literal p word value =

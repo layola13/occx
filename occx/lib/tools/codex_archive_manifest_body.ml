@@ -598,7 +598,7 @@ let classify_signing_value = function
         Some (Json.String key_id), Some (Json.String algorithm) ->
           Verification_present { sha256; signature; key_id; algorithm }
       | _ -> Verification_malformed)
-  | Json.Bool _ | Json.Int _ | Json.Float _ | Json.String _
+  | Json.Bool _ | Json.Int _ | Json.Float _ | Json.Raw_number _ | Json.String _
   | Json.Array _ ->
       Verification_malformed
 
@@ -829,7 +829,7 @@ let interface_field_aliases =
 let json_value_type = function
   | Json.Null -> "null"
   | Json.Bool _ -> "boolean"
-  | Json.Int _ | Json.Float _ -> "number"
+  | Json.Int _ | Json.Float _ | Json.Raw_number _ -> "number"
   | Json.String _ -> "string"
   | Json.Array _ -> "array"
   | Json.Object _ -> "object"

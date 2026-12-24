@@ -699,8 +699,9 @@ let rec json_equivalent left right =
            a
   | Json.Array a, Json.Array b ->
       List.length a = List.length b && List.for_all2 json_equivalent a b
-  | Json.Int a, Json.Float b -> float_of_int a = b
-  | Json.Float a, Json.Int b -> a = float_of_int b
+  | (Json.Int _ | Json.Float _ | Json.Raw_number _),
+    (Json.Int _ | Json.Float _ | Json.Raw_number _) ->
+      Json.number_equal left right
   | _ -> left = right
 
 let without_fallback serialized =

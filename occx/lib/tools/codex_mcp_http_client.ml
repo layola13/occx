@@ -370,6 +370,97 @@ let decode_chunked body =
   in
   go 0
 
+(* Incremental chunked transfer decoder for the standalone
+   GET stream: chunk-size lines, chunk data and the CRLF
+   after each chunk may split across arbitrary read
+   boundaries (including inside the header/body prefix).
+   Feed raw bytes, get decoded body bytes; terminal chunk
+   (size 0) latches [finished] and trailers are dropped. *)
+type chunked_decoder = {
+  mutable pending : string;
+  mutable remaining : int option;
+  mutable finished : bool;
+}
+
+let chunked_decoder_new () =
+  { pending = ""; remaining = None; finished = false }
+
+let chunked_decoder_feed decoder text =
+  if decoder.finished then ""
+  else begin
+    decoder.pending <- decoder.pending ^ text;
+    let out = Buffer.create 256 in
+    let rec go () =
+      match decoder.remaining with
+      | None -> (
+          match String.index_opt decoder.pending '\n' with
+          | None -> ()
+          | Some newline ->
+              let size_line =
+                trim (String.sub decoder.pending 0 newline)
+              in
+              let size_text =
+                match String.index_opt size_line ';' with
+                | Some semi -> String.sub size_line 0 semi
+                | None -> size_line
+              in
+              decoder.pending <-
+                String.sub decoder.pending (newline + 1)
+                  (String.length decoder.pending - newline - 1);
+              (match int_of_string_opt ("0x" ^ trim size_text) with
+               | Some 0 ->
+                   decoder.finished <- true;
+                   decoder.pending <- ""
+               | Some size ->
+                   decoder.remaining <- Some size;
+                   go ()
+               | None ->
+                   decoder.finished <- true;
+                   decoder.pending <- ""))
+      | Some remaining ->
+          if remaining = 0 then begin
+            (* trailing CRLF (or bare LF) after chunk data *)
+            if String.length decoder.pending >= 2 then begin
+              let skip =
+                if String.sub decoder.pending 0 2 = "\r\n" then 2
+                else if decoder.pending.[0] = '\n' then 1
+                else 0
+              in
+              decoder.pending <-
+                String.sub decoder.pending skip
+                  (String.length decoder.pending - skip);
+              decoder.remaining <- None;
+              go ()
+            end
+            else if
+              String.length decoder.pending = 1
+              && decoder.pending.[0] = '\n'
+            then begin
+              decoder.pending <- "";
+              decoder.remaining <- None
+            end
+            (* a lone '\r' waits for its '\n' *)
+          end
+          else begin
+            let take =
+              min remaining (String.length decoder.pending)
+            in
+            if take > 0 then begin
+              Buffer.add_string out
+                (String.sub decoder.pending 0 take);
+              decoder.pending <-
+                String.sub decoder.pending take
+                  (String.length decoder.pending - take);
+              decoder.remaining <- Some (remaining - take);
+              go ()
+            end
+          end
+    in
+    go ();
+    Buffer.contents out
+  end
+
+
 let parse_response raw =
   let header_end =
     let rec find i =
@@ -924,22 +1015,22 @@ let dispatch_stream_message client data =
   | _ -> ()
 
 let get_stream_thread client fd =
-  let buffer = ref "" in
+  let header_buffer = ref "" in
+  let sse_buffer = ref "" in
   let chunk = Bytes.create 8192 in
   let headers_done = ref false in
-  let chunked = ref false in
-  let chunk_remaining = ref (-1) in
+  let decoder = ref None in
   let sse_data = ref [] in
   let feed_sse text =
-    buffer := !buffer ^ text;
+    sse_buffer := !sse_buffer ^ text;
     let rec lines () =
-      match String.index_opt !buffer '\n' with
+      match String.index_opt !sse_buffer '\n' with
       | None -> ()
       | Some newline ->
-          let line = String.sub !buffer 0 newline in
-          buffer :=
-            String.sub !buffer (newline + 1)
-              (String.length !buffer - newline - 1);
+          let line = String.sub !sse_buffer 0 newline in
+          sse_buffer :=
+            String.sub !sse_buffer (newline + 1)
+              (String.length !sse_buffer - newline - 1);
           let line =
             if String.length line > 0
                && line.[String.length line - 1] = '\r'
@@ -968,55 +1059,31 @@ let get_stream_thread client fd =
     lines ()
   in
   let feed_body text =
-    if not !chunked then feed_sse text
-    else begin
-      (* incremental chunked decoding *)
-      let data = ref text in
-      let rec go () =
-        if !chunk_remaining < 0 then begin
-          match String.index_opt !data '\n' with
-          | None -> buffer := !buffer ^ !data
-          | Some newline ->
-              let size_line =
-                trim (String.sub !data 0 newline)
-              in
-              let size_text =
-                match String.index_opt size_line ';' with
-                | Some semi -> String.sub size_line 0 semi
-                | None -> size_line
-              in
-              (match int_of_string_opt ("0x" ^ trim size_text) with
-               | Some size ->
-                   chunk_remaining := size;
-                   data :=
-                     String.sub !data (newline + 1)
-                       (String.length !data - newline - 1);
-                   if size = 0 then chunk_remaining := -2;
-                   go ()
-               | None -> chunk_remaining := -2)
-        end
-        else if !chunk_remaining = -2 then ()
-        else if !chunk_remaining = 0 then begin
-          (* trailing CRLF after chunk *)
-          if String.length !data >= 2 then begin
-            data :=
-              String.sub !data 2 (String.length !data - 2);
-            chunk_remaining := -1;
-            go ()
-          end
-          else buffer := !buffer ^ !data
-        end
-        else begin
-          let take = min !chunk_remaining (String.length !data) in
-          feed_sse (String.sub !data 0 take);
-          chunk_remaining := !chunk_remaining - take;
-          data :=
-            String.sub !data take (String.length !data - take);
-          if !data <> "" then go ()
-        end
-      in
-      go ()
-    end
+    match !decoder with
+    | None -> feed_sse text
+    | Some decoder -> feed_sse (chunked_decoder_feed decoder text)
+  in
+  (* Split head from body at the first blank line without
+     decoding any body prefix: bytes after the separator go
+     through the same incremental decoder as later reads, so
+     a chunk split across the header/body boundary (or any
+     read boundary) is reassembled exactly. *)
+  let split_head raw =
+    let rec find i =
+      if i + 3 < String.length raw && String.sub raw i 4 = "\r\n\r\n"
+      then Some (i, 4)
+      else if i + 1 < String.length raw && String.sub raw i 2 = "\n\n"
+      then Some (i, 2)
+      else if i < String.length raw then find (i + 1)
+      else None
+    in
+    match find 0 with
+    | None -> None
+    | Some (split, sep_len) ->
+        Some
+          ( String.sub raw 0 (split + sep_len),
+            String.sub raw (split + sep_len)
+              (String.length raw - split - sep_len) )
   in
   let rec read_loop () =
     if client.closed then ()
@@ -1029,35 +1096,34 @@ let get_stream_thread client fd =
       | read ->
           let text = Bytes.sub_string chunk 0 read in
           if not !headers_done then begin
-            buffer := !buffer ^ text;
-            match parse_response !buffer with
-            | Ok response ->
-                headers_done := true;
-                if response.status = 405
-                   || not (Adapter.status_is_success response.status)
-                then ()
-                else begin
-                  chunked :=
-                    (match
-                       header_value response.headers
-                         "transfer-encoding"
-                     with
-                     | Some encoding ->
-                         String.lowercase_ascii encoding = "chunked"
-                     | None -> false);
-                  let body = response.body in
-                  buffer := "";
-                  (* parse_response already decoded chunked
-                     for the buffered prefix; feed as SSE *)
-                  let saved = !chunked in
-                  chunked := false;
-                  feed_sse body;
-                  chunked := saved;
-                  read_loop ()
-                end
-            | Error _ ->
-                if String.length !buffer > 65536 then ()
+            header_buffer := !header_buffer ^ text;
+            match split_head !header_buffer with
+            | None ->
+                if String.length !header_buffer > 65536 then ()
                 else read_loop ()
+            | Some (head, body_prefix) -> (
+                match parse_response head with
+                | Ok response ->
+                    headers_done := true;
+                    header_buffer := "";
+                    if response.status = 405
+                       || not (Adapter.status_is_success response.status)
+                    then ()
+                    else begin
+                      decoder :=
+                        (match
+                           header_value response.headers
+                             "transfer-encoding"
+                         with
+                         | Some encoding
+                           when String.lowercase_ascii encoding
+                                = "chunked" ->
+                             Some (chunked_decoder_new ())
+                         | _ -> None);
+                      feed_body body_prefix;
+                      read_loop ()
+                    end
+                | Error _ -> ())
           end
           else begin
             feed_body text;

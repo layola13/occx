@@ -1271,31 +1271,34 @@ type discovery_timeout = Discovery_capped of int | Discovery_uncapped
 
 let local_discovery_timeout = Discovery_capped discovery_timeout_secs
 
-type mcp_login_requirement = Login_required | Login_not_required
+type mcp_login_requirement = Login_login | Login_reauthentication
 
 type mcp_auth_state =
   | Auth_bearer_token
   | Auth_oauth
-  | Auth_none
+  | Auth_logged_out of mcp_login_requirement
   | Auth_unsupported
+  | Auth_unknown
 
-(* AuthStatusCheck order: configured Authorization header
-   (direct or env-resolved) -> BearerToken without
-   discovery, even for a non-URL and with disabled store;
-   stored usable credentials -> OAuth; discovery metadata
-   -> OAuth + login requirement from stored status;
-   no metadata -> Unsupported/None; discovery error is
-   reported with server+url context (sanitized chain). *)
+(* auth_status_before_discovery order: bearer env var ->
+   BearerToken; configured Authorization header (direct or
+   env-resolved) -> BearerToken; disabled store ->
+   Unsupported; stored usable -> OAuth; stored
+   authorization-required -> LoggedOut(Reauthentication);
+   missing -> discovery, where metadata ->
+   LoggedOut(Login), none -> Unsupported, error
+   propagates (debug-logged with server+url context). *)
 type auth_status_input = {
+  has_bearer_token_env_var : bool;
   has_authorization_header : bool;
   has_env_authorization_header : bool;
+  store_disabled : bool;
   stored_status : stored_oauth_token_status;
   discovery : [ `Metadata of string list | `None | `Error of string ];
 }
 
 type auth_status_result = {
   state : mcp_auth_state;
-  login_requirement : mcp_login_requirement option;
   scopes : string list option;
 }
 
@@ -1304,25 +1307,26 @@ let normalize_scopes scopes =
   if scopes = [] then None else Some scopes
 
 let determine_auth_status input =
-  if input.has_authorization_header || input.has_env_authorization_header
-  then
-    { state = Auth_bearer_token; login_requirement = None; scopes = None }
+  let complete state = { state; scopes = None } in
+  if
+    input.has_bearer_token_env_var || input.has_authorization_header
+    || input.has_env_authorization_header
+  then complete Auth_bearer_token
+  else if input.store_disabled then complete Auth_unsupported
   else
-    match input.discovery with
-    | `Error e -> raise (Failure e)
-    | `None ->
-        { state = Auth_unsupported; login_requirement = None; scopes = None }
-    | `Metadata scopes ->
-        let requirement =
-          match input.stored_status with
-          | Status_usable -> Login_not_required
-          | Status_missing | Status_authorization_required -> Login_required
-        in
-        {
-          state = Auth_oauth;
-          login_requirement = Some requirement;
-          scopes = normalize_scopes scopes;
-        }
+    match input.stored_status with
+    | Status_usable -> complete Auth_oauth
+    | Status_authorization_required ->
+        complete (Auth_logged_out Login_reauthentication)
+    | Status_missing -> (
+        match input.discovery with
+        | `Error e -> raise (Failure e)
+        | `None -> complete Auth_unsupported
+        | `Metadata scopes ->
+            {
+              state = Auth_logged_out Login_login;
+              scopes = normalize_scopes scopes;
+            })
 
 let auth_status_discovery_error ~server_name ~url error =
   Printf.sprintf

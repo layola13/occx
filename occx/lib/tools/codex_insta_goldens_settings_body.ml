@@ -193,6 +193,7 @@ let rec render_json_pretty indent = function
   | Json.Bool b -> if b then "true" else "false"
   | Json.Int i -> string_of_int i
   | Json.Float f -> Json.to_string (Json.Float f)
+  | Json.Raw_number text -> text
   | Json.String s -> Json.to_string (Json.String s)
   | Json.Array [] -> "[]"
   | Json.Array items ->

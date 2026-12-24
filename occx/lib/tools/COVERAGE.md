@@ -2318,3 +2318,37 @@ V8) by the integrator/session lines; precision byte-verify
 vs upstream post-hard-rule. Note: codex_image_decision
 can_preserve_source_bytes included Gif vs upstream
 Png/Jpeg/WebP only — flagged round 9, fixed round 10.
+
+## ococ overlap candidates (registered 2026-12-24, fix round 5; NOT replaced)
+
+Per the new phase rule (differential consistency first,
+then ococ overlap scan with re-acceptance), this line
+only registers candidates.  No replacement was made this
+round; the coordinator's occx/OCOC-OVERLAP.md is the
+summary table.  "Verified" = ococ side is exercised by
+the shipped opencode replica; every swap still needs
+the differential harness for the occx surface re-run.
+
+| occx tools module | ococ counterpart | overlap / notes |
+|---|---|---|
+| codex_json.ml | lib/json.ml | JSON parse/render; occx now has arbitrary-precision Raw_number (serde) that ococ json lacks -- swap would need that kept |
+| codex_mcp_stdio_client.ml / codex_mcp_http_client.ml / codex_mcp_dispatch.ml / codex_mcp_tools.ml | lib/mcp.ml, lib/mcp_wiring.ml, lib/mcp_remote.ml, lib/mcp_resilience.ml | MCP client transports + dispatch; codex semantics differ (namespace, approval, _meta) -- transport/framing parts are candidates |
+| codex_rmcp_oauth_store_body.ml / codex_rmcp_oauth_login_body.ml / codex_rmcp_ema_auth_body.ml | lib/oauth_exec.ml, lib/oauth_refresh.ml, lib/oauth_page.ml, lib/credential.ml, lib/credential_chain.ml, lib/auth_login.ml | OAuth login/refresh/credential storage effects (callback server, token refresh, store) |
+| codex_http_client_tls_body.ml / codex_mcp_http_client.ml (https gap, entry 393) | lib/sqrequest.ml, sqrequest/sq_tls.ml, lib/http_engine.ml, lib/ai_http_runtime.ml | TLS/HTTP transport -- the https MCP host-injection gap is the top candidate |
+| codex_exec.ml / codex_pty_spawn_contract.ml | lib/pty.ml, lib/pty_socket.ml, lib/tool_bash.ml, lib/run_cmd.ml | PTY spawn, process IO pumps, signal/exit handling |
+| codex_apply_patch.ml | lib/tool_patch.ml, lib/file_mutation.ml | patch apply/seek; occx side already oracle-verified 51/51, swap risk high |
+| codex_file_search_watcher_body.ml / codex_unicode_nucleo_ansi_body.ml | lib/fs_search.ml, lib/tool_glob.ml, lib/tool_grep.ml, lib/fuzzy.ml, lib/fuzzy_accents.ml, lib/unicode_norm.ml | file search, fuzzy scoring, unicode fold/normalize (byte-precision cluster) |
+| codex_image_decision.ml / codex_image_pixel_codec.ml / codex_image_resize_v8_conversion_body.ml | lib/image_resize.ml, lib/media_lowering.ml, lib/tool_media.ml | image decode/resize/encode effects |
+| codex_goals_sqlite_pool.ml / codex_sqlite_state_runtime.ml / codex_goals.ml | lib/sqlite_store.ml, lib/migrations.ml, lib/goal.ml | SQLite driver/pool/migrations -- occx has no sqlite effect yet |
+| codex_git_process_effect.ml / codex_git_utils_body.ml | lib/repository.ml, lib/worktree.ml, lib/project_id.ml | git spawn/root discovery/worktree |
+| codex_plugin_bundle.ml / codex_context_plugin_body.ml | lib/plugin.ml, lib/plugin_wiring.ml, lib/plugin_ocaml.ml | plugin load/framing (semantics differ: codex bundles vs opencode plugins) |
+| codex_code_mode_runtime.ml / codex_code_mode_v8.ml | lib/codemode.ml, lib/codemode_exec.ml, lib/js_subset.ml | code-mode JS execution (V8 host-injection gap) |
+| codex_exec_server_transport.ml / codex_process_socket_host_body.ml | lib/websocket.ml, lib/server_sse.ml, lib/pty_socket.ml | websocket frame codec, UDS socket handling |
+| codex_shell_snapshot_body.ml | lib/web_shell_snapshot.ml, lib/snapshot.ml, lib/shell_registry.ml | shell snapshot capture/replay |
+| codex_tool_search.ml / codex_bm25_scoring.ml | lib/embedding.ml, lib/session_search.ml, lib/tui_find.ml | BM25/search ranking (tie-order entry 5) |
+| codex_deflate_miniz_body.ml / codex_archive_manifest_body.ml | lib/blob_store.ml, lib/session_blob.ml (gzip parts) | deflate/gzip byte identity (miniz cluster) |
+| codex_crypto_hash_uuid_body.ml | lib/project_id.ml (sha1), lib/push_crypto.ml, lib/x25519.ml | hash/uuid primitives; occx vectors already verified pass 5 |
+| codex_request_permissions.ml / codex_approval_policy_objects.ml | lib/permission.ml | approval/permission gating (hybrid popup already reuses ococ interaction) |
+| codex_mcp_elicitation_resource_body.ml | lib/form_elicitation.ml, lib/form_present.ml | elicitation form presentation |
+| codex_stream_parser_body.ml | lib/stream.ml, lib/ai_tool_stream.ml | stream parsing |
+| codex_registry.ml / codex_tool_registry_assembly.ml | lib/tool_namespace.ml, lib/tool_loop.ml, lib/tool_wire.ml | tool registry/dispatch loop |

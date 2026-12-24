@@ -123,6 +123,8 @@ let rec json_to_toml (v : Json.t) : toml_value =
   | Json.Bool b -> Toml_boolean b
   | Json.Int i -> Toml_integer (Int64.of_int i)
   | Json.Float f -> Toml_float f
+  | Json.Raw_number text ->
+      Toml_float (Option.value (float_of_string_opt text) ~default:0.0)
   | Json.String s -> Toml_string s
   | Json.Array items -> Toml_array (List.map json_to_toml items)
   | Json.Object fields ->
@@ -762,10 +764,9 @@ let rec json_value_equivalent ~depth (a : Json.t) (b : Json.t) =
     | Json.Null, Json.Null -> true
     | Json.Bool x, Json.Bool y -> x = y
     | Json.String x, Json.String y -> x = y
-    | Json.Int x, Json.Int y -> x = y
-    | Json.Int x, Json.Float y -> float_of_int x = y
-    | Json.Float x, Json.Int y -> x = float_of_int y
-    | Json.Float x, Json.Float y -> x = y
+    | (Json.Int _ | Json.Float _ | Json.Raw_number _),
+      (Json.Int _ | Json.Float _ | Json.Raw_number _) ->
+        Json.number_equal a b
     | Json.Array xs, Json.Array ys ->
         List.length xs = List.length ys
         && List.for_all2
