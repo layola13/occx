@@ -4291,3 +4291,31 @@ plans, disjoint from rounds 1-3, and rounds 1-4 cover
 all 245 exactly.  Build: dune build -j2 (separate
 workspace build dir, TMPDIR redirected) selftest exe
 green; selftest 285 checks, all pass (278 + 7 new).
+
+## Completeness deepening round 5: profile residual + proxy/launch (2026-12-24)
+
+Census at 48f98f51 vs upstream 52baeae: 245 plan bodies deepened
+(round 4), remaining plan-only 0; every non-test fn name in
+network-proxy/src and sandboxing/src/launch.rs already in an
+executable module. Exact-name residual was protocol profile:
+permissions.rs 44 + permissions/{target,path_access,enforcement,
+deny_read_validator,local_aliases,protected_targets} 18 = 62
+bodies previously only renamed projections. Deepened 123 bodies
+semantic 1:1 in three semantic-named modules each <= 2,000 lines:
+codex_permission_profile_resolution_semantics.ml (1,987; resolve/
+deny-matcher/glob/legacy/workspace-write/writable+unreadable
+roots/local-alias/protected-target bodies, host_probe injected,
+local_probe real Linux), codex_permission_profile_target_
+semantics.ml (597; target.rs strict matcher/for_approved_command/
+materialize/unreadable-with-context, DenyReadValidator,
+compatibility/sorted tail; deepened registry = 62 unique),
+codex_proxy_launch_decision_semantics.ml (1,486; certs.rs 42
+managed-CA artifact lifecycle/trust-bundle/prune/DER/atomic-write
+bodies previously census-name only, config.rs 18 settings
+mutation bodies, launch.rs integrity_request; registry = 61
+unique). Host crypto/lock/fs effects enter via ca_probe at the
+upstream call boundary; macOS/Windows arms decision tables,
+platform_verified = false. Build: dune build -j2 (separate
+workspace build dir, TMPDIR redirected) selftest exe green;
+selftest 290 checks, all pass (285 + 5 new). No commit/push
+(integrator).

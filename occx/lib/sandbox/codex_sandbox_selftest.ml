@@ -4719,6 +4719,110 @@ let () =
      && W.probe_path ~env_var:(fun _ -> Some "C:/p") ~eprintln:(fun _ -> ())
           ~probe_exit:(fun code -> failwith (string_of_int code)) "KEY"
         = "C:/p");
+
+  check "round5 profile resolution/target registry"
+    (let module T = Codex_permission_profile_target_semantics in
+     T.deepened_count = 62
+     && List.length (List.sort_uniq compare T.deepened) = 62);
+  check "round5 profile resolve/deny/legacy"
+    (let module R = Codex_permission_profile_resolution_semantics in
+     let module T = Codex_permission_profile_target_semantics in
+     let module L = Codex_sandbox_launch in
+     let module I = Codex_sandbox_integrity in
+     let policy =
+       R.restricted
+         [ R.entry_new (L.Fs_special L.Root) I.Read;
+           R.entry_new (L.Fs_path "/ws") I.Write;
+           R.entry_new (L.Fs_path "/ws/secret") I.Deny;
+           R.entry_new (L.Fs_glob "/ws/**/*.pem") I.Deny ]
+     in
+     let ctx =
+       { R.cwd = "/ws"; R.workspace_roots = [ "/ws" ];
+         R.user_home_dir = Some "/home/u";
+         R.temporary_directories = Some [ "/tmp/x" ] }
+     in
+     R.resolve_access policy "/ws/a.txt" ctx = I.Write
+     && R.resolve_access policy "/ws/secret/k" ctx = I.Deny
+     && R.resolve_access policy "/etc/passwd" ctx = I.Read
+     && R.read_path_matcher policy ctx "/ws/cert.pem" = false
+     && R.read_path_matcher policy ctx "/ws/a.txt" = true
+     && R.has_full_disk_write_access_with_context policy ctx = false
+     && T.get_unreadable_roots_with_context policy ctx
+        = Ok [ "/ws/secret" ]
+     && (match T.try_new_with_context policy ctx with
+         | Ok (Some matcher) ->
+             R.is_read_denied_uri matcher "/ws/secret/k" ctx
+         | _ -> false)
+     && R.build_read_deny_glob "/ws/a**b" L.Posix
+        = Error "invalid use of **; must be one path component"
+     && R.raw_path_from_uri "/ws" = Ok "/ws"
+     && R.path_uri_from_raw "relative" |> Result.is_error);
+  check "round5 profile approved/validator/compat"
+    (let module R = Codex_permission_profile_resolution_semantics in
+     let module T = Codex_permission_profile_target_semantics in
+     let module L = Codex_sandbox_launch in
+     let module I = Codex_sandbox_integrity in
+     let policy =
+       R.restricted
+         [ R.entry_new (L.Fs_path "/ws") I.Write;
+           R.entry_new (L.Fs_path "/.git") I.Deny ]
+     in
+     let ctx =
+       { R.cwd = "/ws"; R.workspace_roots = [ "/ws" ];
+         R.user_home_dir = Some "/home/u";
+         R.temporary_directories = Some [] }
+     in
+     let approved = T.for_approved_command policy ctx in
+     R.can_write (R.resolve_access approved "/" ctx)
+     && List.exists
+          (fun e -> e.R.path = L.Fs_path "/.agents" && e.R.access = I.Write)
+          approved.R.entries
+     && not
+          (List.exists
+             (fun e -> e.R.path = L.Fs_path "/.git" && e.R.access = I.Write)
+             approved.R.entries)
+     && T.validate_managed_deny_read policy policy ctx = Ok ()
+     && T.validate_managed_deny_read
+          (R.restricted [ R.entry_new (L.Fs_path "/ws") I.Write ])
+          policy ctx
+        = Error
+            "managed filesystem denial is shadowed by a selected \
+             profile grant"
+     && T.sorted_absolute_paths [ "/b"; "/a" ] = [ "/a"; "/b" ]);
+  check "round5 proxy config settings"
+    (let module B = Codex_proxy_launch_decision_semantics in
+     let s = B.set_credential_broker_enabled B.default_settings true in
+     s.B.mitm && s.B.credential_broker_enabled_mitm
+     && (B.set_credential_broker_enabled s false).B.mitm = false
+     && B.trusted_credential_broker_host "https://api.openai.com/v1"
+        = Some "api.openai.com"
+     && B.trusted_credential_broker_host "http://api.openai.com" = None
+     && B.trusted_credential_broker_host "https://u:p@api.openai.com"
+        = None
+     && B.allows_method B.Limited "GET"
+     && not (B.allows_method B.Limited "POST")
+     && B.allows_method B.Full "DELETE"
+     && (let s =
+           B.set_allowed_domains B.default_settings [ "example.com" ]
+         in
+         let s = B.set_denied_domains s [ "example.com" ] in
+         B.allowed_domains s = None
+         && B.denied_domains s = Some [ "example.com" ]));
+  check "round5 proxy certs artifact/der/bundle"
+    (let module B = Codex_proxy_launch_decision_semantics in
+     B.deepened_count = 61
+     && List.length (List.sort_uniq compare B.deepened) = 61
+     && B.der_item_length "\x30\x03\x02\x01\x05" = Some 5
+     && B.der_item_length "\x30\x82\x01\x00" = None
+     && B.first_der_item "\x30\x00extra" = Some "\x30\x00"
+     && B.push_certificate_pem "" "\x30\x00"
+        = "-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"
+     && B.startup_ca_file_env_values
+          [ ("SSL_CERT_FILE", "/etc/ca.pem"); ("CURL_CA_BUNDLE", "") ]
+        = [ ("SSL_CERT_FILE", "/etc/ca.pem") ]
+     && B.managed_ca_certificate_lock_path "/h/proxy/ca-abc.pem"
+        = Some "/h/proxy/.ca-abc.pem.lock"
+     && B.is_ip_literal "127.0.0.1" && not (B.is_ip_literal "example.com"));
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
