@@ -1673,6 +1673,93 @@ let () =
      && Codex_debug_sandbox_command.sandbox_unsupported_os
         = "`codex sandbox` is not supported on this operating \
            system");
+  check "debug sandbox start decision layer"
+    (let open Codex_debug_sandbox_command in
+     invalid_sandbox_state_json "expected value"
+     = "invalid --sandbox-state-json value: expected value"
+     && sandbox_state_cwd_not_native
+        = "sandbox state cwd is not native to this host"
+     && includes_managed_requirements ~sandbox_state_present:false
+          ~ignore_managed_requirements:false
+          ~managed_requirements_mode_include:true
+     && not
+          (includes_managed_requirements ~sandbox_state_present:true
+             ~ignore_managed_requirements:false
+             ~managed_requirements_mode_include:true)
+     && not
+          (includes_managed_requirements ~sandbox_state_present:false
+             ~ignore_managed_requirements:true
+             ~managed_requirements_mode_include:true)
+     && sandbox_state_enforcement External = Managed
+     && sandbox_state_enforcement Disabled = Disabled
+     && sandbox_state_profile_rewrite ~enforcement:Managed
+          ~readable_root_count:1
+          ~sandbox_state_disable_network:false
+     && not
+          (sandbox_state_profile_rewrite ~enforcement:Disabled
+             ~readable_root_count:1
+             ~sandbox_state_disable_network:true)
+     && not
+          (sandbox_state_profile_rewrite ~enforcement:Managed
+             ~readable_root_count:0
+             ~sandbox_state_disable_network:false)
+     && transparent_tcp_effective ~flag:false
+          ~config_spec_transparent_tcp:true
+     && workspace_roots_supplied ~sandbox_state_present:false
+     && not (workspace_roots_supplied ~sandbox_state_present:true)
+     && network_proxy_start_error "boom"
+        = "failed to start managed network proxy: boom"
+     && credential_rules_collected ~os:"linux"
+          ~sandbox_state_present:false ~piped:false
+     && not
+          (credential_rules_collected ~os:"linux"
+             ~sandbox_state_present:false ~piped:true)
+     && validate_credential_rule_paths [ "/a"; "/b" ] = Ok ()
+     && validate_credential_rule_paths [ "/a"; "/a" ]
+        = Error "conflicting credential rules for the same file"
+     && validate_credential_proxy
+          ~includes_managed_requirements:false
+          ~sandbox_is_linux_seccomp:true ~network_enabled:true
+          ~use_legacy_landlock:false ~transparent_tcp:false
+          ~has_network_proxy:true
+        = Error
+            "use --include-managed-config with \
+             --permission-profile to check credential file policy"
+     && validate_credential_proxy
+          ~includes_managed_requirements:true
+          ~sandbox_is_linux_seccomp:true ~network_enabled:true
+          ~use_legacy_landlock:true ~transparent_tcp:false
+          ~has_network_proxy:true
+        = Error
+            "credential files require bubblewrap with an explicit \
+             managed network proxy"
+     && validate_credential_proxy
+          ~includes_managed_requirements:true
+          ~sandbox_is_linux_seccomp:true ~network_enabled:true
+          ~use_legacy_landlock:false ~transparent_tcp:false
+          ~has_network_proxy:false
+        = Error "credential files require a managed network proxy"
+     && validate_credential_proxy
+          ~includes_managed_requirements:true
+          ~sandbox_is_linux_seccomp:true ~network_enabled:true
+          ~use_legacy_landlock:false ~transparent_tcp:false
+          ~has_network_proxy:true
+        = Ok ());
+  check "debug sandbox piped spawn forwards and exits"
+    (let open Codex_debug_sandbox_command in
+     let base =
+       { sandbox_exe = None; sandbox_policy_cwd = "/tmp";
+         command_cwd = "/tmp";
+         permission_profile_json = "{\"type\":\"disabled\"}";
+         enforcement = Disabled; network_enabled = true; env = [];
+         transparent_tcp = false; use_legacy_landlock = false;
+         managed_network_json = None; expected_cwd_identity = None;
+         inherit_pid_namespace = false;
+         command =
+           [ "/bin/sh"; "-c"; "cat; echo out; echo err >&2; exit 7" ]
+       }
+     in
+     run_command_under_linux_sandbox ~piped:true base = 7);
   check "managed proxy skip probe decisions"
     (let open Codex_policy_proxy_test_fixtures in
      (not (should_skip_bwrap_decision ~probe_success:true

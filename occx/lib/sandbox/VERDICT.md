@@ -15,6 +15,43 @@
 - blocked-platform: 122
 - 合计: 439
 
+## 修复轮五 + 第六遍验收 (2026-12-24, T6 sandbox 线)
+
+头 3bec1ed1 起改, 只动 occx/lib/sandbox/。本线 439 条逐条
+复核 (id 1-439 连续, 机器计数): 一致 285 / 版本漂移 3
+(15/34/79) / 真不同 1 (51) / blocked-live 28 /
+blocked-platform 122, 与第五遍相同 (无翻转, 无新增登记行)。
+selftest 228 -> 230 检查全过 (隔离 build dir)。
+
+- 51 debug-sandbox: 二进制真跑复核仍 main stub (`codex
+  sandbox -- echo hello` exit 1 "execution not yet
+  implemented"; oracle hello exit 0), cli driver 仍无
+  [codex;sandbox] 臂, 本线禁改 root/cli, 51 仍真不同 --
+  阻塞点纯 integrator 接线, 根供给待翻转清单见 COVERAGE
+  轮五节。本轮 sandbox 侧供给再补 start_command_under_
+  sandbox 决策层 (codex_debug_sandbox_command): sandbox-state
+  json/cwd 措辞、includes_managed_requirements 公式、state
+  External->read-only 强制 Managed、readable-root/disable-
+  network 改写条件、transparent-tcp 与 config spec OR、
+  workspace_roots 仅无 state 供给、managed proxy 启动失败
+  措辞、credential rules 收集条件 (linux/无 state/非 piped)
+  + 重复路径 ensure + credential proxy 准入 ensure 顺序与
+  措辞 verbatim; spawn piped 变体 (stdin EOF, stdout/stderr
+  转发, exit 透传) 真跑 exit 7。denial report 为 macOS
+  seatbelt 面 (log_denials 仅 MacosSeatbelt), 归 platform,
+  不冒充验证。
+- 第六遍 blocked 复核: platform 122 上游面构成 windows-
+  sandbox-rs 48 / network-proxy 23 (windows 代理面) /
+  windows-sandbox-service 22 / sandboxing 15 (seatbelt) /
+  mxc-sandbox 10 / uds 2 / shell-command 1 / utils 1, 均为
+  seatbelt/windows/MXC/conpty/WFP/SDDL 平台面, 本机 Linux
+  不可执行, 如实保留。live 28 id 集与第五遍逐一相同
+  (27/29/40/49/52/53/77/105/116/117/124/182/185/186/189/
+  190/222/227/254/255/264-266/375/376/382-384), 构成不变。
+- 新发现登记: N10 旧供给缺 credential-file ensure/state
+  决策/piped spawn (本轮已补, 见上); N11 denial report
+  仅 macOS seatbelt (51 标题面在 Linux 不可达, 平台保留)。
+
 ## 修复轮四 + 第五遍复扫 (2026-12-24, T6 sandbox 线)
 
 头 721ecc94 起改, 只动 occx/lib/sandbox/。本线 439 条逐条复扫:

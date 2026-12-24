@@ -66,6 +66,100 @@ let legacy_readonly_second_pass ~config_uses_permission_profiles
   (not config_uses_permission_profiles)
   && not (List.mem "sandbox_mode" cli_override_keys)
 
+(* start_command_under_sandbox decision layer (round 5 supply
+   completion; config/profile resolution stays cli/core, these
+   are the verbatim branch decisions and bail wordings the
+   integrator applies while resolving). *)
+
+(* --sandbox-state-json parse failure and non-native state cwd
+   context wordings (anyhow shapes, verbatim). *)
+let invalid_sandbox_state_json err =
+  "invalid --sandbox-state-json value: " ^ err
+
+let sandbox_state_cwd_not_native =
+  "sandbox state cwd is not native to this host"
+
+(* includes_managed_requirements: a sandbox state, an explicit
+   ignore-managed-requirements loader override, or
+   ManagedRequirementsMode::Ignore each suppress managed
+   requirements (and with them statsig activation). *)
+let includes_managed_requirements ~sandbox_state_present
+    ~ignore_managed_requirements ~managed_requirements_mode_include =
+  (not sandbox_state_present)
+  && (not ignore_managed_requirements)
+  && managed_requirements_mode_include
+
+(* A sandbox state's External profile carries no recreatable
+   filesystem permissions, so the consumer substitutes a locally
+   enforceable read-only profile instead of spawning unsandboxed;
+   every other state profile is used as-is. Returns the
+   enforcement the integrator must resolve the profile to. *)
+let sandbox_state_enforcement = function
+  | External -> Managed
+  | (Managed | Disabled) as enforcement -> enforcement
+
+(* The readable-root / disable-network rewrite applies only to a
+   non-Disabled base profile when at least one of the two
+   sandbox-state flags is present. *)
+let sandbox_state_profile_rewrite ~enforcement
+    ~readable_root_count ~sandbox_state_disable_network =
+  enforcement <> Disabled
+  && (readable_root_count > 0 || sandbox_state_disable_network)
+
+(* --transparent-tcp ORs with the config network-proxy spec. *)
+let transparent_tcp_effective ~flag ~config_spec_transparent_tcp =
+  flag || config_spec_transparent_tcp
+
+(* workspace_roots are supplied to the transform only without a
+   sandbox state (the state profile already materialized them). *)
+let workspace_roots_supplied ~sandbox_state_present =
+  not sandbox_state_present
+
+(* Managed network proxy startup failure wording (anyhow). *)
+let network_proxy_start_error err =
+  "failed to start managed network proxy: " ^ err
+
+(* Credential-file rules are collected only on Linux, without a
+   sandbox state, and not for piped (shared-launch) children. *)
+let credential_rules_collected ~os ~sandbox_state_present ~piped =
+  os = "linux" && (not sandbox_state_present) && not piped
+
+(* Duplicate rule paths are a hard ensure failure, checked in
+   rule order before any proxy work. *)
+let validate_credential_rule_paths paths =
+  let rec go seen = function
+    | [] -> Ok ()
+    | path :: rest ->
+        if List.mem path seen then
+          Error "conflicting credential rules for the same file"
+        else go (path :: seen) rest
+  in
+  go [] paths
+
+(* Credential proxy admission, upstream ensure order: managed
+   requirements must be included, then the launch must be
+   bubblewrap (LinuxSeccomp) with network enabled, no legacy
+   landlock and no transparent TCP, then a managed network
+   proxy must exist. Only called with a non-empty rule set. *)
+let validate_credential_proxy ~includes_managed_requirements
+    ~sandbox_is_linux_seccomp ~network_enabled
+    ~use_legacy_landlock ~transparent_tcp ~has_network_proxy =
+  if not includes_managed_requirements then
+    Error
+      "use --include-managed-config with --permission-profile to \
+       check credential file policy"
+  else if
+    (not sandbox_is_linux_seccomp)
+    || (not network_enabled) || use_legacy_landlock
+    || transparent_tcp
+  then
+    Error
+      "credential files require bubblewrap with an explicit \
+       managed network proxy"
+  else if not has_network_proxy then
+    Error "credential files require a managed network proxy"
+  else Ok ()
+
 (* start_command_under_sandbox bail wordings (verbatim), in
    upstream check order. [sandbox_state_disable_network] is the
    --sandbox-state-disable-network flag; the readable-root /
@@ -202,15 +296,39 @@ let anyhow_io_error (error : Unix.error) =
    shape above and exits 1, a signal death exits 128+signal
    (exit_status.rs handle_exit_status). The error pipe is
    CLOEXEC, so a successful exec closes it silently. *)
-let spawn_and_wait ~cwd ~env ~exe ~argv =
+let spawn_and_wait ?(piped = false) ~cwd ~env ~exe ~argv () =
   let env_array =
     Array.of_list (List.map (fun (k, v) -> k ^ "=" ^ v) env)
   in
   let read_fd, write_fd = Unix.pipe ~cloexec:true () in
+  (* spawn_debug_sandbox_child piped: stdin/stdout/stderr pipes
+     for shared-launch consumers. This entry point owns the
+     wait, so it forwards the child's stdout/stderr to its own
+     and closes the child's stdin (EOF); kill_on_drop has no
+     counterpart once the wait is owned here. *)
+  let stdin_read, stdin_write =
+    if piped then Unix.pipe ~cloexec:true ()
+    else (Unix.stdin, Unix.stdin)
+  in
+  let stdout_read, stdout_write =
+    if piped then Unix.pipe ~cloexec:true ()
+    else (Unix.stdout, Unix.stdout)
+  in
+  let stderr_read, stderr_write =
+    if piped then Unix.pipe ~cloexec:true ()
+    else (Unix.stderr, Unix.stderr)
+  in
   match Unix.fork () with
   | 0 ->
       Unix.close read_fd;
       (try
+         if piped then (
+           Unix.dup2 stdin_read Unix.stdin;
+           Unix.dup2 stdout_write Unix.stdout;
+           Unix.dup2 stderr_write Unix.stderr;
+           List.iter Unix.close
+             [ stdin_read; stdin_write; stdout_read; stdout_write;
+               stderr_read; stderr_write ]);
          Unix.chdir cwd;
          Unix.execvpe exe (Array.of_list argv) env_array
        with Unix.Unix_error (error, _, _) ->
@@ -222,9 +340,47 @@ let spawn_and_wait ~cwd ~env ~exe ~argv =
          exit 127)
   | pid ->
       Unix.close write_fd;
+      if piped then (
+        List.iter Unix.close [ stdin_read; stdout_write; stderr_write ];
+        Unix.close stdin_write);
       let buf = Bytes.create 16 in
       let n = Unix.read read_fd buf 0 16 in
       Unix.close read_fd;
+      if piped then (
+        let chunk = Bytes.create 8192 in
+        let rec drain open_fds =
+          match open_fds with
+          | [] -> ()
+          | _ ->
+              let ready, _, _ = Unix.select open_fds [] [] (-1.0) in
+              let remaining =
+                List.filter
+                  (fun fd ->
+                    if not (List.mem fd ready) then true
+                    else
+                      let count = Unix.read fd chunk 0 8192 in
+                      if count = 0 then (
+                        Unix.close fd;
+                        false)
+                      else (
+                        let sink =
+                          if fd = stdout_read then Unix.stdout
+                          else Unix.stderr
+                        in
+                        let rec write_all offset =
+                          if offset < count then
+                            write_all
+                              (offset
+                              + Unix.write sink chunk offset
+                                  (count - offset))
+                        in
+                        write_all 0;
+                        true))
+                  open_fds
+              in
+              drain remaining
+        in
+        drain [ stdout_read; stderr_read ]);
       let _, status = Codex_linux_sandbox.wait_for_child pid in
       if n > 0 then (
         let errno = int_of_string (Bytes.sub_string buf 0 n) in
@@ -245,7 +401,7 @@ let spawn_and_wait ~cwd ~env ~exe ~argv =
    wrapped.into_direct_command). Returns the process exit code
    for the cli dispatch. *)
 let run_command_under_linux_sandbox
-    ?(sandbox_state_disable_network = false) cmd =
+    ?(sandbox_state_disable_network = false) ?(piped = false) cmd =
   match validate_start cmd ~sandbox_state_disable_network with
   | Error e ->
       Printf.eprintf "Error: %s\n%!" e;
@@ -254,16 +410,16 @@ let run_command_under_linux_sandbox
       match cmd.enforcement with
       | Disabled | External ->
           let program = List.hd cmd.command in
-          spawn_and_wait ~cwd:cmd.command_cwd ~env:(child_env cmd)
-            ~exe:program ~argv:cmd.command
+          spawn_and_wait ~piped ~cwd:cmd.command_cwd
+            ~env:(child_env cmd) ~exe:program ~argv:cmd.command ()
       | Managed -> (
           match linux_helper_argv cmd with
           | Error e ->
               Printf.eprintf "Error: %s\n%!" e;
               1
           | Ok (exe, argv) ->
-              spawn_and_wait ~cwd:cmd.command_cwd
-                ~env:(child_env cmd) ~exe ~argv))
+              spawn_and_wait ~piped ~cwd:cmd.command_cwd
+                ~env:(child_env cmd) ~exe ~argv ()))
 
 (* Off-platform arms (debug_sandbox.rs cfg refusals, verbatim).
    On Linux both are unreachable through the host-typed CLI

@@ -3281,3 +3281,61 @@ Root/cli wiring list (integrator, not done here):
 2. Managed-network context production (loopback_ports,
    allow_unix_sockets, attribution token env) stays
    network-proxy/core (verdicts 27/105).
+
+## Differential fix round 5 + pass 6 acceptance (2026-12-24, T6 sandbox line)
+Head 3bec1ed1; only occx/lib/sandbox/ touched. Pass 6 re-scan
+of all 439 registered surfaces (ids 1-439 contiguous, machine
+counted): consistent 285, version skew 3 (15/34/79), true-diff
+1 (51), blocked-live 28, blocked-platform 122 -- unchanged
+from pass 5 (no flips, no new registry rows; new findings
+N10-N11 in VERDICT.md). Selftest 228 -> 230 checks, all pass
+(isolated build dir).
+
+- codex_debug_sandbox_command.ml: start_command_under_sandbox
+  decision layer supplied for the integrator's config
+  resolution: invalid_sandbox_state_json /
+  sandbox_state_cwd_not_native wordings verbatim,
+  includes_managed_requirements (state / ignore-managed /
+  mode formula), sandbox_state_enforcement (state External
+  becomes locally enforceable read-only, i.e. Managed),
+  sandbox_state_profile_rewrite gate (non-Disabled plus
+  readable roots or disable-network), transparent_tcp_
+  effective (flag OR config network-proxy spec),
+  workspace_roots_supplied (only without a sandbox state),
+  network_proxy_start_error wording, credential_rules_
+  collected (linux, no state, not piped),
+  validate_credential_rule_paths (duplicate-path ensure) and
+  validate_credential_proxy (managed-requirements /
+  bubblewrap+network+no-legacy-landlock+no-transparent-tcp /
+  proxy-exists ensure order, wordings verbatim). spawn piped
+  variant (?piped on run_command_under_linux_sandbox):
+  stdin EOF, stdout/stderr forwarded, exit passthrough;
+  real-run exit 7 with out/err forwarded. Denial reporting is
+  macOS-seatbelt-only upstream (log_denials), kept platform.
+- Verdict 51 stays the line's only true-diff: binary real-run
+  `codex sandbox -- echo hello` still exits 1 with the main
+  not-implemented stub (oracle: hello, exit 0); the cli driver
+  still has no ["codex";"sandbox"] arm. Blocked recheck:
+  platform 122 upstream surfaces windows-sandbox-rs 48,
+  network-proxy 23, windows-sandbox-service 22, sandboxing
+  15, mxc-sandbox 10, uds 2, shell-command 1, utils 1 -- all
+  seatbelt/windows/MXC surfaces, kept honest; live 28 id set
+  identical to pass 5.
+
+Root supply awaiting flip (integrator, not done here):
+1. `codex sandbox ...` dispatch (verdict 51, flips the line's
+   last true-diff once wired): cli driver arm
+   ["codex";"sandbox"] (uninstall arm already sequenced;
+   root -c/--enable/--disable prepend, --remote and
+   strict-config rejection per cli/src/main.rs Sandbox arm),
+   resolve config in cli/core applying the decision layer
+   above (sandbox-state parse/rewrite, managed-requirements
+   inclusion, legacy read-only second pass, credential rules
+   + proxy admission, create_env, managed network proxy),
+   then call
+   Codex_sandbox.Codex_debug_sandbox_command.run_sandbox_arm
+   ~os ~sandbox_state_disable_network cmd with
+   sandbox_exe = codex exe; it never returns.
+2. Managed-network context production (loopback_ports,
+   allow_unix_sockets, attribution token env) stays
+   network-proxy/core (verdicts 27/105).
