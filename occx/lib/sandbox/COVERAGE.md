@@ -5026,3 +5026,58 @@ no ococ command-summary parser. Build: TMPDIR=
 ~/workspace/.tmp-cache dune build -j2 --build-dir
 ~/workspace/.build-sandbox selftest exe green; selftest 348
 checks, all pass (345 + 3 new). No commit/push (integrator).
+
+## Completeness deepening round 18: windows identity / setup residual (2026-12-25)
+
+Census at ffb78668 vs upstream 52baeae: remaining plan-only 0
+(round 4); a function-name sweep over the sandbox crates
+(linux-sandbox, sandboxing, execpolicy{,-rules}, shell-command,
+network-proxy, windows-sandbox-{rs,service}, mxc-sandbox,
+guardian-context, network-policy-types) found identity.rs
+12/15 bodies absent by name (only a comment/step projection in
+codex_platform_exec), setup.rs 7, setup_provisioning.rs 5 and
+setup_provisioning/sandbox_users.rs 4 likewise. Deepened 42
+bodies semantic 1:1 in codex_windows_identity_setup_semantics.ml
+(1,386 lines, semantic name, <= 2,000): identity.rs 15
+(sandbox_setup_is_complete{,_with_settings} short-circuit arms,
+load_marker/load_users log-and-None, remove_sandbox_users_file,
+decode_password base64+DPAPI+UTF-8 contexts,
+logon_existing_sandbox_account strict read/parse/version/
+username arms + LogonUserW domain/type/provider,
+account_logon_error credential-mismatch codes 1326/1330/1907,
+select_identity re-load arms, require_logon_sandbox_creds,
+require_sandbox_account{,_with_setup} mismatch/repair/
+registration/setup-once/re-verify sequencing,
+run_automatic_setup listener retention + Unavailable-only
+fallback, desired_offline_proxy_settings Preserve arm,
+refresh_logon_sandbox_creds delete-first), setup.rs 18
+(version_matches, offline_proxy_settings,
+request_mismatch_reason wording, from_permissions/
+uses_offline_identity, offline_proxy_settings_from_env,
+proxy_ports_from_env BTreeSet + internal wire key,
+loopback_proxy_port_from_url, profile_read_roots exclusions,
+run_elevated_setup_with_proxy_settings registered-service arm,
+run_elevated_setup_inner, elevated_provisioning_payload
+command_cwd=codex_home empty roots, resolve_profile_roots{,_for},
+expand_user_profile_root_for BTreeMap arms, profile_child,
+filter_sensitive_write_roots), setup_provisioning.rs 5
+(open_setup_log mode arms, configure_offline_sandbox_network
+allowlist/blocks/WFP order + firewall error wrapping,
+persistent_directory_policy grant/deny masks,
+lock_persistent_sandbox_dirs verify-skip + legacy users
+removal, lock_sandbox_bin_dir registered skip + protected
+masks), sandbox_users.rs 4 (resolve_sandbox_users_group_sid,
+ensure_local_group_member error-ignored, sid_bytes_to_psid,
+random_password class slots + alphabet fill + shuffle). Host
+effects (file/serde, debug/log sinks, DPAPI, LogonUserW, flag
+reads, service/elevated provisioning, firewall/WFP, ACL
+locking, profile enumeration, canonicalization, OsRng) enter
+as injected inputs at the upstream call boundary; Windows
+logon/DPAPI/ACL/firewall arms remain unverified on this Linux
+host (platform_verified = false). Approximations registered in
+module header (PathBuf backslash join, anyhow context model,
+serde parse injected, canonical_path_key copy-style). ococ
+overlap registered only: no ococ windows identity/setup code.
+Build: TMPDIR=~/workspace/.tmp-cache dune build -j2
+--build-dir ~/workspace/.build-sandbox selftest exe green;
+selftest 351 checks, all pass (348 + 3 new).

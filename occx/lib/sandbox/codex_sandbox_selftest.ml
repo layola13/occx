@@ -8286,6 +8286,277 @@ let () =
      && S.shlex_join [ "a\000b" ] = "<command included NUL byte>");
 
 
+  check "round18 windows identity complete select desired logon"
+    (let module I = Codex_windows_identity_setup_semantics in
+     let marker =
+       { I.marker_version = I.setup_version;
+         marker_offline_username = I.offline_username;
+         marker_online_username = I.online_username;
+         created_at = None; marker_proxy_ports = [ 8081; 3128 ];
+         marker_allow_local_binding = false }
+     in
+     let users =
+       { I.users_version = I.setup_version;
+         offline_record =
+           { I.record_username = "codexsandboxoffline";
+             record_password = "cHc=" };
+         online_record =
+           { I.record_username = I.online_username;
+             record_password = "cHc=" } }
+     in
+     let logs = ref [] in
+     let host =
+       { I.read_text_file = (fun _ -> Ok "json");
+         parse_marker = (fun _ -> Ok marker);
+         parse_users = (fun _ -> Ok users);
+         debug_log = (fun msg _ -> logs := msg :: !logs);
+         log_note = (fun msg _ -> logs := msg :: !logs);
+         remove_file = (fun _ -> Ok ());
+         dpapi_unprotect = (fun blob -> Ok blob);
+         logon_user =
+           (fun ~username:_ ~domain ~password ~logon_type ~provider ->
+             if domain = "." && password = "pw"
+                && logon_type = I.logon32_logon_interactive
+                && provider = I.logon32_provider_default
+             then Ok "token"
+             else Error (Some I.error_logon_failure, "bad logon"));
+         read_local_user_flags = (fun _ -> Ok (Some 0));
+         registered_core_requested = (fun () -> false);
+         registered_setup_is_ready = (fun _ -> Ok true);
+         registration_required = (fun _ -> false);
+         run_full_setup = (fun ~codex_home:_ ~settings:_ -> Ok ());
+         provision_via_service =
+           (fun ~codex_home:_ ~settings:_ ~http_ports:_ ~socks_ports:_ ->
+             Ok I.Unavailable);
+         listeners_from_env = (fun _ -> ([ 3128; 9999 ], [ 8081 ]));
+         run_elevated_setup = (fun ~codex_home:_ ~settings:_ -> Ok ());
+         validate_elevated_filesystem_policy = (fun () -> Ok ());
+         create_sandbox_dir = (fun _ -> Ok ());
+         is_elevated = (fun () -> Ok false);
+         current_setup_user = (fun () -> Ok "real");
+         otel_settings = None;
+         run_setup_exe =
+           (fun ~payload:_ ~needs_elevation:_ ~codex_home:_
+                ~retained_handles:_ -> Ok ());
+         current_setup_runtime = (fun () -> I.Legacy);
+         run_setup_refresh_inner =
+           (fun ~codex_home:_ ~read_roots_override:_
+                ~read_roots_include_platform_defaults:_
+                ~write_roots_override:_ ~deny_read_paths:_ ~deny_write_paths:_
+                ~requested_read_roots:_ ~settings:_ ~runtime:_ -> Ok ()) }
+     in
+     I.sandbox_setup_is_complete host "C:\\home"
+     && I.sandbox_setup_is_complete_with_settings host "C:\\home"
+          { I.proxy_ports = [ 3128; 8081 ]; allow_local_binding = false }
+     && not
+          (I.sandbox_setup_is_complete_with_settings host "C:\\home"
+             { I.proxy_ports = [ 3128 ]; allow_local_binding = false })
+     && I.desired_offline_proxy_settings (Some marker) I.Preserve []
+          I.Offline_identity
+        = I.marker_offline_proxy_settings marker
+     && I.desired_offline_proxy_settings (Some marker) I.Reconcile
+          [ ("HTTP_PROXY", "http://127.0.0.1:8080") ] I.Offline_identity
+        = { I.proxy_ports = [ 8080 ]; allow_local_binding = false }
+     && I.request_mismatch_reason marker I.Online_identity
+          { I.proxy_ports = []; allow_local_binding = true }
+        = None
+     && I.request_mismatch_reason marker I.Offline_identity
+          { I.proxy_ports = [ 3128 ]; allow_local_binding = false }
+        = Some
+            "offline firewall settings changed (stored_ports=[8081, 3128], \
+             desired_ports=[3128], stored_allow_local_binding=false, \
+             desired_allow_local_binding=false)"
+     && I.logon_existing_sandbox_account host "C:\\home" I.Account_offline
+        = Ok "token"
+     && (match I.account_logon_error (Some 1907, "must change") with
+         | Error e -> e.I.credential_mismatch
+         | Ok _ -> false)
+     && I.base64_decode_standard "cHc=" = Ok "pw"
+     && Result.is_error (I.base64_decode_standard "cHc")
+     && I.proxy_ports_from_env
+          [ ("HTTPS_PROXY", "http://user@localhost:3128/x");
+            ("CODEX_WINDOWS_SANDBOX_PROXY_PORTS", "8081, 3128,0,bad,70000");
+            ("HTTP_PROXY", "http://example.com:8080") ]
+        = [ 3128; 8081 ]
+     && not I.platform_verified);
+  check "round18 windows require repair automatic elevated payload"
+    (let module I = Codex_windows_identity_setup_semantics in
+     let marker =
+       { I.marker_version = I.setup_version;
+         marker_offline_username = I.offline_username;
+         marker_online_username = I.online_username;
+         created_at = None; marker_proxy_ports = [];
+         marker_allow_local_binding = false }
+     in
+     let users =
+       { I.users_version = I.setup_version;
+         offline_record =
+           { I.record_username = I.offline_username;
+             record_password = "cHc=" };
+         online_record =
+           { I.record_username = I.online_username;
+             record_password = "cHc=" } }
+     in
+     let events = ref [] in
+     let flags = ref (Some I.uf_accountdisable) in
+     let host =
+       { I.read_text_file = (fun _ -> Ok "json");
+         parse_marker = (fun _ -> Ok marker);
+         parse_users = (fun _ -> Ok users);
+         debug_log = (fun msg _ -> events := msg :: !events);
+         log_note = (fun msg _ -> events := msg :: !events);
+         remove_file =
+           (fun path -> events := ("remove " ^ path) :: !events; Ok ());
+         dpapi_unprotect = (fun blob -> Ok blob);
+         logon_user =
+           (fun ~username:_ ~domain:_ ~password:_ ~logon_type:_ ~provider:_ ->
+             Ok "token");
+         read_local_user_flags = (fun _ -> Ok !flags);
+         registered_core_requested = (fun () -> false);
+         registered_setup_is_ready = (fun _ -> Ok true);
+         registration_required = (fun _ -> false);
+         run_full_setup =
+           (fun ~codex_home:_ ~settings:_ ->
+             events := "setup" :: !events;
+             flags := Some 0;
+             Ok ());
+         provision_via_service =
+           (fun ~codex_home:_ ~settings:_ ~http_ports ~socks_ports ->
+             events :=
+               Printf.sprintf "service %s/%s"
+                 (String.concat "," (List.map string_of_int http_ports))
+                 (String.concat "," (List.map string_of_int socks_ports))
+               :: !events;
+             Ok I.Unavailable);
+         listeners_from_env = (fun _ -> ([ 3128; 9999 ], [ 8081; 9999 ]));
+         run_elevated_setup =
+           (fun ~codex_home:_ ~settings:_ ->
+             events := "elevated" :: !events; Ok ());
+         validate_elevated_filesystem_policy = (fun () -> Ok ());
+         create_sandbox_dir = (fun _ -> Ok ());
+         is_elevated = (fun () -> Ok false);
+         current_setup_user = (fun () -> Ok "real");
+         otel_settings = None;
+         run_setup_exe =
+           (fun ~payload ~needs_elevation ~codex_home:_ ~retained_handles ->
+             events :=
+               Printf.sprintf "exe cwd=%s mode=%s elev=%b handles=%d"
+                 payload.I.payload_command_cwd
+                 (I.setup_mode_spelling payload.I.payload_mode)
+                 needs_elevation (List.length retained_handles)
+               :: !events;
+             Ok ());
+         current_setup_runtime = (fun () -> I.Legacy);
+         run_setup_refresh_inner =
+           (fun ~codex_home:_ ~read_roots_override:_
+                ~read_roots_include_platform_defaults:_
+                ~write_roots_override:_ ~deny_read_paths:_ ~deny_write_paths:_
+                ~requested_read_roots:_ ~settings:_ ~runtime:_ -> Ok ()) }
+     in
+     (match
+        I.require_sandbox_account host ~codex_home:"C:\\home" ~env:[]
+          ~proxy_enforced:false ~network_enabled:false
+          ~proxy_settings_mode:I.Reconcile
+      with
+      | Ok (creds, _) -> creds.I.creds_username = I.offline_username
+      | Error _ -> false)
+     && List.mem "setup" !events
+     && List.exists
+          (fun e ->
+            String.length e > 7 && String.sub e 0 7 = "remove ")
+          !events
+     && Result.is_ok
+          (I.run_automatic_setup host ~codex_home:"C:\\home" ~env:[]
+             ~settings:{ I.proxy_ports = [ 3128; 8081 ];
+                         allow_local_binding = false })
+     && List.mem "service 3128/8081" !events
+     && List.mem "elevated" !events
+     && Result.is_ok
+          (I.run_elevated_setup_with_proxy_settings host
+             ~codex_home:"C:\\home" ~env:[] ~proxy_enforced:false
+             ~network_enabled:false
+             { I.proxy_ports = []; allow_local_binding = false })
+     && List.mem "exe cwd=C:\\home mode=interactive-provision elev=true handles=0"
+          !events);
+  check "round18 windows profile filter provisioning users residual"
+    (let module I = Codex_windows_identity_setup_semantics in
+     let canonicalize path = Ok path in
+     let read_dir _ =
+       Ok
+         [ (".ssh", "C:\\Users\\dev\\.ssh");
+           ("Documents", "C:\\Users\\dev\\Documents");
+           (".config", "C:\\Users\\dev\\.config");
+           ("src", "C:\\Users\\dev\\src") ]
+     in
+     I.resolve_profile_roots ~canonicalize ~read_dir
+       ~ssh_config_dependency_paths:(fun _ -> [ "C:\\Users\\dev\\src\\key" ])
+       ~user_profile:(Some "C:\\Users\\dev")
+       [ "C:\\Users\\dev"; "C:\\work" ]
+     = [ "C:\\Users\\dev\\Documents"; "C:\\work" ]
+     && I.filter_sensitive_write_roots ~canonicalize
+          [ "C:\\home"; "C:\\home\\.sandbox\\x"; "C:\\home\\.sandbox-bin";
+            "C:\\home\\.sandbox-secrets\\y"; "C:\\home\\proj" ]
+          "C:\\home"
+        = [ "C:\\home\\proj" ]
+     && I.open_setup_log
+          ~setup_log_writer:(fun _ -> Ok ())
+          ~log_writer:(fun _ -> Ok ()) "C:\\home\\.sandbox" I.Provision_only
+        = Ok I.Setup_log_writer
+     && (let calls = ref [] in
+         Result.is_ok
+           (I.configure_offline_sandbox_network
+              ~blocked_loopback_tcp_ranges:(fun ports ->
+                List.map (fun p -> (p, p)) ports)
+              ~ensure_offline_proxy_allowlist:
+                (fun ~offline_sid_str:_ ~blocked_tcp ->
+                  calls := ("allowlist", blocked_tcp) :: !calls; Ok ())
+              ~ensure_offline_network_blocks:
+                (fun ~offline_sid_str:_ ->
+                  calls := ("blocks", None) :: !calls; Ok ())
+              ~install_wfp_filters:
+                (fun ~offline_username:_ ~blocked_tcp ~otel:_ ~log:_ ->
+                  calls := ("wfp", blocked_tcp) :: !calls; Ok ())
+              ~log:(fun _ -> Ok ()) ~allow_local_binding:true
+              ~proxy_ports:[ 3128 ] ~offline_username:I.offline_username
+              ~offline_sid_str:"S-1-5-21-1" ~otel:None)
+         && List.rev !calls
+            = [ ("allowlist", None); ("blocks", None); ("wfp", None) ])
+     && (let locks = ref [] in
+         Result.is_ok
+           (I.lock_persistent_sandbox_dirs
+              ~lock_sandbox_dir:(fun call -> locks := call :: !locks; Ok ())
+              ~legacy_users_exists:(fun _ -> true)
+              ~remove_legacy_users:(fun _ -> Ok ()) ~codex_home:"C:\\home"
+              ~real_user:"real" ~sandbox_group_sid:"sid"
+              ~mode:I.Provision_only ~runtime:I.Registered)
+         && List.length !locks = 2
+         && List.for_all
+              (fun call -> call.I.lock_policy = I.Verify_inherited)
+              !locks
+         && Result.is_ok
+              (I.lock_sandbox_bin_dir
+                 ~lock_sandbox_dir:(fun _ -> Ok ()) ~codex_home:"C:\\home"
+                 ~real_user:"real" ~sandbox_group_sid:"sid" ~mode:I.Full
+                 ~runtime:I.Registered))
+     && I.ensure_local_group_member
+          ~net_local_group_add_members:
+            (fun ~group_name:_ ~member_name:_ ~level:_ ~count:_ ->
+              Error "already member")
+          I.sandbox_users_group I.offline_username
+        = Ok ()
+     && I.sid_bytes_to_psid
+          ~string_from_sid_bytes:(fun _ -> Ok "S-1-5-32-545")
+          ~convert_string_sid_to_sid:(fun sid -> Ok ("psid:" ^ sid))
+          "bytes"
+        = Ok "psid:S-1-5-32-545"
+     && (let pw =
+           I.random_password ~gen_range:(fun _ -> 0)
+             ~shuffle:(fun order -> List.rev order)
+         in
+         String.length pw = 24 && pw.[23] = 'A' && pw.[22] = 'a'
+         && pw.[21] = '0' && pw.[20] = '!')
+     && I.deepened_count = 42);
+
 
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;

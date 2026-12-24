@@ -67,7 +67,8 @@
   codex_proxy_upstream_connector_semantics
   codex_credential_provider_definition_semantics
   codex_parse_command_summary_semantics
-  codex_parse_command_summarize_semantics)
+  codex_parse_command_summarize_semantics
+  codex_windows_identity_setup_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
