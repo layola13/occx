@@ -71,6 +71,8 @@ module Unit_assertion_outcome_ontology =
   Codex_cli_unit_assertion_outcome_ontology
 module Doctor_integration_exec_outcomes =
   Codex_cli_doctor_integration_exec_outcomes
+module Unit_assertion_failure_channels =
+  Codex_cli_unit_assertion_failure_channels
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

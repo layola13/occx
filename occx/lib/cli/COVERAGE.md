@@ -3892,3 +3892,49 @@ the 424 stays with the differential loop.
 Reuse: no ococ code carried verbatim; outcome
 sequences are upstream semantics copied 1:1, no link
 to ocaml_opencode_lib.
+
+## Completeness deepening round 3: unit-test failure channels (2026-12-24)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow failure-channel surface of the
+447 unit tests (977 assert macros), previously only
+idiom counts/sequences.  Independently re-extracted
+from upstream 52baeae bodies (string/comment/
+raw-string aware; extraction reconciles
+977 = 564 eq + 364 holds + 9 matches + 3 ne +
+37 snapshot and the ontology idiom totals exactly):
+[?] propagation 210 (45 [.await?]) in exactly the
+41 Result-returning cases (every Result case
+propagates, no unit case uses [?], max 15), early
+[return] 12 in 11 cases, and 515 verbatim failure
+messages in 220 cases in body order (expect 357,
+expect_err 46, panic 42, assert custom 53,
+assert_eq custom 12, assert_ne custom 2, anyhow 2,
+context 1; 4 extra format arguments all on assert,
+57 messages with inline captures).  Correction
+pinned, not hidden: the ontology's 358th expect is
+a wiremock [.expect(1)] call-count expectation in
+sandbox_fetches_managed_profile_only_when_local_
+policy_allows_backend, so true expect messages are
+357; the lone argument-less [.context()] is a
+tracing span accessor.  Zero census in the 447
+bodies: should_panic, unreachable!/todo!/
+unimplemented!/bail!, debug_assert!, assert_matches
+custom message, unwrap_or{,_else,_default}, map_err,
+with_context, .ok() (singletons ok_or_else 1,
+.err() 1).  Deepened in
+codex_cli_unit_assertion_failure_channels (1,378
+lines, typed channel variants, wired into
+codex_cli_selftest: 656 checks, 0 failures; dune
+build -j 2).  Goldens pin exact set equality
+against the outcome ontology, [?]-presence against
+its Result channel case by case, per-case
+expect/expect_err/panic reconciliation (wiremock
+discrepancy named), and every aggregate.  Remaining
+untranscribed cli surface: none known; live replay
+of the 447 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim; failure
+messages are upstream semantics copied 1:1, no link
+to ocaml_opencode_lib.  Secret-shaped wording in
+messages is flag names only, no fixture values.
