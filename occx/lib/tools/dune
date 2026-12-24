@@ -265,7 +265,12 @@
   codex_core_instrument_semantics
   codex_mcp_instrument_semantics
   codex_rmcp_client_instrument_semantics
-  codex_code_mode_instrument_semantics)
+  codex_code_mode_instrument_semantics
+  codex_core_residual_attribute_semantics
+  codex_mcp_residual_attribute_semantics
+  codex_rmcp_client_residual_attribute_semantics
+  codex_code_mode_residual_attribute_semantics
+  codex_tools_residual_attribute_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

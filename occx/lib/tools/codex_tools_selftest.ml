@@ -14004,6 +14004,193 @@ let () =
           (List.hd Inst27_rmcp.all_attrs))
 
 
+(* ---- round 28 cfg_attr + residual attribute semantics ---- *)
+module Res28_core =
+  Codex_tools.Codex_core_residual_attribute_semantics
+module Res28_mcp =
+  Codex_tools.Codex_mcp_residual_attribute_semantics
+module Res28_rmcp =
+  Codex_tools.Codex_rmcp_client_residual_attribute_semantics
+module Res28_cm =
+  Codex_tools.Codex_code_mode_residual_attribute_semantics
+module Res28_tools =
+  Codex_tools.Codex_tools_residual_attribute_semantics
+
+let () =
+  check "residual28 bodied occurrences total 94"
+    (Res28_core.bodied_occurrences + Res28_mcp.bodied_occurrences
+     + Res28_rmcp.bodied_occurrences + Res28_cm.bodied_occurrences
+     + Res28_tools.bodied_occurrences = 94
+     && List.length Res28_core.all_attrs = 10
+     && List.length Res28_mcp.all_attrs = 6
+     && List.length Res28_rmcp.all_attrs = 32
+     && List.length Res28_cm.all_attrs = 21
+     && List.length Res28_tools.all_attrs = 25);
+  check "residual28 cfg_attr 15 applied derive10 non-derive5"
+    (Res28_core.count_cfg_attr Res28_core.all_attrs
+     + Res28_rmcp.count_cfg_attr Res28_rmcp.all_attrs
+     + Res28_cm.count_cfg_attr Res28_cm.all_attrs = 15
+     && Res28_rmcp.count_applied_path "derive" Res28_rmcp.all_attrs
+        + Res28_cm.count_applied_path "derive" Res28_cm.all_attrs
+        = 10
+     && Res28_core.count_applied_path "allow" Res28_core.all_attrs
+        = 2
+     && Res28_core.count_applied_path "ignore" Res28_core.all_attrs
+        = 1
+     && Res28_core.count_applied_path "test_case::test_case"
+          Res28_core.all_attrs = 1
+     && Res28_rmcp.count_applied_path "serde" Res28_rmcp.all_attrs
+        = 1);
+  check "residual28 residual path totals"
+    (Res28_core.count_path "default" Res28_core.all_attrs
+     + Res28_mcp.count_path "default" Res28_mcp.all_attrs
+     + Res28_rmcp.count_path "default" Res28_rmcp.all_attrs
+     + Res28_cm.count_path "default" Res28_cm.all_attrs
+     + Res28_tools.count_path "default" Res28_tools.all_attrs = 21
+     && Res28_rmcp.count_path "ignore" Res28_rmcp.all_attrs
+        + Res28_cm.count_path "ignore" Res28_cm.all_attrs = 10
+     && Res28_cm.count_path "arg" Res28_cm.all_attrs
+        + Res28_tools.count_path "arg" Res28_tools.all_attrs = 10
+     && Res28_rmcp.count_path "traced_test" Res28_rmcp.all_attrs = 6
+     && Res28_core.count_path "tracing_test::traced_test"
+          Res28_core.all_attrs = 1
+     && Res28_rmcp.count_path "serial" Res28_rmcp.all_attrs = 5
+     && Res28_rmcp.count_path "tokio::main" Res28_rmcp.all_attrs
+        + Res28_cm.count_path "tokio::main" Res28_cm.all_attrs
+        + Res28_tools.count_path "tokio::main" Res28_tools.all_attrs
+        = 5
+     && Res28_tools.count_path "clap" Res28_tools.all_attrs = 4
+     && Res28_core.count_path "must_use" Res28_core.all_attrs
+        + Res28_tools.count_path "must_use" Res28_tools.all_attrs = 3
+     && Res28_tools.count_path "track_caller" Res28_tools.all_attrs
+        = 3
+     && Res28_tools.count_path "divan::bench" Res28_tools.all_attrs
+        = 2
+     && Res28_rmcp.count_path "link" Res28_rmcp.all_attrs = 2
+     && Res28_tools.count_path "command" Res28_tools.all_attrs = 2
+     && Res28_cm.count_path "serde_as" Res28_cm.all_attrs = 2
+     && Res28_mcp.count_path "should_panic" Res28_mcp.all_attrs = 1
+     && Res28_tools.count_path "starlark_module" Res28_tools.all_attrs
+        = 1
+     && Res28_tools.count_path "recursion_limit"
+          Res28_tools.all_attrs = 1);
+  check "residual28 category and owner totals"
+    (Res28_core.count_category "conditional" Res28_core.all_attrs
+     + Res28_rmcp.count_category "conditional" Res28_rmcp.all_attrs
+     + Res28_cm.count_category "conditional" Res28_cm.all_attrs = 15
+     && Res28_core.count_category "test" Res28_core.all_attrs
+        + Res28_mcp.count_category "test" Res28_mcp.all_attrs
+        + Res28_rmcp.count_category "test" Res28_rmcp.all_attrs
+        + Res28_cm.count_category "test" Res28_cm.all_attrs = 23
+     && Res28_cm.count_category "cli" Res28_cm.all_attrs
+        + Res28_tools.count_category "cli" Res28_tools.all_attrs = 16
+     && Res28_core.count_owner_kind "variant" Res28_core.all_attrs
+        + Res28_mcp.count_owner_kind "variant" Res28_mcp.all_attrs
+        + Res28_rmcp.count_owner_kind "variant" Res28_rmcp.all_attrs
+        + Res28_cm.count_owner_kind "variant" Res28_cm.all_attrs
+        + Res28_tools.count_owner_kind "variant" Res28_tools.all_attrs
+        = 21
+     && Res28_tools.count_owner_kind "inner" Res28_tools.all_attrs
+        = 1
+     && Res28_rmcp.count_owner_kind "extern block"
+          Res28_rmcp.all_attrs = 2);
+  check "residual28 cfg_attr applies condition semantics"
+    (let router =
+       Res28_core.CoreSrcToolsRouter
+       .cfg_attr_has_terminal_controls ()
+     in
+     let linux_ignore =
+       Res28_core.CoreSrcToolsHandlersMultiAgentsTests
+       .cfg_attr_spawn_agent_reapplies_runtime_sandbox_after_role_config
+         ()
+     in
+     let parent =
+       Res28_rmcp.RmcpClientSrcParentSocket.cfg_attr_path ()
+     in
+     router.header = "#[cfg_attr(not(test), allow(dead_code))]"
+     && router.condition = Some "not(test)"
+     && router.applied = Some "allow(dead_code)"
+     && Res28_core.applied_path router = Some "allow"
+     && router.keys = [ "dead_code" ]
+     && Res28_core.applies ~predicate:(fun p -> p <> "test") router
+     && not (Res28_core.applies ~predicate:(fun _ -> true) router)
+     && linux_ignore.condition = Some "target_os = \"linux\""
+     && Res28_core.applies
+          ~predicate:(fun p -> p = "target_os = \"linux\"")
+          linux_ignore
+     && not
+          (Res28_core.applies ~predicate:(fun _ -> false)
+             linux_ignore)
+     && parent.owner_kind = "field" && parent.owner = "path: PathBuf,"
+     && parent.keys = [ "default"; "deserialize_with" ]
+     && Res28_rmcp.applies ~predicate:(fun p -> p = "windows") parent
+     && Res28_core.category router = "conditional");
+  check "residual28 value group limit cli semantics"
+    (let guard =
+       Res28_core.CoreSrcToolsCodeModeDelegate
+       .must_use_starting_cell ()
+     in
+     let legacy =
+       Res28_rmcp.RmcpClientSrcProtocolMode.default_legacy ()
+     in
+     let serial =
+       Res28_rmcp.RmcpClientSrcAuthStatus
+       .serial_determine_auth_status_uses_bearer_token_when_env_authorization_header_present
+         ()
+     in
+     let child =
+       Res28_rmcp.RmcpClientTestsStreamableHttpOauthStartup
+       .ignore_oauth_tool_call_child ()
+     in
+     let link =
+       Res28_rmcp.RmcpClientTestsStdioMessageLimits
+       .link_extern_block ()
+     in
+     let limit =
+       Res28_tools.ExtGoalTestsGoalExtensionBackend
+       .recursion_limit_file ()
+     in
+     let cli_name = Res28_tools.ExecpolicySrcMain.command_cli () in
+     let cli_limit = Res28_tools.FileSearchSrcCli.clap_limit () in
+     let serde_as =
+       Res28_cm.CodeModeRuntimeSrcRuntimeMcpResult
+       .serde_as_tuple_field ()
+     in
+     let main = Res28_cm.CodeModeHostSrcMain.tokio_main_run () in
+     let panic =
+       Res28_mcp.CodexMcpSrcCatalogTests
+       .should_panic_materialized_server_requires_catalog_registration
+         ()
+     in
+     guard.value = Some "dropping the guard closes cell dispatch"
+     && Res28_core.category guard = "usage"
+     && Res28_rmcp.is_default_variant legacy
+     && legacy.owner = "Legacy," && legacy.owner_kind = "variant"
+     && Res28_rmcp.serial_group serial = Some "auth_status_env"
+     && Res28_rmcp.is_test_attr child
+     && not (Res28_rmcp.runs_by_default child)
+     && child.value
+        = Some
+            "spawned by \
+             tool_call_preserves_challenge_only_after_silent_refresh_fails"
+     && link.value = Some "kernel32"
+     && link.owner_kind = "extern block"
+     && Res28_tools.recursion_limit limit = Some 256
+     && limit.header = "#![recursion_limit = \"256\"]"
+     && cli_name.value = Some "codex-execpolicy"
+     && Res28_tools.has_key "default_value" cli_limit
+     && cli_limit.args = "long, short = 'l', default_value = \"64\""
+     && serde_as.value = Some "Map<_, _>"
+     && main.value = Some "current_thread"
+     && Res28_cm.category main = "runtime-entry"
+     && panic.value
+        = Some
+            "materialized MCP server must have a catalog registration"
+     && Res28_tools.run
+          ~check:(fun (a : Res28_tools.residual_attr) ->
+            Res28_tools.applies ~predicate:(fun _ -> false) a)
+          limit)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

@@ -1,5 +1,82 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 28 (2026-12-25, tools
+line): named/fn/non-fn/impl/module-declaration/
+re-export/derive/serde/cfg/allow/expect/thiserror/
+instrument layers are closed, so this round clears
+#[cfg_attr(...)] and the next sibling-attribute
+layer -- every remaining residual attribute path.
+Masked census over the 18 owning crates (string/
+comment/char-literal masked; 636 files) finds 4,837
+attributes over 33 paths, reproducing every prior
+denominator (derive 813, cfg 543, serde 467, path
+220, allow 81, expect 45, error/from/source 97,
+instrument 58); outside the test-marker layer
+(test 1,136, tokio::test 1,172, test_case::test_case
+91, test_case 20, closed in earlier rounds) the
+residual is cfg_attr 15 (5 non-derive -- allow x2,
+ignore, test_case::test_case, serde -- plus the 10
+derive ones bodied in round 22, re-bodied here so
+the cfg_attr denominator closes), default 21,
+ignore 10, arg 10, traced_test 6 +
+tracing_test::traced_test 1, serial 5, tokio::main
+5, clap 4, must_use 3, track_caller 3, divan::bench
+2, link 2, command 2, serde_as 2, should_panic 1,
+starlark_module 1, recursion_limit 1 (the only
+inner); owners fn 38, variant 21, field 16, struct
+11, enum 5, extern block 2, inner 1; 59 source
+files, no duplicate (source, header, owner) triples.
+This round bodies all 94 semantic 1:1 (source,
+header verbatim with whitespace outside string
+literals collapsed, path, argument text verbatim,
+ordered top-level argument keys, cfg_attr condition
+and applied attribute, named string value where
+carried -- must_use/ignore message, link/command
+name, should_panic expected, serde_as conversion,
+tokio::main flavor, recursion_limit -- owner kind
+and owner declaration line verbatim with whitespace
+collapsed, inner owning its file; [category]
+classifies each path, [applies] evaluates cfg_attr
+conditions under a caller-supplied leaf predicate as
+rustc does, [runs_by_default]/[serial_group]/
+[recursion_limit] are the test/compiler decisions;
+host effects via run's check callback):
+- codex_core_residual_attribute_semantics.ml (381):
+  core/tools + core/unified_exec 10 (cfg_attr 4,
+  default 3, must_use 2, tracing_test::traced_test 1).
+- codex_mcp_residual_attribute_semantics.ml (313):
+  codex-mcp 6 (default 5, should_panic 1).
+- codex_rmcp_client_residual_attribute_semantics.ml
+  (707): rmcp-client 32 (ignore 9, traced_test 6,
+  serial 5, default 5, tokio::main 3, cfg_attr 2,
+  link 2).
+- codex_code_mode_residual_attribute_semantics.ml
+  (508): code-mode x4 21 (cfg_attr 9, arg 4,
+  default 4, serde_as 2, tokio::main 1, ignore 1;
+  code-mode none).
+- codex_tools_residual_attribute_semantics.ml (564):
+  remaining crates 25 (arg 6, default 4, clap 4,
+  track_caller 3, divan::bench 2, command 2,
+  must_use/tokio::main/starlark_module/
+  recursion_limit 1 each; shell-command/git-utils/
+  file-watcher none).
+Recount after this round: cfg_attr attributes absent
+0 of 15 and residual attributes absent 0 of 79
+across all 18 owning crates; the attribute surface
+is closed outside the already-closed test-marker
+layer.  Remaining declaration layer: private [use]
+imports (~10,960 rough grep), the largest later
+layer, not claimed.  ococ overlap: ococ has no
+cfg_attr or residual-attribute surface; registered
+only, no replacement.  No production deviation
+found in this layer (sampled file-search CLI
+defaults limit 64/threads 2/json+compute-indices
+false, execpolicy CLI name codex-execpolicy and
+check args, code-mode-host listen arg, must_use
+guard messages, default variants Legacy -- all
+already match production bodies).  Selftest +6
+checks added (1,534 total).
+
 Completeness deepening round 27 (2026-12-25, tools
 line): named/fn/non-fn/impl/module-declaration/
 re-export/derive/serde/cfg/allow/expect layers are
