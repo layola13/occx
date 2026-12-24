@@ -4205,3 +4205,46 @@ Build: dune build -j2 (separate workspace build dir,
 TMPDIR redirected; /tmp tmpfs full) selftest exe green;
 selftest 271 checks, all pass (263 + 8 new).  No commit/
 push (integrator).
+
+## Completeness deepening round 3: windows state/provisioning (2026-12-24)
+
+55 more of the 245 registered plan bodies deepened from
+plan records to executable 1:1 semantics in
+codex_windows_state_provisioning_semantics.ml (1,661
+lines, semantic name, <= 2,000), against upstream
+52baeae: ssh_config_dependencies 4 (words/directive
+lexer, profile-path prefixes, include glob, depth-32 +
+visited recursion), deny_read_state 3 + deny_read_acl
+apply (plan lexical/canonical dedupe + root refusal,
+rollback of this-call ACEs only, sync apply-then-revoke
+stale, store sharing-violation 2s/25ms retry + pretty
+JSON, validate reparse/multi-link), installation_record
+load/save (4096-unit REG_SZ framing, not-found None,
+length/NUL/UTF-16/JSON contexts), runtime_ownership 6
+(Core-key-first load, legacy-only remove, save key
+routing + flush, current_setup_user contexts),
+hide_users 6, workspace_acl 3, launch_environment
+configure (>24,000 UTF-16 units, transport-key strip),
+framed_io read_frame + provisioning_protocol read
+(8MiB cap, header-EOF None), dpapi make_blob,
+service_diagnostics record_stopped pairing, app_package
+9 (requested "1", two-call package-name query 15700/
+122, identity gate, staged root, runner verify,
+ready/refresh account-disable gate), helper
+resolve/copy routing 3, wfp_setup metric 4,
+provisioning_client 9 (proxy listeners scheme/port
+buckets, settings/listeners from_environment, refresh
+gate, send/exchange deadline + group-changed retry
+routing, pipe pid, service status/open, start-stopped
+with 1056/1060/1072 tolerance).  Host effects enter as
+injected inputs at the upstream call boundary;
+registry/SCM/pipe/ACL/DPAPI/package execution remains
+unverified on this Linux host (platform_verified =
+false), not claimed executed.  Deepened total now
+67 + 28 + 55 = 150 of 245; remaining plan-only 95
+(network-proxy 23 live listener/TLS/stream bodies +
+windows-sandbox-rs 72).  [deepened] asserted in
+selftest unique, subset of the 245 plans, disjoint from
+rounds 1-2.  Build: dune build -j2 (separate workspace
+build dir) selftest exe green; selftest 278 checks, all
+pass (271 + 7 new).  No commit/push (integrator).

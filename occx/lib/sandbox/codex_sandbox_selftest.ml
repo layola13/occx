@@ -4097,6 +4097,304 @@ let () =
          with
          | Error e -> e.S.io_kind = "Unsupported"
          | Ok _ -> false));
+  (* --- completeness deepening round 3: windows state/provisioning --- *)
+  check "round3 deepened registry unique subset disjoint rounds1-2"
+    (let module S = Codex_windows_state_provisioning_semantics in
+     let st = Codex_live_platform_plan.empty_state in
+     let plans =
+       List.concat
+         [ Codex_windows_acl_desktop_helper_execution.all_plans st;
+           Codex_windows_setup_provisioning_execution.all_plans st;
+           Codex_windows_runner_firewall_execution.all_plans st ]
+     in
+     let keys =
+       List.map
+         (fun p ->
+           ( p.Codex_live_platform_plan.plan_upstream,
+             p.Codex_live_platform_plan.plan_fn ))
+         plans
+     in
+     (not S.platform_verified)
+     && S.deepened_count = 55
+     && List.length (List.sort_uniq compare S.deepened) = 55
+     && List.for_all (fun e -> List.mem e keys) S.deepened
+     && List.for_all
+          (fun e ->
+            (not (List.mem e Codex_live_platform_executable_semantics.deepened))
+            && not (List.mem e Codex_launch_profile_proxy_semantics.deepened))
+          S.deepened);
+  check "round3 ssh config dependency algebra"
+    (let module S = Codex_windows_state_provisioning_semantics in
+     S.ssh_words "IdentityFile '~/.keys/quoted key' # comment"
+     = [ "IdentityFile"; "~/.keys/quoted key" ]
+     && S.ssh_directive "CertificateFile = %d/.certs/x"
+        = Some ("CertificateFile", [ "%d/.certs/x" ])
+     && S.ssh_directive "IdentityAgent=%d/.agent/socket"
+        = Some ("IdentityAgent", [ "%d/.agent/socket" ])
+     && S.ssh_profile_path_arg ~user_profile:"C:/Users/u" ~relative_base:None
+          "none"
+        = None
+     && S.ssh_profile_path_arg ~user_profile:"C:/Users/u" ~relative_base:None
+          "${HOME}/.known_hosts"
+        = Some "C:/Users/u/.known_hosts"
+     && S.ssh_profile_path_arg ~user_profile:"C:/Users/u"
+          ~relative_base:None "relative/key"
+        = None
+     && S.ssh_config_dependency_paths ~user_profile:"C:/Users/u"
+          ~canonicalize:(fun p -> Ok p)
+          ~read_to_string:(fun p ->
+            if p = "C:/Users/u/.ssh/config" then
+              Ok "Include conf.d/*.conf\nIdentityFile ~/.keys/id\n"
+            else if p = "C:/Users/u/.ssh/conf.d/dev.conf" then
+              Ok "CertificateFile ~/.certs/dev.pub\n"
+            else Error "missing")
+          ~glob:(fun pat ->
+            if pat = "C:/Users/u/.ssh/conf.d/*.conf" then
+              Ok [ Ok "C:/Users/u/.ssh/conf.d/dev.conf"; Error "bad" ]
+            else Error "pattern")
+        = [ "C:/Users/u/.ssh/config"; "C:/Users/u/.ssh/conf.d/dev.conf";
+            "C:/Users/u/.certs/dev.pub"; "C:/Users/u/.keys/id" ]);
+  check "round3 deny-read apply rollback + state sync/store/validate"
+    (let module S = Codex_windows_state_provisioning_semantics in
+     let revoked = ref [] in
+     (match
+        S.apply_deny_read_acls
+          ~canonicalize:(fun p -> Ok p) ~exists:(fun _ -> true)
+          ~create_dir_all:(fun _ -> Ok ())
+          ~add_deny_read_ace:(fun p ->
+            if p = "C:/b" then Error "denied" else Ok true)
+          ~revoke_ace:(fun p -> revoked := p :: !revoked; Ok ())
+          [ "C:/a"; "C:/b" ]
+      with
+      | Error _ -> !revoked = [ "C:/a" ]
+      | Ok _ -> false)
+     && S.plan_deny_read_acl_paths ~canonicalize:(fun p -> Ok p) [ "C:/" ]
+        = Error
+            "refusing to apply a deny-read ACE to filesystem root C:/"
+     && S.validate_state_file ~get_file_information:(fun () -> Ok (0x400, 1))
+        = Error "state file is a reparse point"
+     && S.validate_state_file ~get_file_information:(fun () -> Ok (0, 2))
+        = Error "state file has multiple links"
+     && S.deny_state_to_pretty_json [ ("S-1", [ "C:/a" ]) ]
+        = "{\n  \"principals\": {\n    \"S-1\": [\n      \"C:/a\"\n    ]\n  }\n}"
+     && (let stored = ref None in
+         let revoked = ref [] in
+         S.sync_persistent_deny_read_acls
+           ~sandbox_dir:(fun h -> h ^ "/sandbox")
+           ~load_state:(fun _ -> Ok [ ("S-1", [ "C:/old"; "C:/keep" ]) ])
+           ~apply:(fun _ -> Ok [ "C:/keep" ])
+           ~revoke:(fun p -> revoked := p :: !revoked; Ok ())
+           ~store:(fun path state -> stored := Some (path, state); Ok ())
+           ~codex_home:"C:/home" ~principal_sid:"S-1" [ "C:/keep" ]
+         = Ok [ "C:/keep" ]
+         && !revoked = [ "C:/old" ]
+         && !stored
+            = Some
+                ( "C:/home/sandbox/deny_read_acl_state.json",
+                  [ ("S-1", [ "C:/keep" ]) ] ))
+     && (let clock = ref 0 in
+         let attempts = ref 0 in
+         S.store_state ~now_ms:(fun () -> !clock)
+           ~sleep_ms:(fun ms -> clock := !clock + ms)
+           ~open_for_write:(fun _ ->
+             incr attempts;
+             if !attempts < 3 then Error (32, "sharing") else Ok "f")
+           ~validate:(fun _ -> Ok ())
+           ~write_all:(fun _ _ -> Ok ())
+           ~set_len:(fun _ _ -> Ok ())
+           "C:/state.json" []
+         = Ok ()
+         && !attempts = 3 && !clock = 50));
+  check "round3 installation record + runtime ownership routing"
+    (let module S = Codex_windows_state_provisioning_semantics in
+     let record =
+       { S.user_sid = "S-1"; codex_home = "C:/home"; session_id = 1;
+         desktop_installation = None; runtime = None }
+     in
+     S.installation_load_from
+       ~reg_get_value:(fun _ _ -> (2, 0, []))
+       ~parse_record:(fun _ -> Ok record) S.installation_key
+     = Ok None
+     && S.installation_load_from
+          ~reg_get_value:(fun _ _ -> (0, 6, [ 123; 125; 0 ]))
+          ~parse_record:(fun text ->
+            if text = "{}" then Ok record else Error "bad json")
+          S.installation_key
+        = Ok (Some record)
+     && S.installation_load_from
+          ~reg_get_value:(fun _ _ -> (0, 4, [ 123; 125 ]))
+          ~parse_record:(fun _ -> Ok record) S.installation_key
+        = Error "sandbox installation record is not null-terminated"
+     && S.installation_save_to ~serialize_record:(fun _ -> Ok "{}")
+          ~reg_set_key_value:(fun _ _ units bytes ->
+            if units = [ 123; 125; 0 ] && bytes = 6 then 0 else 5)
+          S.installation_key record
+        = Ok ()
+     && (let saved = ref "" in
+         S.save_installation
+           ~save_to:(fun key _ -> saved := key; Ok ())
+           ~flush:(fun _ -> Ok ()) record
+         = Ok ()
+         && !saved = S.installation_key)
+     && S.load_installation
+          ~load_from:(fun key ->
+            if key = S.core_installation_key then Ok (Some record)
+            else Ok None)
+        = Error "Core installation record is missing runtime state"
+     && S.remove_installation ~load:(fun () -> Ok None)
+          ~reg_delete_key_value:(fun _ _ -> 0) ~flush:(fun _ -> Ok ())
+          ~sh_delete_empty_key:(fun _ -> 0)
+        = Ok ()
+     && S.current_setup_user ~open_process_token:(fun () -> Error "no token")
+          ~get_user_sid_bytes:(fun _ -> Ok "sid")
+          ~account_name_from_sid:(fun _ -> Ok "user")
+        = Error "query requesting setup identity: no token");
+  check "round3 hide users + workspace acl + launch + framed + dpapi"
+    (let module S = Codex_windows_state_provisioning_semantics in
+     S.unhide_sandbox_users ~reg_open_key:(fun _ -> Error 2)
+       ~reg_delete_value:(fun _ _ -> 0) ~reg_close_key:(fun _ -> ())
+       [ "CodexSandboxOffline" ]
+     = Ok ()
+     && S.unhide_sandbox_users ~reg_open_key:(fun _ -> Ok "k")
+          ~reg_delete_value:(fun _ u -> if u = "a" then 5 else 2)
+          ~reg_close_key:(fun _ -> ()) [ "a"; "b" ]
+        = Error "remove hidden sandbox user a: 5"
+     && S.hide_directory ~get_file_attributes:(fun _ -> Ok 0x6)
+          ~set_file_attributes:(fun _ _ -> Ok ())
+          ~format_last_error:string_of_int "C:/profile"
+        = Ok false
+     && S.protect_workspace_codex_dir ~is_dir:(fun _ -> false)
+          ~add_deny_write_ace:(fun _ -> Ok true) "C:/ws"
+        = Ok false
+     && S.protect_workspace_agents_dir ~is_dir:(fun p -> p = "C:/ws/.agents")
+          ~add_deny_write_ace:(fun _ -> Ok true) "C:/ws"
+        = Ok true
+     && S.launch_configure_command ~env_keys:[ "CODEX_X_0"; "PATH" ]
+          ~is_transport_key:(fun k -> k = "CODEX_X_0")
+          ~encode:(fun _ -> Ok [ ("CODEX_X_0", "chunk") ]) "small"
+        = Ok ([ "CODEX_X_0" ], [ "small" ], [])
+     && (let big = String.make 24_001 'a' in
+         match
+           S.launch_configure_command ~env_keys:[] ~is_transport_key:(fun _ -> false)
+             ~encode:(fun _ -> Ok [ ("CODEX_X_0", "chunk") ]) big
+         with
+         | Ok ([], [ "--launch-payload-env" ], [ _ ]) -> true
+         | _ -> false)
+     && S.framed_read_frame
+          ~read_exact:(fun _ -> Error `Unexpected_eof)
+          ~decode:(fun s -> Ok s)
+        = Ok None
+     && (let chunks = ref [ "\x02\x00\x00\x00"; "{}" ] in
+         S.read_provisioning_frame
+           ~read_exact:(fun _ ->
+             match !chunks with
+             | c :: rest -> chunks := rest; Ok c
+             | [] -> Error `Unexpected_eof)
+           ~decode:(fun s -> Ok s)
+         = Ok (Some "{}"))
+     && S.dpapi_make_blob "abc" = (3, "abc")
+     && S.dpapi_flags = 0x5);
+  check "round3 app package query identity staged verify ready"
+    (let module S = Codex_windows_state_provisioning_semantics in
+     S.app_requested_value (Some "1")
+     && not (S.app_requested_value (Some "true"))
+     && S.app_query_package_name
+          ~query:(fun _ _ -> (15700, 0, [])) ~max_length:32768
+        = Ok None
+     && (let calls = ref 0 in
+         S.app_query_package_name
+           ~query:(fun _ _ ->
+             incr calls;
+             if !calls = 1 then (122, 4, []) else (0, 4, [ 65; 66; 67; 0 ]))
+           ~max_length:32768
+         = Ok (Some "ABC"))
+     && S.app_current_process_has_package_identity
+          ~current_package_full_name:(fun () -> Ok None)
+          ~registered_core_requested:(fun () -> true)
+        = Error "registered Core process has no package identity"
+     && S.app_staged_package_root
+          ~get_staged_package_path:(fun _ _ ->
+            (0, 7, S.utf16_units "C:/pkg" @ [ 0; 0; 0 ]))
+          ~canonicalize:(fun p -> Ok p) []
+        = Ok "C:/pkg"
+     && S.app_verify_registered_core_runner
+          ~process_package_name:(fun () -> Ok (Some "Pkg"))
+          ~staged_package_root:(fun _ -> Ok "C:/pkg")
+          ~canonicalize:(fun p -> Ok p)
+          ~query_process_image:(fun _ ->
+            let img = "c:/pkg/app/resources/codex-command-runner.exe" in
+            Ok (String.length img, S.utf16_units img))
+          ~expected_runner:"C:/pkg/app/resources/codex-command-runner.exe"
+        = Ok ()
+     && S.app_registered_setup_is_ready
+          ~local_user_flags:(fun u ->
+            if u = S.offline_username then Ok (Some 0) else Ok (Some 0x2))
+          ~check_registration:(fun _ _ -> Ok true) "C:/home"
+        = Ok false);
+  check "round3 helper routing + wfp metric + provisioning client"
+    (let module S = Codex_windows_state_provisioning_semantics in
+     S.helper_resolve_command_runner
+       ~registered_core_requested:(fun () -> true)
+       ~current_exe:(fun () -> Ok "C:/app/codex.exe")
+       ~copy_runner_if_needed:(fun _ _ -> Error "unused")
+       ~legacy_lookup:(fun () -> "legacy")
+       ~log_note:(fun _ _ -> ()) ~log_dir:None "C:/home"
+     = Ok "C:/app/codex-command-runner.exe"
+     && S.helper_resolve_command_runner
+          ~registered_core_requested:(fun () -> false)
+          ~current_exe:(fun () -> Ok "C:/app/codex.exe")
+          ~copy_runner_if_needed:(fun _ _ -> Error "copy failed")
+          ~legacy_lookup:(fun () -> "legacy/path")
+          ~log_note:(fun _ _ -> ()) ~log_dir:None "C:/home"
+        = Ok "legacy/path"
+     && S.helper_resolve_exe_for_runtime
+          ~sandbox_dir:(fun h -> h ^ "/sandbox")
+          ~helper_bin_dir:(fun h -> h ^ "/bin")
+          ~copy_from_source_if_needed:(fun _ _ -> Error "no")
+          ~log_note:(fun _ _ -> ()) ~source:"C:/src/helper.exe"
+          ~codex_home:"C:/home" ~runtime:`Legacy
+        = "C:/src/helper.exe"
+     && (let emitted = ref [] in
+         S.wfp_install_filters
+           ~install_for_account:(fun _ _ -> Ok 3)
+           ~emit_safely:(fun _ _ metric -> emitted := metric :: !emitted)
+           ~log:(fun _ -> ()) ~offline_username:"CodexSandboxOffline"
+           ~blocked_tcp:None None
+         = Ok ()
+         && (match !emitted with
+             | [ m ] -> m.S.installed_filter_count = 3 && m.S.error = None
+             | _ -> false))
+     && S.provisioning_listeners_from_proxy_environment
+          [ ("HTTP_PROXY", "http://127.0.0.1:8080");
+            ("https_proxy", "https://localhost:8080");
+            ("ALL_PROXY", "socks5://[::1]:1080");
+            ("WS_PROXY", "http://example.com:3128") ]
+        = ([ 8080 ], [ 1080 ])
+     && S.provisioning_listeners_from_environment ~network_enabled:true
+          [ ("HTTP_PROXY", "http://127.0.0.1:8080") ]
+        = ([], [])
+     && S.provisioning_refresh_registered_core
+          ~registered_core_requested:(fun () -> false)
+          ~provision:(fun _ _ _ _ -> Ok `Provisioned) "C:/home" () ()
+        = Error "registered Core is not enabled"
+     && S.provisioning_send_service_request
+          ~connect:(fun _ -> Ok None) ~deadline_ms:1000
+          ~refresh_retry:(fun _ _ _ -> Ok `Provisioned)
+          ~exchange:(fun _ _ _ -> Ok `Provisioned)
+          ~service_exchange_error:(fun e _ -> Error e)
+          ~group_change_retry:(fun _ _ -> Ok `Provisioned) `Setup
+        = Ok `Unavailable
+     && S.provisioning_exchange_request
+          ~verify_server:(fun _ -> Ok 42) ~now_ms:(fun () -> 2000)
+          ~deadline_ms:1000 ~write_frame:(fun _ _ -> Ok ())
+          ~read_response:(fun _ _ -> Ok `Provisioned) "pipe" "req"
+        = Error
+            "sandbox provisioning deadline expired before sending request"
+     && S.provisioning_start_service_for_setup
+          ~query_service_status:(fun () -> Ok (1, 0, 0))
+          ~open_service:(fun _ -> Ok "svc")
+          ~start_service:(fun _ -> Error (1056, "already running"))
+        = Ok ());
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
