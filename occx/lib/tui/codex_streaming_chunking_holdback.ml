@@ -220,50 +220,140 @@ let run_commit_tick ~policy ~snapshot ~now_ms ~scope state =
 (* ---- table_holdback.rs ---- *)
 type table_holdback_state = No_table | Pending_header | Confirmed_table
 
-type fence_kind = No_fence | Backtick_fence | Tilde_fence
+(* table_detect.rs Fence/FenceTracker: fences allow up to
+   three leading spaces (a tab or 4+ spaces is plain
+   content), blockquoted fences only close on blockquoted
+   lines, a closer needs the same marker at >= the opening
+   run length with an empty info string, and tables inside
+   a markdown (md/markdown) fence still hold back while
+   tables inside other fences are code. *)
+type fence = {
+  fence_marker : char;
+  fence_len : int;
+  fence_blockquoted : bool;
+  fence_markdown : bool;
+}
 
-let fence_kind_of_line line =
-  let t = String.trim line in
-  if String.length t >= 3 && String.sub t 0 3 = "```" then
-    Backtick_fence
-  else if String.length t >= 3 && String.sub t 0 3 = "~~~" then
-    Tilde_fence
-  else No_fence
-
-(* A table candidate row contains '|' and is not blank;
-   separator row cells are dashes/colons/spaces/pipes. *)
-let table_candidate_text line =
-  if String.contains line '|' && String.trim line <> "" then
-    Some (String.trim line)
+let strip_line_indent line =
+  let n = String.length line in
+  let rec count i =
+    if i < n && line.[i] = ' ' then count (i + 1) else i
+  in
+  let indent = count 0 in
+  if indent < 4 && (indent >= n || line.[indent] <> '\t') then
+    Some (String.sub line indent (n - indent))
   else None
 
-(* table_detect.rs is_table_delimiter_line via the
-   markdown module's segment rule (>= 3 dashes). *)
-let is_table_separator line =
-  Codex_markdown.is_table_separator line
+let parse_fence_marker text =
+  if text = "" || (text.[0] <> '`' && text.[0] <> '~') then None
+  else
+    let marker = text.[0] in
+    let rec count i =
+      if i < String.length text && text.[i] = marker then
+        count (i + 1)
+      else i
+    in
+    let len = count 0 in
+    if len < 3 then None else Some (marker, len)
 
-(* Scan completed lines outside fences: candidate followed
-   by separator confirms a table; trailing candidate alone
-   is Pending_header (held back from commit). *)
+let fence_open line =
+  match strip_line_indent line with
+  | None -> None
+  | Some stripped ->
+      let text =
+        Codex_markdown_links_surface.strip_blockquote_prefix stripped
+      in
+      (match parse_fence_marker text with
+       | None -> None
+       | Some (marker, len) ->
+           let info =
+             String.sub text len (String.length text - len)
+             |> String.trim
+             |> String.split_on_char ' '
+             |> List.hd
+             |> String.lowercase_ascii
+           in
+           Some
+             { fence_marker = marker; fence_len = len;
+               fence_blockquoted =
+                 String.length (String.trim stripped) > 0
+                 && (String.trim stripped).[0] = '>';
+               fence_markdown = info = "md" || info = "markdown" })
+
+let fence_closes fence line =
+  match strip_line_indent line with
+  | None -> false
+  | Some stripped ->
+      let trimmed = String.trim stripped in
+      if fence.fence_blockquoted
+         && (trimmed = "" || trimmed.[0] <> '>')
+      then false
+      else
+        let text =
+          if fence.fence_blockquoted then
+            Codex_markdown_links_surface.strip_blockquote_prefix
+              stripped
+          else stripped
+        in
+        (match parse_fence_marker text with
+         | Some (marker, len) ->
+             marker = fence.fence_marker && len >= fence.fence_len
+             && String.trim
+                  (String.sub text len (String.length text - len))
+                = ""
+         | None -> false)
+
+(* Advance the fence tracker over one raw line; returns the
+   fence context the line itself sits in (before advancing),
+   as table_holdback.rs queries kind() per line. *)
+let fence_advance fence line =
+  match fence with
+  | None -> fence_open line
+  | Some f -> if fence_closes f line then None else fence
+
+let fence_blocks_table = function
+  | Some f -> not f.fence_markdown
+  | None -> false
+
+(* A table candidate row is a header line after peeling
+   blockquote markers (table_detect.rs). *)
+let table_candidate_text line =
+  let text =
+    Codex_markdown_links_surface.strip_blockquote_prefix line
+  in
+  if Codex_markdown_links_surface.is_table_header_line text then
+    Some (String.trim text)
+  else None
+
+let is_table_separator line =
+  Codex_markdown_links_surface.is_table_delimiter_line
+    (Codex_markdown_links_surface.strip_blockquote_prefix line)
+
+(* Scan completed lines (table_holdback.rs stateless
+   scan): an adjacent header+delimiter pair outside a
+   non-markdown fence confirms; otherwise the last
+   non-blank line being a header pends.  Markdown-fence
+   and blockquoted tables still hold back. *)
 let table_holdback_state source =
   let lines = String.split_on_char '\n' source in
-  let rec go fence prev_candidate = function
-    | [] -> if prev_candidate then Pending_header else No_table
-    | line :: rest -> (
-        let fk = fence_kind_of_line line in
-        match (fence, fk) with
-        | No_fence, (Backtick_fence | Tilde_fence) ->
-            go fk false rest
-        | (Backtick_fence | Tilde_fence), fk' when fk' = fence ->
-            go No_fence false rest
-        | (Backtick_fence | Tilde_fence), _ -> go fence false rest
-        | No_fence, No_fence ->
-            if prev_candidate && is_table_separator line then
-              Confirmed_table
-            else
-              go No_fence (table_candidate_text line <> None) rest)
+  let rec go fence prev_candidate last_header = function
+    | [] -> if last_header then Pending_header else No_table
+    | line :: rest ->
+        let fence' = fence_advance fence line in
+        if fence_blocks_table fence then
+          go fence' false
+            (if String.trim line = "" then last_header else false)
+            rest
+        else if prev_candidate && is_table_separator line then
+          Confirmed_table
+        else
+          let candidate = table_candidate_text line <> None in
+          go fence' candidate
+            (if String.trim line = "" then last_header
+             else candidate)
+            rest
   in
-  go No_fence false lines
+  go None false false lines
 
 let allows_prose_preview = function
   | No_table -> true
@@ -271,61 +361,82 @@ let allows_prose_preview = function
 
 type table_scanner = {
   source_offset : int;
-  fence : fence_kind;
+  fence : fence option;
   pending_header_start : int option;
   confirmed_table_start : int option;
   in_table : bool;
+  prev_is_header : bool;
+  prev_source_start : int;
 }
 
 let table_scanner_new =
   {
     source_offset = 0;
-    fence = No_fence;
+    fence = None;
     pending_header_start = None;
     confirmed_table_start = None;
     in_table = false;
+    prev_is_header = false;
+    prev_source_start = 0;
   }
 
 let table_scanner_state s =
-  if s.in_table then Confirmed_table
+  if s.confirmed_table_start <> None then Confirmed_table
   else if s.pending_header_start <> None then Pending_header
   else No_table
 
+(* push_line order follows table_holdback.rs: a blank
+   line ends partial-row holdback (in_table) but clears
+   neither pending nor confirmed starts; only non-blank
+   lines update the pending header; confirmation needs
+   the immediately previous line to be the header. *)
 let table_scanner_push_line s line =
   let offset = s.source_offset + String.length line + 1 in
-  let fk = fence_kind_of_line line in
-  match (s.fence, fk) with
-  | No_fence, (Backtick_fence | Tilde_fence) ->
-      { s with source_offset = offset; fence = fk;
-               pending_header_start = None }
-  | (Backtick_fence | Tilde_fence), fk' when fk' = s.fence ->
-      { s with source_offset = offset; fence = No_fence }
-  | (Backtick_fence | Tilde_fence), _ ->
-      { s with source_offset = offset }
-  | No_fence, No_fence ->
-      if s.pending_header_start <> None && is_table_separator line then
-        {
-          s with
-          source_offset = offset;
-          confirmed_table_start = s.pending_header_start;
-          pending_header_start = None;
-          in_table = true;
-        }
-      else if s.in_table && table_candidate_text line = None then
-        {
-          s with
-          source_offset = offset;
-          in_table = false;
-          confirmed_table_start = None;
-        }
-      else if table_candidate_text line <> None && not s.in_table then
-        {
-          s with
-          source_offset = offset;
-          pending_header_start = Some s.source_offset;
-        }
-      else
-        { s with source_offset = offset; pending_header_start = None }
+  let blocked = fence_blocks_table s.fence in
+  let candidate =
+    if blocked then None else table_candidate_text line
+  in
+  let is_header = candidate <> None in
+  let is_delimiter =
+    candidate <> None && is_table_separator line
+  in
+  let in_table =
+    if
+      String.trim
+        (Codex_markdown_links_surface.strip_blockquote_prefix line)
+      = ""
+    then false
+    else s.in_table
+  in
+  let confirmed_table_start, pending_header_start, in_table =
+    if s.prev_is_header && not blocked && is_delimiter then
+      ( (match s.confirmed_table_start with
+         | Some _ as kept -> kept
+         | None -> Some s.prev_source_start),
+        None, true )
+    else
+      (s.confirmed_table_start, s.pending_header_start, in_table)
+  in
+  let pending_header_start =
+    if confirmed_table_start = None && String.trim line <> ""
+    then
+      if (not blocked) && is_header then Some s.source_offset
+      else None
+    else pending_header_start
+  in
+  let fence' = fence_advance s.fence line in
+  let in_table =
+    if s.fence <> None && fence' = None then false else in_table
+  in
+  {
+    source_offset = offset;
+    fence = fence';
+    pending_header_start;
+    confirmed_table_start;
+    in_table;
+    prev_is_header = is_header;
+    prev_source_start = s.source_offset;
+  }
 
 (* ---- code_fence.rs ---- *)
 type open_code_fence = {
@@ -545,7 +656,7 @@ let core_push_delta core delta =
           let rec find i = function
             | [] -> n
             | l :: rest ->
-                if fence_kind_of_line l <> No_fence then i
+                if fence_open l <> None then i
                 else find (i + 1) rest
           in
           find 0 complete

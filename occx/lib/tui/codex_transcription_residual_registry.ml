@@ -733,23 +733,57 @@
    codex_transcript_view_selection_table_checks,
    codex_dot_markdown_render_checks.  Residual is
    3,544.
+   Body round thirty-one (completeness deepening round
+   thirty, 2026-12-25): 350 more registered
+   declarations moved to semantic 1:1 bodies -- the
+   streaming_markdown tail (218) and session_backend
+   declarations 1-132 (app_server_session..
+   resume_picker archive 1-7; fn 335, const 3, struct
+   6, mod 3, static 3), transcribed as ordered
+   setup/act/check/snapshot scenarios plus executable
+   pins; registry entries removed, residual 3,544 ->
+   3,194, still entirely inline-test declarations.
+   Production deviations fixed: sidebar_file_link
+   (codex_markdown_render_writer) now delegates to the
+   exact local_links body -- sandbox cloud/invalid
+   shapes, //, ~, query, control and percent-decoded
+   backslash reject, location line/column kept;
+   codex_markdown_links_surface coordinate overflow
+   rejects instead of raising and any URL scheme (not
+   only scheme://) is a URL; table_holdback
+   (codex_streaming_chunking_holdback) fence tracking
+   follows table_detect -- indented fence text is
+   plain content, long fences need a >= closer,
+   blockquoted other-fences hide tables while
+   markdown-fence and blockquoted tables hold back;
+   IDE prompt context breaks the open-tab budget at
+   the first oversized tab and truncates the selection
+   by characters, not bytes.  Modules
+   codex_markdown_math_mermaid_link_checks,
+   codex_streaming_controller_fence_checks,
+   codex_streaming_render_table_checks,
+   codex_ui_tree_visual_fixture_checks,
+   codex_app_server_session_catalog_checks,
+   codex_external_agent_ide_pager_checks,
+   codex_pager_transcript_resume_archive_checks.
+   Residual is 3,194.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 10106
-let declarations_registered_residual = 3544
+let declarations_body_implemented_after_registry = 10456
+let declarations_registered_residual = 3194
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (10106 implemented):
-   fn 3388, const 66, struct 22, enum 24, mod 32, type 4,
-   static 8, trait 0. *)
+(* Residual by kind after body rounds (10456 implemented):
+   fn 3053, const 63, struct 16, enum 24, mod 29, type 4,
+   static 5, trait 0. *)
 let residual_kinds =
-  [ ("fn", 3388); ("const", 66); ("struct", 22);
-    ("enum", 24); ("mod", 32); ("type", 4);
-    ("static", 8); ("trait", 0) ]
+  [ ("fn", 3053); ("const", 63); ("struct", 16);
+    ("enum", 24); ("mod", 29); ("type", 4);
+    ("static", 5); ("trait", 0) ]
 
 let residual_modules =
   [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 522);
@@ -770,8 +804,8 @@ let residual_modules =
     ("codex_transcription_residual_analytics_status", 314);
     ("codex_transcription_residual_terminal_render", 0);
     ("codex_transcription_residual_onboarding_keymap", 0);
-    ("codex_transcription_residual_streaming_markdown", 218);
-    ("codex_transcription_residual_session_backend", 271) ]
+    ("codex_transcription_residual_streaming_markdown", 0);
+    ("codex_transcription_residual_session_backend", 139) ]
 
 let registered_residual_total =
   List.fold_left (fun acc (_, n) -> acc + n) 0 residual_modules

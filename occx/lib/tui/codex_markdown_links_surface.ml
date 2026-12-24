@@ -65,14 +65,24 @@ let parse_source_location suffix =
       in
       go body []
     in
+    (* Rust parses coordinates as usize; overflow is a
+       parse failure (None), never a crash. *)
+    let parse_coord text =
+      if all_digits text then
+        try Some (int_of_string text) with Failure _ -> None
+      else None
+    in
     let parse_point point =
       match String.split_on_char ':' point with
-      | [ line ] when all_digits line ->
-          Some { point_line = int_of_string line; point_column = None }
-      | [ line; column ] when all_digits line && all_digits column ->
-          Some
-            { point_line = int_of_string line;
-              point_column = Some (int_of_string column) }
+      | [ line ] ->
+          Option.map
+            (fun point_line -> { point_line; point_column = None })
+            (parse_coord line)
+      | [ line; column ] -> (
+          match (parse_coord line, parse_coord column) with
+          | Some point_line, Some column ->
+              Some { point_line; point_column = Some column }
+          | _ -> None)
       | _ -> None
     in
     match points with
@@ -367,7 +377,10 @@ let render_local_link_target dest_url cwd ~file_url_path =
        ~file_url_path)
 
 let looks_like_url path =
-  (* Url::parse success approximation: scheme://... *)
+  (* Url::parse success approximation: any scheme:... (not
+     only scheme://...), so sandbox:/mailto:/https:foo are
+     URLs, not local paths.  Absolute local paths (incl.
+     C:/...) are exempted by the caller before this test. *)
   match String.index_opt path ':' with
   | Some i when i > 0 ->
       let scheme = String.sub path 0 i in
@@ -375,8 +388,6 @@ let looks_like_url path =
       && String.for_all
            (fun c -> is_alpha c || is_digit c || c = '+' || c = '-' || c = '.')
            scheme
-      && starts_with ~prefix:"//"
-           (String.sub path (i + 1) (String.length path - i - 1))
   | _ -> false
 
 let sidebar_file_link destination ~file_url_path ~file_url_has_host =

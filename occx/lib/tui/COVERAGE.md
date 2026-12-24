@@ -6176,3 +6176,100 @@ overlap registered only (mini/tui_input/tui_dialog/
 tui_notty shapes named in module headers); no
 replacement.  Only occx/lib/tui/ files changed; not
 committed, not pushed.
+
+### Body-implementation round thirty-one (tui line, 2026-12-25)
+
+Completeness deepening round thirty: 350 more
+registered declarations moved to semantic 1:1 bodies --
+the streaming_markdown tail (218) plus session_backend
+declarations 1-132, transcribed as ordered
+setup/act/check/snapshot step scenarios over the
+already-transcribed bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow upstream),
+plus executable semantic pins for the pure-logic
+assertions (sidebar/sandbox link guards and location
+ranges, table-holdback fence rules, ui_tree allocate
+cumulative-edge rounding, advancing_cursor repeated-
+cursor rejection, IDE prompt ranges/tab budget/char
+truncation, resume archive shortcut/current/failure);
+registry entries removed, residual 3,544 -> 3,194 of
+25,710 (12,060 name-present before + 10,456 body +
+3,194 residual), still entirely inline-test
+declarations.  New modules (semantic names, each
+<= 2000 lines, 6,514 lines total):
+
+- codex_markdown_math_mermaid_link_checks (853;
+  markdown_render local_links tail 4, math 1,
+  math_display 16, math_tests 8, mermaid 10,
+  preferences 2 statics + 4 tests, task_list 2,
+  web_links 11; 58 declarations, 55 scenarios).
+- codex_streaming_controller_fence_checks (1,046;
+  streaming code_fence_render 5, code_fence 3,
+  controller 52; 60 declarations, 59 scenarios).
+- codex_streaming_render_table_checks (946; streaming
+  controller_preview 16, inline_math 1, math 5,
+  mermaid 3, mod 2, render 21,
+  rendering_preferences 4, table_holdback 2; 54
+  declarations, 53 scenarios).
+- codex_ui_tree_visual_fixture_checks (782; ui_tree
+  generated 1, render allocate 1, constraints 3,
+  output 5, prepare 1, text 2, visual_fixture 33; 46
+  declarations, 41 scenarios).
+- codex_app_server_session_catalog_checks (1,345;
+  app_server_session cloud_project 1,
+  collaboration_catalog 1, external_agent_config 1,
+  fs 1, fs/cloud_preview 1, fs_preview 3, history 4,
+  models 8, network_policy 2, prompt_history 1,
+  provider_selection 5, reasoning_defaults 2,
+  rollout_history 10, thread_list 1, web_search 7,
+  workspace_roots 4; 52 declarations, 49 scenarios).
+- codex_external_agent_ide_pager_checks (717;
+  external_agent_config_migration flow 8, mod 20,
+  source 4, ide_context prompt 7, windows_pipe 1,
+  pager_overlay scrolling 3; 43 declarations, 42
+  scenarios).
+- codex_pager_transcript_resume_archive_checks (825;
+  pager_overlay transcript 30, resume_picker archive
+  declarations 1-7; 37 declarations, 36 scenarios).
+
+The streaming_markdown residual registry module is
+emptied (0 entries); the session_backend registry keeps
+its tail (139 entries, resume_picker archive tail..
+tests/suite).  Production deviations fixed:
+sidebar_file_link in codex_markdown_render_writer was a
+simplified local parse (sandbox paths accepted outside
+the cloud reader shape, //host, ~, ?query, control
+characters and percent-encoded backslashes accepted,
+location column dropped) -- it now delegates to the
+exact local_links body in codex_markdown_links_surface
+with the markdown_render.rs sandbox wrapper (cloud
+only, absolute, decoded-backslash rejection);
+codex_markdown_links_surface parse_source_location
+raised Failure on overflowing coordinates instead of
+rejecting, and looks_like_url only recognised
+scheme:// so sandbox:/mailto: destinations passed as
+local paths -- overflow now rejects and any scheme is
+a URL; table holdback in
+codex_streaming_chunking_holdback trimmed lines before
+fence detection (indented fence text hid tables), closed
+long fences on a shorter marker, hid markdown-fence and
+blockquoted tables -- fence tracking now follows
+table_detect.rs (<=3-space indent, tab is content,
+>= marker closer with empty info, blockquoted fences
+close only on blockquoted lines, markdown-fence and
+blockquoted tables hold back, other-fence tables are
+code); IDE prompt context in
+codex_ide_insert_onboarding_pets_surface skipped an
+oversized open tab and rendered later smaller tabs and
+truncated the selection by bytes -- it now breaks at
+the first tab over the 20,000-char budget (100-tab cap
+unchanged) and truncates after 40,000 characters.
+Host effects are explicit ordered steps; guard order,
+wording, constants and asserted outcomes follow
+upstream.  selftest +7 body checks (496 total).
+Remaining residual by kind: fn 3,053, const 63, struct
+16, enum 24, mod 29, type 4, static 5, trait 0 -- all
+inline-test declarations.  ococ overlap registered only
+(mini/tui_input/tui_dialog/tui_notty shapes named in
+module headers); no replacement.  Only occx/lib/tui/
+files changed; not committed, not pushed.

@@ -91,32 +91,58 @@ let render_prompt_context context =
   then begin
     Buffer.add_string buf "\n## Active selection of the file:\n";
     let selection = context.ic_selection_content in
-    if String.length selection > max_active_selection_chars then begin
-      Buffer.add_string buf
-        (String.sub selection 0 max_active_selection_chars);
-      Buffer.add_string buf
-        (Printf.sprintf
-           "\n[Selection truncated to %d characters.]\n"
-           max_active_selection_chars)
-    end
-    else Buffer.add_string buf selection
+    (* Truncate by characters, not bytes: cut after the
+       40,000th UTF-8 codepoint when one follows. *)
+    let cut =
+      let n = String.length selection in
+      let rec go i chars =
+        if chars >= max_active_selection_chars then
+          if i < n then Some i else None
+        else if i >= n then None
+        else
+          let lead = Char.code selection.[i] in
+          let step =
+            if lead < 0x80 then 1
+            else if lead < 0xe0 then 2
+            else if lead < 0xf0 then 3
+            else 4
+          in
+          go (min n (i + step)) (chars + 1)
+      in
+      go 0 0
+    in
+    (match cut with
+     | Some at ->
+         Buffer.add_string buf (String.sub selection 0 at);
+         Buffer.add_string buf
+           (Printf.sprintf
+              "\n[Selection truncated to %d characters.]\n"
+              max_active_selection_chars)
+     | None -> Buffer.add_string buf selection)
   end;
   if context.ic_open_tabs <> [] then begin
     Buffer.add_string buf "\n## Open tabs:\n";
     let rendered = ref 0 and rendered_chars = ref 0 in
-    List.iter
-      (fun (label, path) ->
-        if !rendered < max_open_tabs then begin
-          let line = Printf.sprintf "- %s: %s\n" label path in
-          if !rendered_chars + String.length line
-             <= max_open_tabs_chars
-          then begin
-            Buffer.add_string buf line;
-            incr rendered;
-            rendered_chars := !rendered_chars + String.length line
-          end
-        end)
-      context.ic_open_tabs;
+    (* Upstream breaks at the first tab over the char
+       budget (or past 100 tabs); later smaller tabs are
+       omitted too, not skipped to. *)
+    let rec go = function
+      | [] -> ()
+      | (label, path) :: rest ->
+          if !rendered >= max_open_tabs then ()
+          else
+            let line = Printf.sprintf "- %s: %s\n" label path in
+            if !rendered_chars + String.length line
+               > max_open_tabs_chars
+            then ()
+            else begin
+              Buffer.add_string buf line;
+              incr rendered;
+              rendered_chars := !rendered_chars + String.length line;
+              go rest
+            end
+    in
+    go context.ic_open_tabs;
     let omitted = List.length context.ic_open_tabs - !rendered in
     if omitted > 0 then
       Buffer.add_string buf

@@ -109,16 +109,100 @@ let parse_file_link destination =
   if path = "" then None
   else Some { link_path = path; link_line = line_col; link_column = None }
 
+(* Sidebar navigation links delegate to the exact
+   local_links.rs body in Codex_markdown_links_surface:
+   length/query/host guards, percent decoding, location
+   range validation, ~ and // rejection, control chars,
+   and the Url::parse scheme test.  The file:// hooks
+   split authority/path/fragment the way Url::parse does
+   for the shapes markdown destinations carry. *)
+let file_url_authority destination =
+  let rest =
+    String.sub destination 7 (String.length destination - 7)
+  in
+  match String.index_opt rest '/' with
+  | Some i -> String.sub rest 0 i
+  | None -> rest
+
+let file_url_has_host destination =
+  let authority = file_url_authority destination in
+  authority <> "" && authority <> "localhost"
+
+let file_url_path destination =
+  let rest =
+    String.sub destination 7 (String.length destination - 7)
+  in
+  let path =
+    match String.index_opt rest '/' with
+    | Some i -> String.sub rest i (String.length rest - i)
+    | None -> ""
+  in
+  let path, fragment =
+    match String.index_opt path '#' with
+    | Some i ->
+        ( String.sub path 0 i,
+          Some
+            (String.sub path (i + 1)
+               (String.length path - i - 1)) )
+    | None -> (path, None)
+  in
+  Some
+    ( Codex_markdown_links_surface.percent_decode path,
+      fragment )
+
 let local_sidebar_file_link destination =
-  if is_local_path_like_link destination then
-    parse_file_link destination
-  else if
-    String.length destination > 7
-    && String.sub destination 0 7 = "file://"
-  then
-    parse_file_link
-      (String.sub destination 7 (String.length destination - 7))
-  else None
+  match
+    Codex_markdown_links_surface.sidebar_file_link destination
+      ~file_url_path ~file_url_has_host
+  with
+  | None -> None
+  | Some link ->
+      let link_line, link_column =
+        match link.Codex_markdown_links_surface.link_location with
+        | Some location ->
+            ( Some
+                location.Codex_markdown_links_surface
+                  .location_start
+                  .Codex_markdown_links_surface.point_line,
+              location.Codex_markdown_links_surface.location_start
+                .Codex_markdown_links_surface.point_column )
+        | None -> (None, None)
+      in
+      Some
+        { link_path =
+            link.Codex_markdown_links_surface.link_path;
+          link_line; link_column }
+
+(* Percent-decode that fails on a malformed escape, as
+   urlencoding::decode does in the sandbox wrapper. *)
+let percent_decode_opt text =
+  let hex c =
+    if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+    else if c >= 'a' && c <= 'f' then
+      Char.code c - Char.code 'a' + 10
+    else if c >= 'A' && c <= 'F' then
+      Char.code c - Char.code 'A' + 10
+    else -1
+  in
+  let buf = Buffer.create (String.length text) in
+  let rec go i =
+    if i >= String.length text then Some (Buffer.contents buf)
+    else if text.[i] = '%' then
+      if
+        i + 2 < String.length text
+        && hex text.[i + 1] >= 0 && hex text.[i + 2] >= 0
+      then begin
+        Buffer.add_char buf
+          (Char.chr (hex text.[i + 1] * 16 + hex text.[i + 2]));
+        go (i + 3)
+      end
+      else None
+    else begin
+      Buffer.add_char buf text.[i];
+      go (i + 1)
+    end
+  in
+  go 0
 
 let sidebar_file_link destination =
   let sandbox_prefix = "sandbox:" in
@@ -131,13 +215,19 @@ let sidebar_file_link destination =
       String.sub destination (String.length sandbox_prefix)
         (String.length destination - String.length sandbox_prefix)
     in
+    (* Only the Cloud reader understands sandbox paths; a
+       decoded backslash must not turn a POSIX filename
+       into a subdirectory (markdown_render.rs wrapper). *)
     if
       (not !document_links_cloud)
       || path = "" || path.[0] <> '/'
       || String.length path > 8192
-      || String.contains path '\\'
     then None
-    else local_sidebar_file_link path
+    else
+      match percent_decode_opt path with
+      | Some decoded when not (String.contains decoded '\\') ->
+          local_sidebar_file_link path
+      | _ -> None
   else local_sidebar_file_link destination
 
 let hide_reader_link_destination destination =

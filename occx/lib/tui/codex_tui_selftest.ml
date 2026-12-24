@@ -4271,6 +4271,46 @@ let () =
   check "body dot markdown render checks"
     (let module M = Codex_dot_markdown_render_checks in
      List.length M.all_scenarios = 47 && M.dot_markdown_render_pin);
+  check "body markdown math mermaid link checks"
+    (let module M = Codex_markdown_math_mermaid_link_checks in
+     List.length M.all_scenarios = 55
+     && M.markdown_math_mermaid_link_pin
+     && M.display_tests_mod_decl <> ""
+     && M.rendering_static <> "" && M.document_links_static <> "");
+  check "body streaming controller fence checks"
+    (let module M = Codex_streaming_controller_fence_checks in
+     List.length M.all_scenarios = 59
+     && M.streaming_controller_fence_pin
+     && M.preview_tests_mod_decl <> "");
+  check "body streaming render table checks"
+    (let module M = Codex_streaming_render_table_checks in
+     List.length M.all_scenarios = 53
+     && M.streaming_render_table_pin && M.parsedLine_decl <> "");
+  check "body ui tree visual fixture checks"
+    (let module M = Codex_ui_tree_visual_fixture_checks in
+     List.length M.all_scenarios = 41
+     && M.ui_tree_visual_fixture_pin && M.visits_static <> ""
+     && M.fixture_dir_const <> "" && M.fixture_decl <> ""
+     && M.cellStyle_decl <> "" && M.fixtureUpdate_decl <> "");
+  check "body app server session catalog checks"
+    (let module M = Codex_app_server_session_catalog_checks in
+     List.length M.all_scenarios = 49
+     && M.app_server_session_catalog_pin
+     && M.preview_tests_mod_decl <> ""
+     && M.test_stack_size_bytes_const <> ""
+     && M.test_stack_size_bytes_const_2 <> "");
+  check "body external agent ide pager checks"
+    (let module M = Codex_external_agent_ide_pager_checks in
+     List.length M.all_scenarios = 42
+     && M.external_agent_ide_pager_pin
+     && M.maximumHeightRenderable_decl <> "");
+  check "body pager transcript resume archive checks"
+    (let module M =
+       Codex_pager_transcript_resume_archive_checks
+     in
+     List.length M.all_scenarios = 36
+     && M.pager_transcript_resume_archive_pin
+     && M.testCell_decl <> "");
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
