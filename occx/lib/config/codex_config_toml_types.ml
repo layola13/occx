@@ -2257,6 +2257,7 @@ type field_check =
   | FApproval
   | FFeatures
   | FMitm
+  | FSecretSource
   | FTableDeny of string * string list * (string * field_check) list
   | FPermissionProfiles
   | FMapOfReq of string * string list * (string * field_check) list
@@ -2270,6 +2271,15 @@ let parent_path path =
 let rec check_value path check value =
   match (check, value) with
   | FAny, _ -> Ok ()
+  | FSecretSource, T.Table [ ((("env_var" | "file") as _key), payload) ] -> (
+      match payload with
+      | T.String _ -> Ok ()
+      | v -> invalid_type path v "a string")
+  | FSecretSource, T.Table [ (key, _) ] ->
+      unknown_variant path key [ "env_var"; "file" ]
+  | FSecretSource, T.Table _ ->
+      err path "expected map with a single key"
+  | FSecretSource, v -> invalid_type path v "enum ProxySecretSource"
   | FMapAny, T.Table _ -> Ok ()
   | FMapAny, v -> invalid_type path v "a map"
   | FBool, T.Boolean _ -> Ok ()
@@ -3001,7 +3011,7 @@ and check_mitm path entries =
                               [ "placeholder"; "secret" ],
                               [
                                 ("placeholder", FString);
-                                ("secret", FAny);
+                                ("secret", FSecretSource);
                               ] ) );
                         ("port", FInt "u16");
                         ("max_body_bytes", FInt "usize");
@@ -3020,9 +3030,9 @@ and check_mitm path entries =
                         ("placeholder_access_key_id", FString);
                         ("region", FString);
                         ("service", FString);
-                        ("access_key_id", FAny);
-                        ("secret_access_key", FAny);
-                        ("session_token", FAny);
+                        ("access_key_id", FSecretSource);
+                        ("secret_access_key", FSecretSource);
+                        ("session_token", FSecretSource);
                         ("port", FInt "u16");
                         ("max_body_bytes", FInt "usize");
                       ] ) );
@@ -3100,6 +3110,24 @@ and check_mitm path entries =
     let inject_fields =
       [ "placeholder"; "name"; "secret_env_var"; "secret_file"; "prefix" ]
     in
+    let body_fields = [ "replacements"; "port"; "max_body_bytes" ] in
+    let replacement_fields = [ "placeholder"; "secret" ] in
+    let body_unknown inner =
+      match List.assoc_opt "body_secret_substitution" inner with
+      | Some (T.Table body) -> (
+          match check_unknown body_fields body with
+          | Some _ as e -> e
+          | None ->
+              List.find_map
+                (fun replacement ->
+                  match replacement with
+                  | T.Table r -> check_unknown replacement_fields r
+                  | _ -> None)
+                (match List.assoc_opt "replacements" body with
+                 | Some (T.Array xs) -> xs
+                 | _ -> []))
+      | _ -> None
+    in
     let from_hooks =
       List.find_map
         (fun (_, hook) ->
@@ -3118,6 +3146,9 @@ and check_mitm path entries =
                 match check_unknown action_fields inner with
                 | Some _ as e -> e
                 | None -> (
+                    match body_unknown inner with
+                    | Some _ as e -> e
+                    | None -> (
                     match List.assoc_opt "aws_sigv4" inner with
                     | Some (T.Table aws) -> (
                         match check_unknown aws_fields aws with
@@ -3143,7 +3174,7 @@ and check_mitm path entries =
                              List.assoc_opt "inject_request_headers" inner
                            with
                           | Some (T.Array xs) -> xs
-                          | _ -> [])))
+                          | _ -> []))))
             | _ -> None)
           actions
   in

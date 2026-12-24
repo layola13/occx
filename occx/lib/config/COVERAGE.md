@@ -6406,3 +6406,66 @@ spellings remain an occx read extension; valid/decode_ok
 boolean helpers remain where the exact value is already pinned
 by sibling assertions; async transport / OAuth session manager
 / production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 22 (2026-12-25)
+
+Registry re-verified mechanically: 640/640 (upstream 147,
+requirements 160, loader 92, misc 135, cloud 59, model-provider
+47), every check name registered exactly once, no duplicates.
+Remaining unregistered 0, blocked 0.  No new file.
+
+Closed round 21's long-tail item: mitm aws_sigv4 /
+body_secret_substitution payload shapes.  36 exact pins deepened
+inside existing checks (28 exact-error + 2 exact-accept in the
+managed-permission-profiles check, 6 exact-error in the
+keymap/hooks/realtime/mitm/idp check).
+
+Production fixes from the deepened pins:
+- requirements typed validator (`validate_mitm`): payloads were
+  table-checked only, so ill-typed AwsSigV4Config /
+  BodySecretSubstitutionConfig fields were dropped.  Now exact:
+  deny_unknown_fields on both payloads and on
+  BodySecretReplacement; required placeholder_access_key_id /
+  region / service strings; required replacements list with
+  required placeholder string; port u16 and max_body_bytes
+  nonnegative (usize) on both payloads.
+- ProxySecretSource (network-proxy externally tagged enum) now
+  validates exactly in both paths: exactly one of env_var/file
+  with a string payload; scalar sources, unknown variants,
+  two-key and empty tables, and non-string payloads error
+  (requirements context wording; config.toml decode via the new
+  FSecretSource field check, replacing the FAny placeholders for
+  access_key_id / secret_access_key / session_token / replacement
+  secret).  Unknown body_secret_substitution / replacement keys
+  also error in config.toml decode (only aws_sigv4 unknown keys
+  were checked).
+- validate_action_definitions now runs in the requirements
+  typed validator too (upstream NetworkMitmToml custom
+  Deserialize applies it in requirements.toml as well; only the
+  loader/config path checked it): unsupported version != 2,
+  scoped MITM actions/hooks without version = 2, empty action
+  definitions, hooks selecting more than one AWS signing or
+  body substitution action, and empty hook action lists error
+  verbatim, in upstream order after shape validation.
+
+ococ overlap registration (registration only, no linking):
+mitm payload / secret-source validation has no verified ococ
+counterpart beyond topic-only overlaps registered in earlier
+rounds; no reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 241, upstream 147
+(146 consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.  Long tail,
+honestly: deny_read pattern validity still validates through
+its domain composer (layer facts); ProxySecretSource /
+AwsSigV4Config / BodySecretSubstitutionConfig runtime validate()
+rules (placeholder charset/length, region/service charset,
+port != 0, 16 MiB body cap, replacement count/overlap) run at
+proxy compile time upstream, not deserialize, and stay with
+the network-proxy owning track; snake_case hook event
+spellings remain an occx read extension; valid/decode_ok
+boolean helpers remain where the exact value is already pinned
+by sibling assertions; async transport / OAuth session manager
+/ production-loader timing stay with their owning tracks.

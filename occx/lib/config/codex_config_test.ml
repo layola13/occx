@@ -3427,7 +3427,21 @@ code_mode = { enabled = true }
         = Some
             ( [ "permissions" ],
               "invalid type: integer `42`, expected struct \
-               AwsSigV4Config" ));
+               AwsSigV4Config" )
+     (* round 22: ProxySecretSource + body payload shapes *)
+     && err_path "[permissions.p.network.mitm]\nversion = 2\n[permissions.p.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = \"MASKED\"\nregion = \"us-east-1\"\nservice = \"s3\"\naccess_key_id = {vault = \"AK\"}\nsecret_access_key = {file = \"/trusted/secret\"}\n"
+        = Some ([ "permissions" ], "unknown variant `vault`, expected `env_var` or `file`")
+     && err_path "[permissions.p.network.mitm]\nversion = 2\n[permissions.p.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = \"MASKED\"\nregion = \"us-east-1\"\nservice = \"s3\"\naccess_key_id = {env_var = \"AK\"}\nsecret_access_key = \"secret\"\n"
+        = Some ([ "permissions" ], "invalid type: string \"secret\", expected enum ProxySecretSource")
+     && err_path "[permissions.p.network.mitm]\nversion = 2\n[permissions.p.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = \"MASKED\"\nregion = \"us-east-1\"\nservice = \"s3\"\naccess_key_id = {env_var = \"AK\"}\nsecret_access_key = {file = \"/trusted/secret\"}\nsession_token = {env_var = \"T\", file = \"/x\"}\n"
+        = Some ([ "permissions" ], "expected map with a single key")
+     && err_path "[permissions.p.network.mitm]\nversion = 2\n[permissions.p.network.mitm.actions.a.body_secret_substitution]\nbogus = 1\nreplacements = [{placeholder = \"p\", secret = {env_var = \"S\"}}]\n"
+        = Some ([ "permissions" ], "unknown field `bogus`, expected one of `replacements`, `port`, `max_body_bytes`")
+     && err_path "[permissions.p.network.mitm]\nversion = 2\n[permissions.p.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = \"p\", secret = {env_var = \"S\"}, bogus = 1}]\n"
+        = Some ([ "permissions" ], "unknown field `bogus`, expected one of `placeholder`, `secret`")
+     && err_path "[permissions.p.network.mitm]\nversion = 2\n[permissions.p.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = \"p\", secret = {env_var = 7}}]\n"
+        = Some ([ "permissions" ], "invalid type: integer `7`, expected a string")
+     );
 
   (* Fix round 12: mcp/login consumption supply completion
      (cfg-283): server-name/env-pair validation, oauth add

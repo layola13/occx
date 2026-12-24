@@ -512,6 +512,63 @@ let () =
             ( "[permissions.filesystem]\ndeny_read = [7]\n",
               "invalid type for `permissions.filesystem.deny_read`, expected \
                a list of strings" );
+            (* round 22 mitm payload pin *)
+            ("[permissions.build.network.mitm]\nversion = 1\n",
+              "unsupported network.mitm.version 1" );
+            ("[permissions.build.network.mitm.actions.a]\n",
+              "network.mitm.actions.a must define at least one operation" );
+            ("[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nmethods = ['GET']\npath_prefixes = ['/']\naction = []\n",
+              "network.mitm.hooks.h.action must not be empty" );
+            ("[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nschemes = ['https']\nmethods = ['GET']\npath_prefixes = ['/']\naction = ['a']\n[permissions.build.network.mitm.actions.a]\nstrip_request_headers = ['x-a']\n",
+              "scoped MITM hooks require network.mitm.version = 2" );
+            ("[permissions.build.network.mitm]\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\n",
+              "scoped MITM actions require network.mitm.version = 2" );
+            ("[[permissions.build.network.mitm.actions.a.inject_request_headers]]\nname = 'x-b'\nplaceholder = 'dummy'\n",
+              "scoped MITM actions require network.mitm.version = 2" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\n",
+              "missing field `region` in permissions.build.network.mitm.actions.a.aws_sigv4" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 7\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\n",
+              "invalid type for `permissions.build.network.mitm.actions.a.aws_sigv4.placeholder_access_key_id`, expected a string" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\nbogus = 1\n",
+              "unknown field `bogus` in permissions.build.network.mitm.actions.a.aws_sigv4" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = 'AK'\nsecret_access_key = {file = '/trusted/secret'}\n",
+              "invalid type for `permissions.build.network.mitm.actions.a.aws_sigv4.access_key_id`, expected a table with exactly one of `env_var`, `file`" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {vault = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\n",
+              "unknown variant `vault` for `permissions.build.network.mitm.actions.a.aws_sigv4.access_key_id`, expected one of `env_var`, `file`" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 7}\nsecret_access_key = {file = '/trusted/secret'}\n",
+              "invalid type for `permissions.build.network.mitm.actions.a.aws_sigv4.access_key_id.env_var`, expected a string" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK', file = '/x'}\nsecret_access_key = {file = '/trusted/secret'}\n",
+              "invalid type for `permissions.build.network.mitm.actions.a.aws_sigv4.access_key_id`, expected exactly one of `env_var`, `file`" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\nsession_token = {}\n",
+              "invalid type for `permissions.build.network.mitm.actions.a.aws_sigv4.session_token`, expected exactly one of `env_var`, `file`" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\nport = 70000\n",
+              "invalid value: integer `70000`, expected u16 for `permissions.build.network.mitm.actions.a.aws_sigv4.port`" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\nmax_body_bytes = -1\n",
+              "invalid type for `permissions.build.network.mitm.actions.a.aws_sigv4.max_body_bytes`, expected a nonnegative integer" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a]\naws_sigv4 = 42\n",
+              "invalid type for `permissions.build.network.mitm.actions.a.aws_sigv4`, expected a table" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\n",
+              "missing field `replacements` in permissions.build.network.mitm.actions.a.body_secret_substitution" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nbogus = 1\nreplacements = [{placeholder = 'codex-secret-0123456789abcdef', secret = {env_var = 'S'}}]\n",
+              "unknown field `bogus` in permissions.build.network.mitm.actions.a.body_secret_substitution" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = 'x'\n",
+              "invalid type for `permissions.build.network.mitm.actions.a.body_secret_substitution.replacements`, expected a list" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = 'p'}]\n",
+              "missing field `secret` in permissions.build.network.mitm.actions.a.body_secret_substitution.replacements" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = 7, secret = {env_var = 'S'}}]\n",
+              "invalid type for `permissions.build.network.mitm.actions.a.body_secret_substitution.replacements.placeholder`, expected a string" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = 'p', secret = {env_var = 'S'}, bogus = 1}]\n",
+              "unknown field `bogus` in permissions.build.network.mitm.actions.a.body_secret_substitution.replacements" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = 'p', secret = {file = 7}}]\n",
+              "invalid type for `permissions.build.network.mitm.actions.a.body_secret_substitution.replacements.secret.file`, expected a string" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nport = -1\nreplacements = [{placeholder = 'codex-secret-0123456789abcdef', secret = {env_var = 'S'}}]\n",
+              "invalid value: integer `-1`, expected u16 for `permissions.build.network.mitm.actions.a.body_secret_substitution.port`" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.actions.a]\nbody_secret_substitution = 42\n",
+              "invalid type for `permissions.build.network.mitm.actions.a.body_secret_substitution`, expected a table" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nmethods = ['GET']\npath_prefixes = ['/']\naction = ['a', 'b']\n[permissions.build.network.mitm.actions.a.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\n[permissions.build.network.mitm.actions.b.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\n",
+              "network.mitm.hooks.h must select at most one AWS signing action" );
+            ("[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nmethods = ['GET']\npath_prefixes = ['/']\naction = ['a', 'b']\n[permissions.build.network.mitm.actions.a.body_secret_substitution]\nreplacements = [{placeholder = 'codex-secret-0123456789abcdef', secret = {env_var = 'S'}}]\n[permissions.build.network.mitm.actions.b.body_secret_substitution]\nreplacements = [{placeholder = 'codex-secret-0123456789abcdef', secret = {env_var = 'S'}}]\n",
+              "network.mitm.hooks.h must select at most one body substitution action" );
           ]
      && List.for_all valid
           [
@@ -537,6 +594,8 @@ let () =
              inject_request_headers]]\nname = 'x-b'\nsecret_env_var = 'S'\n";
             "[permissions.filesystem]\ndeny_read = ['/secret']\n\
              future_constraint = true\n";
+            "[permissions.build.network.mitm]\nversion = 2\n[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nschemes = ['https']\nports = [443]\nmethods = ['PUT']\npath_prefixes = ['/']\naction = ['sign', 'body']\n[permissions.build.network.mitm.actions.sign.aws_sigv4]\nplaceholder_access_key_id = 'MASKED'\nregion = 'us-east-1'\nservice = 's3'\naccess_key_id = {env_var = 'AK'}\nsecret_access_key = {file = '/trusted/secret'}\nsession_token = {env_var = 'TOK'}\nport = 443\nmax_body_bytes = 1024\n[permissions.build.network.mitm.actions.body.body_secret_substitution]\nport = 443\nmax_body_bytes = 1024\nreplacements = [{placeholder = 'codex-secret-0123456789abcdef', secret = {env_var = 'S'}}]\n";
+            "[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\nmethods = ['GET']\npath_prefixes = ['/']\naction = ['a']\n[permissions.build.network.mitm.actions.a]\nstrip_request_headers = ['x-a']\n";
           ]);
   check "deserialize_allow_appshots"
     (get [ "allow_appshots" ] "allow_appshots = true\n"

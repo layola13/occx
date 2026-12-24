@@ -4393,12 +4393,119 @@ let validate_credential_permissions context value =
         rules
   | Some _ -> err "invalid type for `%s.files`, expected a list" context
 
-(* NetworkMitmToml: version is u8 at deserialize (the =2 rule is
-   validate_action_definitions, pinned through the loader path);
-   hooks require host/methods/path_prefixes/action, actions and
-   injected headers are deny_unknown with serde defaults.  The
-   aws_sigv4 / body_secret_substitution payloads are network-proxy
-   secret-source shapes; only their table shape is checked here. *)
+(* ProxySecretSource (network-proxy aws_sigv4.rs): externally
+   tagged enum, exactly one of env_var / file with a string
+   payload. *)
+let validate_secret_source context value =
+  match value with
+  | T.Table [ ((("env_var" | "file") as key), payload) ] -> (
+      match payload with
+      | T.String _ -> Ok ()
+      | _ -> err "invalid type for `%s.%s`, expected a string" context key)
+  | T.Table entries -> (
+      match
+        List.find_opt
+          (fun (k, _) -> k <> "env_var" && k <> "file")
+          entries
+      with
+      | Some (k, _) ->
+          err
+            "unknown variant `%s` for `%s`, expected one of `env_var`, `file`"
+            k context
+      | None ->
+          err
+            "invalid type for `%s`, expected exactly one of `env_var`, `file`"
+            context)
+  | _ ->
+      err
+        "invalid type for `%s`, expected a table with exactly one of `env_var`, `file`"
+        context
+
+let validate_required_secret_source context value key =
+  match get key value with
+  | None -> err "missing field `%s` in %s" key context
+  | Some source -> validate_secret_source (context ^ "." ^ key) source
+
+(* AwsSigV4Config (network-proxy): deny_unknown, required
+   placeholder/region/service strings and secret sources,
+   optional session_token source, port u16 and max_body_bytes
+   usize with serde defaults. *)
+let validate_aws_sigv4 context value =
+  let* () = require_table context value in
+  let* () =
+    validate_unknown_fields ~context
+      [
+        "placeholder_access_key_id";
+        "region";
+        "service";
+        "access_key_id";
+        "secret_access_key";
+        "session_token";
+        "port";
+        "max_body_bytes";
+      ]
+      value
+  in
+  let* () =
+    fold_ok
+      (fun key -> validate_required_string context value key)
+      [ "placeholder_access_key_id"; "region"; "service" ]
+  in
+  let* () =
+    fold_ok
+      (fun key -> validate_required_secret_source context value key)
+      [ "access_key_id"; "secret_access_key" ]
+  in
+  let* () =
+    match get "session_token" value with
+    | None -> Ok ()
+    | Some source ->
+        validate_secret_source (context ^ ".session_token") source
+  in
+  let* () = validate_opt_u16 context value "port" in
+  validate_opt_nonnegative_int context value "max_body_bytes"
+
+(* BodySecretSubstitutionConfig + BodySecretReplacement
+   (network-proxy): deny_unknown, required replacements list of
+   placeholder/secret pairs, port u16 / max_body_bytes usize
+   with serde defaults. *)
+let validate_body_secret_substitution context value =
+  let* () = require_table context value in
+  let* () =
+    validate_unknown_fields ~context
+      [ "replacements"; "port"; "max_body_bytes" ]
+      value
+  in
+  let* () =
+    match get "replacements" value with
+    | None -> err "missing field `replacements` in %s" context
+    | Some (T.Array replacements) ->
+        fold_ok
+          (fun replacement ->
+            let rcontext = context ^ ".replacements" in
+            let* () = require_table rcontext replacement in
+            let* () =
+              validate_unknown_fields ~context:rcontext
+                [ "placeholder"; "secret" ]
+                replacement
+            in
+            let* () =
+              validate_required_string rcontext replacement "placeholder"
+            in
+            validate_required_secret_source rcontext replacement "secret")
+          replacements
+    | Some _ ->
+        err "invalid type for `%s.replacements`, expected a list" context
+  in
+  let* () = validate_opt_u16 context value "port" in
+  validate_opt_nonnegative_int context value "max_body_bytes"
+
+(* NetworkMitmToml custom Deserialize (permissions_toml.rs):
+   unchecked shape first (version u8, hooks require
+   host/methods/path_prefixes/action, actions and injected
+   headers deny_unknown with serde defaults, aws_sigv4 /
+   body_secret_substitution payloads typed exactly), then
+   validate_action_definitions. *)
 let validate_mitm context value =
   let* () = require_table context value in
   let* () =
@@ -4485,9 +4592,10 @@ let validate_mitm context value =
               [ "query"; "headers" ])
           (entries_of hooks)
   in
-  match get "actions" value with
-  | None -> Ok ()
-  | Some actions ->
+  let* () =
+    match get "actions" value with
+    | None -> Ok ()
+    | Some actions ->
       let acontext = context ^ ".actions" in
       let* () = require_table acontext actions in
       fold_ok
@@ -4505,12 +4613,18 @@ let validate_mitm context value =
               action
           in
           let* () =
-            fold_ok
-              (fun key ->
-                match get key action with
-                | None -> Ok ()
-                | Some payload -> require_table (context ^ "." ^ key) payload)
-              [ "body_secret_substitution"; "aws_sigv4" ]
+            match get "body_secret_substitution" action with
+            | None -> Ok ()
+            | Some payload ->
+                validate_body_secret_substitution
+                  (context ^ ".body_secret_substitution")
+                  payload
+          in
+          let* () =
+            match get "aws_sigv4" action with
+            | None -> Ok ()
+            | Some payload ->
+                validate_aws_sigv4 (context ^ ".aws_sigv4") payload
           in
           let* () =
             validate_string_list_field context action "strip_request_headers"
@@ -4548,6 +4662,98 @@ let validate_mitm context value =
                    list"
                 context)
         (entries_of actions)
+  in
+  (* validate_action_definitions (permissions_toml.rs), upstream
+     order: version, per-action scoped/empty, per-hook signing /
+     substitution / scoped / empty-action. *)
+  let version =
+    match get "version" value with
+    | Some (T.Integer n) -> Some n
+    | _ -> None
+  in
+  let actions = entries_of (Option.value (get "actions" value) ~default:(T.Table [])) in
+  let hooks = entries_of (Option.value (get "hooks" value) ~default:(T.Table [])) in
+  let action_has name field =
+    match List.assoc_opt name actions with
+    | Some action -> get field action <> None
+    | None -> false
+  in
+  let* () =
+    match version with
+    | Some n when n <> 2L ->
+        err "unsupported network.mitm.version %Ld" n
+    | _ -> Ok ()
+  in
+  let* () =
+    fold_ok
+      (fun (name, action) ->
+        let uses_placeholder =
+          match get "inject_request_headers" action with
+          | Some (T.Array headers) ->
+              List.exists
+                (fun header -> get "placeholder" header <> None)
+                headers
+          | _ -> false
+        in
+        let is_empty =
+          get "body_secret_substitution" action = None
+          && get "aws_sigv4" action = None
+          && (match get "strip_request_headers" action with
+              | Some (T.Array (_ :: _)) -> false
+              | _ -> true)
+          && (match get "inject_request_headers" action with
+              | Some (T.Array (_ :: _)) -> false
+              | _ -> true)
+        in
+        if
+          version = None
+          && (uses_placeholder
+             || get "aws_sigv4" action <> None
+             || get "body_secret_substitution" action <> None)
+        then
+          err "scoped MITM actions require network.mitm.version = 2"
+        else if is_empty then
+          err
+            "network.mitm.actions.%s must define at least one operation"
+            name
+        else Ok ())
+      actions
+  in
+  fold_ok
+    (fun (name, hook) ->
+      let selected =
+        match get "action" hook with
+        | Some v -> Option.value (string_list_of_value v) ~default:[]
+        | None -> []
+      in
+      let count_with field =
+        List.length
+          (List.filter (fun action_name -> action_has action_name field)
+             selected)
+      in
+      if count_with "aws_sigv4" > 1 then
+        err
+          "network.mitm.hooks.%s must select at most one AWS signing \
+           action"
+          name
+      else if count_with "body_secret_substitution" > 1 then
+        err
+          "network.mitm.hooks.%s must select at most one body \
+           substitution action"
+          name
+      else if
+        version = None
+        && ((match get "schemes" hook with
+             | Some (T.Array (_ :: _)) -> true
+             | _ -> false)
+           || match get "ports" hook with
+              | Some (T.Array (_ :: _)) -> true
+              | _ -> false)
+      then err "scoped MITM hooks require network.mitm.version = 2"
+      else if selected = [] then
+        err "network.mitm.hooks.%s.action must not be empty" name
+      else Ok ())
+    hooks
 
 (* NetworkToml (profile network; distinct from the shared
    NetworkRequirementsToml): typed scalars, mode enum, allow/deny
