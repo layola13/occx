@@ -14309,6 +14309,115 @@ let () =
               variant
      | _ -> false)
 
+module Body30 = Codex_tools.Codex_body_predicate_macro_semantics
+module Body30_core =
+  Codex_tools.Codex_core_body_predicate_macro_semantics
+module Body30_mcp =
+  Codex_tools.Codex_mcp_body_predicate_macro_semantics
+module Body30_tools =
+  Codex_tools.Codex_tools_body_predicate_macro_semantics
+
+let body30_all =
+  Body30_core.all_occurrences @ Body30_mcp.all_occurrences
+  @ Body30_tools.all_occurrences
+
+let () =
+  check "body30 predicate-macro bodied occurrences total 769"
+    (Body30_core.bodied_occurrences
+     + Body30_mcp.bodied_occurrences
+     + Body30_tools.bodied_occurrences = 769
+     && List.length body30_all = 769
+     && List.length Body30_core.all_occurrences = 243
+     && List.length Body30_mcp.all_occurrences = 289
+     && List.length Body30_tools.all_occurrences = 237);
+  check "body30 kind negated test-file guard totals"
+    (Body30.count_kind "matches" body30_all = 703
+     && Body30.count_kind "cfg" body30_all = 66
+     && Body30.count_negated body30_all = 88
+     && Body30.count_test_source body30_all = 253
+     && Body30.count_guard body30_all = 112);
+  check "body30 or-pattern and rest totals"
+    (Body30.count_where
+       (fun o -> Body30.alternatives o > 1)
+       body30_all = 166
+     && Body30.count_where Body30.has_rest body30_all = 147);
+  check "body30 matches scrutinee pattern rest semantics"
+    (match
+       Body30.find ~source:"core/src/tools/approvals.rs" ~line:87
+         Body30_core.all_occurrences
+     with
+     | Some occ ->
+         occ.kind = "matches" && not occ.negated
+         && Body30.scrutinee occ = Some "self.exec_requirement"
+         && Body30.pattern occ
+            = Some
+                "Some(ExecApprovalRequirement::NeedsHumanApproval { .. })"
+         && Body30.guard occ = None
+         && Body30.alternatives occ = 1 && Body30.has_rest occ
+         && not (Body30.is_test_source occ)
+     | None -> false);
+  check "body30 guard split and guard-or not an arm"
+    (match
+       ( Body30.find ~source:"core/src/tools/approvals.rs" ~line:603
+           Body30_core.all_occurrences,
+         Body30.find ~source:"tools/src/tool_executor.rs" ~line:84
+           Body30_tools.all_occurrences )
+     with
+     | Some guarded, Some exposure ->
+         Body30.scrutinee guarded = Some "action"
+         && Body30.guard guarded
+            = Some
+                "sandbox_permissions.requests_sandbox_override() && \
+                 (!additional_permissions_preapproved || matches!(policy, \
+                 AskForApproval::Never))"
+         && Body30.alternatives guarded = 1
+         && Body30.has_rest guarded
+         && exposure.text
+            = "matches!(self, Self::Direct | Self::DirectModelOnly)"
+         && Body30.alternatives exposure = 2
+         && Body30.guard exposure = None
+     | _ -> false);
+  check "body30 negated nested-or and cfg eval semantics"
+    (match
+       ( Body30.find ~source:"core/src/tools/sandboxing.rs" ~line:307
+           Body30_core.all_occurrences,
+         Body30.find ~source:"core/src/tools/orchestrator.rs" ~line:331
+           Body30_core.all_occurrences,
+         Body30.find
+           ~source:"exec-server-protocol/src/protocol.rs" ~line:329
+           Body30_tools.all_occurrences )
+     with
+     | Some negated, Some windows, Some any_os ->
+         negated.negated && Body30.alternatives negated = 1
+         && windows.text = "cfg!(windows)"
+         && Body30.cfg_condition windows = Some "windows"
+         && Body30.scrutinee windows = None
+         && Body30.eval_cfg ~leaf:(fun leaf -> leaf = "windows") windows
+            = Some true
+         && Body30.eval_cfg ~leaf:(fun leaf -> leaf = "unix") windows
+            = Some false
+         && Body30.eval_cfg
+              ~leaf:(fun leaf -> leaf = "target_os=macos")
+              any_os = Some true
+         && Body30.eval_cfg
+              ~leaf:(fun leaf -> leaf = "target_os=windows")
+              any_os = Some false
+         && Body30.run
+              ~check:(fun o -> Body30.count_kind "cfg" [ o ] = 1)
+              any_os
+     | _ -> false);
+  check "body30 cfg-windows yield description production branch"
+    (Exec.yield_time_ms_description ~cfg_windows:true
+     = "Maximum time to wait before returning a session ID for a \
+        still-running command. Commands that finish sooner return \
+        immediately. For ordinary commands, omit this parameter to use \
+        the 10000 ms default. Effective range on Windows is 10000-30000 \
+        ms."
+     && Exec.yield_time_ms_description ~cfg_windows:false
+        = "Wait before yielding output. Defaults to 10000 ms; effective \
+           range is 250-30000 ms."
+     && not Exec.default_exec_command_options.cfg_windows)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

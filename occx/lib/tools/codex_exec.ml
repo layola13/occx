@@ -46,6 +46,12 @@ type exec_command_handler_options = {
   environment_id_description : string option;
   include_windows_shell_guidance : bool;
   has_powershell : bool;
+  (* Upstream shell_spec.rs selects the yield_time_ms
+     description by cfg!(windows), a compile-time host
+     predicate; the host supplies it here (round 30
+     body-level predicate-macro census found the
+     Windows branch missing). *)
+  cfg_windows : bool;
 }
 
 let default_exec_command_options =
@@ -55,7 +61,20 @@ let default_exec_command_options =
     environment_id_description = None;
     include_windows_shell_guidance = false;
     has_powershell = false;
+    cfg_windows = false;
   }
+
+(* shell_spec.rs create_exec_command_tool: the
+   cfg!(windows) yield_time_ms description. *)
+let yield_time_ms_description ~cfg_windows =
+  if cfg_windows then
+    "Maximum time to wait before returning a session ID for a still-running \
+     command. Commands that finish sooner return immediately. For ordinary \
+     commands, omit this parameter to use the 10000 ms default. Effective \
+     range on Windows is 10000-30000 ms."
+  else
+    "Wait before yielding output. Defaults to 10000 ms; effective range is \
+     250-30000 ms."
 
 let windows_shell_guidance =
   "Windows safety rules:\n\
@@ -230,10 +249,8 @@ let create_approval_parameters exec_permission_approvals_enabled =
   else properties
 
 let create_exec_command_tool options context =
-  (* Non-Windows wording; upstream selects by cfg!(windows). *)
   let yield_time_ms_description =
-    "Wait before yielding output. Defaults to 10000 ms; effective range is \
-     250-30000 ms."
+    yield_time_ms_description ~cfg_windows:options.cfg_windows
   in
   let properties =
     [

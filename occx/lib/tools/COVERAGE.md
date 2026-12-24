@@ -1,5 +1,99 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 30 (2026-12-25, tools
+line): declaration surface closed in round 29, so
+this round opens the body-level surface and defines
+its census.  Definition: masked census over the 18
+owning crates (upstream 52baeae; string/comment/
+char-literal masked for detection, original text
+kept for verbatim excerpts; 636 files, 235,882
+lines); a body occurrence is one masked-source
+occurrence of a primary body lens -- let binding,
+macro invocation, control-flow head
+(if/match/for-loop/while/loop), abrupt transfer
+(return/break/continue/[?]), async/closure head
+([.await]/async block/closure), unsafe block.
+Subset lenses (let mut, if-let, while-let, let-else,
+individual macro families, move closures) register
+inside their primary lens, not double-counted.
+Primary total 64,250: let 21,822 (mut 2,851, if-let
+1,036, while-let 56, let-else approx 643), macro
+invocations 13,403 over 70 distinct paths (assert
+family 5,997, vec 1,588, format 1,539, json 1,895,
+matches 703, panic family 509, bail/anyhow/ensure
+391, tracing 229, cfg 66, select/join/pin 314), if
+4,867, match 1,502, for-loop 1,233, while 117, loop
+101, return 2,197, break 135, continue 304, [?]
+5,795, [.await] 6,995, async block 719, closure
+approx 5,012, unsafe block 48.  Secondary
+overlapping expression lenses registered, not in
+the total: method calls 53,698, call expressions
+113,138, semicolons 53,821, match arms 4,466,
+line-start assignments 2,979, [.expect] 2,939,
+[.unwrap] 1,213, [.clone] 3,628, [.to_string]
+5,617; expression statements as a partitioned layer
+remain the next census, not claimed.  First bodied
+cluster: predicate macros [matches!]/[cfg!], the
+boolean-decision macro surface, 769 occurrences
+(matches 703, cfg 66 -- windows 44, unix 9,
+target_os linux 9, macos 1, target_env musl 1, test
+1, any(linux,macos) 1; negated 88; test-file 253;
+guards 112, multi-arm or-patterns 166, [..] rest
+147; 17 of 18 crates, file-system none).
+Verbatim-prefix presence in prior body text:
+matches 177 of 703, cfg 44 of 66 already present
+inside earlier assertion/production bodies and
+re-bodied here so the cluster denominator closes;
+the rest absent/shallow.  This round bodies all 769
+semantic 1:1 (source, line, kind, invocation text
+verbatim with whitespace outside string literals
+collapsed, negated flag; shared core
+codex_body_predicate_macro_semantics.ml (332)
+derives scrutinee/pattern/guard/alternatives/
+has_rest and [eval_cfg] all/any/not evaluation;
+host effects via run's check callback):
+- codex_core_body_predicate_macro_semantics.ml
+  (267): core/tools + core/unified_exec 243
+  (matches 220, cfg 23, negated 32).
+- codex_mcp_body_predicate_macro_semantics.ml (313):
+  codex-mcp + rmcp-client 289 (matches 276, cfg 13,
+  negated 33).
+- codex_tools_body_predicate_macro_semantics.ml
+  (261): remaining crates 237 (matches 207, cfg 30,
+  negated 23; shell-command 71, code-mode-runtime
+  57, code-mode-host 25, code-mode 19,
+  exec-server-protocol 16, ext/goal 14, git-utils
+  11, tools 9, apply-patch 7, code-mode-protocol 4,
+  file-search 2, file-watcher 1, execpolicy 1).
+Recount after this round: predicate macros absent 0
+of 769; body primary-lens remaining 63,481 of
+64,250 registered by lens (let 21,822, macro
+12,634, if 4,867, match 1,502, for-loop 1,233,
+while 117, loop 101, return 2,197, break 135,
+continue 304, [?] 5,795, [.await] 6,995, async
+block 719, closure approx 5,012, unsafe block 48;
+assert-family macros already bodied as test
+assertion steps in earlier rounds are inside the
+macro remainder count, not subtracted, since this
+census registers occurrences, not renamed-body
+equivalence), plus the secondary expression lenses
+and the unpartitioned expression-statement layer
+above.  Production deviation found and fixed:
+shell_spec.rs cfg!(windows) yield_time_ms
+description -- codex_exec.ml carried only the
+non-Windows wording; options now carry [cfg_windows]
+(host-supplied compile-time predicate, default
+false) and [yield_time_ms_description] selects the
+upstream Windows text (10000-30000 ms) or the
+non-Windows text (250-30000 ms) verbatim.  Sampled
+matches decisions (approval Never, exec-requirement
+NeedsHumanApproval, tool exposure Direct/
+DeferredModelOnly, image detail Original) already
+match production bodies.  ococ overlap: ococ is
+OCaml with no Rust [matches!]/[cfg!] surface;
+registered only, no replacement.  Selftest +7
+checks added (1,547 total).
+
 Completeness deepening round 29 (2026-12-25, tools
 line): the attribute surface closed in round 28, so
 this round bodies the largest remaining declaration
