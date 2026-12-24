@@ -4231,3 +4231,59 @@ Reuse: no ococ code carried verbatim and no ococ
 overlap found to register (ococ has no codex live-test
 surface); JSON-surface data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.
+
+## Completeness deepening round 10: live-test process lifecycle (2026-12-24)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow process-lifecycle/timing surface of
+the 424 live tests (doctor 18 + integration 270 + exec
+136), previously pinned by stimulus (round 5), expected
+output (round 6), exit status (round 7), filesystem
+fixture (round 8) and JSON surface (round 9) but not by
+how each case launches, awaits, times out, signals and
+tears down its processes/tasks.  Independently
+re-extracted from upstream 52baeae bodies anchored by
+the round-2 registry spans (string/comment/raw-string
+aware; extracted (file, name) set equals the round-2
+registry exactly, 424 cases, no duplicates): 1,805
+entries in 386 cases (doctor 64/17, integration
+1,290/264, exec 451/105; max 44), 38 cases lifecycle-
+only-through-helpers.  Await 930/235 (157 heads, 927
+call awaits, mount 78); Command_new 70/57 (bare 24,
+tokio::process 17, std::process 16, assert_cmd 13;
+program cargo_bin 32, &codex 14, git 8), Cargo_bin
+60/54 ("codex" 57, "codex-exec" 2), Background_command
+1; Spawn_process 18, Spawn_task 11 (5 bare spawn( are
+a JSON constructor, excluded); Run_output 118/88,
+Assert_run 249/192 (174 assert-only, no .output();
+31 construct-and-output); Wait 15, Wait_with_output 7,
+Try_wait 2, Wait_for_helper 11; Kill_on_drop 20 always
+(true), Kill 2, Abort 3, Signal_send 4 (SIGTERM 2,
+signal-0 probe 1, ProcessSignal::Interrupt 1; no
+SIGKILL/start_kill/killpg), Drop 23 (stdin 8), Close
+12, Pid_probe 35 all daemon; Timeout_future 52/27
+(secs:30 19, secs:10 10, const TIMEOUT 5/TEST_TIMEOUT
+4) vs assert_cmd Timeout_config 3, every timeout and
+every tokio sleep awaited; Sleep 18 (thread-blocking
+10 vs tokio 8, all millis), Instant_now 12/6, no
+.elapsed(; select! 3, try_join! 1, channels 2, recvs
+6; Stdio_config 48/23 with the 160 .stdout/.stderr
+predicate spellings excluded by argument shape,
+Stdio_take 13 (no stderr), Current_dir 54/41; zero
+census env_clear/pre_exec/process_group/setsid/
+wait_timeout/Command::cargo_bin.  Deepened in
+codex_cli_live_test_process_lifecycle (851 lines,
+typed kind variants, wired into codex_cli_selftest:
+809 checks, 0 failures; dune build -j 2,
+TMPDIR=~/workspace/occx-tmp).  Goldens pin exact set
+equality against the round-2 registry, every aggregate
+and per-domain split, the awaited-timeout/sleep
+identities, cross-kind overlaps and detail shapes.
+Remaining untranscribed cli surface: none known; live
+replay of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); lifecycle data is upstream semantics copied
+1:1, no link to ocaml_opencode_lib.  Program literals
+are binary names only, no fixture credential wording.

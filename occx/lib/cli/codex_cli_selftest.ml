@@ -3193,5 +3193,9 @@ let () =
   List.iter
     (fun (name, ok) -> check ("live test json surface: " ^ name) ok)
     (Live_test_json_surface.live_json_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check ("live test process lifecycle: " ^ name) ok)
+    (Live_test_process_lifecycle.live_lifecycle_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
