@@ -244,12 +244,19 @@ and eval_call env expr callee args =
   | _ ->
       let callee_value =
         try eval_expr env callee
-        with Star_error error -> (
-          match callee.edesc with
-          | E_attr _ ->
-              raise
-                (Star_error { error with error_span = expr.espan })
-          | _ -> raise (Star_error error))
+        with Star_error error ->
+          (* only the attribute producer's error widens to
+             the call span; receiver errors (variable not
+             found, index, division) keep the inner span *)
+          if error.widen_span_to_call then
+            raise
+              (Star_error
+                 {
+                   error with
+                   error_span = expr.espan;
+                   widen_span_to_call = false;
+                 })
+          else raise (Star_error error)
       in
       let positional = ref [] in
       let kwargs = ref [] in
@@ -781,4 +788,63 @@ let exec_policy_check_files ~windows
   match load_policies ~windows command.Policy.check_rules with
   | Ok policy -> Ok (Policy.exec_policy_check_run ~windows policy command)
   | Error error -> Error (render_load_error error)
+
+(* The cli subcommand driver's evaluate_execpolicy effect
+   shape (occx/lib/cli/codex_cli_subcommand_driver.ml):
+   the driver reads each --rules file itself and hands
+   (path, contents) pairs in argument order; Ok is the
+   JSON decision without a trailing newline (the driver
+   appends one), Error is the anyhow chain without the
+   "Error: " head (anyhow_error adds it), with every
+   cause line indented four spaces.  Root signature
+   (174): point occx/bin/main.ml evaluate_execpolicy at
+   this function and thread the parsed
+   --resolve-host-executables flag through the cli
+   effect record; the sandbox partition's effect of the
+   same name truncates parse diagnostics to the bare
+   message and drops host-executable resolution. *)
+let evaluate_execpolicy_effect ~windows ~rules ~command ~pretty
+    ~resolve_host_executables =
+  let state = create_parser ~windows in
+  let rec go = function
+    | [] -> Ok (build_parser state)
+    | (path, contents) :: rest -> (
+        match parse_into state ~identifier:path ~contents with
+        | Ok () -> go rest
+        | Error error ->
+            Error
+              {
+                load_context =
+                  Printf.sprintf "failed to parse policy at %s" path;
+                load_cause = Policy.execpolicy_error_display error;
+              })
+  in
+  match go rules with
+  | Error error ->
+      let rendered = render_load_error error in
+      let prefix = "Error: " in
+      if String.starts_with ~prefix rendered then
+        Error
+          (String.sub rendered (String.length prefix)
+             (String.length rendered - String.length prefix))
+      else Error rendered
+  | Ok policy ->
+      let output =
+        Policy.exec_policy_check_run ~windows policy
+          {
+            Policy.check_rules = List.map fst rules;
+            check_pretty = pretty;
+            check_resolve_host_executables =
+              resolve_host_executables;
+            check_command = command;
+          }
+      in
+      (* exec_policy_check_run ends with the println
+         newline; the cli driver appends its own *)
+      let output =
+        if String.ends_with ~suffix:"\n" output then
+          String.sub output 0 (String.length output - 1)
+        else output
+      in
+      Ok output
 

@@ -1270,7 +1270,7 @@ let attribute_value span receiver name =
             | _ -> Some (candidate, distance))
           None (method_names_of receiver)
       in
-      raise_error
+      raise_attr_error
         (match suggestion with
          | Some (candidate, distance) when distance <= 2 ->
              Printf.sprintf

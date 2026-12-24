@@ -345,29 +345,70 @@ let dispatch_function_call_output assembly ~item_id
   in
   function_call_output_json ~call_id:call.call_id output
 
+(* Serialized forms for the root turn pipeline, whose
+   run_tool channel is string-typed today
+   (occx/lib/codex_turn.ml wraps the string as the
+   function_call_output [output] string, losing MCP
+   content_items arrays, 15/388).  Root signature:
+   change run_tool to return the output JSON text from
+   [dispatch_output_json_text] and parse it with the
+   provider JSON reader (as tools_json already does)
+   into the function_call_output item's [output] value;
+   [dispatch_function_call_output_text] is the whole
+   item serialized for consumers that take items. *)
+let dispatch_output_json_text assembly ~item_id
+    (call : Assembly.model_call) =
+  Json.to_string
+    (Assembly.dispatch_model_call_output_json_with_item_id assembly
+       ~item_id call)
+
+let dispatch_function_call_output_text assembly ~item_id call =
+  Json.to_string
+    (dispatch_function_call_output assembly ~item_id call)
+
 (* ---- 5. unified root supply (fix round 14) ----
 
    Root consumption contract, single entry point.
-   Consumers (complete list, grep-verified 2026-12-24):
-   - occx/lib/codex_tools_runtime.ml [create]: builds
-     the host record and Assembly.build; today it sets
-     request_user_input_enabled = interactive (390:
-     exec then hides the tool instead of returning the
-     unavailable-in-Default wording) and supplies no
-     goal thread/sqlite home (391), no mcp_call_meta
-     (394), no multi-agent host (18), no web_search
-     config (51).  Replace its host record update with
-     [apply_root_supply host supply].
-   - occx/lib/codex_tools_runtime.ml [dispatch]: today
-     Assembly.dispatch_model_call text (15/388);
-     replace with [dispatch_function_call_output]
-     above, item_id from the turn item.
-   - CLI partition `execpolicy check` dispatch (174):
-     one call to
-     Codex_starlark_policy_evaluator.exec_policy_check_files
-     with the parsed command record; Error text is
-     already the anyhow rendering, print to stderr
-     with a trailing newline, exit 1.
+   Consumers (complete list, grep-verified 2026-12-24,
+   fix round 15 acceptance):
+   - occx/lib/codex_tools_runtime.ml [create]: LANDED
+     (e3d1650f) -- apply_root_supply over
+     default_root_supply ~cwd ~codex_home ~thread_id
+     ~session_id:thread_id.  Acceptance: goal thread +
+     sqlite home (391), mcp_call_meta callback with
+     thread/session/window "<thread>:0"/item ids (394),
+     request_user_input registered with Plan-mode gate
+     (390), multi-agent exposed (host still None, 18),
+     web_search Cached (51).  Root still does not fill
+     config-owned supply fields (configured sqlite
+     home, web_search mode/filters/location, feature
+     gates below, turn metadata/service tier, MCP tool
+     metadata, multi-agent host), so non-default config
+     is not yet honored: 18/51 stay 真不同, and
+     390/391/394 flip only for the zero-config shape
+     until root fills them.
+   - occx/lib/codex_tools_runtime.ml [dispatch] +
+     occx/lib/codex_turn.ml run_tool (15/388): still
+     Assembly.dispatch_model_call text wrapped as a
+     string output.  Signature: run_tool returns
+     [dispatch_output_json_text assembly ~item_id call]
+     and codex_turn parses it as the
+     function_call_output [output] JSON value instead
+     of Resp.function_call_output_item ~output:string.
+   - CLI `execpolicy check` (174): occx/bin/main.ml
+     evaluate_execpolicy still calls the sandbox
+     partition's evaluate_execpolicy_effect (parse
+     diagnostics truncated, --resolve-host-executables
+     dropped by the cli driver).  Signature: swap to
+     Codex_starlark_policy_evaluator
+     .evaluate_execpolicy_effect ~windows:false
+     ~rules ~command ~pretty
+     ~resolve_host_executables (same rules/command/
+     pretty shapes as the cli effect; Ok has no
+     trailing newline, Error has no "Error: " head,
+     matching anyhow_error), and thread the parsed
+     --resolve-host-executables flag through the cli
+     driver effect record.
    No other partition consumes Assembly host/dispatch
    or the execpolicy supply (appserver/tui reach tools
    only through codex_tools_runtime).
@@ -375,13 +416,15 @@ let dispatch_function_call_output assembly ~item_id
    [apply_root_supply] sets, in one record update:
    goal thread id + resolved sqlite home (391), the
    full MCP _meta callback (394), request_user_input
-   registration gate (390: enabled stays true;
-   availability is modes + in_plan_mode, the callback
-   itself stays root-owned and None in exec),
-   multi-agent enable/host (18/50/51) and hosted
-   web_search config (51).  Fields the root does not
-   have yet keep the zero-config defaults from
-   [default_root_supply]. *)
+   registration gate (390: supply enabled, default
+   true; availability is modes + in_plan_mode, the
+   callback itself stays root-owned and None in
+   exec), spec_plan gates (goals/update_plan/
+   apply_patch/request_permissions, zero-config
+   defaults), multi-agent enable/host (18/50/51) and
+   hosted web_search config (51).  Fields the root
+   does not have yet keep the zero-config defaults
+   from [default_root_supply]. *)
 
 module Extra = Codex_plan_view_image_context_tools
 module Multi_agent_handlers = Codex_multi_agent_handlers
@@ -407,8 +450,18 @@ type root_supply = {
   supply_confirmation_policies :
     (string option * string option) option;
   (* request_user_input gate (390) *)
+  supply_request_user_input_enabled : bool;
   supply_in_plan_mode : bool;
   supply_default_mode_request_user_input : bool;
+  (* spec_plan config/model gates (51): defaults are the
+     assembly zero-config defaults, so a root that only
+     fills default_root_supply is unchanged; a root with
+     config fills these instead of pre-setting the host
+     record (apply overwrites the host fields) *)
+  supply_goals_enabled : bool;
+  supply_update_plan_enabled : bool;
+  supply_apply_patch_enabled : bool;
+  supply_request_permissions_enabled : bool;
   (* multi-agent (18/50/51) *)
   supply_multi_agent_enabled : bool;
   supply_multi_agent_host : Multi_agent_handlers.host option;
@@ -429,7 +482,11 @@ let default_root_supply ~cwd ~codex_home ~thread_id ~session_id =
     supply_codex_home = codex_home;
     supply_configured_sqlite_home = None;
     supply_session_id = session_id;
-    supply_window_id = None;
+    (* Session::current_window_id is
+       "<thread_id>:<window_number>", number 0 before
+       any compaction advance; upstream always sends
+       windowId for a tool call origin *)
+    supply_window_id = Some (thread_id ^ ":0");
     supply_turn_metadata = None;
     supply_service_tier = None;
     supply_apps_mcp_product_sku = None;
@@ -439,8 +496,16 @@ let default_root_supply ~cwd ~codex_home ~thread_id ~session_id =
     supply_root_turn_id = None;
     supply_is_guardian_session = false;
     supply_confirmation_policies = None;
+    (* resolve_experimental_request_user_input_enabled:
+       on unless [tools.experimental_request_user_input]
+       enabled=false *)
+    supply_request_user_input_enabled = true;
     supply_in_plan_mode = false;
     supply_default_mode_request_user_input = false;
+    supply_goals_enabled = true;
+    supply_update_plan_enabled = false;
+    supply_apply_patch_enabled = false;
+    supply_request_permissions_enabled = false;
     supply_multi_agent_enabled = true;
     supply_multi_agent_host = None;
     supply_web_search_mode = Some `Cached;
@@ -473,7 +538,13 @@ let apply_root_supply (host : Assembly.host) supply =
   in
   {
     host with
-    Assembly.request_user_input_enabled = true;
+    Assembly.request_user_input_enabled =
+      supply.supply_request_user_input_enabled;
+    goals_enabled = supply.supply_goals_enabled;
+    update_plan_enabled = supply.supply_update_plan_enabled;
+    apply_patch_enabled = supply.supply_apply_patch_enabled;
+    request_permissions_enabled =
+      supply.supply_request_permissions_enabled;
     request_user_input_available_modes =
       (if supply.supply_default_mode_request_user_input then
          [ Extra.Plan_mode; Extra.Default_mode ]

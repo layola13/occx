@@ -244,10 +244,28 @@ let percent_format span format args =
               in
               match float_value with
               | Some value ->
-                  Printf.sprintf
-                    (Scanf.format_from_string
-                       ("%" ^ String.make 1 conversion) "%f")
-                    value
+                  (* crate: %g/%G render the float Display
+                     (same shape as str(), %G uppercases
+                     only the exponent marker); %e/%E/%f/%F
+                     use fixed/scientific for finite values
+                     and the Display wordings (+inf/-inf/
+                     nan) for non-finite ones.  Oracle
+                     probes fix round 15: "%g" % 100000.0
+                     is "100000.0", "%G" % 1000000 is
+                     "1E+06", "%e" % inf is "+inf". *)
+                  if conversion = 'g' then float_to_string value
+                  else if conversion = 'G' then
+                    String.map
+                      (fun c -> if c = 'e' then 'E' else c)
+                      (float_to_string value)
+                  else if
+                    Float.is_nan value || Float.is_infinite value
+                  then float_to_string value
+                  else
+                    Printf.sprintf
+                      (Scanf.format_from_string
+                         ("%" ^ String.make 1 conversion) "%f")
+                      value
               | None ->
                   raise_error
                     (Printf.sprintf

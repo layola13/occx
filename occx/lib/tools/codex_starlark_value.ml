@@ -74,6 +74,12 @@ type star_error = {
   error_span : span;
   frames : frame list; (* outermost first, as displayed *)
   source_lines : string array;
+  (* crate method-call evaluation: an attribute-not-found
+     error raised for a callee [recv.name] carries the
+     whole call span, while errors raised evaluating the
+     receiver keep their inner span.  Only the attribute
+     producer sets this; eval_call consumes it. *)
+  widen_span_to_call : bool;
 }
 
 type value =
@@ -196,10 +202,19 @@ let make_error message error_span frames =
     error_span;
     frames;
     source_lines = !current_lines;
+    widen_span_to_call = false;
   }
 
 let raise_error message error_span =
   raise (Star_error (make_error message error_span []))
+
+let raise_attr_error message error_span =
+  raise
+    (Star_error
+       {
+         (make_error message error_span []) with
+         widen_span_to_call = true;
+       })
 
 let raise_call_error message error_span frame =
   raise (Star_error (make_error message error_span [ frame ]))

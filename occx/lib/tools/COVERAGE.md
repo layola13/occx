@@ -2511,3 +2511,25 @@ capture in selftest.  Root wiring unchanged
 in-flight warning.  ococ overlap: starlark/host
 supply (none in ococ) registered only; no
 commit/push/relay this round.
+
+## Fix round 15 / pass 16 (2026-12-24)
+
+Differential verdicts: 一致 317 / 版本漂移 12 /
+真不同 38 / blocked-live 36 / total 403 (no flips;
+390/391/394 拟翻 zero-config only pending root
+config fill, 15/388/174 pending root signature
+swaps; see DIFFERENTIAL_SCAN_VERDICTS.md pass 16
+section).  Selftest 1159 -> 1172/1172.  Root
+create now consumes apply_root_supply (e3d1650f);
+acceptance pinned end to end in selftest (goal
+sqlite create, meta windowId "<thread>:0",
+request_user_input Default-mode wording, dispatch
+output JSON text, supply spec_plan gates).
+evaluate_execpolicy_effect cli-shape supply added
+(20/20 oracle byte-identical); starlark recurrence
+fixes: %g/%G float Display, %e/%f non-finite,
+attribute-span widening only for attribute errors.
+occx/bin/main.exe builds with the expanded supply
+record (root consumer compile check).  ococ
+overlap: none new; registered only; no
+commit/push/relay this round.

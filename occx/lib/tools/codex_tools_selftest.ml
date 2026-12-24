@@ -7183,6 +7183,156 @@ let () =
     (host.Assembly.multi_agent_enabled
      && host.Assembly.web_search_mode = Some `Cached)
 
+(* ---- fix round 15: starlark recurrence pins, execpolicy
+   cli-effect supply, apply_root_supply acceptance ---- *)
+let () =
+  let module Star = Codex_tools.Codex_starlark_policy_evaluator in
+  let module Policy = Codex_tools.Codex_execpolicy_body in
+  let module Supply = Codex_tools.Codex_host_supply in
+  let module Assembly = Codex_tools.Codex_tool_registry_assembly in
+  let error_text contents =
+    match
+      Star.parse_policy ~windows:false ~identifier:"t.rules"
+        ~contents
+    with
+    | Ok _ -> "OK"
+    | Error error -> Policy.execpolicy_error_display error
+  in
+  (* %-format float shape: %g/%G are the float Display,
+     non-finite %e/%f use +inf/nan (oracle probes) *)
+  check "percent g is float display"
+    (contains (error_text "fail(\"%g\" % 100000.0)\n")
+       "fail: 100000.0"
+     && contains (error_text "fail(\"%g\" % 1000000.0)\n")
+          "fail: 1e+06"
+     && contains (error_text "fail(\"%G\" % 1000000)\n")
+          "fail: 1E+06"
+     && contains (error_text "fail(\"%g\" % 0.00001)\n")
+          "fail: 0.00001");
+  check "percent e/f non-finite display"
+    (contains (error_text "fail(\"%e\" % (1e308 * 10.0))\n")
+       "fail: +inf"
+     && contains (error_text "fail(\"%F\" % (1e308 * 10.0))\n")
+          "fail: +inf"
+     && contains
+          (error_text
+             "x = 1e308 * 10.0\nfail(\"%g\" % (x - x))\n")
+          "fail: nan");
+  (* diagnostic span: attribute-not-found widens to the
+     method call, receiver errors keep the inner span *)
+  check_eq "attr call span widens"
+    "starlark error: error: Object of type `string` has no attribute `nope`\n --> t.rules:1:5\n  |\n1 | x = \"s\".nope()\n  |     ^^^^^^^^^^\n  |\n"
+    (error_text "x = \"s\".nope()\n");
+  check_eq "variable span stays inner in attr call"
+    "starlark error: error: Variable `json` not found\n --> t.rules:1:10\n  |\n1 | fail(str(json.encode({\"a\":1})))\n  |          ^^^^\n  |\n"
+    (error_text "fail(str(json.encode({\"a\":1})))\n");
+  (* execpolicy cli-effect supply: same shapes as the cli
+     driver effect, resolve flag honored, diagnostics
+     full (oracle byte-compared) *)
+  let rules =
+    [ ( "host.rules",
+        "host_executable(name=\"git\", paths=[\"/usr/bin/git\"])\n\
+         prefix_rule(pattern=[\"git\", \"status\"], decision=\"allow\")\n"
+      ) ]
+  in
+  check "execpolicy effect resolve host"
+    (Ok
+       "{\"matchedRules\":[{\"prefixRuleMatch\":{\"matchedPrefix\":[\"git\",\"status\"],\"decision\":\"allow\",\"resolvedProgram\":\"/usr/bin/git\"}}],\"decision\":\"allow\"}"
+     = Star.evaluate_execpolicy_effect ~windows:false ~rules
+       ~command:[ "/usr/bin/git"; "status" ] ~pretty:false
+       ~resolve_host_executables:true);
+  check "execpolicy effect no resolve"
+    (Ok "{\"matchedRules\":[]}"
+     = Star.evaluate_execpolicy_effect ~windows:false ~rules
+       ~command:[ "/usr/bin/git"; "status" ] ~pretty:false
+       ~resolve_host_executables:false);
+  (match
+     Star.evaluate_execpolicy_effect ~windows:false
+       ~rules:
+         [ ( "bad.rules",
+             "prefix_rule(pattern=[\"git\"], decision=\"bogus\")\n" )
+         ]
+       ~command:[ "git" ] ~pretty:false
+       ~resolve_host_executables:false
+   with
+   | Ok _ -> check "execpolicy effect parse error" false
+   | Error message ->
+       check "execpolicy effect parse error shape"
+         (String.starts_with
+            ~prefix:"failed to parse policy at bad.rules\n\nCaused by:\n    starlark error: Traceback"
+            message
+          && contains message
+               "\n    error: invalid decision: bogus\n"));
+  (* apply_root_supply acceptance, the exact root create
+     shape: default supply over a host whose
+     request_user_input callback is None (exec) *)
+  Unix.putenv "CODEX_SQLITE_HOME" "";
+  let dir = temp_dir "occx-root15" in
+  let supply =
+    Supply.default_root_supply ~cwd:dir ~codex_home:dir
+      ~thread_id:"th-15" ~session_id:"th-15"
+  in
+  let host =
+    Supply.apply_root_supply (Assembly.default_host ~cwd:dir)
+      supply
+  in
+  let meta =
+    host.Assembly.mcp_call_meta ~server:"mock" ~tool:"echo"
+      ~call_id:"c1" ~item_id:"fc1"
+  in
+  check "root15 meta window id default"
+    (match meta with
+     | Some json ->
+         contains (Json.to_string json) "\"windowId\":\"th-15:0\""
+     | None -> false);
+  let assembly = Assembly.build host in
+  check "root15 tools expose request_user_input+goals"
+    (let text = Assembly.tools_json_text assembly in
+     contains text "request_user_input"
+     && contains text "create_goal"
+     && contains text "web_search");
+  let call namespace name arguments : Assembly.model_call =
+    { call_id = "c15"; namespace; name; arguments;
+      custom_input = None }
+  in
+  let created =
+    Assembly.dispatch_model_call assembly
+      (call (Some "goals") "create_goal"
+         "{\"objective\":\"root15 goal\"}")
+  in
+  check "root15 goal create via supply"
+    (contains created "root15 goal"
+     && Sys.file_exists (Filename.concat dir "goals_1.sqlite"));
+  let output_text =
+    Supply.dispatch_output_json_text assembly ~item_id:"fc-15"
+      (call (Some "goals") "get_goal" "{}")
+  in
+  check "root15 dispatch output json text"
+    (String.starts_with ~prefix:"\"" output_text
+     && contains output_text "root15 goal");
+  let unavailable =
+    Assembly.dispatch_model_call assembly
+      (call (Some "message_user") "request_user_input"
+         "{\"questions\":[]}")
+  in
+  check "root15 request_user_input default-mode wording"
+    (contains unavailable
+       "request_user_input is unavailable in Default mode");
+  assembly.close ();
+  (* config gates travel through the supply record, not
+     host pre-sets apply would overwrite *)
+  let gated =
+    Supply.apply_root_supply (Assembly.default_host ~cwd:dir)
+      { supply with
+        Supply.supply_request_user_input_enabled = false;
+        supply_goals_enabled = false;
+        supply_update_plan_enabled = true }
+  in
+  check "root15 supply gates applied"
+    ((not gated.Assembly.request_user_input_enabled)
+     && (not gated.Assembly.goals_enabled)
+     && gated.Assembly.update_plan_enabled)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
