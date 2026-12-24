@@ -290,6 +290,11 @@ let config_requirements_toml_fields =
     "additional_developer_instructions";
     "guardian_policy_config";
     "guardian_extra_policy";
+    (* serde aliases: features = feature_requirements,
+       network_proxy / experimental_network = network *)
+    "features";
+    "network_proxy";
+    "experimental_network";
   ]
 
 type requirements_toml = {

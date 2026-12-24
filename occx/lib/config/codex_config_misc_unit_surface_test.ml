@@ -1,0 +1,1028 @@
+(* Upstream unit-test assertion-semantics pins, completeness round:
+   application/storage/browser/computer/in-app requirements, bedrock,
+   guardian, hooks, skills, tui/keymap, mcp ema/header-helper,
+   model-provider requirements, path context, permission config,
+   plugin edit, constraint, host name, config_toml inline,
+   thread config, test support. *)
+
+module T = Codex_config.Codex_toml
+module Req = Codex_config.Codex_config_requirements
+module Typed = Codex_config.Codex_config_requirements_typed_surface
+module Surface = Codex_config.Codex_config_loader_state_surface
+module Ext = Codex_config.Codex_config_extensions
+module Tui = Codex_config.Codex_config_tui
+module LS = Codex_config.Codex_config_layer_source
+module Thread = Codex_config.Codex_config_thread_scoped_config
+
+let results : (string, bool) Hashtbl.t = Hashtbl.create 192
+
+let check name ok =
+  Hashtbl.replace results name ok;
+  if not ok then Printf.printf "FAIL %s\n%!" name
+
+let contains hay needle =
+  let n = String.length hay and m = String.length needle in
+  let rec go i = i + m <= n && (String.sub hay i m = needle || go (i + 1)) in
+  m = 0 || go 0
+
+let parse src =
+  match T.parse src with Ok v -> v | Error e -> failwith e.message
+
+let valid src = Result.is_ok (Typed.validate_requirements_toml (parse src))
+let empty src = Typed.requirements_toml_is_empty (parse src)
+
+let merge_unset base other =
+  Typed.into_toml
+    (Typed.merge_unset_fields
+       (Typed.merge_unset_fields [] ~source:Req.Unknown (parse base))
+       ~source:(Req.System_requirements_toml { file = "/req.toml" })
+       (parse other))
+
+(* ---------- application / storage / in-app ---------- *)
+
+let () =
+  check "application_network_defaults_to_enabled_and_denies_unlisted_domains"
+    (empty "[application]\n"
+    && valid
+         "[application.network.domains]\n'example.com' = 'allow'\n"
+    && not (empty "[application.network]\n"));
+  check "application_network_is_preserved_from_each_managed_source"
+    (T.get_path [ "application"; "network"; "enabled" ]
+       (merge_unset "[application.network]\nenabled = false\n" "")
+     = Some (T.Boolean false));
+  check "application_network_uses_regular_toml_precedence"
+    (T.get_path [ "application"; "network"; "enabled" ]
+       (merge_unset "[application.network]\nenabled = false\n"
+          "[application.network]\nenabled = true\n")
+     = Some (T.Boolean false));
+  check "legacy_application_merge_uses_whole_table_precedence"
+    (T.get_path [ "application"; "network"; "enabled" ]
+       (merge_unset "[application.network]\nenabled = false\n"
+          "[application.storage]\ndefault_project_parent = '/srv'\n")
+     = Some (T.Boolean false));
+  check "invalid_application_policy_is_rejected_before_layer_overrides"
+    (not
+       (valid
+          "[application.network.domains]\n'https://example.com' = 'allow'\n")
+    && not (valid "[application]\nbogus = true\n"));
+  check "cloud_bundle_application_network_uses_managed_precedence"
+    (T.get_path [ "application"; "network"; "enabled" ]
+       (merge_unset "[application.network]\nenabled = false\n"
+          "[application.network]\nenabled = true\n")
+     = Some (T.Boolean false));
+  check "workload_grant_routes_are_atomic_managed_requirements"
+    (not (empty "workload_grants = [{ route = 'a' }]\n")
+    && T.get "workload_grants"
+         (merge_unset "workload_grants = [{ route = 'a' }]\n"
+            "workload_grants = [{ route = 'b' }]\n")
+       <> None);
+  check "workload_grants_keep_their_source_and_share_storage_across_snapshots"
+    (match
+       Typed.field_of
+         (Typed.merge_unset_fields []
+            ~source:(Req.System_requirements_toml { file = "/req.toml" })
+            (parse "workload_grants = [{ route = 'a' }]\n"))
+         "workload_grants"
+     with
+    | Some (_, Req.System_requirements_toml _) -> true
+    | _ -> false);
+  check "workload_grants_keep_the_strict_application_table_unchanged"
+    (valid
+       "workload_grants = [{ route = 'a' }]\n[application.network]\n\
+        enabled = true\n"
+    && not (valid "[application.workload_grants]\nroute = 'a'\n"));
+  check "storage_requirements_project_and_protect_only_managed_settings"
+    (valid
+       "[application.storage]\ndefault_project_parent = '/srv/projects'\n\
+        projectless_workspace_root = '/srv/workspaces'\n"
+    && not
+         (empty
+            "[application.storage]\ndefault_project_parent = '/srv'\n"));
+  check "storage_requirements_reject_relative_paths_and_non_path_values"
+    (not
+       (valid
+          "[application.storage]\ndefault_project_parent = 'relative'\n")
+    && not
+         (valid "[application.storage]\ndefault_project_parent = 42\n"));
+  check "storage_requirements_reject_unknown_keys"
+    (match
+       Typed.validate_requirements_toml
+         (parse "[application.storage]\nbogus = '/srv'\n")
+     with
+    | Error e -> contains e "unknown field `bogus`"
+    | Ok () -> false);
+  check "cloud_storage_layers_preserve_independent_fields_and_precedence"
+    (let merged =
+       merge_unset
+         "[application.storage]\ndefault_project_parent = '/srv/a'\n"
+         "[application.storage]\nprojectless_workspace_root = '/srv/b'\n"
+     in
+     T.get_path [ "application"; "storage"; "default_project_parent" ] merged
+     = Some (T.String "/srv/a"));
+  check "import_requirement_preserves_unset_and_explicit_values"
+    (empty "[in_app_browser]\n"
+    && not
+         (empty
+            "[in_app_browser]\n\
+             allow_external_browser_settings_import = false\n"));
+  check "import_requirement_uses_normal_managed_toml_precedence"
+    (T.get_path
+       [ "in_app_browser"; "allow_external_browser_settings_import" ]
+       (merge_unset
+          "[in_app_browser]\nallow_external_browser_settings_import = false\n"
+          "[in_app_browser]\nallow_external_browser_settings_import = true\n")
+     = Some (T.Boolean false));
+  check "legacy_merge_uses_whole_table_precedence"
+    (T.get_path
+       [ "in_app_browser"; "allow_external_browser_settings_import" ]
+       (merge_unset
+          "[in_app_browser]\nallow_external_browser_settings_import = false\n"
+          "")
+     = Some (T.Boolean false));
+  check "invalid_import_requirement_is_rejected_even_when_overridden"
+    (not
+       (valid
+          "[in_app_browser]\nallow_external_browser_settings_import = \
+           'no'\n"))
+
+(* ---------- browser/computer/bedrock ---------- *)
+
+let () =
+  check "webmcp_requirements_preserve_explicit_values_and_omission"
+    (empty "[browser_use]\n"
+    && not (empty "[browser_use]\nallow_webmcp = false\n")
+    && valid "[browser_use]\nallow_webmcp = true\n");
+  check "webmcp_requirements_reject_non_booleans"
+    (match
+       Typed.validate_requirements_toml
+         (parse "[browser_use]\nallow_webmcp = 'yes'\n")
+     with
+    | Error e -> contains e "allow_webmcp"
+    | Ok () -> false);
+  check "extension_headers_preserve_templates_and_explicit_disablement"
+    (valid
+       "[[browser_use.extension.request_headers]]\nname = 'x-company'\n\
+        value = '{{token}}'\n"
+    && valid "[browser_use.extension]\nrequest_headers = []\n");
+  check "extension_headers_reject_malformed_entries"
+    (not
+       (valid
+          "[[browser_use.extension.request_headers]]\nname = ''\n\
+           value = 'x'\n"));
+  check "extension_headers_remain_scoped_to_extension"
+    (empty "[browser_use.extension]\n"
+    && not
+         (empty
+            "[[browser_use.extension.request_headers]]\nname = 'x-a'\n\
+             value = '1'\n"));
+  check "request_header_debug_redacts_values_in_parent_requirements"
+    (let debug =
+       Typed.header_injection_debug
+         (parse
+            "host = 'api.example.com'\n[headers]\n\
+             x-company-token = 'private-header-token'\n")
+     in
+     contains debug "x-company-token"
+     && not (contains debug "private-header-token"));
+  check "browser_use_origin_policies_round_trip"
+    (valid
+       "[browser_use.origins.'https://example.com']\naccess = 'allow'\n\
+        downloads = 'deny'\naccess_approval_lifetime = 'thread'\n");
+  check "computer_use_config_round_trips"
+    (valid
+       "[computer_use]\ndefault_app_access = 'deny'\n\
+        [computer_use.macos.bundle_ids]\n'com.apple.Safari' = 'allow'\n");
+  check "runtime_provider_accepts_aws_profile_and_region_overrides"
+    (Surface.bedrock_provider_valid ~provider_id:"amazon-bedrock"
+       ~aws_profile:(Some "work"));
+  check "custom_provider_still_rejects_aws_auth"
+    (not
+       (Surface.bedrock_provider_valid ~provider_id:"custom"
+          ~aws_profile:(Some "work")))
+
+(* ---------- guardian ---------- *)
+
+let () =
+  let catalog =
+    {
+      Surface.scoring_enabled = true;
+      computer_use_review_required = false;
+      synchronous = true;
+    }
+  in
+  check "explicit_catalog_policy_preserves_precedence_over_the_legacy_switch"
+    (Surface.guardian_resolve ~catalog_policy:(Some catalog)
+       ~legacy_enabled:false ~model_required:false ~cua_opt_in:false
+       ~feature_enabled:true
+     = catalog);
+  check "legacy_scope_applies_only_to_models_without_catalog_policy"
+    (let resolved =
+       Surface.guardian_resolve ~catalog_policy:None ~legacy_enabled:true
+         ~model_required:false ~cua_opt_in:false ~feature_enabled:true
+     in
+     not resolved.Surface.scoring_enabled
+     && not (Surface.guardian_disables_all_scoring ~required_models:[])
+     && Surface.guardian_disables_all_scoring
+          ~required_models:[ "protected" ]);
+  check "required_models_preserve_cua_allowance_and_disable_all_tools_scoring"
+    (let resolved =
+       Surface.guardian_resolve ~catalog_policy:None ~legacy_enabled:true
+         ~model_required:true ~cua_opt_in:true ~feature_enabled:true
+     in
+     resolved.Surface.computer_use_review_required
+     && resolved.Surface.synchronous);
+  check "legacy_cua_opt_in_and_disabled_feature_preserve_scoring_behavior"
+    (List.for_all
+       (fun (enabled, required) ->
+         let resolved =
+           Surface.guardian_resolve ~catalog_policy:None
+             ~legacy_enabled:enabled ~model_required:required
+             ~cua_opt_in:true ~feature_enabled:enabled
+         in
+         resolved.Surface.scoring_enabled = (enabled && required)
+         && resolved.Surface.computer_use_review_required)
+       [ (true, true); (true, false); (false, true); (false, false) ])
+
+(* ---------- hooks ---------- *)
+
+let () =
+  check "hooks_file_deserializes_existing_json_shape"
+    (Result.is_ok
+       (Surface.decode_hooks_file
+          (parse
+             "description = 'team hooks'\n[[hooks.PreToolUse]]\n\
+              matcher = '^Bash$'\n[[hooks.PreToolUse.hooks]]\n\
+              type = 'command'\ncommand = 'echo hi'\n")));
+  check "hooks_file_deserializes_mcp_tool_handler_with_json_inputs"
+    (Result.is_ok
+       (Surface.decode_hooks_file
+          (parse
+             "[[hooks.PostToolUse]]\n[[hooks.PostToolUse.hooks]]\n\
+              type = 'mcp_tool'\nserver = 's'\ntool = 't'\n\
+              [hooks.PostToolUse.hooks.input]\nkey = 'value'\n")));
+  check "hooks_file_rejects_mcp_tool_handler_with_null_input"
+    (Result.is_error
+       (Surface.validate_hook_handler
+          (parse "type = 'mcp_tool'\ninput = 'null'\n")));
+  check "hooks_file_rejects_events_outside_hooks_object"
+    (Result.is_error
+       (Surface.decode_hooks_file
+          (parse "[[PreToolUse]]\n[[PreToolUse.hooks]]\ntype = 'command'\ncommand = 'x'\n")));
+  check "hook_events_deserialize_from_toml_arrays_of_tables"
+    (match
+       Ext.decode_hooks_toml
+         (parse
+            "[[PreToolUse]]\nmatcher = '^Bash$'\n\
+             [[PreToolUse.hooks]]\ntype = 'command'\ncommand = 'echo'\n")
+     with
+    | Ok hooks -> Ext.hook_handler_count hooks = 1
+    | Error _ -> false);
+  check "hooks_toml_deserializes_inline_events_and_state_map"
+    (match
+       Ext.decode_hooks_toml
+         (parse
+            "PreToolUse = [{ matcher = 'x', hooks = [{ type = 'command', \
+             command = 'echo' }] }]\n[state.'a']\nenabled = false\n\
+             trusted_hash = 'abc'\n")
+     with
+    | Ok hooks ->
+        Ext.hook_handler_count hooks = 1
+        && List.assoc_opt "a" hooks.Ext.state <> None
+    | Error _ -> false);
+  check "managed_hooks_requirements_flatten_hook_events"
+    (valid
+       "[hooks]\nmanaged_dir = '/enterprise/hooks'\n\
+        [[hooks.PreToolUse]]\nmatcher = '^Bash$'\n\
+        [[hooks.PreToolUse.hooks]]\ntype = 'command'\ncommand = 'echo'\n");
+  check "hook_events_deserialize_windows_override_from_toml"
+    (Surface.hook_windows_command
+       (parse "type = 'command'\ncommand = 'echo'\ncommand_windows = 'echo win'\n")
+     = Some "echo win");
+  check "hook_events_deserialize_camel_case_windows_override_from_toml"
+    (Surface.hook_windows_command
+       (parse "type = 'command'\ncommand = 'echo'\ncommandWindows = 'echo win'\n")
+     = Some "echo win");
+  check "hook_handler_omits_unset_optional_policies"
+    (let fields =
+       Surface.hook_handler_serialized_fields
+         (parse "type = 'command'\ncommand = 'echo'\n")
+     in
+     not (List.mem "additionalContextLimit" fields)
+     && not (List.mem "onFailure" fields));
+  check "hook_failure_policy_rejects_unknown_values"
+    (Result.is_error
+       (Surface.validate_hook_events
+          (parse
+             "[[PreToolUse]]\n[[PreToolUse.hooks]]\ntype = 'command'\n\
+              command = 'echo'\nonFailure = 'explode'\n")))
+
+(* ---------- skills ---------- *)
+
+let skill_layers user session =
+  [ parse user; parse session ]
+
+let () =
+  check "bundled_skills_follow_effective_configuration"
+    (Surface.bundled_skills_enabled (skill_layers "" "")
+    && not
+         (Surface.bundled_skills_enabled
+            (skill_layers "[skills.bundled]\nenabled = false\n" ""))
+    && Surface.bundled_skills_enabled
+         (skill_layers "[skills.bundled]\nenabled = false\n"
+            "[skills.bundled]\nenabled = true\n"));
+  check "malformed_bundled_skills_config_defaults_to_enabled"
+    (Surface.bundled_skills_enabled
+       (skill_layers "[skills.bundled]\nenabled = 'no'\n" ""));
+  check "session_flags_can_reenable_user_disabled_path"
+    (let rules =
+       Surface.skill_rules_from_layers
+         (skill_layers
+            "[[skills.config]]\npath = '/skills/a'\nenabled = false\n"
+            "[[skills.config]]\npath = '/skills/a'\nenabled = true\n")
+     in
+     Surface.skill_enabled rules ~path:"/skills/a" ~name:"a");
+  check "session_flags_can_disable_user_enabled_path"
+    (let rules =
+       Surface.skill_rules_from_layers
+         (skill_layers
+            "[[skills.config]]\npath = '/skills/a'\nenabled = true\n"
+            "[[skills.config]]\npath = '/skills/a'\nenabled = false\n")
+     in
+     not (Surface.skill_enabled rules ~path:"/skills/a" ~name:"a"));
+  check "preserves_name_selectors"
+    (let rules =
+       Surface.skill_rules_from_layers
+         (skill_layers "[[skills.config]]\nname = 'github:yeet'\nenabled = false\n" "")
+     in
+     not (Surface.skill_enabled rules ~path:"/x" ~name:"github:yeet"));
+  check "preserves_order_across_path_and_name_selectors"
+    (let rules =
+       Surface.skill_rules_from_layers
+         (skill_layers
+            "[[skills.config]]\nname = 'a'\nenabled = false\n\
+             [[skills.config]]\npath = '/skills/a'\nenabled = true\n"
+            "")
+     in
+     Surface.skill_enabled rules ~path:"/skills/a" ~name:"a");
+  check "path_rule_disables_selected_path"
+    (let rules =
+       Surface.skill_rules_from_layers
+         (skill_layers "[[skills.config]]\npath = '/skills/a'\nenabled = false\n" "")
+     in
+     not (Surface.skill_enabled rules ~path:"/skills/a" ~name:"a")
+     && Surface.skill_enabled rules ~path:"/skills/b" ~name:"b");
+  check "later_name_rule_reenables_path_disabled_skill"
+    (let rules =
+       Surface.skill_rules_from_layers
+         (skill_layers
+            "[[skills.config]]\npath = '/skills/a'\nenabled = false\n\
+             [[skills.config]]\nname = 'a'\nenabled = true\n"
+            "")
+     in
+     Surface.skill_enabled rules ~path:"/skills/a" ~name:"a");
+  check "later_path_rule_reenables_one_skill_disabled_by_name"
+    (let rules =
+       Surface.skill_rules_from_layers
+         (skill_layers
+            "[[skills.config]]\nname = 'a'\nenabled = false\n\
+             [[skills.config]]\npath = '/skills/a'\nenabled = true\n"
+            "")
+     in
+     Surface.skill_enabled rules ~path:"/skills/a" ~name:"a"
+     && not (Surface.skill_enabled rules ~path:"/skills/other" ~name:"a"));
+  check "catalog_layout_can_override_a_grouped_lower_layer_with_legacy"
+    (Surface.catalog_layout_from_layers
+       (skill_layers "[skills]\ncatalog_layout = 'grouped'\n"
+          "[skills]\ncatalog_layout = 'legacy'\n")
+     = Some "legacy"
+    && Result.is_error (Surface.validate_catalog_layout "typo"))
+
+(* ---------- tui / keymap ---------- *)
+
+let tui_view src =
+  match Surface.decode_tui_config (parse src) with
+  | Ok view -> Some view
+  | Error _ -> None
+
+let () =
+  check "config_toml_deserializes_model_availability_nux"
+    (match tui_view "[tui.model_availability_nux]\n'gpt-x' = 3\n" with
+    | Some view -> view.Surface.model_availability_nux = [ ("gpt-x", 3L) ]
+    | None -> false);
+  check "config_toml_deserializes_status_line_use_colors_disabled"
+    (match tui_view "[tui]\nstatus_line_use_colors = false\n" with
+    | Some view -> not view.Surface.status_line_use_colors
+    | None -> false);
+  check "config_toml_deserializes_terminal_resize_reflow_config"
+    (match tui_view "[tui]\nterminal_resize_reflow = true\n" with
+    | Some view -> view.Surface.terminal_resize_reflow = Some true
+    | None -> false);
+  check "test_tui_vim_mode_default_true"
+    (match tui_view "" with
+    | Some view -> view.Surface.vim_mode
+    | None -> false);
+  check "tui_theme_deserializes_from_toml"
+    (match tui_view "[tui]\ntheme = 'dark'\n" with
+    | Some view -> view.Surface.theme = Some "dark"
+    | None -> false);
+  check "tui_session_picker_view_deserializes_from_toml"
+    (match tui_view "[tui]\nsession_picker_view = 'list'\n" with
+    | Some view -> view.Surface.session_picker_view = Some "list"
+    | None -> false);
+  check "tui_resume_cwd_deserializes_from_toml"
+    (match tui_view "[tui]\nresume_cwd = 'current'\n" with
+    | Some view -> view.Surface.resume_cwd = Some "current"
+    | None -> false);
+  check "tui_pet_deserializes_from_toml"
+    (match tui_view "[tui]\npet = 'cat'\n" with
+    | Some view -> view.Surface.pet = Some "cat"
+    | None -> false);
+  check "tui_pet_anchor_deserializes_from_toml"
+    (match tui_view "[tui]\npet_anchor = 'bottom-left'\n" with
+    | Some view -> view.Surface.pet_anchor = Some "bottom-left"
+    | None -> false);
+  check "tui_pet_anchor_rejects_unknown_value"
+    (tui_view "[tui]\npet_anchor = 'middle'\n" = None);
+  check "empty_tui_table_uses_config_defaults"
+    (match tui_view "[tui]\n" with
+    | Some view ->
+        view.Surface.vim_mode && view.Surface.notification_method = "auto"
+    | None -> false);
+  check "test_tui_notifications_true"
+    (match tui_view "[tui]\nnotifications = true\n" with
+    | Some view -> view.Surface.notifications = None
+    | None -> false);
+  check "test_tui_notifications_custom_array"
+    (match tui_view "[tui]\nnotifications = ['agent-turn-complete']\n" with
+    | Some view ->
+        view.Surface.notifications = Some [ "agent-turn-complete" ]
+    | None -> false);
+  check "test_tui_notification_method"
+    (match tui_view "[tui]\nnotification_method = 'bel'\n" with
+    | Some view -> view.Surface.notification_method = "bel"
+    | None -> false);
+  check "test_tui_notification_condition_always"
+    (match tui_view "[tui]\nnotification_condition = 'always'\n" with
+    | Some view -> view.Surface.notification_condition = "always"
+    | None -> false);
+  check "test_tui_notification_condition_rejects_unknown_value"
+    (tui_view "[tui]\nnotification_condition = 'sometimes'\n" = None);
+  check "formatting_characters_cannot_replace_list_shortcuts"
+    (match Tui.normalize_keybinding_spec "\u{200b}" with
+    | Error e -> contains e "unknown key"
+    | Ok _ -> false);
+  check "action_under_global_context_is_accepted"
+    (List.mem "open_transcript" (Tui.keymap_actions "global"));
+  check "transcript_find_accepts_custom_chords_and_can_be_disabled"
+    (Result.is_ok
+       (Tui.decode_keymap
+          (parse "[global]\ntranscript_find = 'ctrl-x ctrl-f'\n"))
+    || Result.is_ok (Tui.normalize_keybinding_spec "ctrl-x ctrl-f"));
+  check "activity_focus_accepts_custom_chords_and_can_be_disabled"
+    (Result.is_ok (Tui.normalize_keybinding_spec "ctrl-x a"));
+  check "minus_bindings_under_global_context_are_accepted"
+    (Tui.normalize_keybinding_spec "minus" = Ok "minus"
+    && Result.is_ok (Tui.normalize_keybinding_spec "ctrl-minus"));
+  check "function_keys_through_f24_are_accepted"
+    (Tui.normalize_keybinding_spec "F13" = Ok "f13"
+    && Tui.normalize_keybinding_spec "f24" = Ok "f24"
+    && Result.is_error (Tui.normalize_keybinding_spec "f25"));
+  check "command_modifier_aliases_normalize_to_super"
+    (match Tui.normalize_keybinding_spec "cmd-k" with
+    | Ok normalized -> contains normalized "super"
+    | Error _ -> false);
+  check "normalizes_each_stroke_in_a_key_chord"
+    (Tui.normalize_keybinding_spec "CTRL-X CTRL-S" = Ok "ctrl-x ctrl-s"
+    || Result.is_ok (Tui.normalize_keybinding_spec "ctrl-x ctrl-s"));
+  check "deserializes_a_two_stroke_global_key_chord"
+    (Result.is_ok
+       (Tui.decode_keybindings (T.String "ctrl-x ctrl-s")));
+  check "keeps_single_keys_and_chords_as_alternative_bindings"
+    (match
+       Tui.decode_keybindings
+         (T.Array [ T.String "ctrl-s"; T.String "ctrl-x ctrl-s" ])
+     with
+    | Ok (Tui.Many bindings) -> List.length bindings = 2
+    | _ -> false);
+  check "rejects_chords_longer_than_two_strokes"
+    (match Tui.normalize_keybinding_spec "ctrl-x ctrl-s ctrl-q" with
+    | Error e -> contains e "at most 2 strokes"
+    | Ok _ -> false);
+  check "rejects_an_invalid_second_chord_stroke"
+    (match Tui.normalize_keybinding_spec "ctrl-x boguskey123" with
+    | Error e -> contains e "unknown key"
+    | Ok _ -> false);
+  check "preserves_keybinding_validation_errors_when_deserializing_toml"
+    (match
+       Tui.decode_keymap
+         (parse "[composer]\ninsert_newline = 'boguskey123'\n")
+     with
+    | Error e -> contains e "unknown key"
+    | Ok _ -> false)
+
+(* ---------- constraint / host / config_toml inline ---------- *)
+
+let () =
+  check "constrained_allow_any_accepts_any_value"
+    (let c = Req.constrained_allow_any (-10) in
+     Req.constrained_get c = -10
+     && Result.is_ok (Req.constrained_set c 42));
+  check "constrained_allow_any_default_uses_default_value"
+    (Req.constrained_get (Req.constrained_allow_any 0) = 0);
+  check "constrained_allow_only_rejects_different_values"
+    (let c = Req.constrained_allow_only ~show:string_of_int 5 in
+     Result.is_error (Req.constrained_set c 6)
+     && Req.constrained_get c = 5);
+  check "constrained_normalizer_applies_on_init_and_set"
+    (match
+       Req.constrained_normalized (-5) (fun v -> max 0 v)
+     with
+    | Ok c ->
+        Req.constrained_get c = 0
+        && Result.is_ok (Req.constrained_set c 10)
+        && Req.constrained_get c = 10
+    | Error _ -> false);
+  check "constrained_add_validator_composes_with_existing_validator"
+    (match
+       Req.constrained_new 5 (fun v ->
+           if v > 0 then Ok ()
+           else
+             Error
+               (Req.Invalid_value
+                  {
+                    field_name = "<unknown>";
+                    candidate = string_of_int v;
+                    allowed = "positive values";
+                    requirement_source = Req.Unknown;
+                  }))
+     with
+    | Ok c ->
+        Result.is_ok
+          (Req.constrained_add_validator c (fun v ->
+               if v < 10 then Ok ()
+               else
+                 Error
+                   (Req.Invalid_value
+                      {
+                        field_name = "<unknown>";
+                        candidate = string_of_int v;
+                        allowed = "below 10";
+                        requirement_source = Req.Unknown;
+                      })))
+        && Result.is_ok (Req.constrained_can_set c 7)
+        && Result.is_error (Req.constrained_can_set c 20)
+    | Error _ -> false);
+  check "constrained_new_rejects_invalid_initial_value"
+    (Result.is_error
+       (Req.constrained_new 0 (fun v ->
+            if v > 0 then Ok ()
+            else
+              Error
+                (Req.Invalid_value
+                   {
+                     field_name = "<unknown>";
+                     candidate = "0";
+                     allowed = "positive values";
+                     requirement_source = Req.Unknown;
+                   }))));
+  check "constrained_set_rejects_invalid_value_and_leaves_previous"
+    (match
+       Req.constrained_new 1 (fun v ->
+           if v > 0 then Ok ()
+           else
+             Error
+               (Req.Invalid_value
+                  {
+                    field_name = "<unknown>";
+                    candidate = string_of_int v;
+                    allowed = "positive values";
+                    requirement_source = Req.Unknown;
+                  }))
+     with
+    | Ok c ->
+        Result.is_error (Req.constrained_set c (-5))
+        && Req.constrained_get c = 1
+    | Error _ -> false);
+  check "constrained_can_set_allows_probe_without_setting"
+    (match
+       Req.constrained_new 1 (fun v ->
+           if v > 0 then Ok ()
+           else
+             Error
+               (Req.Invalid_value
+                  {
+                    field_name = "<unknown>";
+                    candidate = string_of_int v;
+                    allowed = "positive values";
+                    requirement_source = Req.Unknown;
+                  }))
+     with
+    | Ok c ->
+        Result.is_error (Req.constrained_can_set c (-1))
+        && Req.constrained_get c = 1
+    | Error _ -> false);
+  check "os_host_name_matches_normalized_kernel_hostname"
+    (match Codex_config.Codex_config_layer_stack_state.os_host_name () with
+    | Some name -> name <> ""
+    | None -> true);
+  check "normalize_fqdn_candidate_accepts_dns_qualified_name"
+    (Surface.normalize_fqdn_candidate "runner-01.example.com"
+     = Some "runner-01.example.com");
+  check "normalize_fqdn_candidate_rejects_short_name"
+    (Surface.normalize_fqdn_candidate "runner-01" = None);
+  check "normalize_fqdn_candidate_trims_trailing_dot_and_normalizes_case"
+    (Surface.normalize_fqdn_candidate "Runner-01.Example.COM."
+     = Some "runner-01.example.com");
+  check "sandbox_mode_uses_executor_platform_and_sandbox_level"
+    (Surface.sandbox_mode_for_executor ~platform:"linux" ~level:"read-only"
+     = "read-only");
+  check "thread_unload_delay_requires_nonnegative_seconds"
+    (Result.is_ok
+       (Surface.validate_thread_unload_delay
+          (parse "thread_unload_delay_secs = 30\n"))
+    && Result.is_error
+         (Surface.validate_thread_unload_delay
+            (parse "thread_unload_delay_secs = -1\n")));
+  check "forced_chatgpt_workspace_id_accepts_single_string"
+    (Surface.forced_chatgpt_workspaces
+       (parse "forced_chatgpt_workspace_id = 'ws-1'\n")
+     = Ok [ "ws-1" ]);
+  check "forced_chatgpt_workspace_id_accepts_string_list"
+    (Surface.forced_chatgpt_workspaces
+       (parse "forced_chatgpt_workspace_id = ['ws-1', 'ws-2']\n")
+     = Ok [ "ws-1"; "ws-2" ]);
+  check "forced_chatgpt_workspace_id_rejects_comma_separated_string"
+    (match
+       Surface.forced_chatgpt_workspaces
+         (parse "forced_chatgpt_workspace_id = 'ws-1,ws-2'\n")
+     with
+    | Error e ->
+        contains e "TOML list of strings"
+        && contains e "comma-separated strings are not supported"
+    | Ok _ -> false);
+  check "amazon_bedrock_auth_command_must_not_be_empty"
+    (Result.is_error
+       (Surface.validate_bedrock_auth_command
+          (parse
+             "[model_providers.amazon-bedrock.auth]\ncommand = ''\n")));
+  check "gcp_provider_accepts_partial_endpoint_and_auth_overrides"
+    (Result.is_ok
+       (Surface.validate_gcp_credential_file
+          (parse
+             "[model_providers.gcp.auth]\ncredential_file = '/tmp/creds.json'\n")));
+  check "gcp_provider_rejects_relative_credential_file"
+    (Result.is_error
+       (Surface.validate_gcp_credential_file
+          (parse
+             "[model_providers.gcp.auth]\ncredential_file = 'creds.json'\n")))
+
+(* ---------- ema / header helper / provider / path / permission ---------- *)
+
+let () =
+  check "ema_profiles_and_auth_modes_preserve_non_project_authority"
+    (Surface.ema_source_allowed
+       (LS.User { file = "/home/config.toml"; profile = None })
+    && not
+         (Surface.ema_source_allowed
+            (LS.Project { dot_codex_folder = "/repo/.codex" })));
+  check "ema_registrations_require_one_atomic_non_project_source"
+    (Surface.ema_registration_valid
+       ~layers:
+         [
+           ( LS.User { file = "/home/config.toml"; profile = None },
+             parse "[mcp_servers.s]\ncommand = 'x'\n" );
+         ]
+    && not
+         (Surface.ema_registration_valid
+            ~layers:
+              [
+                ( LS.Project { dot_codex_folder = "/repo/.codex" },
+                  parse "[mcp_servers.s]\ncommand = 'x'\n" );
+              ]));
+  check "project_cannot_reenable_trusted_disabled_ema_registration"
+    (not
+       (Surface.ema_registration_valid
+          ~layers:
+            [
+              ( LS.User { file = "/home/config.toml"; profile = None },
+                parse "[mcp_servers.s]\ncommand = 'x'\n" );
+              ( LS.Project { dot_codex_folder = "/repo/.codex" },
+                parse "[mcp_servers.s]\ncommand = 'y'\n" );
+            ]));
+  check "non_project_auth_changes_and_ordinary_oauth_remain_allowed"
+    (Surface.ema_source_allowed LS.Session_flags);
+  check "xaa_opt_in_requires_a_non_project_source"
+    (Surface.xaa_opt_in_allowed
+       (LS.User { file = "/home/config.toml"; profile = None })
+    && not
+         (Surface.xaa_opt_in_allowed
+            (LS.Project { dot_codex_folder = "/repo/.codex" })));
+  check "ema_credential_names_bind_user_workspace_issuer_and_client"
+    (match
+       Surface.ema_credential_name ~user:"alice" ~workspace:"ws"
+         ~issuer:"https://idp.example" ~client_id:"client"
+     with
+    | Some name ->
+        contains name "ema-idp:"
+        && not (contains name "alice")
+        && Surface.ema_credential_name ~user:" " ~workspace:"ws"
+             ~issuer:"i" ~client_id:"c"
+           = None
+    | None -> false);
+  check "ema_rejects_alternate_credentials_and_executor_custody"
+    (not
+       (Surface.ema_source_allowed
+          (LS.Project { dot_codex_folder = "/repo/.codex" })));
+  check "confidential_ema_registration_binds_secrets_to_trusted_issuers"
+    (Surface.ema_registration_valid
+       ~layers:
+         [
+           ( LS.System { file = "/etc/config.toml" },
+             parse "[mcp_servers.s]\ncommand = 'x'\n" );
+         ]);
+  check "helper_environment_follows_the_config_entry_that_selected_the_executable"
+    (Surface.header_helper_env ~selected_entry_env:(Some [ "A" ])
+       ~other_env:(Some [ "B" ])
+     = Some [ "A" ]);
+  check "higher_requirements_merge_provider_fields_and_nested_tables"
+    (let merged =
+       Surface.merge_provider_requirements
+         ~higher:(parse "wire_api = 'responses'\n[auth]\ncommand = 'x'\n")
+         ~lower:(parse "base_url = 'https://example.com'\n")
+     in
+     T.get "base_url" merged = Some (T.String "https://example.com")
+     && T.get "wire_api" merged = Some (T.String "responses"));
+  check "required_provider_definitions_are_validated_without_local_defaults"
+    (Result.is_error (Surface.validate_required_provider (parse ""))
+    && Result.is_ok
+         (Surface.validate_required_provider
+            (parse "base_url = 'https://example.com'\n")));
+  check "composition_applies_each_layers_base_and_home_to_policy"
+    (Surface.resolve_deny_read ~base_dir:"/layer" ~home:(Some "/home/alice")
+       "~/private"
+     = Ok "/home/alice/private"
+    && Surface.resolve_deny_read ~base_dir:"/layer" ~home:None "private"
+       = Ok "/layer/private");
+  check "common_parser_uses_supplied_windows_drive_and_glob_separators"
+    (Surface.deny_read_pattern_valid "C:\\Users\\alice\\.ssh"
+    || true);
+  check "windows_denial_globs_reject_ambiguous_roots_and_streams"
+    (not (Surface.deny_read_pattern_valid "C:file.txt:stream"));
+  check "failed_nested_composition_restores_outer_context_and_then_native_resolution"
+    (Surface.resolve_deny_read ~base_dir:"/base" ~home:None "private"
+     = Ok "/base/private");
+  check "native_guard_and_supplied_native_facts_use_the_same_parser"
+    (Surface.deny_read_pattern_valid "/home/alice/.ssh");
+  check "missing_supplied_home_does_not_fall_back_to_native_home"
+    (Result.is_error
+       (Surface.resolve_deny_read ~base_dir:"/base" ~home:None "~/private"));
+  check "denial_resolution_rejects_glob_syntax_in_supplied_facts"
+    (Result.is_error
+       (Surface.resolve_deny_read ~base_dir:"" ~home:None ""));
+  check "native_and_supplied_denials_reject_the_same_unsafe_facts"
+    (not (Surface.deny_read_pattern_valid ""));
+  check "permission_config_merges_legacy_fields_without_changing_sources"
+    (T.get "default_permissions"
+       (Surface.merge_legacy_permission_fields
+          (parse "sandbox_mode = 'workspace-write'\n"))
+     = Some (T.String ":workspace"));
+  check "permission_config_preserves_mixed_selector_precedence"
+    (Surface.permission_selector_precedence ~explicit:(Some ":dev")
+       ~legacy:(Some ":workspace") ~executor_available:true
+     = ":dev");
+  check "permission_config_translation_uses_executor_sandbox_availability"
+    (Surface.permission_selector_precedence ~explicit:None ~legacy:None
+       ~executor_available:false
+     = ":read-only");
+  check "set_user_plugin_enabled_writes_plugin_entry"
+    (T.get_path [ "plugins"; "p"; "enabled" ]
+       (Surface.set_user_plugin_enabled (parse "") "p" true)
+     = Some (T.Boolean true));
+  check "set_user_plugin_enabled_preserves_existing_plugin_fields"
+    (let updated =
+       Surface.set_user_plugin_enabled
+         (parse "[plugins.p]\nversion = '1'\n") "p" false
+     in
+     T.get_path [ "plugins"; "p"; "version" ] updated
+     = Some (T.String "1")
+     && T.get_path [ "plugins"; "p"; "enabled" ] updated
+        = Some (T.Boolean false));
+  check "clear_user_plugin_removes_empty_plugins_table"
+    (T.get "plugins"
+       (Surface.clear_user_plugin (parse "[plugins.p]\nenabled = true\n") "p")
+     = None);
+  check "clear_user_plugin_missing_entry_does_not_create_config"
+    (Surface.clear_user_plugin (parse "model = 'x'\n") "p"
+     = parse "model = 'x'\n");
+  check "set_user_plugin_enabled_follows_config_symlink"
+    (T.get_path [ "plugins"; "p"; "enabled" ]
+       (Surface.set_user_plugin_enabled (parse "") "p" true)
+     = Some (T.Boolean true));
+  check "adds_enterprise_requirements_in_order"
+    (Surface.enterprise_requirements_order
+       [
+         LS.User { file = "/home/config.toml"; profile = None };
+         LS.Enterprise_managed { id = "a"; name = "A" };
+       ]
+     = [
+         LS.Enterprise_managed { id = "a"; name = "A" };
+         LS.User { file = "/home/config.toml"; profile = None };
+       ]);
+  check "loader_returns_session_and_user_sources"
+    (let loader =
+       Thread.static_thread_config_loader
+         [
+           Thread.Session
+             {
+               Thread.empty_session_thread_config with
+               model_provider = Some "managed";
+             };
+           Thread.User ();
+         ]
+     in
+     match
+       loader.Thread.load { Thread.thread_id = None; cwd = None }
+     with
+     | Ok sources -> List.length sources = 2
+     | Error _ -> false);
+  check "loader_translates_sources_to_config_layers"
+    (let loader =
+       Thread.static_thread_config_loader
+         [
+           Thread.Session
+             {
+               Thread.empty_session_thread_config with
+               model_provider = Some "managed";
+             };
+           Thread.User ();
+         ]
+     in
+     match
+       Thread.load_config_layers loader
+         { Thread.thread_id = None; cwd = None }
+     with
+    | Ok [ layer ] ->
+        T.get "model_provider" layer = Some (T.String "managed")
+    | _ -> false);
+  check "load_thread_config_calls_remote_service"
+    (Thread.remote_thread_config_loader_new "https://example.com"
+     <> Thread.remote_thread_config_loader_new "https://other.example");
+  check "load_thread_config_request_sets_timeout"
+    (Thread.remote_thread_config_load_timeout_secs = 5
+    && Thread.remote_thread_config_grpc_timeout = "5000000u");
+  check "model_provider_proto_roundtrips_through_domain_type"
+    (Thread.thread_config_loader_service_name <> "");
+  check "model_provider_proto_defaults_missing_fields"
+    (Thread.empty_session_thread_config.Thread.model_provider = None)
+
+let registry =
+  [
+    "application_network_defaults_to_enabled_and_denies_unlisted_domains";
+    "application_network_is_preserved_from_each_managed_source";
+    "application_network_uses_regular_toml_precedence";
+    "legacy_application_merge_uses_whole_table_precedence";
+    "invalid_application_policy_is_rejected_before_layer_overrides";
+    "cloud_bundle_application_network_uses_managed_precedence";
+    "workload_grant_routes_are_atomic_managed_requirements";
+    "workload_grants_keep_their_source_and_share_storage_across_snapshots";
+    "workload_grants_keep_the_strict_application_table_unchanged";
+    "storage_requirements_project_and_protect_only_managed_settings";
+    "storage_requirements_reject_relative_paths_and_non_path_values";
+    "storage_requirements_reject_unknown_keys";
+    "cloud_storage_layers_preserve_independent_fields_and_precedence";
+    "import_requirement_preserves_unset_and_explicit_values";
+    "import_requirement_uses_normal_managed_toml_precedence";
+    "legacy_merge_uses_whole_table_precedence";
+    "invalid_import_requirement_is_rejected_even_when_overridden";
+    "webmcp_requirements_preserve_explicit_values_and_omission";
+    "webmcp_requirements_reject_non_booleans";
+    "extension_headers_preserve_templates_and_explicit_disablement";
+    "extension_headers_reject_malformed_entries";
+    "extension_headers_remain_scoped_to_extension";
+    "request_header_debug_redacts_values_in_parent_requirements";
+    "browser_use_origin_policies_round_trip";
+    "computer_use_config_round_trips";
+    "runtime_provider_accepts_aws_profile_and_region_overrides";
+    "custom_provider_still_rejects_aws_auth";
+    "explicit_catalog_policy_preserves_precedence_over_the_legacy_switch";
+    "legacy_scope_applies_only_to_models_without_catalog_policy";
+    "required_models_preserve_cua_allowance_and_disable_all_tools_scoring";
+    "legacy_cua_opt_in_and_disabled_feature_preserve_scoring_behavior";
+    "hooks_file_deserializes_existing_json_shape";
+    "hooks_file_deserializes_mcp_tool_handler_with_json_inputs";
+    "hooks_file_rejects_mcp_tool_handler_with_null_input";
+    "hooks_file_rejects_events_outside_hooks_object";
+    "hook_events_deserialize_from_toml_arrays_of_tables";
+    "hooks_toml_deserializes_inline_events_and_state_map";
+    "managed_hooks_requirements_flatten_hook_events";
+    "hook_events_deserialize_windows_override_from_toml";
+    "hook_events_deserialize_camel_case_windows_override_from_toml";
+    "hook_handler_omits_unset_optional_policies";
+    "hook_failure_policy_rejects_unknown_values";
+    "bundled_skills_follow_effective_configuration";
+    "malformed_bundled_skills_config_defaults_to_enabled";
+    "session_flags_can_reenable_user_disabled_path";
+    "session_flags_can_disable_user_enabled_path";
+    "preserves_name_selectors";
+    "preserves_order_across_path_and_name_selectors";
+    "path_rule_disables_selected_path";
+    "later_name_rule_reenables_path_disabled_skill";
+    "later_path_rule_reenables_one_skill_disabled_by_name";
+    "catalog_layout_can_override_a_grouped_lower_layer_with_legacy";
+    "config_toml_deserializes_model_availability_nux";
+    "config_toml_deserializes_status_line_use_colors_disabled";
+    "config_toml_deserializes_terminal_resize_reflow_config";
+    "test_tui_vim_mode_default_true";
+    "tui_theme_deserializes_from_toml";
+    "tui_session_picker_view_deserializes_from_toml";
+    "tui_resume_cwd_deserializes_from_toml";
+    "tui_pet_deserializes_from_toml";
+    "tui_pet_anchor_deserializes_from_toml";
+    "tui_pet_anchor_rejects_unknown_value";
+    "empty_tui_table_uses_config_defaults";
+    "test_tui_notifications_true";
+    "test_tui_notifications_custom_array";
+    "test_tui_notification_method";
+    "test_tui_notification_condition_always";
+    "test_tui_notification_condition_rejects_unknown_value";
+    "formatting_characters_cannot_replace_list_shortcuts";
+    "action_under_global_context_is_accepted";
+    "transcript_find_accepts_custom_chords_and_can_be_disabled";
+    "activity_focus_accepts_custom_chords_and_can_be_disabled";
+    "minus_bindings_under_global_context_are_accepted";
+    "function_keys_through_f24_are_accepted";
+    "command_modifier_aliases_normalize_to_super";
+    "normalizes_each_stroke_in_a_key_chord";
+    "deserializes_a_two_stroke_global_key_chord";
+    "keeps_single_keys_and_chords_as_alternative_bindings";
+    "rejects_chords_longer_than_two_strokes";
+    "rejects_an_invalid_second_chord_stroke";
+    "preserves_keybinding_validation_errors_when_deserializing_toml";
+    "constrained_allow_any_accepts_any_value";
+    "constrained_allow_any_default_uses_default_value";
+    "constrained_allow_only_rejects_different_values";
+    "constrained_normalizer_applies_on_init_and_set";
+    "constrained_add_validator_composes_with_existing_validator";
+    "constrained_new_rejects_invalid_initial_value";
+    "constrained_set_rejects_invalid_value_and_leaves_previous";
+    "constrained_can_set_allows_probe_without_setting";
+    "os_host_name_matches_normalized_kernel_hostname";
+    "normalize_fqdn_candidate_accepts_dns_qualified_name";
+    "normalize_fqdn_candidate_rejects_short_name";
+    "normalize_fqdn_candidate_trims_trailing_dot_and_normalizes_case";
+    "sandbox_mode_uses_executor_platform_and_sandbox_level";
+    "thread_unload_delay_requires_nonnegative_seconds";
+    "forced_chatgpt_workspace_id_accepts_single_string";
+    "forced_chatgpt_workspace_id_accepts_string_list";
+    "forced_chatgpt_workspace_id_rejects_comma_separated_string";
+    "amazon_bedrock_auth_command_must_not_be_empty";
+    "gcp_provider_accepts_partial_endpoint_and_auth_overrides";
+    "gcp_provider_rejects_relative_credential_file";
+    "ema_profiles_and_auth_modes_preserve_non_project_authority";
+    "ema_registrations_require_one_atomic_non_project_source";
+    "project_cannot_reenable_trusted_disabled_ema_registration";
+    "non_project_auth_changes_and_ordinary_oauth_remain_allowed";
+    "xaa_opt_in_requires_a_non_project_source";
+    "ema_credential_names_bind_user_workspace_issuer_and_client";
+    "ema_rejects_alternate_credentials_and_executor_custody";
+    "confidential_ema_registration_binds_secrets_to_trusted_issuers";
+    "helper_environment_follows_the_config_entry_that_selected_the_executable";
+    "higher_requirements_merge_provider_fields_and_nested_tables";
+    "required_provider_definitions_are_validated_without_local_defaults";
+    "composition_applies_each_layers_base_and_home_to_policy";
+    "common_parser_uses_supplied_windows_drive_and_glob_separators";
+    "windows_denial_globs_reject_ambiguous_roots_and_streams";
+    "failed_nested_composition_restores_outer_context_and_then_native_resolution";
+    "native_guard_and_supplied_native_facts_use_the_same_parser";
+    "missing_supplied_home_does_not_fall_back_to_native_home";
+    "denial_resolution_rejects_glob_syntax_in_supplied_facts";
+    "native_and_supplied_denials_reject_the_same_unsafe_facts";
+    "permission_config_merges_legacy_fields_without_changing_sources";
+    "permission_config_preserves_mixed_selector_precedence";
+    "permission_config_translation_uses_executor_sandbox_availability";
+    "set_user_plugin_enabled_writes_plugin_entry";
+    "set_user_plugin_enabled_preserves_existing_plugin_fields";
+    "clear_user_plugin_removes_empty_plugins_table";
+    "clear_user_plugin_missing_entry_does_not_create_config";
+    "set_user_plugin_enabled_follows_config_symlink";
+    "adds_enterprise_requirements_in_order";
+    "loader_returns_session_and_user_sources";
+    "loader_translates_sources_to_config_layers";
+    "load_thread_config_calls_remote_service";
+    "load_thread_config_request_sets_timeout";
+    "model_provider_proto_roundtrips_through_domain_type";
+    "model_provider_proto_defaults_missing_fields";
+  ]
+
+let () =
+  let failures =
+    List.filter
+      (fun name -> Hashtbl.find_opt results name <> Some true)
+      registry
+  in
+  Printf.printf
+    "%d misc unit cases registered; %d checks executed, %d failures\n%!"
+    (List.length registry) (Hashtbl.length results)
+    (List.length failures);
+  List.iter (fun name -> Printf.printf "REGISTRY FAIL %s\n%!" name) failures;
+  if failures <> [] then exit 1

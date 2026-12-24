@@ -1,0 +1,1538 @@
+(* Typed ConfigRequirementsToml surface transcription (completeness
+   round, user redirect 2026-12-24: copy complete first).
+
+   Upstream correspondence (52baeae): config/src/config_requirements.rs
+   (ConfigRequirementsToml field set + aliases, is_empty, merge_unset_fields,
+   into_toml, merge_app_requirements_descending, constrained construction
+   defaults for approval/reviewer/sandbox/web-search/windows, otel exact
+   projection), application_requirements.rs, application_storage_requirements.rs,
+   in_app_browser_requirements.rs, browser_computer_use_requirements.rs,
+   workspace_announcements.rs, mcp_requirements.rs (identity/matcher),
+   requirements_exec_policy.rs.  Table-based: the raw TOML table is the
+   lossless carrier, as in Codex_config_requirements; this module adds the
+   typed validation / emptiness / sourced-merge semantics that were only
+   shallow there. *)
+
+module T = Codex_toml
+module Req = Codex_config_requirements
+module Tui = Codex_config_tui
+
+type source = Req.requirement_source
+
+let entries_of = function T.Table entries -> entries | _ -> []
+let get key value = T.get key value
+let is_table = function T.Table _ -> true | _ -> false
+
+let string_of_value = function T.String s -> Some s | _ -> None
+let bool_of_value = function T.Boolean b -> Some b | _ -> None
+
+let string_list_of_value = function
+  | T.Array xs ->
+      if List.for_all (function T.String _ -> true | _ -> false) xs then
+        Some (List.filter_map string_of_value xs)
+      else None
+  | _ -> None
+
+let blank s = String.trim s = ""
+
+(* Canonical field names; serde aliases: features = feature_requirements,
+   network_proxy / experimental_network = network. *)
+let canonical_field = function
+  | "features" -> "feature_requirements"
+  | "network_proxy" | "experimental_network" -> "network"
+  | other -> other
+
+let requirements_fields =
+  Req.config_requirements_toml_fields
+  @ [ "features"; "network_proxy"; "experimental_network" ]
+
+let bool_fields =
+  [
+    "unsafe_enforce_sqlite_journal_mode";
+    "check_for_update_on_startup";
+    "allow_login_shell";
+    "allow_managed_hooks_only";
+    "allow_browser_and_computer_use";
+    "allow_appshots";
+    "allow_local";
+    "allow_remote_control";
+  ]
+
+let string_fields =
+  [
+    "cli_auth_credentials_store";
+    "chatgpt_base_url";
+    "sqlite_home";
+    "log_dir";
+    "model_catalog_json";
+    "model_provider";
+    "default_permissions";
+    "enforce_residency";
+    "additional_developer_instructions";
+    "guardian_policy_config";
+    "guardian_extra_policy";
+  ]
+
+let string_list_fields =
+  [
+    "allowed_login_methods";
+    "allowed_chatgpt_workspaces";
+    "allowed_model_providers";
+  ]
+
+let approval_policies =
+  [ "untrusted"; "on-failure"; "on-request"; "never"; "granular" ]
+
+let approvals_reviewers = [ "user"; "auto_review"; "guardian_subagent" ]
+let sandbox_modes =
+  [ "read-only"; "workspace-write"; "danger-full-access"; "external-sandbox" ]
+
+let web_search_modes = [ "disabled"; "cached"; "indexed"; "live" ]
+let windows_implementations = [ "elevated"; "unelevated" ]
+let allow_deny = [ "allow"; "deny" ]
+
+let err fmt = Printf.ksprintf (fun s -> Error s) fmt
+
+let validate_enum_list field allowed value =
+  match string_list_of_value value with
+  | None -> err "invalid type for `%s`, expected a list of strings" field
+  | Some xs -> (
+      match List.find_opt (fun x -> not (List.mem x allowed)) xs with
+      | Some bad -> err "unknown variant `%s` for `%s`" bad field
+      | None -> Ok ())
+
+let validate_unknown_fields ~context allowed value =
+  match
+    List.find_opt (fun (k, _) -> not (List.mem k allowed)) (entries_of value)
+  with
+  | Some (k, _) -> err "unknown field `%s` in %s" k context
+  | None -> Ok ()
+
+let ( let* ) = Result.bind
+
+let validate_workspace_announcements value =
+  match value with
+  | T.Array items ->
+      let rec go index ids = function
+        | [] -> Ok ()
+        | item :: rest ->
+            if not (is_table item) then
+              err
+                "workspace_announcements[%d] must be a table with id and \
+                 message"
+                index
+            else
+              let id = Option.bind (get "id" item) string_of_value in
+              let message =
+                Option.bind (get "message" item) string_of_value
+              in
+              (match (id, message) with
+              | None, _ ->
+                  err "workspace_announcements[%d].id must be a string" index
+              | _, None ->
+                  err "workspace_announcements[%d].message must be a string"
+                    index
+              | Some id, Some message ->
+                  if blank id || List.mem id ids then
+                    err
+                      "workspace_announcements[%d].id must be nonblank and \
+                       unique"
+                      index
+                  else
+                    let check_label field max_chars text =
+                      match text with
+                      | None -> Ok ()
+                      | Some text ->
+                          if
+                            blank text
+                            || Tui.char_count text > max_chars
+                          then
+                            err
+                              "workspace_announcements[%d].%s must be \
+                               nonblank and at most %d characters"
+                              index field max_chars
+                          else Ok ()
+                    in
+                    let label field =
+                      match get field item with
+                      | None -> Ok None
+                      | Some (T.String s) -> Ok (Some s)
+                      | Some _ ->
+                          err
+                            "workspace_announcements[%d].%s must be a string"
+                            index field
+                    in
+                    let* () =
+                      check_label "message" Tui.max_announcement_message_chars
+                        (Some message)
+                    in
+                    let* title = label "title" in
+                    let* () =
+                      check_label "title" Tui.max_announcement_label_chars
+                        title
+                    in
+                    let* button = label "button_label" in
+                    let* () =
+                      check_label "button_label"
+                        Tui.max_announcement_label_chars button
+                    in
+                    go (index + 1) (id :: ids) rest)
+      in
+      go 0 [] items
+  | _ -> err "invalid type for `workspace_announcements`, expected a list"
+
+let validate_remote_sandbox_config value =
+  match value with
+  | T.Array items ->
+      List.fold_left
+        (fun acc item ->
+          let* () = acc in
+          match get "hostname_patterns" item with
+          | Some (T.String _) ->
+              err "invalid type: string, expected a sequence for \
+                   `hostname_patterns`"
+          | Some patterns -> (
+              match string_list_of_value patterns with
+              | None ->
+                  err "invalid type for `hostname_patterns`, expected a list"
+              | Some _ -> (
+                  match get "allowed_sandbox_modes" item with
+                  | Some modes ->
+                      validate_enum_list "allowed_sandbox_modes" sandbox_modes
+                        modes
+                  | None ->
+                      err "missing field `allowed_sandbox_modes` in \
+                           remote_sandbox_config"))
+          | None -> err "missing field `hostname_patterns` in remote_sandbox_config")
+        (Ok ()) items
+  | _ -> err "invalid type for `remote_sandbox_config`, expected a list"
+
+let validate_application_network value =
+  let* () =
+    validate_unknown_fields ~context:"application.network"
+      [ "enabled"; "domains" ] value
+  in
+  let* () =
+    match get "enabled" value with
+    | None | Some (T.Boolean _) -> Ok ()
+    | Some _ -> err "invalid type for `application.network.enabled`"
+  in
+  match get "domains" value with
+  | None -> Ok ()
+  | Some domains ->
+      let seen = ref [] in
+      List.fold_left
+        (fun acc (domain, permission) ->
+          let* () = acc in
+          let normalized =
+            let d = String.lowercase_ascii domain in
+            if d <> "" && d.[String.length d - 1] = '.' then
+              String.sub d 0 (String.length d - 1)
+            else d
+          in
+          let label_ok label =
+            label <> "" && String.length label <= 63
+            && label.[0] <> '-'
+            && label.[String.length label - 1] <> '-'
+            && String.for_all
+                 (fun c ->
+                   (c >= 'a' && c <= 'z')
+                   || (c >= '0' && c <= '9')
+                   || c = '-')
+                 label
+          in
+          if
+            String.length normalized > 253
+            || not
+                 (List.for_all label_ok
+                    (String.split_on_char '.' normalized))
+          then
+            err
+              "application.network.domains requires exact ASCII domain \
+               names without URLs, ports, or wildcards"
+          else if List.mem normalized !seen then
+            err
+              "duplicate application.network domain after normalization: %S"
+              domain
+          else (
+            seen := normalized :: !seen;
+            match permission with
+            | T.String ("allow" | "deny") -> Ok ()
+            | _ ->
+                err "unknown variant for `application.network.domains.%s`"
+                  domain))
+        (Ok ()) (entries_of domains)
+
+let validate_application value =
+  let* () =
+    validate_unknown_fields ~context:"application" [ "network"; "storage" ]
+      value
+  in
+  let* () =
+    match get "network" value with
+    | None -> Ok ()
+    | Some network -> validate_application_network network
+  in
+  match get "storage" value with
+  | None -> Ok ()
+  | Some storage ->
+      let* () =
+        validate_unknown_fields ~context:"application.storage"
+          [ "default_project_parent"; "projectless_workspace_root" ] storage
+      in
+      List.fold_left
+        (fun acc (key, path) ->
+          let* () = acc in
+          match path with
+          | T.String s when s <> "" && s.[0] = '/' -> Ok ()
+          | T.String _ ->
+              err
+                "application.storage.%s must be an absolute path" key
+          | _ -> err "invalid type for `application.storage.%s`" key)
+        (Ok ()) (entries_of storage)
+
+let validate_origin_policy context value =
+  let fields =
+    [
+      "access";
+      "downloads";
+      "uploads";
+      "full_cdp_access";
+      "auto_review";
+      "persistent_approval";
+      "access_approval_lifetime";
+    ]
+  in
+  let* () = validate_unknown_fields ~context fields value in
+  List.fold_left
+    (fun acc (key, v) ->
+      let* () = acc in
+      match key with
+      | "persistent_approval" -> (
+          match v with
+          | T.Boolean _ -> Ok ()
+          | _ -> err "invalid type for `%s.%s`" context key)
+      | "access_approval_lifetime" -> (
+          match v with
+          | T.String ("turn" | "thread") -> Ok ()
+          | _ -> err "unknown variant for `%s.%s`" context key)
+      | _ -> (
+          match v with
+          | T.String s when List.mem s allow_deny -> Ok ()
+          | _ -> err "unknown variant for `%s.%s`" context key))
+    (Ok ()) (entries_of value)
+
+let validate_browser_use value =
+  let fields =
+    [
+      "extension";
+      "allow_webmcp";
+      "bypass_network_sandbox_policy";
+      "allow_history_access";
+      "disable_auto_review";
+      "allow_global_persistent_approval";
+      "default_origin_policy";
+      "origins";
+    ]
+  in
+  let* () =
+    validate_unknown_fields ~context:"browser_use" fields value
+  in
+  let* () =
+    List.fold_left
+      (fun acc key ->
+        let* () = acc in
+        match get key value with
+        | None | Some (T.Boolean _) -> Ok ()
+        | Some _ -> err "invalid type for `browser_use.%s`, expected a boolean" key)
+      (Ok ())
+      [
+        "allow_webmcp";
+        "bypass_network_sandbox_policy";
+        "allow_history_access";
+        "disable_auto_review";
+        "allow_global_persistent_approval";
+      ]
+  in
+  let* () =
+    match get "default_origin_policy" value with
+    | None -> Ok ()
+    | Some policy ->
+        validate_origin_policy "browser_use.default_origin_policy" policy
+  in
+  let* () =
+    match get "origins" value with
+    | None -> Ok ()
+    | Some origins ->
+        List.fold_left
+          (fun acc (origin, policy) ->
+            let* () = acc in
+            validate_origin_policy ("browser_use.origins." ^ origin) policy)
+          (Ok ()) (entries_of origins)
+  in
+  match get "extension" value with
+  | None -> Ok ()
+  | Some extension ->
+      (* extension headers: list of {name, value} string pairs *)
+      let headers = get "request_headers" extension in
+      (match headers with
+      | None -> Ok ()
+      | Some (T.Array items) ->
+          List.fold_left
+            (fun acc item ->
+              let* () = acc in
+              match (get "name" item, get "value" item) with
+              | Some (T.String name), Some (T.String _) when name <> "" ->
+                  Ok ()
+              | _ ->
+                  err
+                    "browser_use.extension.request_headers entries require \
+                     nonempty name and string value")
+            (Ok ()) items
+      | Some _ ->
+          err "invalid type for `browser_use.extension.request_headers`")
+
+let validate_computer_use value =
+  let* () =
+    validate_unknown_fields ~context:"computer_use"
+      [
+        "allow_locked_computer_use";
+        "allow_persistent_approval";
+        "default_app_access";
+        "macos";
+        "windows";
+      ]
+      value
+  in
+  let* () =
+    match get "default_app_access" value with
+    | None | Some (T.String ("allow" | "deny")) -> Ok ()
+    | Some _ -> err "unknown variant for `computer_use.default_app_access`"
+  in
+  let check_map context table =
+    List.fold_left
+      (fun acc (key, v) ->
+        let* () = acc in
+        match v with
+        | T.String ("allow" | "deny") -> Ok ()
+        | _ -> err "unknown variant for `%s.%s`" context key)
+      (Ok ()) (entries_of table)
+  in
+  let* () =
+    match get "macos" value with
+    | Some macos -> (
+        match get "bundle_ids" macos with
+        | Some ids -> check_map "computer_use.macos.bundle_ids" ids
+        | None -> Ok ())
+    | None -> Ok ()
+  in
+  match get "windows" value with
+  | None -> Ok ()
+  | Some windows ->
+      let* () =
+        match get "aumids" windows with
+        | Some ids -> check_map "computer_use.windows.aumids" ids
+        | None -> Ok ()
+      in
+      (match get "exes" windows with
+      | None -> Ok ()
+      | Some (T.Array items) ->
+          List.fold_left
+            (fun acc item ->
+              let* () = acc in
+              match
+                ( get "publisher_name" item,
+                  get "product_name" item,
+                  get "access" item )
+              with
+              | Some (T.String _), Some (T.String _), Some (T.String ("allow" | "deny")) ->
+                  Ok ()
+              | _ ->
+                  err
+                    "computer_use.windows.exes entries require \
+                     publisher_name, product_name and access")
+            (Ok ()) items
+      | Some _ -> err "invalid type for `computer_use.windows.exes`")
+
+let validate_apps value =
+  List.fold_left
+    (fun acc (app_id, app) ->
+      let* () = acc in
+      let* () =
+        validate_unknown_fields
+          ~context:("apps." ^ app_id)
+          [ "enabled"; "tools" ] app
+      in
+      let* () =
+        match get "enabled" app with
+        | None | Some (T.Boolean _) -> Ok ()
+        | Some _ -> err "invalid type for `apps.%s.enabled`" app_id
+      in
+      match get "tools" app with
+      | None -> Ok ()
+      | Some tools ->
+          List.fold_left
+            (fun acc (tool_name, tool) ->
+              let* () = acc in
+              let* () =
+                validate_unknown_fields
+                  ~context:("apps." ^ app_id ^ ".tools." ^ tool_name)
+                  [ "approval_mode"; "analytics_result_source" ] tool
+              in
+              match get "analytics_result_source" tool with
+              | None -> Ok ()
+              | Some source ->
+                  let* () =
+                    validate_unknown_fields
+                      ~context:"analytics_result_source"
+                      [ "format"; "type" ] source
+                  in
+                  (match (get "format" source, get "type" source) with
+                  | Some (T.String _), Some (T.String _) -> Ok ()
+                  | _ ->
+                      err
+                        "analytics_result_source requires format and type"))
+            (Ok ()) (entries_of tools))
+    (Ok ()) (entries_of value)
+
+let validate_feature_requirements value =
+  List.fold_left
+    (fun acc (key, v) ->
+      let* () = acc in
+      match v with
+      | T.Boolean _ -> Ok ()
+      | T.Table _ when key = "runtime_agent_instances" -> Ok ()
+      | _ ->
+          err "invalid type for `features.%s`, expected a boolean" key)
+    (Ok ()) (entries_of value)
+
+let validate_windows value =
+  let* () =
+    validate_unknown_fields ~context:"windows"
+      [ "allowed_sandbox_implementations"; "allow_mxc"; "require_mxc" ]
+      value
+  in
+  match get "allowed_sandbox_implementations" value with
+  | None -> Ok ()
+  | Some implementations ->
+      validate_enum_list "windows.allowed_sandbox_implementations"
+        windows_implementations implementations
+
+let validate_models value =
+  let* () =
+    validate_unknown_fields ~context:"models" [ "new_thread" ] value
+  in
+  match get "new_thread" value with
+  | None -> Ok ()
+  | Some new_thread ->
+      let* () =
+        validate_unknown_fields ~context:"models.new_thread"
+          [ "model"; "model_reasoning_effort"; "service_tier" ] new_thread
+      in
+      (match get "model_reasoning_effort" new_thread with
+      | None
+      | Some
+          (T.String
+             ("none" | "minimal" | "low" | "medium" | "high" | "xhigh"
+             | "max" | "ultra")) ->
+          Ok ()
+      | Some _ ->
+          err "unknown variant for `models.new_thread.model_reasoning_effort`")
+
+let validate_marketplaces value =
+  let* () =
+    validate_unknown_fields ~context:"marketplaces"
+      [ "restrict_to_allowed_sources"; "allowed_sources" ] value
+  in
+  match get "allowed_sources" value with
+  | None -> Ok ()
+  | Some (T.Array items) ->
+      List.fold_left
+        (fun acc item ->
+          let* () = acc in
+          validate_unknown_fields ~context:"marketplaces.allowed_sources"
+            [ "source"; "url"; "ref"; "host_pattern"; "path" ] item)
+        (Ok ()) items
+  | Some _ -> err "invalid type for `marketplaces.allowed_sources`"
+
+(* Full typed decode validation of one requirements table. *)
+let validate_requirements_toml raw =
+  match raw with
+  | T.Table entries ->
+      let* () =
+        match
+          List.find_opt
+            (fun (k, _) -> not (List.mem k requirements_fields))
+            entries
+        with
+        | Some (k, _) -> err "unknown field `%s` in requirements.toml" k
+        | None -> Ok ()
+      in
+      let* () =
+        if
+          List.mem_assoc "network_proxy" entries
+          && List.mem_assoc "experimental_network" entries
+        then
+          err
+            "duplicate field `network` in requirements.toml \
+             (network_proxy / experimental_network)"
+        else Ok ()
+      in
+      let* () =
+        if
+          List.mem_assoc "features" entries
+          && List.mem_assoc "feature_requirements" entries
+        then err "duplicate field `features` in requirements.toml"
+        else Ok ()
+      in
+      let* () = Req.validate_permissions_requirements raw in
+      List.fold_left
+        (fun acc (key, value) ->
+          let* () = acc in
+          match canonical_field key with
+          | k when List.mem k bool_fields -> (
+              match value with
+              | T.Boolean _ -> Ok ()
+              | _ -> err "invalid type for `%s`, expected a boolean" k)
+          | k when List.mem k string_fields -> (
+              match value with
+              | T.String _ -> Ok ()
+              | _ -> err "invalid type for `%s`, expected a string" k)
+          | k when List.mem k string_list_fields -> (
+              match string_list_of_value value with
+              | Some _ -> Ok ()
+              | None -> err "invalid type for `%s`, expected a list" k)
+          | "allowed_approval_policies" ->
+              (* granular table form also accepted upstream *)
+              (match value with
+              | T.Array items ->
+                  List.fold_left
+                    (fun acc item ->
+                      let* () = acc in
+                      match item with
+                      | T.String s when List.mem s approval_policies -> Ok ()
+                      | T.Table _ -> Ok ()
+                      | _ ->
+                          err
+                            "unknown variant for \
+                             `allowed_approval_policies`")
+                    (Ok ()) items
+              | _ -> err "invalid type for `allowed_approval_policies`")
+          | "allowed_approvals_reviewers" ->
+              validate_enum_list key approvals_reviewers value
+          | "allowed_sandbox_modes" ->
+              validate_enum_list key sandbox_modes value
+          | "allowed_web_search_modes" ->
+              validate_enum_list key web_search_modes value
+          | "allowed_permission_profiles" ->
+              List.fold_left
+                (fun acc (name, v) ->
+                  let* () = acc in
+                  match v with
+                  | T.Boolean _ -> Ok ()
+                  | _ ->
+                      err
+                        "invalid type for \
+                         `allowed_permission_profiles.%s`"
+                        name)
+                (Ok ()) (entries_of value)
+          | "remote_sandbox_config" -> validate_remote_sandbox_config value
+          | "workspace_announcements" ->
+              validate_workspace_announcements value
+          | "application" -> validate_application value
+          | "browser_use" -> validate_browser_use value
+          | "computer_use" -> validate_computer_use value
+          | "in_app_browser" ->
+              let* () =
+                validate_unknown_fields ~context:"in_app_browser"
+                  [ "allow_external_browser_settings_import" ] value
+              in
+              (match
+                 get "allow_external_browser_settings_import" value
+               with
+              | None | Some (T.Boolean _) -> Ok ()
+              | Some _ ->
+                  err
+                    "invalid type for \
+                     `in_app_browser.allow_external_browser_settings_import`, \
+                     expected a boolean")
+          | "windows" -> validate_windows value
+          | "feature_requirements" -> validate_feature_requirements value
+          | "apps" -> validate_apps value
+          | "models" -> validate_models value
+          | "marketplaces" -> validate_marketplaces value
+          | "auto_review" ->
+              validate_unknown_fields ~context:"auto_review"
+                [ "required_on_models"; "ignore_rules" ] value
+          | "feedback" ->
+              validate_unknown_fields ~context:"feedback" [ "enabled" ]
+                value
+          | _ -> Ok ())
+        (Ok ()) entries
+  | v ->
+      err "invalid type: %s, expected struct ConfigRequirementsToml"
+        (T.type_name v)
+
+let decode_typed ~source raw =
+  match validate_requirements_toml raw with
+  | Error _ as e -> e
+  | Ok () -> Req.decode_requirements ~source raw
+
+(* ---------- is_empty (semantic, not raw-table emptiness) ---------- *)
+
+let value_is_empty key value =
+  match (canonical_field key, value) with
+  | ("guardian_policy_config" | "guardian_extra_policy"), T.String s ->
+      blank s
+  | "otel", T.Table entries ->
+      List.for_all
+        (fun (k, v) ->
+          match k with
+          | "span_attributes" | "resource_attributes" -> entries_of v = []
+          | "tracestate" ->
+              List.for_all (fun (_, fields) -> entries_of fields = [])
+                (entries_of v)
+          | "tool_result" -> entries_of v = []
+          | _ -> false)
+        entries
+  | "apps", T.Table apps ->
+      List.for_all
+        (fun (_, app) ->
+          List.for_all
+            (fun (k, v) ->
+              match k with
+              | "tools" ->
+                  List.for_all
+                    (fun (_, tool) -> entries_of tool = [])
+                    (entries_of v)
+              | _ -> false)
+            (entries_of app))
+        apps
+  | "application", T.Table entries ->
+      List.for_all
+        (fun (k, v) ->
+          match k with
+          | "storage" -> entries_of v = []
+          | "network" -> false
+          | _ -> false)
+        entries
+  | "models", T.Table entries ->
+      List.for_all
+        (fun (_, v) -> entries_of v = [])
+        entries
+  | "feature_requirements", T.Table entries -> entries = []
+  | "windows", T.Table entries -> entries = []
+  | "browser_use", T.Table entries ->
+      List.for_all
+        (fun (k, v) ->
+          match k with
+          | "default_origin_policy" -> entries_of v = []
+          | "origins" ->
+              List.for_all (fun (_, p) -> entries_of p = []) (entries_of v)
+          | "extension" -> entries_of v = []
+          | _ -> false)
+        entries
+  | "computer_use", T.Table entries ->
+      List.for_all
+        (fun (k, v) ->
+          match k with
+          | "macos" | "windows" ->
+              List.for_all
+                (fun (_, sub) ->
+                  match sub with
+                  | T.Table fields -> fields = []
+                  | T.Array items -> items = []
+                  | _ -> false)
+                (entries_of v)
+          | _ -> false)
+        entries
+  | "in_app_browser", T.Table entries -> entries = []
+  | "marketplaces", T.Table entries ->
+      List.for_all
+        (fun (k, v) ->
+          match (k, v) with
+          | "allowed_sources", T.Array items -> items = []
+          | _ -> false)
+        entries
+  | "auto_review", T.Table entries ->
+      List.for_all
+        (fun (_, v) -> match v with T.Array items -> items = [] | _ -> false)
+        entries
+  | "hooks", T.Table entries ->
+      (* ManagedHooksRequirementsToml::is_empty: no dirs, no handlers *)
+      List.for_all
+        (fun (k, v) ->
+          match k with
+          | "managed_dir" | "windows_managed_dir" -> false
+          | _ -> ( match v with T.Array items -> items = [] | _ -> false))
+        entries
+  | "plugins", T.Table entries ->
+      List.for_all (fun (_, v) -> entries_of v = []) entries
+  | "model_providers", T.Table entries -> entries = []
+  | "workload_grants", T.Array _ -> false
+  | _, T.Table entries -> entries = []
+  | _ -> false
+
+let requirements_toml_is_empty raw =
+  List.for_all (fun (k, v) -> value_is_empty k v) (entries_of raw)
+
+(* ---------- sourced merge (merge_unset_fields / into_toml) ---------- *)
+
+type sourced_fields = (string * T.value * source) list
+
+let field_of sourced name =
+  List.find_map
+    (fun (k, v, s) -> if k = name then Some (v, s) else None)
+    sourced
+
+let merge_apps_descending base incoming =
+  let merge_app base_app incoming_app =
+    let enabled =
+      match (get "enabled" base_app, get "enabled" incoming_app) with
+      | Some (T.Boolean false), _ | _, Some (T.Boolean false) ->
+          Some (T.Boolean false)
+      | Some v, _ -> Some v
+      | None, v -> v
+    in
+    let tools =
+      let base_tools = entries_of (Option.value (get "tools" base_app) ~default:(T.Table [])) in
+      let incoming_tools =
+        entries_of (Option.value (get "tools" incoming_app) ~default:(T.Table []))
+      in
+      let merged =
+        List.fold_left
+          (fun acc (tool_name, incoming_tool) ->
+            let base_tool =
+              Option.value (List.assoc_opt tool_name acc) ~default:(T.Table [])
+            in
+            let fill key =
+              match (get key base_tool, get key incoming_tool) with
+              | Some v, _ -> Some v
+              | None, v -> v
+            in
+            let fields =
+              List.filter_map
+                (fun key ->
+                  Option.map (fun v -> (key, v)) (fill key))
+                [ "approval_mode"; "analytics_result_source" ]
+            in
+            (tool_name, T.Table fields)
+            :: List.filter (fun (k, _) -> k <> tool_name) acc)
+          base_tools incoming_tools
+      in
+      if merged = [] then None else Some (T.Table merged)
+    in
+    T.Table
+      (List.filter_map
+         (fun (k, v) -> Option.map (fun v -> (k, v)) v)
+         [ ("enabled", enabled); ("tools", tools) ])
+  in
+  let base_apps = entries_of base in
+  List.fold_left
+    (fun acc (app_id, incoming_app) ->
+      let base_app =
+        Option.value (List.assoc_opt app_id acc) ~default:(T.Table [])
+      in
+      (app_id, merge_app base_app incoming_app)
+      :: List.filter (fun (k, _) -> k <> app_id) acc)
+    base_apps (entries_of incoming)
+  |> fun apps -> T.Table apps
+
+(* merge_unset_fields: fill missing fields from [other] with [source];
+   blank guardian policies are dropped; auto_review unions required
+   models and fills ignore_rules (composite source on contribution);
+   apps merge descending; permissions.network is split out. *)
+let merge_unset_fields sourced ~source other =
+  let other_entries =
+    List.filter_map
+      (fun (k, v) ->
+        let k = canonical_field k in
+        match (k, v) with
+        | ("guardian_policy_config" | "guardian_extra_policy"), T.String s
+          when blank s ->
+            None
+        | ("gateway" | "remote_sandbox_config"), _ -> None
+        | _ -> Some (k, v))
+      (entries_of other)
+  in
+  (* split permissions.network into permissions_network *)
+  let other_entries, permissions_network =
+    match List.assoc_opt "permissions" other_entries with
+    | Some permissions -> (
+        match get "network" permissions with
+        | Some network ->
+            let permissions =
+              T.Table
+                (List.filter
+                   (fun (k, _) -> k <> "network")
+                   (entries_of permissions))
+            in
+            ( ("permissions", permissions)
+              :: List.filter (fun (k, _) -> k <> "permissions") other_entries,
+              Some network )
+        | None -> (other_entries, None))
+    | None -> (other_entries, None)
+  in
+  let sourced =
+    match permissions_network with
+    | Some network when field_of sourced "permissions_network" = None ->
+        sourced @ [ ("permissions_network", network, source) ]
+    | _ -> sourced
+  in
+  List.fold_left
+    (fun sourced (key, value) ->
+      match (key, field_of sourced key) with
+      | "auto_review", Some (existing, existing_source) ->
+          let required =
+            let existing_models =
+              Option.value
+                (Option.bind (get "required_on_models" existing)
+                   string_list_of_value)
+                ~default:[]
+            in
+            let incoming_models =
+              Option.value
+                (Option.bind (get "required_on_models" value)
+                   string_list_of_value)
+                ~default:[]
+            in
+            existing_models
+            @ List.filter
+                (fun m -> not (List.mem m existing_models))
+                incoming_models
+          in
+          let ignore_rules =
+            match get "ignore_rules" existing with
+            | Some _ as v -> v
+            | None -> get "ignore_rules" value
+          in
+          let contributed =
+            required
+            <> Option.value
+                 (Option.bind (get "required_on_models" existing)
+                    string_list_of_value)
+                 ~default:[]
+            || (get "ignore_rules" existing = None && ignore_rules <> None)
+          in
+          let merged =
+            T.Table
+              (List.filter_map
+                 (fun (k, v) -> Option.map (fun v -> (k, v)) v)
+                 [
+                   ( "required_on_models",
+                     if required = [] then get "required_on_models" existing
+                     else
+                       Some
+                         (T.Array (List.map (fun m -> T.String m) required))
+                   );
+                   ("ignore_rules", ignore_rules);
+                 ])
+          in
+          let merged_source =
+            if contributed && existing_source <> source then
+              Req.composite_source [ existing_source; source ]
+            else existing_source
+          in
+          List.map
+            (fun (k, v, s) ->
+              if k = key then (k, merged, merged_source) else (k, v, s))
+            sourced
+      | "apps", Some (existing, existing_source) ->
+          List.map
+            (fun (k, v, s) ->
+              if k = key then
+                (k, merge_apps_descending existing value, existing_source)
+              else (k, v, s))
+            sourced
+      | _, Some _ -> sourced
+      | _, None -> sourced @ [ (key, value, source) ])
+    sourced other_entries
+
+let into_toml sourced =
+  let permissions =
+    match
+      (field_of sourced "permissions", field_of sourced "permissions_network")
+    with
+    | Some (permissions, _), Some (network, _) ->
+        Some
+          (T.Table
+             (("network", network)
+             :: List.filter
+                  (fun (k, _) -> k <> "network")
+                  (entries_of permissions)))
+    | Some (permissions, _), None -> Some permissions
+    | None, Some (network, _) -> Some (T.Table [ ("network", network) ])
+    | None, None -> None
+  in
+  let network =
+    match field_of sourced "network" with
+    | Some (network, _) -> Some network
+    | None ->
+        Option.bind permissions (fun p -> get "network" p)
+  in
+  let fields =
+    List.filter_map
+      (fun (k, v, _) ->
+        match k with
+        | "permissions" | "permissions_network" | "network" -> None
+        | _ -> Some (k, v))
+      sourced
+  in
+  let fields =
+    match permissions with
+    | Some p -> fields @ [ ("permissions", p) ]
+    | None -> fields
+  in
+  let fields =
+    match network with
+    | Some n -> fields @ [ ("network", n) ]
+    | None -> fields
+  in
+  T.Table fields
+
+(* ---------- constrained construction defaults ---------- *)
+
+type constrained_view = {
+  approval_default : string;
+  approval_allowed : string list option;
+  reviewer_default : string;
+  reviewer_allowed : string list option;
+  sandbox_allowed : string list option;
+  web_search_default : string;
+  web_search_allowed : string list;
+  windows_default : string option;
+  windows_allowed : string list option;
+  windows_allow_mxc : bool;
+  enforce_residency : string option;
+}
+
+let approval_debug = function
+  | "untrusted" -> "UnlessTrusted"
+  | "on-failure" -> "OnFailure"
+  | "on-request" -> "OnRequest"
+  | "never" -> "Never"
+  | "granular" -> "Granular"
+  | other -> other
+
+let reviewer_canonical = function
+  | "guardian_subagent" -> "auto_review"
+  | other -> other
+
+let sandbox_debug = function
+  | "read-only" -> "ReadOnly"
+  | "workspace-write" -> "WorkspaceWrite"
+  | "danger-full-access" -> "DangerFullAccess"
+  | "external-sandbox" -> "ExternalSandbox"
+  | other -> other
+
+let web_search_debug = function
+  | "disabled" -> "Disabled"
+  | "cached" -> "Cached"
+  | "indexed" -> "Indexed"
+  | "live" -> "Live"
+  | other -> other
+
+(* try_into: empty allow-lists for reviewers/windows are EmptyField;
+   approval/reviewer default = first allowed; web-search always allows
+   Disabled and defaults to the single/first configured mode (Disabled
+   when empty); windows prefers elevated fallback, MXC allowed unless
+   allow_mxc = false (require_mxc forces MXC-only view). *)
+let constrained_view_of raw =
+  let allowed key =
+    Option.bind (get key raw) string_list_of_value
+  in
+  let* () =
+    match allowed "allowed_approvals_reviewers" with
+    | Some [] ->
+        Error
+          (Req.constraint_error_to_string
+             (Req.Empty_field
+                { field_name = "allowed_approvals_reviewers" }))
+    | _ -> Ok ()
+  in
+  let windows = get "windows" raw in
+  let windows_allowed =
+    Option.bind windows (fun w ->
+        Option.bind (get "allowed_sandbox_implementations" w)
+          string_list_of_value)
+  in
+  let* () =
+    match windows_allowed with
+    | Some [] ->
+        Error
+          (Req.constraint_error_to_string
+             (Req.Empty_field
+                { field_name = "windows.allowed_sandbox_implementations" }))
+    | _ -> Ok ()
+  in
+  let approval_allowed = allowed "allowed_approval_policies" in
+  let reviewer_allowed =
+    Option.map (List.map reviewer_canonical)
+      (allowed "allowed_approvals_reviewers")
+  in
+  let web_search_configured =
+    Option.value (allowed "allowed_web_search_modes") ~default:[]
+  in
+  let web_search_allowed =
+    if List.mem "disabled" web_search_configured then web_search_configured
+    else "disabled" :: web_search_configured
+  in
+  let windows_allow_mxc =
+    match Option.bind windows (fun w -> get "allow_mxc" w) with
+    | Some (T.Boolean b) -> b
+    | _ -> true
+  in
+  let windows_require_mxc =
+    match Option.bind windows (fun w -> get "require_mxc" w) with
+    | Some (T.Boolean b) -> b
+    | _ -> false
+  in
+  Ok
+    {
+      approval_default =
+        (match approval_allowed with
+        | Some (first :: _) -> first
+        | _ -> "on-request");
+      approval_allowed;
+      reviewer_default =
+        (match reviewer_allowed with
+        | Some (first :: _) -> first
+        | _ -> "user");
+      reviewer_allowed;
+      sandbox_allowed = allowed "allowed_sandbox_modes";
+      web_search_default =
+        (match web_search_configured with
+        | first :: _ -> first
+        | [] -> "disabled");
+      web_search_allowed;
+      windows_default =
+        (if windows_require_mxc then Some "mxc"
+         else
+           match windows_allowed with
+           | Some implementations ->
+               if List.mem "elevated" implementations then Some "elevated"
+               else List.nth_opt implementations 0
+           | None -> None);
+      windows_allowed;
+      windows_allow_mxc;
+      enforce_residency =
+        Option.bind (get "enforce_residency" raw) string_of_value;
+    }
+
+let can_set_windows view candidate =
+  match (view.windows_allowed, candidate) with
+  | None, _ -> true
+  | Some _, None -> false
+  | Some _, Some "mxc" -> view.windows_allow_mxc
+  | Some allowed, Some mode -> List.mem mode allowed
+
+(* ---------- otel exact projection ---------- *)
+
+let otel_exact_fields =
+  [
+    "tool_result";
+    "headers_helper";
+    "headers_helper_refresh_interval_ms";
+    "log_user_prompt";
+    "log_sse_deltas";
+    "log_agent_responses";
+    "log_guardian_assessments";
+    "environment";
+    "exporter";
+    "trace_exporter";
+    "metrics_exporter";
+  ]
+
+let otel_map_fields =
+  [ "span_attributes"; "resource_attributes"; "tracestate" ]
+
+(* apply_exact_to_config for [otel]: scalar/exporter fields replace,
+   attribute/tracestate maps merge per managed key only. *)
+let apply_otel_exact requirements config =
+  match get "otel" requirements with
+  | None -> config
+  | Some otel ->
+      if value_is_empty "otel" otel then config
+      else
+        let existing =
+          entries_of (Option.value (get "otel" config) ~default:(T.Table []))
+        in
+        let merged =
+          List.fold_left
+            (fun acc (key, value) ->
+              if List.mem key otel_exact_fields then
+                (key, value) :: List.filter (fun (k, _) -> k <> key) acc
+              else if List.mem key otel_map_fields then
+                let existing_map =
+                  entries_of
+                    (Option.value (List.assoc_opt key acc)
+                       ~default:(T.Table []))
+                in
+                let merged_map =
+                  if key = "tracestate" then
+                    List.fold_left
+                      (fun acc (member, fields) ->
+                        if entries_of fields = [] then acc
+                        else
+                          let existing_fields =
+                            entries_of
+                              (Option.value (List.assoc_opt member acc)
+                                 ~default:(T.Table []))
+                          in
+                          let merged_fields =
+                            List.fold_left
+                              (fun acc (k, v) ->
+                                (k, v)
+                                :: List.filter (fun (ek, _) -> ek <> k) acc)
+                              existing_fields (entries_of fields)
+                          in
+                          (member, T.Table merged_fields)
+                          :: List.filter (fun (k, _) -> k <> member) acc)
+                      existing_map (entries_of value)
+                  else
+                    List.fold_left
+                      (fun acc (k, v) ->
+                        (k, v) :: List.filter (fun (ek, _) -> ek <> k) acc)
+                      existing_map (entries_of value)
+                in
+                (key, T.Table merged_map)
+                :: List.filter (fun (k, _) -> k <> key) acc
+              else acc)
+            existing (entries_of otel)
+        in
+        T.Table
+          (("otel", T.Table merged)
+          :: List.filter (fun (k, _) -> k <> "otel") (entries_of config))
+
+let otel_exact_requirement_for_path requirements segments =
+  match get "otel" requirements with
+  | None -> None
+  | Some otel -> (
+      match segments with
+      | "otel" :: rest ->
+          let managed key =
+            match get key otel with
+            | Some v -> not (value_is_empty "otel" (T.Table [ (key, v) ]))
+            | None -> false
+          in
+          (match rest with
+          | [] ->
+              List.find_map
+                (fun key ->
+                  if managed key then Some ("otel." ^ key) else None)
+                (otel_exact_fields @ otel_map_fields)
+          | key :: sub ->
+              if List.mem key otel_exact_fields && managed key then
+                Some ("otel." ^ key)
+              else if List.mem key otel_map_fields then
+                match (get key otel, sub) with
+                | Some _map, [] ->
+                    if managed key then Some ("otel." ^ key) else None
+                | Some map, [ entry ] ->
+                    if key = "tracestate" then
+                      match get entry map with
+                      | Some fields when entries_of fields <> [] ->
+                          Some "otel.tracestate"
+                      | _ -> None
+                    else if List.mem_assoc entry (entries_of map) then
+                      Some ("otel." ^ key)
+                    else None
+                | Some map, entry :: _ when key = "tracestate" -> (
+                    match get entry map with
+                    | Some fields ->
+                        if
+                          List.mem_assoc (List.hd sub) (entries_of fields)
+                          || entries_of fields <> []
+                             && List.length sub >= 1
+                             && List.mem_assoc (List.nth sub 0)
+                                  (entries_of fields)
+                        then Some "otel.tracestate"
+                        else None
+                    | None -> None)
+                | _ -> None
+              else None)
+      | _ -> None)
+
+(* ---------- MCP server requirements identity/matcher ---------- *)
+
+type mcp_value_matcher = Exact of string | Regex of string
+
+type mcp_identity =
+  | Legacy_command of string
+  | Legacy_url of string
+  | Matcher_command of {
+      command : mcp_value_matcher option;
+      args : mcp_value_matcher list option;
+    }
+  | Matcher_url of mcp_value_matcher
+
+(* Full-value regex match via Str (anchored); invalid patterns and
+   patterns that cannot be wrapped for full matching are rejected. *)
+let regex_full_match pattern value =
+  try
+    let re = Str.regexp ("\\(" ^ pattern ^ "\\)") in
+    Str.string_match re value 0 && Str.match_end () = String.length value
+  with _ -> false
+
+let regex_valid pattern =
+  try
+    ignore (Str.regexp ("\\(" ^ pattern ^ "\\)"));
+    (* reject constructs that break wrapping: backreferences / lookahead *)
+    not
+      (String.contains pattern '\\'
+      && (let rec go i =
+            i + 1 < String.length pattern
+            && ((pattern.[i] = '\\'
+                 && pattern.[i + 1] >= '1'
+                 && pattern.[i + 1] <= '9')
+                || go (i + 1))
+          in
+          go 0))
+  with _ -> false
+
+let matcher_matches matcher value =
+  match matcher with
+  | Exact expected -> expected = value
+  | Regex pattern -> regex_full_match pattern value
+
+let decode_value_matcher context value =
+  match value with
+  | T.String s -> Ok (Exact s)
+  | T.Table entries -> (
+      let* () =
+        validate_unknown_fields ~context [ "exact"; "regex" ] value
+      in
+      match entries with
+      | [ ("exact", T.String s) ] -> Ok (Exact s)
+      | [ ("regex", T.String pattern) ] ->
+          if regex_valid pattern then Ok (Regex pattern)
+          else err "invalid regex `%s`" pattern
+      | _ -> err "invalid matcher in %s" context)
+  | _ -> err "invalid type for matcher in %s" context
+
+let decode_mcp_identity server_name value =
+  let* () =
+    validate_unknown_fields
+      ~context:("mcp_servers." ^ server_name)
+      [ "identity"; "command"; "url" ] value
+  in
+  match get "identity" value with
+  | Some identity ->
+      let* () =
+        validate_unknown_fields ~context:"mcp identity"
+          [ "command"; "url"; "args" ] identity
+      in
+      (match (get "command" identity, get "url" identity) with
+      | Some command, None ->
+          let* command_matcher =
+            decode_value_matcher "identity.command" command
+          in
+          let* args =
+            match get "args" identity with
+            | None -> Ok None
+            | Some (T.Array items) ->
+                let rec go acc = function
+                  | [] -> Ok (Some (List.rev acc))
+                  | item :: rest ->
+                      let* m = decode_value_matcher "identity.args" item in
+                      go (m :: acc) rest
+                in
+                go [] items
+            | Some _ -> err "invalid type for `identity.args`"
+          in
+          Ok (Matcher_command { command = Some command_matcher; args })
+      | None, Some url ->
+          let* url_matcher = decode_value_matcher "identity.url" url in
+          Ok (Matcher_url url_matcher)
+      | _ -> err "mcp identity requires exactly one of command or url")
+  | None -> (
+      match (get "command" value, get "url" value) with
+      | Some (T.String command), None -> Ok (Legacy_command command)
+      | None, Some (T.String url) -> Ok (Legacy_url url)
+      | Some (T.Table _), _ | _, Some (T.Table _) ->
+          err
+            "MCP server requirements should use the identity key for \
+             matchers"
+      | _ -> err "mcp server requirement requires command or url identity")
+
+let mcp_identity_matches identity ~command ~args ~url =
+  match identity with
+  | Legacy_command expected -> command = Some expected
+  | Legacy_url expected -> url = Some expected
+  | Matcher_url matcher ->
+      Option.fold ~none:false ~some:(matcher_matches matcher) url
+  | Matcher_command { command = command_matcher; args = args_matcher } ->
+      let command_ok =
+        match (command_matcher, command) with
+        | None, _ -> true
+        | Some matcher, Some value -> matcher_matches matcher value
+        | Some _, None -> false
+      in
+      let args_ok =
+        match args_matcher with
+        | None -> true
+        | Some matchers ->
+            List.length matchers = List.length args
+            && List.for_all2 matcher_matches matchers args
+      in
+      command_ok && args_ok
+
+(* Validate every mcp_servers / plugins.*.mcp_servers requirement;
+   regex failures report server (or plugin/server) name + source. *)
+let validate_mcp_requirements ~source raw =
+  let check_servers prefix servers =
+    List.fold_left
+      (fun acc (name, requirement) ->
+        let* () = acc in
+        match decode_mcp_identity name requirement with
+        | Ok _ -> Ok ()
+        | Error reason ->
+            Error
+              (Req.constraint_error_to_string
+                 (Req.Mcp_server_requirement_parse
+                    {
+                      server_name = prefix ^ name;
+                      requirement_source = source;
+                      reason;
+                    })))
+      (Ok ()) (entries_of servers)
+  in
+  let* () =
+    match get "mcp_servers" raw with
+    | None -> Ok ()
+    | Some servers -> check_servers "" servers
+  in
+  match get "plugins" raw with
+  | None -> Ok ()
+  | Some plugins ->
+      List.fold_left
+        (fun acc (plugin_id, plugin) ->
+          let* () = acc in
+          match get "mcp_servers" plugin with
+          | None -> Ok ()
+          | Some servers -> check_servers (plugin_id ^ "/") servers)
+        (Ok ()) (entries_of plugins)
+
+(* ---------- exec policy requirements ---------- *)
+
+type exec_prefix_rule = {
+  pattern : string list;
+  decision : string;
+  justification : string option;
+}
+
+let decode_exec_policy ~source raw =
+  let fail reason =
+    Error
+      (Req.constraint_error_to_string
+         (Req.Exec_policy_parse { requirement_source = source; reason }))
+  in
+  match get "rules" raw with
+  | None -> Ok []
+  | Some rules -> (
+      match get "prefix_rules" rules with
+      | None -> Ok []
+      | Some (T.Array []) -> fail "rules prefix_rules cannot be empty"
+      | Some (T.Array items) ->
+          let rec go index acc = function
+            | [] -> Ok (List.rev acc)
+            | item :: rest -> (
+                let pattern : string list list =
+                  match get "pattern" item with
+                  | Some (T.Array tokens) ->
+                      List.map
+                        (fun token ->
+                          match get "token" token with
+                          | Some (T.String s) -> [ s ]
+                          | _ -> (
+                              match get "any_of" token with
+                              | Some (T.Array options) ->
+                                  List.filter_map
+                                    (function
+                                      | T.String s -> Some s | _ -> None)
+                                    options
+                              | _ -> []))
+                        tokens
+                  | _ -> []
+                in
+                if pattern = [] || List.exists (fun alts -> alts = []) pattern
+                then
+                  fail
+                    (Printf.sprintf
+                       "rules prefix_rule at index %d has an empty pattern"
+                       index)
+                else if
+                  match get "justification" item with
+                  | Some (T.String s) -> blank s
+                  | _ -> false
+                then
+                  fail
+                    (Printf.sprintf
+                       "rules prefix_rule at index %d has an empty                         justification"
+                       index)
+                else
+                  match get "decision" item with
+                  | None ->
+                      fail
+                        (Printf.sprintf
+                           "rules prefix_rule at index %d is missing a                             decision"
+                           index)
+                  | Some (T.String "allow") ->
+                      fail
+                        (Printf.sprintf
+                           "rules prefix_rule at index %d has decision                             'allow', which is not permitted in                             requirements.toml"
+                           index)
+                  | Some (T.String decision)
+                    when List.mem decision
+                           [ "prompt"; "prompt-user"; "forbidden" ] ->
+                      let expanded =
+                        match pattern with
+                        | [] -> []
+                        | head_options :: tail ->
+                            let tail_tokens =
+                              List.map
+                                (fun options ->
+                                  match options with
+                                  | [ single ] -> single
+                                  | _ -> String.concat "|" options)
+                                tail
+                            in
+                            List.map
+                              (fun head -> head :: tail_tokens)
+                              head_options
+                      in
+                      let rules =
+                        List.map
+                          (fun pattern ->
+                            {
+                              pattern;
+                              decision;
+                              justification =
+                                Option.bind (get "justification" item)
+                                  string_of_value;
+                            })
+                          expanded
+                      in
+                      go (index + 1) (List.rev_append rules acc) rest
+                  | Some _ -> fail "unknown decision in prefix rule")
+          in
+          go 0 [] items
+      | Some _ -> fail "invalid type for `rules.prefix_rules`")
+
+(* Network domain permission containers project to allowed/denied lists. *)
+let network_domain_projection domains =
+  let allowed, denied =
+    List.partition (fun (_, v) -> v = T.String "allow") (entries_of domains)
+  in
+  ( List.map fst allowed,
+    List.map fst denied )
+
+let header_injection_debug injection =
+  (* names only; values redacted *)
+  let names =
+    List.map fst (entries_of (Option.value (get "headers" injection) ~default:(T.Table [])))
+  in
+  Printf.sprintf "NetworkHeaderInjection { host: %s, headers: [%s] }"
+    (Option.value (Option.bind (get "host" injection) string_of_value)
+       ~default:"")
+    (String.concat ", " names)

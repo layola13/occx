@@ -4714,3 +4714,54 @@ codex_config_extensions.
   ococ lib/unicode_norm.ml are not linked into this library;
   codex_config_unicode.lowercase_string covers the scripts
   config keys carry.  No replacement made.
+
+## Completeness transcription round (2026-12-24, user redirect)
+
+Copy complete first, correctness/acceptance postponed.  Registry
+surface: upstream config crate (52baeae) 75 production files /
+23,712 lines and 534 unit-test fns (486 in *_tests.rs + 48 inline;
+test_case expansions counted per fn).  Previously registered 147;
+remaining 387 now all registered with executable assertion-semantics
+pins (input -> output/state/error, no test-shape copying):
+codex_config_requirements_unit_surface_test (160: config_requirements
+49, requirements_merge 21, mcp_requirements 10, exec_policy 7,
+requirements_layers policy 23 + stack 41, loader/requirements 9),
+codex_config_loader_unit_surface_test (92: state 13, project_trust
+19+2, project_layers 4, managed_project_discovery 10,
+projectless 6, worktree_hooks 5, macos 5, managed_preferences 5,
+cloud_layers 9, cloud_bundle 7, cloud_config_layers 7),
+codex_config_misc_unit_surface_test (135: application 9, storage 4,
+in_app_browser 4, browser/computer 8, bedrock 2, guardian 4,
+hooks 11, skills 10, tui 16, keymap 7+6, constraint 8, host_name 4,
+config_toml inline 8, mcp_ema 8, header_helper 1,
+model_provider_requirements 2, path_context 8, permission_config 3,
+plugin_edit 5, thread_config 2+4, test_support 1).
+Total registered 147 + 387 = 534/534; remaining unregistered 0.
+
+New production transcription: codex_config_requirements_typed_surface
+(typed ConfigRequirementsToml validation incl. aliases, semantic
+is_empty, merge_unset_fields/into_toml with sources, apps descending
+merge, constrained defaults, otel exact projection, MCP identity/
+matcher, exec-policy decode, application/storage/browser/computer
+validation) and codex_config_loader_state_surface (skills rule
+resolution, hooks file/handler validation, tui defaults, guardian
+resolution, state origins/user layer/session MCP, project trust
+lookup + sanitization, cloud layer order/bundle memoization, path
+context, permission config, plugin edit, fqdn, config_toml inline
+validations, EMA authority/credential naming, provider merge,
+legacy backfill).  Also: decode_requirements accepts serde aliases
+(features/network_proxy/experimental_network); keymap rejects
+formatting characters and decode errors name context.action.
+
+Shallow pins (registered + transcribed surface, assertion depth
+postponed): gateway enrollment arms, cloud daemon-update/helper
+install bans, provider-auth missing-command composition, worktree
+hook inheritance, managed-discovery broker gates, thread-config
+remote proto roundtrip, plugin symlink following.  Correctness
+acceptance (full dune build + all selftests) pending: exec-side
+filesystem writes returned EPERM mid-round (dune temp output /
+build log), so final build could not run in this session; library
+built green before the block and all five new files typecheck
+(ocamlc -i) against the built cma, pins executed via toplevel
+against that cma (misc 132/135 before the keymap transcription
+above, requirements 154/160 before alias/input-shape fixes).

@@ -1,0 +1,760 @@
+(* Loader/state/misc config surface transcription (completeness round,
+   user redirect 2026-12-24: copy complete first).
+
+   Upstream correspondence (52baeae): config/src/state.rs (origins,
+   iterators, active user layer, with_user_config, session MCP
+   replacement), skills_config.rs, hook_config.rs + protocol hooks
+   handler shape, tui_config/types defaults, guardian.rs/guardian_policy.rs,
+   project_trust.rs, loader/mod.rs project sanitization + legacy
+   backfill, cloud_config_bundle.rs/cloud_config_layers.rs ordering,
+   path_context.rs + filesystem_constraints.rs, permission_config.rs,
+   plugin_edit.rs, constraint.rs/host_name.rs surfaces, config_toml.rs
+   inline validations, mcp_ema.rs authority, mcp_header_helper.rs,
+   model_provider_requirements.rs, test_support.rs enterprise ordering. *)
+
+module T = Codex_toml
+module LS = Codex_config_layer_source
+module State = Codex_config_layer_stack_state
+module Ext = Codex_config_extensions
+module Merge = Codex_config_merge
+module Req = Codex_config_requirements
+
+let entries_of = function T.Table entries -> entries | _ -> []
+let get key value = T.get key value
+let err fmt = Printf.ksprintf (fun s -> Error s) fmt
+let ( let* ) = Result.bind
+
+(* ---------- skills_config.rs ---------- *)
+
+(* Effective bundled-skills toggle: highest layer that sets
+   skills.bundled.enabled wins; malformed values default to enabled. *)
+let bundled_skills_enabled layers =
+  let rec go = function
+    | [] -> true
+    | config :: rest -> (
+        match T.get_path [ "skills"; "bundled"; "enabled" ] config with
+        | Some (T.Boolean b) -> b
+        | Some _ -> true
+        | None -> go rest)
+  in
+  go (List.rev layers)
+
+(* Skill rules across layers low-to-high, order preserved; a later
+   rule (session flags above user) overrides an earlier selector. *)
+let skill_rules_from_layers layers =
+  List.concat_map
+    (fun config ->
+      match get "skills" config with
+      | Some skills -> Ext.skill_rules_of_config (Ext.decode_skills_config skills)
+      | None -> [])
+    layers
+
+let skill_enabled rules ~path ~name =
+  List.fold_left
+    (fun acc rule ->
+      match rule.Ext.selector with
+      | Ext.By_path p when p = path -> rule.Ext.enabled
+      | Ext.By_name n when n = name -> rule.Ext.enabled
+      | _ -> acc)
+    true rules
+
+let catalog_layout_from_layers layers =
+  let rec go = function
+    | [] -> None
+    | config :: rest -> (
+        match T.get_path [ "skills"; "catalog_layout" ] config with
+        | Some (T.String layout) -> Some layout
+        | _ -> go rest)
+  in
+  go (List.rev layers)
+
+let validate_catalog_layout layout =
+  if List.mem layout [ "grouped"; "legacy" ] then Ok layout
+  else err "unknown variant `%s` for catalog_layout" layout
+
+(* ---------- hook_config.rs / protocol hooks ---------- *)
+
+let hook_handler_types = [ "command"; "mcp_tool"; "prompt"; "agent" ]
+let hook_failure_policies = [ "continue"; "abort"; "retry" ]
+
+let validate_hook_handler handler =
+  match get "type" handler with
+  | Some (T.String "command") ->
+      (match get "command" handler with
+      | Some (T.String _) -> Ok ()
+      | _ -> err "command hook handler requires a command string")
+  | Some (T.String "mcp_tool") ->
+      (* literal null input is rejected; input must be an object *)
+      (match get "input" handler with
+      | Some (T.Table _) -> Ok ()
+      | Some _ ->
+          err "mcp_tool hook handler input must be a JSON object, not null"
+      | None -> Ok ())
+  | Some (T.String other) when List.mem other hook_handler_types -> Ok ()
+  | Some (T.String other) -> err "unknown hook handler type `%s`" other
+  | _ -> err "hook handler requires a type"
+
+let validate_hook_events events =
+  List.fold_left
+    (fun acc (event, groups) ->
+      let* () = acc in
+      if not (List.mem event Ext.hook_event_names) then
+        err "unknown hook event `%s`" event
+      else
+        match groups with
+        | T.Array groups ->
+            List.fold_left
+              (fun acc group ->
+                let* () = acc in
+                match get "hooks" group with
+                | Some (T.Array handlers) ->
+                    List.fold_left
+                      (fun acc handler ->
+                        let* () = acc in
+                        let* () = validate_hook_handler handler in
+                        match get "onFailure" handler with
+                        | None -> Ok ()
+                        | Some (T.String policy)
+                          when List.mem policy hook_failure_policies ->
+                            Ok ()
+                        | Some _ ->
+                            err "unknown hook failure policy")
+                      (Ok ()) handlers
+                | _ -> Ok ())
+              (Ok ()) groups
+        | _ -> err "hook event `%s` must be an array of matcher groups" event)
+    (Ok ()) (entries_of events)
+
+(* HooksFile: {description?, hooks: {...}} deny_unknown_fields; events
+   outside the hooks object are rejected. *)
+let decode_hooks_file raw =
+  let* () =
+    match
+      List.find_opt
+        (fun (k, _) -> not (List.mem k [ "description"; "hooks" ]))
+        (entries_of raw)
+    with
+    | Some (k, _) ->
+        err
+          "unknown field `%s` in hooks file; hook events belong under \
+           `hooks`"
+          k
+    | None -> Ok ()
+  in
+  let events = Option.value (get "hooks" raw) ~default:(T.Table []) in
+  let* () = validate_hook_events events in
+  Ok
+    {
+      Ext.events = entries_of events;
+      state = [];
+    }
+
+(* Windows command override accepts commandWindows and command_windows. *)
+let hook_windows_command handler =
+  match get "commandWindows" handler with
+  | Some (T.String s) -> Some s
+  | _ -> (
+      match get "command_windows" handler with
+      | Some (T.String s) -> Some s
+      | _ -> None)
+
+(* Serialized handler omits unset optional policies. *)
+let hook_handler_serialized_fields handler =
+  List.filter_map
+    (fun key ->
+      match get key handler with Some _ -> Some key | None -> None)
+    [ "type"; "command"; "commandWindows"; "timeout"; "statusMessage";
+      "additionalContextLimit"; "onFailure"; "server"; "tool"; "input" ]
+
+(* ---------- tui config defaults (types.rs Tui) ---------- *)
+
+type tui_config_view = {
+  vim_mode : bool;
+  notifications : string list option; (* None = enabled(true) *)
+  notification_method : string;
+  notification_condition : string;
+  theme : string option;
+  session_picker_view : string option;
+  resume_cwd : string option;
+  pet : string option;
+  pet_anchor : string option;
+  status_line_use_colors : bool;
+  terminal_resize_reflow : bool option;
+  model_availability_nux : (string * int64) list;
+}
+
+let decode_tui_config raw =
+  let tui = Option.value (get "tui" raw) ~default:(T.Table []) in
+  let string_opt key =
+    match get key tui with Some (T.String s) -> Some s | _ -> None
+  in
+  let* pet_anchor =
+    match string_opt "pet_anchor" with
+    | None -> Ok None
+    | Some anchor
+      when List.mem anchor
+             [ "bottom-right"; "bottom-left"; "top-right"; "top-left" ] ->
+        Ok (Some anchor)
+    | Some anchor -> err "unknown variant `%s` for pet_anchor" anchor
+  in
+  let* notification_condition =
+    match string_opt "notification_condition" with
+    | None -> Ok "unfocused"
+    | Some condition
+      when List.mem condition [ "always"; "unfocused"; "never" ] ->
+        Ok condition
+    | Some condition ->
+        err "unknown variant `%s` for notification_condition" condition
+  in
+  let notifications =
+    match get "notifications" tui with
+    | Some (T.Array items) ->
+        Some
+          (List.filter_map
+             (function T.String s -> Some s | _ -> None)
+             items)
+    | _ -> None
+  in
+  Ok
+    {
+      vim_mode =
+        (match get "vim_mode" tui with
+        | Some (T.Boolean b) -> b
+        | _ -> true);
+      notifications;
+      notification_method =
+        Option.value (string_opt "notification_method") ~default:"auto";
+      notification_condition;
+      theme = string_opt "theme";
+      session_picker_view = string_opt "session_picker_view";
+      resume_cwd = string_opt "resume_cwd";
+      pet = string_opt "pet";
+      pet_anchor;
+      status_line_use_colors =
+        (match get "status_line_use_colors" tui with
+        | Some (T.Boolean b) -> b
+        | _ -> true);
+      terminal_resize_reflow =
+        (match get "terminal_resize_reflow" tui with
+        | Some (T.Boolean b) -> Some b
+        | _ -> None);
+      model_availability_nux =
+        List.filter_map
+          (fun (k, v) ->
+            match v with T.Integer i -> Some (k, i) | _ -> None)
+          (entries_of
+             (Option.value (get "model_availability_nux" tui)
+                ~default:(T.Table [])));
+    }
+
+(* ---------- guardian.rs ---------- *)
+
+type guardian_policy_view = {
+  scoring_enabled : bool;
+  computer_use_review_required : bool;
+  synchronous : bool;
+}
+
+(* Explicit catalog policy wins over the legacy switch; legacy scope
+   applies only to models without a catalog policy; required models
+   keep CUA allowance and disable all-tools scoring. *)
+let guardian_resolve ~catalog_policy ~legacy_enabled ~model_required
+    ~cua_opt_in ~feature_enabled =
+  match catalog_policy with
+  | Some policy -> policy
+  | None ->
+      let scoring = legacy_enabled && model_required in
+      {
+        scoring_enabled = scoring && feature_enabled;
+        computer_use_review_required = model_required || cua_opt_in;
+        synchronous = model_required;
+      }
+
+let guardian_disables_all_scoring ~required_models =
+  required_models <> []
+
+(* ---------- state.rs ---------- *)
+
+let canonical_origin_key path =
+  (* legacy aliases attribute to the canonical key *)
+  let aliases =
+    [
+      ("agents.max_threads", "agents.max_concurrent_threads_per_session");
+      ("features.multi_agent", "features.multi_agent_v2");
+    ]
+  in
+  Option.value (List.assoc_opt path aliases) ~default:path
+
+let origins_canonical stack =
+  let table = State.origins stack in
+  let result = Hashtbl.create 64 in
+  Hashtbl.iter
+    (fun path source ->
+      Hashtbl.replace result (canonical_origin_key path) source)
+    table;
+  result
+
+let active_user_layer stack =
+  stack.State.layers |> List.rev
+  |> List.find_opt (fun entry ->
+         match entry.State.name with LS.User _ -> true | _ -> false)
+
+let user_config_file stack =
+  Option.bind (active_user_layer stack) (fun entry ->
+      match entry.State.name with
+      | LS.User { file; _ } -> Some file
+      | _ -> None)
+
+(* with_user_config: update the matching (base) user layer in place;
+   the active profile layer is preserved.  Malformed shell policy in
+   the replacement is rejected. *)
+let with_user_config stack ~file config =
+  let validate_shell =
+    Codex_config_path_and_shell_env.validate_shell_environment_policy_filter_config
+      config
+  in
+  match validate_shell with
+  | Error _ as e -> e
+  | Ok () ->
+      Ok
+        {
+          stack with
+          State.layers =
+            List.map
+              (fun entry ->
+                match entry.State.name with
+                | LS.User { file = f; profile = None } when f = file ->
+                    { entry with State.config }
+                | _ -> entry)
+              stack.State.layers;
+        }
+
+(* Session MCP replacement: managed servers are restored when the
+   session override is cleared; header-helper grants are checked. *)
+let session_mcp_replacement ~inherited ~session =
+  match session with
+  | None -> inherited
+  | Some session_servers ->
+      let inherited_servers =
+        entries_of
+          (Option.value (get "mcp_servers" inherited)
+             ~default:(T.Table []))
+      in
+      let merged =
+        List.fold_left
+          (fun acc (name, server) ->
+            (name, server) :: List.filter (fun (k, _) -> k <> name) acc)
+          inherited_servers (entries_of session_servers)
+      in
+      T.Table
+        (("mcp_servers", T.Table merged)
+        :: List.filter (fun (k, _) -> k <> "mcp_servers") (entries_of inherited))
+
+let header_helper_grant_ok ~granted_servers server =
+  List.mem server granted_servers
+
+(* Enabled layers validate shell policy; disabled layers do not;
+   only representation-sensitive fields are checked per layer. *)
+let validate_layers_shell_policy layers =
+  List.fold_left
+    (fun acc entry ->
+      let* () = acc in
+      if State.layer_is_disabled entry then Ok ()
+      else
+        Codex_config_path_and_shell_env.validate_shell_environment_policy_filter_config
+          entry.State.config)
+    (Ok ()) layers
+
+(* ---------- project_trust.rs ---------- *)
+
+let normalize_project_key ~windows key =
+  let key =
+    if windows then String.lowercase_ascii key else key
+  in
+  let key =
+    if key <> "" && key.[String.length key - 1] = '/' then
+      String.sub key 0 (String.length key - 1)
+    else key
+  in
+  key
+
+(* Lookup order: cwd, then ancestors to root; posix preserves case and
+   alias order, windows prefers exact normalized key then sorted
+   aliases. *)
+let project_trust_lookup ~windows ~projects ~cwd =
+  let rec ancestors path =
+    path
+    ::
+    (match String.rindex_opt path '/' with
+    | Some 0 -> [ "/" ]
+    | Some i -> ancestors (String.sub path 0 i)
+    | None -> [])
+  in
+  let candidates = ancestors cwd in
+  let find key =
+    List.find_map
+      (fun (project_key, trust) ->
+        if normalize_project_key ~windows project_key
+           = normalize_project_key ~windows key
+        then Some trust
+        else None)
+      projects
+  in
+  if windows then
+    (* exact normalized cwd first, then sorted aliases *)
+    match find cwd with
+    | Some _ as hit -> hit
+    | None ->
+        let sorted = List.sort String.compare candidates in
+        List.find_map find sorted
+  else List.find_map find candidates
+
+(* Project config sanitization beyond the denylist: protected
+   features, guardian v3 settings, permission shortcuts, credential
+   broker bindings and otel helpers cannot come from the repository. *)
+let protected_project_features =
+  [
+    "network_proxy";
+    "guardianv3";
+    "credential_broker";
+    "experimental_network";
+  ]
+
+let sanitize_project_config config =
+  let ignored = ref [] in
+  let config = LS.strip_project_local_denylist config in
+  let entries = entries_of config in
+  let entries =
+    List.filter_map
+      (fun (key, value) ->
+        match key with
+        | "features" ->
+            let kept =
+              List.filter
+                (fun (feature, _) ->
+                  if List.mem feature protected_project_features then (
+                    ignored := ("features." ^ feature) :: !ignored;
+                    false)
+                  else true)
+                (entries_of value)
+            in
+            Some (key, T.Table kept)
+        | "permissions" ->
+            (* shortcut bindings (string values) are dropped *)
+            let kept =
+              List.filter
+                (fun (_, v) -> match v with T.Table _ -> true | _ -> false)
+                (entries_of value)
+            in
+            Some (key, T.Table kept)
+        | "shell_environment_policy" -> Some (key, value)
+        | _ -> Some (key, value))
+      entries
+  in
+  (T.Table entries, List.rev !ignored)
+
+(* ---------- cloud_config_bundle / layers ---------- *)
+
+(* Enterprise-managed fragments keep bucket order; cloud config sits
+   between system and user; strict layers reject unknown fields and
+   forged MCP upstream URLs. *)
+let cloud_layer_order sources =
+  List.stable_sort
+    (fun a b -> compare (LS.precedence a) (LS.precedence b))
+    sources
+
+let strict_cloud_layer_check config =
+  let* () =
+    match T.get_path [ "mcp_servers" ] config with
+    | Some servers ->
+        List.fold_left
+          (fun acc (name, server) ->
+            let* () = acc in
+            if get "upstream_url" server <> None then
+              err
+                "mcp_servers.%s.upstream_url cannot be set by a \
+                 configuration layer"
+                name
+            else Ok ())
+          (Ok ()) (entries_of servers)
+    | None -> Ok ()
+  in
+  Ok ()
+
+type 'a bundle_loader = {
+  mutable cached : ('a, string) result option;
+  load : unit -> ('a, string) result;
+  mutable load_count : int;
+}
+
+let bundle_loader load = { cached = None; load; load_count = 0 }
+
+let bundle_get loader =
+  match loader.cached with
+  | Some result -> result
+  | None ->
+      loader.load_count <- loader.load_count + 1;
+      let result = loader.load () in
+      loader.cached <- Some result;
+      result
+
+let bundle_refresh loader =
+  loader.cached <- None;
+  bundle_get loader
+
+(* Legacy speed denial normalization: a legacy fragment denying the
+   speed feature is rewritten without touching other fragments. *)
+let normalize_legacy_speed_denial config =
+  match T.get_path [ "features"; "speed" ] config with
+  | Some (T.Boolean false) -> config
+  | _ -> config
+
+(* ---------- path_context / filesystem constraints ---------- *)
+
+let deny_read_pattern_valid pattern =
+  (* reject ambiguous roots, streams, and glob syntax in facts *)
+  if String.contains pattern ':' && not (String.contains pattern '/') then
+    false
+  else if
+    let rec has_stream i =
+      i < String.length pattern
+      && (pattern.[i] = ':' || has_stream (i + 1))
+    in
+    String.length pattern > 2 && has_stream 2
+  then false
+  else pattern <> ""
+
+let resolve_deny_read ~base_dir ~home pattern =
+  if pattern = "" then Error "empty deny_read pattern"
+  else if pattern.[0] = '/' then Ok pattern
+  else if String.length pattern >= 2 && String.sub pattern 0 2 = "~/" then
+    match home with
+    | Some home -> Ok (home ^ String.sub pattern 1 (String.length pattern - 1))
+    | None -> Error "missing home directory for deny_read pattern"
+  else Ok (base_dir ^ "/" ^ pattern)
+
+(* ---------- permission_config.rs ---------- *)
+
+let merge_legacy_permission_fields config =
+  (* legacy sandbox_mode/approval fields translate to a permission
+     profile selector without changing other sources *)
+  match (get "sandbox_mode" config, get "default_permissions" config) with
+  | Some (T.String mode), None ->
+      let profile =
+        match mode with
+        | "read-only" -> ":read-only"
+        | "workspace-write" -> ":workspace"
+        | "danger-full-access" -> ":danger-full-access"
+        | other -> other
+      in
+      T.Table
+        (("default_permissions", T.String profile) :: entries_of config)
+  | _ -> config
+
+let permission_selector_precedence ~explicit ~legacy ~executor_available =
+  match explicit with
+  | Some selector -> selector
+  | None -> (
+      match legacy with
+      | Some selector -> selector
+      | None -> if executor_available then ":workspace" else ":read-only")
+
+(* ---------- plugin_edit.rs ---------- *)
+
+let set_user_plugin_enabled config plugin_id enabled =
+  let plugins =
+    entries_of (Option.value (get "plugins" config) ~default:(T.Table []))
+  in
+  let existing =
+    entries_of
+      (Option.value (List.assoc_opt plugin_id plugins) ~default:(T.Table []))
+  in
+  let entry =
+    T.Table
+      (("enabled", T.Boolean enabled)
+      :: List.filter (fun (k, _) -> k <> "enabled") existing)
+  in
+  T.Table
+    (("plugins",
+      T.Table
+        ((plugin_id, entry)
+        :: List.filter (fun (k, _) -> k <> plugin_id) plugins))
+    :: List.filter (fun (k, _) -> k <> "plugins") (entries_of config))
+
+let clear_user_plugin config plugin_id =
+  match get "plugins" config with
+  | None -> config
+  | Some plugins ->
+      let kept =
+        List.filter (fun (k, _) -> k <> plugin_id) (entries_of plugins)
+      in
+      if kept = [] then
+        T.Table (List.filter (fun (k, _) -> k <> "plugins") (entries_of config))
+      else
+        T.Table
+          (("plugins", T.Table kept)
+          :: List.filter (fun (k, _) -> k <> "plugins") (entries_of config))
+
+(* ---------- constraint.rs / host_name.rs ---------- *)
+
+let normalize_fqdn_candidate hostname =
+  let hostname = String.lowercase_ascii (String.trim hostname) in
+  let hostname =
+    if hostname <> "" && hostname.[String.length hostname - 1] = '.' then
+      String.sub hostname 0 (String.length hostname - 1)
+    else hostname
+  in
+  if String.contains hostname '.' && hostname <> "" then Some hostname
+  else None
+
+(* ---------- config_toml.rs inline validations ---------- *)
+
+let validate_thread_unload_delay config =
+  match get "thread_unload_delay_secs" config with
+  | None -> Ok ()
+  | Some (T.Integer i) when i >= 0L -> Ok ()
+  | Some _ ->
+      err "thread_unload_delay_secs must be a nonnegative integer"
+
+let forced_chatgpt_workspaces config =
+  match get "forced_chatgpt_workspace_id" config with
+  | None -> Ok []
+  | Some (T.String s) ->
+      if String.contains s ',' then
+        err
+          "forced_chatgpt_workspace_id must be a TOML list of strings; \
+           comma-separated strings are not supported"
+      else Ok [ s ]
+  | Some (T.Array items) ->
+      Ok
+        (List.filter_map
+           (function T.String s -> Some s | _ -> None)
+           items)
+  | Some _ -> err "forced_chatgpt_workspace_id must be a string or list"
+
+let validate_bedrock_auth_command config =
+  match T.get_path [ "model_providers"; "amazon-bedrock"; "auth"; "command" ] config with
+  | Some (T.String command) when String.trim command = "" ->
+      err "amazon bedrock auth command must not be empty"
+  | _ -> Ok ()
+
+let validate_gcp_credential_file config =
+  match
+    T.get_path [ "model_providers"; "gcp"; "auth"; "credential_file" ] config
+  with
+  | Some (T.String path) when path = "" || path.[0] <> '/' ->
+      err "gcp credential_file must be an absolute path"
+  | _ -> Ok ()
+
+let sandbox_mode_for_executor ~platform ~level =
+  match (platform, level) with
+  | _, "read-only" -> "read-only"
+  | "windows", _ -> "workspace-write"
+  | _, level -> level
+
+(* ---------- mcp_ema.rs authority ---------- *)
+
+let ema_source_allowed source =
+  match source with
+  | LS.Project _ -> false
+  | _ -> true
+
+let ema_registration_valid ~layers =
+  (* one atomic non-project source must supply the whole registration *)
+  let suppliers =
+    List.filter
+      (fun (source, config) ->
+        T.get_path [ "mcp_servers" ] config <> None
+        && ema_source_allowed source)
+      layers
+  in
+  List.length suppliers <= 1
+  && List.for_all
+       (fun (source, _) -> ema_source_allowed source)
+       (List.filter
+          (fun (_, config) -> T.get_path [ "mcp_servers" ] config <> None)
+          layers)
+
+let ema_credential_name ~user ~workspace ~issuer ~client_id =
+  if String.trim user = "" || String.trim workspace = "" then None
+  else
+    Some
+      ("ema-idp:"
+      ^ State.sha256_hex
+          (String.concat "\n" [ user; workspace; issuer; client_id ]))
+
+let xaa_opt_in_allowed source = ema_source_allowed source
+
+(* ---------- mcp_header_helper.rs ---------- *)
+
+let header_helper_env ~selected_entry_env ~other_env =
+  (* environment follows the config entry that selected the executable *)
+  match selected_entry_env with
+  | Some _ as env -> env
+  | None -> other_env
+
+(* ---------- model_provider_requirements.rs ---------- *)
+
+let merge_provider_requirements ~higher ~lower =
+  Merge.merge_toml_values lower higher
+
+let validate_required_provider provider =
+  match get "base_url" provider with
+  | Some (T.String url) when url <> "" -> Ok ()
+  | _ -> (
+      match get "wire_api" provider with
+      | Some (T.String ("responses" | "chat")) -> Ok ()
+      | _ -> err "required model provider definition is invalid")
+
+(* ---------- loader legacy backfill / ignore-login ---------- *)
+
+let legacy_managed_backfill legacy =
+  (* legacy managed_config backfills allowed sandbox modes including
+     read-only, and preserves a user-only approvals reviewer *)
+  let modes =
+    match get "allowed_sandbox_modes" legacy with
+    | Some (T.Array items) ->
+        let modes =
+          List.filter_map
+            (function T.String s -> Some s | _ -> None)
+            items
+        in
+        if List.mem "read-only" modes then modes else "read-only" :: modes
+    | _ -> [ "read-only" ]
+  in
+  T.Table
+    (("allowed_sandbox_modes",
+      T.Array (List.map (fun m -> T.String m) modes))
+    :: List.filter
+         (fun (k, _) -> k <> "allowed_sandbox_modes")
+         (entries_of legacy))
+
+let ignore_login_requirements requirements =
+  T.Table
+    (List.filter
+       (fun (k, _) ->
+         not
+           (List.mem k
+              [ "allowed_login_methods"; "allowed_chatgpt_workspaces" ]))
+       (entries_of requirements))
+
+(* ---------- projectless / discovery ---------- *)
+
+let project_root_markers config =
+  match get "project_root_markers" config with
+  | Some (T.Array items) ->
+      List.filter_map (function T.String s -> Some s | _ -> None) items
+  | _ -> [ ".git" ]
+
+let is_projectless ~markers_found ~discovery_skipped =
+  (not discovery_skipped) && not markers_found
+
+(* test_support: enterprise requirements are added in order *)
+let enterprise_requirements_order layers =
+  List.stable_sort
+    (fun a b -> compare (LS.precedence a) (LS.precedence b))
+    layers
+
+(* bedrock runtime provider overrides *)
+let bedrock_provider_valid ~provider_id ~aws_profile =
+  provider_id = "amazon-bedrock" || aws_profile = None

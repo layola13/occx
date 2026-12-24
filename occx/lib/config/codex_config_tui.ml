@@ -55,7 +55,38 @@ let normalize_key_name key original =
       "minus";
     ]
   in
-  if List.mem alias named then Ok alias
+  (* formatting characters (Cf: zero-width, bidi controls, BOM,
+     language tags) cannot replace navigable shortcuts *)
+  let is_formatting_char s =
+    List.mem s
+      [
+        "\xe2\x80\x8b";
+        (* U+200B *)
+        "\xe2\x80\x8c";
+        "\xe2\x80\x8d";
+        "\xe2\x80\x8e";
+        "\xe2\x80\x8f";
+        "\xe2\x80\xaa";
+        "\xe2\x80\xab";
+        "\xe2\x80\xac";
+        "\xe2\x80\xad";
+        "\xe2\x80\xae";
+        (* U+202E *)
+        "\xe2\x81\xa6";
+        (* U+2066 *)
+        "\xe2\x81\xa7";
+        "\xe2\x81\xa8";
+        "\xe2\x81\xa9";
+        "\xef\xbb\xbf";
+        (* U+FEFF *)
+        "\xf3\xa0\x80\x81";
+        (* U+E0001 *)
+      ]
+  in
+  if is_formatting_char alias then
+    Error
+      (Printf.sprintf "unknown key `%s` in keybinding `%s`." key original)
+  else if List.mem alias named then Ok alias
   else if
     String.length alias >= 2
     && alias.[0] = 'f'
@@ -291,7 +322,9 @@ let decode_keymap raw =
                       match decode_keybindings value with
                       | Ok bindings ->
                           go_actions ((action, bindings) :: acc) unknown rest
-                      | Error e -> Error e)
+                      | Error e ->
+                          Error
+                            (Printf.sprintf "%s.%s: %s" context action e))
               in
               (match go_actions [] unknown actions with
               | Ok (decoded, unknown) ->

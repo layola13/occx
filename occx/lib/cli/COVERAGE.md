@@ -3756,3 +3756,29 @@ check / sandbox.rs approval Debug rendering / terminal_check_
 from_inputs, verified byte-wise against the oracle and source
 52baeae per CONTRACT section 7.  ococ overlap remains
 registered only, nothing replaced.
+
+## Completeness round: unit-test assertion surface (2026-12-24)
+
+User redirect: completeness before correctness.  The
+remaining untranscribed cli surface was the assertion
+semantics of the 447 upstream unit tests (cli/src +
+exec/src + arg0/src, 49 files; round 19 registered
+names only, fix round 16 pinned 34 executably).
+Now transcribed 447/447 as data rows (977 assert
+macros: eq/ne/holds/matches/snapshot arms in body
+order, outcome idioms, input/fixture literals,
+subject calls, effect class, cfg/ignore gates):
+codex_cli_unit_assertion_surface (row type),
+codex_cli_unit_assertions_main (124 cases/250
+asserts), _doctor (144/378), _exec (76/166),
+_subcommands (103/183, incl. arg0), and
+codex_cli_unit_assertion_registry (aggregate;
+goldens check set-equality with the round-19
+inventory, wired into codex_cli_selftest: 550
+checks, 0 failures).  Adjacent-crate unit bodies
+(websocket-auth/tcp-tunnel/utils-cli/execpolicy/
+exec-server-cli) and cli/tests + exec/tests
+integration bodies were transcribed in earlier
+rounds.  Remaining untranscribed cli surface: none
+known; correctness replay of the 447 stays with the
+differential loop.

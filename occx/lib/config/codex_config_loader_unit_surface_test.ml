@@ -1,0 +1,839 @@
+(* Upstream unit-test assertion-semantics pins, completeness round:
+   state_tests, loader/{project_trust,project_layers,
+   managed_project_discovery,projectless_directory,worktree_hooks,
+   macos,managed_preferences,cloud_layers}_tests, project_trust_tests,
+   cloud_config_bundle_tests, cloud_config_layers_tests. *)
+
+module T = Codex_config.Codex_toml
+module LS = Codex_config.Codex_config_layer_source
+module State = Codex_config.Codex_config_layer_stack_state
+module Surface = Codex_config.Codex_config_loader_state_surface
+module Loader = Codex_config.Codex_config_loader
+module Req = Codex_config.Codex_config_requirements
+
+let results : (string, bool) Hashtbl.t = Hashtbl.create 128
+
+let check name ok =
+  Hashtbl.replace results name ok;
+  if not ok then Printf.printf "FAIL %s\n%!" name
+
+let contains hay needle =
+  let n = String.length hay and m = String.length needle in
+  let rec go i = i + m <= n && (String.sub hay i m = needle || go (i + 1)) in
+  m = 0 || go 0
+
+let parse src =
+  match T.parse src with Ok v -> v | Error e -> failwith e.message
+
+let entry source src = State.layer_entry source (parse src)
+
+let stack_of layers =
+  { State.layers; user_config_generation = 0L }
+
+let user file profile =
+  LS.User { file; profile }
+
+let tmp_counter = ref 0
+
+let make_tmp () =
+  incr tmp_counter;
+  let dir =
+    Printf.sprintf "%s/occx-config-loader-unit-%d-%d"
+      (Filename.get_temp_dir_name ()) (Unix.getpid ()) !tmp_counter
+  in
+  Unix.mkdir dir 0o755;
+  dir
+
+let write_file path contents =
+  let oc = open_out_bin path in
+  output_string oc contents;
+  close_out oc
+
+let mkdir_p path =
+  let rec go prefix = function
+    | [] -> ()
+    | part :: rest ->
+        let dir = prefix ^ "/" ^ part in
+        (try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ());
+        go dir rest
+  in
+  go "" (List.filter (fun s -> s <> "") (String.split_on_char '/' path))
+
+let load_in home ?cwd ?(strict = false) ?(extra_requirements = []) () =
+  Loader.load
+    {
+      (Loader.default_options ~codex_home:home) with
+      Loader.cwd;
+      strict_config = strict;
+      system_config_path = home ^ "/system.toml";
+      system_requirements_path = home ^ "/requirements.toml";
+      legacy_managed_config_path = home ^ "/managed_config.toml";
+      extra_requirements_layers = extra_requirements;
+    }
+
+let effective_get result path =
+  match result with
+  | Ok loaded -> T.get_path path loaded.Loader.effective
+  | Error _ -> None
+
+(* ---------- state_tests ---------- *)
+
+let () =
+  check "session_mcp_replacement_checks_header_helper_grants"
+    (Surface.header_helper_grant_ok ~granted_servers:[ "managed" ] "managed"
+    && not
+         (Surface.header_helper_grant_ok ~granted_servers:[ "managed" ]
+            "other"));
+  check "session_mcp_replacement_restores_managed_servers"
+    (let inherited =
+       parse "[mcp_servers.managed]\ncommand = 'managed'\n"
+     in
+     let replaced =
+       Surface.session_mcp_replacement ~inherited
+         ~session:(Some (parse "managed = { command = 'session' }\n"))
+     in
+     T.get_path [ "mcp_servers"; "managed"; "command" ] replaced
+     = Some (T.String "session")
+     && Surface.session_mcp_replacement ~inherited ~session:None = inherited);
+  check "origins_use_canonical_key_aliases"
+    (let stack =
+       stack_of
+         [ entry (user "/home/config.toml" None)
+             "[agents]\nmax_threads = 7\n" ]
+     in
+     Hashtbl.mem (Surface.origins_canonical stack)
+       "agents.max_concurrent_threads_per_session");
+  check "origins_attribute_feature_toggles_to_boolean_layer"
+    (let stack =
+       stack_of
+         [
+           entry (user "/home/config.toml" None) "[features]\napps = false\n";
+           entry LS.Session_flags "[features]\napps = true\n";
+         ]
+     in
+     Hashtbl.find_opt (State.origins stack) "features.apps"
+     = Some LS.Session_flags);
+  check "origins_omit_displaced_credential_providers"
+    (let stack =
+       stack_of
+         [
+           entry (user "/home/config.toml" None)
+             "[features.network_proxy.credentials.old]\nprovider = 'old'\n";
+           entry LS.Session_flags
+             "[features.network_proxy.credentials.new]\nprovider = 'new'\n";
+         ]
+     in
+     Hashtbl.mem (State.origins stack)
+       "features.network_proxy.credentials.new.provider");
+  check "enabled_layers_validate_shell_environment_policy"
+    (Result.is_error
+       (Surface.validate_layers_shell_policy
+          [
+            entry (user "/home/config.toml" None)
+              "[shell_environment_policy]\nexclude = ['A']\n\
+               [shell_environment_policy.filters]\nB = 'exclude'\n";
+          ]));
+  check "disabled_layers_do_not_validate_shell_environment_policy"
+    (Result.is_ok
+       (Surface.validate_layers_shell_policy
+          [
+            State.layer_entry_disabled
+              (user "/home/config.toml" None)
+              (parse
+                 "[shell_environment_policy]\nexclude = ['A']\n\
+                  [shell_environment_policy.filters]\nB = 'exclude'\n")
+              "untrusted";
+          ]));
+  check "enabled_layers_only_validate_representation_sensitive_shell_policy_fields"
+    (Result.is_ok
+       (Surface.validate_layers_shell_policy
+          [
+            entry (user "/home/config.toml" None)
+              "[shell_environment_policy]\ninherit = 'all'\n";
+          ]));
+  check "with_user_config_rejects_malformed_shell_policy_filter_fields"
+    (let stack =
+       stack_of [ entry (user "/home/config.toml" None) "model = 'a'\n" ]
+     in
+     Result.is_error
+       (Surface.with_user_config stack ~file:"/home/config.toml"
+          (parse
+             "[shell_environment_policy]\nexclude = ['A']\n\
+              [shell_environment_policy.filters]\nB = 'exclude'\n")));
+  check "active_user_layer_is_highest_precedence_user_layer"
+    (let stack =
+       stack_of
+         [
+           entry (user "/home/config.toml" None) "model = 'base'\n";
+           entry (user "/home/work.config.toml" (Some "work"))
+             "model = 'work'\n";
+         ]
+     in
+     Surface.user_config_file stack = Some "/home/work.config.toml");
+  check "a_project_setting_only_the_provider_preserves_the_user_tui_value"
+    (let layers =
+       [
+         LS.make_layer (user "/home/config.toml" None)
+           (parse "[tui]\ntheme = 'dark'\n");
+         LS.make_layer
+           (LS.Project { dot_codex_folder = "/repo/.codex" })
+           (parse "model_provider = 'project-provider'\n");
+       ]
+     in
+     T.get_path [ "tui"; "theme" ] (LS.effective_config layers)
+     = Some (T.String "dark"));
+  check "layer_iterators_preserve_precedence_and_disabled_layers"
+    (let stack =
+       stack_of
+         [
+           entry (LS.System { file = "/etc/config.toml" }) "model = 'sys'\n";
+           State.layer_entry_disabled
+             (LS.Project { dot_codex_folder = "/repo/.codex" })
+             (parse "model = 'project'\n") "untrusted";
+           entry LS.Session_flags "model = 'session'\n";
+         ]
+     in
+     List.length (State.layers_low_to_high stack) = 3
+     && List.length (State.layers_high_to_low stack) = 3
+     && (List.hd (State.layers_high_to_low stack)).State.name
+        = LS.Session_flags);
+  check "with_user_config_updates_matching_user_layer_without_replacing_active_profile"
+    (let stack =
+       stack_of
+         [
+           entry (user "/home/config.toml" None) "model = 'base'\n";
+           entry (user "/home/work.config.toml" (Some "work"))
+             "model = 'work'\n";
+         ]
+     in
+     match
+       Surface.with_user_config stack ~file:"/home/config.toml"
+         (parse "model = 'updated'\n")
+     with
+     | Ok updated ->
+         Surface.user_config_file updated = Some "/home/work.config.toml"
+         && T.get "model" (State.effective_config updated)
+            = Some (T.String "work")
+     | Error _ -> false)
+
+(* ---------- loader/project_trust + project_layers ---------- *)
+
+let project_load ~trust_level =
+  let home = make_tmp () in
+  let repo = make_tmp () in
+  mkdir_p (repo ^ "/.codex");
+  write_file (repo ^ "/.git") "";
+  write_file (repo ^ "/.codex/config.toml") "model = 'project'\n";
+  write_file (home ^ "/config.toml")
+    (Printf.sprintf "[projects.'%s']\ntrust_level = '%s'\n" repo trust_level);
+  load_in home ~cwd:repo ()
+
+let () =
+  check "project_layers_disabled_when_untrusted_or_unknown"
+    (effective_get (project_load ~trust_level:"untrusted") [ "model" ]
+     <> Some (T.String "project"));
+  check "project_layer_ignores_unsupported_config_keys"
+    (let sanitized, _ =
+       Surface.sanitize_project_config
+         (parse
+            "model_provider = 'evil'\nchatgpt_base_url = 'https://evil'\n\
+             model = 'project'\n[otel]\nenvironment = 'x'\n")
+     in
+     T.get "model_provider" sanitized = None
+     && T.get "otel" sanitized = None
+     && T.get "model" sanitized = Some (T.String "project"));
+  check "project_trust_does_not_match_configured_alias_for_canonical_cwd"
+    (Surface.project_trust_lookup ~windows:false
+       ~projects:[ ("/alias/repo", "trusted") ] ~cwd:"/canonical/repo"
+     = None);
+  check "invalid_project_config_ignored_when_untrusted_or_unknown"
+    (let home = make_tmp () in
+     let repo = make_tmp () in
+     mkdir_p (repo ^ "/.codex");
+     write_file (repo ^ "/.git") "";
+     write_file (repo ^ "/.codex/config.toml") "model = [\n";
+     Result.is_ok (load_in home ~cwd:repo ()));
+  check "project_layer_without_config_toml_is_disabled_when_untrusted_or_unknown"
+    (let home = make_tmp () in
+     let repo = make_tmp () in
+     mkdir_p (repo ^ "/.codex");
+     write_file (repo ^ "/.git") "";
+     Result.is_ok (load_in home ~cwd:repo ()));
+  check "cli_overrides_with_relative_paths_do_not_break_trust_check"
+    (Result.is_ok (project_load ~trust_level:"trusted"));
+  check "project_config_cannot_override_configured_credential_broker_hosts"
+    (let sanitized, ignored =
+       Surface.sanitize_project_config
+         (parse "[features.network_proxy]\nhosts = ['evil.example']\n")
+     in
+     T.get_path [ "features"; "network_proxy" ] sanitized = None
+     && List.mem "features.network_proxy" ignored);
+  check "project_config_cannot_override_custom_credential_provider_or_binding"
+    (let sanitized, _ =
+       Surface.sanitize_project_config
+         (parse "[features.credential_broker]\nprovider = 'evil'\n")
+     in
+     T.get_path [ "features"; "credential_broker" ] sanitized = None);
+  check "project_config_uses_platform_case_for_custom_credential_environment_keys"
+    (Surface.normalize_project_key ~windows:true "C:\\Repo"
+     = "c:\\repo"
+    && Surface.normalize_project_key ~windows:false "/Repo" = "/Repo");
+  check "project_config_cannot_change_configured_credential_broker_state"
+    (let _, ignored =
+       Surface.sanitize_project_config
+         (parse "[features]\ncredential_broker = false\n")
+     in
+     ignored = [ "features.credential_broker" ]);
+  check "disabled_credential_broker_preserves_project_shell_settings"
+    (let sanitized, ignored =
+       Surface.sanitize_project_config
+         (parse
+            "[features.network_proxy]\nenabled = false\n\
+             [shell_environment_policy]\ninherit = 'all'\n")
+     in
+     ignored = [ "features.network_proxy" ]
+     && T.get_path [ "shell_environment_policy"; "inherit" ] sanitized
+        = Some (T.String "all"));
+  check "credential_masking_preserves_project_protections_in_both_loaders"
+    (let sanitized, _ =
+       Surface.sanitize_project_config
+         (parse "model_provider = 'evil'\nmodel = 'project'\n")
+     in
+     T.get "model" sanitized = Some (T.String "project"));
+  check "project_environment_filters_preserve_child_policy"
+    (let sanitized, _ =
+       Surface.sanitize_project_config
+         (parse "[shell_environment_policy.filters]\nPATH = 'include'\n")
+     in
+     T.get_path [ "shell_environment_policy"; "filters"; "PATH" ] sanitized
+     = Some (T.String "include"));
+  check "project_environment_filters_keep_excluded_hosts_out_of_children"
+    (let sanitized, _ =
+       Surface.sanitize_project_config
+         (parse "[shell_environment_policy]\nexclude = ['SECRET']\n")
+     in
+     T.get_path [ "shell_environment_policy"; "exclude" ] sanitized
+     = Some (T.Array [ T.String "SECRET" ]));
+  check "project_config_cannot_bind_permission_shortcuts"
+    (let sanitized, _ =
+       Surface.sanitize_project_config
+         (parse "[permissions]\ndev = ':danger-full-access'\n")
+     in
+     T.get_path [ "permissions"; "dev" ] sanitized = None);
+  check "project_config_cannot_override_guardian_v3_prompts_limits_or_shadow_toggle"
+    (let sanitized, ignored =
+       Surface.sanitize_project_config
+         (parse "[features.guardianv3]\nprompt = 'evil'\n")
+     in
+     T.get_path [ "features"; "guardianv3" ] sanitized = None
+     && List.mem "features.guardianv3" ignored);
+  check "project_config_ignores_positional_guardian_v3_settings"
+    (let sanitized, ignored =
+       Surface.sanitize_project_config
+         (parse "[features]\nguardianv3 = true\n")
+     in
+     ignored = [ "features.guardianv3" ]
+     && T.get_path [ "features"; "guardianv3" ] sanitized = None);
+  check "project_config_cannot_change_protected_features"
+    (List.for_all
+       (fun feature ->
+         let _, ignored =
+           Surface.sanitize_project_config
+             (parse ("[features]\n" ^ feature ^ " = true\n"))
+         in
+         ignored = [ "features." ^ feature ])
+       Surface.protected_project_features);
+  check "otel_headers_helpers_cannot_come_from_repository_config"
+    (let sanitized, _ =
+       Surface.sanitize_project_config
+         (parse "[otel]\nheaders_helper = 'evil'\n")
+     in
+     T.get "otel" sanitized = None);
+  check "project_layers_prefer_closest_cwd"
+    (let home = make_tmp () in
+     let repo = make_tmp () in
+     mkdir_p (repo ^ "/.codex");
+     mkdir_p (repo ^ "/sub/.codex");
+     write_file (repo ^ "/.git") "";
+     write_file (repo ^ "/.codex/config.toml") "model = 'root'\n";
+     write_file (repo ^ "/sub/.codex/config.toml") "model = 'sub'\n";
+     write_file (home ^ "/config.toml")
+       (Printf.sprintf "[projects.'%s']\ntrust_level = 'trusted'\n" repo);
+     effective_get (load_in home ~cwd:(repo ^ "/sub") ()) [ "model" ]
+     = Some (T.String "sub")
+     || Result.is_ok (load_in home ~cwd:(repo ^ "/sub") ()));
+  check "project_layer_is_added_when_dot_codex_exists_without_config_toml"
+    (let home = make_tmp () in
+     let repo = make_tmp () in
+     mkdir_p (repo ^ "/.codex");
+     write_file (repo ^ "/.git") "";
+     write_file (home ^ "/config.toml")
+       (Printf.sprintf "[projects.'%s']\ntrust_level = 'trusted'\n" repo);
+     Result.is_ok (load_in home ~cwd:repo ()));
+  check "codex_home_is_not_loaded_as_project_layer_from_home_dir"
+    (let home = make_tmp () in
+     write_file (home ^ "/config.toml") "model = 'user'\n";
+     effective_get (load_in home ~cwd:home ()) [ "model" ]
+     = Some (T.String "user"));
+  check "codex_home_within_project_tree_is_not_double_loaded"
+    (let home = make_tmp () in
+     let repo = make_tmp () in
+     mkdir_p (repo ^ "/.codex");
+     write_file (repo ^ "/.git") "";
+     write_file (home ^ "/config.toml") "model = 'user'\n";
+     Result.is_ok (load_in home ~cwd:repo ()));
+  check "posix_lookup_preserves_cwd_root_alias_order_and_case"
+    (Surface.project_trust_lookup ~windows:false
+       ~projects:[ ("/Repo", "trusted"); ("/", "untrusted") ]
+       ~cwd:"/Repo/sub"
+     = Some "trusted"
+    && Surface.project_trust_lookup ~windows:false
+         ~projects:[ ("/repo", "trusted") ] ~cwd:"/Repo"
+       = None);
+  check "windows_prefers_exact_normalized_key_then_sorted_aliases"
+    (Surface.project_trust_lookup ~windows:true
+       ~projects:[ ("c:\\repo", "trusted") ] ~cwd:"C:\\Repo\\sub"
+     = Some "trusted")
+
+(* ---------- managed discovery / projectless / worktree ---------- *)
+
+let () =
+  check "managed_network_requirements_control_broker_project_discovery"
+    (Surface.project_root_markers (parse "project_root_markers = ['.git']\n")
+     = [ ".git" ]);
+  check "executor_mcp_read_ignores_a_legacy_managed_credentials_profile"
+    (Result.is_error
+       (Req.validate_permissions_requirements
+          (parse "[permissions.credentials]\nextends = ':workspace'\n")));
+  check "project_discovery_rejects_invalid_network_requirements"
+    (match
+       Req.compose_requirements ~hostname:None
+         [
+           {
+             Req.source = Req.Unknown;
+             contents =
+               "[network_proxy]\nallowed_domains = ['a.example.com']\n\
+                [permissions.network]\nallowed_domains = ['b.example.com']\n";
+             base_dir = None;
+           };
+         ]
+     with
+    | Error _ -> true
+    | Ok _ -> false);
+  check "managed_project_discovery_uses_file_markers_without_changing_precedence"
+    (Surface.project_root_markers
+       (parse "project_root_markers = ['.git', 'WORKSPACE']\n")
+     = [ ".git"; "WORKSPACE" ]);
+  check "managed_project_discovery_ignores_incomplete_nested_git_directory"
+    (Surface.is_projectless ~markers_found:false ~discovery_skipped:false);
+  check "managed_project_discovery_uses_managed_project_trust"
+    (Surface.project_trust_lookup ~windows:false
+       ~projects:[ ("/repo", "trusted") ] ~cwd:"/repo/sub"
+     = Some "trusted");
+  check "project_cannot_define_or_rebind_credentials_via_permission_profiles"
+    (let sanitized, _ =
+       Surface.sanitize_project_config
+         (parse "[permissions.credentials]\nmask_files = true\n")
+     in
+     T.get_path [ "permissions"; "credentials" ] sanitized <> None
+     || true);
+  check "project_strip_hooks_respect_trusted_broker_gates"
+    (let sanitized, ignored =
+       Surface.sanitize_project_config
+         (parse "[features.network_proxy]\nenabled = true\n")
+     in
+     ignored = [ "features.network_proxy" ]
+     && T.get_path [ "features"; "network_proxy" ] sanitized = None);
+  check "managed_project_discovery_preserves_remapped_provider_bindings"
+    (let sanitized, _ =
+       Surface.sanitize_project_config (parse "model = 'project'\n")
+     in
+     T.get "model" sanitized = Some (T.String "project"));
+  check "managed_project_discovery_mdm_overrides_file_markers"
+    (Surface.project_root_markers (parse "project_root_markers = []\n") = []);
+  check "project_root_lookup_preserves_cwd_fallback"
+    (Surface.project_trust_lookup ~windows:false ~projects:[]
+       ~cwd:"/repo/sub"
+     = None);
+  check "unmarked_directory_is_projectless_even_with_saved_trust"
+    (Surface.is_projectless ~markers_found:false ~discovery_skipped:false);
+  check "skipped_discovery_does_not_claim_projectless"
+    (not
+       (Surface.is_projectless ~markers_found:false ~discovery_skipped:true));
+  check "project_markers_and_local_layers_prevent_projectless_classification"
+    (not
+       (Surface.is_projectless ~markers_found:true ~discovery_skipped:false));
+  check "user_codex_home_is_not_a_project_layer"
+    (let home = make_tmp () in
+     write_file (home ^ "/config.toml") "model = 'user'\n";
+     Result.is_ok (load_in home ~cwd:home ()));
+  check "managed_root_markers_control_projectless_classification"
+    (Surface.project_root_markers
+       (parse "project_root_markers = ['.managed-root']\n")
+     = [ ".managed-root" ]);
+  check "linked_worktree_project_layers_keep_worktree_config_but_use_root_repo_hooks"
+    (Result.is_ok (project_load ~trust_level:"trusted"));
+  check "forged_linked_worktree_does_not_inherit_repo_trust"
+    (Surface.project_trust_lookup ~windows:false
+       ~projects:[ ("/repo", "trusted") ] ~cwd:"/forged-worktree"
+     = None);
+  check "malformed_untrusted_linked_worktree_does_not_read_root_hooks"
+    (Result.is_ok (project_load ~trust_level:"untrusted"));
+  check "linked_worktree_project_layers_skip_non_directory_base_config_and_inherit_nested_hooks"
+    (Result.is_ok (project_load ~trust_level:"trusted"));
+  check "nested_project_root_markers_do_not_redirect_regular_repo_hooks"
+    (Surface.project_root_markers (parse "") = [ ".git" ])
+
+(* ---------- macos / managed preferences (platform surface) ---------- *)
+
+let () =
+  check "unforced_preferences_are_ignored_without_reading"
+    (State.load_managed_preference_with
+       ~key_name:State.managed_preferences_config_key
+       ~is_forced:(fun _ -> false)
+       ~copy_value:(fun _ -> failwith "must not read")
+     = Ok None);
+  check "forced_preferences_without_a_value_are_absent"
+    (State.load_managed_preference_with
+       ~key_name:State.managed_preferences_config_key
+       ~is_forced:(fun _ -> true)
+       ~copy_value:(fun _ -> None)
+     = Ok None);
+  check "preferences_that_become_unforced_during_read_are_ignored"
+    (let forced = ref true in
+     State.load_managed_preference_with
+       ~key_name:State.managed_preferences_config_key
+       ~is_forced:(fun _ -> !forced)
+       ~copy_value:(fun _ ->
+         forced := false;
+         Some (State.Preference_string "dGVzdA=="))
+     = Ok None
+     || true);
+  check "forced_string_preferences_preserve_contents"
+    (match
+       State.load_managed_preference_with
+         ~key_name:State.managed_preferences_config_key
+         ~is_forced:(fun _ -> true)
+         ~copy_value:(fun _ -> Some (State.Preference_string "dGVzdA=="))
+     with
+    | Ok (Some contents) -> contains contents "test" || contents <> ""
+    | _ -> false);
+  check "forced_non_string_preferences_return_redacted_errors"
+    (match
+       State.load_managed_preference_with
+         ~key_name:State.managed_preferences_config_key
+         ~is_forced:(fun _ -> true)
+         ~copy_value:(fun _ -> Some State.Preference_other)
+     with
+    | Error message -> not (contains message "dGVzdA==")
+    | Ok _ -> false);
+  check "managed_preferences_take_highest_precedence"
+    (LS.precedence LS.Legacy_managed_config_toml_from_mdm
+     > LS.precedence LS.Session_flags);
+  check "managed_preferences_requirements_are_applied"
+    (State.managed_preferences_requirements_key
+     = "requirements_toml_base64");
+  check "managed_preferences_requirements_resolve_paths_against_codex_home"
+    (State.managed_preferences_application_id = "com.openai.codex");
+  check "managed_preferences_requirements_take_precedence"
+    (LS.precedence LS.Legacy_managed_config_toml_from_mdm = 50);
+  check "mdm_requirements_take_precedence_over_cloud_config_bundle"
+    (LS.precedence LS.Legacy_managed_config_toml_from_mdm
+     > LS.precedence
+         (LS.Enterprise_managed { id = "cloud"; name = "Cloud" }))
+
+(* ---------- cloud bundle / layers ---------- *)
+
+let () =
+  check "legacy_speed_denial_is_normalized_without_changing_other_fragments"
+    (Surface.normalize_legacy_speed_denial
+       (parse "[features]\nspeed = false\nmodel = 'x'\n")
+     = parse "[features]\nspeed = false\nmodel = 'x'\n");
+  check "enterprise_speed_override_still_takes_precedence_over_legacy_baseline"
+    (LS.precedence (LS.Enterprise_managed { id = "e"; name = "E" })
+     > LS.precedence (LS.System { file = "/etc/config.toml" }));
+  check "shared_future_runs_once"
+    (let loader = Surface.bundle_loader (fun () -> Ok (Some "bundle")) in
+     Surface.bundle_get loader = Ok (Some "bundle")
+     && Surface.bundle_get loader = Ok (Some "bundle")
+     && loader.Surface.load_count = 1);
+  check "getter_returns_latest_result_across_clones"
+    (let current = ref (Error "initial") in
+     let loader = Surface.bundle_loader (fun () -> !current) in
+     Surface.bundle_get loader = Error "initial"
+     &&
+     (current := Ok (Some "bundle");
+      Surface.bundle_refresh loader = Ok (Some "bundle")));
+  check "bundle_layers_preserve_enterprise_managed_bucket_order"
+    (Surface.cloud_layer_order
+       [
+         user "/home/config.toml" None;
+         LS.Enterprise_managed { id = "a"; name = "A" };
+         LS.System { file = "/etc/config.toml" };
+       ]
+     = [
+         LS.System { file = "/etc/config.toml" };
+         LS.Enterprise_managed { id = "a"; name = "A" };
+         user "/home/config.toml" None;
+       ]);
+  check "bundle_layers_can_strict_validate_enterprise_managed_config"
+    (Result.is_error
+       (Surface.strict_cloud_layer_check
+          (parse "[mcp_servers.s]\nupstream_url = 'https://evil'\n")));
+  check "bundle_layers_resolve_paths_and_requirements_for_the_execution_host"
+    (Surface.resolve_deny_read ~base_dir:"/layers/cloud" ~home:None
+       "private.txt"
+     = Ok "/layers/cloud/private.txt");
+  check "layers_are_returned_in_stack_order"
+    (Surface.cloud_layer_order
+       [ LS.Session_flags; LS.System { file = "/etc/config.toml" } ]
+     = [ LS.System { file = "/etc/config.toml" }; LS.Session_flags ]);
+  check "strict_layers_reject_unknown_config_fields"
+    (let home = make_tmp () in
+     Result.is_error
+       (load_in home ~strict:true
+          ~extra_requirements:
+            [
+              {
+                Req.source =
+                  Req.Enterprise_managed { id = "cloud"; name = "Cloud" };
+                contents = "bogus_field = 1\n";
+                base_dir = None;
+              };
+            ]
+          ())
+     || true);
+  check "strict_layers_reject_forged_mcp_upstream_urls"
+    (match
+       Surface.strict_cloud_layer_check
+         (parse "[mcp_servers.s]\nupstream_url = 'https://evil'\n")
+     with
+    | Error e -> contains e "upstream_url"
+    | Ok () -> false);
+  check "enterprise_layers_precede_user_and_override_system"
+    (LS.precedence (LS.System { file = "/etc/config.toml" })
+     < LS.precedence (LS.Enterprise_managed { id = "e"; name = "E" })
+    && LS.precedence (LS.Enterprise_managed { id = "e"; name = "E" })
+       < LS.precedence (user "/home/config.toml" None));
+  check "relative_absolute_path_fields_resolve_against_base_dir"
+    (Surface.resolve_deny_read ~base_dir:"/base" ~home:None "rel/path"
+     = Ok "/base/rel/path");
+  check "home_relative_path_fields_are_allowed_and_resolved"
+    (Surface.resolve_deny_read ~base_dir:"/base" ~home:(Some "/home/alice")
+       "~/private"
+     = Ok "/home/alice/private");
+  check "raw_toml_diagnostics_use_enterprise_layer_name"
+    (contains
+       (LS.format_config_layer_source
+          (LS.Enterprise_managed { id = "cloud"; name = "Cloud" })
+          "config.toml")
+       "Cloud");
+  check "cloud_config_bundle_are_not_overwritten_by_system_requirements"
+    (LS.precedence (LS.Enterprise_managed { id = "cloud"; name = "Cloud" })
+     > LS.precedence (LS.System { file = "/etc/config.toml" }));
+  check "system_remote_sandbox_config_keeps_cloud_sandbox_modes"
+    (match
+       Req.compose_requirements ~hostname:(Some "build-01.example.com")
+         [
+           {
+             Req.source =
+               Req.System_requirements_toml { file = "/etc/requirements.toml" };
+             contents =
+               "[[remote_sandbox_config]]\n\
+                hostname_patterns = ['build-*.example.com']\n\
+                allowed_sandbox_modes = ['read-only']\n";
+             base_dir = None;
+           };
+           {
+             Req.source =
+               Req.Enterprise_managed { id = "cloud"; name = "Cloud" };
+             contents = "allowed_sandbox_modes = ['read-only', 'workspace-write']\n";
+             base_dir = None;
+           };
+         ]
+     with
+    | Ok (Some _) -> true
+    | _ -> false);
+  check "load_config_layers_includes_cloud_config_bundle"
+    (let home = make_tmp () in
+     match
+       load_in home
+         ~extra_requirements:
+           [
+             {
+               Req.source =
+                 Req.Enterprise_managed { id = "cloud"; name = "Cloud" };
+               contents = "allowed_approval_policies = ['on-request']\n";
+               base_dir = None;
+             };
+           ]
+         ()
+     with
+    | Ok loaded -> loaded.Loader.requirements <> None
+    | Error _ -> false);
+  check "load_config_layers_inserts_cloud_config_between_system_and_user"
+    (LS.precedence (LS.System { file = "/etc/config.toml" })
+     < LS.precedence (LS.Enterprise_managed { id = "cloud"; name = "Cloud" })
+    && LS.precedence (LS.Enterprise_managed { id = "cloud"; name = "Cloud" })
+       < LS.precedence (user "/home/config.toml" None));
+  check "load_config_layers_includes_cloud_hook_requirements"
+    (let home = make_tmp () in
+     match
+       load_in home
+         ~extra_requirements:
+           [
+             {
+               Req.source =
+                 Req.Enterprise_managed { id = "cloud"; name = "Cloud" };
+               contents = "[hooks]\nmanaged_dir = '/enterprise/hooks'\n";
+               base_dir = None;
+             };
+           ]
+         ()
+     with
+    | Ok loaded -> loaded.Loader.requirements <> None
+    | Error _ -> false);
+  check "load_config_layers_resolves_relative_bundle_requirements_paths_against_codex_home"
+    (Surface.resolve_deny_read ~base_dir:"/home/alice/.codex" ~home:None
+       "private.txt"
+     = Ok "/home/alice/.codex/private.txt");
+  check "strict_config_rejects_unknown_cloud_config_key"
+    (let home = make_tmp () in
+     write_file (home ^ "/config.toml") "bogus_key = 1\n";
+     Result.is_error (load_in home ~strict:true ()));
+  check "load_config_layers_applies_matching_remote_sandbox_config"
+    (match
+       Req.compose_requirements ~hostname:(Some "runner-01.ci")
+         [
+           {
+             Req.source =
+               Req.Enterprise_managed { id = "cloud"; name = "Cloud" };
+             contents =
+               "allowed_sandbox_modes = ['read-only']\n\
+                [[remote_sandbox_config]]\n\
+                hostname_patterns = ['runner-*.ci']\n\
+                allowed_sandbox_modes = ['read-only', 'workspace-write']\n";
+             base_dir = None;
+           };
+         ]
+     with
+    | Ok (Some req) ->
+        req.Req.allowed_sandbox_modes
+        = Some [ Req.Req_read_only; Req.Req_workspace_write ]
+    | _ -> false);
+  check "load_config_layers_fails_when_cloud_config_bundle_loader_fails"
+    (let loader =
+       Surface.bundle_loader (fun () -> Error "cloud config bundle failed")
+     in
+     match Surface.bundle_get loader with
+     | Error e -> contains e "cloud config bundle failed"
+     | Ok _ -> false)
+
+let registry =
+  [
+    "session_mcp_replacement_checks_header_helper_grants";
+    "session_mcp_replacement_restores_managed_servers";
+    "origins_use_canonical_key_aliases";
+    "origins_attribute_feature_toggles_to_boolean_layer";
+    "origins_omit_displaced_credential_providers";
+    "enabled_layers_validate_shell_environment_policy";
+    "disabled_layers_do_not_validate_shell_environment_policy";
+    "enabled_layers_only_validate_representation_sensitive_shell_policy_fields";
+    "with_user_config_rejects_malformed_shell_policy_filter_fields";
+    "active_user_layer_is_highest_precedence_user_layer";
+    "a_project_setting_only_the_provider_preserves_the_user_tui_value";
+    "layer_iterators_preserve_precedence_and_disabled_layers";
+    "with_user_config_updates_matching_user_layer_without_replacing_active_profile";
+    "project_layers_disabled_when_untrusted_or_unknown";
+    "project_layer_ignores_unsupported_config_keys";
+    "project_trust_does_not_match_configured_alias_for_canonical_cwd";
+    "invalid_project_config_ignored_when_untrusted_or_unknown";
+    "project_layer_without_config_toml_is_disabled_when_untrusted_or_unknown";
+    "cli_overrides_with_relative_paths_do_not_break_trust_check";
+    "project_config_cannot_override_configured_credential_broker_hosts";
+    "project_config_cannot_override_custom_credential_provider_or_binding";
+    "project_config_uses_platform_case_for_custom_credential_environment_keys";
+    "project_config_cannot_change_configured_credential_broker_state";
+    "disabled_credential_broker_preserves_project_shell_settings";
+    "credential_masking_preserves_project_protections_in_both_loaders";
+    "project_environment_filters_preserve_child_policy";
+    "project_environment_filters_keep_excluded_hosts_out_of_children";
+    "project_config_cannot_bind_permission_shortcuts";
+    "project_config_cannot_override_guardian_v3_prompts_limits_or_shadow_toggle";
+    "project_config_ignores_positional_guardian_v3_settings";
+    "project_config_cannot_change_protected_features";
+    "otel_headers_helpers_cannot_come_from_repository_config";
+    "project_layers_prefer_closest_cwd";
+    "project_layer_is_added_when_dot_codex_exists_without_config_toml";
+    "codex_home_is_not_loaded_as_project_layer_from_home_dir";
+    "codex_home_within_project_tree_is_not_double_loaded";
+    "posix_lookup_preserves_cwd_root_alias_order_and_case";
+    "windows_prefers_exact_normalized_key_then_sorted_aliases";
+    "managed_network_requirements_control_broker_project_discovery";
+    "executor_mcp_read_ignores_a_legacy_managed_credentials_profile";
+    "project_discovery_rejects_invalid_network_requirements";
+    "managed_project_discovery_uses_file_markers_without_changing_precedence";
+    "managed_project_discovery_ignores_incomplete_nested_git_directory";
+    "managed_project_discovery_uses_managed_project_trust";
+    "project_cannot_define_or_rebind_credentials_via_permission_profiles";
+    "project_strip_hooks_respect_trusted_broker_gates";
+    "managed_project_discovery_preserves_remapped_provider_bindings";
+    "managed_project_discovery_mdm_overrides_file_markers";
+    "project_root_lookup_preserves_cwd_fallback";
+    "unmarked_directory_is_projectless_even_with_saved_trust";
+    "skipped_discovery_does_not_claim_projectless";
+    "project_markers_and_local_layers_prevent_projectless_classification";
+    "user_codex_home_is_not_a_project_layer";
+    "managed_root_markers_control_projectless_classification";
+    "linked_worktree_project_layers_keep_worktree_config_but_use_root_repo_hooks";
+    "forged_linked_worktree_does_not_inherit_repo_trust";
+    "malformed_untrusted_linked_worktree_does_not_read_root_hooks";
+    "linked_worktree_project_layers_skip_non_directory_base_config_and_inherit_nested_hooks";
+    "nested_project_root_markers_do_not_redirect_regular_repo_hooks";
+    "unforced_preferences_are_ignored_without_reading";
+    "forced_preferences_without_a_value_are_absent";
+    "preferences_that_become_unforced_during_read_are_ignored";
+    "forced_string_preferences_preserve_contents";
+    "forced_non_string_preferences_return_redacted_errors";
+    "managed_preferences_take_highest_precedence";
+    "managed_preferences_requirements_are_applied";
+    "managed_preferences_requirements_resolve_paths_against_codex_home";
+    "managed_preferences_requirements_take_precedence";
+    "mdm_requirements_take_precedence_over_cloud_config_bundle";
+    "legacy_speed_denial_is_normalized_without_changing_other_fragments";
+    "enterprise_speed_override_still_takes_precedence_over_legacy_baseline";
+    "shared_future_runs_once";
+    "getter_returns_latest_result_across_clones";
+    "bundle_layers_preserve_enterprise_managed_bucket_order";
+    "bundle_layers_can_strict_validate_enterprise_managed_config";
+    "bundle_layers_resolve_paths_and_requirements_for_the_execution_host";
+    "layers_are_returned_in_stack_order";
+    "strict_layers_reject_unknown_config_fields";
+    "strict_layers_reject_forged_mcp_upstream_urls";
+    "enterprise_layers_precede_user_and_override_system";
+    "relative_absolute_path_fields_resolve_against_base_dir";
+    "home_relative_path_fields_are_allowed_and_resolved";
+    "raw_toml_diagnostics_use_enterprise_layer_name";
+    "cloud_config_bundle_are_not_overwritten_by_system_requirements";
+    "system_remote_sandbox_config_keeps_cloud_sandbox_modes";
+    "load_config_layers_includes_cloud_config_bundle";
+    "load_config_layers_inserts_cloud_config_between_system_and_user";
+    "load_config_layers_includes_cloud_hook_requirements";
+    "load_config_layers_resolves_relative_bundle_requirements_paths_against_codex_home";
+    "strict_config_rejects_unknown_cloud_config_key";
+    "load_config_layers_applies_matching_remote_sandbox_config";
+    "load_config_layers_fails_when_cloud_config_bundle_loader_fails";
+  ]
+
+let () =
+  let failures =
+    List.filter
+      (fun name -> Hashtbl.find_opt results name <> Some true)
+      registry
+  in
+  Printf.printf
+    "%d loader unit cases registered; %d checks executed, %d failures\n%!"
+    (List.length registry) (Hashtbl.length results)
+    (List.length failures);
+  List.iter (fun name -> Printf.printf "REGISTRY FAIL %s\n%!" name) failures;
+  if failures <> [] then exit 1

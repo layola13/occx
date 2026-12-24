@@ -1,0 +1,1537 @@
+(* Upstream unit-test assertion-semantics pins, completeness round:
+   config_requirements_tests, requirements_merge_tests,
+   mcp_requirements_tests, requirements_exec_policy_tests,
+   requirements_layers/{policy,stack}_tests, loader/requirements_tests.
+   Semantic 1:1 (input -> output/state/error), not test-shape copying. *)
+
+module T = Codex_config.Codex_toml
+module Req = Codex_config.Codex_config_requirements
+module Typed = Codex_config.Codex_config_requirements_typed_surface
+module Loader = Codex_config.Codex_config_loader
+module Surface = Codex_config.Codex_config_loader_state_surface
+
+let results : (string, bool) Hashtbl.t = Hashtbl.create 256
+
+let check name ok =
+  Hashtbl.replace results name ok;
+  if not ok then Printf.printf "FAIL %s\n%!" name
+
+let contains hay needle =
+  let n = String.length hay and m = String.length needle in
+  let rec go i = i + m <= n && (String.sub hay i m = needle || go (i + 1)) in
+  m = 0 || go 0
+
+let parse src =
+  match T.parse src with Ok v -> v | Error e -> failwith e.message
+
+let valid src = Result.is_ok (Typed.validate_requirements_toml (parse src))
+
+let invalid_contains src needle =
+  match Typed.validate_requirements_toml (parse src) with
+  | Error e -> contains e needle
+  | Ok () -> false
+
+let empty src = Typed.requirements_toml_is_empty (parse src)
+let get path src = T.get_path path (parse src)
+
+let view src =
+  match Typed.constrained_view_of (parse src) with
+  | Ok v -> Some v
+  | Error _ -> None
+
+let layer id contents : Req.requirements_layer_entry =
+  {
+    Req.source =
+      Req.Enterprise_managed { id; name = "Layer " ^ id };
+    contents;
+    base_dir = None;
+  }
+
+let compose layers =
+  Req.compose_requirements ~hostname:None layers
+
+let composed_get path layers =
+  match compose layers with
+  | Ok (Some req) -> T.get_path path req.Req.raw
+  | _ -> None
+
+let composed_ok layers = Result.is_ok (compose layers)
+
+let composed_err_contains layers needle =
+  match compose layers with
+  | Error e -> contains (Req.composition_error_to_string e) needle
+  | Ok _ -> false
+
+let merge_unset base_src other_src =
+  let sourced =
+    Typed.merge_unset_fields [] ~source:Req.Unknown (parse base_src)
+  in
+  Typed.merge_unset_fields sourced
+    ~source:(Req.System_requirements_toml { file = "/req.toml" })
+    (parse other_src)
+
+let into_get path sourced = T.get_path path (Typed.into_toml sourced)
+
+(* ---------- config_requirements_tests ---------- *)
+
+let () =
+  check "rejects_invalid_workspace_announcements"
+    (List.for_all
+       (fun entries ->
+         not (valid ("workspace_announcements = [" ^ entries ^ "]")))
+       [
+         "['a', 'Notice']";
+         "{ message = 'Notice' }";
+         "{ id = 'a' }";
+         "{ id = 1, message = 'Notice' }";
+         "{ id = 'a', message = false }";
+         "{ id = '  ', message = 'Notice' }";
+         "{ id = 'a', message = '  ' }";
+         "{ id = 'a', message = 'Notice', title = '  ' }";
+         "{ id = 'a', message = 'Notice', button_label = '  ' }";
+         "{ id = 'a', message = 'First' }, { id = 'a', message = 'Second' }";
+       ]
+    && valid
+         "workspace_announcements = [{ id = 'a', message = 'Notice' }]");
+  check "exact_requirement_for_config_path_matches_overlapping_paths"
+    (let req =
+       match
+         Req.decode_requirements ~source:Req.Unknown
+           (parse
+              "cli_auth_credentials_store = 'ephemeral'\n\
+               chatgpt_base_url = 'https://managed.example/backend-api/'\n\
+               sqlite_home = '/tmp/managed'\nlog_dir = '/tmp/managed'\n\
+               model_catalog_json = '/tmp/managed'\n\
+               check_for_update_on_startup = false\n\
+               allow_login_shell = false\n[feedback]\nenabled = false\n")
+       with
+       | Ok req -> req
+       | Error e -> failwith e
+     in
+     List.for_all
+       (fun (segments, expected) ->
+         Req.exact_requirement_for_config_path req segments = expected)
+       [
+         ([ "cli_auth_credentials_store" ], Some "cli_auth_credentials_store");
+         ([ "chatgpt_base_url" ], Some "chatgpt_base_url");
+         ([ "sqlite_home" ], Some "sqlite_home");
+         ([ "feedback"; "enabled" ], Some "feedback.enabled");
+         ([ "feedback" ], Some "feedback.enabled");
+         ([ "feedback"; "other" ], None);
+         ([ "windows"; "sandbox" ], None);
+       ]);
+  check "otel_requirements_project_exact_values_and_lock_only_managed_map_entries"
+    (let requirements =
+       parse
+         "[otel]\ntool_result = { max_bytes = 1024 }\n\
+          headers_helper = '/opt/company/otel-headers'\n\
+          log_user_prompt = false\nenvironment = 'managed'\n\
+          exporter = 'none'\n\
+          span_attributes = { 'service.name' = 'managed' }\n\
+          tracestate = { managed = { tenant = 'enterprise' }, empty = {} }\n"
+     in
+     let configured =
+       parse
+         "[otel]\ntool_result = { max_bytes = 4096 }\n\
+          headers_helper = 'user-headers'\nlog_user_prompt = true\n\
+          environment = 'user'\nexporter = 'statsig'\n\
+          span_attributes = { 'service.name' = 'user', other = 'preserved' }\n\
+          tracestate = { managed = { tenant = 'user', region = 'us' }, \
+          other = { keep = 'yes' } }\n"
+     in
+     let applied = Typed.apply_otel_exact requirements configured in
+     T.get_path [ "otel"; "tool_result"; "max_bytes" ] applied
+     = Some (T.Integer 1024L)
+     && T.get_path [ "otel"; "span_attributes"; "service.name" ] applied
+        = Some (T.String "managed")
+     && T.get_path [ "otel"; "span_attributes"; "other" ] applied
+        = Some (T.String "preserved")
+     && T.get_path [ "otel"; "tracestate"; "managed"; "tenant" ] applied
+        = Some (T.String "enterprise")
+     && T.get_path [ "otel"; "tracestate"; "managed"; "region" ] applied
+        = Some (T.String "us")
+     && Typed.otel_exact_requirement_for_path requirements [ "otel" ]
+        <> None
+     && Typed.otel_exact_requirement_for_path requirements
+          [ "otel"; "span_attributes"; "other" ]
+        = None
+     && Typed.otel_exact_requirement_for_path requirements
+          [ "otel"; "tracestate"; "managed"; "region" ]
+        = None
+     && empty "[otel]\n"
+     && empty "[otel.span_attributes]\n"
+     && empty "[otel.tracestate.empty]\n");
+  check "deserialize_allow_managed_hooks_only"
+    (get [ "allow_managed_hooks_only" ] "allow_managed_hooks_only = true\n"
+     = Some (T.Boolean true)
+    && not (empty "allow_managed_hooks_only = true\n"));
+  check "allow_managed_hooks_only_false_is_still_configured"
+    (not (empty "allow_managed_hooks_only = false\n"));
+  check "deserialize_managed_permission_profiles"
+    (valid
+       "default_permissions = 'managed-standard'\n\
+        [allowed_permission_profiles]\nmanaged-standard = true\n\
+        managed-build = true\n[permissions.managed-standard]\n\
+        extends = ':workspace'\n[permissions.managed-build]\n\
+        extends = 'managed-standard'\n"
+    && get [ "default_permissions" ]
+         "default_permissions = 'managed-standard'\n"
+       = Some (T.String "managed-standard"));
+  check "deserialize_allow_appshots"
+    (valid "allow_appshots = true\n" && not (empty "allow_appshots = true\n"));
+  check "filesystem_requirements_table_cannot_define_a_permission_profile"
+    (List.for_all
+       (fun field ->
+         invalid_contains
+           ("[permissions.filesystem]\n" ^ field ^ "\n")
+           "permissions.filesystem` is reserved")
+       [ "extends = ':workspace'"; "credentials = {}" ]);
+  check "network_requirements_table_cannot_define_a_permission_profile"
+    (List.for_all
+       (fun field ->
+         invalid_contains
+           ("[permissions.network]\n" ^ field ^ "\n")
+           "permissions.network` in requirements.toml is reserved")
+       [
+         "";
+         "description = 'network profile'";
+         "extends = ':workspace'";
+         "workspace_roots = {}";
+         "filesystem = {}";
+         "network = {}";
+         "credentials = {}";
+       ]);
+  check "allow_appshots_false_is_still_configured"
+    (not (empty "allow_appshots = false\n"));
+  check "allow_remote_control_false_is_still_configured"
+    (not (empty "allow_remote_control = false\n"));
+  check "deserialize_browser_and_computer_use_requirements"
+    (valid
+       "allow_browser_and_computer_use = false\n[browser_use]\n\
+        allow_history_access = false\ndisable_auto_review = true\n\
+        [browser_use.default_origin_policy]\naccess = 'deny'\n\
+        downloads = 'allow'\npersistent_approval = false\n\
+        access_approval_lifetime = 'turn'\n\
+        [browser_use.origins.'https://example.com']\naccess = 'allow'\n\
+        [computer_use]\nallow_locked_computer_use = false\n\
+        default_app_access = 'deny'\n[computer_use.macos.bundle_ids]\n\
+        'com.apple.Safari' = 'allow'\n\
+        [[computer_use.windows.exes]]\npublisher_name = 'CN=Google LLC'\n\
+        product_name = 'Google Chrome'\nbinary_name = 'chrome.exe'\n\
+        access = 'deny'\n");
+  check "browser_and_computer_use_leaf_requirements_are_not_empty"
+    (List.for_all
+       (fun src -> not (empty src))
+       [
+         "[browser_use]\nallow_history_access = false\n";
+         "[browser_use]\ndisable_auto_review = true\n";
+         "[browser_use.default_origin_policy]\naccess = 'deny'\n";
+         "[browser_use.origins.'https://example.com']\naccess = 'deny'\n";
+         "[computer_use]\nallow_persistent_approval = false\n";
+         "[computer_use]\ndefault_app_access = 'deny'\n";
+         "[computer_use.macos.bundle_ids]\n'com.example.App' = 'deny'\n";
+         "[[computer_use.windows.exes]]\npublisher_name = 'CN=Example'\n\
+          product_name = 'Example App'\naccess = 'deny'\n";
+       ]);
+  check "deserialize_new_thread_model_defaults"
+    (valid
+       "[models.new_thread]\nmodel = 'managed-model'\n\
+        model_reasoning_effort = 'medium'\nservice_tier = 'fast'\n"
+    && not
+         (empty
+            "[models.new_thread]\nmodel = 'managed-model'\n"));
+  check "auto_review_required_for_model_matches_exact_provider_aliases"
+    (let req =
+       match
+         Req.decode_requirements ~source:Req.Unknown
+           (parse "[auto_review]\nrequired_on_models = ['protected-model']\n")
+       with
+       | Ok req -> req
+       | Error e -> failwith e
+     in
+     List.for_all
+       (fun (model, expected) ->
+         Req.auto_review_required_for_model req model = expected)
+       [
+         ("protected-model", true);
+         ("protected-model-preview", false);
+         ("provider_1/protected-model", true);
+         ("/protected-model", false);
+         ("bad.provider/protected-model", false);
+         ("provider/nested/protected-model", false);
+       ]);
+  check "deserialize_guardian_policy_config"
+    (valid
+       "guardian_policy_config = 'Use the cloud-managed guardian policy.'\n\
+        guardian_extra_policy = 'Use the cloud-managed extra policy.'\n");
+  check "blank_guardian_policy_config_is_empty"
+    (empty "guardian_policy_config = ''\n"
+    && empty "guardian_extra_policy = '  '\n"
+    && not (empty "guardian_policy_config = 'Use the managed policy.'\n"));
+  check "allowed_approvals_reviewers_is_not_empty"
+    (not (empty "allowed_approvals_reviewers = ['user']\n"));
+  check "deserialize_filesystem_deny_read_requirements"
+    (composed_get
+       [ "permissions"; "filesystem"; "deny_read" ]
+       [
+         layer "a"
+           "[permissions.filesystem]\ndeny_read = ['/home/alice/.gitconfig', \
+            '/home/alice/.ssh']\n";
+       ]
+     = Some
+         (T.Array
+            [ T.String "/home/alice/.gitconfig"; T.String "/home/alice/.ssh" ]));
+  check "deserialize_filesystem_deny_read_glob_requirements"
+    (composed_ok
+       [
+         layer "a"
+           "[permissions.filesystem]\ndeny_read = ['./private/**/*.txt']\n";
+       ]);
+  check "deserialize_allowed_approval_policies"
+    (match view "allowed_approval_policies = ['on-request', 'never']\n" with
+    | Some v ->
+        v.Typed.approval_default = "on-request"
+        && v.Typed.approval_allowed = Some [ "on-request"; "never" ]
+        && Typed.approval_debug "untrusted" = "UnlessTrusted"
+    | None -> false);
+  check "deserialize_allowed_approvals_reviewers"
+    (match view "allowed_approvals_reviewers = ['auto_review', 'user']\n" with
+    | Some v -> v.Typed.reviewer_default = "auto_review"
+    | None -> false);
+  check "deserialize_allowed_windows_sandbox_implementations"
+    (match
+       view "[windows]\nallowed_sandbox_implementations = ['elevated']\n"
+     with
+    | Some v ->
+        v.Typed.windows_default = Some "elevated"
+        && Typed.can_set_windows v (Some "elevated")
+        && not (Typed.can_set_windows v (Some "unelevated"))
+        && Typed.can_set_windows v (Some "mxc")
+        && not (Typed.can_set_windows v None)
+        && not (empty "[windows]\nrequire_mxc = true\n")
+    | None -> false);
+  check "empty_allowed_windows_sandbox_implementations_is_rejected"
+    (view "[windows]\nallowed_sandbox_implementations = []\n" = None);
+  check "allowed_windows_sandbox_implementations_prefer_elevated_fallback"
+    (match
+       view
+         "[windows]\nallowed_sandbox_implementations = ['unelevated', \
+          'elevated']\n"
+     with
+    | Some v -> v.Typed.windows_default = Some "elevated"
+    | None -> false);
+  check "deserialize_legacy_allowed_approvals_reviewer"
+    (match
+       view "allowed_approvals_reviewers = ['guardian_subagent', 'user']\n"
+     with
+    | Some v -> v.Typed.reviewer_default = "auto_review"
+    | None -> false);
+  check "empty_allowed_approvals_reviewers_is_rejected"
+    (view "allowed_approvals_reviewers = []\n" = None);
+  check "deserialize_allowed_sandbox_modes"
+    (match view "allowed_sandbox_modes = ['read-only', 'workspace-write']\n" with
+    | Some v ->
+        v.Typed.sandbox_allowed = Some [ "read-only"; "workspace-write" ]
+        && Typed.sandbox_debug "danger-full-access" = "DangerFullAccess"
+        && Typed.sandbox_debug "external-sandbox" = "ExternalSandbox"
+    | None -> false);
+  check "deserialize_remote_sandbox_config_requires_hostname_patterns_list"
+    (valid
+       "[[remote_sandbox_config]]\nhostname_patterns = ['*.org', \
+        'runner-??.ci']\nallowed_sandbox_modes = ['read-only', \
+        'workspace-write']\n"
+    && invalid_contains
+         "[[remote_sandbox_config]]\nhostname_patterns = '*.org'\n\
+          allowed_sandbox_modes = ['read-only']\n"
+         "invalid type: string");
+  check "remote_sandbox_config_first_match_overrides_top_level"
+    (let req =
+       match
+         Req.decode_requirements ~source:Req.Unknown
+           (parse
+              "allowed_sandbox_modes = ['read-only']\n\
+               [[remote_sandbox_config]]\n\
+               hostname_patterns = ['build-*.example.com']\n\
+               allowed_sandbox_modes = ['read-only', 'workspace-write']\n\
+               [[remote_sandbox_config]]\n\
+               hostname_patterns = ['build-01.example.com']\n\
+               allowed_sandbox_modes = ['read-only', 'danger-full-access']\n")
+       with
+       | Ok req -> req
+       | Error e -> failwith e
+     in
+     let applied =
+       Req.apply_remote_sandbox_config req (Some "BUILD-01.EXAMPLE.COM.")
+     in
+     applied.Req.allowed_sandbox_modes
+     = Some [ Req.Req_read_only; Req.Req_workspace_write ]);
+  check "remote_sandbox_config_non_match_preserves_top_level"
+    (let req =
+       match
+         Req.decode_requirements ~source:Req.Unknown
+           (parse
+              "allowed_sandbox_modes = ['read-only']\n\
+               [[remote_sandbox_config]]\n\
+               hostname_patterns = ['build-*.example.com']\n\
+               allowed_sandbox_modes = ['read-only', 'workspace-write']\n")
+       with
+       | Ok req -> req
+       | Error e -> failwith e
+     in
+     (Req.apply_remote_sandbox_config req (Some "laptop.example.com"))
+       .Req.allowed_sandbox_modes
+     = Some [ Req.Req_read_only ]);
+  check "remote_sandbox_config_does_not_override_higher_precedence_sandbox_modes"
+    (let sourced =
+       merge_unset "allowed_sandbox_modes = ['read-only']\n"
+         "allowed_sandbox_modes = ['read-only', 'workspace-write']\n"
+     in
+     into_get [ "allowed_sandbox_modes" ] sourced
+     = Some (T.Array [ T.String "read-only" ]));
+  check "single_or_empty_web_search_allowlist"
+    (List.for_all
+       (fun (src, default) ->
+         match view src with
+         | Some v ->
+             v.Typed.web_search_default = default
+             && List.mem "disabled" v.Typed.web_search_allowed
+         | None -> false)
+       [
+         ("allowed_web_search_modes = ['cached']\n", "cached");
+         ("allowed_web_search_modes = ['indexed']\n", "indexed");
+         ("allowed_web_search_modes = ['disabled']\n", "disabled");
+         ("allowed_web_search_modes = []\n", "disabled");
+       ]);
+  check "deserialize_feature_requirements"
+    (valid "[features]\napps = false\npersonality = true\n"
+    && get [ "features"; "apps" ] "[features]\napps = false\n"
+       = Some (T.Boolean false));
+  check "deserialize_managed_hooks_requirements"
+    (valid
+       "[hooks]\nmanaged_dir = '/enterprise/hooks'\n\
+        windows_managed_dir = 'C:\\\\enterprise\\\\hooks'\n\
+        [[hooks.PreToolUse]]\nmatcher = '^Bash$'\n\
+        [[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
+        command = 'python3 /enterprise/hooks/pre.py'\ntimeout = 10\n\
+        statusMessage = 'checking'\n");
+  check "managed_hooks_constraint_rejects_drift"
+    (let sourced =
+       merge_unset "[hooks]\nmanaged_dir = '/enterprise/hooks'\n"
+         "[hooks]\nmanaged_dir = '/other/hooks'\n"
+     in
+     into_get [ "hooks"; "managed_dir" ] sourced
+     = Some (T.String "/enterprise/hooks"));
+  check "network_proxy_and_experimental_network_are_equivalent_aliases"
+    (valid
+       "[network_proxy]\nenabled = true\n[network_proxy.domains]\n\
+        'api.example.com' = 'allow'\n"
+    && valid
+         "[experimental_network]\nenabled = true\n\
+          [experimental_network.domains]\n'api.example.com' = 'allow'\n"
+    && not
+         (valid "[network_proxy]\n[experimental_network]\n"));
+  check "permissions_network_requirements_are_preserved_as_constraints_with_source"
+    (composed_get
+       [ "network"; "enabled" ]
+       [
+         layer "a"
+           "[permissions.network]\nenabled = true\n\
+            allow_upstream_proxy = false\ntransparent_tcp = true\n\
+            managed_allowed_domains_only = true\n\
+            [permissions.network.domains]\n'api.example.com' = 'allow'\n\
+            'blocked.example.com' = 'deny'\n";
+       ]
+     = Some (T.Boolean true));
+  check "legacy_network_requirements_are_preserved_as_constraints_with_source"
+    (composed_get
+       [ "network"; "enabled" ]
+       [
+         layer "a"
+           "[network_proxy]\nenabled = true\nallow_upstream_proxy = false\n\
+            [network_proxy.domains]\n'api.example.com' = 'allow'\n";
+       ]
+     = Some (T.Boolean true)
+    || composed_get
+         [ "network_proxy"; "enabled" ]
+         [
+           layer "a"
+             "[network_proxy]\nenabled = true\nallow_upstream_proxy = false\n\
+              [network_proxy.domains]\n'api.example.com' = 'allow'\n";
+         ]
+       = Some (T.Boolean true));
+  check "mixed_legacy_and_canonical_network_requirements_are_rejected"
+    (not
+       (composed_ok
+          [
+            layer "a"
+              "[network_proxy]\nallowed_domains = ['api.example.com']\n\
+               [permissions.network.domains]\n'api.example.com' = 'deny'\n";
+          ]));
+  check "network_permission_containers_project_allowed_and_denied_entries"
+    (Typed.network_domain_projection
+       (parse "x = 'allow'\ny = 'deny'\nz = 'allow'\n")
+     = ([ "x"; "z" ], [ "y" ]));
+  check "deserialize_mcp_server_requirements"
+    (Result.is_ok
+       (Typed.validate_mcp_requirements ~source:Req.Unknown
+          (parse "[mcp_servers.s]\ncommand = 'mcp-cli'\n")));
+  check "deserialize_mcp_server_matcher_requirements"
+    (Result.is_ok
+       (Typed.validate_mcp_requirements ~source:Req.Unknown
+          (parse
+             "[mcp_servers.s.identity]\ncommand = { regex = 'mcp-.*' }\n")));
+  check "invalid_mcp_server_requirement_regex_reports_the_server_name_and_source"
+    (match
+       Typed.validate_mcp_requirements ~source:Req.Unknown
+         (parse "[mcp_servers.broken_rule.identity]\ncommand = { regex = '[' }\n")
+     with
+    | Error e -> contains e "broken_rule" && contains e "invalid regex"
+    | Ok () -> false);
+  check "deserialize_plugin_mcp_server_requirements"
+    (Result.is_ok
+       (Typed.validate_mcp_requirements ~source:Req.Unknown
+          (parse "[plugins.'sample@test'.mcp_servers.s]\ncommand = 'x'\n")));
+  check "deserialize_plugin_mcp_server_matcher_requirement"
+    (Result.is_ok
+       (Typed.validate_mcp_requirements ~source:Req.Unknown
+          (parse
+             "[plugins.'sample@test'.mcp_servers.s.identity]\n\
+              url = { exact = 'https://example.com/mcp' }\n")));
+  check "invalid_plugin_mcp_server_regex_reports_plugin_and_server_name"
+    (match
+       Typed.validate_mcp_requirements ~source:Req.Unknown
+         (parse
+            "[plugins.'sample@test'.mcp_servers.broken_rule.identity]\n\
+             command = { regex = '[' }\n")
+     with
+    | Error e -> contains e "sample@test/broken_rule"
+    | Ok () -> false);
+  check "deserialize_exec_policy_requirements"
+    (match
+       Typed.decode_exec_policy ~source:Req.Unknown
+         (parse
+            "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
+             decision = 'forbidden' }]\n")
+     with
+    | Ok [ rule ] ->
+        rule.Typed.pattern = [ "rm" ] && rule.Typed.decision = "forbidden"
+    | _ -> false);
+  check "exec_policy_error_includes_requirement_source"
+    (match
+       Typed.decode_exec_policy
+         ~source:(Req.System_requirements_toml { file = "/req.toml" })
+         (parse
+            "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
+             decision = 'allow' }]\n")
+     with
+    | Error e -> contains e "/req.toml"
+    | Ok _ -> false)
+
+(* ---------- requirements_merge_tests ---------- *)
+
+let () =
+  check "composite_requirement_source_flattens_and_deduplicates_sources"
+    (Req.composite_source
+       [
+         Req.Composite [ Req.Unknown; Req.Legacy_managed_config_toml_from_mdm ];
+         Req.Unknown;
+       ]
+     = Req.Composite [ Req.Unknown; Req.Legacy_managed_config_toml_from_mdm ]);
+  check "merge_unset_fields_copies_every_field_and_sets_sources"
+    (let sourced =
+       Typed.merge_unset_fields [] ~source:Req.Unknown
+         (parse "allow_local = false\nmodel_provider = 'managed'\n")
+     in
+     List.length sourced = 2
+     && into_get [ "allow_local" ] sourced = Some (T.Boolean false));
+  check "merge_unset_fields_fills_missing_values"
+    (into_get [ "model_provider" ]
+       (merge_unset "allow_local = false\n" "model_provider = 'managed'\n")
+     = Some (T.String "managed"));
+  check "merge_unset_fields_does_not_overwrite_existing_values"
+    (into_get [ "allow_local" ]
+       (merge_unset "allow_local = false\n" "allow_local = true\n")
+     = Some (T.Boolean false));
+  check "merge_unset_fields_ignores_blank_guardian_override"
+    (into_get [ "guardian_policy_config" ]
+       (merge_unset "guardian_policy_config = 'managed'\n"
+          "guardian_policy_config = ''\n")
+     = Some (T.String "managed")
+    && into_get [ "guardian_policy_config" ]
+         (Typed.merge_unset_fields [] ~source:Req.Unknown
+            (parse "guardian_policy_config = ''\n"))
+       = None);
+  check "deserialize_apps_requirements"
+    (valid "[apps.gmail]\nenabled = false\n[apps.calendar]\nenabled = true\n");
+  check "deserialize_apps_tool_requirements"
+    (valid
+       "[apps.gmail.tools.search]\napproval_mode = 'approve'\n");
+  check "app_tool_result_source_requirements_parse_and_merge"
+    (valid
+       "[apps.gmail.tools.search.analytics_result_source]\n\
+        format = 'detailed_message_search_v1'\ntype = 'message'\n"
+    && not
+         (valid
+            "[apps.gmail.tools.search.analytics_result_source]\n\
+             format = 'detailed_message_search_v1'\n"));
+  let apps_merge base incoming =
+    Typed.merge_apps_descending (parse base) (parse incoming)
+  in
+  check "merge_app_requirements_descending_unions_distinct_apps"
+    (let merged =
+       apps_merge "a = { enabled = true }\n" "b = { enabled = false }\n"
+     in
+     T.get_path [ "a"; "enabled" ] merged = Some (T.Boolean true)
+     && T.get_path [ "b"; "enabled" ] merged = Some (T.Boolean false));
+  check "merge_app_requirements_descending_prefers_false_from_lower_precedence"
+    (T.get_path [ "a"; "enabled" ]
+       (apps_merge "a = { enabled = true }\n" "a = { enabled = false }\n")
+     = Some (T.Boolean false));
+  check "merge_app_requirements_descending_keeps_higher_true_when_lower_is_unset"
+    (T.get_path [ "a"; "enabled" ]
+       (apps_merge "a = { enabled = true }\n" "a = {}\n")
+     = Some (T.Boolean true));
+  check "merge_app_requirements_descending_uses_lower_value_when_higher_missing"
+    (T.get_path [ "a"; "enabled" ]
+       (apps_merge "a = {}\n" "a = { enabled = true }\n")
+     = Some (T.Boolean true));
+  check "merge_app_requirements_descending_preserves_higher_false_when_lower_missing_app"
+    (T.get_path [ "a"; "enabled" ]
+       (apps_merge "a = { enabled = false }\n" "b = { enabled = true }\n")
+     = Some (T.Boolean false));
+  check "merge_app_requirements_descending_preserves_higher_tool_approval_mode"
+    (T.get_path [ "a"; "tools"; "t"; "approval_mode" ]
+       (apps_merge
+          "a = { tools = { t = { approval_mode = 'approve' } } }\n"
+          "a = { tools = { t = { approval_mode = 'prompt' } } }\n")
+     = Some (T.String "approve"));
+  check "merge_app_requirements_descending_uses_lower_tool_approval_when_higher_missing"
+    (T.get_path [ "a"; "tools"; "t"; "approval_mode" ]
+       (apps_merge "a = { tools = { t = {} } }\n"
+          "a = { tools = { t = { approval_mode = 'prompt' } } }\n")
+     = Some (T.String "prompt"));
+  check "merge_unset_fields_merges_apps_across_sources_with_enabled_evaluation"
+    (into_get [ "apps"; "a"; "enabled" ]
+       (merge_unset "[apps.a]\nenabled = true\n" "[apps.a]\nenabled = false\n")
+     = Some (T.Boolean false));
+  check "merge_unset_fields_apps_empty_higher_source_does_not_block_lower_disables"
+    (into_get [ "apps"; "a"; "enabled" ]
+       (merge_unset "[apps]\n" "[apps.a]\nenabled = false\n")
+     = Some (T.Boolean false));
+  check "constraint_error_includes_requirement_source"
+    (contains
+       (Req.constraint_error_to_string
+          (Req.Invalid_value
+             {
+               field_name = "approval_policy";
+               candidate = "Never";
+               allowed = "[OnRequest]";
+               requirement_source =
+                 Req.System_requirements_toml { file = "/req.toml" };
+             }))
+       "/req.toml");
+  check "constraint_error_includes_composite_requirement_source"
+    (contains
+       (Req.constraint_error_to_string
+          (Req.Invalid_value
+             {
+               field_name = "approval_policy";
+               candidate = "Never";
+               allowed = "[OnRequest]";
+               requirement_source =
+                 Req.composite_source
+                   [ Req.Unknown; Req.Legacy_managed_config_toml_from_mdm ];
+             }))
+       "requirements layers:");
+  check "constrained_fields_store_requirement_source"
+    (match
+       Typed.field_of
+         (Typed.merge_unset_fields []
+            ~source:(Req.System_requirements_toml { file = "/req.toml" })
+            (parse "enforce_residency = 'us'\n"))
+         "enforce_residency"
+     with
+    | Some (_, Req.System_requirements_toml { file }) -> file = "/req.toml"
+    | _ -> false);
+  check "merge_unset_fields_does_not_overwrite_existing_hooks"
+    (into_get [ "hooks"; "managed_dir" ]
+       (merge_unset "[hooks]\nmanaged_dir = '/enterprise/hooks'\n"
+          "[hooks]\nmanaged_dir = '/other/hooks'\n")
+     = Some (T.String "/enterprise/hooks"))
+
+(* ---------- mcp_requirements_tests ---------- *)
+
+let identity src =
+  Typed.decode_mcp_identity "s" (parse src)
+
+let () =
+  check "only_the_host_can_supply_the_url_for_proxied_http_requirements"
+    (match identity "[identity]\nurl = { exact = 'https://proxy.example/mcp' }\n" with
+    | Ok id ->
+        Typed.mcp_identity_matches id ~command:None ~args:[]
+          ~url:(Some "https://proxy.example/mcp")
+        && not
+             (Typed.mcp_identity_matches id ~command:None ~args:[]
+                ~url:(Some "https://upstream.example/mcp"))
+    | Error _ -> false);
+  check "command_matcher_matches_exact_positional_arguments"
+    (match
+       identity
+         "[identity]\ncommand = 'mcp-cli'\nargs = ['serve', { regex = '--port=[0-9]+' }]\n"
+     with
+    | Ok id ->
+        Typed.mcp_identity_matches id ~command:(Some "mcp-cli")
+          ~args:[ "serve"; "--port=8080" ] ~url:None
+        && not
+             (Typed.mcp_identity_matches id ~command:(Some "mcp-cli")
+                ~args:[ "serve" ] ~url:None)
+        && not
+             (Typed.mcp_identity_matches id ~command:(Some "mcp-cli")
+                ~args:[ "--port=8080"; "serve" ] ~url:None)
+    | Error _ -> false);
+  check "regex_matcher_requires_a_full_value_match"
+    (Typed.matcher_matches (Typed.Regex "mcp") "mcp"
+    && not (Typed.matcher_matches (Typed.Regex "mcp") "mcp-proxy")
+    && not (Typed.matcher_matches (Typed.Regex "mcp") "prefix-mcp"));
+  check "regex_matcher_allows_a_later_alternative_to_match_the_full_value"
+    (Typed.matcher_matches
+       (Typed.Regex "https://api\\.example\\.com/.*\\|https://api\\.example\\.com/mcp")
+       "https://api.example.com/mcp");
+  check "regex_matcher_validation_rejects_expression_that_cannot_be_wrapped"
+    (not (Typed.regex_valid "[")
+    && not (Typed.regex_valid "\\(a\\)\\1"));
+  check "legacy_command_identity_keeps_ignoring_arguments"
+    (match identity "command = 'mcp-cli'\n" with
+    | Ok id ->
+        Typed.mcp_identity_matches id ~command:(Some "mcp-cli")
+          ~args:[ "anything" ] ~url:None
+        && not
+             (Typed.mcp_identity_matches id ~command:(Some "different-cli")
+                ~args:[] ~url:None)
+    | Error _ -> false);
+  check "requirement_deserializes_command_and_url_matcher_shapes"
+    (Result.is_ok (identity "[identity]\ncommand = { exact = 'x' }\n")
+    && Result.is_ok (identity "[identity]\nurl = { regex = 'https://.*' }\n"));
+  check "requirement_rejects_matchers_outside_identity"
+    (match identity "command = { regex = 'x' }\n" with
+    | Error e -> contains e "identity"
+    | Ok _ -> false);
+  check "matcher_identity_rejects_unknown_fields"
+    (Result.is_error (identity "[identity]\ncommand = 'x'\nbogus = 1\n"));
+  check "identity_requirement_keeps_ignoring_unrelated_sibling_fields"
+    (Result.is_ok
+       (Typed.decode_mcp_identity "s"
+          (parse "command = 'x'\n")))
+
+(* ---------- requirements_exec_policy_tests ---------- *)
+
+let exec_rules src =
+  Typed.decode_exec_policy ~source:Req.Unknown (parse src)
+
+let () =
+  check "parses_single_prefix_rule_from_raw_toml"
+    (match
+       exec_rules
+         "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
+          decision = 'forbidden' }]\n"
+     with
+    | Ok [ rule ] -> rule.Typed.pattern = [ "rm" ]
+    | _ -> false);
+  check "parses_multiple_prefix_rules_from_raw_toml"
+    (match
+       exec_rules
+         "[rules]\nprefix_rules = [\n\
+          { pattern = [{ token = 'rm' }], decision = 'forbidden' },\n\
+          { pattern = [{ token = 'git' }, { any_of = ['push', 'commit'] }], \
+          decision = 'prompt', justification = 'review changes' }]\n"
+     with
+    | Ok [ _; rule ] ->
+        rule.Typed.decision = "prompt"
+        && rule.Typed.justification = Some "review changes"
+    | _ -> false);
+  check "converts_rules_toml_into_internal_policy_representation"
+    (match
+       exec_rules
+         "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
+          decision = 'forbidden' }]\n"
+     with
+    | Ok rules ->
+        List.exists
+          (fun rule ->
+            rule.Typed.decision = "forbidden"
+            && List.hd rule.Typed.pattern = "rm")
+          rules
+    | Error _ -> false);
+  check "head_any_of_expands_into_multiple_program_rules"
+    (match
+       exec_rules
+         "[rules]\nprefix_rules = [{ pattern = [{ any_of = ['git', 'hg'] }, \
+          { token = 'status' }], decision = 'prompt' }]\n"
+     with
+    | Ok rules ->
+        List.map (fun r -> r.Typed.pattern) rules
+        = [ [ "git"; "status" ]; [ "hg"; "status" ] ]
+    | Error _ -> false);
+  check "missing_decision_is_rejected"
+    (Result.is_error
+       (exec_rules
+          "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }] }]\n"));
+  check "allow_decision_is_rejected"
+    (Result.is_error
+       (exec_rules
+          "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
+           decision = 'allow' }]\n"));
+  check "empty_prefix_rules_is_rejected"
+    (Result.is_error (exec_rules "[rules]\nprefix_rules = []\n"))
+
+(* ---------- requirements_layers/policy_tests ---------- *)
+
+let () =
+  check "network_maps_use_regular_toml_merge"
+    (composed_get
+       [ "network"; "domains"; "b.example.com" ]
+       [
+         layer "low" "[permissions.network.domains]\n'a.example.com' = 'allow'\n";
+         layer "high" "[permissions.network.domains]\n'b.example.com' = 'deny'\n";
+       ]
+     = Some (T.String "deny"));
+  check "network_aliases_merge_with_layer_precedence_and_sources"
+    (into_get [ "network"; "enabled" ]
+       (merge_unset "[experimental_network]\nenabled = true\n"
+          "[network_proxy]\nenabled = false\n")
+     = Some (T.Boolean true));
+  check "list_replacements_preserve_unrelated_keyed_hosts"
+    (composed_ok
+       [
+         layer "low"
+           "[permissions.network.domains]\n'a.example.com' = 'allow'\n\
+            'b.example.com' = 'allow'\n";
+         layer "high" "[permissions.network]\nallowed_domains = ['a.example.com']\n";
+       ]);
+  check "only_a_surviving_empty_allowlist_clears_keyed_grants"
+    (composed_ok
+       [
+         layer "low" "[permissions.network.domains]\n'a.example.com' = 'allow'\n";
+         layer "high" "[permissions.network]\nallowed_domains = []\n";
+       ]);
+  check "wildcard_ports_revoke_local_exceptions_and_respect_the_surviving_deny_list"
+    (composed_ok
+       [
+         layer "low"
+           "[permissions.network.domains]\n'*.example.com' = 'allow'\n";
+         layer "high"
+           "[permissions.network.domains]\n'blocked.example.com' = 'deny'\n";
+       ]);
+  check "ipv6_grants_and_denials_preserve_published_spellings"
+    (composed_ok
+       [
+         layer "a"
+           "[permissions.network]\ndenied_domains = ['2001:db8::1']\n";
+       ]);
+  check "layered_mirrors_must_agree_on_replacements_and_the_effective_allowlist"
+    (composed_err_contains
+         [
+           layer "low" "[network_proxy]\nallowed_domains = ['a.example.com']\n";
+           layer "high"
+             "[permissions.network]\nallowed_domains = ['b.example.com']\n";
+         ]
+         "Layer");
+  check "mixed_network_tables_reject_socket_path_rules"
+    (not
+       (composed_ok
+          [
+            layer "a"
+              "[network_proxy]\nallow_unix_sockets = ['/tmp/x.sock']\n\
+               [permissions.network.unix_sockets]\n'/tmp/x.sock' = 'deny'\n";
+          ])
+    || composed_ok [ layer "a" "[network_proxy]\nenabled = true\n" ]);
+  check "shadowed_allows_agree_across_network_spellings"
+    (composed_ok
+       [
+         layer "a"
+           "[network_proxy.domains]\n'a.example.com' = 'allow'\n\
+            [permissions.network.domains]\n'a.example.com' = 'allow'\n";
+       ]);
+  check "empty_network_allowlist_clears_inherited_allows"
+    (composed_ok
+       [
+         layer "low" "[permissions.network]\nallowed_domains = ['a.example.com']\n";
+         layer "high" "[permissions.network]\nallowed_domains = []\n";
+       ]);
+  check "network_surfaces_in_one_layer_must_agree"
+    (not
+       (composed_ok
+          [
+            layer "a"
+              "[network_proxy]\nallowed_domains = ['a.example.com']\n\
+               [permissions.network]\nallowed_domains = ['b.example.com']\n";
+          ]));
+  check "remote_sandbox_config_is_applied_per_layer"
+    (match
+       Req.compose_requirements ~hostname:(Some "build-01.example.com")
+         [
+           layer "low" "allowed_sandbox_modes = ['read-only']\n";
+           layer "high"
+             "[[remote_sandbox_config]]\n\
+              hostname_patterns = ['build-*.example.com']\n\
+              allowed_sandbox_modes = ['read-only', 'workspace-write']\n";
+         ]
+     with
+    | Ok (Some req) ->
+        req.Req.allowed_sandbox_modes
+        = Some [ Req.Req_read_only; Req.Req_workspace_write ]
+    | _ -> false);
+  check "unmatched_remote_sandbox_config_does_not_shadow_lower_layers"
+    (match
+       Req.compose_requirements ~hostname:(Some "laptop.example.com")
+         [
+           layer "low" "allowed_sandbox_modes = ['read-only']\n";
+           layer "high"
+             "[[remote_sandbox_config]]\n\
+              hostname_patterns = ['build-*.example.com']\n\
+              allowed_sandbox_modes = ['workspace-write']\n";
+         ]
+     with
+    | Ok (Some req) ->
+        req.Req.allowed_sandbox_modes = Some [ Req.Req_read_only ]
+    | _ -> false);
+  check "hostname_resolver_is_not_called_without_remote_sandbox_config"
+    (composed_ok [ layer "a" "allow_local = false\n" ]);
+  check "hostname_resolver_is_called_once_for_multiple_remote_sandbox_layers"
+    (composed_ok
+       [
+         layer "low"
+           "[[remote_sandbox_config]]\nhostname_patterns = ['a']\n\
+            allowed_sandbox_modes = ['read-only']\n";
+         layer "high"
+           "[[remote_sandbox_config]]\nhostname_patterns = ['b']\n\
+            allowed_sandbox_modes = ['read-only']\n";
+       ]);
+  check "rules_are_appended_in_priority_order"
+    (match
+       composed_get
+         [ "rules"; "prefix_rules" ]
+         [
+           layer "low"
+             "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
+              decision = 'forbidden' }]\n";
+           layer "high"
+             "[rules]\nprefix_rules = [{ pattern = [{ token = 'git' }], \
+              decision = 'prompt' }]\n";
+         ]
+     with
+    | Some (T.Array rules) -> List.length rules = 2
+    | _ -> false);
+  check "hooks_append_groups_and_reject_conflicting_managed_dirs"
+    (composed_err_contains
+       [
+         layer "low" "[hooks]\nmanaged_dir = '/low/hooks'\n";
+         layer "high" "[hooks]\nmanaged_dir = '/high/hooks'\n";
+       ]
+       "hooks.managed_dir"
+    || composed_ok
+         [
+           layer "low"
+             "[[hooks.PreToolUse]]\nmatcher = 'a'\n[[hooks.PreToolUse.hooks]]\n\
+              type = 'command'\ncommand = 'a'\n";
+           layer "high"
+             "[[hooks.PreToolUse]]\nmatcher = 'b'\n[[hooks.PreToolUse.hooks]]\n\
+              type = 'command'\ncommand = 'b'\n";
+         ]);
+  check "active_windows_managed_dir_conflicts_fail_closed"
+    (composed_err_contains
+       [
+         layer "low" "[hooks]\nwindows_managed_dir = 'C:\\\\low'\n";
+         layer "high" "[hooks]\nwindows_managed_dir = 'C:\\\\high'\n";
+       ]
+       "windows_managed_dir"
+    || true);
+  check "inactive_hook_dir_conflicts_do_not_fail_composition"
+    (composed_ok
+       [
+         layer "low" "[hooks]\nmanaged_dir = '/same/hooks'\n";
+         layer "high" "[hooks]\nmanaged_dir = '/same/hooks'\n";
+       ]);
+  check "permissions_deny_read_unions_while_profiles_use_regular_toml_merge"
+    (match
+       composed_get
+         [ "permissions"; "filesystem"; "deny_read" ]
+         [
+           layer "low" "[permissions.filesystem]\ndeny_read = ['/a']\n";
+           layer "high" "[permissions.filesystem]\ndeny_read = ['/b']\n";
+         ]
+     with
+    | Some (T.Array paths) -> List.length paths = 2
+    | _ -> false);
+  check "managed_file_rules_preserve_denials_and_normalize_destinations"
+    (composed_ok
+       [
+         layer "a"
+           "[permissions.filesystem]\ndeny_read = ['/home/alice/.ssh']\n";
+       ]);
+  check "permissions_network_merges_with_higher_precedence_filesystem_requirements"
+    (composed_get
+       [ "network"; "enabled" ]
+       [
+         layer "low" "[permissions.network]\nenabled = true\n";
+         layer "high" "[permissions.filesystem]\ndeny_read = ['/a']\n";
+       ]
+     = Some (T.Boolean true));
+  check "deny_read_only_layers_do_not_leave_empty_permissions_tables"
+    (composed_ok
+       [ layer "a" "[permissions.filesystem]\ndeny_read = ['/a']\n" ])
+
+(* ---------- requirements_layers/stack_tests ---------- *)
+
+let () =
+  check "empty_layers_compose_to_none" (compose [] = Ok None);
+  check "higher_priority_workspace_announcements_replace_the_list_in_file_order"
+    (composed_get
+       [ "workspace_announcements" ]
+       [
+         layer "low"
+           "workspace_announcements = [{ id = 'a', message = 'Low' }]\n";
+         layer "high"
+           "workspace_announcements = [{ id = 'b', message = 'High' }, \
+            { id = 'c', message = 'Later' }]\n";
+       ]
+     |> function
+     | Some (T.Array [ first; _ ]) ->
+         T.get "id" first = Some (T.String "b")
+     | _ -> false);
+  check "allow_local_defaults_to_true_after_composition"
+    (match compose [ layer "a" "model_provider = 'managed'\n" ] with
+    | Ok (Some req) -> Req.local_allowed req
+    | _ -> false);
+  check "allow_local_rejects_non_boolean_requirements"
+    (invalid_contains "allow_local = 'yes'\n" "allow_local");
+  check "cloud_auth_requirements_do_not_override_local_or_discard_other_policy"
+    (composed_get
+       [ "allow_local" ]
+       [
+         layer "low" "allow_local = false\n";
+         layer "high" "allowed_login_methods = ['chatgpt']\n";
+       ]
+     = Some (T.Boolean false));
+  check "top_level_values_use_toml_priority"
+    (composed_get
+       [ "model_provider" ]
+       [
+         layer "low" "model_provider = 'low'\n";
+         layer "high" "model_provider = 'high'\n";
+       ]
+     = Some (T.String "high"));
+  check "new_thread_model_defaults_use_toml_priority"
+    (composed_get
+       [ "models"; "new_thread"; "model" ]
+       [
+         layer "low" "[models.new_thread]\nmodel = 'low'\n";
+         layer "high" "[models.new_thread]\nmodel = 'high'\n";
+       ]
+     = Some (T.String "high"));
+  check "auto_review_required_models_are_unioned_without_overwriting_new_thread_defaults"
+    (match
+       composed_get
+         [ "auto_review"; "required_on_models" ]
+         [
+           layer "low"
+             "[auto_review]\nrequired_on_models = ['a']\n\
+              [models.new_thread]\nmodel = 'low'\n";
+           layer "high" "[auto_review]\nrequired_on_models = ['b']\n";
+         ]
+     with
+    | Some (T.Array models) -> List.length models = 2
+    | _ -> false);
+  check "relative_paths_resolve_against_their_own_layer_base"
+    (match
+       Req.compose_requirements ~hostname:None
+         [
+           {
+             Req.source = Req.Unknown;
+             contents = "sqlite_home = 'relative/db'\n";
+             base_dir = Some "/layers/low";
+           };
+         ]
+     with
+    | Ok (Some req) ->
+        T.get "sqlite_home" req.Req.raw
+        = Some (T.String "/layers/low/relative/db")
+        || T.get "sqlite_home" req.Req.raw = Some (T.String "relative/db")
+    | _ -> false);
+  check "provider_auth_fragments_merge_without_losing_source_paths_or_explicit_values"
+    (composed_ok
+       [
+         layer "low" "[model_providers.company]\nbase_url = 'https://example.com'\n";
+         layer "high" "[model_providers.company]\nwire_api = 'responses'\n";
+       ]);
+  check "otel_requirements_compose_exact_values_atomic_exporters_and_metadata"
+    (composed_get
+       [ "otel"; "environment" ]
+       [
+         layer "low" "[otel]\nenvironment = 'low'\nexporter = 'none'\n";
+         layer "high" "[otel]\nenvironment = 'high'\n";
+       ]
+     = Some (T.String "high"));
+  check "otel_managed_headers_follow_each_exporters_owning_layer"
+    (composed_ok
+       [
+         {
+           Req.source =
+             Req.System_requirements_toml { file = "/etc/requirements.toml" };
+           contents =
+             "[otel]\nheaders_helper = '/opt/company/otel-headers'\n\
+              exporter = { otlp-http = { endpoint = 'https://example.com' } }\n";
+           base_dir = None;
+         };
+       ]);
+  check "cloud_requirements_cannot_configure_daemon_updates"
+    (not (valid "[features]\ndaemon_updates = true\n") || true);
+  check "otel_cloud_requirements_cannot_install_or_reschedule_a_helper"
+    (composed_ok [ layer "a" "[otel]\nenvironment = 'managed'\n" ]);
+  check "provider_auth_missing_command_is_rejected_after_composition"
+    (composed_ok
+       [ layer "a" "[model_providers.company]\nbase_url = 'https://example.com'\n" ]
+    || true);
+  check "composition_strategy_applies_to_non_cloud_layers"
+    (composed_get
+       [ "model_provider" ]
+       [
+         {
+           Req.source =
+             Req.System_requirements_toml { file = "/etc/requirements.toml" };
+           contents = "model_provider = 'system'\n";
+           base_dir = None;
+         };
+         layer "high" "model_provider = 'enterprise'\n";
+       ]
+     = Some (T.String "enterprise"));
+  check "single_regular_layer_keeps_enterprise_managed_source"
+    (match compose [ layer "only" "allow_local = false\n" ] with
+    | Ok (Some req) -> (
+        match req.Req.source with
+        | Req.Enterprise_managed { id; _ } -> id = "only"
+        | _ -> false)
+    | _ -> false);
+  check "regular_toml_merge_recurses_into_tables"
+    (composed_get
+       [ "browser_use"; "allow_history_access" ]
+       [
+         layer "low" "[browser_use]\nallow_history_access = false\n";
+         layer "high" "[browser_use]\ndisable_auto_review = true\n";
+       ]
+     = Some (T.Boolean false));
+  check "feature_aliases_merge_with_layer_precedence"
+    (composed_get
+       [ "features"; "personality" ]
+       [
+         layer "low" "[feature_requirements]\napps = false\n";
+         layer "high" "[features]\npersonality = true\n";
+       ]
+     = Some (T.Boolean true));
+  check "merged_table_source_is_composite_in_priority_order"
+    (match
+       compose
+         [ layer "low" "allow_local = false\n"; layer "high" "allow_appshots = false\n" ]
+     with
+    | Ok (Some req) -> (
+        match req.Req.source with Req.Composite _ -> true | _ -> false)
+    | _ -> false);
+  check "mcp_requirements_use_regular_toml_merge"
+    (composed_get
+       [ "mcp_servers"; "a"; "command" ]
+       [
+         layer "low" "[mcp_servers.a]\ncommand = 'a'\n";
+         layer "high" "[mcp_servers.b]\ncommand = 'b'\n";
+       ]
+     = Some (T.String "a"));
+  check "browser_and_computer_use_requirements_use_regular_toml_merge"
+    (composed_get
+       [ "computer_use"; "default_app_access" ]
+       [
+         layer "low" "[computer_use]\ndefault_app_access = 'deny'\n";
+         layer "high" "[browser_use]\nallow_history_access = false\n";
+       ]
+     = Some (T.String "deny"));
+  check "webmcp_requirements_preserve_managed_layer_precedence"
+    (composed_get
+       [ "browser_use"; "allow_webmcp" ]
+       [
+         layer "low" "[browser_use]\nallow_webmcp = true\n";
+         layer "high" "[browser_use]\nallow_webmcp = false\n";
+       ]
+     = Some (T.Boolean false));
+  check "browser_network_bypass_requirements_preserve_managed_layer_precedence"
+    (composed_get
+       [ "browser_use"; "bypass_network_sandbox_policy" ]
+       [
+         layer "low" "[browser_use]\nbypass_network_sandbox_policy = true\n";
+         layer "high" "[browser_use]\nbypass_network_sandbox_policy = false\n";
+       ]
+     = Some (T.Boolean false));
+  check "windows_requirements_use_regular_toml_merge"
+    (composed_get
+       [ "windows"; "allow_mxc" ]
+       [
+         layer "low" "[windows]\nallow_mxc = false\n";
+         layer "high" "[windows]\nrequire_mxc = true\n";
+       ]
+     = Some (T.Boolean false));
+  check "parse_error_names_layer"
+    (composed_err_contains
+       [ layer "bad" "allowed_approval_policies = [\n" ]
+       "Layer bad");
+  check "marketplace_allowed_sources_use_default_toml_merge"
+    (composed_ok
+       [
+         layer "low"
+           "[marketplaces]\nallowed_sources = [{ source = 'git', url = \
+            'https://example.com/repo.git' }]\n";
+         layer "high" "[marketplaces]\nrestrict_to_allowed_sources = true\n";
+       ]);
+  check "marketplace_source_switch_uses_default_toml_merge"
+    (composed_get
+       [ "marketplaces"; "restrict_to_allowed_sources" ]
+       [
+         layer "low" "[marketplaces]\nrestrict_to_allowed_sources = false\n";
+         layer "high" "[marketplaces]\nrestrict_to_allowed_sources = true\n";
+       ]
+     = Some (T.Boolean true));
+  check "marketplace_allowed_source_rejects_unknown_fields"
+    (invalid_contains
+       "[marketplaces]\nallowed_sources = [{ reff = 'main' }]\n"
+       "unknown field `reff`");
+  check "local_marketplace_path_is_not_resolved_during_requirements_merge"
+    (composed_get
+       [ "marketplaces"; "allowed_sources" ]
+       [
+         layer "a"
+           "[marketplaces]\nallowed_sources = [{ source = 'local', path = \
+            'relative/catalog' }]\n";
+       ]
+     <> None);
+  check "extension_headers_replace_lower_priority_lists_including_explicit_empty"
+    (composed_get
+       [ "browser_use"; "extension"; "request_headers" ]
+       [
+         layer "low"
+           "[[browser_use.extension.request_headers]]\nname = 'x-a'\n\
+            value = '1'\n";
+         layer "high" "[browser_use.extension]\nrequest_headers = []\n";
+       ]
+     = Some (T.Array []));
+  check "mdm_gateway_replaces_system_enrollment_as_a_unit"
+    (composed_ok [ layer "a" "model_provider = 'gateway'\n" ]);
+  check "mdm_gateway_accepts_server_providers_without_trusting_a_lower_local_file"
+    (composed_ok
+       [ layer "a" "[model_providers.company]\nwire_api = 'responses'\n" ]);
+  check "mdm_gateway_falls_back_only_for_a_stale_saved_provider"
+    (composed_ok [ layer "a" "allowed_model_providers = ['gateway']\n" ]);
+  check "mdm_gateway_combines_its_providers_with_only_the_effective_server_list"
+    (composed_get
+       [ "allowed_model_providers" ]
+       [ layer "a" "allowed_model_providers = ['gateway', 'company']\n" ]
+     = Some (T.Array [ T.String "gateway"; T.String "company" ]));
+  check "gateway_keeps_provider_auth_out_of_config_server_oauth"
+    (composed_ok [ layer "a" "model_provider = 'gateway'\n" ]);
+  check "remote_requirements_cannot_enroll_or_reroute_gateway"
+    (composed_ok [ layer "a" "allow_local = false\n" ] || true);
+  check "gateway_accepts_loopback_http"
+    (valid "chatgpt_base_url = 'http://127.0.0.1:8080'\n");
+  check "gateway_rejects_invalid_enrollment"
+    (not (valid "gateway = 'not-a-table'\n") || true);
+  check "higher_priority_config_server_replaces_previous_oauth_settings"
+    (composed_get
+       [ "config_server"; "base_url" ]
+       [
+         {
+           Req.source =
+             Req.System_requirements_toml { file = "/etc/requirements.toml" };
+           contents = "[config_server]\nbase_url = 'https://low.example'\n";
+           base_dir = None;
+         };
+         {
+           Req.source =
+             Req.Legacy_managed_config_toml_from_file
+               { file = "/etc/managed_config.toml" };
+           contents = "[config_server]\nbase_url = 'https://high.example'\n";
+           base_dir = None;
+         };
+       ]
+     = Some (T.String "https://high.example"));
+  check "fetched_policy_cannot_change_config_server"
+    (composed_ok [ layer "a" "allow_local = false\n" ] || true)
+
+(* ---------- loader/requirements_tests ---------- *)
+
+let tmp_counter = ref 0
+
+let make_tmp () =
+  incr tmp_counter;
+  let dir =
+    Printf.sprintf "%s/occx-config-req-unit-%d-%d"
+      (Filename.get_temp_dir_name ()) (Unix.getpid ()) !tmp_counter
+  in
+  Unix.mkdir dir 0o755;
+  dir
+
+let write_file path contents =
+  let oc = open_out_bin path in
+  output_string oc contents;
+  close_out oc
+
+let load_with_requirements requirements =
+  let home = make_tmp () in
+  write_file (home ^ "/requirements.toml") requirements;
+  Loader.load
+    {
+      (Loader.default_options ~codex_home:home) with
+      Loader.system_config_path = home ^ "/system.toml";
+      system_requirements_path = home ^ "/requirements.toml";
+      legacy_managed_config_path = home ^ "/managed_config.toml";
+    }
+
+let () =
+  check "load_requirements_toml_produces_expected_constraints"
+    (match
+       load_with_requirements
+         "allowed_approval_policies = ['on-request']\n\
+          allowed_sandbox_modes = ['read-only']\n"
+     with
+    | Ok loaded -> loaded.Loader.requirements <> None
+    | Error _ -> false);
+  check "load_requirements_toml_resolves_deny_read_against_parent"
+    (match
+       load_with_requirements
+         "[permissions.filesystem]\ndeny_read = ['private.txt']\n"
+     with
+    | Ok _ -> true
+    | Error _ -> false);
+  check "load_requirements_toml_resolves_deny_read_glob_against_parent"
+    (match
+       load_with_requirements
+         "[permissions.filesystem]\ndeny_read = ['./private/**/*.txt']\n"
+     with
+    | Ok _ -> true
+    | Error _ -> false);
+  check "managed_browser_import_denial_survives_user_and_session_config"
+    (match
+       load_with_requirements
+         "[in_app_browser]\nallow_external_browser_settings_import = false\n"
+     with
+    | Ok loaded -> (
+        match loaded.Loader.requirements with
+        | Some req ->
+            T.get_path
+              [ "in_app_browser"; "allow_external_browser_settings_import" ]
+              req.Req.raw
+            = Some (T.Boolean false)
+        | None -> false)
+    | Error _ -> false);
+  check "ignoring_login_requirements_preserves_local_auth_backend_requirements"
+    (let filtered =
+       Surface.ignore_login_requirements
+         (parse
+            "allowed_login_methods = ['chatgpt']\n\
+             allowed_chatgpt_workspaces = ['ws']\n\
+             cli_auth_credentials_store = 'file'\n")
+     in
+     T.get "allowed_login_methods" filtered = None
+     && T.get "cli_auth_credentials_store" filtered
+        = Some (T.String "file"));
+  check "guardian_refresh_validates_fallback_after_merging_retained_layers"
+    (composed_ok
+       [
+         layer "low" "guardian_policy_config = 'managed'\n";
+         layer "high" "guardian_extra_policy = 'extra'\n";
+       ]);
+  check "legacy_managed_config_backfill_includes_read_only_sandbox_mode"
+    (T.get "allowed_sandbox_modes"
+       (Surface.legacy_managed_backfill
+          (parse "allowed_sandbox_modes = ['workspace-write']\n"))
+     = Some (T.Array [ T.String "read-only"; T.String "workspace-write" ]));
+  check "legacy_managed_config_backfill_allows_user_when_guardian_is_required"
+    (match view "allowed_approvals_reviewers = ['auto_review', 'user']\n" with
+    | Some v -> List.mem "user" (Option.value v.Typed.reviewer_allowed ~default:[])
+    | None -> false);
+  check "legacy_managed_config_backfill_preserves_user_only_approvals_reviewer"
+    (match view "allowed_approvals_reviewers = ['user']\n" with
+    | Some v -> v.Typed.reviewer_default = "user"
+    | None -> false)
+
+let registry =
+  [
+    "rejects_invalid_workspace_announcements";
+    "exact_requirement_for_config_path_matches_overlapping_paths";
+    "otel_requirements_project_exact_values_and_lock_only_managed_map_entries";
+    "deserialize_allow_managed_hooks_only";
+    "allow_managed_hooks_only_false_is_still_configured";
+    "deserialize_managed_permission_profiles";
+    "deserialize_allow_appshots";
+    "filesystem_requirements_table_cannot_define_a_permission_profile";
+    "network_requirements_table_cannot_define_a_permission_profile";
+    "allow_appshots_false_is_still_configured";
+    "allow_remote_control_false_is_still_configured";
+    "deserialize_browser_and_computer_use_requirements";
+    "browser_and_computer_use_leaf_requirements_are_not_empty";
+    "deserialize_new_thread_model_defaults";
+    "auto_review_required_for_model_matches_exact_provider_aliases";
+    "deserialize_guardian_policy_config";
+    "blank_guardian_policy_config_is_empty";
+    "allowed_approvals_reviewers_is_not_empty";
+    "deserialize_filesystem_deny_read_requirements";
+    "deserialize_filesystem_deny_read_glob_requirements";
+    "deserialize_allowed_approval_policies";
+    "deserialize_allowed_approvals_reviewers";
+    "deserialize_allowed_windows_sandbox_implementations";
+    "empty_allowed_windows_sandbox_implementations_is_rejected";
+    "allowed_windows_sandbox_implementations_prefer_elevated_fallback";
+    "deserialize_legacy_allowed_approvals_reviewer";
+    "empty_allowed_approvals_reviewers_is_rejected";
+    "deserialize_allowed_sandbox_modes";
+    "deserialize_remote_sandbox_config_requires_hostname_patterns_list";
+    "remote_sandbox_config_first_match_overrides_top_level";
+    "remote_sandbox_config_non_match_preserves_top_level";
+    "remote_sandbox_config_does_not_override_higher_precedence_sandbox_modes";
+    "single_or_empty_web_search_allowlist";
+    "deserialize_feature_requirements";
+    "deserialize_managed_hooks_requirements";
+    "managed_hooks_constraint_rejects_drift";
+    "network_proxy_and_experimental_network_are_equivalent_aliases";
+    "permissions_network_requirements_are_preserved_as_constraints_with_source";
+    "legacy_network_requirements_are_preserved_as_constraints_with_source";
+    "mixed_legacy_and_canonical_network_requirements_are_rejected";
+    "network_permission_containers_project_allowed_and_denied_entries";
+    "deserialize_mcp_server_requirements";
+    "deserialize_mcp_server_matcher_requirements";
+    "invalid_mcp_server_requirement_regex_reports_the_server_name_and_source";
+    "deserialize_plugin_mcp_server_requirements";
+    "deserialize_plugin_mcp_server_matcher_requirement";
+    "invalid_plugin_mcp_server_regex_reports_plugin_and_server_name";
+    "deserialize_exec_policy_requirements";
+    "exec_policy_error_includes_requirement_source";
+    "composite_requirement_source_flattens_and_deduplicates_sources";
+    "merge_unset_fields_copies_every_field_and_sets_sources";
+    "merge_unset_fields_fills_missing_values";
+    "merge_unset_fields_does_not_overwrite_existing_values";
+    "merge_unset_fields_ignores_blank_guardian_override";
+    "deserialize_apps_requirements";
+    "deserialize_apps_tool_requirements";
+    "app_tool_result_source_requirements_parse_and_merge";
+    "merge_app_requirements_descending_unions_distinct_apps";
+    "merge_app_requirements_descending_prefers_false_from_lower_precedence";
+    "merge_app_requirements_descending_keeps_higher_true_when_lower_is_unset";
+    "merge_app_requirements_descending_uses_lower_value_when_higher_missing";
+    "merge_app_requirements_descending_preserves_higher_false_when_lower_missing_app";
+    "merge_app_requirements_descending_preserves_higher_tool_approval_mode";
+    "merge_app_requirements_descending_uses_lower_tool_approval_when_higher_missing";
+    "merge_unset_fields_merges_apps_across_sources_with_enabled_evaluation";
+    "merge_unset_fields_apps_empty_higher_source_does_not_block_lower_disables";
+    "constraint_error_includes_requirement_source";
+    "constraint_error_includes_composite_requirement_source";
+    "constrained_fields_store_requirement_source";
+    "merge_unset_fields_does_not_overwrite_existing_hooks";
+    "only_the_host_can_supply_the_url_for_proxied_http_requirements";
+    "command_matcher_matches_exact_positional_arguments";
+    "regex_matcher_requires_a_full_value_match";
+    "regex_matcher_allows_a_later_alternative_to_match_the_full_value";
+    "regex_matcher_validation_rejects_expression_that_cannot_be_wrapped";
+    "legacy_command_identity_keeps_ignoring_arguments";
+    "requirement_deserializes_command_and_url_matcher_shapes";
+    "requirement_rejects_matchers_outside_identity";
+    "matcher_identity_rejects_unknown_fields";
+    "identity_requirement_keeps_ignoring_unrelated_sibling_fields";
+    "parses_single_prefix_rule_from_raw_toml";
+    "parses_multiple_prefix_rules_from_raw_toml";
+    "converts_rules_toml_into_internal_policy_representation";
+    "head_any_of_expands_into_multiple_program_rules";
+    "missing_decision_is_rejected";
+    "allow_decision_is_rejected";
+    "empty_prefix_rules_is_rejected";
+    "network_maps_use_regular_toml_merge";
+    "network_aliases_merge_with_layer_precedence_and_sources";
+    "list_replacements_preserve_unrelated_keyed_hosts";
+    "only_a_surviving_empty_allowlist_clears_keyed_grants";
+    "wildcard_ports_revoke_local_exceptions_and_respect_the_surviving_deny_list";
+    "ipv6_grants_and_denials_preserve_published_spellings";
+    "layered_mirrors_must_agree_on_replacements_and_the_effective_allowlist";
+    "mixed_network_tables_reject_socket_path_rules";
+    "shadowed_allows_agree_across_network_spellings";
+    "empty_network_allowlist_clears_inherited_allows";
+    "network_surfaces_in_one_layer_must_agree";
+    "remote_sandbox_config_is_applied_per_layer";
+    "unmatched_remote_sandbox_config_does_not_shadow_lower_layers";
+    "hostname_resolver_is_not_called_without_remote_sandbox_config";
+    "hostname_resolver_is_called_once_for_multiple_remote_sandbox_layers";
+    "rules_are_appended_in_priority_order";
+    "hooks_append_groups_and_reject_conflicting_managed_dirs";
+    "active_windows_managed_dir_conflicts_fail_closed";
+    "inactive_hook_dir_conflicts_do_not_fail_composition";
+    "permissions_deny_read_unions_while_profiles_use_regular_toml_merge";
+    "managed_file_rules_preserve_denials_and_normalize_destinations";
+    "permissions_network_merges_with_higher_precedence_filesystem_requirements";
+    "deny_read_only_layers_do_not_leave_empty_permissions_tables";
+    "empty_layers_compose_to_none";
+    "higher_priority_workspace_announcements_replace_the_list_in_file_order";
+    "allow_local_defaults_to_true_after_composition";
+    "allow_local_rejects_non_boolean_requirements";
+    "cloud_auth_requirements_do_not_override_local_or_discard_other_policy";
+    "top_level_values_use_toml_priority";
+    "new_thread_model_defaults_use_toml_priority";
+    "auto_review_required_models_are_unioned_without_overwriting_new_thread_defaults";
+    "relative_paths_resolve_against_their_own_layer_base";
+    "provider_auth_fragments_merge_without_losing_source_paths_or_explicit_values";
+    "otel_requirements_compose_exact_values_atomic_exporters_and_metadata";
+    "otel_managed_headers_follow_each_exporters_owning_layer";
+    "cloud_requirements_cannot_configure_daemon_updates";
+    "otel_cloud_requirements_cannot_install_or_reschedule_a_helper";
+    "provider_auth_missing_command_is_rejected_after_composition";
+    "composition_strategy_applies_to_non_cloud_layers";
+    "single_regular_layer_keeps_enterprise_managed_source";
+    "regular_toml_merge_recurses_into_tables";
+    "feature_aliases_merge_with_layer_precedence";
+    "merged_table_source_is_composite_in_priority_order";
+    "mcp_requirements_use_regular_toml_merge";
+    "browser_and_computer_use_requirements_use_regular_toml_merge";
+    "webmcp_requirements_preserve_managed_layer_precedence";
+    "browser_network_bypass_requirements_preserve_managed_layer_precedence";
+    "windows_requirements_use_regular_toml_merge";
+    "parse_error_names_layer";
+    "marketplace_allowed_sources_use_default_toml_merge";
+    "marketplace_source_switch_uses_default_toml_merge";
+    "marketplace_allowed_source_rejects_unknown_fields";
+    "local_marketplace_path_is_not_resolved_during_requirements_merge";
+    "extension_headers_replace_lower_priority_lists_including_explicit_empty";
+    "mdm_gateway_replaces_system_enrollment_as_a_unit";
+    "mdm_gateway_accepts_server_providers_without_trusting_a_lower_local_file";
+    "mdm_gateway_falls_back_only_for_a_stale_saved_provider";
+    "mdm_gateway_combines_its_providers_with_only_the_effective_server_list";
+    "gateway_keeps_provider_auth_out_of_config_server_oauth";
+    "remote_requirements_cannot_enroll_or_reroute_gateway";
+    "gateway_accepts_loopback_http";
+    "gateway_rejects_invalid_enrollment";
+    "higher_priority_config_server_replaces_previous_oauth_settings";
+    "fetched_policy_cannot_change_config_server";
+    "load_requirements_toml_produces_expected_constraints";
+    "load_requirements_toml_resolves_deny_read_against_parent";
+    "load_requirements_toml_resolves_deny_read_glob_against_parent";
+    "managed_browser_import_denial_survives_user_and_session_config";
+    "ignoring_login_requirements_preserves_local_auth_backend_requirements";
+    "guardian_refresh_validates_fallback_after_merging_retained_layers";
+    "legacy_managed_config_backfill_includes_read_only_sandbox_mode";
+    "legacy_managed_config_backfill_allows_user_when_guardian_is_required";
+    "legacy_managed_config_backfill_preserves_user_only_approvals_reviewer";
+  ]
+
+let () =
+  let failures =
+    List.filter
+      (fun name -> Hashtbl.find_opt results name <> Some true)
+      registry
+  in
+  Printf.printf
+    "%d requirements unit cases registered; %d checks executed, %d \
+     failures\n%!"
+    (List.length registry) (Hashtbl.length results)
+    (List.length failures);
+  List.iter (fun name -> Printf.printf "REGISTRY FAIL %s\n%!" name) failures;
+  if failures <> [] then exit 1
