@@ -3160,5 +3160,8 @@ let () =
   List.iter
     (fun (name, ok) -> check ("unit assertion arm recheck: " ^ name) ok)
     (Unit_assertion_arm_recheck.unit_assertion_arm_recheck_goldens_check ());
+  List.iter
+    (fun (name, ok) -> check ("unit assertion outcome: " ^ name) ok)
+    (Unit_assertion_outcome_ontology.unit_assertion_outcome_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

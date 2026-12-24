@@ -3819,3 +3819,35 @@ the differential loop.
 Reuse: no ococ code carried verbatim; arm sequences are
 upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.
+
+## Completeness deepening: unit-test outcome ontology (2026-12-24)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow failure-channel ontology around
+the 447 unit tests, previously only aggregate prose
+(idiom totals, 41 Result-returning cases, panic!
+count).  Independently re-extracted from upstream
+52baeae bodies (string/comment/raw-string aware; a
+first pass missing raw strings without hashes found
+441 and was corrected to 447, reconciling every
+aggregate exactly): per-case return class (unit 406,
+anyhow::Result 31, io::Result 8, plain Result 2),
+outcome-idiom sequence in body order (expect 358,
+expect_err 46, unwrap 90, unwrap_err 16, is_err 23,
+is_ok 4, panic! 42 in 34 bodies; 246 cases carry an
+idiom, 201 are pure assert-arm, 75 exercise an
+explicit error channel), and the #[test] start line
+anchoring each row across the 49 files.  Deepened in
+codex_cli_unit_assertion_outcome_ontology (689 lines,
+typed return/idiom variants + decoders, wired into
+codex_cli_selftest: 588 checks, 0 failures; dune
+build -j 2).  Goldens pin exact set equality against
+both the assertion registry and the arm-recheck rows
+plus every aggregate, so the three transcriptions
+cannot drift.  Remaining untranscribed cli surface:
+none known; correctness replay of the 447 stays with
+the differential loop.
+
+Reuse: no ococ code carried verbatim; outcome
+sequences are upstream semantics copied 1:1, no link
+to ocaml_opencode_lib.

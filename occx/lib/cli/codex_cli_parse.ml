@@ -67,6 +67,8 @@ module Unit_assertions_exec = Codex_cli_unit_assertions_exec
 module Unit_assertions_subcommands = Codex_cli_unit_assertions_subcommands
 module Unit_assertion_registry = Codex_cli_unit_assertion_registry
 module Unit_assertion_arm_recheck = Codex_cli_unit_assertion_arm_recheck
+module Unit_assertion_outcome_ontology =
+  Codex_cli_unit_assertion_outcome_ontology
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches
