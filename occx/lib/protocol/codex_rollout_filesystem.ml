@@ -632,43 +632,164 @@ let with_file_lock lock_path timeout_secs f =
       Unix.close fd)
     f
 
+(* upstream deadline is 30s (round 18: was 10s); the lock file is
+   kept in place, never replaced, so another process cannot lock a
+   fresh file while an update holds the old file's lock. The
+   blocking worker owns the lock: cancelling the awaiting caller
+   does not release it (modelled delta: synchronous body). *)
+let session_index_lock_timeout_secs = 30.0
+
 let with_session_index_lock codex_home f =
   with_file_lock
     (Filename.concat codex_home R.session_index_lock_file)
-    10.0 f
+    session_index_lock_timeout_secs f
 
-(* append under lock (supersedes first-pass unlocked append) *)
-let append_thread_name_locked codex_home thread_id name =
-  with_session_index_lock codex_home (fun () ->
-      R.append_thread_name codex_home thread_id name)
-
-(* remove_thread_name_entries: rewrite index without id, under lock *)
-let remove_thread_name_entries codex_home thread_id =
+(* append_session_index_entry / append_thread_name under lock.
+   Upstream creates neither codex_home nor parents: the lock-file
+   open fails first when the home is missing. *)
+let append_session_index_entry_locked codex_home entry =
   with_session_index_lock codex_home (fun () ->
       let path = R.session_index_path codex_home in
-      if file_exists path then begin
-        let kept =
-          R.read_lines path
-          |> List.filter (fun l ->
-                 match J.of_string_result l with
-                 | Ok j -> J.opt_string j "id" <> Some thread_id
-                 | Error _ -> true)
-        in
-        write_file_bytes path
-          (String.concat "" (List.map (fun l -> l ^ "\n") kept))
-      end)
+      let oc =
+        open_out_gen [ Open_append; Open_creat; Open_binary ] 0o644 path
+      in
+      output_string oc (J.to_string (R.session_index_entry_to_json entry));
+      output_char oc '\n';
+      flush oc;
+      close_out oc)
 
-(* find_thread_names_by_ids: latest-wins map *)
-let find_thread_names_by_ids codex_home ids =
-  let index = R.read_session_index codex_home in
+let append_thread_name_locked codex_home thread_id name =
+  append_session_index_entry_locked codex_home
+    {
+      R.id = thread_id;
+      thread_name = name;
+      updated_at = R.format_rfc3339 (Unix.gettimeofday ());
+    }
+
+(* Queued index update (round 18 modelled delta for the async
+   spawn_blocking queue): an update cancelled while still queued
+   never runs and never takes the lock, so the next write is
+   preserved exactly; a running update is not cancellable here
+   because the blocking worker owns it to completion. *)
+let run_queued_session_index_update ~cancelled codex_home update =
+  if cancelled then ()
+  else with_session_index_lock codex_home update
+
+(* SessionIndexEntry serde shape: all three fields required with
+   string types (id a UUID); unknown fields ignored. A line that
+   merely carries a matching "id" is malformed and is preserved
+   by removal / skipped by scans, never treated as an entry. *)
+let session_index_entry_of_line line =
+  match J.of_string_result (String.trim line) with
+  | Ok j -> (
+      match R.session_index_entry_of_json j with
+      | Ok entry
+        when String.length entry.R.id = 36
+             && entry.R.id.[8] = '-' && entry.R.id.[13] = '-'
+             && entry.R.id.[18] = '-' && entry.R.id.[23] = '-' ->
+          Some entry
+      | _ -> None)
+  | Error _ -> None
+
+(* ReverseJsonlScanner over the index: newest first, blank and
+   rejected records skipped, a valid unterminated EOF record is
+   still delivered (round 18). *)
+let session_index_entries_reversed path =
+  if not (file_exists path) then []
+  else
+    split_lines (read_file_bytes path)
+    |> List.rev
+    |> List.filter_map session_index_entry_of_line
+
+let scan_index_from_end path predicate =
+  List.find_opt predicate (session_index_entries_reversed path)
+
+let scan_index_from_end_by_id path thread_id =
+  scan_index_from_end path (fun entry -> entry.R.id = thread_id)
+
+(* stream_thread_ids_from_end_by_name: the first row seen for an
+   id is its latest name; older rows for that id are ignored, so
+   a historical name cannot shadow the current one after rename. *)
+let stream_thread_ids_from_end_by_name path name =
+  let seen = ref [] in
   List.filter_map
-    (fun id ->
-      match
-        List.find_opt (fun (e : R.session_index_entry) -> e.id = id) index
-      with
-      | Some e -> Some (id, e.thread_name)
-      | None -> None)
-    ids
+    (fun entry ->
+      if List.mem entry.R.id !seen then None
+      else begin
+        seen := entry.R.id :: !seen;
+        if entry.R.thread_name = name then Some entry.R.id else None
+      end)
+    (session_index_entries_reversed path)
+
+(* remove_thread_name_entries: absent index (or absent home) is
+   Ok without creating anything; otherwise rewrite under lock
+   only when a row actually matches, preserving every other line
+   verbatim (malformed lines included), via a same-directory
+   temp file persisted over the index with its permissions. *)
+let remove_thread_name_entries codex_home thread_id =
+  let path = R.session_index_path codex_home in
+  if not (file_exists path) then ()
+  else
+    with_session_index_lock codex_home (fun () ->
+        if file_exists path then begin
+          let contents = read_file_bytes path in
+          let removed = ref false in
+          let remaining = Buffer.create (String.length contents) in
+          List.iter
+            (fun line ->
+              match session_index_entry_of_line line with
+              | Some entry when entry.R.id = thread_id -> removed := true
+              | _ ->
+                  Buffer.add_string remaining line;
+                  Buffer.add_char remaining '\n')
+            (split_lines contents);
+          if !removed then begin
+            let perm = (Unix.stat path).Unix.st_perm in
+            let dir = Filename.dirname path in
+            let tmp, oc =
+              Filename.open_temp_file ~mode:[ Open_binary ] ~temp_dir:dir
+                "session-index-" ".tmp"
+            in
+            (try
+               Unix.chmod tmp perm;
+               output_string oc (Buffer.contents remaining);
+               flush oc;
+               close_out oc;
+               Unix.rename tmp path
+             with e ->
+               (try close_out oc with _ -> ());
+               (try Sys.remove tmp with _ -> ());
+               raise e)
+          end
+        end)
+
+(* find_thread_name_entries_by_ids: reverse scan, the first
+   nonempty (trimmed) name per id is its latest usable name;
+   blank latest rows do not hide an older usable name. Empty id
+   set / absent index is the empty map. *)
+let find_thread_name_entries_by_ids codex_home ids =
+  if ids = [] then []
+  else
+    let remaining = ref ids in
+    let found = ref [] in
+    List.iter
+      (fun entry ->
+        if !remaining <> [] then begin
+          let name = String.trim entry.R.thread_name in
+          if name <> "" && List.mem entry.R.id !remaining then begin
+            remaining :=
+              List.filter (fun id -> id <> entry.R.id) !remaining;
+            found := (entry.R.id, entry) :: !found
+          end
+        end)
+      (session_index_entries_reversed (R.session_index_path codex_home));
+    List.rev !found
+
+(* find_thread_names_by_ids: latest usable name, trimmed. *)
+let find_thread_names_by_ids codex_home ids =
+  List.map
+    (fun (id, entry) -> (id, String.trim entry.R.thread_name))
+    (find_thread_name_entries_by_ids codex_home ids)
 
 (* ---- list.rs / list_files.rs ---- *)
 let max_scan_files = 10000
@@ -724,6 +845,77 @@ let find_archived_thread_path_by_id_str codex_home id =
   |> Option.map (fun _ -> id)
   |> ignore;
   find_thread_path_by_id_str codex_home id
+
+(* session_index.rs find_thread_meta_candidates_by_name_str /
+   find_thread_meta_by_name_str (round 18, executable): stream
+   matching ids newest-first (latest name per id only), resolve
+   each to a readable rollout, drop attached threads, apply the
+   source/provider filters BEFORE ranking (empty filter disables
+   it; provider filtering only rejects explicit mismatches), then
+   rank by modification time descending. A newer unsaved or
+   partial entry therefore never shadows an older persisted
+   rollout with the same name. Allowed sources are the wire
+   source strings (SessionSource serde names). *)
+let read_session_meta_line path =
+  match read_rollout_lines path with
+  | Error _ -> None
+  | Ok lines ->
+      List.find_map
+        (fun line ->
+          match R.parse_rollout_line line with
+          | Ok { R.item = R.Item_session_meta meta_line; _ } ->
+              Some meta_line
+          | _ -> None)
+        lines
+
+let find_thread_meta_candidates_by_name_str codex_home name
+    allowed_sources allowed_model_providers =
+  if String.trim name = "" then []
+  else
+    let index_path = R.session_index_path codex_home in
+    if not (file_exists index_path) then []
+    else
+      let candidates =
+        List.filter_map
+          (fun thread_id ->
+            match find_thread_path_by_id_str codex_home thread_id with
+            | None -> None
+            | Some path -> (
+                match read_session_meta_line path with
+                | None -> None
+                | Some meta_line ->
+                    let meta = meta_line.Codex_protocol_types.meta in
+                    if meta.Codex_protocol_types.attached_thread then None
+                    else if
+                      allowed_sources <> []
+                      && not
+                           (List.mem
+                              (Codex_protocol_types
+                               .session_source_to_string meta.source)
+                              allowed_sources)
+                    then None
+                    else if
+                      match meta.model_provider with
+                      | Some provider ->
+                          allowed_model_providers <> []
+                          && not (List.mem provider allowed_model_providers)
+                      | None -> false
+                    then None
+                    else
+                      let modified =
+                        try (Unix.stat path).Unix.st_mtime with _ -> 0.0
+                      in
+                      Some (modified, path, meta_line)))
+          (stream_thread_ids_from_end_by_name index_path name)
+      in
+      candidates
+      |> List.stable_sort (fun (a, _, _) (b, _, _) -> compare b a)
+      |> List.map (fun (_, path, meta_line) -> (path, meta_line))
+
+let find_thread_meta_by_name_str codex_home name =
+  match find_thread_meta_candidates_by_name_str codex_home name [] [] with
+  | first :: _ -> Some first
+  | [] -> None
 
 (* metadata.rs: summary from head lines *)
 type thread_summary = {
@@ -1999,6 +2191,71 @@ let decode_rollout_line_images item_json images =
           | _ -> acc)
         item_json entries
   | _ -> item_json
+
+(* images.rs rollout_image_dimensions: display hints from the
+   token itself, no byte read; a zero dimension is broken and
+   reports None. RolloutImage::digest parses per representation. *)
+let rollout_image_dimensions value =
+  if not (is_rollout_image_reference value) then None
+  else
+    match parse_image_reference value with
+    | Ok j -> (
+        match rollout_image_ref_of_json j with
+        | Some { ref_dimensions = Some (w, h); _ } when w > 0 && h > 0 ->
+            Some (w, h)
+        | _ -> None)
+    | Error _ -> None
+
+let rollout_image_slot_digest slot =
+  match rollout_image_ref_parse slot.slot_value slot.slot_representation with
+  | Ok (Some r) -> Ok (Some r.ref_digest)
+  | Ok None -> Ok None
+  | Error e -> Error e
+
+(* image_envelope encode/decode over a whole rollout-line JSON
+   object (round 18): encode replaces reference slots with the
+   fallback and attaches the images envelope; decode discards
+   untrusted in-payload references first, then resolves envelope
+   pointers only against typed slots. Item JSON is the line
+   minus timestamp/ordinal/images; pointers are line-relative,
+   matching the slot pointers above. *)
+let encode_rollout_line_json line_json =
+  let item_json =
+    match line_json with
+    | J.Object fields ->
+        J.Object
+          (List.filter
+             (fun (k, _) -> k <> "timestamp" && k <> "ordinal" && k <> "images")
+             fields)
+    | other -> other
+  in
+  let encoded_item, images = encode_rollout_line_images item_json in
+  match (line_json, encoded_item) with
+  | J.Object line_fields, J.Object item_fields ->
+      let head =
+        List.filter
+          (fun (k, _) -> k = "timestamp" || k = "ordinal")
+          line_fields
+      in
+      J.Object
+        (head
+        @ (match images with Some img -> [ ("images", img) ] | None -> [])
+        @ item_fields)
+  | _ -> encoded_item
+
+let decode_rollout_line_json line_json =
+  match line_json with
+  | J.Object fields ->
+      let images = List.assoc_opt "images" fields in
+      let item_json =
+        J.Object
+          (List.filter
+             (fun (k, _) ->
+               k <> "timestamp" && k <> "ordinal" && k <> "images")
+             fields)
+      in
+      decode_rollout_line_images item_json images
+  | other -> other
 
 (* UnavailableRolloutImages: missing digests + invalid replay count.
    contains() parses the slot reference and checks digest membership;

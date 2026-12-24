@@ -3178,6 +3178,24 @@ let () =
      .Codex_app_server_v2_item_plugin_thread_surface_semantics
      .check_count
      = 67);
+  List.iter
+    (fun (name, ok) ->
+      check ("app server export schema surface: " ^ name) ok)
+    Codex_protocol.Codex_app_server_export_schema_surface_semantics
+    .checks;
+  check "app server export schema surface pin count"
+    (Codex_protocol.Codex_app_server_export_schema_surface_semantics
+     .check_count
+     = 17);
+  List.iter
+    (fun (name, ok) ->
+      check ("rollout session metadata image surface: " ^ name) ok)
+    Codex_protocol
+    .Codex_rollout_session_metadata_image_surface_semantics.checks;
+  check "rollout session metadata image surface pin count"
+    (Codex_protocol
+     .Codex_rollout_session_metadata_image_surface_semantics.check_count
+     = 29);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

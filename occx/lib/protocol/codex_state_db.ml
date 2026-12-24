@@ -615,10 +615,13 @@ let read_only_sandbox_policy_json =
    \"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\
    \"access\":\"read\"}]},\"network\":\"restricted\"}"
 
+(* normalize_cwd_for_state_db = normalize_for_path_comparison
+   (canonicalize, WSL form on Windows) with fallback to the
+   original spelling when canonicalization fails (round 18:
+   was trailing-slash stripping only, so "<home>/." survived). *)
 let normalize_cwd_for_state_db cwd =
-  if cwd <> "" && cwd.[String.length cwd - 1] = '/' && String.length cwd > 1
-  then String.sub cwd 0 (String.length cwd - 1)
-  else cwd
+  if cwd = "" then cwd
+  else try Unix.realpath cwd with _ -> cwd
 
 (* ThreadMetadataBuilder::build defaults (thread_metadata_builder.rs):
    approval on-request, sandbox read-only, guardian title/preview,
@@ -1221,6 +1224,154 @@ let metadata_from_items ~rollout_path ?(default_provider = "openai") items =
       | _ -> t)
     seed
 
+(* metadata.rs forked_from_ordinal_exclusive (round 18): the
+   explicit cutoff wins; a legacy history base is only safe when
+   it names the logical parent directly or the current file is
+   the thread's original rollout (rollout id = thread id). An
+   ambiguous legacy revert omits the cutoff. No parent, no
+   cutoff, whatever the explicit field says. *)
+let forked_from_ordinal_exclusive
+    (meta : Codex_protocol_types.session_meta) rollout_path =
+  match meta.forked_from_id with
+  | None -> None
+  | Some parent_id -> (
+      match meta.forked_from_ordinal_exclusive with
+      | Some _ as cutoff -> cutoff
+      | None -> (
+          match meta.history_base with
+          | Some base
+            when base.thread_id = parent_id
+                 || (match rollout_path with
+                     | Some path -> (
+                         match
+                           R.parse_rollout_file_name
+                             (Filename.basename
+                                (Codex_rollout_filesystem
+                                 .plain_rollout_path path))
+                         with
+                         | Some f -> f.rollout_id = meta.id
+                         | None -> false)
+                     | None -> false) ->
+              Some base.end_ordinal_exclusive
+          | _ -> None))
+
+(* model/thread_metadata.rs prefer_existing_git_info /
+   prefer_existing_explicit_title (round 18). Paginated on both
+   sides copies the whole git tuple (a NULL is an explicit
+   clear); otherwise each existing Some field wins. *)
+let prefer_existing_git_info t existing =
+  if t.history_mode = "paginated" && existing.history_mode = "paginated"
+  then
+    {
+      t with
+      git_sha = existing.git_sha;
+      git_branch = existing.git_branch;
+      git_origin_url = existing.git_origin_url;
+    }
+  else
+    {
+      t with
+      git_sha =
+        (match existing.git_sha with Some _ as v -> v | None -> t.git_sha);
+      git_branch =
+        (match existing.git_branch with
+         | Some _ as v -> v
+         | None -> t.git_branch);
+      git_origin_url =
+        (match existing.git_origin_url with
+         | Some _ as v -> v
+         | None -> t.git_origin_url);
+    }
+
+let prefer_existing_explicit_title t existing =
+  let existing_title = String.trim existing.title in
+  if
+    existing_title = ""
+    || Option.map String.trim existing.first_user_message
+       = Some existing_title
+  then t
+  else
+    let title = String.trim t.title in
+    if
+      title = ""
+      || Option.map String.trim t.first_user_message = Some title
+      || (title = guardian_thread_title && metadata_is_guardian_review t)
+    then { t with title = existing.title }
+    else t
+
+(* metadata.rs extract_metadata_from_rollout (round 18,
+   executable outcome): load stored items (unknown history_mode
+   is a hard error, empty file likewise), builder from the first
+   session_meta (inherited parent meta never redefines creator),
+   fold every item, updated/recency from file mtime, memory_mode
+   from the LATEST session_meta that carries one, parse error
+   count carried through. *)
+type extraction_outcome = {
+  outcome_metadata : thread_metadata;
+  outcome_memory_mode : string option;
+  outcome_parse_errors : int;
+}
+
+let extract_metadata_from_rollout_outcome ~rollout_path
+    ?(default_provider = "openai") () =
+  match Codex_rollout_filesystem.read_rollout_lines rollout_path with
+  | Error e -> Error e
+  | Ok lines -> (
+      match R.load_stored_items_of_lines lines with
+      | Error e ->
+          Error
+            (if e = "empty session file" then
+               Printf.sprintf "empty session file: %s" rollout_path
+             else e)
+      | Ok (parsed, _thread_id, parse_errors) ->
+          let items =
+            List.map (fun (l : R.rollout_line) -> l.item) parsed
+          in
+          if items = [] then
+            Error (Printf.sprintf "empty session file: %s" rollout_path)
+          else
+            match
+              metadata_from_items ~rollout_path ~default_provider items
+            with
+            | None ->
+                Error
+                  (Printf.sprintf "rollout missing metadata builder: %s"
+                     rollout_path)
+            | Some metadata ->
+                let metadata =
+                  match
+                    Codex_rollout_filesystem.existing_rollout_path
+                      rollout_path
+                  with
+                  | Some p -> (
+                      try
+                        let ms =
+                          Int64.of_float
+                            ((Unix.stat p).Unix.st_mtime *. 1000.0)
+                        in
+                        {
+                          metadata with
+                          updated_at = Int64.div ms 1000L;
+                          updated_at_ms = ms;
+                          recency_at = Int64.div ms 1000L;
+                          recency_at_ms = ms;
+                        }
+                      with _ -> metadata)
+                  | None -> metadata
+                in
+                let memory_mode =
+                  List.rev items
+                  |> List.find_map (function
+                       | R.Item_session_meta line -> line.meta.memory_mode
+                       | _ -> None)
+                in
+                Ok
+                  {
+                    outcome_metadata = metadata;
+                    outcome_memory_mode = memory_mode;
+                    outcome_parse_errors = parse_errors;
+                  })
+
 (* upsert into threads, only columns that exist (old-schema DBs that
    have not migrated yet still accept a projection write; after
    run_migrations the full column set is present). Conflict update
@@ -1286,7 +1437,12 @@ let upsert_thread db_path (t : thread_metadata) =
   in
   let updates =
     fields
-    |> List.filter (fun (k, _) -> k <> "id" && k <> "created_at" && k <> "created_at_ms")
+    (* memory_mode: plain upsert is COALESCE(NULL, existing) --
+       creation seeds it, updates never overwrite it (round 18);
+       set_thread_memory_mode is the only writer. *)
+    |> List.filter (fun (k, _) ->
+           k <> "id" && k <> "created_at" && k <> "created_at_ms"
+           && k <> "memory_mode")
     |> List.map (fun (k, _) ->
            match k with
            | "name" | "title" | "preview" | "first_user_message" | "git_sha"
@@ -1990,6 +2146,297 @@ let load_rollout_image ~codex_home ~owner token =
             Ok (Some (prefix ^ base64_encode (hex_decode hex)))
         | Ok _ -> Ok None
         | Error e -> Error e)
+
+(* images.rs externalize_rollout_images / hydrate_rollout_image_
+   fields over rollout item JSON (round 18). Externalize: only
+   typed slots, only inline parts the representation accepts,
+   strict STANDARD base64 (undecodable payloads are left inline
+   and never create the DB), 64MiB record budget by decoded
+   bytes, distinct digests stored once with one owner entry,
+   dimensions probed from the bytes, references published only
+   after every batch commits. Hydrate: owner-checked load,
+   digest of the stored bytes verified (corruption is
+   InvalidData for a required slot, an invalid-replay count for
+   a replay source), missing payloads reported as unavailable
+   for the caller to project, malformed required references
+   fail. *)
+let image_write_batch_bytes = 16 * 1024 * 1024
+let max_record_image_bytes = 64 * 1024 * 1024
+
+let base64_decode_strict s =
+  let n = String.length s in
+  if n = 0 || n mod 4 <> 0 then None
+  else
+    let padding =
+      if s.[n - 1] = '=' then if s.[n - 2] = '=' then 2 else 1 else 0
+    in
+    let body = String.sub s 0 (n - padding) in
+    if
+      String.exists
+        (fun c ->
+          not
+            ((c >= 'A' && c <= 'Z')
+             || (c >= 'a' && c <= 'z')
+             || (c >= '0' && c <= '9')
+             || c = '+' || c = '/'))
+        body
+    then None
+    else base64_decode s
+
+let image_dimensions_of_bytes bytes =
+  let be32 i =
+    (Char.code bytes.[i] lsl 24)
+    lor (Char.code bytes.[i + 1] lsl 16)
+    lor (Char.code bytes.[i + 2] lsl 8)
+    lor Char.code bytes.[i + 3]
+  in
+  let le16 i = Char.code bytes.[i] lor (Char.code bytes.[i + 1] lsl 8) in
+  let n = String.length bytes in
+  if
+    n >= 24
+    && String.sub bytes 0 8 = "\x89PNG\r\n\x1a\n"
+    && String.sub bytes 12 4 = "IHDR"
+  then
+    let w = be32 16 and h = be32 20 in
+    if w > 0 && h > 0 then Some (w, h) else None
+  else if n >= 10 && (String.sub bytes 0 6 = "GIF87a" || String.sub bytes 0 6 = "GIF89a")
+  then
+    let w = le16 6 and h = le16 8 in
+    if w > 0 && h > 0 then Some (w, h) else None
+  else if n >= 4 && bytes.[0] = '\xff' && bytes.[1] = '\xd8' then begin
+    (* JPEG SOF0/SOF2 segment scan *)
+    let rec scan i =
+      if i + 9 >= n || bytes.[i] <> '\xff' then None
+      else
+        let marker = Char.code bytes.[i + 1] in
+        if marker = 0xc0 || marker = 0xc2 then
+          let h =
+            (Char.code bytes.[i + 5] lsl 8) lor Char.code bytes.[i + 6]
+          in
+          let w =
+            (Char.code bytes.[i + 7] lsl 8) lor Char.code bytes.[i + 8]
+          in
+          if w > 0 && h > 0 then Some (w, h) else None
+        else if marker = 0xd8 || marker = 0x01 || (marker >= 0xd0 && marker <= 0xd7)
+        then scan (i + 2)
+        else
+          let len =
+            (Char.code bytes.[i + 2] lsl 8) lor Char.code bytes.[i + 3]
+          in
+          if len < 2 then None else scan (i + 2 + len)
+    in
+    scan 2
+  end
+  else None
+
+let externalize_rollout_images ~codex_home ~owner items =
+  let module Fs = Codex_rollout_filesystem in
+  let remaining = ref max_record_image_bytes in
+  let dimensions_by_digest = ref [] in
+  let payloads = ref [] in
+  let replacements = ref [] in
+  (* (item_index, pointer, token) *)
+  let store_error = ref None in
+  let flush_payloads () =
+    match !payloads with
+    | [] -> ()
+    | batch ->
+        payloads := [];
+        List.iter
+          (fun (digest, bytes) ->
+            if !store_error = None then
+              match
+                store_rollout_image ~codex_home ~owner ~prefix:"" bytes
+              with
+              | Ok _ -> ignore digest
+              | Error e -> store_error := Some e)
+          (List.rev batch)
+  in
+  let staged_bytes = ref 0 in
+  List.iteri
+    (fun item_index item ->
+      List.iter
+        (fun slot ->
+          if !store_error = None then
+            match
+              Fs.image_inline_parts slot.Fs.slot_representation
+                slot.Fs.slot_value
+            with
+            | None -> ()
+            | Some (prefix, encoded) ->
+                let capacity = (String.length encoded / 4) * 3 in
+                if encoded <> "" && capacity <= !remaining then begin
+                  if
+                    !payloads <> []
+                    && !staged_bytes + capacity > image_write_batch_bytes
+                  then begin
+                    flush_payloads ();
+                    staged_bytes := 0
+                  end;
+                  match base64_decode_strict encoded with
+                  | None -> ()
+                  | Some bytes ->
+                      remaining := !remaining - String.length bytes;
+                      let digest = Blake3.hash_hex bytes in
+                      let dimensions =
+                        match
+                          List.assoc_opt digest !dimensions_by_digest
+                        with
+                        | Some dims -> dims
+                        | None ->
+                            staged_bytes :=
+                              !staged_bytes + String.length bytes;
+                            let dims = image_dimensions_of_bytes bytes in
+                            dimensions_by_digest :=
+                              (digest, dims) :: !dimensions_by_digest;
+                            payloads := (digest, bytes) :: !payloads;
+                            dims
+                      in
+                      let token =
+                        image_reference_token ~digest ~prefix
+                          ?dimensions ()
+                      in
+                      replacements :=
+                        (item_index, slot.Fs.slot_pointer, token)
+                        :: !replacements
+                end)
+        (Fs.rollout_item_image_slots item))
+    items;
+  flush_payloads ();
+  match !store_error with
+  | Some e -> Error e
+  | None ->
+      Ok
+        (List.mapi
+           (fun item_index item ->
+             List.fold_left
+               (fun acc (index, pointer, token) ->
+                 if index = item_index then
+                   Fs.json_pointer_set acc pointer (J.String token)
+                 else acc)
+               item !replacements)
+           items)
+
+let hydrate_rollout_images ~codex_home ~owner items =
+  let module Fs = Codex_rollout_filesystem in
+  let unavailable_digests = ref [] in
+  let invalid_replay = ref 0 in
+  let restored_by_digest = ref [] in
+  (* digest -> (prefix * value) list, shared encoded bytes *)
+  let replacements = ref [] in
+  let error = ref None in
+  List.iteri
+    (fun item_index item ->
+      List.iter
+        (fun slot ->
+          if
+            !error = None
+            && Fs.is_rollout_image_reference slot.Fs.slot_value
+          then
+            let replay =
+              slot.Fs.slot_representation = Fs.Repr_replay_source
+            in
+            match
+              Fs.rollout_image_ref_parse slot.Fs.slot_value
+                slot.Fs.slot_representation
+            with
+            | Ok None -> ()
+            | Error e ->
+                if replay then incr invalid_replay
+                else error := Some e
+            | Ok (Some r) ->
+                if List.mem r.Fs.ref_digest !unavailable_digests then ()
+                else
+                  let restore value =
+                    replacements :=
+                      (item_index, slot.Fs.slot_pointer, value)
+                      :: !replacements
+                  in
+                  (match
+                     List.assoc_opt r.Fs.ref_digest
+                       !restored_by_digest
+                   with
+                   | Some ((first_prefix, first) :: _ as variants) ->
+                       let value =
+                         match List.assoc_opt r.Fs.ref_prefix variants with
+                         | Some v -> v
+                         | None ->
+                             let encoded =
+                               String.sub first
+                                 (String.length first_prefix)
+                                 (String.length first
+                                  - String.length first_prefix)
+                             in
+                             let v = r.Fs.ref_prefix ^ encoded in
+                             restored_by_digest :=
+                               ( r.Fs.ref_digest,
+                                 (r.Fs.ref_prefix, v) :: variants )
+                               :: List.remove_assoc r.Fs.ref_digest
+                                    !restored_by_digest;
+                             v
+                       in
+                       restore value
+                   | _ -> (
+                       match
+                         load_rollout_image ~codex_home ~owner
+                           slot.Fs.slot_value
+                       with
+                       | Ok None ->
+                           unavailable_digests :=
+                             r.Fs.ref_digest :: !unavailable_digests
+                       | Ok (Some value) ->
+                           (* verify stored bytes hash to the digest *)
+                           let encoded =
+                             String.sub value
+                               (String.length r.Fs.ref_prefix)
+                               (String.length value
+                                - String.length r.Fs.ref_prefix)
+                           in
+                           (match base64_decode_strict encoded with
+                            | Some bytes
+                              when Blake3.hash_hex bytes
+                                   = r.Fs.ref_digest ->
+                                restored_by_digest :=
+                                  ( r.Fs.ref_digest,
+                                    [ (r.Fs.ref_prefix, value) ] )
+                                  :: !restored_by_digest;
+                                restore value
+                            | _ ->
+                                if replay then incr invalid_replay
+                                else
+                                  error :=
+                                    Some
+                                      "invalid rollout image reference")
+                       | Error e ->
+                           if replay then incr invalid_replay
+                           else error := Some e)))
+        (Fs.rollout_item_image_slots item))
+    items;
+  match !error with
+  | Some e -> Error e
+  | None ->
+      let unavailable =
+        {
+          Fs.unavailable_digests = !unavailable_digests;
+          unavailable_invalid_replay_sources = !invalid_replay;
+        }
+      in
+      let items =
+        List.mapi
+          (fun item_index item ->
+            List.fold_left
+              (fun acc (index, pointer, value) ->
+                if index = item_index then
+                  Fs.json_pointer_set acc pointer (J.String value)
+                else acc)
+              item !replacements)
+          items
+      in
+      Ok
+        ( List.map
+            (Fs.replace_unavailable_in_rollout_item unavailable)
+            items,
+          unavailable )
 
 (* ---- Depth: runtime/{goals,logs,memories,backfill,reclamation,
    recovery}.rs, log_db.rs, nfs_migration.rs, telemetry.rs,
@@ -3375,11 +3822,21 @@ let update_backfill ~codex_home ~status ~watermark ~success =
            (if success then Int64.to_string (now_secs ()) else "last_success_at")
            (now_secs ())))
 
-let try_claim_backfill ~codex_home ~lease_seconds:_ =
+(* runtime/backfill.rs try_claim_backfill (round 18): complete
+   never claims; running claims only once its lease has expired
+   (updated_at <= now - max(lease,0)). *)
+let try_claim_backfill ~codex_home ~lease_seconds =
   match get_backfill_state ~codex_home with
   | Error e -> Error e
   | Ok state ->
-      if state.backfill_status = "running" then Ok false
+      let lease_cutoff =
+        Int64.sub (now_secs ()) (Int64.of_int (max lease_seconds 0))
+      in
+      if
+        state.backfill_status = "complete"
+        || (state.backfill_status = "running"
+            && state.backfill_updated_at > lease_cutoff)
+      then Ok false
       else
         (match
            update_backfill ~codex_home ~status:"running"
@@ -3402,6 +3859,196 @@ let checkpoint_backfill ~codex_home ~watermark =
 let mark_backfill_complete ~codex_home ~last_watermark =
   update_backfill ~codex_home ~status:"complete" ~watermark:last_watermark
     ~success:true
+
+(* runtime/threads.rs set/get_thread_memory_mode *)
+let set_thread_memory_mode ~codex_home thread_id mode =
+  with_db ~codex_home Db_state (fun db ->
+      match
+        exec_sql_ok db
+          (Printf.sprintf
+             "UPDATE threads SET memory_mode=%s WHERE id=%s;"
+             (sql_text mode) (sql_text thread_id))
+      with
+      | Ok _ -> (
+          match get_thread_row db thread_id with
+          | Ok (Some t) -> Ok (t.memory_mode = Some mode)
+          | Ok None -> Ok false
+          | Error e -> Error e)
+      | Error e -> Error e)
+
+let get_thread_memory_mode ~codex_home thread_id =
+  match get_thread ~codex_home thread_id with
+  | Ok (Some t) -> Ok t.memory_mode
+  | Ok None -> Ok None
+  | Error e -> Error e
+
+(* metadata.rs backfill_sessions_with_lease (round 18,
+   executable): complete is a no-op; claim the lease or skip;
+   collect sessions + archived_sessions rollout paths, sort by
+   watermark (path relative to codex_home, '/' separators),
+   resume strictly after the checkpointed watermark, batches of
+   200 with a checkpoint per batch; per rollout: extract,
+   normalize cwd, prefer existing git/title, archived_at from
+   mtime for archived rollouts, upsert, then restore the rollout
+   memory mode only for a missing row or legacy history (a
+   paginated row's SQLite memory mode is authoritative); mark
+   complete with the last watermark. Failures count, never abort
+   the scan. Returns (scanned, upserted, failed). *)
+let backfill_batch_size = 200
+let backfill_lease_seconds = 900
+
+let backfill_watermark_for_path codex_home path =
+  let prefix = codex_home ^ "/" in
+  let rel =
+    if
+      String.length path > String.length prefix
+      && String.sub path 0 (String.length prefix) = prefix
+    then
+      String.sub path (String.length prefix)
+        (String.length path - String.length prefix)
+    else path
+  in
+  String.map (fun c -> if c = '\\' then '/' else c) rel
+
+let backfill_sessions_with_lease ~codex_home ~default_provider
+    ~lease_seconds =
+  match get_backfill_state ~codex_home with
+  | Error _ -> (0, 0, 0)
+  | Ok state when state.backfill_status = "complete" -> (0, 0, 0)
+  | Ok _ -> (
+      match try_claim_backfill ~codex_home ~lease_seconds with
+      | Ok false | Error _ -> (0, 0, 0)
+      | Ok true ->
+          let state =
+            match get_backfill_state ~codex_home with
+            | Ok s -> s
+            | Error _ ->
+                {
+                  backfill_status = "running";
+                  last_watermark = None;
+                  last_success_at = None;
+                  backfill_updated_at = 0L;
+                }
+          in
+          if state.backfill_status <> "running" then
+            ignore (mark_backfill_running ~codex_home);
+          let entries =
+            List.concat_map
+              (fun archived ->
+                Codex_rollout_filesystem.list_rollout_files codex_home
+                  ~archived
+                |> List.map (fun path ->
+                       ( backfill_watermark_for_path codex_home path,
+                         path, archived )))
+              [ false; true ]
+            |> List.sort (fun (a, _, _) (b, _, _) -> String.compare a b)
+            |> List.filter (fun (watermark, _, _) ->
+                   match state.last_watermark with
+                   | Some last -> watermark > last
+                   | None -> true)
+          in
+          let scanned = ref 0 in
+          let upserted = ref 0 in
+          let failed = ref 0 in
+          let last_watermark = ref state.last_watermark in
+          let rec batches = function
+            | [] -> ()
+            | entries ->
+                let batch, rest =
+                  let rec take n acc = function
+                    | [] -> (List.rev acc, [])
+                    | xs when n = 0 -> (List.rev acc, xs)
+                    | x :: xs -> take (n - 1) (x :: acc) xs
+                  in
+                  take backfill_batch_size [] entries
+                in
+                List.iter
+                  (fun (_watermark, path, archived) ->
+                    incr scanned;
+                    match
+                      extract_metadata_from_rollout_outcome
+                        ~rollout_path:path ~default_provider ()
+                    with
+                    | Error _ -> incr failed
+                    | Ok outcome ->
+                        let metadata = outcome.outcome_metadata in
+                        let metadata =
+                          {
+                            metadata with
+                            cwd =
+                              normalize_cwd_for_state_db metadata.cwd;
+                          }
+                        in
+                        let memory_mode =
+                          Option.value outcome.outcome_memory_mode
+                            ~default:"enabled"
+                        in
+                        let existing =
+                          match get_thread ~codex_home metadata.id with
+                          | Ok v -> v
+                          | Error _ -> None
+                        in
+                        let restore_memory_mode =
+                          existing = None
+                          || metadata.history_mode = "legacy"
+                        in
+                        let metadata =
+                          match existing with
+                          | Some existing ->
+                              metadata
+                              |> (fun m ->
+                                   prefer_existing_git_info m existing)
+                              |> fun m ->
+                              prefer_existing_explicit_title m existing
+                          | None -> metadata
+                        in
+                        let metadata =
+                          if archived && metadata.archived_at = None
+                          then
+                            {
+                              metadata with
+                              archived_at =
+                                Some
+                                  (match file_mtime_ms path with
+                                   | Some ms -> Int64.div ms 1000L
+                                   | None -> metadata.updated_at);
+                            }
+                          else metadata
+                        in
+                        (match init_db ~codex_home Db_state with
+                         | Error _ -> incr failed
+                         | Ok db -> (
+                             match upsert_thread db metadata with
+                             | Error _ -> incr failed
+                             | Ok () ->
+                                 if restore_memory_mode then
+                                   match
+                                     set_thread_memory_mode ~codex_home
+                                       metadata.id memory_mode
+                                   with
+                                   | Ok _ -> incr upserted
+                                   | Error _ -> incr failed
+                                 else incr upserted)))
+                  batch;
+                (match List.rev batch with
+                 | (watermark, _, _) :: _ -> (
+                     match
+                       checkpoint_backfill ~codex_home ~watermark
+                     with
+                     | Ok () -> last_watermark := Some watermark
+                     | Error _ -> ())
+                 | [] -> ());
+                batches rest
+          in
+          batches entries;
+          ignore
+            (mark_backfill_complete ~codex_home
+               ~last_watermark:!last_watermark);
+          (!scanned, !upserted, !failed))
+
+let backfill_sessions ~codex_home ~default_provider =
+  backfill_sessions_with_lease ~codex_home ~default_provider
+    ~lease_seconds:backfill_lease_seconds
 
 (* ---- thread spawn edges / sections / projects / read state ---- *)
 let upsert_thread_spawn_edge ~codex_home ~parent_thread_id ~child_thread_id

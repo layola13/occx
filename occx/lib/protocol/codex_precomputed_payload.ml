@@ -57,7 +57,7 @@
    set"), CODEX_APP_SERVER_SCHEMA_PRETTIER optional path,
    CODEX_APP_SERVER_SCHEMA_EXPERIMENTAL must be "0"/"1"
    ("CODEX_APP_SERVER_SCHEMA_EXPERIMENTAL must be 0 or 1,
-   got {value:?}", unset defaults stable).
+   got {value:?}"; unset is an error, round 18).
    files_recursive: stack walk, metadata() follows symlinks
    (Bazel runfiles), non-file non-dir entries skipped,
    results sorted by relative path; contexts "failed to

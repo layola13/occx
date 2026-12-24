@@ -6151,3 +6151,94 @@ Remaining shallow pins: 427 (rollout 167, state 243,
 app-server-protocol 17, of which export.rs 9,
 schema_fixtures_tests.rs 6, schema_fixtures.rs 2;
 v2/tests.rs 0).
+
+## Round 18 (2026-12-25): app-server-protocol complete + rollout session index / metadata / images
+
+46 shallow pins converted to executable semantic 1:1 pins
+(selfcheck 1234 -> 1282 checks, all passing, built and run
+with TMPDIR=~/workspace/.tmp-cache, dune -j 2):
+
+- `codex_app_server_export_schema_surface_semantics.ml`
+  (319 lines, 17 pins): all remaining app-server-protocol
+  pins -- export.rs 9 (optional-nullable TS scan over the
+  stable archive, experimental TS retention, bundle ref
+  rewriting, flat v2 bundle, three experimental TS field
+  filter shapes, stable JSON experimental filtering,
+  experimental remote-control JSON) and schema_fixtures
+  8 (canonicalize_json string/ref array sorting, TS/JSON
+  fixture trees vs generated/archive trees by path + byte
+  length + canonical JSON, stable/experimental precomputed
+  exports, DynamicToolCallResponse contentItems branch,
+  env writer contract). Golden verdicts in
+  codex_export_goldens_number_rendering strengthened to the
+  full upstream assertion sets (exact ref targets, flat
+  titles/methods, mock + remote-control surfaces).
+  Modelled delta: export generation is cfg(test)-only
+  upstream; generated trees are the precomputed archive
+  trees cross-checked against the fixture registry and
+  generated schema documents; the ignored env writer is
+  pinned at its env contract only.
+- `codex_rollout_session_metadata_image_surface_semantics.ml`
+  (1120 lines, 29 pins): session_index_tests.rs 15,
+  metadata_tests.rs 9, images_tests.rs 5, completing those
+  three files. Modelled deltas: async/tokio surfaces are
+  their synchronous bodies (running index mutation owns
+  its lock to completion -- pinned with a forked lock
+  holder, exact timeout wording, no write on timeout;
+  queued cancelled update never runs; backfill lease at
+  its expiry boundary instead of sleeping), fixed UUIDs
+  for generated ThreadIds, typed items as rollout item
+  JSON, Arc sharing as shared string value, compacted
+  replay sidecar in occx replacement_history_metadata
+  shape.
+
+Production deviations found by the pins and fixed in the
+production bodies (not the pins):
+
+- codex_rollout_filesystem: session index lock timeout
+  10s -> 30s with upstream wording; append under lock no
+  longer creates codex_home; strict SessionIndexEntry
+  shape (all fields + UUID id, unknown fields ignored);
+  reverse-scan lookup (newest first, blank/malformed
+  skipped, unterminated EOF record delivered);
+  stream_thread_ids_from_end_by_name latest-name-per-id
+  semantics; remove_thread_name_entries absent-home no-op,
+  rewrite only on match, other lines verbatim incl.
+  malformed, same-dir temp + permissions + rename;
+  find_thread_names_by_ids latest non-empty trimmed name
+  wins (was earliest-wins untrimmed); executable
+  find_thread_meta_candidates_by_name_str /
+  find_thread_meta_by_name_str (skip unsaved/partial,
+  rename/historical-name, attached_thread drop, source +
+  provider filter before mtime ranking); image dimension
+  hints (zero -> None), per-representation slot digest,
+  whole-line envelope encode/decode authorizing typed
+  slots only.
+- codex_state_db: normalize_cwd_for_state_db canonicalizes
+  via realpath with spelling fallback; forked_from_ordinal_
+  exclusive logical-parent vs reverted-rollout table;
+  prefer_existing_git_info / prefer_existing_explicit_title;
+  extract_metadata_from_rollout_outcome (empty/missing-
+  builder wording, inherited parent meta does not redefine
+  creator, latest memory_mode, parse error count, mtime
+  updated/recency); try_claim_backfill lease semantics;
+  set/get_thread_memory_mode; executable backfill_sessions
+  (watermark resume, batch checkpoints, archived_at,
+  memory-mode restore only for missing/legacy rows,
+  failures counted not fatal); upsert_thread no longer
+  overwrites memory_mode on conflict; externalize/hydrate
+  rollout images over item JSON (typed slots only, strict
+  base64, 64MiB record budget, distinct digests stored
+  once, dimensions probed, publish after commit; hydrate
+  digest-verifies stored bytes, malformed required
+  reference errors, malformed/corrupt replay falls back,
+  missing payloads become unavailable replacements).
+- codex_precomputed_payload: comment corrected -- unset
+  experimental env is an error, not a stable default.
+
+ococ overlap registered only (ococ has no codex
+app-server export, rollout session-index/metadata/image
+surface); nothing reused.
+
+Remaining shallow pins: 381 (rollout 138, state 243,
+app-server-protocol 0).

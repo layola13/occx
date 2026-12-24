@@ -343,12 +343,16 @@ let golden_optional_nullable_verdict tree =
 
 (* generate_ts_with_experimental_api_retains_experimental_
    entries: export_to_string surfaces keep the mock method,
-   mock field, and experimental approval fields. *)
+   mock params/response types, mock field, and experimental
+   approval fields (round 18: mock type surfaces were missing). *)
 let golden_experimental_retained_verdict ~client_request_ts
-    ~thread_start_ts ~command_approval_ts =
+    ~mock_params_ts ~mock_response_ts ~thread_start_ts
+    ~command_approval_ts =
   let checks =
     [ contains_sub client_request_ts "mock/experimentalMethod";
       contains_sub client_request_ts "MockExperimentalMethodParams";
+      contains_sub mock_params_ts "MockExperimentalMethodParams";
+      contains_sub mock_response_ts "MockExperimentalMethodResponse";
       contains_sub thread_start_ts "mockExperimentalField";
       contains_sub command_approval_ts "additionalPermissions" ]
   in
@@ -358,12 +362,42 @@ let golden_experimental_retained_verdict ~client_request_ts
 (* build_schema_bundle_rewrites_root_helper_refs_to_
    namespaced_defs / build_flat_v2_schema_keeps_shared_root_
    schemas_and_dependencies: verdicts over the constructed
-   bundles (construction is section 3). *)
+   bundles (construction is section 3). Round 18: exact ref
+   targets, flat title, shared-definition set and variant
+   title sets, not just absence of one root ref. *)
 let golden_bundle_refs_verdict bundle =
-  match first_ref_with_prefix bundle "#/definitions/ThreadId" with
-  | Some _ ->
-      Error "root helper ref not rewritten to namespaced definition"
-  | None -> Ok ()
+  let ref_at path =
+    let rec go value = function
+      | [] -> (
+          match value with
+          | J.Object _ -> obj_get_string "$ref" value
+          | _ -> None)
+      | key :: rest -> (
+          match obj_get key value with
+          | Some child -> go child rest
+          | None -> None)
+    in
+    go bundle path
+  in
+  let checks =
+    [ ref_at
+        [ "definitions"; "LegacyEnvelope"; "properties";
+          "current_thread" ]
+      = Some "#/definitions/v2/ThreadId";
+      ref_at
+        [ "definitions"; "LegacyEnvelope"; "properties"; "turn_item" ]
+      = Some "#/definitions/TurnItem";
+      ref_at
+        [ "definitions"; "TurnItem"; "properties"; "thread_id" ]
+      = Some "#/definitions/v2/ThreadId";
+      ref_at [ "definitions"; "TurnItem"; "properties"; "phase" ]
+      = Some "#/definitions/v2/MessagePhase";
+      ref_at
+        [ "definitions"; "TurnItem"; "properties"; "content"; "items" ]
+      = Some "#/definitions/v2/UserInput" ]
+  in
+  golden_assert (List.for_all (fun c -> c) checks)
+    "root helper refs not rewritten to namespaced definitions"
 
 let golden_flat_v2_verdict flat_bundle =
   match obj_get "definitions" flat_bundle with
@@ -374,12 +408,38 @@ let golden_flat_v2_verdict flat_bundle =
           [ "ThreadStartParams"; "ThreadStartResponse";
             "ThreadStartedNotification"; "SharedHelper";
             "SharedLeaf"; "InitializeParams"; "ClientRequest";
-            "ServerNotification" ]
+            "ServerNotification";
+            "ServerRequestResolvedNotificationPayload" ]
       in
-      if not required_present then
+      let titles_of name =
+        match List.assoc_opt name definitions with
+        | Some schema -> (
+            match obj_get "oneOf" schema with
+            | Some (J.Array variants) ->
+                List.sort String.compare
+                  (List.map
+                     (fun variant ->
+                       Option.value (obj_get_string "title" variant)
+                         ~default:"")
+                     variants)
+            | _ -> [])
+        | None -> []
+      in
+      if obj_get_string "title" flat_bundle
+         <> Some "CodexAppServerProtocolV2"
+      then Error "flat v2 bundle title is not CodexAppServerProtocolV2"
+      else if not required_present then
         Error "flat v2 bundle missing expected definitions"
       else if List.mem_assoc "v2" definitions then
         Error "flat v2 bundle still has v2 namespace"
+      else if
+        titles_of "ClientRequest"
+        <> [ "InitializeRequest"; "LogoutRequest"; "StartRequest" ]
+      then Error "flat v2 ClientRequest variant titles differ"
+      else if
+        titles_of "ServerNotification"
+        <> [ ""; "ServerRequestResolvedNotification" ]
+      then Error "flat v2 ServerNotification variant titles differ"
       else if first_ref_with_prefix flat_bundle "#/definitions/v2/" <> None
       then Error "flat v2 bundle still references v2 namespace"
       else Ok ()
@@ -403,7 +463,36 @@ let golden_ts_field_filter_verdict ~content ~field_names
 
 (* generate_json_filters_experimental_fields_and_methods /
    generate_json_includes_remote_control_methods_with_
-   experimental_api: verdicts over generated file maps. *)
+   experimental_api: verdicts over generated file maps.
+   Round 18: the full upstream assertion set, including flat
+   bundle method retention and experimental schema files. *)
+let golden_flat_bundle_methods flat_bundle_text definition =
+  match J.of_string_result flat_bundle_text with
+  | Error _ -> []
+  | Ok bundle -> (
+      match obj_get "definitions" bundle with
+      | Some definitions -> (
+          match obj_get definition definitions with
+          | Some schema -> (
+              match obj_get "oneOf" schema with
+              | Some (J.Array variants) ->
+                  List.filter_map
+                    (fun variant ->
+                      match obj_get "properties" variant with
+                      | Some properties -> (
+                          match obj_get "method" properties with
+                          | Some method_schema -> (
+                              match obj_get "enum" method_schema with
+                              | Some (J.Array (J.String m :: _)) ->
+                                  Some m
+                              | _ -> None)
+                          | None -> None)
+                      | None -> None)
+                    variants
+              | _ -> [])
+          | None -> [])
+      | None -> [])
+
 let golden_generate_json_stable_verdict files =
   let get path = List.assoc_opt path files in
   let contains path needle =
@@ -411,25 +500,63 @@ let golden_generate_json_stable_verdict files =
     | Some contents -> contains_sub contents needle
     | None -> false
   in
+  let bundle = "codex_app_server_protocol.schemas.json" in
+  let flat = "codex_app_server_protocol.v2.schemas.json" in
+  let client_methods =
+    match get flat with
+    | Some text -> golden_flat_bundle_methods text "ClientRequest"
+    | None -> []
+  in
+  let notification_methods =
+    match get flat with
+    | Some text -> golden_flat_bundle_methods text "ServerNotification"
+    | None -> []
+  in
+  let flat_has_event_msg =
+    match get flat with
+    | Some text -> (
+        match J.of_string_result text with
+        | Ok value -> (
+            match obj_get "definitions" value with
+            | Some (J.Object definitions) ->
+                List.mem_assoc "EventMsg" definitions
+            | _ -> true)
+        | Error _ -> true)
+    | None -> true
+  in
   let checks =
     [ not (contains "v2/ThreadStartParams.json" "mockExperimentalField");
+      not
+        (contains "CommandExecutionRequestApprovalParams.json"
+           "additionalPermissions");
       not (contains "ClientRequest.json" "mock/experimentalMethod");
       get "EventMsg.json" = None;
-      not
-        (contains "codex_app_server_protocol.schemas.json"
-           "mockExperimentalField");
-      not
-        (contains "codex_app_server_protocol.schemas.json"
-           "additionalPermissions");
-      not
-        (contains "codex_app_server_protocol.schemas.json"
-           "MockExperimentalMethodParams");
-      not
-        (contains "codex_app_server_protocol.v2.schemas.json"
-           "RemoteControlClient");
-      not
-        (contains "codex_app_server_protocol.v2.schemas.json"
-           "#/definitions/v2/") ]
+      not (contains bundle "mockExperimentalField");
+      not (contains bundle "additionalPermissions");
+      not (contains bundle "MockExperimentalMethodParams");
+      not (contains bundle "MockExperimentalMethodResponse");
+      not (contains flat "mockExperimentalField");
+      not (contains flat "additionalPermissions");
+      not (contains flat "MockExperimentalMethodParams");
+      not (contains flat "MockExperimentalMethodResponse");
+      not (contains flat "RemoteControlClient");
+      not (contains flat "RemoteControlClientsListOrder");
+      not (contains flat "#/definitions/v2/");
+      contains flat "\"title\": \"CodexAppServerProtocolV2\"";
+      List.for_all
+        (fun m -> List.mem m client_methods)
+        [ "account/logout"; "account/rateLimits/read";
+          "config/mcpServer/reload"; "configRequirements/read";
+          "fuzzyFileSearch"; "initialize" ];
+      List.for_all
+        (fun m -> List.mem m notification_methods)
+        [ "fuzzyFileSearch/sessionCompleted";
+          "fuzzyFileSearch/sessionUpdated"; "serverRequest/resolved" ];
+      not flat_has_event_msg;
+      get "v2/MockExperimentalMethodParams.json" = None;
+      get "v2/MockExperimentalMethodResponse.json" = None;
+      get "v2/RemoteControlClient.json" = None;
+      get "v2/RemoteControlClientsListOrder.json" = None ]
   in
   golden_assert (List.for_all (fun c -> c) checks)
     "stable JSON generation leaked experimental surface"
@@ -444,9 +571,22 @@ let golden_generate_json_experimental_verdict files =
     [ "remoteControl/pairing/start"; "remoteControl/pairing/status";
       "remoteControl/client/list"; "remoteControl/client/revoke" ]
   in
+  let schemas =
+    [ "RemoteControlPairingStartParams.json";
+      "RemoteControlPairingStartResponse.json";
+      "RemoteControlPairingStatusParams.json";
+      "RemoteControlPairingStatusResponse.json";
+      "RemoteControlClientsListParams.json";
+      "RemoteControlClientsListResponse.json";
+      "RemoteControlClientsRevokeParams.json";
+      "RemoteControlClientsRevokeResponse.json" ]
+  in
   golden_assert
-    (List.for_all (contains "ClientRequest.json") methods)
-    "experimental JSON generation missing remoteControl methods"
+    (List.for_all (contains "ClientRequest.json") methods
+     && List.for_all
+          (fun schema -> List.mem_assoc ("v2/" ^ schema) files)
+          schemas)
+    "experimental JSON generation missing remoteControl surface"
 
 let export_crate_goldens =
   [ "generated_ts_optional_nullable_fields_only_in_params";
