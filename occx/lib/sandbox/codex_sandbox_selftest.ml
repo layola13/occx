@@ -5948,6 +5948,269 @@ let () =
      && H.socks5_local_addr mitm_conn = Ok "0.0.0.0:0"
      && H.socks5_peer_addr mitm_conn = Ok "0.0.0.0:0");
 
+  check "round10 socks5 registry/disabled/limited/brokered"
+    (let module S = Codex_socks5_accept_semantics in
+     let module H = Codex_http_proxy_accept_semantics in
+     let module Cfg = Codex_proxy_config_dial_policy in
+     let authority port =
+       { H.authority_host = "Example.COM";
+         H.authority_port = port;
+         H.authority_explicit_port = Some port;
+         H.authority_has_default_port = port = 443 }
+     in
+     let records = ref [] in
+     let ops_with state =
+       { S.default_socks_ops with
+         S.state =
+           { state with
+             H.record_blocked =
+               (fun args -> records := !records @ [ args ]) } }
+     in
+     let disabled =
+       S.handle_socks5_tcp
+         (ops_with
+            { H.default_proxy_state_ops with
+              H.enabled = (fun () -> Ok false) })
+         ~policy_decider:false ~environment_id:None
+         (S.make_tcp_request ~client_addr:(Some "127.0.0.1:9")
+            (authority 443))
+     in
+     let limited =
+       S.handle_socks5_tcp
+         (ops_with
+            { H.default_proxy_state_ops with
+              H.network_mode = (fun () -> Ok Cfg.Limited) })
+         ~policy_decider:false ~environment_id:None
+         (S.make_tcp_request (authority 80))
+     in
+     let brokered =
+       S.handle_socks5_tcp
+         (ops_with
+            { H.default_proxy_state_ops with
+              H.network_mode = (fun () -> Ok Cfg.Limited);
+              H.host_mitm_requirement =
+                (fun _ _ ->
+                  Ok
+                    (H.Mitm_credential
+                       { H.proto_tls = true; H.proto_http = true })) })
+         ~policy_decider:false ~environment_id:None
+         (S.make_tcp_request ~dial_policy:true (authority 80))
+     in
+     S.deepened_count = 8
+     && (match disabled with
+         | Error err ->
+             err.S.io_kind = "PermissionDenied"
+             && err.S.io_message = "network proxy is disabled"
+         | Ok _ -> false)
+     && (match limited with
+         | Error err -> err.S.io_message = "Method not allowed in limited mode."
+         | Ok _ -> false)
+     && (match brokered with
+         | Ok established -> (
+             match established.S.established_conn with
+             | H.Socks_detect_protocol { detect_extensions; _ } ->
+                 !detect_extensions = [ "DialPolicy" ]
+             | _ -> false)
+         | Error _ -> false)
+     && List.length !records = 2
+     && (List.nth !records 1).H.record_mode = Some Cfg.Limited
+     && (List.nth !records 1).H.record_protocol = "socks5"
+     && S.handle_socks5_tcp S.default_socks_ops ~policy_decider:false
+          ~environment_id:None
+          (S.make_tcp_request ~has_state:false (authority 443))
+        = Error { S.io_kind = "Other"; S.io_message = "missing state" });
+  check "round10 socks5 mitm-required/opaque dial arms"
+    (let module S = Codex_socks5_accept_semantics in
+     let module H = Codex_http_proxy_accept_semantics in
+     let authority =
+       { H.authority_host = "example.com";
+         H.authority_port = 80;
+         H.authority_explicit_port = Some 80;
+         H.authority_has_default_port = false }
+     in
+     let hook_blocked =
+       S.handle_socks5_tcp
+         { S.default_socks_ops with
+           S.state =
+             { H.default_proxy_state_ops with
+               H.host_mitm_requirement = (fun _ _ -> Ok H.Mitm_always) } }
+         ~policy_decider:false ~environment_id:None
+         (S.make_tcp_request authority)
+     in
+     let direct =
+       S.handle_socks5_tcp S.default_socks_ops ~policy_decider:false
+         ~environment_id:None (S.make_tcp_request authority)
+     in
+     let tunnel =
+       S.connect_opaque_tcp
+         { S.default_socks_ops with S.tcp_upstream_proxy = true }
+         (S.make_tcp_request authority)
+     in
+     let service =
+       S.socks5_proxy_service ~policy_decider:true
+         ~environment_id:(Some "env") ~enable_socks5_udp:true
+     in
+     (match hook_blocked with
+      | Error err -> err.S.io_message = "MITM required for limited HTTPS."
+      | Ok _ -> false)
+     && (match direct with
+         | Ok established -> (
+             match established.S.established_conn with
+             | H.Socks_direct _ -> true
+             | _ -> false)
+         | Error _ -> false)
+     && (match tunnel with
+         | Ok established -> (
+             match established.S.established_conn with
+             | H.Socks_tunnel _ -> true
+             | _ -> false)
+         | Error _ -> false)
+     && List.length service.S.service_layers = 4);
+  check "round10 socks5 proxy dispatch/udp inspect"
+    (let module S = Codex_socks5_accept_semantics in
+     let module H = Codex_http_proxy_accept_semantics in
+     let module Cfg = Codex_proxy_config_dial_policy in
+     let authority =
+       { H.authority_host = "example.com";
+         H.authority_port = 443;
+         H.authority_explicit_port = Some 443;
+         H.authority_has_default_port = true }
+     in
+     let mitm_calls = ref [] in
+     let ops =
+       { S.default_socks_ops with
+         S.mitm_stream =
+           (fun scheme extensions ->
+             mitm_calls := !mitm_calls @ [ (scheme, extensions) ];
+             Ok ());
+         S.peek_protocol = (fun _ -> Ok H.Tunnel_opaque) }
+     in
+     let mitm =
+       S.proxy_socks5_tcp ops ~source_extensions:[]
+         (H.Socks_mitm
+            { mitm_target = authority;
+              mitm_mode = Cfg.Full;
+              mitm_extensions = ref [ "DialPolicy" ] })
+     in
+     let opaque_limited =
+       S.proxy_socks5_tcp ops ~source_extensions:[]
+         (H.Socks_detect_protocol
+            { detect_protocols = { H.proto_tls = true; H.proto_http = true };
+              detect_target = authority;
+              detect_mode = Cfg.Limited;
+              detect_extensions = ref [] })
+     in
+     let udp_limited =
+       S.inspect_socks5_udp
+         { S.default_socks_ops with
+           S.state =
+             { H.default_proxy_state_ops with
+               H.network_mode = (fun () -> Ok Cfg.Limited) } }
+         ~policy_decider:false ~environment_id:None
+         { S.relay_server_host = "8.8.8.8";
+           S.relay_server_port = 53;
+           S.relay_payload = "dns";
+           S.relay_client_addr = None;
+           S.relay_extensions = [ "x" ] }
+     in
+     let udp_allow =
+       S.inspect_socks5_udp S.default_socks_ops ~policy_decider:false
+         ~environment_id:None
+         { S.relay_server_host = "8.8.8.8";
+           S.relay_server_port = 53;
+           S.relay_payload = "dns";
+           S.relay_client_addr = None;
+           S.relay_extensions = [ "x" ] }
+     in
+     mitm = Ok ()
+     && !mitm_calls
+        = [ ( "https",
+              [ "DialPolicy"; "ProxyTarget(example.com:443)";
+                "NetworkMode(Full)"; "MitmState" ] ) ]
+     && opaque_limited
+        = Error
+            { S.io_kind = "PermissionDenied";
+              S.io_message = "opaque tunnels are not allowed in limited mode" }
+     && (match udp_limited with Error _ -> true | Ok _ -> false)
+     && (match udp_allow with
+         | Ok response ->
+             response.S.relay_maybe_payload = Some "dns"
+             && response.S.relay_response_extensions = [ "x" ]
+         | Error _ -> false));
+  check "round10 intersection fast paths/refusals"
+    (let module X = Codex_permission_profile_intersection_semantics in
+     let module R = Codex_permission_profile_resolution_semantics in
+     let module L = Codex_sandbox_launch in
+     let module P = Codex_permission_profile in
+     let module I = Codex_sandbox_integrity in
+     let managed entries network =
+       X.Managed { policy = R.restricted entries; network }
+     in
+     let ops = X.default_intersection_ops in
+     X.deepened_count = 10
+     && X.intersect_effective_permission_profiles ops
+          (X.External { network = P.Network_enabled })
+          X.Disabled "/tmp"
+        = Error X.External_sandbox
+     && X.permission_intersection_error_display X.External_sandbox
+        = "externally enforced filesystem permissions cannot be \
+           intersected safely"
+     && X.intersect_effective_permission_profiles ops X.Disabled X.Disabled
+          "/tmp"
+        = Ok X.Disabled
+     && (match
+           X.intersect_effective_permission_profiles ops
+             (managed
+                [ R.entry_new (L.Fs_special (L.Project_roots None)) I.Read ]
+                P.Network_restricted)
+             (managed [] P.Network_restricted) "/tmp"
+         with
+         | Error
+             (X.Unsupported_path
+                "workspace permissions must already be materialized") ->
+             true
+         | _ -> false)
+     && X.intersect_access I.Write I.Read = I.Read
+     && X.intersect_access I.Write I.Write = I.Write
+     && X.intersect_access I.Deny I.Write = I.Deny
+     && X.entry_path (R.entry_new (L.Fs_special L.Tmpdir) I.Write) "/tmp"
+        = Ok None);
+  check "round10 intersection write/read metadata boundaries"
+    (let module X = Codex_permission_profile_intersection_semantics in
+     let module R = Codex_permission_profile_resolution_semantics in
+     let module L = Codex_sandbox_launch in
+     let module P = Codex_permission_profile in
+     let module I = Codex_sandbox_integrity in
+     let ops =
+       { X.default_intersection_ops with
+         X.resolve_for_enforcement =
+           (fun _ _ -> Ok { X.readable_roots = []; X.writable_roots = [] }) }
+     in
+     match
+       X.intersect_effective_permission_profiles ops
+         (X.Managed
+            { policy =
+                R.restricted [ R.entry_new (L.Fs_path ws) I.Write ];
+              network = P.Network_enabled })
+         (X.Managed
+            { policy = R.restricted [ R.entry_new (L.Fs_path ws) I.Read ];
+              network = P.Network_restricted })
+         ws
+     with
+     | Ok (X.Managed { policy; network }) ->
+         network = P.Network_restricted
+         && List.exists
+              (fun e -> e.R.access = I.Read)
+              policy.R.entries
+         && List.exists
+              (fun e ->
+                match e.R.path with
+                | L.Fs_special (L.Inherited_metadata _) ->
+                    e.R.access = I.Deny
+                | _ -> false)
+              policy.R.entries
+     | _ -> false);
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

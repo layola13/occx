@@ -4550,3 +4550,59 @@ containing the existing selftest/dune content failed an
 execution-risk check, so building/testing that content
 needs explicit user approval first.  No commit/push
 (integrator).
+
+## Completeness deepening round 10: network-proxy SOCKS5 / launch-profile intersection (2026-12-24)
+
+Census at b16bc685 vs upstream 52baeae: remaining plan-only 0
+(round 4), exact-name network-proxy census 845/845 (round 6),
+http_proxy.rs deepened round 9, but socks5.rs (1,238 lines;
+899 non-test) was only reached through its round-9 tail
+(SocksMitmMode, Socks5TcpConnection arms, emit/policy-denied)
+and round-4 stream plans; and the launch/profile recheck found
+protocol/src/permission_profile_intersection.rs (644 lines)
+with no occx body at all (launch.rs and permissions.rs
+resolution/target already deepened rounds 2/5, policy_
+transforms intersection executable, but
+intersect_effective_permission_profiles absent).  Deepened
+18 bodies semantic 1:1 in two semantic-named modules each
+<= 2,000 lines: codex_socks5_accept_semantics.ml (688;
+socks5.rs 8: run_socks5{,_with_std_listener,_with_listener}
+bind/convert contexts + limited-mode log + graceful serve,
+socks5_proxy_service layer stack incl. UDP associator,
+handle_socks5_tcp missing-state/invalid-host/disabled/
+mode+MITM-requirement reads/brokered-HTTP limited exception/
+evaluate-for-dial/MITM-mode selection/MITM-required block/
+DialPolicy carry/opaque dial logs, connect_opaque_tcp
+tcp-upstream tunnel vs target-checked direct, proxy_socks5_
+tcp forward/MITM/DetectProtocol peek incl. opaque-in-limited
+refusal + opaque dial logs, inspect_socks5_udp disabled/
+limited/evaluate-host/payload pass-through; reuses round-9
+proxy_state_ops/audit/record/policy-details and its emit_
+socks/policy_denied bodies copy-style),
+codex_permission_profile_intersection_semantics.ml (1,011;
+permission_profile_intersection.rs 10:
+PermissionIntersectionError Display,
+intersect_effective_permission_profiles external/materialized
+gates, network AND, Disabled/equal/unrestricted fast paths,
+shared :minimal, inherited-metadata boundaries, :tmpdir
+common-temp arms, deny matchers, :slash_tmp binding,
+metadata-link sources, non-metadata optional refusal, legacy
+enforcement grants, sort/dedup, glob-depth merge, per-path
+intersection + inherited-read demotion + Linux metadata-link
+escape refusal + keep-tmp/retained-write/root-rebind/
+skip-missing arms, slash-tmp rebind and tail order;
+bind_slash_tmp, is_metadata_name, normalize_policy platform-
+defaults/macOS-alias/metadata-symlink/symlinked-restriction/
+glob/special arms, entry_path, slash_tmp_root, physical_path,
+effective_access, intersect_access; reuses round-5 entry/
+policy/host_probe with real Linux local_probe).  Host effects
+(listener bind/serve, state/policy reads, dial/forward/peek/
+MITM stream, fs probes, resolve_for_enforcement) enter as
+injected inputs at the upstream call boundary; live
+listener/TLS/stream execution and macOS/Windows arms remain
+unverified on this Linux host (platform_verified = false).
+ococ overlap registered only: no ococ network proxy or
+permission-profile algebra.  Build: TMPDIR=~/workspace/
+occx-tmp dune build -j2 selftest exe green; selftest 315
+checks, all pass (310 + 5 new; also confirms round 9's 310).
+No commit/push (integrator).
