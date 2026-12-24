@@ -2228,6 +2228,19 @@ let parse root argv =
               @ [ "help" ]
               @ if cmd.version_flag then [ "version" ] else []
             in
+            (* Clap tips: a similar-argument tip when one is
+               close, plus the pass-as-value tip when a trailing
+               var-arg positional can swallow the token after
+               `--` (sandbox --state-json shows both); without a
+               similar argument, any positional earns the
+               pass-as-value tip alone. *)
+            let pass_tip =
+              Printf.sprintf "to pass '--%s' as a value, use '-- --%s'"
+                name name
+            in
+            let has_trailing =
+              List.exists (fun p -> p.ptrailing_var_arg) cmd.positionals
+            in
             let suggested, tip =
               match did_you_mean candidates name with
               | s :: _ ->
@@ -2238,16 +2251,13 @@ let parse root argv =
                   in
                   ( display,
                     Some
-                      (Printf.sprintf "a similar argument exists: '--%s'" s)
+                      (Printf.sprintf "a similar argument exists: '--%s'" s
+                      ^
+                      if has_trailing then "\n  tip: " ^ pass_tip else "")
                   )
               | [] ->
                   ( [],
-                    if cmd.positionals <> [] then
-                      Some
-                        (Printf.sprintf
-                           "to pass '--%s' as a value, use '-- --%s'" name
-                           name)
-                    else None )
+                    if cmd.positionals <> [] then Some pass_tip else None )
             in
             raise_err
               (err_unexpected_argument ~inherited:inherited_globals

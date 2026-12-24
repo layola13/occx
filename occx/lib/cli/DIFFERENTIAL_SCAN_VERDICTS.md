@@ -1107,3 +1107,102 @@ unchanged); bin call Arg0.prepare_path_env at startup
 (path-aliases-tmp-warning, arg0-helper-dispatch; cli side
 now validates); tools/sandbox execpolicy parse-error
 starlark wording (unchanged).
+
+## Fix round 7 (2026-12-24, T3 cli) + pass-8 acceptance
+
+Baseline: pass-7 cli 386 registered (一致 182, 版本漂移 100,
+真不同 50, blocked-live 54).  Probes: isolated CODEX_HOME
+under ~/workspace/occx-scan-home/cli7, stdin closed, dead
+proxy 127.0.0.1:18301 (all proxy vars), credential env
+stripped, TERM=xterm-256color; oracle 0.164.0-alpha.9 vs
+main.exe built in cli7-build from the working tree (cli
+library + selftest build clean there; selftest 442 checks,
+0 failures).
+
+Cli-side fixes this round:
+
+- Top-level `codex review` conversion in the parse facade
+  (cli/src/main.rs Subcommand::Review arm): a successfully
+  parsed review is rewritten to command_path
+  [codex; exec; review] with a synthetic top_level_review
+  occurrence marker, so bin dispatch routes it through
+  run_exec_startup exactly like `codex exec review`; help,
+  version and clap errors keep the `codex review` surface
+  (they fire during parsing, before the conversion).  The
+  pre-conversion guard upstream runs first
+  (reject_remote_mode_for_subcommand "review") is applied in
+  run_exec_startup and root_guard_outcome via the marker.
+  Measured byte-exact vs oracle: review (no target),
+  --remote review, --profile p review; review --uncommitted
+  now reaches the identical occx startup as exec review
+  --uncommitted (residual auth/turn surface is the exec-tests
+  cluster, oracle turn unreachable offline).
+- Root-supply facades (bin one-liners, registered below):
+  Cli.version_line root_line replaces the name word with the
+  parser-recorded last_version_name (codex-cli-exec etc.);
+  Cli.prepare_path_env_at_startup resolves CODEX_HOME
+  (env else ~/.codex), calls Arg0.prepare_path_env, prepends
+  the alias dir to PATH via putenv and retains the guard;
+  Doctor_assembly.outcome_of_matches inputs m reads the
+  doctor flags (--json/--summary/--all/--ascii/
+  --network-only) and returns the driver outcome shape.
+  Doctor assembly re-measured vs oracle JSON: 21/21 check
+  ids, statuses and summaries identical; residual detail is
+  root inputs (enabled feature flags row), identity
+  (exe/home/cwd), durationMs and the DNS resolver difference
+  (doctor-dns-lookup unchanged).  Binary doctor still runs
+  the subset effect (2362B vs 8872B human, 3496B vs 14315B
+  JSON), so doctor entries stay 真不同 until bin adopts.
+- Plugin add/remove selector validation in the subcommand
+  driver (plugin_cmd.rs parse_plugin_selection +
+  core-plugin-common validate_plugin_segment): missing
+  marketplace, marketplace mismatch and invalid segment
+  wording byte-exact vs oracle (4 cases); a valid selection
+  stays Not_cli_owned (marketplace/plugin state effects are
+  config-track; plugin add foo@bar / remove foo@bar still
+  stub at binary level, integration-plugin unchanged).
+- Clap unknown-long-flag tips: a trailing var-arg positional
+  earns the pass-as-value tip in addition to the
+  similar-argument tip (sandbox --state-json now byte-exact,
+  both tips; review --version residual is --verbosity drift).
+
+Verdict flips measured (pass-8):
+
+- 真不同 -> 一致 (2): top-level-review-routing (above),
+  itest-debug-clear-memories (executes; stdout identical
+  modulo CODEX_HOME identity, exit 0 both).
+
+New findings registered this round (2, both fixed same round):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| plugin-selection-validation | 一致 | subcommand-output | add/remove selector errors byte-exact (requires/mismatch/invalid segment) |
+| sandbox-unknown-flag-both-tips | 一致 | clap-error | sandbox --state-json: similar + pass-as-value tips, byte-exact |
+
+Counts: cli true 50 -> 48 net (-2 to 一致, +0 new true),
+registered 386 -> 388 (一致 186, 版本漂移 100, 真不同 48,
+blocked-live 54).  Remaining true clusters unchanged in
+shape: integration suites (12) + exec tests (7) turn
+surfaces, doctor binary assembly adoption (3 + dns),
+standalone/root wiring (6), sandbox launch (2), startup
+identity/oauth (3), miniz/serde goldens (2), broken-pipe /
+arg0 / legacy-keys / execpolicy parse wording
+(tools/root/sandbox), bin version name (root).  Registry .ml
+tables not synced this round (verdict md is the record, as
+in rounds 1-6).
+
+Root supply needed (coordinator), each now a bin one-liner:
+bin Version arm print Cli.version_line
+Codex_version.version_line (bin-version-name); bin call
+Cli.prepare_path_env_at_startup () after arg0 helper
+dispatch, before parse (path-aliases-tmp-warning then
+residual is wording drift, arg0-helper-dispatch; apply_patch
+argv0 no-arg usage/exit is Daemon_helper_bodies' two-line
+usage exit 2, bin currently one line exit 1, stdin patch
+mode also bin); bin doctor effect adopt
+Doctor_assembly.outcome_of_matches with real inputs
+(version, config/auth/mcp checks, feature rows, load ms,
+approval policy, linux-sandbox helper) -- flips
+doctor-human-report/doctor-json-report/env-proxy-both-cases;
+tools/sandbox execpolicy parse-error starlark wording
+(unchanged).

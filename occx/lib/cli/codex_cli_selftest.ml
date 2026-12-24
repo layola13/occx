@@ -1599,6 +1599,80 @@ let () =
     | Error msg -> contains msg "Cannot create Codex helper binaries"
     | Ok () -> false);
 
+  (* fix round 7: top-level review conversion, version line
+     supply, doctor matches supply *)
+  check "top-level review converts to exec review"
+    (let m = expect_parsed "review convert" [ "review"; "--uncommitted" ] in
+     m.Clap.command_path = [ "codex"; "exec"; "review" ]
+     && Clap.present m top_level_review_marker
+     && Clap.get_flag m "uncommitted");
+  check "exec review not marked top-level"
+    (let m =
+       expect_parsed "exec review" [ "exec"; "review"; "--uncommitted" ]
+     in
+     m.Clap.command_path = [ "codex"; "exec"; "review" ]
+     && not (Clap.present m top_level_review_marker));
+  check "review help keeps review surface"
+    (match parse [ "review"; "--help" ] with
+    | Help t -> contains t "Usage: codex review"
+    | _ -> false);
+  expect_error "review unknown flag keeps review usage"
+    [ "review"; "--bogus" ] "Usage: codex review";
+  check "review remote rejected pre-conversion"
+    (let m =
+       expect_parsed "review remote"
+         [ "--remote"; "ws://127.0.0.1:9"; "review" ]
+     in
+     match Subcommand_driver.root_guard_outcome m with
+     | Some o ->
+         o.exit_code = 1
+         && contains o.stderr "not `codex review`"
+     | None -> false);
+  check "version line subcommand name"
+    (match parse [ "exec"; "--version" ] with
+    | Version -> version_line "codex-cli 0.0.0-test" = "codex-cli-exec 0.0.0-test"
+    | _ -> false);
+  check "version line root name"
+    (match parse [ "--version" ] with
+    | Version -> version_line "codex-cli 0.0.0-test" = "codex-cli 0.0.0-test"
+    | _ -> false);
+  check "doctor outcome_of_matches network-only subset"
+    (let m =
+       expect_parsed "doctor network" [ "doctor"; "--network-only"; "--json" ]
+     in
+     let inputs =
+       Doctor_assembly.default_inputs ~codex_home:"/nonexistent-home"
+         ~cwd:"/nonexistent-cwd" ~version:"0.0.0-test"
+     in
+     let _exit, stdout, stderr =
+       Doctor_assembly.outcome_of_matches inputs m
+     in
+     stderr = "" && contains stdout "\"network.env\"" 
+     && not (contains stdout "\"auth.credentials\""));
+  check "plugin add requires marketplace"
+    (match driver_outcome "plugin add parse" [ "plugin"; "add"; "foo" ] with
+    | Some o ->
+        o.exit_code = 1
+        && o.stderr
+           = "Error: plugin requires --marketplace unless passed as \
+              <plugin>@<marketplace>\n"
+    | None -> false);
+  check "plugin remove marketplace mismatch"
+    (match
+       driver_outcome "plugin remove parse"
+         [ "plugin"; "remove"; "foo@bar"; "--marketplace"; "baz" ]
+     with
+    | Some o ->
+        o.exit_code = 1
+        && contains o.stderr
+             "plugin id `foo@bar` belongs to marketplace `bar`, but \
+              --marketplace specified `baz`"
+    | None -> false);
+  expect_error "sandbox unknown flag both tips"
+    [ "sandbox"; "--state-json"; "{}"; "--"; "echo"; "hi" ]
+    "tip: a similar argument exists: '--sandbox-state-json'\n  tip: to \
+     pass '--state-json' as a value, use '-- --state-json'";
+
 
   (* round-13: executable root, daemon/remote-control entry,
      TLS record/X.509/HKDF, miniz flushing + byte goldens.

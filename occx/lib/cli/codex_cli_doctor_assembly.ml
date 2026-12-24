@@ -819,3 +819,23 @@ let outcome inputs ~json ~summary ~all ~ascii =
         report
   in
   (exit_code, stdout)
+
+(* Integrator supply: full doctor outcome straight from the
+   parsed doctor matches (flags --json/--summary/--all/
+   --ascii/--network-only read here, so bin's doctor effect is
+   one call: Doctor_assembly.outcome_of_matches inputs m with
+   inputs from default_inputs plus the config/auth/mcp checks,
+   feature rows, load ms, approval policy and sandbox helper
+   the owning tracks supply).  Returns the driver outcome
+   shape (exit_code, stdout, stderr). *)
+let outcome_of_matches inputs (m : Codex_clap.matches) =
+  let inputs =
+    { inputs with network_only = Codex_clap.get_flag m "network_only" }
+  in
+  let exit_code, stdout =
+    outcome inputs ~json:(Codex_clap.get_flag m "json")
+      ~summary:(Codex_clap.get_flag m "summary")
+      ~all:(Codex_clap.get_flag m "all")
+      ~ascii:(Codex_clap.get_flag m "ascii")
+  in
+  (exit_code, stdout, "")

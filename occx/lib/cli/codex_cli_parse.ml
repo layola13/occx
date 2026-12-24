@@ -68,8 +68,84 @@ type outcome = Codex_clap.outcome =
 
 let exit_code = Codex_clap.exit_code
 
-(* Parse argv without argv[0]. *)
-let parse argv = Codex_clap.parse Codex_cli_spec.root argv
+(* Parse argv without argv[0].
+
+   Top-level `codex review` conversion (cli/src/main.rs
+   Subcommand::Review arm): after clap parsing, the review
+   command is rewritten into an exec review invocation
+   (ExecCli::try_parse_from(["codex", "exec"]) with
+   command = Review(review_args), conversation/trust/
+   strict-config carried over).  Help, version and clap errors
+   keep the `codex review` surface because they fire during
+   parsing, before the conversion; only a successfully parsed
+   review is rewritten, so integrators dispatching on
+   command_path route it through the exec startup exactly like
+   `codex exec review`.  The conversion is marked with a
+   synthetic [top_level_review] occurrence so the exec startup
+   can still apply the pre-conversion guard upstream runs
+   first: reject_remote_mode_for_subcommand(..., "review"). *)
+let top_level_review_marker = "top_level_review"
+
+let parse argv =
+  match Codex_clap.parse Codex_cli_spec.root argv with
+  | Parsed m when m.Codex_clap.command_path = [ "codex"; "review" ] ->
+      Parsed
+        {
+          m with
+          Codex_clap.command_path = [ "codex"; "exec"; "review" ];
+          occurrences =
+            m.Codex_clap.occurrences
+            @ [ { Codex_clap.arg_id = top_level_review_marker; values = [] } ];
+        }
+  | outcome -> outcome
+
+(* Version line for the command whose --version fired: clap
+   renders "<bin name> <version>" where subcommands append
+   -<name> to the root bin name (codex-cli-exec,
+   codex-cli-resume, ...).  The caller supplies its root
+   version line ("codex-cli <version>"); only the name word is
+   replaced, with the name recorded by the parser.  Root
+   supply: bin's Version arm prints
+   [Cli.version_line Codex_version.version_line]. *)
+let version_line root_line =
+  match String.index_opt root_line ' ' with
+  | Some i ->
+      !Codex_clap.last_version_name
+      ^ String.sub root_line i (String.length root_line - i)
+  | None -> !Codex_clap.last_version_name
+
+(* arg0 PATH-alias preparation at process startup
+   (arg0/src/lib.rs prepare_path_env_var_with_aliases, called
+   from arg0_dispatch_or_else before the CLI runs): resolve
+   CODEX_HOME (env, else ~/.codex), validate it against the
+   system temp dir, create the helper alias session dir and
+   prepend it to PATH for child processes.  On refusal the
+   upstream warning is printed and PATH is left unchanged.
+   The guard is retained for the process lifetime (its drop
+   removes the session dir).  Root supply: bin calls
+   [Cli.prepare_path_env_at_startup ()] once, after the arg0
+   helper dispatch and before parsing. *)
+let alias_guard : Codex_arg0.alias_guard option ref = ref None
+
+let prepare_path_env_at_startup () =
+  let codex_home =
+    match Sys.getenv_opt "CODEX_HOME" with
+    | Some home when home <> "" -> home
+    | _ -> (
+        match Sys.getenv_opt "HOME" with
+        | Some home -> Filename.concat home ".codex"
+        | None -> ".codex")
+  in
+  let guard, updated_path =
+    Codex_arg0.prepare_path_env ~codex_home ~os:"linux"
+      ~current_exe:Sys.executable_name
+      ~existing_path:(Sys.getenv_opt "PATH")
+  in
+  alias_guard := guard;
+  (match updated_path with
+  | Some path -> Unix.putenv "PATH" path
+  | None -> ());
+  guard
 
 let help_text ?width ?long path =
   match Codex_cli_spec.find_command_path path with

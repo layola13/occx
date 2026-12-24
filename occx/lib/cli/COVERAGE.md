@@ -3540,3 +3540,30 @@ cli/src/main.rs login dispatch order and arg0/src/lib.rs
 alias validation, verified byte-wise against the oracle and,
 where the oracle is older, against source 52baeae per
 CONTRACT section 7 (drift registered, spec not rolled back).
+
+## Differential fix round 7 (2026-12-24, T3 cli)
+
+Pass-8 acceptance + cli-side residual fixes.  Full evidence
+and verdict deltas in DIFFERENTIAL_SCAN_VERDICTS.md (fix
+round 7 section): cli true differences 50 -> 48 net
+(top-level-review-routing and itest-debug-clear-memories to
+一致, 2 new 一致 findings fixed same round; registered
+388).  Selftest 442 checks, 0 failures; doctor assembly
+21/21 check ids/statuses/summaries vs oracle JSON.
+
+Modules touched: codex_cli_parse (top-level review
+conversion to exec review with marker occurrence,
+version_line and prepare_path_env_at_startup root-supply
+facades), codex_cli_subcommand_driver (pre-conversion
+review remote guard, plugin add/remove selector validation
+incl. segment rules), codex_clap (unknown-flag dual tips
+for trailing var-arg positionals), codex_cli_doctor_assembly
+(outcome_of_matches integrator supply), codex_cli_selftest
+(round-7 checks).
+
+Reuse: no ococ code carried verbatim this round; fixes are
+transcriptions of upstream cli/src/main.rs review
+conversion, plugin_cmd.rs selector validation and clap tip
+behaviour, verified byte-wise against the oracle and, where
+the oracle is older, against source 52baeae per CONTRACT
+section 7 (drift registered, spec not rolled back).

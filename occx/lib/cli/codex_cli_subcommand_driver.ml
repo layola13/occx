@@ -244,6 +244,26 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
     path = [ "codex"; "exec"; "review" ] || path = [ "codex"; "review" ]
   in
   let is_resume = path = [ "codex"; "exec"; "resume" ] in
+  (* Pre-conversion guard for top-level `codex review`
+     (cli/src/main.rs Review arm, before the exec rewrite):
+     root --remote/--remote-auth-token-env are rejected naming
+     `review`, unlike `codex exec review` which accepts the
+     exec remote endpoint.  The parse facade marks converted
+     reviews with a [top_level_review] occurrence. *)
+  if
+    Clap.present m "top_level_review"
+    && (Clap.get_one m "remote" <> None
+       || Clap.get_one m "remote_auth_token_env" <> None)
+  then
+    match
+      Dispatch.reject_remote_mode ~remote:(Clap.get_one m "remote")
+        ~remote_auth_token_env:
+          (Clap.get_one m "remote_auth_token_env" <> None)
+        ~subcommand:"review"
+    with
+    | Error msg -> bail msg
+    | Ok () -> assert false
+  else
   (* Launch-flag guards (exec run_main head). *)
   if Clap.get_one m "output_schema" <> None && is_review then
     bail
@@ -429,6 +449,16 @@ let root_guard_outcome (m : Clap.matches) =
   List.find_map
     (fun f -> f ())
     [
+      (fun () ->
+        (* Converted top-level review: pre-conversion remote
+           rejection (see run_exec_startup). *)
+        if Clap.present m "top_level_review" then
+          guard
+            (Dispatch.reject_remote_mode ~remote:(Clap.get_one m "remote")
+               ~remote_auth_token_env:
+                 (Clap.get_one m "remote_auth_token_env" <> None)
+               ~subcommand:"review")
+        else None);
       (fun () ->
         guard
           (Dispatch.cloud_guard
@@ -688,6 +718,92 @@ let run_plugin (effects : effects) (m : Clap.matches) =
         match effects.marketplace_list_output ~json:(Clap.get_flag m "json") with
         | Ok out -> ran ~stdout:out 0
         | Error msg -> anyhow_error msg)
+  | [ "codex"; "plugin"; ("add" | "remove") ] -> (
+      (* parse_plugin_selection (plugin_cmd.rs): the selector
+         validation is cli-owned; a valid selection needs the
+         marketplace/plugin state effects (config track), so it
+         stays Not_cli_owned.  PluginId::parse splits on the
+         last '@' with both sides non-empty. *)
+      let plugin =
+        Option.value (Clap.get_positional m "plugin") ~default:""
+      in
+      let marketplace = Clap.get_one m "marketplace_name" in
+      (* validate_plugin_segment (core-plugin-common/plugin_id.rs) *)
+      let validate_segment segment kind =
+        let allow_dots = kind = "plugin name" in
+        let contains_dotdot =
+          let rec go i =
+            i + 1 < String.length segment
+            && ((segment.[i] = '.' && segment.[i + 1] = '.') || go (i + 1))
+          in
+          go 0
+        in
+        if segment = "" then
+          Error (Printf.sprintf "invalid %s: must not be empty" kind)
+        else if allow_dots && (segment = "." || segment = "..") then
+          Error
+            (Printf.sprintf "invalid %s: path traversal is not allowed" kind)
+        else if
+          allow_dots
+          && (segment.[0] = '.'
+             || segment.[String.length segment - 1] = '.'
+             || contains_dotdot)
+        then
+          Error
+            (Printf.sprintf
+               "invalid %s: dots must separate non-empty name segments" kind)
+        else if
+          not
+            (String.for_all
+               (fun ch ->
+                 (ch >= 'a' && ch <= 'z')
+                 || (ch >= 'A' && ch <= 'Z')
+                 || (ch >= '0' && ch <= '9')
+                 || ch = '-' || ch = '_' || (allow_dots && ch = '.'))
+               segment)
+        then
+          Error
+            (Printf.sprintf "invalid %s: only %s are allowed" kind
+               (if allow_dots then
+                  "ASCII letters, digits, `.`, `_`, and `-`"
+                else "ASCII letters, digits, `_`, and `-`"))
+        else Ok ()
+      in
+      let parsed_id =
+        match String.rindex_opt plugin '@' with
+        | Some i when i > 0 && i < String.length plugin - 1 ->
+            let name = String.sub plugin 0 i in
+            let mkt =
+              String.sub plugin (i + 1) (String.length plugin - i - 1)
+            in
+            if
+              validate_segment name "plugin name" = Ok ()
+              && validate_segment mkt "marketplace name" = Ok ()
+            then Some (name, mkt)
+            else None
+        | _ -> None
+      in
+      match (parsed_id, marketplace) with
+      | None, Some specified -> (
+          (* PluginId::new(plugin, marketplace) error surfaces. *)
+          match validate_segment plugin "plugin name" with
+          | Error msg -> anyhow_error msg
+          | Ok () -> (
+              match validate_segment specified "marketplace name" with
+              | Error msg -> anyhow_error msg
+              | Ok () -> Not_cli_owned))
+      | Some (_, id_marketplace), Some specified
+        when id_marketplace <> specified ->
+          anyhow_error
+            (Printf.sprintf
+               "plugin id `%s` belongs to marketplace `%s`, but \
+                --marketplace specified `%s`"
+               plugin id_marketplace specified)
+      | None, None ->
+          anyhow_error
+            "plugin requires --marketplace unless passed as \
+             <plugin>@<marketplace>"
+      | _ -> Not_cli_owned)
   | _ -> Not_cli_owned
 
 (* Session target wording (session_archive_commands.rs /
