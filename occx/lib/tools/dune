@@ -63,6 +63,7 @@
   codex_mcp_agent_body
   codex_archive_manifest_body
   codex_shell_snapshot_body
+  codex_windows_dangerous_commands
   codex_shell_snapshot_literals
   codex_snapshot_replay_body
   codex_deflate_rsa_codec_body

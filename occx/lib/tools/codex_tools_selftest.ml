@@ -1618,6 +1618,74 @@ let () =
     (Result.is_ok (R.compile_regex "[[:foo:]]"));
   check "regex [a~~b] valid"
     (Result.is_ok (R.compile_regex "[a~~b]"));
+  (* regex-lite: bare static messages + ASCII semantics *)
+  let lite_err pattern expected =
+    check ("regex-lite err " ^ pattern)
+      (R.compile_regex_lite pattern = Error expected)
+  in
+  lite_err "\\p{L}" "Unicode character classes are not supported";
+  lite_err "(?=a)" "look-around is not supported";
+  lite_err "(a)\\1" "backreferences are not supported";
+  lite_err "[a" "non-empty character class has no closing bracket";
+  lite_err "[a-"
+    "non-empty character class has no closing bracket after dash";
+  lite_err "[^" "negated character class has no closing bracket";
+  lite_err "[]"
+    "character class begins with literal ']' but has no closing bracket";
+  lite_err "[" "found unclosed character class";
+  lite_err "[z-a]" "invalid range in character class";
+  lite_err "[a-\\d]"
+    "character class ranges must start and end with a single character";
+  lite_err "[\\b]" "invalid escape sequence in character class";
+  lite_err "[[a]]" "nested character classes are not supported";
+  lite_err "[a&&b]" "character class intersection is not supported";
+  lite_err "[a--b]" "character class difference is not supported";
+  lite_err "[a~~b]"
+    "character class symmetric difference is not supported";
+  lite_err "[[:foo:]]" "unrecognized POSIX character class";
+  lite_err "(a" "found open group without closing ')'";
+  lite_err "x)" "found closing ')' without matching '('";
+  lite_err "*a"
+    "uncounted repetition operator must be applied to a sub-expression";
+  lite_err "a\\"
+    "saw start of escape sequence, but saw end of pattern before it finished";
+  lite_err "\\xZZ"
+    "expected fixed length hexadecimal number, but got non-hex digit";
+  lite_err "\\x4"
+    "expected fixed length hexadecimal number, but saw end of pattern first";
+  lite_err "\\x{}"
+    "expected hexadecimal number in braces, but got no digits";
+  lite_err "\\x{110000}" "got invalid hexadecimal number in braces";
+  lite_err "(?)" "empty flag directive '(?)' is not allowed";
+  lite_err "(?-)" "inline flags cannot end with negation directive";
+  lite_err "(?ii)" "duplicate inline flag is not allowed";
+  lite_err "(?z)" "unrecognized inline flag";
+  lite_err "(?i"
+    "expected ':' or ')' to end inline flags, but got end of pattern";
+  lite_err "(?P<>a)" "empty capture group names are not allowed";
+  lite_err "(?<1a>a)" "invalid group name";
+  lite_err "a{2,1}"
+    "found counted repetition with a min bigger than its max";
+  lite_err "a{1,"
+    "found counted repetition operator with a comma that is unclosed";
+  lite_err "a{1,2"
+    "found counted repetition with min and max that is unclosed";
+  check "regex-lite u flag noop ascii"
+    (match R.compile_regex_lite "(?u)\\w" with
+     | Ok c -> R.regex_is_match c "a" && not (R.regex_is_match c "\xC3\xA9")
+     | Error _ -> false);
+  check "regex-lite UR flags ok"
+    (Result.is_ok (R.compile_regex_lite "(?UR)a"));
+  check "regex-lite ascii fold"
+    (match R.compile_regex_lite "(?i)k" with
+     | Ok c ->
+         R.regex_is_match c "K"
+         && not (R.regex_is_match c "\xE2\x84\xAA")
+     | Error _ -> false);
+  check "regex-lite ascii boundary"
+    (match R.compile_regex_lite "\\bfoo\\b" with
+     | Ok c -> R.regex_is_match c "\xC3\xA9foo"
+     | Error _ -> false);
   check "regex a{100000} valid"
     (Result.is_ok (R.compile_regex "a{100000}"));
   (* ansi underline styles + colon colors *)
@@ -3686,7 +3754,11 @@ let () =
     (Search.tokenize "The calendar events are creating messages"
      = [ "calendar"; "event"; "creat"; "messag" ]);
   check "tokenize punctuation/digits"
-    (Search.tokenize "read_file-v2 NOW" = [ "read"; "file"; "v2" ]);
+    (Search.tokenize "read_file-v2 NOW" = [ "read_fil"; "v2" ]);
+  check "tokenize deunicode+lowercase"
+    (Search.tokenize "Café Straße Αλφα" = [ "cafe"; "strass"; "alpha" ]);
+  check "tokenize apostrophe joins"
+    (Search.tokenize "o'clock don't" = [ "o'clock" ]);
   check "stem short words no crash"
     (Search.tokenize "ies ed ing sses" = [ "ie"; "ed"; "ing"; "ss" ]);
   check "stem classic porter cases"
@@ -3711,23 +3783,47 @@ let () =
     ]
   in
   let embedder = Bm25.fit corpus in
-  check "bm25 idf f32" (Bm25.idf embedder "calendar" = 0.4700036346912384);
+  (* occurrence-count idf: calendar occurs 3x in a 3-doc
+     corpus, event 2x (crate scorer.rs, fix round 9) *)
+  check "bm25 idf occurrence-count f32"
+    (Bm25.idf embedder "calendar" = 0.13353143632411957
+     && Bm25.idf embedder "event" = 0.4700036346912384);
   check "bm25 score doc0 f32"
     (Bm25.score embedder ~document_tokens:(List.nth corpus 0)
        ~query_tokens:[ "calendar"; "event" ]
-     = 0.9400072693824768);
+     = 0.6035350561141968);
   check "bm25 score doc2 f32"
     (Bm25.score embedder ~document_tokens:(List.nth corpus 2)
        ~query_tokens:[ "calendar"; "event" ]
-     = 1.1162586212158203);
-  check "bm25 matches order+positive only"
+     = 0.6536093950271606);
+  check "bm25 matches order"
     (Bm25.matches embedder corpus [ "calendar"; "event" ] ~limit:None
-     = [ (1.1162586212158203, 2); (0.9400072693824768, 0) ]);
-  check "bm25 duplicate query terms collapse"
+     = [ (0.6536093950271606, 2); (0.6035350561141968, 0) ]);
+  check "bm25 duplicate query terms score repeatedly"
     (Bm25.score embedder ~document_tokens:(List.nth corpus 0)
        ~query_tokens:[ "calendar"; "calendar" ]
-     = Bm25.score embedder ~document_tokens:(List.nth corpus 0)
-         ~query_tokens:[ "calendar" ]);
+     = 2. *. Bm25.score embedder
+              ~document_tokens:(List.nth corpus 0)
+              ~query_tokens:[ "calendar" ]);
+  check "bm25 fxhash token indices (crate doctest)"
+    (Search.token_index "appl" = 1777144781l
+     && Search.token_index "orang" = -407597135l (* 3887370161 unsigned *)
+     && Search.token_index "papaya" = -2117366997l (* 2177600299 unsigned *)
+     && Search.token_index "cup" = 2070875659l
+     && Search.token_index "tea" = 415655421l);
+  check "bm25 embed duplicates preserved (crate doctest)"
+    (let e = Bm25.fit [ [ "appl"; "orang"; "papaya"; "papaya" ] ] in
+     let e = { e with Bm25.avg_doc_len = 5.75 } in
+     Bm25.embed e [ "appl"; "orang"; "papaya"; "papaya" ]
+     = [ ("appl", 1.1422122716903687);
+         ("orang", 1.1422122716903687);
+         ("papaya", 1.5037147998809814);
+         ("papaya", 1.5037147998809814) ]);
+  check "bm25 negative idf still matches"
+    (let corpus = [ [ "x"; "x"; "x" ]; [ "x"; "x" ] ] in
+     let e = Bm25.fit corpus in
+     Bm25.idf e "x" < 0.
+     && List.length (Bm25.matches e corpus [ "x" ] ~limit:None) = 2);
   (* exact ties keep corpus order *)
   let tie_corpus = [ [ "alpha"; "beta" ]; [ "alpha"; "beta" ]; [ "alpha" ] ] in
   let tie_embedder = Bm25.fit tie_corpus in
@@ -4172,7 +4268,45 @@ let () =
      && not (Spawn_dial.close_code_on_wire_valid 1006)
      && not (Spawn_dial.close_code_on_wire_valid 1015)
      && Spawn_dial.close_code_on_wire_valid 4000
-     && not (Spawn_dial.close_code_on_wire_valid 5000))
+     && not (Spawn_dial.close_code_on_wire_valid 5000));
+  check "ws error display"
+    (Spawn_dial.string_of_ws_error Spawn_dial.Ws_connection_closed
+     = "Connection closed normally"
+     && Spawn_dial.string_of_ws_error Spawn_dial.Ws_write_buffer_full
+        = "Write buffer is full"
+     && Spawn_dial.string_of_ws_error Spawn_dial.Ws_attack_attempt
+        = "Attack attempt detected"
+     && Spawn_dial.string_of_ws_error
+          (Spawn_dial.Ws_protocol
+             Spawn_dial.Protocol_missing_connection_upgrade)
+        = "WebSocket protocol error: No \"Connection: upgrade\" header"
+     && Spawn_dial.string_of_ws_error
+          (Spawn_dial.Ws_capacity
+             (Spawn_dial.Capacity_message_too_long
+                { size = 10; max_size = 4 }))
+        = "Space limit exceeded: Message too long: 10 > 4"
+     && Spawn_dial.string_of_ws_error
+          (Spawn_dial.Ws_url Spawn_dial.Url_unsupported_proxy_scheme)
+        = "URL error: Proxy URL scheme not supported"
+     && Spawn_dial.string_of_ws_error
+          (Spawn_dial.Ws_subprotocol Spawn_dial.Subprotocol_missing)
+        = "SubProtocol error: Server sent no subprotocol"
+     && Spawn_dial.string_of_ws_error
+          (Spawn_dial.Ws_tls (Spawn_dial.Tls_rustls "boom"))
+        = "TLS error: rustls error: boom");
+  let module Win = Codex_tools.Codex_windows_dangerous_commands in
+  check "windows dangerous ps force"
+    (Win.is_dangerous_command_windows
+       [ "powershell"; "-Command"; "Remove-Item -Recurse -Force C:\\x" ]);
+  check "windows dangerous cmd del"
+    (Win.is_dangerous_command_windows
+       [ "cmd"; "/c"; "del /f C:\\x" ]);
+  check "windows dangerous ps benign"
+    (not
+       (Win.is_dangerous_command_windows
+          [ "powershell"; "-Command"; "Get-ChildItem" ]));
+  check "windows dangerous echo benign"
+    (not (Win.is_dangerous_command_windows [ "echo"; "hi" ]))
 
 
 
@@ -5231,6 +5365,11 @@ let () =
   check "canonical garay"
     (E.canonical_key "\xF0\x90\xB5\x90"
      = E.canonical_key "\xF0\x90\xB5\xB0");
+  (* caseless 0.2.2 table is Unicode 16: Beria Erfe
+     (Unicode 17) capitals do not fold *)
+  check "canonical beria no fold (caseless U16)"
+    (E.canonical_key "\xF0\x96\xAB\xA0"
+     <> E.canonical_key "\xF0\x96\xAB\xBB");
 
   (* Porter2 stemmer vectors *)
   let module Search = Codex_tools.Codex_tool_search in

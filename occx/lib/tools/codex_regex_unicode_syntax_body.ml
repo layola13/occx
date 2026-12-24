@@ -29,6 +29,13 @@
    look-behind, is not supported" verbatim); remaining
    wordings are registered for byte-verify in the
    effects/regex differential scan, not claimed exact.
+   Fix round 9: regex-lite mode is transcribed from
+   regex-lite 0.1.8 hir/parse.rs -- bare static error
+   messages (its Error Display is the message alone, no
+   span rendering), ASCII Perl classes / word boundaries
+   / case folding, no \p classes, no class set
+   operations or nested classes, flags i/m/s/R/U/x with
+   'u' accepted as a no-op for regex-crate compatibility.
 
    Unicode range tables below are the major-block
    transcription; exact table byte-identity against
@@ -169,6 +176,73 @@ let parse_pattern ~lite pattern =
   let pos = ref 0 in
   let group_count = ref 0 in
   let group_names = ref [] (* (index, name, name_start) *) in
+  (* regex-lite errors are bare static messages; map the
+     regex-syntax wording at each raise site to the
+     regex-lite ERR_* constant for that branch. *)
+  let lite_message_of message =
+    match message with
+    | "look-around, including look-ahead and look-behind, is not supported" ->
+        "look-around is not supported"
+    | "incomplete escape sequence, reached end of pattern prematurely" ->
+        "saw start of escape sequence, but saw end of pattern before it finished"
+    | "unclosed character class" -> "found unclosed character class"
+    | "invalid character class range, the start must be <= the end" ->
+        "invalid range in character class"
+    | "invalid range boundary, must be a literal" ->
+        "character class ranges must start and end with a single character"
+    | "invalid escape sequence found in character class" ->
+        "invalid escape sequence in character class"
+    | "repetition operator missing expression" ->
+        "uncounted repetition operator must be applied to a sub-expression"
+    | "unclosed group" -> "found open group without closing ')'"
+    | "unopened group" -> "found closing ')' without matching '('"
+    | "empty capture group name" ->
+        "empty capture group names are not allowed"
+    | "invalid capture group character" -> "invalid group name"
+    | "unclosed capture group name" ->
+        "expected end of capture group name, but got end of pattern"
+    | "duplicate flag" -> "duplicate inline flag is not allowed"
+    | "flag negation operator repeated" ->
+        "inline flag negation cannot be repeated"
+    | "unrecognized flag" | "unrecognized flag or group syntax" ->
+        "unrecognized inline flag"
+    | "expected flag but got end of regex" ->
+        "expected ':' or ')' to end inline flags, but got end of pattern"
+    | "repetition quantifier expects a valid decimal" ->
+        "expected decimal number, but found no digits"
+    | "unclosed counted repetition" ->
+        "found unclosed counted repetition operator"
+    | "invalid repetition count range, the start must be <= the end" ->
+        "found counted repetition with a min bigger than its max"
+    | "hexadecimal literal empty" ->
+        "expected hexadecimal number in braces, but got no digits"
+    | "hexadecimal literal is not a Unicode scalar value"
+    | "hexadecimal literal is too large" ->
+        "got invalid hexadecimal number in braces"
+    | "invalid hexadecimal digit" ->
+        "expected fixed length hexadecimal number, but got non-hex digit"
+    | "unclosed hexadecimal literal" ->
+        "expected hexadecimal number, but saw end of pattern before closing brace"
+    | _ ->
+        if
+          String.length message > 27
+          && String.sub message 0 27 = "unrecognized word boundary:"
+        then "special word boundary assertion is unrecognized"
+        else message
+  in
+  let syntax_error message =
+    if lite then
+      raise (Regex_syntax_error (lite_message_of message, []))
+    else syntax_error message
+  in
+  let syntax_error_at start len message =
+    if lite then
+      raise (Regex_syntax_error (lite_message_of message, []))
+    else syntax_error_at start len message
+  in
+  let lite_error message =
+    raise (Regex_syntax_error (message, []))
+  in
   let peek () = if !pos < len then Some cps.(!pos) else None in
   let peek_at offset =
     if !pos + offset < len then Some cps.(!pos + offset)
@@ -232,9 +306,13 @@ let parse_pattern ~lite pattern =
       incr pos
     done;
     if peek () <> Some 0x7D then
-      syntax_error_at !pos 1
-        "incomplete escape sequence, reached end of pattern \
-         prematurely";
+      if lite then
+        lite_error
+          "special word boundary assertion is unclosed or has an invalid character"
+      else
+        syntax_error_at !pos 1
+          "incomplete escape sequence, reached end of pattern \
+           prematurely";
     let name =
       Uni.encode_utf8
         (Array.to_list (Array.sub cps start (!pos - start)))
@@ -244,9 +322,7 @@ let parse_pattern ~lite pattern =
   in
   let property_class esc_start negated =
     if lite then
-      syntax_error
-        "Unicode property classes are not supported in \
-         regex-lite";
+      lite_error "Unicode character classes are not supported";
     let name =
       match peek () with
       | Some 0x7B ->
@@ -297,9 +373,13 @@ let parse_pattern ~lite pattern =
         | Some cp when hex_value cp >= 0 ->
             value := (!value * 16) + hex_value (advance ())
         | None ->
-            syntax_error_at !pos 1
-              "incomplete escape sequence, reached end of pattern \
-               prematurely"
+            if lite then
+              lite_error
+                "expected fixed length hexadecimal number, but saw end of pattern first"
+            else
+              syntax_error_at !pos 1
+                "incomplete escape sequence, reached end of pattern \
+                 prematurely"
         | Some _ ->
             syntax_error_at !pos 1 "invalid hexadecimal digit"
       done;
@@ -442,12 +522,32 @@ let parse_pattern ~lite pattern =
             if only_brackets class_start then !pos - class_start
             else 1
           in
-          syntax_error_at class_start span_len
-            "unclosed character class"
+          if lite then
+            lite_error
+              (let consumed =
+                 Array.to_list
+                   (Array.sub cps class_start (!pos - class_start))
+               in
+               match consumed with
+               | [ 0x5B ] -> "found unclosed character class"
+               | [ 0x5B; 0x5E ] | [ 0x5B; 0x5E; 0x5D ] ->
+                   "negated character class has no closing bracket"
+               | [ 0x5B; 0x5D ] ->
+                   "character class begins with literal ']' but has no closing bracket"
+               | _ ->
+                   if cps.(!pos - 1) = 0x2D then
+                     "non-empty character class has no closing bracket after dash"
+                   else
+                     "non-empty character class has no closing bracket")
+          else
+            syntax_error_at class_start span_len
+              "unclosed character class"
       | Some 0x5D when not !first ->
           incr pos;
           acc
       | Some 0x26 when peek_at 1 = Some 0x26 && not !first ->
+          if lite then
+            lite_error "character class intersection is not supported";
           (* && intersection with the following class/set *)
           incr pos;
           incr pos;
@@ -455,12 +555,17 @@ let parse_pattern ~lite pattern =
            | Some rhs -> parse_items (range_intersect acc rhs)
            | None -> parse_items acc)
       | Some 0x2D when peek_at 1 = Some 0x2D && not !first ->
+          if lite then
+            lite_error "character class difference is not supported";
           incr pos;
           incr pos;
           (match parse_class_operand flags with
            | Some rhs -> parse_items (range_difference acc rhs)
            | None -> parse_items acc)
       | Some 0x7E when peek_at 1 = Some 0x7E && not !first ->
+          if lite then
+            lite_error
+              "character class symmetric difference is not supported";
           incr pos;
           incr pos;
           (match parse_class_operand flags with
@@ -474,13 +579,18 @@ let parse_pattern ~lite pattern =
           (match item with
            | `Ranges ranges -> (
                match (peek (), peek_at 1) with
+               | Some 0x2D, Some 0x2D ->
+                   parse_items (range_union acc ranges)
                | Some 0x2D, Some next when next <> 0x5D ->
                    syntax_error_at item_start (!pos - item_start)
                      "invalid range boundary, must be a literal"
                | _ -> parse_items (range_union acc ranges))
            | `Char lo -> (
-               (* possible range lo-hi, '-' not before ']' *)
+               (* possible range lo-hi, '-' not before ']';
+                  '--' is the set-difference operator *)
                match (peek (), peek_at 1) with
+               | Some 0x2D, Some 0x2D ->
+                   parse_items (range_union acc [ (lo, lo) ])
                | Some 0x2D, Some next when next <> 0x5D ->
                    incr pos;
                    let hi_start = !pos in
@@ -536,6 +646,8 @@ let parse_pattern ~lite pattern =
                   (if posix_negated then range_complement ranges
                    else ranges)
             | None ->
+                if lite then
+                  lite_error "unrecognized POSIX character class";
                 (* not a POSIX class: regex-syntax parses it
                    as a nested class of literal chars
                    (oracle: [[:foo:]] is valid) *)
@@ -547,6 +659,8 @@ let parse_pattern ~lite pattern =
             `Char 0x5B
           end)
       | Some 0x5B ->
+          if lite then
+            lite_error "nested character classes are not supported";
           (* nested class *)
           incr pos;
           `Ranges (parse_class flags)
@@ -566,7 +680,25 @@ let parse_pattern ~lite pattern =
     in
     let ranges = parse_items [] in
     let ranges =
-      if flags.flag_i then expand_case_fold ranges else ranges
+      if flags.flag_i then
+        if flags.flag_unicode then expand_case_fold ranges
+        else
+          (* ASCII-only case folding (regex-lite, (?-u)) *)
+          let ascii_fold lo hi =
+            let part a b =
+              let l = max lo a and h = min hi b in
+              if l <= h then [ (l, h) ] else []
+            in
+            part 0x61 0x7A
+            |> List.map (fun (l, h) -> (l - 32, h - 32))
+            |> List.append
+                 (part 0x41 0x5A
+                  |> List.map (fun (l, h) -> (l + 32, h + 32)))
+          in
+          normalize_ranges
+            (ranges
+            @ List.concat_map (fun (lo, hi) -> ascii_fold lo hi) ranges)
+      else ranges
     in
     if negated then range_complement ranges else ranges
   and parse_atom flags =
@@ -692,6 +824,8 @@ let parse_pattern ~lite pattern =
         finish (Some !group_count) None flags
   and read_group_name () =
     let start = !pos in
+    if lite && peek () = None then
+      lite_error "expected capture group name, but got end of pattern";
     while
       match peek () with
       | Some 0x3E | None -> false
@@ -742,6 +876,8 @@ let parse_pattern ~lite pattern =
     let current = ref flags in
     let negated = ref false in
     let seen = ref [] in
+    let consumed = ref 0 in
+    let negated_at_end = ref false in
     let rec go () =
       match peek () with
       | Some 0x2D ->
@@ -749,6 +885,8 @@ let parse_pattern ~lite pattern =
             syntax_error_at (!pos - 1) 2
               "flag negation operator repeated";
           negated := true;
+          negated_at_end := true;
+          incr consumed;
           incr pos;
           go ()
       | Some cp when is_ascii_alpha cp -> (
@@ -759,17 +897,32 @@ let parse_pattern ~lite pattern =
                  (Regex_syntax_error
                     ("duplicate flag", [ (prev, 1); (!pos, 1) ]))
            | None -> seen := (c, !pos) :: !seen);
-          if lite && (c = 'U' || c = 'R') then
-            syntax_error_at !pos 1 "unrecognized flag";
-          match apply_flag !current !negated c with
-          | Some updated ->
-              current := updated;
-              incr pos;
-              go ()
-          | None -> syntax_error_at !pos 1 "unrecognized flag")
+          negated_at_end := false;
+          incr consumed;
+          if lite && c = 'u' then begin
+            (* regex-lite accepts 'u' as a no-op for
+               regex-crate compatibility; classes stay ASCII *)
+            incr pos;
+            go ()
+          end
+          else
+            match apply_flag !current !negated c with
+            | Some updated ->
+                current := updated;
+                incr pos;
+                go ()
+            | None -> syntax_error_at !pos 1 "unrecognized flag")
       | _ -> ()
     in
     go ();
+    if !consumed = 0 then
+      if lite then
+        lite_error "empty flag directive '(?)' is not allowed"
+      else syntax_error "empty flag directive";
+    if !negated_at_end then
+      if lite then
+        lite_error "inline flags cannot end with negation directive"
+      else syntax_error "dangling flag negation operator";
     !current
   and parse_repeat flags =
     let atom = parse_atom flags in
@@ -840,21 +993,42 @@ let parse_pattern ~lite pattern =
         match read_number () with
         | None ->
             if not (eat 0x7D) then
-              syntax_error_at brace_start (!pos - brace_start)
-                "unclosed counted repetition";
+              if lite then
+                lite_error
+                  (if peek () = None then
+                     "found counted repetition operator with a comma that is unclosed"
+                   else
+                     "expected closing brace for counted repetition, but got something else")
+              else
+                syntax_error_at brace_start (!pos - brace_start)
+                  "unclosed counted repetition";
             (lo, None)
         | Some hi ->
             if not (eat 0x7D) then
-              syntax_error_at brace_start (!pos - brace_start)
-                "unclosed counted repetition";
+              if lite then
+                lite_error
+                  (if peek () = None then
+                     "found counted repetition with min and max that is unclosed"
+                   else
+                     "expected closing brace for counted repetition, but got something else")
+              else
+                syntax_error_at brace_start (!pos - brace_start)
+                  "unclosed counted repetition";
             if hi < lo then
               syntax_error_at brace_start (!pos - brace_start)
                 "invalid repetition count range, the start must \
                  be <= the end";
             (lo, Some hi))
     | _ ->
-        syntax_error_at brace_start (!pos - brace_start)
-          "unclosed counted repetition"
+        if lite then
+          lite_error
+            (if peek () = None then
+               "found incomplete and unclosed counted repetition operator"
+             else
+               "expected closing brace for counted repetition, but got something else")
+        else
+          syntax_error_at brace_start (!pos - brace_start)
+            "unclosed counted repetition"
   and parse_concat flags =
     let current = ref flags in
     let rec go acc =
@@ -881,7 +1055,12 @@ let parse_pattern ~lite pattern =
      | [ single ] -> single
      | options -> Ast_alt options)
   in
-  let ast = parse_alt regex_flags_default in
+  let ast =
+    parse_alt
+      (if lite then
+         { regex_flags_default with flag_unicode = false }
+       else regex_flags_default)
+  in
   if !pos <> len then
     if cps.(!pos) = 0x29 then
       syntax_error_at !pos 1 "unopened group"
@@ -903,10 +1082,15 @@ let compile_regex pattern =
   with Regex_syntax_error (message, spans) ->
     Error (format_syntax_error pattern message spans)
 
+(* regex-lite Error Display is the bare static message. *)
 let compile_regex_lite pattern =
   try Ok (parse_pattern ~lite:true pattern)
-  with Regex_syntax_error (message, spans) ->
-    Error (format_syntax_error pattern message spans)
+  with Regex_syntax_error (message, _) ->
+    (* direct-raise sites that bypass the lite mapping *)
+    Error
+      (if message = "duplicate flag" then
+         "duplicate inline flag is not allowed"
+       else message)
 
 (* ============================================================ *)
 (* 3. Matcher: backtracking, leftmost-first captures            *)
@@ -925,18 +1109,27 @@ let search_regex compiled input =
   let cps = Array.of_list (Uni.decode_utf8 input) in
   let n = Array.length cps in
   let captures = Array.make (compiled.group_count + 1) None in
+  let ascii_fold cp =
+    if cp >= 0x41 && cp <= 0x5A then cp + 32 else cp
+  in
   let char_eq insensitive want got =
     want = got
     || insensitive
-       && Uni.fold_codepoint_wide want
-          = Uni.fold_codepoint_wide got
+       && (if compiled.lite then
+             ascii_fold want = ascii_fold got
+           else
+             Uni.fold_codepoint_wide want
+             = Uni.fold_codepoint_wide got)
   in
   let class_matches ranges insensitive cp =
     range_set_contains ranges cp
     || insensitive
        && List.exists
             (range_set_contains ranges)
-            (Uni.fold_equivalents cp)
+            (if compiled.lite then
+               [ ascii_fold cp;
+                 (if cp >= 0x61 && cp <= 0x7A then cp - 32 else cp) ]
+             else Uni.fold_equivalents cp)
   in
   let line_terminator crlf cp =
     cp = 0x0A || crlf && cp = 0x0D

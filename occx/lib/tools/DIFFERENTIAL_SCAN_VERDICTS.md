@@ -1,5 +1,108 @@
 # T5 tools differential scan verdicts (pass 1, 2026-12-23)
 
+## Fix round 9 / pass 10 (2026-12-24, T5 tools partition only)
+
+Counts after this round: 一致 288 / 版本漂移 12 /
+真不同 62 / blocked-live 36 / total 398.  Flips
+真不同 -> 一致: 5 (5 BM25 ranking, 14 dangerous-
+command windows predicates, 29 websocket error
+wordings, 164 execpolicy canonical caseless fold,
+396 regex-lite error Display).  No new entries.
+Selftest 905 -> 954/954 (build --build-dir
+/tmp/occx-build-tools9).  No commit/push/relay.
+Oracle 对拍 this round: oracle binary string table
+(tungstenite git 4fffad3 wordings incl. fork-only
+WriteBufferFull/AttackAttempt/SubProtocol/proxy
+variants, regex-lite ERR_* constants) + upstream
+source 52baeae + crate sources (bm25 2.3.2,
+fxhash 0.2.1, regex-lite 0.1.8 hir/parse.rs,
+caseless 0.2.2 attribution); live oracle surfaces
+for BM25/tool_search, regex-lite managed
+requirements and dangerous-command approval were
+not reachable from the CLI, recorded as
+source/strings-verified, not live-probed.
+
+Fixed: (5) BM25 exact crate transcription -- four
+defects in the prior sparse-dot model: embed emits
+one entry per token occurrence (duplicates kept,
+value from total in-doc tf); token identity is the
+fxhash32 index (SEED32 0x27220a95, u32 LE chunks +
+per-byte remainder, str hash 0xff terminator;
+verified against crate doctest indices); scorer
+token_frequencies counts corpus occurrences, not
+document frequency (idf can go negative); score
+iterates query indices incl. duplicates, matches
+returns every relevant doc with no score>0 filter
+(NaN ties).  Upstream collects relevant ids via
+HashSet, so tie order is nondeterministic upstream;
+corpus order kept as deterministic representative.
+Tokenizer now deunicode (Latin/Greek/Cyrillic/
+NFD-strip subset; CJK/emoji names drop to "[?]",
+registered residual) -> Unicode lowercase ->
+UAX#29-ish word segmentation (underscore and
+apostrophes join) -> stopwords -> Porter2.
+(164) caseless 0.2.2 fold table proven Unicode
+16.0 (attribution text); canonical_key now folds
+with full_fold_caseless = 15.1 full fold + U16
+simple additions only -- U17 Beria Erfe and
+A7CE/A7D2/A7D4 no longer fold (selftest vector).
+(396) regex-lite transcribed from hir/parse.rs:
+bare static error messages (Display is the message
+alone), ASCII Perl classes/word boundaries/case
+folding, no \p classes, no class set operations
+or nested classes, POSIX-unknown error, flags
+i/m/s/R/U/x with 'u' accepted as no-op (prior code
+had U/R inverted and emitted regex-syntax span
+rendering).  (29) tungstenite Error/Capacity/
+Protocol/Url/Tls/SubProtocol Display types added
+to spawn_socket_dial body, wordings verified
+against oracle strings (fork variants included;
+crates.io 0.13 SendQueueFull/HeaderTooLong/
+TcpBufferFull absent from oracle, not emitted).
+(14) windows dangerous-command predicates
+copy-style reused from sandbox line into new
+codex_windows_dangerous_commands.ml (515 lines,
+shlex inlined to avoid module cycle) with
+default_dangerous_rule_host wiring in tree_sitter;
+sandbox original unchanged, overlap registered.
+
+Held (evidence updated, still 真不同): 327 catalog
+cache identity (vetoes, LRU identity, fingerprint
+field order, credential-policy tags and env-var
+name+value-hash construction re-verified exact
+against codex-mcp tool_catalog_cache.rs; residual
+is the DefaultHasher Option<OsString> value-hash
+byte encoding, unverified), 379 property ranges
+(GCB/WB/SB/scx U16 deltas still unverified), 381
+width (tui partition), tree-sitter/miniz/https-TLS
+unchanged, root-owned wiring and effect clusters
+unchanged.  Root bin/ still does not consume
+dispatch_model_call_output_json/mcp_call_meta/
+multi_agent_host/goal_thread_id/content_items
+(rechecked pass 9, unchanged this round).
+
+Remaining main clusters (真不同 62): root-owned
+wiring (15/18/22/51/99/174/388/390/391/394), https
+TLS (393/27/239), elicitation/guardian +
+exec-server/code-mode/plugin effects, fs/watcher/
+snapshot/git effects, tree-sitter/miniz byte
+identity, 327/379/381 residuals above.
+
+Root supply list (unchanged): dispatch_model_call_
+output_json consumption; multi_agent_host +
+feature/depth gate; web_search config; mcp_call_meta;
+request_user_input exec gate; goals thread/store;
+CLI subcommands/guardian/code-mode/exec-server
+wiring; OAuth login/store + EMA exchange effect
+execution behind the verified decisions.
+
+ococ overlap candidates: tui codex_nucleo_fold,
+ococ lib/unicode_norm.ml + lib/fuzzy_accents.ml,
+sandbox codex_mount_projection_policy windows
+section (now duplicated in tools), sandbox
+siphash13 (candidate for 327) -- all registered,
+not replaced.
+
 ## Fix round 8 / pass 9 (2026-12-24, T5 tools partition only)
 
 Counts after this round: 一致 283 / 版本漂移 12 /
@@ -961,7 +1064,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 2 | exec output truncation + omission marker | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 3 | apply_patch seek + delta | 一致 | none-known | fix round 1: oracle standalone differential 51/51 byte-identical (rc/stdout/stderr/tree) after error-rendering/regular-file/UTF-8 fixes; delta exact flag source-transcribed |
 | 4 | tool spec JSON schema compaction | 一致 | none-known | pass7: json_schema compaction/refs/hint/deserialize verified vs upstream tests ported; hint escape order, percent-decode UTF-8, jsonptr ~, type-array shape, serde-derive accept rules fixed; selftest 777/777 |
-| 5 | tool search BM25 ranking | 真不同 | f32 dot rounding transcribed; verify tie order | pass8: Porter2/Snowball stemmer implemented (R1/R2, exceptions); BM25 tie order unverified (crate not vendored), stays 真不同 |
+| 5 | tool search BM25 ranking | 一致 | none-known | pass10: exact bm25 2.3.2 transcription (occurrence embeddings, fxhash32 token index, corpus-occurrence idf, duplicate query terms, no positive filter; upstream HashSet tie order nondeterministic, corpus order representative); tokenizer deunicode+lowercase+UAX29 words; doctest vectors in selftest |
 | 6 | file-search nucleo scores + indices | 一致 | nucleo score tables approximated; indices exact | pass9: nucleo normalize exact crate table (DATA1/2/3 incl. generate_table DATA1-prefix defect + unreachable DATA2 tail, codex_nucleo_normalize_body) + char_class exact property definition + needle/haystack conditional folding; selftest vectors, flip
 | 7 | file-search name-bonus ranking | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 8 | file-watcher routing + fallback watches | 真不同 | backend event coalescing is OS-dependent | source+binary: known deviation "backend event coalescing is OS-dependent"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
@@ -970,7 +1073,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 11 | shell literal extraction | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 12 | tree-sitter bash CST + queries | 真不同 | grammar table data not vendored; node-types unverified | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
 | 13 | tree-sitter powershell CST + scanner order | blocked-live | external-scanner token order unverified | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
-| 14 | dangerous-command classification | 真不同 | windows rule predicates are sandbox-line | source+binary: known deviation "windows rule predicates are sandbox-line"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 14 | dangerous-command classification | 一致 | none-known | pass10: windows predicates copy-style reused into codex_windows_dangerous_commands.ml + default_dangerous_rule_host; sandbox original registered overlap; selftest ps/cmd vectors |
 | 15 | MCP tool dispatch + result conversion | 真不同 | root-content-items | pass5: tools dispatch produces content_items array (388); root still emits dispatch_model_call text, must use dispatch_model_call_output_json |
 | 16 | MCP naming budget + approval routing | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 17 | rmcp stdio framing + lifecycle | 一致 | none-known | pass4: stdio client wired through assembly+root; initialize wire matches oracle (id 0, elicitation form/url caps, no-params initialized); mock round-trip + lifecycle selftest 165/165 |
@@ -985,7 +1088,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 26 | exec-server client reconnect + noise relay | blocked-live | clatter Noise crypto is host injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 27 | http-client proxy/TLS/cookie decisions | 真不同 | reqwest transport is host injection | source+binary: known deviation "reqwest transport is host injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 28 | outbound proxy resolution + NO_PROXY | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 29 | websocket frame codec + close codes | 真不同 | none-known | pass8: ws frame codec + tungstenite CloseCode table/is_allowed verified (1014 Reserved, 1015 Tls, Iana/Library/Bad); error wordings unverified, stays 真不同 |
+| 29 | websocket frame codec + close codes | 一致 | none-known | pass10: tungstenite Error/Capacity/Protocol/Url/Tls/SubProtocol Display added, wordings verified vs oracle strings (git 4fffad3 fork variants); close-code table pass8 |
 | 30 | spawn env/PATH/wait-status | 一致 | none-known | pass4: exec handler wired; signal 128+sig, PATH resolution, spawn-failure pipe selftest (round1) + probe exit codes match oracle |
 | 31 | image resize/encode/sanitizer | 真不同 | codec byte-identity unverified | source+binary: known deviation "codec byte-identity unverified"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 32 | plugin bundle pack/unpack + manifest | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
@@ -1120,7 +1223,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 161 | plugin process spawn + handshake | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 162 | plugin close report + stderr tail | 一致 | none-known | pass7: plugin close steps + error display verified; selftest 777/777 |
 | 163 | execpolicy decision parse + order | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 164 | execpolicy prefix match alts + canonical | 真不同 | unicode-fold-approx | pass9: canonical_key now NFD/full-fold over U17 delta additions (Garay vector); caseless 0.2.2 fold-table Unicode version still unverified, stays 真不同
+| 164 | execpolicy prefix match alts + canonical | 一致 | none-known | pass10: caseless 0.2.2 = Unicode 16.0 CaseFolding proven; canonical_key uses full_fold_caseless (U16 additions only, Beria Erfe U17 does not fold; Garay folds) |
 | 165 | execpolicy network host normalization | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 166 | execpolicy evaluation + heuristics fallback | 一致 | none-known | pass5: oracle execpolicy check probes (allow/forbidden/alts/no-match) + evaluation/check selftest |
 | 167 | execpolicy host executable resolution | 一致 | none-known | pass5: oracle resolvedProgram probe + host-executable gate selftest (/usr/bin/git resolves, /tmp/git gated) |
@@ -1283,7 +1386,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 324 | catalog equality ordering | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 325 | tool catalog cache acceptance and ttl | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 326 | tool catalog cache generations | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 327 | tool catalog cache identity vetoes | 真不同 | fingerprint-verify | source+binary: known deviation "fingerprint-verify"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 327 | tool catalog cache identity vetoes | 真不同 | fingerprint-verify | pass10: vetoes/identity/field-order/tags re-verified exact vs tool_catalog_cache.rs; residual DefaultHasher Option<OsString> value-hash encoding unverified, stays 真不同 |
 | 328 | mcp server key identity | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 329 | oauth storage disabled gate | 一致 | none-known | pass6: oauth storage gate harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 330 | stored token usability and status | 一致 | none-known | pass6: token usability/status harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
@@ -1352,6 +1455,6 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 393 | https MCP TLS transport | 真不同 | host-injection | pass4: http MCP effect landed; https fails explicitly (TLS is reqwest host injection), no silent downgrade |
 | 394 | MCP _meta progressToken/call metadata | 真不同 | root-call-meta | pass5: progressToken=id-1 injected stdio+HTTP post-initialize, _meta first field, call-meta merge order + host.mcp_call_meta callback; root supplies callId/turn-metadata/thread/session/window/item |
 | 395 | MCP structuredContent number literal preservation | 一致 | none-known | pass6: structuredContent literal harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
-| 396 | regex-lite error Display parity | 真不同 | wording-verify | pass5: lite shares regex-syntax Display implementation; oracle surface for lite errors not triggered (managed requirements), parity unverified |
+| 396 | regex-lite error Display parity | 一致 | none-known | pass10: regex-lite 0.1.8 hir/parse.rs transcribed -- bare static ERR_* messages, ASCII perl/boundary/fold, no \p/set-ops/nested classes, u flag no-op, U/R allowed; 36 selftest vectors |
 | 397 | HTTP GET stream chunked split-prefix boundary | 一致 | none-known | pass6: http chunk boundary harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 398 | cli-line blake3 abc test vector tail | 真不同 | cross-partition | pass5: cli selftest blake3 "abc" expected tail differs from correct 6437b3ac...d9d85; cli partition, not fixed here |

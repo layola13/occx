@@ -411,6 +411,21 @@ let full_fold cp =
       | Some v -> v
       | None -> [ cp ])
 
+(* caseless 0.2.2 default_case_fold: its generated table is
+   Unicode 16.0 CaseFolding (fix round 9), so the fold is
+   the 15.1 table plus the Unicode 16 additions only --
+   Unicode 17 cased scripts (Beria Erfe U+16EA0.., Latin
+   Extended-D U+A7CE/A7D2/A7D4) do NOT fold here, unlike
+   [full_fold] above.  The U16 additions are all simple
+   mappings, shared with regex-syntax's fold additions. *)
+let full_fold_caseless cp =
+  match map_lookup full_fold_table cp with
+  | Some v -> v
+  | None -> (
+      match pair_lookup Delta.regex_simple_fold_additions cp with
+      | Some v -> [ v ]
+      | None -> [ cp ])
+
 let lowercase_data =
   "41:61;42:62;43:63;44:64;45:65;46:66;47:67;48:68;49:69;4a:6a;4b:6b;4c:6c;4d:6d;4e:6e;4f:6f;50:70;" ^
   "51:71;52:72;53:73;54:74;55:75;56:76;57:77;58:78;59:79;5a:7a;c0:e0;c1:e1;c2:e2;c3:e3;c4:e4;c5:e5;" ^

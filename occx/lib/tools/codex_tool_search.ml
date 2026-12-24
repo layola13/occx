@@ -5,19 +5,27 @@
    codex-rs/core/src/tools/handlers/tool_search.rs (handler:
    query/limit validation, BM25 index via the `bm25` crate with
    Language::English embedder, coalesced loadable results).
-   ococ reuse: none applicable — ococ has no deferred-tool BM25
-   index (tool_namespace.ml is opencode namespace routing); the
-   ranking core is new-written. The embedder pipeline is
-   transcribed: English stop-word removal, Porter stemming,
-   BM25 (k1=1.2, b=0.75) over fit-to-corpus document
-   frequencies, query terms deduplicated as in the crate's
-   sparse embedding. Remaining deviation: the crate embeds
-   documents and query into weighted sparse vectors and scores
-   by dot product, so exact score values (not ranking inputs)
-   may differ in tie situations. *)
+   ococ reuse: none applicable -- ococ has no deferred-tool
+   BM25 index (tool_namespace.ml is opencode namespace
+   routing); the ranking core is new-written.  Fix round 9:
+   the embedder pipeline is transcribed from bm25 2.3.2
+   default_tokenizer.rs / embedder.rs / scorer.rs:
+   deunicode normalization, Unicode lowercase,
+   unicode_words segmentation, English stop-word removal,
+   Porter2 stemming; embeddings carry one entry per token
+   occurrence keyed by fxhash32 index; Scorer idf counts
+   corpus occurrences (not document frequency); query
+   duplicates score repeatedly; matches returns every
+   document sharing a query index (no positive filter),
+   score-descending, upstream tie order HashSet-
+   nondeterministic.  Residual: deunicode is the Latin/
+   Greek/Cyrillic/NFD-strip subset below, not the full
+   deunicode 1.6.2 table (CJK/emoji names drop). *)
 
 module Json = Codex_json
 module Spec = Codex_tool_spec
+module Tables = Codex_unicode_tables_body
+module Fs = Codex_file_search_watcher_body
 
 let tool_search_tool_name = "tool_search"
 let tool_search_default_limit = 8
@@ -488,31 +496,217 @@ let stem word =
         end
       end
 
-let tokenize text =
-  let buf = Buffer.create 16 in
-  let tokens = ref [] in
-  let flush () =
-    if Buffer.length buf > 0 then begin
-      let word = Buffer.contents buf in
-      Buffer.clear buf;
-      if not (List.mem word stop_words) then tokens := stem word :: !tokens
-    end
+(* fxhash 0.2.1 hash32 of a Rust str (the bm25 crate's
+   token index): FxHasher32 write of the UTF-8 bytes (u32
+   little-endian chunks, then each remaining byte), then
+   write_u8(0xff) from str's Hash impl.  hash_word:
+   (hash rotate_left 5) xor word, times SEED32 (low half
+   of SEED64) wrapping.  Verified against the crate
+   doctest indices: appl 1777144781, orang 3887370161,
+   papaya 2177600299, cup 2070875659, tea 415655421. *)
+let token_index token =
+  let seed = 0x27220a95l in
+  let hash_word hash word =
+    let rotated =
+      Int32.logor (Int32.shift_left hash 5)
+        (Int32.shift_right_logical hash 27)
+    in
+    Int32.mul (Int32.logxor rotated word) seed
   in
-  String.iter
-    (fun c ->
-      let c = Char.lowercase_ascii c in
-      if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') then
-        Buffer.add_char buf c
-      else flush ())
-    text;
-  flush ();
-  List.rev !tokens
+  let len = String.length token in
+  let hash = ref 0l in
+  let pos = ref 0 in
+  while !pos + 4 <= len do
+    let word =
+      Int32.logor
+        (Int32.of_int (Char.code token.[!pos]))
+        (Int32.logor
+           (Int32.shift_left
+              (Int32.of_int (Char.code token.[!pos + 1])) 8)
+           (Int32.logor
+              (Int32.shift_left
+                 (Int32.of_int (Char.code token.[!pos + 2])) 16)
+              (Int32.shift_left
+                 (Int32.of_int (Char.code token.[!pos + 3])) 24)))
+    in
+    hash := hash_word !hash word;
+    pos := !pos + 4
+  done;
+  while !pos < len do
+    hash := hash_word !hash (Int32.of_int (Char.code token.[!pos]));
+    incr pos
+  done;
+  hash_word !hash 0xffl
+
+(* deunicode subset (bm25 DefaultTokenizer normalization,
+   deunicode 1.6.2 with "[?]" tofu): Latin specials,
+   Greek/Cyrillic transliteration, fullwidth folding, and
+   NFD decomposition with combining marks stripped.
+   Codepoints outside the subset become "[?]" exactly as
+   deunicode_with_tofu_cow renders unknown ones -- the
+   residual is that deunicode knows CJK/emoji/etc. names
+   this subset drops. *)
+let deunicode_special cp =
+  match cp with
+  | 0x00C6 -> Some "AE" | 0x00E6 -> Some "ae"
+  | 0x0152 -> Some "OE" | 0x0153 -> Some "oe"
+  | 0x00DF -> Some "ss" | 0x1E9E -> Some "SS"
+  | 0x00D8 -> Some "O" | 0x00F8 -> Some "o"
+  | 0x0110 -> Some "D" | 0x0111 -> Some "d"
+  | 0x0141 -> Some "L" | 0x0142 -> Some "l"
+  | 0x00DE -> Some "Th" | 0x00FE -> Some "th"
+  | 0x00D0 -> Some "D" | 0x00F0 -> Some "d"
+  | 0x014A -> Some "N" | 0x014B -> Some "n"
+  | 0x0126 -> Some "H" | 0x0127 -> Some "h"
+  | 0x0166 -> Some "T" | 0x0167 -> Some "t"
+  | 0x0192 -> Some "f" | 0x0259 -> Some "e"
+  | 0x0131 -> Some "i" | 0x0130 -> Some "I"
+  | 0x2018 | 0x2019 -> Some "'"
+  | 0x201C | 0x201D -> Some "\""
+  | 0x2013 | 0x2014 -> Some "-"
+  | 0x2026 -> Some "..."
+  | 0x00A0 -> Some " "
+  | _ -> None
+
+let deunicode_greek cp =
+  (* Greek and Coptic letters, deunicode transliteration *)
+  let lower =
+    [| "a"; "b"; "g"; "d"; "e"; "z"; "e"; "th"; "i"; "k";
+       "l"; "m"; "n"; "x"; "o"; "p"; "r"; ""; "s"; "t";
+       "y"; "ph"; "ch"; "ps"; "o" |]
+  in
+  if cp >= 0x03B1 && cp <= 0x03C9 then
+    let v = lower.(cp - 0x03B1) in
+    if v = "" then Some "s" (* final sigma *) else Some v
+  else if cp >= 0x0391 && cp <= 0x03A9 then
+    let v = lower.(cp - 0x0391) in
+    if v = "" then None
+    else
+      Some
+        (String.capitalize_ascii v)
+  else None
+
+let deunicode_cyrillic cp =
+  let lower =
+    [| "a"; "b"; "v"; "g"; "d"; "e"; "zh"; "z"; "i"; "j";
+       "k"; "l"; "m"; "n"; "o"; "p"; "r"; "s"; "t"; "u";
+       "f"; "kh"; "ts"; "ch"; "sh"; "shch"; "\""; "y"; "'";
+       "e"; "yu"; "ya" |]
+  in
+  if cp >= 0x0430 && cp <= 0x044F then Some lower.(cp - 0x0430)
+  else if cp >= 0x0410 && cp <= 0x042F then
+    Some (String.capitalize_ascii lower.(cp - 0x0410))
+  else
+    match cp with
+    | 0x0401 -> Some "Yo" | 0x0451 -> Some "yo"
+    | 0x0404 -> Some "Ye" | 0x0454 -> Some "ye"
+    | 0x0406 -> Some "I" | 0x0456 -> Some "i"
+    | 0x0407 -> Some "Yi" | 0x0457 -> Some "yi"
+    | 0x0490 -> Some "G" | 0x0491 -> Some "g"
+    | _ -> None
+
+let deunicode_cp cp =
+  if cp < 0x80 then String.make 1 (Char.chr cp)
+  else
+    match deunicode_special cp with
+    | Some text -> text
+    | None -> (
+        match deunicode_greek cp with
+        | Some text -> text
+        | None -> (
+            match deunicode_cyrillic cp with
+            | Some text -> text
+            | None ->
+                if cp >= 0xFF01 && cp <= 0xFF5E then
+                  String.make 1 (Char.chr (cp - 0xFF01 + 0x21))
+                else
+                  (* NFD strip: keep ASCII base letters *)
+                  let parts = Tables.nfd_codepoints [ cp ] in
+                  let kept =
+                    List.filter
+                      (fun part ->
+                        part < 0x80
+                        && (let c = Char.chr part in
+                            c >= 'a' && c <= 'z'
+                            || c >= 'A' && c <= 'Z'
+                            || c >= '0' && c <= '9'))
+                      parts
+                  in
+                  if kept = [] then "[?]"
+                  else
+                    String.concat ""
+                      (List.map
+                         (fun part -> String.make 1 (Char.chr part))
+                         kept)))
+
+(* DefaultTokenizer::tokenize (bm25 2.3.2): deunicode,
+   Unicode lowercase, unicode_words segmentation,
+   stop-word removal, Porter2 stemming.  Word characters
+   follow UAX #29 unicode_words: letters/marks/numbers/
+   connector punctuation (underscore joins), with
+   MidLetter/MidNumLet apostrophes and MidNum separators
+   joining inside a word. *)
+let tokenize text =
+  if text = "" then []
+  else
+    let normalized =
+      Fs.decode_utf8 text |> List.map deunicode_cp |> String.concat ""
+    in
+    let lowered =
+      Fs.decode_utf8 normalized
+      |> List.concat_map Tables.lowercase
+    in
+    let cps = Array.of_list lowered in
+    let n = Array.length cps in
+    let category cp = Tables.category_of cp in
+    let is_word_cp cp =
+      let cat = category cp in
+      String.length cat = 2
+      && (cat.[0] = 'L' || cat.[0] = 'M' || cat.[0] = 'N'
+          || cat = "Pc")
+      || cp = 0x200D
+    in
+    let is_letter cp =
+      let cat = category cp in
+      String.length cat = 2 && cat.[0] = 'L'
+    in
+    let is_digit cp = category cp = "Nd" in
+    let is_mid cp =
+      (* MidLetter / MidNumLetQ / MidNum, the joining set *)
+      List.mem cp
+        [ 0x27; 0x2019; 0xB7; 0x387; 0x5F3; 0xFE52; 0xFF07;
+          0xFF0E; 0x2E; 0x3A; 0x2C; 0x3B; 0x2F ]
+    in
+    let tokens = ref [] in
+    let current = ref [] in
+    let flush () =
+      if !current <> [] then begin
+        let word = Fs.encode_utf8 (List.rev !current) in
+        current := [];
+        if not (List.mem word stop_words) then
+          tokens := stem word :: !tokens
+      end
+    in
+    for i = 0 to n - 1 do
+      let cp = cps.(i) in
+      if is_word_cp cp then current := cp :: !current
+      else if
+        is_mid cp && !current <> [] && i + 1 < n
+        && is_word_cp cps.(i + 1)
+        && ((is_letter (List.hd !current) && is_letter cps.(i + 1))
+            || is_digit (List.hd !current) && is_digit cps.(i + 1))
+      then current := cp :: !current
+      else flush ()
+    done;
+    flush ();
+    List.rev !tokens
 
 type index = {
   entries : search_entry array;
   doc_tokens : string list array;
   avg_doc_len : float;
-  doc_freq : (string, int) Hashtbl.t;
+  (* fxhash token index -> corpus occurrence count *)
+  token_frequencies : (int32, int) Hashtbl.t;
 }
 
 let build_index entries =
@@ -523,34 +717,34 @@ let build_index entries =
   let total_len =
     Array.fold_left (fun acc toks -> acc + List.length toks) 0 doc_tokens
   in
+  (* EmbedderBuilder::with_fit_to_corpus: empty corpus
+     avgdl falls back to 256; otherwise f64 mean cast f32 *)
   let avg_doc_len =
-    if Array.length entries = 0 then 0.
-    else float_of_int total_len /. float_of_int (Array.length entries)
+    if Array.length entries = 0 then 256.
+    else
+      Int32.float_of_bits
+        (Int32.bits_of_float
+           (float_of_int total_len /. float_of_int (Array.length entries)))
   in
-  let doc_freq = Hashtbl.create 256 in
+  let token_frequencies = Hashtbl.create 256 in
   Array.iter
-    (fun toks ->
-      let seen = Hashtbl.create 32 in
-      List.iter
-        (fun tok ->
-          if not (Hashtbl.mem seen tok) then begin
-            Hashtbl.add seen tok ();
-            let n =
-              match Hashtbl.find_opt doc_freq tok with
-              | Some n -> n
-              | None -> 0
-            in
-            Hashtbl.replace doc_freq tok (n + 1)
-          end)
-        toks)
+    (List.iter (fun tok ->
+         let index = token_index tok in
+         let n =
+           match Hashtbl.find_opt token_frequencies index with
+           | Some n -> n
+           | None -> 0
+         in
+         Hashtbl.replace token_frequencies index (n + 1)))
     doc_tokens;
-  { entries; doc_tokens; avg_doc_len; doc_freq }
+  { entries; doc_tokens; avg_doc_len; token_frequencies }
 
-(* BM25 with the crate defaults k1=1.2, b=0.75.  The crate
-   computes in f32 (parameters, idf, document weights, dot
-   accumulation in query-term order); mirror that rounding
-   here so near-tie ordering matches -- see
-   codex_bm25_scoring.ml for the sparse-vector form. *)
+(* BM25 crate arithmetic (k1=1.2, b=0.75, f32): document
+   embedding value per token index from its in-document
+   count; idf from the corpus OCCURRENCE count of the
+   index; score sums idf*value per query token occurrence
+   (duplicates included).  See codex_bm25_scoring.ml for
+   the sparse-vector form of the same transcription. *)
 let f32 x = Int32.float_of_bits (Int32.bits_of_float x)
 let bm25_k1 = f32 1.2
 let bm25_b = f32 0.75
@@ -559,23 +753,35 @@ let score index query_tokens doc_id =
   let toks = index.doc_tokens.(doc_id) in
   let doc_len = float_of_int (List.length toks) in
   let n_docs = float_of_int (Array.length index.entries) in
-  let avg_doc_len = f32 index.avg_doc_len in
+  let avg_doc_len =
+    if index.avg_doc_len <= 0. then 256. else index.avg_doc_len
+  in
+  let doc_indices = List.map token_index toks in
   List.fold_left
     (fun acc q ->
+      let q_index = token_index q in
       let tf =
         float_of_int
-          (List.fold_left (fun a t -> if t = q then a + 1 else a) 0 toks)
+          (List.fold_left
+             (fun a t -> if t = q_index then a + 1 else a)
+             0 doc_indices)
       in
       if tf = 0. then acc
       else
-        let df =
+        let token_frequency =
           float_of_int
-            (match Hashtbl.find_opt index.doc_freq q with
+            (match Hashtbl.find_opt index.token_frequencies q_index with
              | Some n -> n
              | None -> 0)
         in
         let idf =
-          f32 (log (f32 (1. +. f32 ((n_docs -. df +. 0.5) /. (df +. 0.5)))))
+          f32
+            (log
+               (f32
+                  (1.
+                  +. f32
+                       (f32 (n_docs -. token_frequency +. 0.5)
+                       /. f32 (token_frequency +. 0.5)))))
         in
         let denominator =
           f32
@@ -583,32 +789,38 @@ let score index query_tokens doc_id =
             +. f32
                  (bm25_k1
                  *. f32
-                      (1. -. bm25_b
+                      (f32 (1. -. bm25_b)
                       +. f32 (bm25_b *. f32 (doc_len /. avg_doc_len)))))
         in
-        let norm = f32 (f32 (tf *. f32 (bm25_k1 +. 1.)) /. denominator) in
-        f32 (acc +. f32 (norm *. idf)))
+        let value =
+          f32 (f32 (tf *. f32 (bm25_k1 +. 1.)) /. denominator)
+        in
+        f32 (acc +. f32 (idf *. value)))
     0. query_tokens
 
-(* Ranked matching entries, best first; ties keep corpus order
-   (the bm25 crate's matches() is score-descending). *)
+(* Scorer::matches: every document sharing a query index,
+   no positive-score filter, score-descending; upstream
+   tie order is HashSet-nondeterministic, corpus order is
+   the deterministic representative kept here. *)
 let search_entries index query =
-  (* sparse query embedding: duplicate terms collapse *)
-  let query_tokens =
-    List.fold_left
-      (fun acc tok -> if List.mem tok acc then acc else acc @ [ tok ])
-      [] (tokenize query)
-  in
+  let query_tokens = tokenize query in
   if query_tokens = [] || Array.length index.entries = 0 then []
   else
+    let query_indices = List.map token_index query_tokens in
     let scored =
       Array.to_list index.entries
-      |> List.mapi (fun i entry -> (score index query_tokens i, i, entry))
-      |> List.filter (fun (s, _, _) -> s > 0.)
+      |> List.mapi (fun i entry -> (i, entry))
+      |> List.filter (fun (i, _) ->
+             List.exists
+               (fun tok -> List.mem (token_index tok) query_indices)
+               index.doc_tokens.(i))
+      |> List.map (fun (i, entry) ->
+             (score index query_tokens i, i, entry))
     in
     List.sort
       (fun (s1, i1, _) (s2, i2, _) ->
-        if s1 <> s2 then compare s2 s1 else compare i1 i2)
+        if s1 = s2 || s1 <> s1 || s2 <> s2 then compare i1 i2
+        else compare s2 s1)
       scored
     |> List.map (fun (_, _, entry) -> entry)
 

@@ -168,14 +168,15 @@ let executable_path_lookup_key ~windows path =
 (* ============================================================ *)
 
 (* canonical_key: NFD, full case folding, NFD
-   (caseless default_case_fold + unicode-normalization),
-   over the exact UCD 15.1 tables.  Combining marks are
-   retained; ß folds to ss; precomposed and decomposed
-   forms compare equal. *)
+   (caseless 0.2.2 default_case_fold, whose table is
+   Unicode 16.0 CaseFolding, + unicode-normalization
+   0.1.25 NFD).  Combining marks are retained; ß folds
+   to ss; precomposed and decomposed forms compare
+   equal; Unicode 17 cased scripts do not fold. *)
 let canonical_key token =
   Fs.decode_utf8 token
   |> Tables.nfd_codepoints
-  |> List.concat_map Tables.full_fold
+  |> List.concat_map Tables.full_fold_caseless
   |> Tables.nfd_codepoints
   |> Fs.encode_utf8
 

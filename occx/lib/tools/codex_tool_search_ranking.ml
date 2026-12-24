@@ -75,38 +75,52 @@ let validate_search_args ~payload ~nested ~query ~limit =
 
 (* ---- ranking core ---- *)
 
-(* Scorer::matches returns every document with score > 0 in
-   descending score order; the handler applies NO limit at
-   this stage. Limit is applied after selection filtering,
-   so a rejected top match does not consume a result slot.
-   Ties keep corpus (registration) order: the scorer upserts
-   ids 0..n in search_infos order and equal scores retain
-   that order in the transcribed sort. *)
+(* Scorer::matches returns every document sharing a query
+   token index (no positive-score filter in the crate,
+   despite its doc comment) in descending score order; the
+   handler applies NO limit at this stage.  Limit is
+   applied after selection filtering, so a rejected top
+   match does not consume a result slot.  Upstream tie
+   order is HashSet-iteration nondeterministic (relevant
+   ids are collected into a HashSet before the stable
+   sort); corpus order is kept here as the deterministic
+   representative. *)
 let rank_corpus corpus query =
   let corpus_tokens = List.map Search.tokenize corpus in
   let embedder = Bm25.fit corpus_tokens in
   Bm25.matches embedder corpus_tokens (Search.tokenize query) ~limit:None
 
-(* Query embedding collapses duplicate terms (sparse vector
-   keys are unique); document term frequency still counts
-   repeats. A query whose tokens are all stop words, or
-   whose terms are absent from the corpus vocabulary in a
-   way that yields zero dot products, matches nothing --
-   there is no fallback substring search. *)
+(* Query embedding keeps duplicate terms (one entry per
+   occurrence, and score_ sums per occurrence), so a
+   repeated query term weighs repeatedly.  [query_terms]
+   is the distinct-term view for callers that need the
+   vocabulary only.  A query whose tokens are all stop
+   words, or whose terms are absent from the corpus,
+   matches nothing -- there is no fallback substring
+   search. *)
 let query_terms query =
   List.fold_left
     (fun acc tok -> if List.mem tok acc then acc else acc @ [ tok ])
     [] (Search.tokenize query)
 
-(* IDF is always positive for df <= N (ln(1 + (N-df+.5)/
-   (df+.5)) > 0), so even a term present in every document
-   contributes; ranking among ubiquitous-term matches is by
-   tf saturation and document length only. *)
-let idf_always_positive ~doc_count ~doc_freq =
+(* IDF sign: the crate counts corpus OCCURRENCES, not
+   document frequency, so a term repeated enough times
+   crosses zero: idf = ln(1 + (N-occ+.5)/(occ+.5)) is
+   negative once occ > N + 0.5, and matches() still returns
+   those documents.  [idf_positive] is the exact sign
+   predicate for a given occurrence count. *)
+let idf_positive ~doc_count ~occurrences =
   Bm25.idf
-    { Bm25.doc_count; avg_doc_len = 1.; doc_freq = [ ("term", doc_freq) ] }
+    {
+      Bm25.doc_count;
+      avg_doc_len = 1.;
+      token_frequencies =
+        [ (Search.token_index "term", occurrences) ];
+    }
     "term"
   > 0.
+
+let idf_always_positive = idf_positive
 
 (* Empty corpus short-circuits before index construction:
    no embedder is built and matches is empty. *)

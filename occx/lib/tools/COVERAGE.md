@@ -1,5 +1,19 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Differential fix round 9 / pass 10 (2026-12-24,
+tools partition only, no commit/push/relay):
+verdicts 398 = 一致 288 / 漂移 12 / 真不同 62 /
+blocked-live 36.  Flips: 5 BM25 exact crate
+transcription, 14 windows dangerous predicates
+copy-style into codex_windows_dangerous_commands.ml
+(new, 515 lines), 29 tungstenite error Display,
+164 caseless U16 fold, 396 regex-lite bare-message
+errors + ASCII semantics.  Selftest 905 -> 954/954.
+Held: 327 (DefaultHasher value-hash encoding),
+379/381, tree-sitter/miniz/https-TLS, root wiring.
+See DIFFERENTIAL_SCAN_VERDICTS.md fix-round-9
+section for evidence.
+
 Differential fix round 3 / pass 4 (2026-12-24, tools
 partition only, no commit/push): verdicts 394 =
 一致 136 / 漂移 12 / 真不同 210 / blocked-live 36

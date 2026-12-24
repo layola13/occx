@@ -9,10 +9,10 @@
    ococ reuse: Codex_shell_spawn_environment.detect_shell_type (this
    library) for extract_bash/powershell_command shell identity;
    ococ lib/shell_analysis.ml is opencode-shaped and not reused,
-   and ococ has no tree-sitter binding. Dangerous-command RULES
-   live in the sandbox line (codex_dangerous_command /
-   codex_sandbox_longtail); this module transcribes the lowering
-   and wiring that feeds them.
+   and ococ has no tree-sitter binding. Dangerous-command rules:
+   POSIX wiring here, windows predicates copy-style reused into
+   Codex_windows_dangerous_commands (fix round 9; sandbox-line
+   original registered as overlap).
    No real C grammar is bound: the host parser produces the CST
    node model below (kind/named/byte range/fields/children,
    has_error), and every query/lowering decision upstream makes
@@ -1185,6 +1185,15 @@ type dangerous_rule_host = {
   powershell_words_dangerous : string list -> bool;
   powershell_literal_words_dangerous : string list -> bool;
 }
+
+let default_dangerous_rule_host =
+  { windows_dangerous =
+      Codex_windows_dangerous_commands.is_dangerous_command_windows;
+    powershell_words_dangerous =
+      Codex_windows_dangerous_commands.is_dangerous_powershell_words;
+    powershell_literal_words_dangerous =
+      Codex_windows_dangerous_commands
+      .is_dangerous_powershell_literal_words }
 
 let rec dangerous_command_match_with_depth ~parse_bash ~host ~platform
     ~wrapper_depth command =

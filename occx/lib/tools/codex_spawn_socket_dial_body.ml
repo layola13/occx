@@ -1043,6 +1043,187 @@ let close_payload_valid ~len ~reason_utf8_valid =
 let ping_response = `Pong_same_payload
 let unsolicited_pong = `Ignore
 
+(* Tungstenite Error Display (git 4fffad3, wordings
+   verified against the oracle binary's string table;
+   this fork adds WriteBufferFull / AttackAttempt /
+   Compression / SubProtocol / proxy UrlError variants
+   over the crates.io 0.13 shape).  Inner payloads that
+   are themselves Display values (io error, http status,
+   httparse error, utf8 error) are carried as their
+   already-rendered strings. *)
+type ws_capacity_error =
+  | Capacity_too_many_headers
+  | Capacity_message_too_long of { size : int; max_size : int }
+
+let string_of_ws_capacity_error = function
+  | Capacity_too_many_headers -> "Too many headers"
+  | Capacity_message_too_long { size; max_size } ->
+      Printf.sprintf "Message too long: %d > %d" size max_size
+
+type ws_subprotocol_error =
+  | Subprotocol_unrequested
+  | Subprotocol_invalid
+  | Subprotocol_missing
+
+let string_of_ws_subprotocol_error = function
+  | Subprotocol_unrequested ->
+      "Server sent a subprotocol but none was requested"
+  | Subprotocol_invalid -> "Server sent an invalid subprotocol"
+  | Subprotocol_missing -> "Server sent no subprotocol"
+
+type ws_protocol_error =
+  | Protocol_wrong_http_method
+  | Protocol_wrong_http_version
+  | Protocol_missing_connection_upgrade
+  | Protocol_missing_upgrade_websocket
+  | Protocol_missing_sec_websocket_version
+  | Protocol_missing_sec_websocket_key
+  | Protocol_sec_websocket_accept_mismatch
+  | Protocol_junk_after_request
+  | Protocol_custom_response_successful
+  | Protocol_handshake_incomplete
+  | Protocol_httparse_error of string
+  | Protocol_send_after_closing
+  | Protocol_received_after_closing
+  | Protocol_nonzero_reserved_bits
+  | Protocol_unmasked_frame_from_client
+  | Protocol_masked_frame_from_server
+  | Protocol_fragmented_control_frame
+  | Protocol_compressed_control_frame
+  | Protocol_control_frame_too_big
+  | Protocol_unknown_control_frame_type of int
+  | Protocol_unknown_data_frame_type of int
+  | Protocol_unexpected_continue_frame
+  | Protocol_continue_frame_compressed
+  | Protocol_expected_fragment of string
+  | Protocol_reset_without_closing_handshake
+  | Protocol_invalid_opcode of int
+  | Protocol_invalid_close_sequence
+  | Protocol_invalid_extensions_header of string
+  | Protocol_missing_duplicated_incorrect_header of string
+
+let string_of_ws_protocol_error = function
+  | Protocol_wrong_http_method ->
+      "Unsupported HTTP method used - only GET is allowed"
+  | Protocol_wrong_http_version ->
+      "HTTP version must be 1.1 or higher"
+  | Protocol_missing_connection_upgrade ->
+      "No \"Connection: upgrade\" header"
+  | Protocol_missing_upgrade_websocket ->
+      "No \"Upgrade: websocket\" header"
+  | Protocol_missing_sec_websocket_version ->
+      "No \"Sec-WebSocket-Version: 13\" header"
+  | Protocol_missing_sec_websocket_key ->
+      "No \"Sec-WebSocket-Key\" header"
+  | Protocol_sec_websocket_accept_mismatch ->
+      "Key mismatch in \"Sec-WebSocket-Accept\" header"
+  | Protocol_junk_after_request -> "Junk after client request"
+  | Protocol_custom_response_successful ->
+      "Custom response must not be successful"
+  | Protocol_handshake_incomplete -> "Handshake not finished"
+  | Protocol_httparse_error inner -> "httparse error: " ^ inner
+  | Protocol_send_after_closing ->
+      "Sending after closing is not allowed"
+  | Protocol_received_after_closing ->
+      "Remote sent after having closed"
+  | Protocol_nonzero_reserved_bits -> "Reserved bits are non-zero"
+  | Protocol_unmasked_frame_from_client ->
+      "Received an unmasked frame from client"
+  | Protocol_masked_frame_from_server ->
+      "Received a masked frame from server"
+  | Protocol_fragmented_control_frame -> "Fragmented control frame"
+  | Protocol_compressed_control_frame -> "Compressed control frame"
+  | Protocol_control_frame_too_big ->
+      "Control frame too big (payload must be 125 bytes or less)"
+  | Protocol_unknown_control_frame_type code ->
+      Printf.sprintf "Unknown control frame type: %d" code
+  | Protocol_unknown_data_frame_type code ->
+      Printf.sprintf "Unknown data frame type: %d" code
+  | Protocol_unexpected_continue_frame ->
+      "Continue frame but nothing to continue"
+  | Protocol_continue_frame_compressed ->
+      "Continue frame must not have compress bit set"
+  | Protocol_expected_fragment data ->
+      "While waiting for more fragments received: " ^ data
+  | Protocol_reset_without_closing_handshake ->
+      "Connection reset without closing handshake"
+  | Protocol_invalid_opcode code ->
+      Printf.sprintf "Encountered invalid opcode: %d" code
+  | Protocol_invalid_close_sequence -> "Invalid close sequence"
+  | Protocol_invalid_extensions_header inner ->
+      "Invalid \"Sec-WebSocket-Extensions\" header: " ^ inner
+  | Protocol_missing_duplicated_incorrect_header inner ->
+      "Missing, duplicated or incorrect header " ^ inner
+
+type ws_url_error =
+  | Url_tls_feature_not_enabled
+  | Url_no_host_name
+  | Url_unable_to_connect of string
+  | Url_unsupported_scheme
+  | Url_empty_host_name
+  | Url_no_path_or_query
+  | Url_unsupported_proxy_scheme
+  | Url_invalid_proxy_configuration of string
+  | Url_proxy_connection_failed of string
+
+let string_of_ws_url_error = function
+  | Url_tls_feature_not_enabled -> "TLS support not compiled in"
+  | Url_no_host_name -> "No host name in the URL"
+  | Url_unable_to_connect host -> "Unable to connect to " ^ host
+  | Url_unsupported_scheme -> "URL scheme not supported"
+  | Url_empty_host_name -> "URL contains empty host name"
+  | Url_no_path_or_query -> "No path/query in URL"
+  | Url_unsupported_proxy_scheme -> "Proxy URL scheme not supported"
+  | Url_invalid_proxy_configuration inner ->
+      "Invalid proxy configuration: " ^ inner
+  | Url_proxy_connection_failed inner ->
+      "Proxy connection failed: " ^ inner
+
+type ws_tls_error =
+  | Tls_rustls of string
+  | Tls_invalid_dns_name of string
+
+let string_of_ws_tls_error = function
+  | Tls_rustls inner -> "rustls error: " ^ inner
+  | Tls_invalid_dns_name inner -> "Invalid DNS name: " ^ inner
+
+type ws_error =
+  | Ws_connection_closed
+  | Ws_already_closed
+  | Ws_io of string
+  | Ws_tls of ws_tls_error
+  | Ws_capacity of ws_capacity_error
+  | Ws_protocol of ws_protocol_error
+  | Ws_write_buffer_full
+  | Ws_attack_attempt
+  | Ws_utf8 of string
+  | Ws_url of ws_url_error
+  | Ws_http of string (* rendered status *)
+  | Ws_http_format of string
+  | Ws_compression_failed of string
+  | Ws_subprotocol of ws_subprotocol_error
+
+let string_of_ws_error = function
+  | Ws_connection_closed -> "Connection closed normally"
+  | Ws_already_closed -> "Trying to work with closed connection"
+  | Ws_io inner -> "IO error: " ^ inner
+  | Ws_tls inner -> "TLS error: " ^ string_of_ws_tls_error inner
+  | Ws_capacity inner ->
+      "Space limit exceeded: " ^ string_of_ws_capacity_error inner
+  | Ws_protocol inner ->
+      "WebSocket protocol error: "
+      ^ string_of_ws_protocol_error inner
+  | Ws_write_buffer_full -> "Write buffer is full"
+  | Ws_attack_attempt -> "Attack attempt detected"
+  | Ws_utf8 inner -> "UTF-8 encoding error: " ^ inner
+  | Ws_url inner -> "URL error: " ^ string_of_ws_url_error inner
+  | Ws_http status -> "HTTP error: " ^ status
+  | Ws_http_format inner -> "HTTP format error: " ^ inner
+  | Ws_compression_failed inner ->
+      "Compression/decompression failed: " ^ inner
+  | Ws_subprotocol inner ->
+      "SubProtocol error: " ^ string_of_ws_subprotocol_error inner
+
 (* Reused constants, pinned so drift is visible. *)
 let reused_keepalive_owner = Effect.ws_ping_missed_tick_behavior
 let reused_spawn_owner = Wiring.spawn_env_cleared
