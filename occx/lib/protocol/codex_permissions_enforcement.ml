@@ -390,9 +390,16 @@ let dedup_absolute_paths ~normalize_effective paths =
 let sorted_absolute_paths paths =
   List.sort path_component_compare paths
 
+(* WritableRoot (protocol.rs): protected_entries is the
+   BTreeSet of entries protected from replacement in their
+   physical and root-local spellings (fix round 14: the
+   field was missing, so protect_metadata_symlink_targets
+   had nowhere to record Entry protections). Kept sorted
+   and deduplicated, BTreeSet order. *)
 type writable_root = {
   wr_root : string;
   wr_read_only_subpaths : string list;
+  wr_protected_entries : string list;
   wr_protected_metadata_names : string list;
 }
 
@@ -403,6 +410,8 @@ let sorted_writable_roots roots =
            root with
            wr_read_only_subpaths =
              sorted_absolute_paths root.wr_read_only_subpaths;
+           wr_protected_entries =
+             List.sort_uniq String.compare root.wr_protected_entries;
            wr_protected_metadata_names =
              List.sort_uniq String.compare root.wr_protected_metadata_names;
          })
@@ -512,6 +521,7 @@ let resolve_roots ctx (policy : Models.file_system_sandbox_policy) resolution =
                      wr_root =
                        projection_resolve_writable_path projection root;
                      wr_read_only_subpaths = read_only_subpaths;
+                     wr_protected_entries = [];
                      wr_protected_metadata_names =
                        List.filter
                          (fun name ->
@@ -532,6 +542,7 @@ let resolve_roots ctx (policy : Models.file_system_sandbox_policy) resolution =
                       {
                         wr_root = scratch_root;
                         wr_read_only_subpaths = [];
+                        wr_protected_entries = [];
                         wr_protected_metadata_names = [];
                       };
                     ])
@@ -671,6 +682,26 @@ let validate_context_paths ctx (policy : Models.file_system_sandbox_policy) =
         in
         check policy.fs_entries
 
+(* ReadDenyMatcher::try_new_with_context (target.rs): no
+   context denials => no matcher; otherwise validate the
+   executor paths, then prepare strict (ReturnError).
+   Fix round 14 composition: the gate, validation and
+   prepare existed in three modules with no caller wiring
+   them together (#225). *)
+let try_new_read_deny_matcher_with_context ctx
+    (policy : Models.file_system_sandbox_policy) =
+  if not (has_context_read_denials ctx policy) then Ok None
+  else
+    match validate_context_paths ctx policy with
+    | Error e -> Error e
+    | Ok () -> (
+        match
+          Extra.prepare_read_deny_matcher_with_behavior
+            Extra.Invalid_glob_return_error ctx policy
+        with
+        | Ok matcher -> Ok (Some matcher)
+        | Error e -> Error e)
+
 (* get_unreadable_roots_with_context: restricted only; a
    denied :tmpdir without executor metadata is an error, not
    an omission; the filesystem-root denial is omitted so it
@@ -794,11 +825,20 @@ let deny_read_validate ctx ~required (selected : Models.file_system_sandbox_poli
       (fun entry -> not (List.mem entry selected.fs_entries))
       required.Models.fs_entries
   in
+  (* DenyReadValidator::new prepares strict (ReturnError);
+     a preparation error is a violation, never no-matcher
+     (fix round 14). *)
   let matcher =
     if has_context_read_denials ctx required then
-      match Extra.prepare_read_deny_matcher ctx required with
+      match
+        Extra.prepare_read_deny_matcher_with_behavior
+          Extra.Invalid_glob_return_error ctx required
+      with
       | Ok m -> Some m
-      | Error _ -> None
+      | Error _ ->
+          Some
+            { Extra.denied_roots = []; deny_globs = [];
+              invalid_pattern = true }
     else None
   in
   let violating_root =
@@ -827,9 +867,21 @@ let deny_read_validate ctx ~required (selected : Models.file_system_sandbox_poli
       else Ok ()
 
 let validate_managed_deny_read ctx ~required selected =
-  match deny_read_validate ctx ~required selected with
-  | Ok () -> Ok ()
-  | Error _ -> Error shadowed_message
+  (* DenyReadValidator::new error propagates verbatim; only
+     a validation violation maps to SHADOWED (target.rs). *)
+  let prepared =
+    if has_context_read_denials ctx required then
+      Extra.prepare_read_deny_matcher_with_behavior
+        Extra.Invalid_glob_return_error ctx required
+      |> Result.map (fun _ -> ())
+    else Ok ()
+  in
+  match prepared with
+  | Error e -> Error e
+  | Ok () -> (
+      match deny_read_validate ctx ~required selected with
+      | Ok () -> Ok ()
+      | Error _ -> Error shadowed_message)
 
 (* ============ local_aliases.rs ===============================
    normalize_metadata_case_alias (macOS): only ASCII case

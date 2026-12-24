@@ -746,12 +746,18 @@ let missing_prefix path err =
   if absent_io_error err then Some path
   else if err.io_kind <> "InvalidFilename" then None
   else
-    List.find_map
-      (fun prefix ->
-        match symlink_metadata prefix with
-        | Error prefix_err when absent_io_error prefix_err -> Some prefix
-        | _ -> None)
-      (absolute_ancestors path)
+    (* Upstream: ancestors root-first, first erroring prefix
+       decides (fix round 14; was find_map skipping
+       non-absent errors). *)
+    let rec go = function
+      | [] -> None
+      | prefix :: rest -> (
+          match symlink_metadata prefix with
+          | Ok _ -> go rest
+          | Error prefix_err ->
+              if absent_io_error prefix_err then Some prefix else None)
+    in
+    go (absolute_ancestors path)
 
 let rec physical_path path =
   match canonicalize path with
@@ -774,3 +780,45 @@ let rec physical_path path =
                         (String.length path - String.length ancestor - 1)
                     in
                     Ok (Aux.path_join base suffix))))
+
+(* ============================================================
+   8. Protected-target host entries (fix round 14)
+
+   The decision logic in Codex_permissions_protected_targets
+   ran only behind injected probes (#167/#168/#170); these
+   entries execute it against the host filesystem through
+   host_fs_probe, so sandbox/root call one function and
+   supply no probe. Platform arms follow the host: the
+   Linux PermissionDenied literal-denial arm on Linux, the
+   macOS system-alias arm on macOS (Sys.os_type is "Unix"
+   for both, so the kernel name decides). *)
+
+let host_is_linux =
+  match read_to_string "/proc/sys/kernel/ostype" with
+  | Ok contents -> String.trim contents = "Linux"
+  | Error _ -> false
+
+let host_is_macos =
+  (not host_is_linux) && Sys.file_exists "/usr/bin/sw_vers"
+
+let protected_link_paths_entry target metadata_link =
+  Protected.protected_link_paths host_fs_probe ~is_macos:host_is_macos
+    ~is_linux:host_is_linux target metadata_link
+
+let metadata_link_paths_entry source =
+  Protected.metadata_link_paths host_fs_probe ~is_macos:host_is_macos
+    ~is_linux:host_is_linux source
+
+let resolve_denied_path_entry path =
+  Protected.resolve_denied_path host_fs_probe ~is_macos:host_is_macos
+    ~is_linux:host_is_linux path
+
+let protect_metadata_symlink_targets_entry roots projection is_source
+    inherited =
+  Protected.protect_metadata_symlink_targets host_fs_probe
+    ~is_macos:host_is_macos ~is_linux:host_is_linux roots projection
+    is_source inherited
+
+let protect_ambient_metadata_entry root projection =
+  Protected.protect_ambient_metadata host_fs_probe
+    ~is_macos:host_is_macos ~is_linux:host_is_linux root projection

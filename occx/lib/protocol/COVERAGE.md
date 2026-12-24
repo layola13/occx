@@ -4942,3 +4942,71 @@ coordinator-maintained.
   Root consumption still pending for assemble/record/
   generate entries; ttft instants + context-window value
   root/provider-owned.
+
+## Fix round 14 (T2 protocol, pass 15 probe pending)
+- Exec turn one-call root supply (new
+  codex_exec_turn_supply): pass 13/14 pattern was every
+  supply entry existing and root consuming none. Three
+  root calls now cover the exec turn, live values only:
+  exec_session_entry (session_meta built protocol-side,
+  base_instructions_text explicit field, #350),
+  prepare_exec_turn_entry (initial developer/environment/
+  prompt items assembled once; plan_request_input is those
+  items serialized + id-stamped, plan_request_tools
+  carries request_user_input when enabled, world_state,
+  turn_context, task_started attribution trigger +
+  model_context_window), record_exec_turn_entry (initial/
+  world/context from plan, thread_settings_applied derived
+  when permission_profile or legacy_sandbox_policy
+  supplied, usage record + token_count default snapshot,
+  task_complete duration + ttft from instants). Wiring
+  contract in module header: root replaces hand-built
+  session_meta/record_turn inputs in codex_session.ml +
+  main.ml exec path, passes config policy + catalog
+  window + trigger "exec" + first-token instant, and
+  stops appending history.jsonl on exec (#345 root-owned).
+  Generate stays generate_dispatch_entry. Density down
+  #4/#5/#39/#42/#58/#334/#350/#351; flips wait on root
+  consumption + pass 15 mock probe.
+- Protected targets host execution (#167/#168/#170 flips):
+  protected_link_paths rewritten as the upstream links
+  state machine (new finding #361: components after a
+  symlink were never walked, absolute targets appended
+  under the link directory, traversed-parent entries
+  dropped on cycle, requires-directory tail lost;
+  missing_prefix skipped non-absent prefix errors;
+  ambient cannot_mount probed ancestors above the root).
+  protect_metadata_symlink_targets exclusion fold
+  implemented (was an injected callback nobody supplied;
+  Enforcement.writable_root regained protected_entries,
+  BTreeSet order). Host entries in
+  codex_permissions_filesystem_facts execute through
+  host_fs_probe (protected_link_paths_entry,
+  metadata_link_paths_entry, resolve_denied_path_entry,
+  protect_metadata_symlink_targets_entry,
+  protect_ambient_metadata_entry); sandbox/root supply no
+  probe. Real-symlink selfcheck vectors (chain fold,
+  missing suffix, absolute target, cycle wording, ambient
+  Linux fallback).
+- Read-deny matcher constructors (#225 flip, new #362):
+  try_new_read_deny_matcher_with_context composition
+  (has_context gate + validate_context_paths + strict
+  ReturnError prepare); relative deny globs resolve
+  against cwd, home-relative against executor home with
+  separator trim (were returned unresolved and never
+  matched); invalid globs fail strict with upstream
+  wording frame (globset error detail modelled);
+  DenyReadValidator prepare error propagates verbatim,
+  only violations map to SHADOWED. Sandbox consumption
+  counted #35/#298.
+- Verdicts 361 -> 363: consistent 262 (+flips
+  #167/#168/#170/#225, +new #361/#362), drift 20, true 71
+  (-4 flips), blocked 10. Selfcheck 142 -> 152, all pass;
+  no consistent-to-true regression in selfcheck.
+  Remaining true cluster: host-probe consumption
+  (#298/#307/#310 35, #311 30, #308/#309 25), zstd
+  modelled bytes (#9 28), request tools consumption
+  (#39/#42/#58 22, #4 18), image pixel codec (#241 18),
+  rollout initial/world/settings root inputs, live
+  notifications, generate consumption, modelled-byte
+  long tail (IDNA/pydantic/chardet detector).

@@ -1957,6 +1957,232 @@ let () =
             ~first_token_at_ms:(Some 10420L) complete)
            .Proto.time_to_first_token_ms
          = None));
+  (* Fix round 14: protected-target host entries execute the
+     decision logic on real symlinks (#167/#168/#170), and the
+     exec turn supply records the full oracle sequence. *)
+  (let module Facts =
+     Codex_protocol.Codex_permissions_filesystem_facts
+   in
+   let module Protected =
+     Codex_protocol.Codex_permissions_protected_targets
+   in
+   let module Enforcement =
+     Codex_protocol.Codex_permissions_enforcement
+   in
+   let base =
+     let f = Filename.temp_file "occx-proto14-" "" in
+     Sys.remove f;
+     Unix.mkdir f 0o755;
+     match Facts.canonicalize f with Ok c -> c | Error _ -> f
+   in
+   let mkdir path = Unix.mkdir path 0o755 in
+   let proj = base ^ "/proj" in
+   let gitdir = base ^ "/gitdir" in
+   mkdir proj;
+   mkdir gitdir;
+   mkdir (proj ^ "/sub");
+   Unix.symlink "../../gitdir" (proj ^ "/sub/link");
+   Unix.symlink "sub/link" (proj ^ "/.git");
+   let root : Enforcement.writable_root =
+     { Enforcement.wr_root = proj;
+       wr_read_only_subpaths = [];
+       wr_protected_entries = [];
+       wr_protected_metadata_names = [ ".git" ] }
+   in
+   check "protect metadata symlink targets fold"
+     (match
+        Facts.protect_metadata_symlink_targets_entry [ root ]
+          Protected.Preserve_mutable_roots (fun _ -> true) []
+      with
+      | Ok [ protected ] ->
+          List.mem (proj ^ "/.git")
+            protected.Enforcement.wr_read_only_subpaths
+          && protected.Enforcement.wr_protected_entries
+             = [ proj ^ "/sub/link" ]
+      | _ -> false);
+   mkdir (base ^ "/realdir");
+   let oc = open_out (base ^ "/realdir/file") in
+   close_out oc;
+   Unix.symlink "../realdir" (proj ^ "/linkdir");
+   Unix.symlink (base ^ "/realdir") (proj ^ "/abslink");
+   check "resolve denied path keeps missing suffix"
+     (Facts.resolve_denied_path_entry (proj ^ "/linkdir/missing/file")
+      = Ok (base ^ "/realdir/missing/file")
+      && Facts.resolve_denied_path_entry (proj ^ "/abslink/missing")
+         = Ok (base ^ "/realdir/missing")
+      && Facts.resolve_denied_path_entry (proj ^ "/linkdir/file")
+         = Ok (base ^ "/realdir/file"));
+   Unix.symlink "cycle-b" (proj ^ "/cycle-a");
+   Unix.symlink "cycle-a" (proj ^ "/cycle-b");
+   check "resolve denied path cycle errors"
+     (match Facts.resolve_denied_path_entry (proj ^ "/cycle-a") with
+      | Error msg -> contains msg "cyclic denied path"
+      | Ok _ -> false);
+   check "metadata link paths chain"
+     (match Facts.metadata_link_paths_entry (proj ^ "/.git") with
+      | Ok paths ->
+          List.mem (proj ^ "/.git", Protected.Protection_subtree) paths
+          && List.mem (proj ^ "/sub/link", Protected.Protection_entry)
+               paths
+          && List.mem (gitdir, Protected.Protection_subtree) paths
+      | Error _ -> false);
+   let ambient_root : Enforcement.writable_root =
+     { Enforcement.wr_root = proj;
+       wr_read_only_subpaths = [ proj ^ "/linkdir" ];
+       wr_protected_entries = [];
+       wr_protected_metadata_names = [ ".git" ] }
+   in
+   let ambient =
+     Facts.protect_ambient_metadata_entry ambient_root
+       Protected.Linux_mounts
+   in
+   check "protect ambient metadata linux fallback"
+     (ambient.Enforcement.wr_read_only_subpaths = [ proj ]
+      && ambient.Enforcement.wr_protected_metadata_names = []));
+  (let module Supply = Codex_protocol.Codex_exec_turn_supply in
+   let home =
+     let f = Filename.temp_file "occx-proto14-home-" "" in
+     Sys.remove f;
+     Unix.mkdir f 0o755;
+     f
+   in
+   let thread_id = Ids.Thread_id.new_id () in
+   match
+     Supply.exec_session_entry ~codex_home:home
+       { Supply.session_thread_id = thread_id;
+         session_cwd = home;
+         session_model_provider = "openai";
+         session_originator = "codex_exec";
+         session_source = Proto.Source_exec;
+         session_ephemeral = false;
+         session_cli_version = "0.0.0";
+         session_base_instructions_text = Some "base text" }
+   with
+   | Error _ -> check "exec supply session" false
+   | Ok recorder ->
+       let plan =
+         Supply.prepare_exec_turn_entry
+           { Supply.live_turn_id = "turn1";
+             live_root_turn_id = None;
+             live_client_turn_id = None;
+             live_developer_sections =
+               [ Entry.permissions_instructions_section "perms" ];
+             live_environment_context =
+               Some
+                 (Entry.environment_context_text_entry ~cwd:home
+                    ~shell:"bash" ~current_date:"2026-12-24"
+                    ~timezone:"Asia/Shanghai" ~filesystem_text:None);
+             live_prompt_items =
+               [ Models.Message
+                   { encrypted_content = None; status = None;
+                     id = None; role = "user";
+                     content =
+                       [ Models.Input_text { text = "say hello" } ];
+                     phase = None; passthrough = None } ];
+             live_world_sections = Some [ ("model", J.String "m") ];
+             live_cwd = home;
+             live_model = "m";
+             live_approval_policy = Cfg.On_request;
+             live_permission_profile = None;
+             live_legacy_sandbox_policy =
+               Some (Cfg.Read_only { network_access = false });
+             live_effort = None;
+             live_model_context_window = Some 258400L;
+             live_turn_trigger = Some "exec";
+             live_started_at_ms = 10000L;
+             live_request_tools = [];
+             live_request_user_input_enabled = true;
+             live_request_user_input_description = "desc" }
+       in
+       check "exec supply request input ids and tools"
+         (List.length plan.Supply.plan_request_input = 3
+          && List.for_all
+               (fun item -> J.find "id" item <> None)
+               plan.Supply.plan_request_input
+          && Codex_protocol.Codex_request_input_assembly
+             .request_tool_names_entry plan.Supply.plan_request_tools
+             = [ "message_user.request_user_input" ]);
+       let usage : Proto.token_usage =
+         { Proto.input_tokens = 1L; cached_input_tokens = 0L;
+           cache_write_input_tokens = 0L; output_tokens = 1L;
+           reasoning_output_tokens = 0L; total_tokens = 2L }
+       in
+       let recorded =
+         Supply.record_exec_turn_entry recorder plan
+           ~output_items:
+             [ Models.Message
+                 { encrypted_content = None; status = None; id = None;
+                   role = "assistant";
+                   content =
+                     [ Models.Output_text
+                         { text = "hi"; annotations = None;
+                           logprobs = None } ];
+                   phase = Some Models.Phase_final_answer;
+                   passthrough = None } ]
+           ~agent_text:"hi" ~usage:(Some usage)
+           ~response_id:(Some "resp1") ~completed_at_ms:11000L
+           ~first_token_at_ms:(Some 10420L)
+       in
+       let path = Entry.recorder_path recorder in
+       ignore (Entry.recorder_close recorder);
+       let contents =
+         let ic = open_in_bin path in
+         let buf = Buffer.create 4096 in
+         (try
+            while true do
+              Buffer.add_channel buf ic 4096
+            done
+          with End_of_file -> ());
+         close_in ic;
+         Buffer.contents buf
+       in
+       check "exec supply rollout sequence shapes"
+         (recorded = Ok ()
+          && contains contents "\"base_instructions\":{\"text\":\"base text\""
+          && contains contents "\"turn_trigger\":\"exec\""
+          && contains contents "world_state"
+          && contains contents "thread_settings_applied"
+          && contains contents "\"model_context_window\":258400"
+          && contains contents "\"time_to_first_token_ms\":420"));
+  (* Fix round 14: read-deny matcher construction composition
+     (#225): relative deny globs resolve against cwd, invalid
+     globs fail strict, no denials means no matcher. *)
+  (let module Enforcement =
+     Codex_protocol.Codex_permissions_enforcement
+   in
+   let module Aux = Codex_protocol.Codex_protocol_auxiliary_types in
+   let ctx : Aux.policy_context =
+     { Aux.ctx_cwd = "/work";
+       ctx_workspace_roots = [ "/work" ];
+       ctx_user_home_dir = Some "/home/u";
+       ctx_temporary_directories = Some [] }
+   in
+   let policy entries = Models.fs_policy_restricted entries in
+   let deny_glob pattern =
+     Models.fs_entry (Models.Fs_glob_pattern pattern) Models.Access_deny
+   in
+   check "read deny matcher relative glob resolves against cwd"
+     (match
+        Enforcement.try_new_read_deny_matcher_with_context ctx
+          (policy [ deny_glob "secret/**"; deny_glob "~/private/**" ])
+      with
+      | Ok (Some matcher) ->
+          Aux.read_deny_matcher_matches matcher "/work/secret/key"
+          && Aux.read_deny_matcher_matches matcher "/home/u/private/key"
+          && not (Aux.read_deny_matcher_matches matcher "/work/open/key")
+      | _ -> false);
+   check "read deny matcher invalid glob strict error"
+     (match
+        Enforcement.try_new_read_deny_matcher_with_context ctx
+          (policy [ deny_glob "{,b}/**" ])
+      with
+      | Error msg -> contains msg "invalid deny-read glob pattern"
+      | Ok _ -> false);
+   check "read deny matcher absent without denials"
+     (Enforcement.try_new_read_deny_matcher_with_context ctx
+        (policy
+           [ Models.fs_entry (Models.Fs_path "/work") Models.Access_read ])
+      = Ok None));
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

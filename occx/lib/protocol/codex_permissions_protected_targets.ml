@@ -54,9 +54,14 @@ let strip_prefix_path ~prefix path =
     Some (String.sub path (n + 1) (String.length path - n - 1))
   else None
 
+(* Path::join: an absolute suffix replaces the root
+   (fix round 14: absolute symlink targets were appended
+   under the link's directory instead of replacing it). *)
 let join_path root suffix =
   if suffix = "" then root
+  else if suffix.[0] = '/' then suffix
   else if root = "/" then "/" ^ suffix
+  else if root = "" then suffix
   else root ^ "/" ^ suffix
 
 let parent_path path =
@@ -98,16 +103,23 @@ type fs_probe = {
 let absent_kind kind = kind = "NotFound" || kind = "NotADirectory"
 
 (* missing_prefix: absent errors prove missing; InvalidFilename
-   (PATH_MAX) only if a shorter prefix proves it. *)
+   (PATH_MAX) only if a shorter prefix proves it. Upstream
+   walks ancestors root-first and the FIRST erroring prefix
+   decides (absent proves missing, anything else is fatal);
+   fix round 14: the old find_map skipped non-absent errors
+   and could prove missing from a deeper prefix. *)
 let missing_prefix probe path err_kind =
   if absent_kind err_kind then Some path
   else if err_kind <> "InvalidFilename" then None
   else
-    ancestors_inclusive path
-    |> List.find_map (fun prefix ->
-           match probe.symlink_metadata prefix with
-           | Error kind when absent_kind kind -> Some prefix
-           | _ -> None)
+    let rec go = function
+      | [] -> None
+      | prefix :: rest -> (
+          match probe.symlink_metadata prefix with
+          | Ok _ -> go rest
+          | Error kind -> if absent_kind kind then Some prefix else None)
+    in
+    go (List.rev (ancestors_inclusive path))
 
 (* physical_path: resolve the existing prefix, keep suffix. *)
 let rec physical_path probe path =
@@ -131,10 +143,18 @@ let rec physical_path probe path =
    link from being retargeted. Metadata protection covers the
    first missing component; a literal denial keeps the full
    suffix so siblings remain readable. Cycle => no Subtree
-   destination. 40-link cap with upstream wording. *)
+   destination. 40-link cap with upstream wording.
+   Fix round 14 rewrite as the upstream state machine
+   (protected_targets.rs 'links loop): the old recursion
+   never walked the components remaining after a symlink
+   (metadata destinations lost their suffix), dropped the
+   traversed-parent entries on a cycle, appended absolute
+   symlink targets under the link directory, and lost the
+   requires-directory "/." tail. *)
 let protected_link_paths probe ~is_macos ~is_linux target metadata_link =
   let literal_denial = metadata_link = None in
   let paths = ref [] in
+  (* active: (link, pending tail) in push order, oldest first *)
   let active = ref [] in
   (match metadata_link with
    | Some link ->
@@ -144,31 +164,78 @@ let protected_link_paths probe ~is_macos ~is_linux target metadata_link =
   let traversed_parents = ref [] in
   let unresolved_suffix = ref "" in
   let terminal = ref Protection_subtree in
-  let append_suffix suffix =
+  let push_suffix suffix =
+    (* PathBuf::push: absolute replaces, empty is a no-op *)
     if suffix <> "" then
       unresolved_suffix :=
-        if !unresolved_suffix = "" then suffix
+        if suffix.[0] = '/' then suffix
+        else if !unresolved_suffix = "" then suffix
         else !unresolved_suffix ^ "/" ^ suffix
   in
-  let rec walk target remaining_after =
-    (* returns Ok (Some destination) | Ok None (cycle) | Error *)
-    let requires_directory =
-      let n = String.length target in
-      n > 0 && (target.[n - 1] = '/' || (n > 1 && String.sub target (n - 2) 2 = "/."))
+  let components_of target =
+    String.split_on_char '/' target
+    |> List.filter (fun s -> s <> "" && s <> ".")
+  in
+  let requires_directory_of target =
+    let n = String.length target in
+    n > 0
+    && (target.[n - 1] = '/'
+       || (n > 1 && String.sub target (n - 2) 2 = "/."))
+  in
+  (* 'links loop: [path] is the resolved prefix so far (""
+     before the root component, as upstream PathBuf::new).
+     Returns Ok (Some destination) | Ok None (cycle). *)
+  let rec links target path =
+    let requires_directory = requires_directory_of target in
+    let unresolved_tail rest =
+      let joined = String.concat "/" rest in
+      if requires_directory then
+        if joined = "" then "." else joined ^ "/."
+      else joined
     in
-    let parts =
-      String.split_on_char '/' target
-      |> List.filter (fun s -> s <> "" && s <> ".")
+    (* Literal-denial finish: keep the resolved prefix and the
+       entire denied suffix (this link's rest, then each
+       enclosing link's pending tail, innermost first). *)
+    let finish path rest =
+      if not literal_denial then Ok (Some path)
+      else
+        let suffixes =
+          unresolved_tail rest
+          :: List.map snd (List.rev !active)
+        in
+        if
+          List.exists
+            (fun suffix ->
+              List.mem ".." (String.split_on_char '/' suffix))
+            suffixes
+        then
+          Error
+            "cannot resolve parent traversal below an unresolved \
+             deny-read target"
+        else begin
+          List.iter push_suffix suffixes;
+          Ok (Some path)
+        end
     in
     let rec step path = function
-      | [] -> finish path remaining_after
+      | [] -> (
+          (* Finish this link's target, then walk the remaining
+             path from its resolved directory. *)
+          match List.rev !active with
+          | [] -> Ok (Some path)
+          | (_, remaining) :: older ->
+              active := List.rev older;
+              links remaining path)
       | ".." :: rest -> (
-          match probe.canonicalize path with
+          let base = if path = "" then "." else path in
+          match probe.canonicalize base with
           | Error e -> Error e
           | Ok directory ->
-              traversed_parents := directory :: !traversed_parents;
+              traversed_parents := !traversed_parents @ [ directory ];
               let popped =
-                Option.value (parent_path path) ~default:"/"
+                match parent_path path with
+                | Some parent -> parent
+                | None -> if path = "/" then "/" else ""
               in
               step popped rest)
       | name :: rest -> (
@@ -183,14 +250,19 @@ let protected_link_paths probe ~is_macos ~is_linux target metadata_link =
               match system_path with
               | Error e -> Error e
               | Ok system_path when is_macos && system_path <> candidate ->
-                  walk
-                    (join_path system_path (String.concat "/" rest))
-                    remaining_after
+                  links
+                    (join_path system_path (unresolved_tail rest))
+                    candidate
               | Ok _ -> (
                   match probe.read_link candidate with
                   | Error e -> Error e
                   | Ok next -> (
-                      match probe.canonicalize path with
+                      let parent =
+                        match parent_path candidate with
+                        | Some parent -> parent
+                        | None -> "/"
+                      in
+                      match probe.canonicalize parent with
                       | Error e -> Error e
                       | Ok directory ->
                           let link = join_path directory name in
@@ -206,9 +278,11 @@ let protected_link_paths probe ~is_macos ~is_linux target metadata_link =
                                  link)
                           else begin
                             active :=
-                              (link, String.concat "/" rest) :: !active;
-                            paths := !paths @ [ (link, Protection_entry) ];
-                            walk (join_path directory next) remaining_after
+                              !active
+                              @ [ (link, unresolved_tail rest) ];
+                            paths :=
+                              !paths @ [ (link, Protection_entry) ];
+                            links (join_path directory next) ""
                           end)))
           | Ok (false, true) -> step candidate rest
           | Ok (false, false) ->
@@ -216,72 +290,71 @@ let protected_link_paths probe ~is_macos ~is_linux target metadata_link =
                 requires_directory || rest <> []
                 || List.exists (fun (_, tail) -> tail <> "") !active
               then terminal := Protection_entry;
-              finish candidate (String.concat "/" rest)
+              finish candidate rest
           | Error kind
-            when is_linux && literal_denial && kind = "PermissionDenied" ->
-              append_suffix name;
-              finish path (String.concat "/" rest)
-          | Error kind when absent_kind kind ->
-              finish candidate (String.concat "/" rest)
+            when is_linux && literal_denial
+                 && kind = "PermissionDenied" ->
+              push_suffix name;
+              finish path rest
+          | Error kind when absent_kind kind -> finish candidate rest
           | Error kind -> Error kind)
-    and finish path rest =
-      if literal_denial then begin
-        let suffixes =
-          rest :: List.map snd !active
-        in
-        if
-          List.exists
-            (fun suffix ->
-              List.mem ".." (String.split_on_char '/' suffix))
-            suffixes
-        then
-          Error
-            "cannot resolve parent traversal below an unresolved \
-             deny-read target"
-        else begin
-          List.iter append_suffix suffixes;
-          Ok (Some path)
-        end
-      end
-      else Ok (Some path)
     in
-    step "/" parts
+    (* Absolute targets restart at the root component;
+       relative remaining tails continue from [path]. *)
+    let initial_path =
+      if target <> "" && target.[0] = '/' then "/" else path
+    in
+    step initial_path (components_of target)
   in
-  match walk target "" with
+  match links target "" with
   | Error e -> Error e
-  | Ok None -> Ok !paths
-  | Ok (Some destination) -> (
-      match physical_path probe destination with
-      | Error e -> Error e
-      | Ok physical ->
-          let paths =
-            if literal_denial then begin
-              let with_entry =
-                if !terminal = Protection_entry then
-                  !paths @ [ (physical, Protection_entry) ]
-                else !paths
+  | Ok destination -> (
+      let with_traversed paths =
+        let extra =
+          List.filter
+            (fun directory ->
+              not
+                (List.exists
+                   (fun (path, _) ->
+                     starts_with_path ~prefix:directory path)
+                   paths))
+            !traversed_parents
+          |> List.map (fun d -> (d, Protection_entry))
+        in
+        paths @ extra
+      in
+      match destination with
+      | None -> Ok (with_traversed !paths)
+      | Some destination -> (
+          match physical_path probe destination with
+          | Error e -> Error e
+          | Ok physical ->
+              let paths =
+                if literal_denial then begin
+                  let with_entry =
+                    if !terminal = Protection_entry then
+                      !paths @ [ (physical, Protection_entry) ]
+                    else !paths
+                  in
+                  (* Join before normalizing so a leading ~
+                     stays literal; absolutize then drops "."
+                     components (the requires-directory tail). *)
+                  let suffix =
+                    String.split_on_char '/' !unresolved_suffix
+                    |> List.filter (fun s -> s <> "" && s <> ".")
+                    |> String.concat "/"
+                  in
+                  let denied =
+                    if suffix = "" then physical
+                    else if !unresolved_suffix.[0] = '/' then
+                      "/" ^ suffix
+                    else physical ^ "/" ^ suffix
+                  in
+                  with_entry @ [ (denied, Protection_subtree) ]
+                end
+                else !paths @ [ (physical, !terminal) ]
               in
-              (* Join before normalizing so a leading ~ stays literal. *)
-              with_entry
-              @ [ (join_path physical !unresolved_suffix,
-                   Protection_subtree) ]
-            end
-            else !paths @ [ (physical, !terminal) ]
-          in
-          (* A directory traversed by .. could be replaced with a
-             symlink and redirect the target. *)
-          let extra =
-            List.filter
-              (fun directory ->
-                not
-                  (List.exists
-                     (fun (path, _) ->
-                       starts_with_path ~prefix:directory path)
-                     paths))
-              !traversed_parents
-            |> List.map (fun d -> (d, Protection_entry))
-          in
-          Ok (paths @ extra))
+              Ok (with_traversed paths)))
 
 (* metadata_link_paths: canonical parent + literal file name,
    relative target (including .. after a symlink) kept intact. *)
@@ -324,32 +397,6 @@ type file_system_policy_projection =
   | Other_projection
 
 type writable_root = Enforcement.writable_root
-
-(* protect_ambient_metadata: a failed temp grant stays
-   read-only even under a broader scratch grant; Linux cannot
-   pin a symlink inode while its parent stays writable. *)
-let protect_ambient_metadata probe ~is_macos ~is_linux root projection
-    protect_targets =
-  let resolved = protect_targets [ root ] projection (fun _ -> true) [] in
-  let cannot_mount =
-    projection = Linux_mounts
-    && List.exists
-         (fun sub ->
-           ancestors_inclusive sub
-           |> List.filter (fun a -> a <> root.Enforcement.wr_root)
-           |> List.exists (fun a ->
-                  match probe.symlink_metadata a with
-                  | Ok (true, _) -> true
-                  | _ -> false))
-         root.Enforcement.wr_read_only_subpaths
-  in
-  match resolved with
-  | Ok [ protected ] when not cannot_mount -> protected
-  | _ ->
-      { root with
-        Enforcement.wr_read_only_subpaths = [ root.Enforcement.wr_root ];
-        wr_protected_metadata_names = [] }
-      |> fun r -> ignore (is_macos, is_linux); r
 
 (* protect_metadata_symlink_targets decision core: collect
    protected (source, paths) pairs, then fold exclusions into
@@ -417,6 +464,150 @@ let collect_protected_sources probe ~is_macos ~is_linux roots is_source
             | Error kind -> Error kind))
   in
   go [] sources
+
+(* protect_metadata_symlink_targets fold (fix round 14:
+   only the collect half existed; the exclusion fold was an
+   injected callback nobody supplied, so Entry protections
+   and root-local exclusions were never recorded).
+   Compare physical paths, but put each exclusion back
+   under the original root: resolving an alias here can
+   restrict a grant, it never redirects the grant. *)
+let protect_metadata_symlink_targets probe ~is_macos ~is_linux roots
+    projection is_source inherited =
+  match
+    collect_protected_sources probe ~is_macos ~is_linux roots is_source
+      inherited
+  with
+  | Error e -> Error e
+  | Ok [] -> Ok roots
+  | Ok protected -> (
+      let rec physical_roots acc = function
+        | [] -> Ok (List.rev acc)
+        | root :: rest -> (
+            match physical_path probe root.Enforcement.wr_root with
+            | Error e -> Error e
+            | Ok physical -> physical_roots (physical :: acc) rest)
+      in
+      match physical_roots [] roots with
+      | Error e -> Error e
+      | Ok physical_roots ->
+          let insert_entry entries entry =
+            if List.mem entry entries then entries
+            else List.sort_uniq String.compare (entry :: entries)
+          in
+          let apply root physical_root =
+            List.fold_left
+              (fun root (source, paths) ->
+                if
+                  is_source root.Enforcement.wr_root
+                  && starts_with_path ~prefix:source
+                       root.Enforcement.wr_root
+                then
+                  (* The policy explicitly reopened this part of
+                     the protected metadata. *)
+                  root
+                else
+                  List.fold_left
+                    (fun root (path, protection) ->
+                      let suffix =
+                        strip_prefix_path ~prefix:physical_root path
+                      in
+                      let exclusion =
+                        match suffix with
+                        | Some suffix ->
+                            Some
+                              (join_path root.Enforcement.wr_root suffix)
+                        | None ->
+                            if
+                              starts_with_path ~prefix:path physical_root
+                            then
+                              (* A write grant inside a traversal
+                                 directory cannot replace it; a grant
+                                 rooted inside the protected target
+                                 must not reopen it either. *)
+                              if
+                                projection = Linux_mounts
+                                && protection = Protection_entry
+                                && not
+                                     (List.exists
+                                        (fun physical ->
+                                          starts_with_path ~prefix:physical
+                                            path)
+                                        physical_roots)
+                              then None
+                              else Some root.Enforcement.wr_root
+                            else None
+                      in
+                      match exclusion with
+                      | None -> root
+                      | Some exclusion -> (
+                          match protection with
+                          | Protection_entry
+                            when projection <> Linux_mounts ->
+                              let entries =
+                                root.Enforcement.wr_protected_entries
+                              in
+                              let entries =
+                                if suffix <> None then
+                                  insert_entry entries exclusion
+                                else entries
+                              in
+                              { root with
+                                Enforcement.wr_protected_entries =
+                                  insert_entry entries path }
+                          | Protection_entry | Protection_subtree ->
+                              (* A bind mount must protect the entire
+                                 root-local subtree to seal its entry. *)
+                              if
+                                List.mem exclusion
+                                  root.Enforcement.wr_read_only_subpaths
+                              then root
+                              else
+                                { root with
+                                  Enforcement.wr_read_only_subpaths =
+                                    root.Enforcement.wr_read_only_subpaths
+                                    @ [ exclusion ] }))
+                    root paths)
+              root protected
+          in
+          Ok (List.map2 apply roots physical_roots))
+
+(* protect_ambient_metadata: a failed temp grant stays
+   read-only even under a broader scratch grant; Linux
+   cannot pin a symlink inode while its parent stays
+   writable. Fix round 14: executes the real fold above
+   (was an injected callback) and cannot_mount walks
+   ancestors leaf-first stopping at the root (upstream
+   take_while; the old filter also probed ancestors above
+   the root). *)
+let protect_ambient_metadata probe ~is_macos ~is_linux root projection =
+  let resolved =
+    protect_metadata_symlink_targets probe ~is_macos ~is_linux [ root ]
+      projection (fun _ -> true) []
+  in
+  let cannot_mount =
+    projection = Linux_mounts
+    && List.exists
+         (fun sub ->
+           let rec take_until_root = function
+             | [] -> []
+             | ancestor :: _ when ancestor = root.Enforcement.wr_root ->
+                 []
+             | ancestor :: rest -> ancestor :: take_until_root rest
+           in
+           ancestors_inclusive sub |> take_until_root
+           |> List.exists (fun a ->
+                  match probe.symlink_metadata a with
+                  | Ok (true, _) -> true
+                  | _ -> false))
+         root.Enforcement.wr_read_only_subpaths
+  in
+  match resolved with
+  | Ok [ protected ] when not cannot_mount -> protected
+  | _ ->
+      { root with
+        Enforcement.wr_read_only_subpaths = [ root.Enforcement.wr_root ];
+        wr_protected_metadata_names = [] }
 
 (* ============================================================
    4. SeatbeltEntries (macOS) *)

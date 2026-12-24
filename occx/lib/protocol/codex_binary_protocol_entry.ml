@@ -363,6 +363,8 @@ let recorder_resume ~path ~ephemeral =
 
 let recorder_path recorder = recorder.recorder_path
 
+let recorder_thread_id recorder = recorder.recorder_thread_id
+
 let recorder_next_ordinal recorder =
   Rollout.ordinal_current recorder.recorder_ordinal
 

@@ -1250,29 +1250,89 @@ let resolved_entries ctx (policy : Models.file_system_sandbox_policy) =
       | Models.Fs_glob_pattern _ -> [])
     policy.fs_entries
 
+(* deny_read_globs (permissions.rs): home-relative patterns
+   resolve against the executor home (leading separators of
+   the suffix trimmed), every other pattern joins onto the
+   cwd (an absolute pattern replaces it, PathUri::join);
+   join failure is the unable-to-resolve wording. Fix round
+   14: relative patterns were returned unresolved, so they
+   never matched an absolute path. *)
+let cwd_is_windows cwd =
+  let len = String.length cwd in
+  (len >= 2 && cwd.[0] = '\\' && cwd.[1] = '\\')
+  || (len >= 3
+      && ((cwd.[0] >= 'a' && cwd.[0] <= 'z')
+         || (cwd.[0] >= 'A' && cwd.[0] <= 'Z'))
+      && cwd.[1] = ':' && (cwd.[2] = '\\' || cwd.[2] = '/'))
+
 let deny_read_glob_patterns ctx (policy : Models.file_system_sandbox_policy) =
+  let is_windows = cwd_is_windows ctx.ctx_cwd in
+  let join_pattern root pattern =
+    if String.contains pattern '\000' then None
+    else if pattern = "" then Some (normalize_path root)
+    else if pattern.[0] = '/' then Some (normalize_path pattern)
+    else Some (normalize_path (root ^ "/" ^ pattern))
+  in
   let results =
     List.filter_map
       (fun (e : Models.file_system_sandbox_entry) ->
         match e.entry_path with
         | Models.Fs_glob_pattern pattern
           when e.entry_access = Models.Access_deny ->
-            if String.length pattern >= 2 && String.sub pattern 0 2 = "~/"
-            then
-              match ctx.ctx_user_home_dir with
-              | Some home ->
-                  Some
-                    (Ok
-                       (path_join home
-                          (String.sub pattern 2 (String.length pattern - 2))))
-              | None ->
-                  Some
-                    (Error
-                       (Printf.sprintf
-                          "unable to resolve deny-read glob pattern `%s` \
-                           without executor home"
-                          pattern))
-            else Some (Ok pattern)
+            let home_suffix =
+              if
+                String.length pattern >= 2
+                && String.sub pattern 0 2 = "~/"
+              then
+                Some
+                  (String.sub pattern 2 (String.length pattern - 2))
+              else if
+                is_windows && String.length pattern >= 2
+                && String.sub pattern 0 2 = "~\\"
+              then
+                Some
+                  (String.sub pattern 2 (String.length pattern - 2))
+              else None
+            in
+            let resolved =
+              match home_suffix with
+              | Some suffix -> (
+                  match ctx.ctx_user_home_dir with
+                  | None ->
+                      Error
+                        (Printf.sprintf
+                           "unable to resolve deny-read glob pattern `%s` \
+                            without executor home"
+                           pattern)
+                  | Some home ->
+                      let rec trim i =
+                        if
+                          i < String.length suffix
+                          && (suffix.[i] = '/'
+                             || (is_windows && suffix.[i] = '\\'))
+                        then trim (i + 1)
+                        else
+                          String.sub suffix i
+                            (String.length suffix - i)
+                      in
+                      (match join_pattern home (trim 0) with
+                       | Some joined -> Ok joined
+                       | None ->
+                           Error
+                             (Printf.sprintf
+                                "unable to resolve deny-read glob \
+                                 pattern `%s`"
+                                pattern)))
+              | None -> (
+                  match join_pattern ctx.ctx_cwd pattern with
+                  | Some joined -> Ok joined
+                  | None ->
+                      Error
+                        (Printf.sprintf
+                           "unable to resolve deny-read glob pattern `%s`"
+                           pattern))
+            in
+            Some resolved
         | _ -> None)
       policy.fs_entries
   in
@@ -1290,23 +1350,60 @@ type read_deny_matcher = {
   invalid_pattern : bool;
 }
 
-let prepare_read_deny_matcher ctx policy =
+(* InvalidDenyReadGlobBehavior: FailClosed keeps valid globs
+   and marks invalid_pattern (local matching); ReturnError
+   fails on the first invalid glob with the upstream
+   wording (try_new_with_context). Fix round 14: only the
+   FailClosed shape existed, so the strict constructor
+   silently accepted invalid globs. The globset error
+   detail is the modelled part (glob_is_valid is boolean);
+   the wording frame is verbatim. *)
+type invalid_deny_read_glob_behavior =
+  | Invalid_glob_fail_closed
+  | Invalid_glob_return_error
+
+let prepare_read_deny_matcher_with_behavior behavior ctx policy =
+  let filesystem_root =
+    if cwd_is_windows ctx.ctx_cwd then
+      if String.length ctx.ctx_cwd >= 3 && ctx.ctx_cwd.[1] = ':' then
+        String.sub ctx.ctx_cwd 0 2 ^ "\\"
+      else ctx.ctx_cwd
+    else "/"
+  in
   let denied_roots =
     resolved_entries ctx policy
     |> List.filter (fun (_, access) -> access = Models.Access_deny)
-    |> List.filter (fun (root, _) -> root <> "/")
+    |> List.filter (fun (root, _) ->
+           not
+             (path_starts_with root filesystem_root
+              && path_starts_with filesystem_root root))
     |> List.map fst
   in
   match deny_read_glob_patterns ctx policy with
-  | Error e -> Error e
-  | Ok patterns ->
-      let invalid =
-        List.exists (fun p -> not (glob_is_valid p)) patterns
-      in
-      Ok
-        { denied_roots;
-          deny_globs = List.filter glob_is_valid patterns;
-          invalid_pattern = invalid }
+  | Error e -> (
+      match behavior with
+      | Invalid_glob_return_error -> Error e
+      | Invalid_glob_fail_closed ->
+          Ok { denied_roots; deny_globs = []; invalid_pattern = true })
+  | Ok patterns -> (
+      match
+        List.find_opt (fun p -> not (glob_is_valid p)) patterns
+      with
+      | Some invalid when behavior = Invalid_glob_return_error ->
+          Error
+            (Printf.sprintf
+               "invalid deny-read glob pattern `%s`: invalid glob \
+                pattern"
+               invalid)
+      | invalid_opt ->
+          Ok
+            { denied_roots;
+              deny_globs = List.filter glob_is_valid patterns;
+              invalid_pattern = invalid_opt <> None })
+
+let prepare_read_deny_matcher ctx policy =
+  prepare_read_deny_matcher_with_behavior Invalid_glob_fail_closed ctx
+    policy
 
 let read_deny_matcher_matches matcher path =
   matcher.invalid_pattern
