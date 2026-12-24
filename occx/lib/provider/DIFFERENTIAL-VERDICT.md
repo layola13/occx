@@ -1,5 +1,74 @@
 # T4 provider differential loop pass 1 — verdict registry (2026-12-23)
 
+## Fix round 7 + pass 8 acceptance (2026-12-24, provider partition only)
+
+Counts: total 163, 一致 107 (106), 真不同 5 (5, net 0),
+版本漂移 12 (11), blocked-live 39. No flip to or from
+真不同: the five remaining (#1, #8, #28, #53, #153) all
+narrowed but keep a root-supply or TLS-fingerprint residual
+that provider-side work cannot close honestly. New: #162
+(bundled fallback base-instructions asset missing, supplied;
+oracle text predates source sections, 版本漂移), #163
+(proxy CONNECT 407 cadence doubled by h2 downgrade retry,
+fixed, 一致). Build: provider selftest 169 checks pass
+(3 new); main.exe in clean 039c2599 worktree + provider
+changes only. Mock pass 8 (evidence ~/.cache/occx-t4-pass8,
+env-key mock provider): hi/400/401/429/429+Retry-After/
+429-usage/500/SSE-error/SSE-incomplete request counts match
+oracle (1/1/6/1/6/1/30/6/6), final wording byte-identical;
+hi still user-only input, 6 tools, sandbox/sandbox_mode
+absent (root supply, #153) vs oracle developer+developer+
+user+user, 9 tools, seccomp/read-only.
+
+- Proxy CONNECT completed (codex_native_http): CONNECT is
+  spoken natively in oracle shape (CONNECT authority
+  HTTP/1.1 / Host / Proxy-Authorization, percent-decoded
+  credentials, no secret in helper argv) through http
+  proxies and inside a TLS channel to https proxies; the
+  origin openssl helper dials a loopback relay pumped into
+  the tunnel, keeping origin SNI/verification. http targets
+  tunnel through https proxies as reqwest does. Local
+  harness (self-signed CA, mock SSE): https via http-proxy
+  credentialled, https via https-proxy credentialled, http
+  via https-proxy, https via http-proxy all complete;
+  refusing proxy = 5 CONNECT + waiting-for-network per
+  round, matching oracle 407 capture cadence (#163).
+  Websocket dialer shares it: ws/wss via https-proxy
+  credentialled and wss via http-proxy credentialled echo
+  locally; ws 407 wording "HTTP CONNECT failed with status
+  407". Socks proxies still fall back to sqrequest.
+  ococ overlap registered, not replaced: sqrequest carries
+  Bun-shaped proxying for ococ; codex shape is reqwest's.
+- TLS ClientHello shaped closer to oracle rustls (pass 8
+  captures both): ciphersuite order AES256/AES128/CHACHA,
+  sigalgs oracle order (10 of 13; rsa-pss-pss trio has no
+  OpenSSL 3.0 spelling), -no_etm drops encrypt_then_mac,
+  -status adds status_request. Residual #28/#53: oracle
+  offers X25519MLKEM768 key share (1216B) and groups
+  [MLKEM768, X25519, P-256, P-384]; OpenSSL 3.0.13 has no
+  MLKEM, extension order and ec_point_formats differ, TLS
+  1.2 cipher order regroups ECDSA before RSA.
+- Root supply expanded, still pending flip (#153):
+  Codex_responses.with_sandbox_mode stamps sandbox tags
+  from the config mode string in one call (read-only ->
+  seccomp/read-only, oracle default; workspace-write,
+  danger-full-access, external-sandbox; unknown stamps
+  nothing); Codex_instructions.instruction_prefix_items
+  resolves base instructions and builds developer/user
+  prefix items in one call; bundled fallback template
+  (new codex_base_instructions_data, verbatim upstream
+  models-manager/prompt.md) backs unknown slugs via
+  model_info_from_slug_bundled / construct_model_info_bundled
+  (#162). Remaining root: call with_sandbox_mode from
+  config profile, prepend instruction prefix + skills/
+  environment items, full tool set, model-metadata warning
+  item render, final error event, compression gate
+  pass-through, unbounded-retry gate inputs, engine-session
+  binding.
+- blocked-live local deepening: proxy/WS/TLS surfaces above
+  are local mock verification only, not real-login or live
+  service verification; blocked count unchanged.
+
 ## Fix round 6 + pass 7 acceptance (2026-12-24, provider partition only)
 
 Counts: total 161, 一致 106 (100), 真不同 5 (10, net -5),
@@ -428,14 +497,14 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 
 | # | Surface | Verdict | Evidence / deviation |
 |---|---|---|---|
-| 1 | Responses request body assembly | 真不同 | pass6 mock: body/client_metadata/prompt_cache_key/reasoning match; thread_source=user + turn_trigger=exec now provider-defaulted; sandbox/sandbox_mode pending root with_sandbox_tags supply, developer input items + tools 4 vs oracle 9 session/tools/root (#153) |
+| 1 | Responses request body assembly | 真不同 | pass8 mock: body/client_metadata/prompt_cache_key/reasoning match; thread_source=user + turn_trigger=exec provider-defaulted; sandbox/sandbox_mode still absent pending root with_sandbox_mode call, developer input items + tools 6 vs oracle 9 session/tools/root (#153); instruction-prefix + bundled fallback supply landed (#162) |
 | 2 |  Responses SSE event parsing  | 一致 | live mock SSE replay both binaries: agent_message 'Hello from mock', usage 11/3/0/5/2 identical, turn.completed; occx lacks only model-metadata warning item (item 8) |
 | 3 |  SSE error/refusal mapping  | 一致 | fix round 1 provider-side: Protocol(Err_stream) Display 'stream disconnected before completion: ...' + outer reconnect x5; not live-rerun (no toolchain) |
 | 4 |  API error taxonomy/wording  | 一致 | fix round 1 provider-side: api_bridge ladder + protocol Display (401 unexpected-status w/ url+request-id, 500 high-demand); selftest checks added, not live-rerun |
 | 5 |  Rate-limit header parsing  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 6 | Retry/backoff schedule | 一致 | pass6 matrix: 400/429/429-usage 1 req, 401/403/408/409/429+Retry-After/SSE 6 req, 500/503/drop 30 req, wording byte-identical to oracle; connection-refused unbounded waiting-for-network ladder cf. #159 |
 | 7 | Transport headers/auth injection | 一致 | pass6 hi: header order/casing oracle-identical modulo source-newer exclude headers (#158), originator/authorization/session/thread/client-request present, UA byte-identical incl. exec suffix; https wire shape remains #157 |
-| 8 | Models list/refresh merge | 真不同 | pass5: debug models wired (catalog source-newer, #88); model-metadata warning supply byte-matches oracle item_0, root rendering still absent (#153) |
+| 8 | Models list/refresh merge | 真不同 | pass8: debug models wired (catalog source-newer, #88); model-metadata warning supply byte-matches oracle item_0, root rendering still absent in pass8 hi (#153); unknown-slug fallback template supply landed (#162) |
 | 9 |  Provider info/builtin providers  | 一致 | source: builtin provider registry transcribed; live exec used custom mock provider successfully both binaries |
 | 10 | Login OAuth authorize/token exchange | blocked-live | pass4: login status/logout wired, match oracle stderr/exit; live IdP blocked (no credentials) |
 | 11 |  Device-code login polling  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
@@ -455,7 +524,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 25 |  Realtime call SDP exchange  | blocked-live | realtime call SDP exchange needs live service; ICE credentials volatile |
 | 26 |  Voice helper frame protocol  | blocked-live | voice helper binary absent |
 | 27 |  Responses websocket connector  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 28 |  HTTP client proxy/TLS policy  | 真不同 | round 6: https native via openssl (ALPN h2/http1.1, verified, custom CA, CONNECT, mTLS), http proxy absolute-form; residual TLS ClientHello fingerprint openssl vs rustls, CONNECT head openssl shape, credentialled/https-proxy fallback to sqrequest |
+| 28 |  HTTP client proxy/TLS policy  | 真不同 | round 7: native CONNECT oracle-shaped through http+https proxies, credentialled included, http-via-https-proxy tunnel, 407 cadence oracle-matched (#163), ClientHello cipher/sigalg order + status_request shaped, ETM dropped; residual TLS fingerprint openssl vs rustls (no X25519MLKEM768 in OpenSSL 3.0, extension order/ec_point_formats), socks proxy fallback to sqrequest |
 | 29 |  Headers helper execution  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 30 |  Response debug context extraction  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 31 |  AWS/Bedrock signing chain  | blocked-live | AWS/Bedrock live credential chain (IMDS/ECS/SSO) no credentials/endpoints in VM; signing source-checked |
@@ -480,7 +549,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 50 |  Ollama probe/models/version  | blocked-live | Ollama daemon absent in VM |
 | 51 |  Ollama pull NDJSON stream  | blocked-live | Ollama daemon absent in VM (pull stream) |
 | 52 | Websocket auth upgrade gate | 一致 | fix round 2: strict unpadded base64url segments + duplicate known fields rejected; single collapsed error wording as upstream |
-| 53 |  Websocket client proxy dial  | 真不同 | round 6: native ws/wss dial + http proxy CONNECT (407 wording) + accept-head validation, local-server verified; residual wss TLS fingerprint openssl vs rustls, https-proxy fallback, Windows 407 arm platform-out |
+| 53 |  Websocket client proxy dial  | 真不同 | round 7: ws/wss via https-proxy credentialled + wss via http-proxy credentialled local echo verified, CONNECT head oracle-shaped, 407 wording; residual wss TLS fingerprint openssl vs rustls (MLKEM), socks fallback, Windows 407 curl-auth arm platform-out |
 | 54 |  Happy-eyeballs address race  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 55 |  Network policy types serde  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 56 |  Turn milestone watches  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
@@ -581,7 +650,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 151 |  sqrequest four-capability clearance  | 一致 | round 6: four capabilities executable in native engine (timeout/ws proxy+head/client identity/h2 ALPN) with admission refusal wording; clearance verdicts now backed by execution |
 | 152 |  Adjacent crate census totals  | 一致 | census re-measured: 14 adjacent crates, non-test .rs counts sum 180 |
 
-| 153 | Root integration for provider fixes | 真不同 | landed: originator+suffix, assemble_exec_request, on_retry+reset, recovery, login, debug models, identity defaults incl. thread_source/turn_trigger (pass6-verified). Remaining root: with_sandbox_tags supply from config profile, developer input + full tool set, model-metadata warning item render, final error event, compression gate pass-through, unbounded-retry gate (internal/Bedrock/post-turn) |
+| 153 | Root integration for provider fixes | 真不同 | landed: originator+suffix, assemble_exec_request, on_retry+reset, recovery, login, debug models, identity defaults incl. thread_source/turn_trigger. Supply ready one-call: with_sandbox_mode (config mode string), instruction_prefix_items, bundled fallback template (#162), model-metadata warning item, engine session. Remaining root: call with_sandbox_mode from config profile, prepend developer/skills/environment input + full tool set, warning item render, final error event, compression gate pass-through, unbounded-retry gate (internal/Bedrock/post-turn), engine-session binding |
 | 154 |  Partial output on reconnect  | 一致 | pass4 partial_then_ok: 2 req both, partial text not duplicated, Reconnecting 1/5 identical |
 | 155 | User-Agent OS/terminal shape | 一致 | pass6 hi UA byte-identical to oracle incl. (codex_exec; version) suffix; terminal-detection env table + lsb_release os_info + caching transcribed round 5 |
 | 156 | Usage-limit Display snapshot arms | 一致 | fix round 2: all Display arms + bridge header snapshot/promo/reached-type + prolite/promax spellings; selftest |
@@ -590,3 +659,5 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 159 | Unbounded connection retries + transport error class | 一致 | new pass6: connection-refused oracle/occx both "Reconnecting... waiting for network (Connection failed: error sending request)" 5s->60s ladder, budget not consumed; drop 30 req both "stream disconnected before completion: error sending request"; sqrequest https connect classification remains engine surface (#28) |
 | 160 | SIGPIPE on dead transport helper | 一致 | new pass7: cert-failure write to dead openssl helper exited 141; SIGPIPE ignored at native/WS entry, pre-head https failure = Connection (waiting-for-network, oracle-shaped), plain drop stays Network |
 | 161 | CODEX_CA_CERTIFICATE for custom providers | 版本漂移 | new pass7: occx honours CODEX_CA_CERTIFICATE/SSL_CERT_FILE for custom https provider per source 52baeae (custom_ca.rs); oracle 0.164.0-alpha.9 rejects self-signed CA for the same config (certificate unknown, waiting-for-network) |
+| 162 | Bundled fallback base instructions | 版本漂移 | new pass8: models-manager/prompt.md asset was absent from provider (unknown-slug developer item would be empty vs oracle 16979 chars); embedded verbatim at 52baeae (20903 bytes, codex_base_instructions_data) + bundled supply, selftest; oracle 0.164.0-alpha.9 text predates Planning/update_plan sections, source spelling kept per CONTRACT §7; root prepend still #153 |
+| 163 | Proxy CONNECT 407 retry cadence | 一致 | new pass8: oracle refusing-proxy capture 5 CONNECT per waiting-for-network round; occx doubled to 10 via h2->http/1.1 downgrade retry after CONNECT refusal; Proxy_connect_failed now skips downgrade, local harness 5 CONNECT + waiting wording, ws 407 wording preserved |

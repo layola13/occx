@@ -8,6 +8,7 @@
   codex_compress
   codex_auth
   codex_models_data
+  codex_base_instructions_data
   codex_models
   codex_api_error
   codex_responses

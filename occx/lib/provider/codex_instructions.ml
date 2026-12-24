@@ -481,8 +481,15 @@ let load_all ~codex_home ~cwd ?environment_id ?trusted ?markers
 
 (* ---------- base / developer instructions ---------- *)
 
+(* Bundled fallback template for unknown slugs
+   (models-manager/prompt.md, BASE_INSTRUCTIONS). *)
+let fallback_base_instructions =
+  Codex_base_instructions_data.base_instructions
+
 (* render_model_instructions: the model's instructions_template,
-   empty when the catalog carries none. *)
+   empty when the catalog carries none. Unknown slugs reach
+   here through model_info_from_slug, whose template is the
+   bundled fallback above, never empty. *)
 let render_model_instructions model =
   Option.value (Codex_models.instructions_template model) ~default:""
 
@@ -521,3 +528,16 @@ let instruction_items ~base_instructions ~developer_instructions ~agents =
   match agents with
   | Some loaded -> items @ [ contextual_user_item loaded ]
   | None -> items
+
+(* One-call instruction prefix supply for the root integrator:
+   resolve base instructions (config override, inherited, model
+   template / bundled fallback for unknown slugs) and build the
+   developer/user prefix items in injection order. The caller
+   prepends these to the turn input; skills and environment
+   context items remain session/tools supply. *)
+let instruction_prefix_items ~config_override ~inherited ~model
+    ~developer_instructions ~agents =
+  let base_instructions =
+    resolve_base_instructions ~config_override ~inherited ~model
+  in
+  instruction_items ~base_instructions ~developer_instructions ~agents

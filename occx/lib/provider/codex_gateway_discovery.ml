@@ -2109,9 +2109,10 @@ let find_model_from_candidates model candidates =
 
 (* model_info.rs model_info_from_slug: minimal fallback
    descriptor for unknown slugs. model_messages carries the
-   bundled base instructions template upstream; the template
-   text is the integrator's prompt asset, so it is a
-   parameter here. *)
+   bundled base instructions template upstream
+   (BASE_INSTRUCTIONS, models-manager/prompt.md, embedded in
+   Codex_base_instructions_data); the parameter form remains
+   for callers with an explicit template. *)
 let model_info_from_slug ~base_instructions slug : M.model_info =
   {
     M.guardian = None;
@@ -2327,6 +2328,19 @@ let construct_model_info ~base_instructions model remote config =
         { resolved.catalog_model_info with M.slug = model }
         config;
   }
+
+(* Bundled-base supply: unknown slugs get the upstream
+   prompt.md template without the root integrator threading
+   the asset through. *)
+let bundled_base_instructions =
+  Codex_base_instructions_data.base_instructions
+
+let model_info_from_slug_bundled slug =
+  model_info_from_slug ~base_instructions:bundled_base_instructions slug
+
+let construct_model_info_bundled model remote config =
+  construct_model_info ~base_instructions:bundled_base_instructions
+    model remote config
 
 let construct_model_info_from_candidates ~base_instructions model candidates
     origin config =

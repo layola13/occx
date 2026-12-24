@@ -679,6 +679,56 @@ let with_sandbox_tags identity ~profile ?windows_selection
       };
   }
 
+(* One-call supply for the root integrator, which holds the
+   config sandbox_mode string (config.toml sandbox_mode /
+   --sandbox) rather than a permission profile: map the mode
+   spelling to the profile facts sandbox_tags consumes.
+   Defaults follow upstream config defaults: network access
+   off unless sandbox_workspace_write.network_access is set,
+   workspace-write carries configured writable roots (the
+   caller passes [has_writable_roots] computed with cwd when
+   it knows better, cf. has_configured_writable_roots_with_cwd).
+   An unrecognized mode stamps nothing (None) rather than
+   guessing labels. Read-only is the exec default when no
+   mode is configured, so root passes "read-only" there. *)
+let sandbox_profile_of_mode ~mode ?(network_enabled = false)
+    ?(has_writable_roots = true) () =
+  match mode with
+  | "read-only" ->
+      Some
+        (Sandbox_managed
+           {
+             network_enabled;
+             fs_kind = `Restricted;
+             full_disk_write = false;
+             has_writable_roots = false;
+           })
+  | "workspace-write" ->
+      Some
+        (Sandbox_managed
+           {
+             network_enabled;
+             fs_kind = `Restricted;
+             full_disk_write = false;
+             has_writable_roots;
+           })
+  | "danger-full-access" -> Some Sandbox_disabled
+  | "external-sandbox" -> Some Sandbox_external
+  | _ -> None
+
+let with_sandbox_mode identity ~mode ?network_enabled
+    ?has_writable_roots ?windows_selection ?enforce_managed_network
+    () =
+  match
+    sandbox_profile_of_mode ~mode ?network_enabled ?has_writable_roots
+      ()
+  with
+  | None -> None
+  | Some profile ->
+      Some
+        (with_sandbox_tags identity ~profile ?windows_selection
+           ?enforce_managed_network ())
+
 let window_id_of identity =
   Printf.sprintf "%s:%d" identity.thread_id identity.window_number
 

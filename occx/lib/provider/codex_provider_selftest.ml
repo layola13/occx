@@ -1469,6 +1469,65 @@ let () =
          && N.applicable "https://127.0.0.1:8443/v1/responses"
          && not (N.applicable "http://user@example.com/v1")
      | None -> false);
+  check "proxy connect head shape and credential decoding"
+    (let module N = P.Codex_native_http in
+     let proxy_of url =
+       match P.Codex_http_client.parse_url url with
+       | Some proxy -> proxy
+       | None -> assert false
+     in
+     N.connect_head ~host:"api.example.com" ~port:443
+       (proxy_of "http://127.0.0.1:8080")
+     = "CONNECT api.example.com:443 HTTP/1.1\r\n\
+        Host: api.example.com:443\r\n\r\n"
+     && N.connect_head ~host:"127.0.0.1" ~port:8443
+          (proxy_of "http://user%40corp:p%3Ass@127.0.0.1:8080")
+        = "CONNECT 127.0.0.1:8443 HTTP/1.1\r\n\
+           Host: 127.0.0.1:8443\r\n\
+           Proxy-Authorization: Basic dXNlckBjb3JwOnA6c3M=\r\n\r\n"
+     && N.percent_decode "a%2fb%zz%" = "a/b%zz%");
+  check "bundled fallback base instructions supply"
+    (let module I = P.Codex_instructions in
+     let module G = P.Codex_gateway_discovery in
+     String.length I.fallback_base_instructions = 20903
+     && String.sub I.fallback_base_instructions 0 44
+        = "You are a coding agent running in the Codex "
+     && I.render_model_instructions
+          (G.model_info_from_slug_bundled "gpt-mock")
+        = I.fallback_base_instructions
+     && (match
+           I.instruction_prefix_items ~config_override:None
+             ~inherited:None
+             ~model:(G.model_info_from_slug_bundled "gpt-mock")
+             ~developer_instructions:(Some "dev note") ~agents:None
+         with
+         | [ base; developer ] ->
+             P.Codex_json.get_string "role" base = Some "developer"
+             && P.Codex_json.get_string "role" developer
+                = Some "developer"
+         | _ -> false));
+  check "sandbox mode supply mapping"
+    (let module R = P.Codex_responses in
+     let identity =
+       R.exec_identity ~installation_id:"inst" ~session_id:"s"
+         ~thread_id:"t" ~turn_id:"turn" ~window_number:0
+         ~context_window_id:"ctx" ~agent_name:"/root"
+     in
+     let tags mode =
+       match R.with_sandbox_mode identity ~mode () with
+       | Some stamped ->
+           ( stamped.R.metadata.R.sandbox,
+             stamped.R.metadata.R.sandbox_mode )
+       | None -> (None, None)
+     in
+     tags "read-only" = (Some "seccomp", Some "read-only")
+     && tags "workspace-write"
+        = (Some "seccomp", Some "workspace-write")
+     && tags "danger-full-access"
+        = (Some "none", Some "danger-full-access")
+     && tags "external-sandbox"
+        = (Some "external", Some "external-sandbox")
+     && tags "bogus" = (None, None));
   check "unbounded connection retry ladder"
     (let module T = P.Codex_transport in
      let module E = P.Codex_api_error in

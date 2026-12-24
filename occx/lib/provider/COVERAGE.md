@@ -263,6 +263,7 @@ noted STUB in the module), [~] STUB registered with reason,
 - [x] `models-manager/src/model_info.rs` -> codex_models + codex_models_refresh
 - [x] `models-manager/src/model_presets.rs` -> codex_models + codex_models_refresh
 - [x] `models-manager/src/originator.rs` -> codex_models + codex_models_refresh
+- [x] `models-manager/prompt.md` (BASE_INSTRUCTIONS asset, not a .rs file) -> codex_base_instructions_data (verbatim, round 7; unknown-slug fallback template supply, verdict #162)
 
 ## ollama
 

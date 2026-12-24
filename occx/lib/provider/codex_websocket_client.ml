@@ -10,8 +10,11 @@
    is the registered deviation. This module dials natively:
    ws over a socket, wss through the openssl helper channel
    (Codex_native_http, ALPN http/1.1, verified), CONNECT for
-   http proxies on both. https/socks proxies and wss through
-   a credentialled proxy fall back to sqrequest (None).
+   http proxies on both, and https proxies by CONNECT inside
+   a TLS channel to the proxy (dialer.rs ProxyEndpoint tls
+   arm), credentialled proxies included (the secret never
+   reaches helper argv). Socks proxies fall back to
+   sqrequest (None).
 
    Frames: client masking, fragmentation reassembly,
    ping->pong, close-code reporting. Message-size policy
@@ -39,7 +42,10 @@ let max_message_bytes = 64 * 1024 * 1024
 
 let lower = String.lowercase_ascii
 
-type route = Direct | Http_proxy of H.url_parts
+type route =
+  | Direct
+  | Http_proxy of H.url_parts
+  | Https_proxy of H.url_parts
 
 let route_of url (u : H.url_parts) =
   match H.resolve_proxy_route H.Respect_system_proxy url with
@@ -62,9 +68,9 @@ let route_of url (u : H.url_parts) =
       else
         match H.parse_url proxy_url with
         | Some ({ H.scheme = "http"; host = Some _; _ } as proxy) ->
-            if u.H.scheme = "wss" && proxy.H.username <> "" then
-              None
-            else Some (Http_proxy proxy)
+            Some (Http_proxy proxy)
+        | Some ({ H.scheme = "https"; host = Some _; _ } as proxy) ->
+            Some (Https_proxy proxy)
         | _ -> None)
 
 let applicable url =
@@ -77,10 +83,15 @@ let applicable url =
          host = Some host;
          _;
        } as u)
-    when host <> "" ->
-      if scheme = "wss" && Lazy.force N.openssl_path = None then
-        false
-      else route_of url u <> None
+    when host <> "" -> (
+      match route_of url u with
+      | None -> false
+      | Some route ->
+          let needs_openssl =
+            scheme = "wss"
+            || match route with Https_proxy _ -> true | _ -> false
+          in
+          not (needs_openssl && Lazy.force N.openssl_path = None))
   | _ -> false
 
 (* ---------- buffered reads ---------- *)
@@ -149,31 +160,18 @@ let write_all conn data = N.write_all conn.channel.N.write_fd data
 
 (* ---------- proxy CONNECT (ws) ---------- *)
 
+(* Shared CONNECT (Codex_native_http.proxy_connect): oracle
+   head shape, Proxy-Authorization for credentialled proxies,
+   leftover tunnel bytes seed the connection buffer. The
+   upstream wording for a refused tunnel is tungstenite's
+   "HTTP CONNECT failed with status {status}" (dialer.rs
+   407 arm); the Windows curl-auth retry is platform-out. *)
 let proxy_connect conn ~host ~port (proxy : H.url_parts) =
-  let authority =
-    if String.contains host ':' then
-      Printf.sprintf "[%s]:%d" host port
-    else Printf.sprintf "%s:%d" host port
-  in
-  let auth =
-    if proxy.H.username = "" then ""
-    else
-      "proxy-authorization: Basic "
-      ^ Codex_age.b64_encode_padded
-          (proxy.H.username
-          ^ ":"
-          ^ Option.value proxy.H.password ~default:"")
-      ^ "\r\n"
-  in
-  write_all conn
-    (Printf.sprintf "CONNECT %s HTTP/1.1\r\nhost: %s\r\n%s\r\n"
-       authority authority auth);
-  match read_head conn with
-  | Some 200, _ -> Ok ()
-  | Some status, _ ->
-      Error
-        (Printf.sprintf "HTTP CONNECT failed with status %d" status)
-  | None, _ -> Error "HTTP CONNECT failed: invalid proxy response"
+  match N.proxy_connect conn.channel ~host ~port proxy with
+  | Ok leftover ->
+      conn.buf <- leftover ^ conn.buf;
+      Ok ()
+  | Error message -> Error message
 
 (* ---------- handshake ---------- *)
 
@@ -269,6 +267,19 @@ let connect ~url ~headers =
                            (N.connect_tcp ~host:proxy_host
                               ~port:proxy_port),
                          Some proxy )
+                   | "ws", Https_proxy proxy ->
+                       (* TLS to the proxy, CONNECT inside it,
+                          plain ws in the tunnel *)
+                       let proxy_host =
+                         Option.value proxy.H.host ~default:""
+                       in
+                       let proxy_port =
+                         Option.value proxy.H.port ~default:443
+                       in
+                       ( N.openssl_channel ~host:proxy_host
+                           ~port:proxy_port ~route:N.Direct
+                           ~alpn:"http/1.1" (),
+                         Some proxy )
                    | "wss", Direct ->
                        ( N.openssl_channel ~host ~port
                            ~route:N.Direct ~alpn:"http/1.1" (),
@@ -276,6 +287,11 @@ let connect ~url ~headers =
                    | "wss", Http_proxy proxy ->
                        ( N.openssl_channel ~host ~port
                            ~route:(N.Http_proxy proxy)
+                           ~alpn:"http/1.1" (),
+                         None )
+                   | "wss", Https_proxy proxy ->
+                       ( N.openssl_channel ~host ~port
+                           ~route:(N.Https_proxy proxy)
                            ~alpn:"http/1.1" (),
                          None )
                    | _ -> raise N.Connect_failed
@@ -295,6 +311,7 @@ let connect ~url ~headers =
                      channel.N.close ();
                      Error message
                with
+              | N.Proxy_connect_failed message -> Error message
               | N.Connect_failed ->
                   Error "error sending request"
               | Eof -> Error "connection closed during handshake"

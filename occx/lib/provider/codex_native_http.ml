@@ -18,19 +18,27 @@
      an OS/crypto primitive, semantics here) with SNI,
      hostname/IP verification, CODEX_CA_CERTIFICATE /
      SSL_CERT_FILE / SSL_CERT_DIR trust selection, TLS 1.2+
-     and a rustls-shaped cipher/curve offer, ALPN
-     [h2; http/1.1] (CONNECT through an http:// env proxy via
-     openssl -proxy; credentialled proxies stay on sqrequest
-     so no secret reaches argv);
+     and a rustls-shaped cipher/curve/sigalg offer, ALPN
+     [h2; http/1.1]. Proxy CONNECT is spoken here in the
+     oracle's reqwest/hyper shape (CONNECT authority
+     HTTP/1.1, Host, Proxy-Authorization when credentialled;
+     no secret reaches helper argv) through http:// proxies
+     directly and https:// proxies inside a TLS channel to
+     the proxy; the origin helper then connects to a loopback
+     relay pumped into the tunnel, keeping origin SNI and
+     hostname verification. http:// through an https:// proxy
+     tunnels the same way, as reqwest does;
    - h2 when the server's first frame is its SETTINGS
      (Codex_http2_engine over the helper's pipes); an https
      attempt that fails before the head after offering h2 is
      retried once offering http/1.1 only, covering servers
      that negotiate h2 but wait for the client preface.
-   URLs with userinfo, https/socks proxies, and https when
-   openssl is absent fall back to the caller's sqrequest
-   engine unchanged. The remaining wire deviation is the
-   TLS ClientHello fingerprint (openssl vs rustls).
+   URLs with userinfo, socks proxies, and https (or an
+   https:// proxy) when openssl is absent fall back to the
+   caller's sqrequest engine unchanged. The remaining wire
+   deviation is the TLS ClientHello fingerprint (openssl vs
+   rustls: no X25519MLKEM768 key share in OpenSSL 3.0,
+   extension order and ec_point_formats differ).
 
    Redirects follow reqwest's default policy as transcribed
    in http-client/src/route_aware_redirect.rs: 301/302 POST
@@ -82,7 +90,13 @@ let default_port = function "https" | "wss" -> 443 | _ -> 80
 
 (* ---------- routing ---------- *)
 
-type route = Direct | Http_proxy of H.url_parts
+(* Http_proxy: absolute-form for http targets, CONNECT for
+   https. Https_proxy: TLS to the proxy, then CONNECT for
+   either target scheme (reqwest/hyper-util tunnel). *)
+type route =
+  | Direct
+  | Http_proxy of H.url_parts
+  | Https_proxy of H.url_parts
 
 let find_in_path name =
   match Sys.getenv_opt "PATH" with
@@ -119,11 +133,9 @@ let route_of url (u : H.url_parts) =
       else
         match H.parse_url proxy_url with
         | Some ({ H.scheme = "http"; host = Some _; _ } as proxy) ->
-            (* credentialled https proxies would put the secret
-               in openssl argv; sqrequest keeps those *)
-            if u.H.scheme = "https" && proxy.H.username <> "" then
-              None
-            else Some (Http_proxy proxy)
+            Some (Http_proxy proxy)
+        | Some ({ H.scheme = "https"; host = Some _; _ } as proxy) ->
+            Some (Https_proxy proxy)
         | _ -> None)
 
 let parse_applicable url =
@@ -136,11 +148,17 @@ let parse_applicable url =
          host = Some host;
          _;
        } as u)
-    when host <> "" ->
-      if scheme = "https" && Lazy.force openssl_path = None then
-        None
-      else
-        Option.map (fun route -> (u, route)) (route_of url u)
+    when host <> "" -> (
+      match route_of url u with
+      | None -> None
+      | Some route ->
+          let needs_openssl =
+            scheme = "https"
+            || match route with Https_proxy _ -> true | _ -> false
+          in
+          if needs_openssl && Lazy.force openssl_path = None then
+            None
+          else Some (u, route))
   | _ -> None
 
 let applicable url = parse_applicable url <> None
@@ -210,6 +228,13 @@ let build_request_head ?(proxy_auth = None) ?(absolute_target = None)
 exception Idle
 exception Failed of string
 exception Connect_failed
+(* Proxy CONNECT refused/failed before any origin TLS byte:
+   connection class like Connect_failed, but the h2->http/1.1
+   downgrade retry must not fire (oracle 407 capture: five
+   CONNECT attempts per waiting-for-network round, the inner
+   request retry count, not ten). Carries the tungstenite
+   wording for the websocket dialer. *)
+exception Proxy_connect_failed of string
 exception Pre_head_eof
 
 (* ---------- buffered reader ---------- *)
@@ -394,12 +419,132 @@ let is_ip_literal host =
     true
   with _ -> false
 
+(* Proxy credentials travel percent-encoded in the proxy URL;
+   reqwest (url crate) percent-decodes userinfo before forming
+   the Basic value. *)
+let percent_decode value =
+  let hex c =
+    match c with
+    | '0' .. '9' -> Char.code c - Char.code '0'
+    | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
+    | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
+    | _ -> -1
+  in
+  let buf = Buffer.create (String.length value) in
+  let rec go i =
+    if i < String.length value then begin
+      if
+        value.[i] = '%' && i + 2 < String.length value
+        && hex value.[i + 1] >= 0 && hex value.[i + 2] >= 0
+      then begin
+        Buffer.add_char buf
+          (Char.chr ((hex value.[i + 1] * 16) + hex value.[i + 2]));
+        go (i + 3)
+      end
+      else begin
+        Buffer.add_char buf value.[i];
+        go (i + 1)
+      end
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+let proxy_auth_value (proxy : H.url_parts) =
+  if proxy.H.username = "" then None
+  else
+    Some
+      (Codex_age.b64_encode_padded
+         (percent_decode proxy.H.username
+         ^ ":"
+         ^ percent_decode (Option.value proxy.H.password ~default:"")))
+
+let authority_of ~host ~port =
+  if String.contains host ':' then Printf.sprintf "[%s]:%d" host port
+  else Printf.sprintf "%s:%d" host port
+
+(* CONNECT head in the oracle's reqwest/hyper shape (pass 8
+   capture: "CONNECT host:port HTTP/1.1", "Host: host:port",
+   blank line; tungstenite's connect_via_proxy emits the same
+   request line). Credentialled proxies add
+   Proxy-Authorization after Host. *)
+let connect_head ~host ~port (proxy : H.url_parts) =
+  let authority = authority_of ~host ~port in
+  let auth =
+    match proxy_auth_value proxy with
+    | Some value -> "Proxy-Authorization: Basic " ^ value ^ "\r\n"
+    | None -> ""
+  in
+  Printf.sprintf "CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s\r\n" authority
+    authority auth
+
+(* Speak CONNECT over an established channel (plain socket to
+   an http proxy, or the TLS channel to an https proxy).
+   Returns bytes already read past the response head, which
+   belong to the tunneled stream. Any non-2xx status is an
+   error carrying the status for the caller's wording. *)
+let proxy_connect channel ~host ~port (proxy : H.url_parts) =
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  try
+    write_all channel.write_fd (connect_head ~host ~port proxy);
+    let r =
+      {
+        fd = channel.read_fd;
+        buf = "";
+        received_any = false;
+        idle_timeout_s = None;
+        activity = Unix.gettimeofday;
+      }
+    in
+    let rec read_status () =
+      match reader_line r with
+      | `Eof -> Error "invalid proxy response"
+      | `Line line -> (
+          match String.split_on_char ' ' line with
+          | version :: code :: _
+            when String.length version >= 5
+                 && String.sub version 0 5 = "HTTP/" -> (
+              match int_of_string_opt code with
+              | Some status ->
+                  let rec headers () =
+                    match reader_line r with
+                    | `Line "" -> ()
+                    | `Line _ -> headers ()
+                    | `Eof -> raise Pre_head_eof
+                  in
+                  headers ();
+                  if status >= 100 && status < 200 then read_status ()
+                  else if status >= 200 && status < 300 then
+                    Ok r.buf
+                  else
+                    Error
+                      (Printf.sprintf
+                         "HTTP CONNECT failed with status %d" status)
+              | None -> Error "invalid proxy response")
+          | _ -> Error "invalid proxy response")
+    in
+    read_status ()
+  with
+  | Pre_head_eof -> Error "invalid proxy response"
+  | Unix.Unix_error (err, _, _) -> Error (Unix.error_message err)
+
 (* openssl s_client arguments: verification always on,
    trust from the custom-CA selection (CODEX_CA_CERTIFICATE
    wins over SSL_CERT_FILE; SSL_CERT_DIR as -CApath), TLS
-   1.2 floor and a rustls-shaped offer (AEAD ciphersuites,
-   ECDHE+AEAD TLS 1.2 ciphers, X25519/P-256/P-384). *)
-let openssl_args ~host ~port ~route ~alpn ~client_identity =
+   1.2 floor and a rustls-shaped offer. Cipher/sigalg order
+   follows the oracle ClientHello (pass 8 capture:
+   AES256-GCM, AES128-GCM, CHACHA20 suites; sigalgs
+   ecdsa384/256/521, ed25519, rsa-pss 512/384/256,
+   rsa-pkcs1 512/384/256; the trailing rsa-pss-pss trio has
+   no OpenSSL 3.0 spelling). -no_etm drops the
+   encrypt_then_mac extension rustls does not send; -status
+   adds the status_request extension rustls does send.
+   [connect_host]/[connect_port] is where the helper dials
+   (the origin directly, or the loopback relay into a proxy
+   tunnel); SNI and hostname/IP verification always name the
+   origin [host]. *)
+let openssl_args ~host ~connect_host ~connect_port ~alpn
+    ~client_identity =
   let trust =
     match H.selected_ca_file () with
     | Some (path, _) -> [ "-CAfile"; path ]
@@ -407,17 +552,6 @@ let openssl_args ~host ~port ~route ~alpn ~client_identity =
         match Sys.getenv_opt "SSL_CERT_DIR" with
         | Some dir when dir <> "" -> [ "-CApath"; dir ]
         | _ -> [])
-  in
-  let proxy =
-    match route with
-    | Direct -> []
-    | Http_proxy proxy ->
-        let proxy_host = Option.value proxy.H.host ~default:"" in
-        let proxy_port = Option.value proxy.H.port ~default:80 in
-        [
-          "-proxy";
-          Printf.sprintf "%s:%d" proxy_host proxy_port;
-        ]
   in
   let server_name =
     if is_ip_literal host then [ "-noservername" ]
@@ -430,9 +564,9 @@ let openssl_args ~host ~port ~route ~alpn ~client_identity =
   [
     "s_client";
     "-connect";
-    Printf.sprintf "%s:%d" host port;
+    Printf.sprintf "%s:%d" connect_host connect_port;
   ]
-  @ proxy @ server_name
+  @ server_name
   @ [ "-verify_return_error"; "-verify_quiet" ]
   @ verify_name
   @ [
@@ -442,15 +576,21 @@ let openssl_args ~host ~port ~route ~alpn ~client_identity =
       "-ign_eof";
       "-min_protocol";
       "TLSv1.2";
+      "-no_etm";
+      "-status";
       "-ciphersuites";
-      "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:\
+      "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256:\
        TLS_CHACHA20_POLY1305_SHA256";
       "-cipher";
-      "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:\
-       ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:\
-       ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305";
+      "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-GCM-SHA256:\
+       ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-AES256-GCM-SHA384:\
+       ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-CHACHA20-POLY1305";
       "-curves";
       "X25519:P-256:P-384";
+      "-sigalgs";
+      "ECDSA+SHA384:ECDSA+SHA256:ECDSA+SHA512:ed25519:\
+       RSA-PSS+SHA512:RSA-PSS+SHA384:RSA-PSS+SHA256:RSA+SHA512:\
+       RSA+SHA384:RSA+SHA256";
     ]
   @ trust
   @ (match client_identity with
@@ -458,8 +598,8 @@ let openssl_args ~host ~port ~route ~alpn ~client_identity =
          [ "-cert"; certificate_path; "-key"; key_path ]
      | None -> [])
 
-let openssl_channel ~host ~port ~route ~alpn
-    ?(client_identity = None) () =
+let spawn_openssl ~host ~connect_host ~connect_port ~alpn
+    ~client_identity =
   match Lazy.force openssl_path with
   | None -> raise Connect_failed
   | Some prog ->
@@ -469,7 +609,8 @@ let openssl_channel ~host ~port ~route ~alpn
       List.iter Unix.set_close_on_exec [ stdin_w; stdout_r; stderr_r ];
       let argv =
         Array.of_list
-          (prog :: openssl_args ~host ~port ~route ~alpn
+          (prog
+          :: openssl_args ~host ~connect_host ~connect_port ~alpn
                ~client_identity)
       in
       let pid =
@@ -500,18 +641,143 @@ let openssl_channel ~host ~port ~route ~alpn
             try Unix.close stderr_r with Unix.Unix_error _ -> ())
           ()
       in
+      let closed = ref false in
       {
         read_fd = stdout_r;
         write_fd = stdin_w;
         close =
           (fun () ->
-            (try Unix.close stdin_w with Unix.Unix_error _ -> ());
-            (try Unix.close stdout_r with Unix.Unix_error _ -> ());
-            (try Unix.kill pid Sys.sigkill
-             with Unix.Unix_error _ -> ());
-            try ignore (Unix.waitpid [] pid)
-            with Unix.Unix_error _ -> ());
+            if not !closed then begin
+              closed := true;
+              (try Unix.close stdin_w with Unix.Unix_error _ -> ());
+              (try Unix.close stdout_r with Unix.Unix_error _ -> ());
+              (try Unix.kill pid Sys.sigkill
+               with Unix.Unix_error _ -> ());
+              try ignore (Unix.waitpid [] pid)
+              with Unix.Unix_error _ -> ()
+            end);
       }
+
+(* Pump bytes between the origin helper (via a loopback
+   listener it dials) and an established proxy tunnel.
+   [leftover] bytes read past the CONNECT head enter the
+   origin stream first. *)
+let relay_openssl ~host ~alpn ~client_identity ~upstream ~leftover =
+  let listener =
+    Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0
+  in
+  Unix.setsockopt listener Unix.SO_REUSEADDR true;
+  Unix.bind listener (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+  Unix.listen listener 1;
+  let relay_port =
+    match Unix.getsockname listener with
+    | Unix.ADDR_INET (_, port) -> port
+    | _ -> raise Connect_failed
+  in
+  let helper =
+    try
+      spawn_openssl ~host ~connect_host:"127.0.0.1"
+        ~connect_port:relay_port ~alpn ~client_identity
+    with e ->
+      (try Unix.close listener with Unix.Unix_error _ -> ());
+      upstream.close ();
+      raise e
+  in
+  let accepted =
+    try
+      let fd, _ = Unix.accept listener in
+      fd
+    with Unix.Unix_error _ ->
+      (try Unix.close listener with Unix.Unix_error _ -> ());
+      helper.close ();
+      upstream.close ();
+      raise Connect_failed
+  in
+  (try Unix.close listener with Unix.Unix_error _ -> ());
+  let closed = ref false in
+  let pump ~from_fd ~to_fd ~initial =
+    Thread.create
+      (fun () ->
+        (try
+           if initial <> "" && not !closed then
+             write_all to_fd initial;
+           let chunk = Bytes.create 16384 in
+           let rec go () =
+             match Unix.read from_fd chunk 0 (Bytes.length chunk) with
+             | 0 -> ()
+             | n ->
+                 if not !closed then
+                   write_all to_fd (Bytes.sub_string chunk 0 n);
+                 go ()
+           in
+           go ()
+         with Unix.Unix_error _ -> ());
+        (* propagate half-close so the peer sees EOF *)
+        try Unix.shutdown to_fd Unix.SHUTDOWN_SEND
+        with Unix.Unix_error _ -> ())
+      ()
+  in
+  let to_origin =
+    pump ~from_fd:upstream.read_fd ~to_fd:accepted ~initial:leftover
+  in
+  let to_upstream =
+    pump ~from_fd:accepted ~to_fd:upstream.write_fd ~initial:""
+  in
+  {
+    read_fd = helper.read_fd;
+    write_fd = helper.write_fd;
+    close =
+      (fun () ->
+        if not !closed then begin
+          closed := true;
+          (try Unix.shutdown accepted Unix.SHUTDOWN_ALL
+           with Unix.Unix_error _ -> ());
+          upstream.close ();
+          helper.close ();
+          (try Thread.join to_origin with _ -> ());
+          (try Thread.join to_upstream with _ -> ());
+          try Unix.close accepted with Unix.Unix_error _ -> ()
+        end);
+  }
+
+(* TLS channel to [host]:[port], direct or through a proxy
+   tunnel. For an https proxy the tunnel itself runs inside
+   a TLS channel to the proxy (ALPN http/1.1, verified
+   against the proxy host, custom-CA selection shared). *)
+let rec openssl_channel ~host ~port ~route ~alpn
+    ?(client_identity = None) () =
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  match route with
+  | Direct ->
+      spawn_openssl ~host ~connect_host:host ~connect_port:port ~alpn
+        ~client_identity
+  | Http_proxy proxy ->
+      let proxy_host = Option.value proxy.H.host ~default:"" in
+      let proxy_port = Option.value proxy.H.port ~default:80 in
+      let upstream =
+        socket_channel (connect_tcp ~host:proxy_host ~port:proxy_port)
+      in
+      (match proxy_connect upstream ~host ~port proxy with
+       | Ok leftover ->
+           relay_openssl ~host ~alpn ~client_identity ~upstream
+             ~leftover
+       | Error message ->
+           upstream.close ();
+           raise (Proxy_connect_failed message))
+  | Https_proxy proxy ->
+      let proxy_host = Option.value proxy.H.host ~default:"" in
+      let proxy_port = Option.value proxy.H.port ~default:443 in
+      let upstream =
+        openssl_channel ~host:proxy_host ~port:proxy_port
+          ~route:Direct ~alpn:"http/1.1" ()
+      in
+      (match proxy_connect upstream ~host ~port proxy with
+       | Ok leftover ->
+           relay_openssl ~host ~alpn ~client_identity ~upstream
+             ~leftover
+       | Error message ->
+           upstream.close ();
+           raise (Proxy_connect_failed message))
 
 (* After offering [h2; http/1.1], an h2 server speaks first
    (its SETTINGS frame is the server connection preface).
@@ -812,16 +1078,7 @@ let send_streaming_idle ~idle_timeout_ms ~activity ~fallback req
                     connect_tcp ~host:proxy_host ~port:proxy_port
                   in
                   let channel = socket_channel fd in
-                  let proxy_auth =
-                    if proxy.H.username = "" then None
-                    else
-                      Some
-                        (Codex_age.b64_encode_padded
-                           (proxy.H.username
-                           ^ ":"
-                           ^ Option.value proxy.H.password
-                               ~default:""))
-                  in
+                  let proxy_auth = proxy_auth_value proxy in
                   Fun.protect ~finally:channel.close (fun () ->
                       exchange_http11 channel ~initial_buf:""
                         ~idle_timeout_s ~activity
@@ -830,6 +1087,32 @@ let send_streaming_idle ~idle_timeout_ms ~activity ~fallback req
                              ~absolute_target:(Some req.url) req u)
                         ~body:req.body req
                         ~on_head:wrapped_on_head wrapped_on_chunk)
+              | "http", Https_proxy proxy ->
+                  (* reqwest tunnels http targets through an
+                     https proxy too: CONNECT inside the proxy
+                     TLS channel, then plain HTTP in the tunnel *)
+                  let proxy_host =
+                    Option.value proxy.H.host ~default:""
+                  in
+                  let proxy_port =
+                    Option.value proxy.H.port ~default:443
+                  in
+                  let channel =
+                    openssl_channel ~host:proxy_host
+                      ~port:proxy_port ~route:Direct
+                      ~alpn:"http/1.1" ()
+                  in
+                  Fun.protect ~finally:channel.close (fun () ->
+                      match proxy_connect channel ~host ~port proxy with
+                      | Error message ->
+                          raise (Proxy_connect_failed message)
+                      | Ok leftover ->
+                          exchange_http11 channel
+                            ~initial_buf:leftover ~idle_timeout_s
+                            ~activity
+                            ~head:(build_request_head req u)
+                            ~body:req.body req
+                            ~on_head:wrapped_on_head wrapped_on_chunk)
               | "https", _ ->
                   let alpn =
                     match alpn_mode with
@@ -923,7 +1206,7 @@ let send_streaming_idle ~idle_timeout_ms ~activity ~fallback req
       Some
         (try hop req max_redirects Offer_h2 with
         | Idle -> Error Idle_timeout
-        | Connect_failed ->
+        | Connect_failed | Proxy_connect_failed _ ->
             Error (Connection_failed "error sending request")
         | Pre_head_eof ->
             Error (Transport_error "error sending request")
