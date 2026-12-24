@@ -467,6 +467,91 @@ type resolved_file_system_permissions = {
   rfp_glob_scan_max_depth : int option;
 }
 
+(* Host facts for default_read_only_subpaths_for_writable_
+   root (permissions.rs), copy-style from the filesystem-
+   facts host form (later module, cannot be called here):
+   .git dir/file (pointer gitdir first), .agents dir,
+   .codex dir or missing-protected, .aws dir. *)
+let host_is_dir path =
+  match Unix.stat path with
+  | stats -> stats.Unix.st_kind = Unix.S_DIR
+  | exception Unix.Unix_error _ -> false
+
+let host_is_file path =
+  match Unix.stat path with
+  | stats -> stats.Unix.st_kind = Unix.S_REG
+  | exception Unix.Unix_error _ -> false
+
+let host_resolve_gitdir_from_file dot_git =
+  let contents =
+    match open_in_bin dot_git with
+    | ic ->
+        let buf = Buffer.create 256 in
+        (try
+           while true do
+             Buffer.add_channel buf ic 4096
+           done
+         with End_of_file -> ());
+        close_in ic;
+        Some (Buffer.contents buf)
+    | exception Sys_error _ -> None
+  in
+  match contents with
+  | None -> None
+  | Some contents -> (
+      let trimmed = String.trim contents in
+      match String.index_opt trimmed ':' with
+      | Some i when String.trim (String.sub trimmed 0 i) = "gitdir" ->
+          let raw =
+            String.trim
+              (String.sub trimmed (i + 1)
+                 (String.length trimmed - i - 1))
+          in
+          if raw = "" then None
+          else
+            let joined =
+              (* Path::join: absolute replaces the base; a
+                 leading ~ is a literal segment here (home
+                 expansion in from_absolute_path only fires
+                 on a path starting with ~, which the joined
+                 path never does). *)
+              if String.length raw > 0 && raw.[0] = '/' then raw
+              else
+                match Extra.path_parent dot_git with
+                | Some base -> Extra.path_join base raw
+                | None -> raw
+            in
+            let target = Extra.normalize_path joined in
+            if
+              String.length target > 0 && target.[0] = '/'
+              && Sys.file_exists target
+            then Some target
+            else None
+      | _ -> None)
+
+let default_read_only_subpaths_host writable_root
+    protect_missing_dot_codex =
+  let subpaths = ref [] in
+  let push p = subpaths := p :: !subpaths in
+  let top_git = Extra.path_join writable_root ".git" in
+  let git_is_file = host_is_file top_git in
+  if host_is_dir top_git || git_is_file then begin
+    if git_is_file then
+      (match host_resolve_gitdir_from_file top_git with
+       | Some gitdir -> push gitdir
+       | None -> ());
+    push top_git
+  end;
+  let top_agents = Extra.path_join writable_root ".agents" in
+  if host_is_dir top_agents then push top_agents;
+  let top_codex = Extra.path_join writable_root ".codex" in
+  if protect_missing_dot_codex || host_is_dir top_codex then
+    push top_codex;
+  let top_aws = Extra.path_join writable_root ".aws" in
+  if host_is_dir top_aws then push top_aws;
+  dedup_absolute_paths ~normalize_effective:false
+    (List.rev !subpaths)
+
 (* resolve_roots (enforcement.rs) over the round-2 engine:
    full-disk read+write short-circuits with empty root lists;
    readable roots are withheld under full-disk read, writable
@@ -474,11 +559,14 @@ type resolved_file_system_permissions = {
    join the writable set; unreadable roots are always
    reported (explicit denials survive a matcher failure);
    unassigned reads are readable roots outside every writable
-   mount, returned for the Linux-mounts caller. Protected
-   metadata subpaths of each writable root are the
-   .git/.agents/.codex/.aws children that are not themselves
-   writable (round-2 get_writable_roots shape), with the
-   projection applied to the root spelling. *)
+   mount, returned for the Linux-mounts caller. Fix round
+   15: read_only_subpaths are the existence-based
+   default_read_only_subpaths (explicit resolved entries
+   filtered, narrower explicit non-write carveouts added,
+   dedup keep-first) and protected_metadata_names are
+   matcher-based (name protected iff every spelling of
+   root/name is not writable); the round-2 shape conflated
+   both as all four metadata children. *)
 let resolve_roots ctx (policy : Models.file_system_sandbox_policy) resolution =
   let projection = root_resolution_projection resolution in
   let scratch = root_resolution_scratch resolution in
@@ -514,21 +602,63 @@ let resolve_roots ctx (policy : Models.file_system_sandbox_policy) resolution =
       let writable_roots, unassigned_reads =
         if has_full_write then ([], [])
         else
+          let effective_cwd =
+            projection_resolve_writable_path projection ctx.Extra.ctx_cwd
+          in
           let roots =
             Extra.get_writable_roots ctx policy
-            |> List.map (fun (root, read_only_subpaths) ->
+            |> List.map (fun (root, _round2_subpaths) ->
+                   let projected =
+                     projection_resolve_writable_path projection root
+                   in
+                   let names, subpaths =
+                     if projection = Projection_pre_sandbox_executable
+                     then ([], [])
+                     else
+                       let names =
+                         List.filter
+                           (fun name ->
+                             not
+                               (Extra.can_write_path ctx policy
+                                  (Extra.path_join projected name))
+                             && not
+                                  (Extra.can_write_path ctx policy
+                                     (Extra.path_join root name)))
+                           Extra.protected_metadata_path_names_full
+                       in
+                       let defaults =
+                         default_read_only_subpaths_host projected
+                           (effective_cwd = projected)
+                         |> List.filter (fun path ->
+                                not
+                                  (List.exists
+                                     (fun (entry_path, _) ->
+                                       entry_path = path)
+                                     entries))
+                       in
+                       let carveouts =
+                         List.filter_map
+                           (fun (entry_path, access) ->
+                             if
+                               Models.access_can_write access
+                               || entry_path = projected
+                               || not
+                                    (Extra.path_starts_with entry_path
+                                       projected)
+                             then None
+                             else Some entry_path)
+                           entries
+                       in
+                       ( names,
+                         dedup_absolute_paths
+                           ~normalize_effective:false
+                           (defaults @ carveouts) )
+                   in
                    {
-                     wr_root =
-                       projection_resolve_writable_path projection root;
-                     wr_read_only_subpaths = read_only_subpaths;
+                     wr_root = projected;
+                     wr_read_only_subpaths = subpaths;
                      wr_protected_entries = [];
-                     wr_protected_metadata_names =
-                       List.filter
-                         (fun name ->
-                           List.mem
-                             (Extra.path_join root name)
-                             read_only_subpaths)
-                         Extra.protected_metadata_path_names_full;
+                     wr_protected_metadata_names = names;
                    })
           in
           let roots =

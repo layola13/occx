@@ -2087,6 +2087,15 @@ let () =
              live_legacy_sandbox_policy =
                Some (Cfg.Read_only { network_access = false });
              live_effort = None;
+             live_approvals_reviewer = None;
+             live_active_permission_profile = None;
+             live_comp_hash = None;
+             live_collaboration_mode = None;
+             live_multi_agent_version = None;
+             live_realtime_active = None;
+             live_cyber_access_program = None;
+             live_disabled_plugin_ids = None;
+             live_direct_only_tool_namespaces = None;
              live_model_context_window = Some 258400L;
              live_turn_trigger = Some "exec";
              live_started_at_ms = 10000L;
@@ -2120,6 +2129,7 @@ let () =
                    phase = Some Models.Phase_final_answer;
                    passthrough = None } ]
            ~agent_text:"hi" ~usage:(Some usage)
+           ~turn_token_usage:None ~thread_token_usage:None
            ~response_id:(Some "resp1") ~completed_at_ms:11000L
            ~first_token_at_ms:(Some 10420L)
        in
@@ -2183,6 +2193,234 @@ let () =
         (policy
            [ Models.fs_entry (Models.Fs_path "/work") Models.Access_read ])
       = Ok None));
+  (* Fix round 15 pinned cases (lion: pin before fix).
+     Cluster A request/rollout supply: assign_missing_item_id
+     replaces null/empty ids (session/mod.rs is_none_or
+     empty); world_state state is a BTreeMap (duplicate
+     section keys last-wins, one entry); prepare plan
+     turn_context is the persisted context_item_with_mode
+     shape (permission_profile required, reviewer/disabled/
+     summary/multi-agent/realtime present). *)
+  (let module Assembly =
+     Codex_protocol.Codex_request_input_assembly
+   in
+   let stamped =
+     Assembly.stamp_request_input_ids_entry
+       [ J.Object
+           [ ("type", J.String "message"); ("id", J.Null);
+             ("role", J.String "user") ];
+         J.Object
+           [ ("type", J.String "function_call");
+             ("id", J.String ""); ("name", J.String "f") ];
+         J.Object
+           [ ("type", J.String "message");
+             ("id", J.String "msg_keep"); ("role", J.String "user") ];
+         J.Object [ ("type", J.String "configuration_update") ] ]
+   in
+   let id_of item = J.opt_string item "id" in
+   check "stamp replaces null and empty ids"
+     (match stamped with
+      | [ a; b; c; d ] ->
+          (match (id_of a, id_of b) with
+           | Some x, Some y ->
+               contains x "msg_" && contains y "fc_"
+           | _ -> false)
+          && id_of c = Some "msg_keep"
+          && J.find "id" d = None
+      | _ -> false);
+   let world =
+     Entry.world_state_item_entry ~full:true
+       [ ("model", J.String "a"); ("model", J.String "b") ]
+   in
+   check "world state duplicate section last wins"
+     (List.filter (fun (k, _) -> k = "model") world.Proto.state
+      = [ ("model", J.String "b") ]));
+  (let module Supply = Codex_protocol.Codex_exec_turn_supply in
+   let plan =
+     Supply.prepare_exec_turn_entry
+       { Supply.live_turn_id = "turn1";
+         live_root_turn_id = None;
+         live_client_turn_id = None;
+         live_developer_sections = [];
+         live_environment_context = None;
+         live_prompt_items = [];
+         live_world_sections = None;
+         live_cwd = "/work";
+         live_model = "m";
+         live_approval_policy = Cfg.On_request;
+         live_permission_profile = None;
+         live_legacy_sandbox_policy =
+           Some (Cfg.Read_only { network_access = false });
+         live_effort = None;
+             live_approvals_reviewer = None;
+             live_active_permission_profile = None;
+             live_comp_hash = None;
+             live_collaboration_mode = None;
+             live_multi_agent_version = None;
+             live_realtime_active = None;
+             live_cyber_access_program = None;
+             live_disabled_plugin_ids = None;
+             live_direct_only_tool_namespaces = None;
+         live_model_context_window = None;
+         live_turn_trigger = Some "exec";
+         live_started_at_ms = 10000L;
+         live_request_tools = [];
+         live_request_user_input_enabled = false;
+         live_request_user_input_description = "" }
+   in
+   let context = plan.Supply.plan_turn_context in
+   (* record: empty output items with agent text still
+      persists the assistant message; cumulative turn/thread
+      usage distinct from per-response usage. *)
+   let home2 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-r15-rec-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home2 0o755 with Unix.Unix_error _ -> ());
+   (match
+      Supply.exec_session_entry ~codex_home:home2
+        { Supply.session_thread_id =
+            "01900000-0000-7000-8000-0000000000aa";
+          session_cwd = home2;
+          session_model_provider = "mock";
+          session_originator = "codex_cli_rs";
+          session_source = Proto.Source_cli;
+          session_ephemeral = false;
+          session_cli_version = "0.0.0";
+          session_base_instructions_text = Some "base" }
+    with
+    | Error _ -> check "exec record empty output agent item" false
+    | Ok recorder ->
+        let usage : Proto.token_usage =
+          { Proto.input_tokens = 1L; cached_input_tokens = 0L;
+            cache_write_input_tokens = 0L; output_tokens = 1L;
+            reasoning_output_tokens = 0L; total_tokens = 2L }
+        in
+        let cumulative = { usage with Proto.total_tokens = 99L } in
+        let recorded =
+          Supply.record_exec_turn_entry recorder plan
+            ~output_items:[] ~agent_text:"hi" ~usage:(Some usage)
+            ~turn_token_usage:(Some cumulative)
+            ~thread_token_usage:(Some cumulative)
+            ~response_id:(Some "resp1") ~completed_at_ms:11000L
+            ~first_token_at_ms:None
+        in
+        let path = Entry.recorder_path recorder in
+        ignore (Entry.recorder_close recorder);
+        let contents =
+          let ic = open_in_bin path in
+          let buf = Buffer.create 4096 in
+          (try
+             while true do
+               Buffer.add_channel buf ic 4096
+             done
+           with End_of_file -> ());
+          close_in ic;
+          Buffer.contents buf
+        in
+        check "exec record empty output agent item"
+          (recorded = Ok ()
+           && contains contents "\"role\":\"assistant\""
+           && contains contents "\"total_tokens\":99"));
+   check "exec plan turn context persisted shape"
+     (context.Proto.permission_profile <> None
+      && context.Proto.approvals_reviewer = Some Cfg.Reviewer_user
+      && context.Proto.disabled_plugin_ids = Some []
+      && context.Proto.summary = Some Cfg.Summary_none
+      && context.Proto.multi_agent_version
+         = Some Proto.Multi_disabled
+      && context.Proto.realtime_active = Some false));
+  (* Cluster B protected/matcher: writable root
+     read_only_subpaths are the existence-based
+     default_read_only_subpaths (missing .git/.agents/.aws
+     absent, .codex protected for the cwd root), while
+     protected_metadata_names are matcher-based (every
+     metadata name not writable); an explicit write entry
+     for root/.git removes .git from both. *)
+  (let module Enforcement =
+     Codex_protocol.Codex_permissions_enforcement
+   in
+   let module Aux = Codex_protocol.Codex_protocol_auxiliary_types in
+   let root =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-r15-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir root 0o755 with Unix.Unix_error _ -> ());
+   let ctx : Aux.policy_context =
+     { Aux.ctx_cwd = root;
+       ctx_workspace_roots = [ root ];
+       ctx_user_home_dir = Some "/home/u";
+       ctx_temporary_directories = Some [] }
+   in
+   let resolve entries =
+     match
+       Enforcement.resolve_for_enforcement ctx
+         (Models.fs_policy_restricted entries)
+         Enforcement.Projection_native
+     with
+     | Ok resolved -> resolved.Enforcement.rfp_writable_roots
+     | Error _ -> []
+   in
+   let write path =
+     Models.fs_entry (Models.Fs_path path) Models.Access_write
+   in
+   check "writable root subpaths existence based names matcher"
+     (match resolve [ write root ] with
+      | [ r ] ->
+          r.Enforcement.wr_read_only_subpaths
+          = [ Filename.concat root ".codex" ]
+          && r.Enforcement.wr_protected_metadata_names
+             = [ ".git"; ".agents"; ".codex"; ".aws" ]
+      | _ -> false);
+   check "writable root explicit git write unprotects"
+     (match
+        resolve [ write root; write (Filename.concat root ".git") ]
+      with
+      | roots ->
+          List.exists
+            (fun r ->
+              r.Enforcement.wr_root = root
+              && not
+                   (List.mem ".git"
+                      r.Enforcement.wr_protected_metadata_names)
+              && not
+                   (List.mem (Filename.concat root ".git")
+                      r.Enforcement.wr_read_only_subpaths))
+            roots));
+  (* Cluster C generate: prettier spawn errors classify
+     ENOENT vs EACCES (directory / non-executable file)
+     with upstream anyhow context + io error wording;
+     parent creation failure is Failed to create, not
+     Failed to write. *)
+  (let base =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-r15-gen-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir base 0o755 with Unix.Unix_error _ -> ());
+   let out_dir = Filename.concat base "out" in
+   check "generate prettier directory is permission denied"
+     (match
+        Entry.generate_dispatch_entry ~kind:"generate-ts"
+          ~out_dir ~experimental:false ~prettier:(Some base)
+      with
+      | Error msg ->
+          contains msg "Failed to invoke Prettier at"
+          && contains msg "Permission denied (os error 13)"
+      | Ok _ -> false);
+   let blocker = Filename.concat base "blocker" in
+   let oc = open_out_bin blocker in
+   output_string oc "x";
+   close_out oc;
+   check "generate parent creation error wording"
+     (match
+        Entry.generate_dispatch_entry ~kind:"generate-json-schema"
+          ~out_dir:(Filename.concat blocker "out")
+          ~experimental:false ~prettier:None
+      with
+      | Error msg ->
+          contains msg "Failed to create"
+          && contains msg "Not a directory (os error 20)"
+      | Ok _ -> false));
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

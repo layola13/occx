@@ -40,11 +40,18 @@ let request_item_id_prefix = function
   | "compaction" | "context_compaction" -> Some "cmp"
   | _ -> None
 
+(* assign_missing_item_id (core session/mod.rs): an id that
+   is absent, null or empty is (re)allocated; a non-empty
+   supplied id is preserved (fix round 15: null/empty ids
+   from root JSON previously passed through unstamped). *)
 let stamp_request_input_ids_entry input =
   List.map
     (fun item ->
       match item with
-      | J.Object fields when J.find "id" item = None -> (
+      | J.Object fields
+        when (match J.find "id" item with
+              | None | Some J.Null | Some (J.String "") -> true
+              | Some _ -> false) -> (
           match
             Option.bind (J.opt_string item "type")
               request_item_id_prefix
@@ -56,12 +63,20 @@ let stamp_request_input_ids_entry input =
                 ( "id",
                   J.String (prefix ^ "_" ^ Codex_ids.new_uuid_v7 ()) )
               in
-              let rec insert = function
-                | [] -> [ id ]
-                | ("type", _) as field :: rest -> field :: id :: rest
-                | field :: rest -> field :: insert rest
-              in
-              J.Object (insert fields))
+              if List.mem_assoc "id" fields then
+                J.Object
+                  (List.map
+                     (fun (key, value) ->
+                       if key = "id" then id else (key, value))
+                     fields)
+              else
+                let rec insert = function
+                  | [] -> [ id ]
+                  | ("type", _) as field :: rest ->
+                      field :: id :: rest
+                  | field :: rest -> field :: insert rest
+                in
+                J.Object (insert fields))
       | other -> other)
     input
 

@@ -534,7 +534,8 @@ let is_prompt_item = function
 
 let with_message_id item =
   match item with
-  | Models.Message ({ id = None; _ } as m) ->
+  | Models.Message ({ id = None; _ } as m)
+  | Models.Message ({ id = Some ""; _ } as m) ->
       Models.Message
         { m with id = Some ("msg_" ^ Codex_ids.new_uuid_v7 ()) }
   | other -> other
@@ -1300,15 +1301,37 @@ let write_precomputed_export ~out_dir (path, contents) =
   | Error _ as e -> e
   | Ok relative ->
       let full = Filename.concat out_dir relative in
-      (try
-         Rollout.mkdir_p (Filename.dirname full);
-         let oc = open_out_bin full in
-         output_string oc contents;
-         close_out oc;
-         Ok full
-       with Sys_error message ->
-         Error
-           (Printf.sprintf "Failed to write %s: %s" full message))
+      let parent = Filename.dirname full in
+      (match Codex_generate_export_io.create_dir_all parent with
+       | Error err ->
+           Error
+             (Printf.sprintf "Failed to create %s: %s" parent
+                (Codex_generate_export_io.io_error_display err))
+       | Ok () -> (
+           try
+             let oc = open_out_bin full in
+             output_string oc contents;
+             close_out oc;
+             Ok full
+           with
+           | Sys_error _ -> (
+               (* recover the errno class from a stat/access
+                  probe; wording stays upstream-shaped *)
+               let err =
+                 match Unix.stat full with
+                 | stats ->
+                     if stats.Unix.st_kind = Unix.S_DIR then
+                       Unix.EISDIR
+                     else Unix.EACCES
+                 | exception Unix.Unix_error (err, _, _) -> err
+               in
+               Error
+                 (Printf.sprintf "Failed to write %s: %s" full
+                    (Codex_generate_export_io.io_error_display err)))
+           | Unix.Unix_error (err, _, _) ->
+               Error
+                 (Printf.sprintf "Failed to write %s: %s" full
+                    (Codex_generate_export_io.io_error_display err))))
 
 let write_precomputed_tree ~out_dir files =
   let rec go written = function
@@ -1347,9 +1370,6 @@ let trim_trailing_line_whitespace content =
   go 0;
   Buffer.contents buf
 
-let shell_quote text =
-  "'" ^ String.concat "'\\''" (String.split_on_char '\'' text) ^ "'"
-
 let generate_ts_entry ~out_dir ~experimental ~generate_indices
     ~ensure_headers ~prettier =
   match precomputed_exports_entry ~experimental with
@@ -1385,32 +1405,8 @@ let generate_ts_entry ~out_dir ~experimental ~generate_indices
            let prettier_result =
              match prettier with
              | Some prettier_bin when written <> [] ->
-                 if
-                   not
-                     (Sys.file_exists prettier_bin
-                      && (try
-                            Unix.access prettier_bin [ Unix.X_OK ];
-                            true
-                          with Unix.Unix_error _ -> false))
-                 then
-                   Error
-                     (Printf.sprintf
-                        "Failed to invoke Prettier at %s: No such                          file or directory (os error 2)"
-                        prettier_bin)
-                 else
-                 let command =
-                   String.concat " "
-                     (shell_quote prettier_bin
-                      :: "--write" :: "--log-level" :: "warn"
-                      :: List.map shell_quote written)
-                 in
-                 let status = Sys.command command in
-                 if status = 0 then Ok ()
-                 else
-                   Error
-                     (Printf.sprintf
-                        "Prettier failed with status exit status: %d"
-                        status)
+                 Codex_generate_export_io.run_prettier_entry
+                   ~prettier_bin written
              | _ -> Ok ()
            in
            (match prettier_result with
@@ -1957,10 +1953,13 @@ let world_state_item_entry ~full sections =
       ("plugins_instructions", J.Bool false);
       ("realtime", J.obj [ ("active", J.some (J.Bool false)) ]) ]
   in
+  (* BTreeMap state (fix round 15): duplicate section keys
+     collapse last-wins to one entry, defaults included. *)
   let merged =
-    defaults
-    |> List.filter (fun (key, _) -> not (List.mem_assoc key sections))
-    |> List.append sections
+    List.fold_left
+      (fun acc (key, value) ->
+        (key, value) :: List.remove_assoc key acc)
+      [] (defaults @ sections)
     |> List.sort (fun (a, _) (b, _) -> String.compare a b)
   in
   { Proto.full; state = merged }

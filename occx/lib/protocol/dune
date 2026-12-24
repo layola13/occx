@@ -106,6 +106,7 @@
   codex_request_user_input_tool_spec
   codex_request_input_assembly
   codex_turn_record_defaults
+  codex_generate_export_io
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry))

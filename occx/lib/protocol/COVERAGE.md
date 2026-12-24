@@ -5010,3 +5010,100 @@ coordinator-maintained.
   rollout initial/world/settings root inputs, live
   notifications, generate consumption, modelled-byte
   long tail (IDNA/pydantic/chardet detector).
+
+## Fix round 15 (T2 protocol, pass 16 probe)
+- Frozen list: pass 15 protocol true-diff 71 (largest
+  cluster), registry 363. Only frozen clusters fixed;
+  new deep-scan findings registered #363-#365 (all
+  consistent after fix, classified new coverage, no
+  recurrence of a flipped verdict).
+- Pass 16 probes (binary rebuilt in
+  ~/.cache/occx-build-protocol-r15 at a920e208 + this
+  round's protocol edits + parallel tracks' in-progress
+  fix15 edits; isolated CODEX_HOME under
+  ~/.cache/pass16-protocol, mock SSE oracle 19001 /
+  occx 19002, dummy env key): exec request input 4 = 4
+  (message ids still absent occx), tools flattened
+  13 = 13 (message_user.request_user_input + goals
+  namespace = source shape, drift #344/#353),
+  client_metadata = oracle key set + originator (drift
+  #343); rollout 10 vs oracle 14 (initial developer/
+  user-context items, world_state, thread_settings_
+  applied still missing; session_meta base_instructions
+  null #350, task_started trigger/context null #351,
+  turn_context missing permission_profile/active/
+  multi_agent/realtime); threads row model null,
+  approval on-request vs oracle never/gpt-mock,
+  history.jsonl still written (#345); generate-ts 875
+  vs oracle 748 (source-newer archive), generate-json-
+  schema 333 vs 318, generate-internal-json-schema
+  still not-yet-implemented in binary (0 vs 1, #348);
+  login status Not logged in exit 1 = oracle. Remaining
+  binary gaps are root/appserver/provider consumption,
+  not protocol bodies.
+- Cluster A request/rollout supply (#365): stamp
+  replaces null/empty ids (assign_missing_item_id
+  is_none_or empty; was absent-only), with_message_id
+  empty-id arm; world_state duplicate section keys
+  collapse BTreeMap last-wins; prepare plan turn_context
+  is the persisted context_item_with_mode shape (legacy
+  policy normalized to required permission_profile at
+  prepare time, reviewer/disabled/summary/multi-agent/
+  realtime present; new live_* fields for reviewer,
+  active profile, comp_hash, collaboration, multi-agent,
+  realtime, cyber, disabled plugins, direct-only
+  namespaces, None = construction default); record
+  synthesizes assistant item for empty output with agent
+  text, cumulative turn/thread usage explicit fields.
+- Cluster B protected/matcher (#363): resolve_roots
+  writable-root read_only_subpaths are existence-based
+  default_read_only_subpaths (explicit entries filtered,
+  narrower non-write carveouts added, .codex missing-
+  protected only for cwd root) and protected_metadata_
+  names matcher-based; round-2 shape conflated both as
+  all four metadata children. Gitdir pointer Path::join
+  exact in all three forms (absolute replaces base, ~
+  literal after join; host form concatenated absolute
+  targets, probe form expanded ~). Compatibility:
+  preserve-temp HashSet dedup, cwd_abs normalized
+  filter, TMPDIR normalized, slash-tmp existence.
+- Cluster C generate (#364): io error Display
+  "{strerror} (os error N)", Failed to create {parent}
+  vs Failed to write {path} split (mkdir Unix_error
+  previously escaped uncaught), Prettier true spawn
+  (PATH search, ENOENT vs EACCES for directory/non-
+  executable, ExitStatus exit/signal Display; shell
+  route collapsed signals, invoke literal was broken).
+  IO helpers split to codex_generate_export_io (131
+  lines) keeping binary entry under 2000.
+- Pinned before fix: 7 new selfcheck cases, 5 FAIL +
+  1 uncaught Unix_error + 1 already passing (explicit
+  .git write unprotects); plus record empty-output/
+  cumulative case. Selfcheck 152 -> 160, all pass
+  (TMPDIR on tmpfs; compress-rollout check passes, no
+  environmental failure reproduced this round). No
+  consistent-to-true regression in selfcheck.
+- Verdicts 363 -> 366: consistent 265 (+new #363/
+  #364/#365, no flips -- verdicts not flipped ahead of
+  consumption), drift 20, true 71 (unchanged), blocked
+  10. Density down: #39/#42/#58 22->18, #4 18->15,
+  #35 15->12, #229/#230 15->10, #233 12->8, #2/#5/#223
+  10->8, #350/#351 8->6, #348 8->6, #12 6->5, #7 5->4,
+  #334 3->2. Remaining true cluster: host-probe
+  consumption (#298/#307/#310 35, #311 30, #308/#309
+  25), zstd modelled bytes (#9 28), request/rollout
+  root consumption (#39/#42/#58 18, #4 15), image
+  pixel codec (#241 18), live notifications, generate
+  consumption, modelled-byte long tail.
+- Root supply pending flip (protocol entry ready,
+  root/appserver/provider/sandbox wiring decides):
+  exec_session_entry / prepare_exec_turn_entry /
+  record_exec_turn_entry three-call contract (new live_*
+  context fields + cumulative usage fields explicit;
+  base_instructions text, permission profile or legacy
+  policy, catalog window, trigger "exec", first-token
+  instant root-owned; stop history.jsonl append #345),
+  generate_dispatch_entry, stamp/assemble entries,
+  thread_list/find filesystem entries, host fact
+  entries, live notification/projection entries, image
+  loader entries.

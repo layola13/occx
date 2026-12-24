@@ -640,7 +640,15 @@ let read_gitdir_pointer path =
                   Some
                     (Printf.sprintf
                        "Unable to resolve parent directory for %s." path) )
-            | Some base -> (Ok (Some (Aux.path_join base raw)), None))
+            | Some base ->
+                (* Path::join: absolute raw replaces base
+                   (fix round 15: path_join concatenated). *)
+                ( Ok
+                    (Some
+                       (if String.length raw > 0 && raw.[0] = '/'
+                        then raw
+                        else Aux.path_join base raw)),
+                  None ))
       | _ -> mismatch)
 
 (* resolve_gitdir_from_file: pointer target absolutized and

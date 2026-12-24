@@ -62,6 +62,14 @@
       Without permission_profile AND legacy_sandbox_policy
       the thread_settings_applied event cannot be derived
       (protocol invents no profile); config owns that value.
+      Fix round 15: live_* also carries the
+      context_item_with_mode fields (approvals reviewer,
+      active profile, comp_hash, collaboration mode,
+      multi-agent version, realtime, cyber program,
+      disabled plugins, direct-only namespaces); None takes
+      the construction default, plan_turn_context is the
+      persisted shape (legacy policy normalized to
+      permission_profile at prepare time).
 
    3. After the turn, one record call replaces
       Codex_session.record_turn's hand-built
@@ -137,6 +145,22 @@ type exec_turn_live_inputs = {
   live_permission_profile : Models.permission_profile option;
   live_legacy_sandbox_policy : Cfg.sandbox_policy option;
   live_effort : Cfg.reasoning_effort option;
+  (* context_item_with_mode live fields (fix round 15):
+     root/config/catalog-owned values the persisted
+     turn_context always carries; None takes the upstream
+     construction default where one exists (reviewer user,
+     disabled plugins [], multi-agent disabled, realtime
+     false), never an invented live value. *)
+  live_approvals_reviewer : Cfg.approvals_reviewer option;
+  live_active_permission_profile :
+    Models.active_permission_profile option;
+  live_comp_hash : string option;
+  live_collaboration_mode : Cfg.collaboration_mode option;
+  live_multi_agent_version : Proto.multi_agent_version option;
+  live_realtime_active : bool option;
+  live_cyber_access_program : Proto.cyber_access_program option;
+  live_disabled_plugin_ids : string list option;
+  live_direct_only_tool_namespaces : string list option;
   live_model_context_window : int64 option;
   live_turn_trigger : string option;
   live_started_at_ms : int64;
@@ -182,25 +206,53 @@ let prepare_exec_turn_entry live =
       (fun sections -> Entry.world_state_item_entry ~full:true sections)
       live.live_world_sections
   in
+  (* Persisted shape at prepare time (fix round 15): the
+     plan context is context_item_with_mode's output, not a
+     sparse draft record synthesis later repairs -- a
+     legacy-only policy normalizes to the required
+     permission_profile here, and the always-present
+     reviewer/disabled/summary/multi-agent/realtime fields
+     carry their construction defaults. *)
+  let permission_profile =
+    match
+      (live.live_permission_profile, live.live_legacy_sandbox_policy)
+    with
+    | Some _ as profile, _ -> profile
+    | None, Some legacy ->
+        Some
+          (Proto.permission_profile_of_legacy_sandbox_policy
+             ~cwd:live.live_cwd legacy)
+    | None, None -> None
+  in
   let turn_context : Proto.turn_context_item =
     { Proto.turn_id = Some live.live_turn_id;
       root_turn_id = Some root_turn_id;
-      direct_only_tool_namespaces = None;
-      disabled_plugin_ids = None;
+      direct_only_tool_namespaces =
+        live.live_direct_only_tool_namespaces;
+      disabled_plugin_ids =
+        Some (Option.value live.live_disabled_plugin_ids ~default:[]);
       cwd = live.live_cwd;
       approval_policy = live.live_approval_policy;
-      approvals_reviewer = None;
-      permission_profile = live.live_permission_profile;
+      approvals_reviewer =
+        Some
+          (Option.value live.live_approvals_reviewer
+             ~default:Cfg.Reviewer_user);
+      permission_profile;
       legacy_sandbox_policy = live.live_legacy_sandbox_policy;
-      active_permission_profile = None;
+      active_permission_profile =
+        live.live_active_permission_profile;
       model = live.live_model;
-      comp_hash = None;
-      collaboration_mode = None;
-      multi_agent_version = None;
-      realtime_active = None;
-      cyber_access_program = None;
+      comp_hash = live.live_comp_hash;
+      collaboration_mode = live.live_collaboration_mode;
+      multi_agent_version =
+        Some
+          (Option.value live.live_multi_agent_version
+             ~default:Proto.Multi_disabled);
+      realtime_active =
+        Some (Option.value live.live_realtime_active ~default:false);
+      cyber_access_program = live.live_cyber_access_program;
       effort = live.live_effort;
-      summary = None }
+      summary = Some Cfg.Summary_none }
   in
   let turn_started : Proto.turn_started_event =
     { Proto.turn_id = live.live_turn_id;
@@ -244,7 +296,26 @@ let prepare_exec_turn_entry live =
    record_turn from the plan context when a permission
    profile or legacy policy was supplied. *)
 let record_exec_turn_entry recorder plan ~output_items ~agent_text
-    ~usage ~response_id ~completed_at_ms ~first_token_at_ms =
+    ~usage ~turn_token_usage ~thread_token_usage ~response_id
+    ~completed_at_ms ~first_token_at_ms =
+  (* Empty provider output with agent text (fix round 15):
+     synthesize the assistant message item so the rollout
+     never carries a completion without its response item.
+     Cumulative turn/thread usage is root/provider-owned;
+     absent cumulative values fall back to per-response. *)
+  let output_items =
+    match (output_items, agent_text) with
+    | [], text when text <> "" ->
+        [ Models.Message
+            { encrypted_content = None; status = None; id = None;
+              role = "assistant";
+              content =
+                [ Models.Output_text
+                    { text; annotations = None; logprobs = None } ];
+              phase = Some Models.Phase_final_answer;
+              passthrough = None } ]
+    | items, _ -> items
+  in
   let agent_event =
     Proto.Agent_message_event
       { Proto.agent_message_event_default with
@@ -271,8 +342,10 @@ let record_exec_turn_entry recorder plan ~output_items ~agent_text
             response_id;
             model = Some plan.plan_model;
             usage;
-            turn_token_usage = usage;
-            thread_token_usage = usage }
+            turn_token_usage =
+              Option.value turn_token_usage ~default:usage;
+            thread_token_usage =
+              Option.value thread_token_usage ~default:usage }
     | _ -> None
   in
   let token_count =

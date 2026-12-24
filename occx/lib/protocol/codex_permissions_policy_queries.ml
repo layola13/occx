@@ -489,19 +489,13 @@ let read_gitdir_pointer probe dot_git =
             | Some base ->
                 (* base.join(raw) then AbsolutePathBuf::
                    from_absolute_path: an absolute raw replaces
-                   the base, "~"/"~/..." expands against the
-                   home directory, and "." / ".." segments
-                   absolutize away. *)
+                   the base and "." / ".." segments absolutize
+                   away. *)
+                (* Path::join + from_absolute_path (fix round
+                   15): absolute replaces base; ~ is literal
+                   after the join, home expansion never fires. *)
                 let joined =
                   if is_absolute raw then raw
-                  else if raw = "~" || (String.length raw >= 2
-                                        && raw.[0] = '~' && raw.[1] = '/')
-                  then
-                    match Sys.getenv_opt "HOME" with
-                    | Some home when home <> "" ->
-                        home
-                        ^ String.sub raw 1 (String.length raw - 1)
-                    | _ -> Aux.path_join base raw
                   else Aux.path_join base raw
                 in
                 Ok (Some (Aux.normalize_path joined)))
@@ -1564,10 +1558,21 @@ let compatibility_sandbox_policy_for_permission_profile probe
         let path =
           match value with
           | Models.Special_tmpdir -> (
+              (* resolve_file_system_special_path: TMPDIR via
+                 from_absolute_path (normalized); relative or
+                 empty is unresolved. *)
               match Sys.getenv_opt "TMPDIR" with
-              | Some dir when dir <> "" && is_absolute dir -> Some dir
+              | Some dir when dir <> "" && is_absolute dir ->
+                  Some (Aux.normalize_path dir)
               | _ -> None)
-          | Models.Special_slash_tmp -> Some "/tmp"
+          | Models.Special_slash_tmp ->
+              (* unix only, and only when /tmp is a directory *)
+              if
+                match Unix.stat "/tmp" with
+                | stats -> stats.Unix.st_kind = Unix.S_DIR
+                | exception Unix.Unix_error _ -> false
+              then Some "/tmp"
+              else None
           | _ -> None
         in
         let granted =
@@ -1627,8 +1632,9 @@ let compatibility_sandbox_policy_for_permission_profile probe
              fs.Models.fs_kind = defaults.Models.fs_kind
              && fs.Models.glob_scan_max_depth
                 = defaults.Models.glob_scan_max_depth
-             && List.sort compare fs.Models.fs_entries
-                = List.sort compare materialized
+             (* HashSet equality upstream: duplicates collapse *)
+             && List.sort_uniq compare fs.Models.fs_entries
+                = List.sort_uniq compare materialized
            end
       in
       let fs =
@@ -1645,11 +1651,16 @@ let compatibility_sandbox_policy_for_permission_profile probe
                       | _ -> false))
               fs.Models.fs_entries }
       in
+      (* cwd_abs = from_absolute_path(cwd).ok(): normalized
+         spelling, None for a relative cwd (no root filtered) *)
+      let cwd_abs =
+        if is_absolute cwd then Some (Aux.normalize_path cwd) else None
+      in
       let writable_roots =
         get_writable_roots_with_cwd fs cwd
         |> List.map (fun (r : Enforcement.writable_root) ->
                r.Enforcement.wr_root)
-        |> List.filter (fun root -> root <> cwd)
+        |> List.filter (fun root -> cwd_abs <> Some root)
       in
       Config.Workspace_write
         { writable_roots;
