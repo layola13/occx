@@ -15,40 +15,6 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/activation_key_guard.rs:12"; kind = "const"; name = "INITIAL_GUARD";
-    detail = "const INITIAL_GUARD: Duration = Duration::from_secs(/*secs*/ 1)" };
-  { source = "src/activation_key_guard.rs:13"; kind = "const"; name = "LEGACY_REPEAT_GUARD";
-    detail = "const LEGACY_REPEAT_GUARD: Duration = Duration::from_secs(/*secs*/ 1)" };
-  { source = "src/activation_key_guard.rs:15"; kind = "enum"; name = "ActivationKeySuppression";
-    detail = "pub(crate) enum ActivationKeySuppression { ViewTransition, ReportedRepeats, PressOnlyFallback }" };
-  { source = "src/activation_key_guard.rs:22"; kind = "struct"; name = "ActivationKeyGuard";
-    detail = "pub(crate) struct ActivationKeyGuard { key, block_until, legacy_repeat_fallback, ignore_paired_release, active }" };
-  { source = "src/activation_key_guard.rs:31"; kind = "fn"; name = "new_at";
-    detail = "pub(crate) fn new_at(key: KeyBinding, now: Instant, reported_repeats_only: bool) -> Self" };
-  { source = "src/activation_key_guard.rs:44"; kind = "fn"; name = "for_task_action";
-    detail = "pub(crate) fn for_task_action(key: KeyBinding, now: Instant) -> Self" };
-  { source = "src/activation_key_guard.rs:61"; kind = "fn"; name = "extend_for_protected_view";
-    detail = "pub(crate) fn extend_for_protected_view(&mut self, now: Instant)" };
-  { source = "src/activation_key_guard.rs:70"; kind = "fn"; name = "consume_at";
-    detail = "fn consume_at(&mut self, key: KeyBinding, kind: KeyEventKind, now: Instant) -> bool" };
-  { source = "src/activation_key_guard_tests.rs:6"; kind = "fn"; name = "suppresses_activation_until_release_and_bounds_legacy_presses";
-    detail = "fn suppresses_activation_until_release_and_bounds_legacy_presses()" };
-  { source = "src/additional_dirs.rs:7"; kind = "fn"; name = "add_dir_warning_message";
-    detail = "pub fn add_dir_warning_message( additional_dirs: &[PathBuf], permission_profile: &PermissionProfile, cwd: &std::path::Path, ) -> Option<String>" };
-  { source = "src/additional_dirs.rs:35"; kind = "fn"; name = "format_warning";
-    detail = "fn format_warning(additional_dirs: &[PathBuf]) -> String" };
-  { source = "src/additional_dirs.rs:61"; kind = "fn"; name = "returns_none_for_workspace_write";
-    detail = "fn returns_none_for_workspace_write()" };
-  { source = "src/additional_dirs.rs:71"; kind = "fn"; name = "returns_none_for_danger_full_access";
-    detail = "fn returns_none_for_danger_full_access()" };
-  { source = "src/additional_dirs.rs:81"; kind = "fn"; name = "returns_none_for_external_sandbox";
-    detail = "fn returns_none_for_external_sandbox()" };
-  { source = "src/additional_dirs.rs:93"; kind = "fn"; name = "warns_for_read_only";
-    detail = "fn warns_for_read_only()" };
-  { source = "src/additional_dirs.rs:105"; kind = "fn"; name = "warns_when_profile_can_write_elsewhere_but_not_cwd";
-    detail = "fn warns_when_profile_can_write_elsewhere_but_not_cwd()" };
-  { source = "src/additional_dirs.rs:141"; kind = "fn"; name = "returns_none_when_no_additional_dirs";
-    detail = "fn returns_none_when_no_additional_dirs()" };
   { source = "src/analytics_tests.rs:14"; kind = "mod"; name = "account_layout";
     detail = "mod account_layout; #[path = \"analytics/navigation_tests.rs\"] mod navigation; #[path = \"analytics/consumer_refresh_tests.rs\"] mod consumer_refresh; #[path = \"analytics/tool_panel_tests.rs\"] mod too" };
   { source = "src/analytics_tests.rs:20"; kind = "mod"; name = "consumer_refresh";

@@ -197,6 +197,12 @@
   codex_interactive_session
   codex_root_supply
   codex_unit_test_verdicts
+  codex_mention_history_codec
+  codex_composer_history_recall
+  codex_streaming_chunking_policy
+  codex_markdown_table_fence_checks
+  codex_activation_key_guard
+  codex_additional_dirs_warning
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests

@@ -4153,3 +4153,41 @@ Summary/pins in `codex_transcription_residual_registry`
 (unregistered = 0 under the name-presence metric;
 registry presence does not claim bodies implemented
 or correct). ococ overlap registry only.
+
+### Body-implementation round (tui line, 2026-12-24)
+
+Declaration registry is not body implementation: 189 of
+the 13,650 registered residual declarations moved to
+semantic 1:1 bodies (main-path first, completeness before
+correctness), registry entries removed; residual 13,461
+of 25,710 (12,060 name-present before + 189 body +
+13,461 residual). New modules (semantic names, each
+<= 2000 lines):
+
+- codex_mention_history_codec (mention_codec.rs whole
+  file, 49 decls incl. 21 inline tests as executable
+  checks; dependency bodies: mention_sections,
+  valid_thread_path/inert_title, is_cloud_skill_uri,
+  is_valid_remote_plugin_id, PluginId::parse).
+- codex_composer_history_recall (chat_composer_history.rs
+  + search_batch.rs + tests, 68 decls: navigation,
+  Ctrl+R unique-match search, pending entry/batch,
+  bounded retry, stale-log rejection).
+- codex_streaming_chunking_policy (streaming/chunking.rs,
+  25 decls: adaptive drain hysteresis).
+- codex_markdown_table_fence_checks (table_detect.rs
+  30 inline tests over the existing detection body).
+- codex_activation_key_guard (8+1 decls),
+  codex_additional_dirs_warning (8 decls).
+- selftest +7 checks (all upstream test lists + registry
+  pins); dune +6 modules.
+
+Remaining residual by kind: fn 11,796, const 662,
+struct 608, enum 245, mod 55, type 45, static 43,
+trait 7. Largest remaining main-path clusters:
+bottom_pane/chat_composer.rs, resume_picker.rs,
+bottom_pane/textarea.rs, bottom_pane/mod.rs,
+markdown_render.rs, keymap.rs,
+bottom_pane/list_selection_view.rs, app_server_session.rs,
+wrapping.rs, diff_render.rs. ococ overlap registered
+only; no replacement.

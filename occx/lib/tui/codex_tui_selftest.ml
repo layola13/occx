@@ -2066,4 +2066,24 @@ let () =
      && Codex_fuzzy_match.fuzzy_match "model" "xyz" = None
      && Codex_fuzzy_match.fuzzy_match "model" ""
         = Some ([], Codex_fuzzy_match.i32_max));
+  check "body mention codec upstream tests"
+    (List.for_all (fun (_, f) -> f ())
+       Codex_mention_history_codec.upstream_tests);
+  check "body composer history upstream tests"
+    (List.for_all (fun (_, f) -> f ())
+       Codex_composer_history_recall.upstream_tests);
+  check "body streaming chunking upstream tests"
+    (List.for_all (fun (_, f) -> f ())
+       Codex_streaming_chunking_policy.upstream_tests);
+  check "body table fence upstream tests"
+    (List.for_all (fun (_, f) -> f ())
+       Codex_markdown_table_fence_checks.upstream_tests);
+  check "body activation guard upstream tests"
+    (List.for_all (fun (_, f) -> f ())
+       Codex_activation_key_guard.upstream_tests);
+  check "body additional dirs upstream tests"
+    (List.for_all (fun (_, f) -> f ())
+       Codex_additional_dirs_warning.upstream_tests);
+  check "body residual registry pins"
+    Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
