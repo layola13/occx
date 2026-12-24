@@ -2127,6 +2127,77 @@ let () =
         = Error
             "permissions profile inheritance cycle detected: a -> b \
              -> a");
+  check "pass12 profile entry compiler supply"
+    (let open Codex_debug_sandbox_command in
+     let launch filesystem =
+       permission_profile_launch ~home_dir:"/home/u" ~cwd:"/ws"
+         ~defined_profiles:
+           (Some
+              [ ( "a",
+                  { empty_defined_permission_profile with
+                    profile_filesystem = filesystem } ) ])
+         "a"
+     in
+     launch [ (":root", "read"); ("secret.txt", "none") ]
+     = Error
+         "filesystem path `secret.txt` must be absolute, use `~/...`, \
+          or start with `:`"
+     && launch [ ("/ws/*.txt", "read") ]
+        = Error
+            "filesystem glob path `/ws/*.txt` only supports `deny` \
+             access; use an exact path or trailing `/**` for `read` \
+             subtree access"
+     && launch [ ("*.txt", "none") ]
+        = Error
+            "filesystem path `*.txt` must be absolute, use `~/...`, or \
+             start with `:`"
+     && launch [ (":root/sub", "write") ]
+        = Error "filesystem path `:root` does not support nested entries"
+     && launch [ (":workspace_roots/../secret.txt", "none") ]
+        = Error
+            "filesystem subpath `../secret.txt` must be a descendant \
+             path without `.` or `..` components"
+     && (match
+           launch
+             [ (":root", "read"); (":bogus", "write");
+               ("~/docs/**", "write");
+               (":workspace_roots/*.txt", "none") ]
+         with
+         | Ok l ->
+             l.launch_profile_json
+             = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"path\",\"path\":\"/home/u/docs\"},\"access\":\"write\"},{\"path\":{\"type\":\"glob_pattern\",\"pattern\":\"/ws/*.txt\"},\"access\":\"deny\"}]},\"network\":\"restricted\"}"
+         | Error _ -> false)
+     && permissions_reserved_name_error [ "a"; ":foo" ]
+        = Some
+            "permissions profile `:foo` uses a reserved built-in \
+             profile prefix"
+     && (match
+           permission_profile_launch ~home_dir:"/home/u" ~cwd:"/ws"
+             ~defined_profiles:
+               (Some
+                  [ ( "a",
+                      { empty_defined_permission_profile with
+                        profile_filesystem = [ (":root", "read") ];
+                        profile_scoped_filesystem =
+                          [ ("/ws", "secret.txt", "none");
+                            ("~/docs", "*.md", "none") ];
+                        profile_workspace_roots = [ "extra"; "~/shared" ];
+                        profile_glob_scan_max_depth = Some 3 } ) ])
+             "a"
+         with
+         | Ok l ->
+             l.launch_profile_json
+             = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"path\",\"path\":\"/ws/secret.txt\"},\"access\":\"deny\"},{\"path\":{\"type\":\"glob_pattern\",\"pattern\":\"/home/u/docs/*.md\"},\"access\":\"deny\"}],\"glob_scan_max_depth\":3},\"network\":\"restricted\"}"
+         | Error _ -> false)
+     && permission_profile_launch ~cwd:"/ws"
+          ~defined_profiles:
+            (Some
+               [ ( "a",
+                   { empty_defined_permission_profile with
+                     profile_filesystem = [ (":root", "read") ];
+                     profile_glob_scan_max_depth = Some 0 } ) ])
+          "a"
+        = Error "glob_scan_max_depth must be at least 1");
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

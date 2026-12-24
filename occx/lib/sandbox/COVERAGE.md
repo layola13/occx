@@ -3683,3 +3683,107 @@ Root supply awaiting flip (integrator, not done here):
    arm config semantic errors bare (447).
 2. Managed-network context production (verdicts 27/105)
    stays network-proxy/core.
+
+## Differential fix round 11 + pass 12 acceptance (2026-12-24, T6 sandbox line)
+Baseline 9d95a25a (fix10 record; integrator root has not yet
+consumed the round-10 supply); only occx/lib/sandbox/ touched.
+Pass 12 re-scan: 448 registered surfaces (ids 1-448
+contiguous, machine counted): consistent 289, version skew 4
+(15/34/79/442), true-diff 5 (443/444/446/447/448),
+blocked-live 28, blocked-platform 122. No flips (443/444/
+446/447 remain root/config consumption, binary real-run
+identical to pass 11); deep scan registered 448. Selftest
+237 checks, all pass (236 + 1 new compiler supply check).
+Build: the specified /tmp/occx-build-sandbox failed ENOSPC
+on the 512M tmpfs under eight concurrent tracks (own dir
+cleaned); sandbox library + selftest built in an independent
+workspace-scratch build dir with TMPDIR redirected there.
+Full main.exe link timed out repeatedly under concurrent
+track edits; occx binary comparison used the prebuilt _build
+main (root behavior unchanged since 9d95a25a), pending root
+build re-verification of the include re-export. Isolated
+CODEX_HOME real-run vs oracle 0.164.0-alpha.9, two probe
+batches, 52 cases.
+
+- Pass 12 widening: -p work with default_permissions (builtin
+  or defined) in work.config.toml writes through on the
+  oracle, occx still read-only (443 via the profile layer);
+  [sandbox_workspace_write] network_access/exclude_slash_tmp
+  do not affect an explicit -P :workspace on either side
+  (explicit builtin ignores legacy settings, consistent);
+  defined network.domains with enabled=true gives an empty
+  marker on the oracle, ignored by occx; an empty-filesystem
+  defined profile gives the bwrap execvp helper-invisible
+  exit 1 on the oracle, read-only run on occx. Defined
+  profile without default plus -c sandbox_mode=
+  workspace-write writes through on both sides (legacy
+  selection suppresses the gate, consistent, 444 narrowed);
+  a disabled sandbox state plus defined-without-default
+  still hits the gate on the oracle (config load precedes
+  the state launch), occx gates too but wrapped (447).
+  -p work sandbox_mode=workspace-write is denied on both
+  sides (oracle forced read-only; occx profile-layer
+  sandbox_mode inert). Type-error shapes widened 447:
+  oracle config-file errors carry "<path>:<line>:<col>:"
+  plus Caused-by, -c override errors are bare with an
+  "in `<key>`" line; occx wraps both in failed-to-load-
+  bootstrap-configuration without the position prefix.
+- New finding 448 (defined-profile filesystem entry
+  compilation): oracle rejects a relative path key and a
+  relative deny glob with the must-be-absolute wording,
+  read/write globs without a trailing /** with the deny-only
+  wording, a scoped :root sub-entry with nested-entries, a
+  scoped ../ subpath with the descendant wording, a reserved
+  ':'-prefixed defined profile name (even when :workspace is
+  selected), and glob_scan_max_depth=0, all bare Error
+  exit 1; an unknown :bogus entry is ignored; ~/... keys and
+  scoped :workspace_roots deny/glob-deny entries take effect.
+  occx ignores all of it (read-only run). The round-10 supply
+  compiler diverged from upstream compile_filesystem_
+  permission here (relative keys cwd-joined, globs at any
+  access, unknown specials as paths); fixed this round.
+- Supply split + compiler fix: new semantic module
+  codex_permission_profile_launch (731 lines) holds
+  enforcement/profile_launch/builtin launch/launch-source
+  selection/gate/defined-profile resolution, re-exported by
+  include from codex_debug_sandbox_command so root
+  consumption names and type identity are unchanged (debug
+  command 1952 -> 1571 lines). profile_entry_json is now a
+  Result compiler following compile_filesystem_permission /
+  permission_path.rs: relative-key verbatim error, ~/
+  home resolution, unknown :special dropped, read/write
+  glob trailing-/** only, scoped non-workspace special
+  nested-entries error, scoped subpath descendant
+  validation, scoped workspace glob-deny materialized per
+  root; profile_scoped_entry_json for absolute/~/ scoped
+  bases as (base, subpath, access) triples;
+  permissions_reserved_name_error in BTree order, checked
+  before builtin selection; defined record gains
+  profile_scoped_filesystem and profile_glob_scan_max_depth
+  (0 is the verbatim error, nonzero emitted into the managed
+  JSON, merged through extends); workspace_roots resolve
+  relative against cwd and ~/ against home, deduplicated;
+  permission_profile_launch gains ?home_dir. ococ has no
+  debug-sandbox/permission-profile equivalent; overlap
+  registered only.
+- Blocked recheck: platform 122 composition identical to
+  pass 11 (windows-sandbox-rs 48, network-proxy 23,
+  windows-sandbox-service 22, sandboxing 15, mxc-sandbox
+  10, uds 2, shell-command 1, utils 1), machine counted,
+  seatbelt/windows OCCX-057/058 kept honest; live 28 id set
+  identical.
+
+Root supply awaiting flip (integrator, not done here):
+1. Inject -P as a default_permissions cli override before
+   config load, evaluate permissions_reserved_name_error +
+   permissions_profiles_gate_error at load (gate fires even
+   with a sandbox state; legacy -c sandbox_mode suppresses
+   it), then select the launch via
+   select_sandbox_launch_source and resolve the named
+   profile via permission_profile_launch with the extracted
+   [permissions] table (filesystem bare entries, scoped
+   triples, glob_scan_max_depth, workspace_roots, network)
+   (verdicts 443/444/446/448); render sandbox arm config
+   errors bare / with oracle position shapes (447).
+2. Managed-network context production (verdicts 27/105)
+   stays network-proxy/core.
