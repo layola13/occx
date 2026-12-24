@@ -3023,6 +3023,125 @@ let () =
      T.format_credit_micros 1_500_000 = "1.5"
      && T.format_estimated_usd_micros 50 = Some "~$0.000050"
      && T.models_label = "  Models");
+  check "body side thread surface"
+    (let module S = Codex_side_thread_surface in
+     S.parent_status_label S.Needs_input true = "main needs input"
+     && S.side_parent_status_change_for_notification
+          (S.Notif_turn_completed S.Turn_failed)
+        = Some (S.Change_set S.Failed)
+     && S.side_start_error_message [ "no rollout found for thread id x" ]
+        = S.side_no_started_conversation_message
+     && S.side_chat_prompt_preview ~is_realtime_delegation:false
+          ~decode_mentions:(fun s -> s)
+          [ S.Input_image ]
+        = Some "[Image]"
+     && S.latest_side_chat_prompts_concurrency = 4);
+  check "body terminal handoff exec render surface"
+    (let module T = Codex_terminal_handoff_exec_render_surface in
+     T.enable_alternate_scroll_ansi T.Enable_alternate_scroll
+     = "\x1b[?1007h"
+     && T.disable_alternate_scroll_ansi T.Disable_alternate_scroll
+        = "\x1b[?1007l"
+     && T.output_ellipsis_text 1
+        = "\xe2\x80\xa6 +1 line (ctrl + t to view transcript)"
+     && T.prefixed_block_wrap_width T.exec_display_layout.output_block 20
+        = 16
+     && T.enable_for_handle ~handle_invalid:false
+          ~get_mode:(Some 0) ~set_mode_ok:true
+        = Ok [ 0x0005 ]);
+  check "body keymap setup capture surface"
+    (let module K = Codex_keymap_setup_capture_surface in
+     K.keymap_action_menu_view_id = "keymap-action-menu"
+     && K.key_parts_to_config_key_spec (K.Char 'A')
+          { K.no_modifiers with ctrl = true }
+        = Ok "ctrl-shift-a"
+     && K.key_parts_to_config_key_spec (K.F 25) K.no_modifiers
+        = Error
+            "Only function keys F1 through F24 can be stored in `tui.keymap`."
+     && K.dedup_bindings [ "a"; "b"; "a" ] = [ "a"; "b" ]
+     && List.length K.move_up = 2 && List.length K.quit = 3);
+  check "body theme status style surface"
+    (let module T = Codex_theme_status_style_surface in
+     T.status_line_separator = " \xc2\xb7 "
+     && T.for_item T.Git_branch = T.Accent_branch
+     && T.fallback_color T.Accent_branch = T.Magenta
+     && T.weighted_luma 255 0 0 = 76
+     && T.soften_status_line_color (T.Rgb (255, 0, 0))
+        = T.Rgb (228, 11, 11)
+     && T.hex_rgb_try_from "#0a1B2c" = Ok (10, 27, 44)
+     && List.length T.narrow_preview_rows = 4
+     && List.length T.wide_preview_rows = 8);
+  check "body startup misalignment warnings surface"
+    (let module S = Codex_startup_misalignment_warnings_surface in
+     S.precaution_view = "misalignment_precaution"
+     && S.rejects_misalignment_policy_op
+          (Some
+             { S.violation_turn_id = None; review = None;
+               retired_voice = false })
+          S.Other_command
+     && S.fallback_model_metadata_warning_slug
+          (S.fallback_model_metadata_warning_prefix ^ "gpt-x"
+           ^ S.fallback_model_metadata_warning_suffix)
+        = Some "gpt-x");
+  check "body bottom startup questions banner surface"
+    (let module B = Codex_bottom_startup_questions_banner_surface in
+     B.is_startup_cursor_key [ "move_left" ]
+     && B.is_safe_startup_editor_key [ "yank" ]
+     && not (B.is_startup_composer_action [ "toggle_shortcuts" ]
+               ~composer_empty:false)
+     && B.question_input_enabled ~composer_input_enabled:true
+          ~blocks_direct_input:false
+     && (match
+           B.set_inline_banner
+             (Some
+                { B.actionable_banner_default with
+                  title = "Hi"; actions = [ "Go" ] })
+         with
+         | Some banner, _ ->
+             banner.B.hint
+             = "Press a number to choose \xc2\xb7 esc to dismiss \xc2\xb7 type to continue"
+         | None, _ -> false));
+  check "body backend agent thread settings surface"
+    (let module B = Codex_backend_agent_thread_settings_surface in
+     B.agent_picker_view_id = "agent-picker"
+     && B.agent_picker_page_size = 100
+     && B.agent_picker_max_threads = 1000
+     && (let sessions = B.from_initial "local" [ "cloud" ] in
+         B.session_at sessions (B.registered_slot sessions "cloud")
+         = "cloud"
+         && B.displayed_name sessions 1 ~is_cloud:false
+            = Some "Connection 2")
+     && not
+          (B.thread_settings_update_has_changes
+             (B.settings_params_default "t1")));
+  check "body git goal status format surface"
+    (let module G = Codex_git_goal_status_format_surface in
+     G.parse_git_action
+       { G.name = "git-push";
+         attributes = [ ("cwd", "/repo"); ("branch", "feat") ]; raw = "" }
+     = Some (G.Push ("/repo", "feat"))
+     && G.title_has_priority "[P2] Fix"
+     && G.image_extension "a/photo.PNG" = "PNG"
+     && G.image_extension "a/noext" = "png"
+     && G.max_thread_goal_objective_chars = 4000
+     && (G.from_labels [ "Model"; "Directory" ] 20 "  ").G.value_offset
+        = 14);
+  check "body transcript select keyboard surface"
+    (let module T = Codex_transcript_select_keyboard_surface in
+     T.rows = 6 && T.width_const = 72
+     && T.for_width 92 = T.Roomy && T.for_width 91 = T.Compact
+     && T.nav_start T.Roomy = 69
+     && T.unshift '~' = Some '`'
+     && T.unshift 'a' = None);
+  check "body realtime exec mentions surface"
+    (let module R = Codex_realtime_exec_mentions_surface in
+     R.animation_duration_ms = 675
+     && R.flap_glyph "a" 0 200 0 [ 65 ] = ("a", false)
+     && R.flap_glyph "a" 0 10 0 [ 65 ] = (" ", true)
+     && R.is_flippable "a" && not (R.is_flippable "\xc3\xa9")
+     && R.max_recent_chunks = 3
+     && R.popup_height = 17
+     && R.is_unified_exec_source "unified_exec_startup");
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

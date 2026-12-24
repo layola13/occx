@@ -4598,3 +4598,94 @@ Remaining residual by kind: fn 9,916, const 438, struct
 ococ overlap registered only (tui_dialog/tui_message/mini
 shapes named in module headers); no replacement. Only
 occx/lib/tui/ files changed.
+
+### Body-implementation round nine (tui line, 2026-12-24)
+
+Completeness deepening round eight: 357 more registered
+declarations moved to semantic 1:1 bodies -- whole non-test
+bodies of the largest remaining main-path clusters (inline-test
+modules stay registered; git_action_directives.rs inline test
+fn stays registered, so 10 of its 11); registry entries
+removed, residual 11,033 -> 10,676 of 25,710 (12,060
+name-present before + 2,974 body + 10,676 residual). New
+modules (semantic names, each <= 2000 lines, 5,222 lines
+total):
+
+- codex_side_thread_surface (app/side.rs 31: parent-status
+  labels/changes, sync label composition, focus/target
+  routing, discard/interrupt-for-close, fork config, start
+  guards/wording, creation apply; app_server_session/
+  side_chat_history.rs 12: boundary checkpoint, inherited
+  name, prompt preview, attached query/list/delete/prompt
+  paging).
+- codex_terminal_handoff_exec_render_surface (tui.rs 21:
+  initialized terminal, alternate-scroll ANSI, raw/keyboard/
+  handoff restore order, deferred clear, pending history
+  merge, notification settings, discard-after-transition,
+  shortcut HUD, Windows VT enable; exec_cell/render.rs 12:
+  output params, active command, dimmed lines, ellipsis
+  text/rows, prefixed-block layout).
+- codex_keymap_setup_capture_surface (keymap_setup.rs 19:
+  action/replace/conflict menus, capture view, edit intents
+  with stale-binding guard, active specs with partial-leader
+  expansion, config key specs; keymap_setup/debug.rs 12:
+  inspector lines, delayed hint 3s, modifier labels;
+  onboarding/keys.rs 11 fixed shortcuts).
+- codex_theme_status_style_surface (status_line_style.rs 12:
+  accents/scopes/fallbacks, segment assembly, soften math
+  85%/100%; ui_tree/theme.rs 12: render theme, inline-code,
+  semantic/badge tint 0.15, HexRgb, TextWeight;
+  theme_picker.rs 11: preview rows, diff kinds, subtitle
+  width, picker params).
+- codex_startup_misalignment_warnings_surface
+  (startup_submission.rs 12: target, restore gate pipeline,
+  key handling, cloud confirm/bind, hint; misalignment_
+  policy.rs 12: precaution view, continuation bound,
+  op rejection, review identity, clear-for-new-turn;
+  warnings.rs 11: dedup state, fallback-metadata slug,
+  discovery warning, event handling).
+- codex_bottom_startup_questions_banner_surface
+  (bottom_pane/startup.rs 12: submit/action/cursor/editor
+  key sets, undo/recovery, paste-burst flush; questions.rs
+  12: editor lifecycle, summary gating, surface/accent/
+  panel hint; actionable_banner.rs 12: banner/inline types,
+  hint matrix, dismissal and key guards).
+- codex_backend_agent_thread_settings_surface
+  (backend_sessions.rs 12: discovered cloud types, initial/
+  entry/slot, from_initial, listening; agent_picker.rs 12:
+  view/page/max constants, collab refresh, picker paging
+  100/1000, apply/visibility/notification; thread_settings
+  .rs 11: model/reasoning/plan/override params, cyber
+  profile gating, retained-blank apply, has-changes).
+- codex_git_goal_status_format_surface
+  (git_action_directives.rs 10: directive enum, markdown
+  parse/strip/code-comment rewrite, integer/priority;
+  goal_files.rs 11: prefix/suffix/name, materialize order,
+  objective path/reference bounds, append section, image
+  extension; status/format.rs 11: field id/field/row/tab,
+  formatter geometry, wrapped row, push_label).
+- codex_transcript_select_keyboard_surface (select_mode/
+  table.rs 11: table mark/kind, hit, start cells/text,
+  cell-text cursor, move/sync; blocks.rs 11: block mark,
+  expansion target, hints wording, toggle/install/sync,
+  level change, sibling move; shortcut_overlay/keyboard.rs
+  11: geometry constants, for_width/nav_start, unshift,
+  keyboard styles).
+- codex_realtime_exec_mentions_surface
+  (realtime_split_flap.rs 11: durations 675/180/135ms,
+  sample window, cell, animate/flap glyph math; exec_state
+  .rs 11: running command, process summary recent lines,
+  wait state/streak, source/tool-call predicates;
+  mentions_v2/render.rs 11: popup height, popup/rows plan,
+  build/content/primary/highlighted/secondary/path spans,
+  primary width, file-name start).
+
+Host effects are explicit state records, hooks and ordered
+effect lists; guard order, wording, constants and state
+transitions follow upstream. selftest +10 body checks.
+Remaining residual by kind: fn 9,663, const 388, struct
+378, enum 129, mod 54, type 27, static 34, trait 3.
+ococ overlap registered only (mini/tui_input/tui_dialog/
+tui_message shapes named in module headers); no
+replacement. Only occx/lib/tui/ files changed; not
+committed, not pushed.

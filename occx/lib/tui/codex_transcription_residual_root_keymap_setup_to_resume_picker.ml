@@ -15,46 +15,8 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/keymap_setup.rs:72"; kind = "const"; name = "KEYMAP_ACTION_MENU_VIEW_ID";
-    detail = "pub(crate) const KEYMAP_ACTION_MENU_VIEW_ID: &str = \"keymap-action-menu\"" };
-  { source = "src/keymap_setup.rs:73"; kind = "const"; name = "KEYMAP_REPLACE_BINDING_MENU_VIEW_ID";
-    detail = "pub(crate) const KEYMAP_REPLACE_BINDING_MENU_VIEW_ID: &str = \"keymap-replace-binding-menu\"" };
-  { source = "src/keymap_setup.rs:87"; kind = "fn"; name = "key_binding_span";
-    detail = "fn key_binding_span(binding: &str) -> ratatui::text::Span<'static>" };
-  { source = "src/keymap_setup.rs:95"; kind = "fn"; name = "open_capture_action";
-    detail = "fn open_capture_action( context: String, action: String, intent: KeymapEditIntent, capture_mode: KeymapCaptureMode, ) -> Box<dyn Fn(&AppEventSender) + Send + Sync>" };
-  { source = "src/keymap_setup.rs:111"; kind = "fn"; name = "action_menu_item";
-    detail = "fn action_menu_item( name: &str, description: String, context: &str, action: &str, intent: KeymapEditIntent, capture_mode: KeymapCaptureMode, ) -> SelectionItem" };
-  { source = "src/keymap_setup.rs:139"; kind = "fn"; name = "build_keymap_action_menu_params";
-    detail = "pub(crate) fn build_keymap_action_menu_params( context: String, action: String, runtime_keymap: &RuntimeKeymap, keymap_config: &TuiKeymap, ) -> SelectionViewParams" };
-  { source = "src/keymap_setup.rs:347"; kind = "fn"; name = "build_keymap_replace_binding_menu_params";
-    detail = "pub(crate) fn build_keymap_replace_binding_menu_params( context: String, action: String, runtime_keymap: &RuntimeKeymap, ) -> SelectionViewParams" };
-  { source = "src/keymap_setup.rs:411"; kind = "fn"; name = "build_keymap_conflict_params";
-    detail = "pub(crate) fn build_keymap_conflict_params( context: String, action: String, key: String, intent: KeymapEditIntent, error: String, runtime_keymap: &RuntimeKeymap, ) -> SelectionViewParams" };
-  { source = "src/keymap_setup.rs:462"; kind = "fn"; name = "build_keymap_capture_view";
-    detail = "pub(crate) fn build_keymap_capture_view( context: String, action: String, intent: KeymapEditIntent, capture_mode: KeymapCaptureMode, runtime_keymap: &RuntimeKeymap, app_event_tx: AppEventSender, ) -> KeymapCaptureView" };
   { source = "src/keymap_setup.rs:484"; kind = "fn"; name = "keymap_with_replacement";
     detail = "fn keymap_with_replacement( keymap: &TuiKeymap, context: &str, action: &str, key: &str, ) -> Result<TuiKeymap, String>" };
-  { source = "src/keymap_setup.rs:501"; kind = "fn"; name = "keymap_with_edit";
-    detail = "pub(crate) fn keymap_with_edit( keymap: &TuiKeymap, runtime_keymap: &RuntimeKeymap, context: &str, action: &str, key: &str, intent: &KeymapEditIntent, ) -> Result<KeymapEditOutcome, String>" };
-  { source = "src/keymap_setup.rs:568"; kind = "fn"; name = "keymap_with_bindings";
-    detail = "fn keymap_with_bindings( keymap: &TuiKeymap, context: &str, action: &str, keys: &[String], ) -> Result<TuiKeymap, String>" };
-  { source = "src/keymap_setup.rs:595"; kind = "fn"; name = "active_binding_specs";
-    detail = "pub(crate) fn active_binding_specs( runtime_keymap: &RuntimeKeymap, context: &str, action: &str, ) -> Result<Vec<String>, String>" };
-  { source = "src/keymap_setup.rs:649"; kind = "fn"; name = "dedup_bindings";
-    detail = "fn dedup_bindings(bindings: Vec<String>) -> Vec<String>" };
-  { source = "src/keymap_setup.rs:663"; kind = "fn"; name = "keymap_without_custom_binding";
-    detail = "pub(crate) fn keymap_without_custom_binding( keymap: &TuiKeymap, context: &str, action: &str, ) -> Result<TuiKeymap, String>" };
-  { source = "src/keymap_setup.rs:676"; kind = "fn"; name = "has_custom_binding";
-    detail = "fn has_custom_binding(keymap: &TuiKeymap, context: &str, action: &str) -> Result<bool, String>" };
-  { source = "src/keymap_setup.rs:684"; kind = "fn"; name = "key_event_to_config_key_spec";
-    detail = "fn key_event_to_config_key_spec(key_event: KeyEvent) -> Result<String, String>" };
-  { source = "src/keymap_setup.rs:688"; kind = "fn"; name = "binding_to_config_key_spec";
-    detail = "fn binding_to_config_key_spec(binding: KeyBinding) -> Result<String, String>" };
-  { source = "src/keymap_setup.rs:693"; kind = "fn"; name = "key_parts_to_config_key_spec";
-    detail = "fn key_parts_to_config_key_spec( code: KeyCode, mut modifiers: KeyModifiers, ) -> Result<String, String>" };
-  { source = "src/keymap_setup.rs:754"; kind = "fn"; name = "format_key_spec";
-    detail = "fn format_key_spec(modifiers: KeyModifiers, key: &str) -> String" };
   { source = "src/keymap_setup.rs:799"; kind = "fn"; name = "render_capture";
     detail = "fn render_capture(view: &KeymapCaptureView, width: u16, height: u16) -> Buffer" };
   { source = "src/keymap_setup.rs:806"; kind = "fn"; name = "render_debug";
