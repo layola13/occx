@@ -5081,3 +5081,65 @@ overlap registered only: no ococ windows identity/setup code.
 Build: TMPDIR=~/workspace/.tmp-cache dune build -j2
 --build-dir ~/workspace/.build-sandbox selftest exe green;
 selftest 351 checks, all pass (348 + 3 new).
+
+## Completeness deepening round 19: shell detection / PowerShell AST parser (2026-12-25)
+
+Census at 2ad1ffd2 vs upstream 52baeae: remaining plan-only 0
+(round 4); a function-name sweep over the sandbox crates
+(linux-sandbox, sandboxing, execpolicy{,-rules}, shell-command,
+network-proxy, windows-sandbox-{rs,service}, mxc-sandbox,
+guardian-context, network-policy-types, bwrap) found
+shell_detect.rs 12 bodies absent by name (only renamed
+detect_shell_type copies / fallback summaries) and
+powershell_parser.rs 11 absent (only the embedded .ps1 asset),
+plus 5 powershell_tree_sitter.rs helpers inlined under other
+names. Deepened 48 bodies semantic 1:1 in two semantic-named
+modules each <= 2,000 lines: codex_shell_detection_semantics.ml
+(448; shell_detect.rs 27: ShellType/DetectedShell name,
+is_powershell_exe, detect_shell_type file-stem recursion,
+get_user_shell_path/get_user_home_path/get_user_path
+getpwuid_r ERANGE buffer-doubling to 1 MiB + non-unix arm,
+file_exists, is_inaccessible_windows_apps_powershell_path
+component-after-WindowsApps arms,
+targets_inaccessible_windows_apps_powershell canonicalize arm,
+is_windows_sandbox_compatible_powershell_path exe gate,
+get_windows_sandbox_compatible_powershell_path which_all order
++ fallback existence, get_shell_path user-shell preference,
+get_zsh/bash/sh/powershell/cmd with verbatim fallback tables,
+fallback_powershell_shell_for_windows_sandbox,
+ultimate_fallback_shell, get_shell_by_model_provided_path,
+get_shell, default_user_shell CODEX_POWERSHELL_PATH arm,
+is_desktop_powershell_path Disk/VerbatimDisk-only prefix,
+is_windows_image mapping validation,
+default_user_shell_from_path windows desktop arm + macOS
+zsh-first vs Linux bash-first order),
+codex_powershell_ast_parser_semantics.ml (633;
+powershell_parser.rs 14: parse_with_powershell_ast cache +
+poison recovery, try_parse_powershell_ast_commands,
+parse_with_cached_process spawn-on-miss/drop-retry-once,
+encode_powershell_base64 UTF-16LE, encoded_parser_script over
+the embedded asset, spawn argv/env-scrub + take stdin/stdout
+kill-on-error, parse request-id monotonic + EOF/id-mismatch
+wording, Drop kill_child, serialize_request field order,
+deserialize_response deny-unknown-fields,
+into_outcome ok-filter/unsupported/failed arms, kill_child;
+powershell_tree_sitter.rs 7: is_allowed_named_kind verbatim
+allowlist, push_inline_parameter_equals,
+is_rejected_inline_parameter_character,
+is_inline_parameter_token_separator, parse_single_quoted,
+parse_bare_word, inline_double_dash_parameter_equals).
+Host effects (getuid/sysconf/getpwuid_r, metadata/canonicalize,
+which/which_all, env, File::open/CreateFileMappingW, parser
+child spawn/stdio/kill) enter as injected inputs at the
+upstream call boundary; cfg windows/macos/unix arms execute via
+host flags; Windows/macOS/live-parser arms remain unverified on
+this Linux host (platform_verified = false). Approximations
+registered in module headers (PathBuf as string with Rust
+file_stem/extension semantics, to_string_lossy identity,
+serde_json error wording modelled, byte-wise char handling,
+mutex as poison flag). ococ overlap registered only: no ococ
+shell detection or PowerShell parser; base64/backtick tables
+reused copy-style. Build: TMPDIR=~/workspace/.tmp-cache dune
+build -j2 --build-dir ~/workspace/.build-sandbox selftest exe
+green; selftest 354 checks, all pass (351 + 3 new). No push
+(integrator).

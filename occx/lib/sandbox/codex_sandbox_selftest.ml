@@ -8558,6 +8558,146 @@ let () =
      && I.deepened_count = 42);
 
 
+  check "round19 shell detect windowsapps desktop passwd"
+    (let module D = Codex_shell_detection_semantics in
+     let erange_calls = ref 0 in
+     let host =
+       { D.on_windows = true; on_macos = false; on_unix = false;
+         getuid = (fun () -> 1000);
+         sysconf_getpw_r_size_max = (fun () -> -1);
+         getpwuid_r =
+           (fun ~uid:_ ~buffer_len ~field:_ ->
+             incr erange_calls;
+             if buffer_len < 4096 then
+               { D.status = D.erange; result_present = false;
+                 field_value = None }
+             else
+               { D.status = 0; result_present = true;
+                 field_value = Some "/bin/zsh" });
+         metadata_is_file = (fun p -> p <> "C:\\missing\\pwsh.exe");
+         canonicalize = (fun _ -> None);
+         which =
+           (fun name ->
+             if name = "pwsh" then
+               Some
+                 "C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe"
+             else None);
+         which_all =
+           (fun _ ->
+             Some
+               [ "C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe";
+                 "C:\\Program Files\\PowerShell\\7\\pwsh.exe" ]);
+         env_var_os = (fun _ -> Some "C:\\portable\\PwSh.EXE");
+         open_file = (fun _ -> Some "file");
+         create_file_mapping_image = (fun _ -> Some "image");
+         close_handle = (fun _ -> true) }
+     in
+     D.detect_shell_type host "powershell.exe" = Some D.PowerShell
+     && D.detect_shell_type host "fish" = None
+     && D.detect_shell_type { host with on_windows = false } "/bin/bash"
+        = Some D.Bash
+     && D.get_user_path host D.Pw_shell = Some "/bin/zsh"
+     && !erange_calls = 3
+     && D.get_user_shell_path host = None
+     && not
+          (D.is_windows_sandbox_compatible_powershell_path host
+             "C:\\Program Files\\WindowsApps\\Microsoft.PowerShell_7.6.4.0_x64__8wekyb3d8bbwe\\pwsh.exe")
+     && D.is_windows_sandbox_compatible_powershell_path host
+          "C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime.v26\\dependencies\\native\\powershell\\pwsh.exe"
+     && not (D.is_windows_sandbox_compatible_powershell_path host "C:\\portable\\pwsh.cmd")
+     && (match
+           D.fallback_powershell_shell_for_windows_sandbox host
+             "C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe"
+         with
+         | Some shell ->
+             shell.D.shell_path = "C:\\Program Files\\PowerShell\\7\\pwsh.exe"
+         | None -> false)
+     && not (D.is_desktop_powershell_path host "\\\\server\\share\\pwsh.exe")
+     && not (D.is_desktop_powershell_path host "C:pwsh.exe")
+     && D.is_desktop_powershell_path host "C:\\portable\\PwSh.EXE"
+     && (D.default_user_shell host).D.shell_path = "C:\\portable\\PwSh.EXE"
+     && D.deepened_count = 27);
+
+  check "round19 shell discovery order fallback"
+    (let module D = Codex_shell_detection_semantics in
+     let base =
+       { D.on_windows = false; on_macos = false; on_unix = true;
+         getuid = (fun () -> 1000);
+         sysconf_getpw_r_size_max = (fun () -> 1024);
+         getpwuid_r =
+           (fun ~uid:_ ~buffer_len:_ ~field ->
+             { D.status = 0; result_present = true;
+               field_value =
+                 Some (match field with D.Pw_shell -> "/bin/fish" | D.Pw_dir -> "/home/u") });
+         metadata_is_file = (fun p -> p = "/bin/bash" || p = "/bin/zsh");
+         canonicalize = (fun _ -> None);
+         which = (fun _ -> None);
+         which_all = (fun _ -> None);
+         env_var_os = (fun _ -> None);
+         open_file = (fun _ -> None);
+         create_file_mapping_image = (fun _ -> None);
+         close_handle = (fun _ -> false) }
+     in
+     (D.default_user_shell base).D.shell_type = D.Bash
+     && (D.default_user_shell { base with on_macos = true }).D.shell_type
+        = D.Zsh
+     && D.get_user_home_path base = Some "/home/u"
+     && (D.get_shell_by_model_provided_path base "/opt/fish").D.shell_path
+        = "/bin/sh"
+     && (D.ultimate_fallback_shell { base with on_windows = true }).D.shell_path
+        = "cmd.exe");
+
+  check "round19 powershell ast parser cache codec lowering"
+    (let module P = Codex_powershell_ast_parser_semantics in
+     let spawns = ref 0 in
+     let reads = ref 0 in
+     let host =
+       { P.spawn_child =
+           (fun ~executable:_ ~args ~scrub_env ->
+             incr spawns;
+             if scrub_env && List.hd args = "-NoLogo" then
+               Ok (Printf.sprintf "child%d" !spawns)
+             else Error (P.io_error "Other" "bad spawn"));
+         take_stdin = (fun child -> Some (child ^ "-in"));
+         take_stdout = (fun child -> Some (child ^ "-out"));
+         write_all = (fun _ _ -> Ok ());
+         flush = (fun _ -> Ok ());
+         read_line =
+           (fun _ ->
+             incr reads;
+             if !reads = 1 then Ok ""
+             else
+               Ok
+                 "{\"id\":0,\"status\":\"ok\",\"commands\":[[\"Get-Content\",\"foo bar\"]]}");
+         kill = (fun _ -> ());
+         wait = (fun _ -> ()) }
+     in
+     P.encode_powershell_base64 "A" = "QQA="
+     && P.try_parse_powershell_ast_commands host "pwsh.exe" "Get-Content 'foo bar'"
+        = Some [ [ "Get-Content"; "foo bar" ] ]
+     && !spawns = 2
+     && P.into_outcome
+          { P.response_id = 0; status = "ok"; commands = Some [ [] ] }
+        = P.Unsupported
+     && P.into_outcome
+          { P.response_id = 0; status = "weird"; commands = None }
+        = P.Failed
+     && (match P.deserialize_response "{\"id\":1,\"status\":\"ok\",\"extra\":1}" with
+         | Error e -> e.P.kind = "InvalidData"
+         | Ok _ -> false)
+     && P.is_allowed_named_kind "command"
+     && not (P.is_allowed_named_kind "function_definition")
+     && P.inline_double_dash_parameter_equals "git log --output=x --% y"
+        = [ 16 ]
+     && P.parse_single_quoted (Array.of_seq (String.to_seq "'it''s' x")) 0
+        = Ok ("it's", 7)
+     && (match P.parse_bare_word (Array.of_seq (String.to_seq "a$b")) 0 with
+         | Error _ -> true
+         | Ok _ -> false)
+     && P.deepened_count = 21);
+
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
