@@ -3205,5 +3205,8 @@ let () =
     (fun (name, ok) ->
       check ("unit test process lifecycle: " ^ name) ok)
     (Unit_test_process_lifecycle.unit_lifecycle_goldens_check ());
+  List.iter
+    (fun (name, ok) -> check ("unit test json surface: " ^ name) ok)
+    (Unit_test_json_surface.unit_json_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

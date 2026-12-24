@@ -4417,3 +4417,67 @@ overlap found to register (ococ has no codex
 unit-test surface); lifecycle data is upstream
 semantics copied 1:1, no link to ocaml_opencode_lib.
 Argument and payload values deliberately not copied.
+
+## Completeness deepening round 13: unit-test JSON surface (2026-12-24)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow structured-JSON surface of the
+447 unit tests (cli/src 357 + exec/src 76 + arg0/src
+14), previously pinned by assertion arms, outcome
+ontology, failure channels, filesystem fixture and
+round-12 process lifecycle but not by how each case
+builds, parses and navigates the JSON it asserts on
+-- the unit-test analogue of live-test round 9.
+Independently re-extracted from upstream 52baeae
+bodies (string/comment/raw-string aware; extracted
+(file, name) set equals the assertion registry
+exactly, 447 cases, no duplicates): 199 entries in
+44 cases (cli 151/37, exec 48/7, arg0 0; max 54 in
+the redacted-json-report case), 403 cases assert
+only through helpers/snapshots/plain values.
+Parsing always serde_json::-qualified: Parse_str 1
+(turbofish Value), Parse_slice 1 (inferred),
+Parse_value 6/4 all exec (json! argument 3,
+serde_json::json! 2, binding value 1); 13
+toml::from_str and 1 http_get_json::<Value> helper
+excluded and counted.  Json_macro 56/21 (cli 25/15,
+exec 31/6; 18 qualified, 38 bare): object:<first
+key> 47 (18 distinct, type 10, timestamp 6, id/
+version 4), array 4, object:empty 2, object:
+dynamic:CANCELLATION_REASON_KEY 1, string 1,
+dynamic:events 1, bool/number/null 0.  Serialize
+11/9 (to_string 8, to_vec 3, no pretty/writer),
+To_value 9/8; 9 cases both json! and serialize/
+to_value.  Index_key 84/11 (cli 78/9, exec 6/2; 36
+distinct keys, checks 14, details 11,
+system.environment/mcp.config 6; 23 single-string
+array literals excluded by receiver context,
+reconciling raw 107), Index_position 24/18 all
+"0", Get_key 1 (meta; 4 other .get( excluded by
+receiver), no contains_key; only 2 cases parse and
+index, 5 index with no parse/json!.  Accessor 5/3
+all on index results (is_string 2, is_object/
+as_array/as_str 1; 3 String-receiver as_str
+excluded), Value_variant 1 (serde_json::Value::
+Bool; 7 toml variants + HeaderValue excluded).
+Zero census: to_string_pretty, to_vec_pretty,
+to_writer(_pretty), from_reader, serde_json::Map,
+contains_key, .pointer(, as_bool/as_f64/as_u64/
+as_i64/as_object/as_number/is_null/is_boolean/
+is_number.  Deepened in
+codex_cli_unit_test_json_surface (809 lines, typed
+kind variants, wired into codex_cli_selftest: 849
+checks, 0 failures; dune build -j 2,
+TMPDIR=~/workspace/.tmp-cache).  Goldens pin exact
+set equality against the assertion registry, every
+aggregate and per-area split, the parse/index and
+json/serialize identities and detail shapes.
+Remaining untranscribed cli surface: none known;
+correctness replay of the 447 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+unit-test surface); JSON-surface data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+Argument and payload values deliberately not copied.
