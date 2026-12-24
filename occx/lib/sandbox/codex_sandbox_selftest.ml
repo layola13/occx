@@ -9178,6 +9178,216 @@ let () =
         = false
      && F.deepened_count = 17);
 
+  check "round22 guardian context composition ordering framing delivery"
+    (let module G = Codex_guardian_context_composition_budget_semantics in
+     let planned =
+       { G.arguments_truncated = true;
+         planned_kind = G.Tool_call (Some { (G.plain_item "function_call") with
+                                            item_native_estimate_tokens = 7 });
+         render_content =
+           (fun _ ->
+             [ G.budgeted_protected (G.section_content_of_string "action\n") ]);
+         tool_descriptions = Some ("desc", "rendered desc") }
+     in
+     let collected =
+       { G.collected_sections =
+           [ G.Planned_action planned;
+             G.Conversation_transcript [ "e1"; "e2" ];
+             G.Retained_user_instructions
+               [ { G.instruction_kind = G.Framing;
+                   instruction_content = G.retained_instructions_start;
+                   instruction_source =
+                     Some { G.source_id = "s1"; source_complete = true } } ];
+             G.Permission_context
+               [ G.permission_context_start; "perms";
+                 G.permission_context_end ];
+             G.Transcript_images ([ G.Input_image_inline ("data:x", None) ], 42) ] }
+     in
+     let transcript =
+       { G.prepared_items =
+           [ G.budgeted_required (G.Text "hello");
+             G.budgeted_required
+               (G.Record (G.record_of_text G.Json false "{\"a\":1}")) ];
+         omission_note = Some "omitted 2";
+         prepared_truncations = [];
+         prepared_truncated = { G.truncated_total = 5 } }
+     in
+     match G.compose_prepared collected (G.Sync_full "sess-1") transcript with
+     | Error _ -> false
+     | Ok composed ->
+         List.map (fun s -> s.G.section_id) composed.G.sections
+         = [ "intro"; "retained_user_instructions"; "conversation_transcript";
+             "permissions"; "transcript_images"; "planned_action";
+             "planned_action" ]
+         && composed.G.planned_action_truncated
+         && List.exists
+              (fun o ->
+                o.G.obs_component = "transcript_image"
+                && o.G.obs_original_bytes = 42 && o.G.obs_retained_bytes = 0)
+              composed.G.truncations
+         && (match G.into_annotated_messages composed with
+             | (_first, Some meta) :: _ ->
+                 meta.G.guardian_source_order_guidance
+                 && List.map (fun s -> s.G.source_id) meta.G.guardian_sources
+                    = [ "s1" ]
+             | _ -> false)
+         && G.bounded_text_parts (String.make 36001 'a')
+            |> List.map String.length = [ 36000; 1 ]
+         && G.evidence_bytes (G.Other (G.Input_image_file ("f", None))) = 0
+         && G.deepened_count = 49);
+  check "round22 guardian context budget elastic limits costs estimates"
+    (let module G = Codex_guardian_context_composition_budget_semantics in
+     G.request_token_bucket 0 = "01_0-20k"
+     && G.request_token_bucket 20_000 = "01_0-20k"
+     && G.request_token_bucket 20_001 = "02_20k-40k"
+     && G.request_token_bucket 256_000 = "13_240k-256k"
+     && G.request_token_bucket 999_999 = "14_256k-max"
+     && G.effective_input_token_limit
+          { G.resolved_context_window = Some 200_000;
+            model_origin_synthetic = true;
+            effective_context_window_percent = 95 }
+          (Some 300_000)
+        = 121_600
+     && (match G.synchronous_elastic_budget () with
+         | Error _ -> false
+         | Ok policy ->
+             G.validate_elastic_budget policy = Ok ()
+             && G.total_minimum_tokens policy
+                = 20_000 + 10_000 + 0 + 0 + 16_000 + 16_000 + 8_000 + 8_000
+                  + 4_000 + 8_000 + 2_000 + 2_000 + 20_000 + 12_000 + 2_000
+             && (G.section_limits policy G.Transcript_messages).G.limits_max_total
+                = Some 20_000
+             && G.selected_exec_tools policy = [])
+     && G.elastic_limits_new 0 1 = Error G.Zero_tokens
+     && G.elastic_limits_new 10 11 = Error G.Entry_exceeds_minimum
+     && G.elastic_section_limits_error_display G.Maximum_below_minimum
+        = "max_total_section_tokens must be at least min_total_section_tokens"
+     && (match
+           G.section_limits G.elastic_budget_default G.Transcript_audio
+         with
+         | limits -> limits.G.limits_min_total = 0)
+     && G.measurements
+          (G.add_content G.section_cost_default
+             (G.Input_image_inline ("data:abcd", None)))
+        = [ ("text_bytes", 0); ("estimated_text_tokens", 0);
+            ("image_bytes", 9); ("image_count", 1) ]
+     && G.estimate_input_tokens
+          { (G.user_message [ G.Input_image_inline ("data:x", None) ]) with
+            item_serialized_len = 100 }
+        > 10_000
+     && G.input_text_framing_bytes () = 31);
+  check "round22 guardian reviewer metrics tags elicitation mapping"
+    (let module M = Codex_guardian_reviewer_metrics_elicitation_semantics in
+     let delta =
+       M.token_usage_delta
+         { M.token_usage_zero with
+           input_tokens = 10; cached_input_tokens = 8; total_tokens = 28 }
+         { M.token_usage_zero with
+           input_tokens = 15; cached_input_tokens = 7; total_tokens = 34 }
+     in
+     delta.M.input_tokens = 5 && delta.M.cached_input_tokens = 0
+     && delta.M.total_tokens = 6
+     && M.sanitize_metric_tag_value "gpt-5.4 guardian" = "gpt-5.4_guardian"
+     && M.sanitize_metric_tag_value "///" = "unspecified"
+     && (let events = ref [] in
+         let sink =
+           { M.counter =
+               (fun name inc tags ->
+                 events := ("counter", name, inc, tags) :: !events);
+             record_duration_ms =
+               (fun name ms tags ->
+                 events := ("duration", name, ms, tags) :: !events);
+             histogram =
+               (fun name value tags ->
+                 events := ("histogram", name, value, tags) :: !events);
+             histogram_with_boundaries =
+               (fun name value _bounds tags ->
+                 events := ("attempts", name, value, tags) :: !events) }
+         in
+         let result =
+           { M.guardian_context_mode = None;
+             decision = M.Approved;
+             terminal_status = M.Status_approved;
+             failure_reason = None;
+             guardian_session_kind = Some M.Trunk_reused;
+             had_prior_review_context = Some true;
+             reviewed_action_truncated = true;
+             risk_level = Some M.Low;
+             user_authorization = Some M.Auth_high;
+             outcome = Some M.Allow;
+             guardian_model = Some "gpt-5.4 guardian";
+             guardian_reasoning_effort = Some "low";
+             context_changed = false;
+             attempt_count = 2;
+             time_to_first_token_ms = Some 123;
+             token_usage =
+               Some
+                 { M.token_usage_zero with
+                   input_tokens = 10; cached_input_tokens = 4;
+                   total_tokens = 15 } }
+         in
+         M.emit_guardian_review_metrics sink result M.Delegated_subagent
+           (M.Mcp_tool_call ("codex_apps", "search docs")) "unknown" 456;
+         let ordered = List.rev !events in
+         List.map (fun (_, name, _, _) -> name) ordered
+         = [ "codex.guardian.review"; "codex.guardian.review.duration_ms";
+             "codex.guardian.review.attempt_count";
+             "codex.guardian.review.retry_outcome";
+             "codex.guardian.review.ttft.duration_ms";
+             "codex.guardian.review.token_usage";
+             "codex.guardian.review.token_usage";
+             "codex.guardian.review.token_usage";
+             "codex.guardian.review.token_usage";
+             "codex.guardian.review.token_usage";
+             "codex.guardian.review.token_usage";
+             "codex.guardian.review.token_usage" ]
+         && (match ordered with
+             | (_, _, 1, tags) :: _ ->
+                 List.assoc_opt "tool" tags = Some "search_docs"
+                 && List.assoc_opt "context_mode" tags = Some "unknown"
+                 && List.assoc_opt "guardian_model" tags
+                    = Some "gpt-5.4_guardian"
+                 && List.assoc_opt "turn_origin" tags = Some "unknown"
+             | _ -> false))
+     && (let meta =
+           [ ("codex_request_type", M.Json_string "approval_request");
+             ("codex_approval_kind", M.Json_string "mcp_tool_call");
+             ("tool_name", M.Json_string "  search  ") ]
+         in
+         match
+           M.guardian_elicitation_review_request
+             { M.server_name = "srv"; request_id = "r1";
+               elicitation = M.Mcp_form (Some meta, false) }
+             None
+         with
+         | M.Approval_request (req, None) ->
+             req.M.request_id_field = "mcp_elicitation:srv:r1"
+             && req.M.request_tool_name = "search"
+             && req.M.request_arguments = Some (M.Json_object [])
+         | _ -> false)
+     && M.guardian_elicitation_review_request
+          { M.server_name = "srv"; request_id = "r2";
+            elicitation =
+              M.Mcp_url
+                (Some
+                   [ ("codex_request_type",
+                      M.Json_string "approval_request") ]) }
+          None
+        = M.Decline
+            "guardian MCP elicitation review only supports form elicitations"
+     && (M.mcp_elicitation_response_from_guardian_decision M.Decision_abort
+           ~timeout_instructions:"slow")
+          .M.response_action
+        = M.Cancel
+     && (M.mcp_elicitation_response_from_guardian_decision
+           (M.Decision_denied "no") ~timeout_instructions:"slow")
+          .M.response_meta
+        = Some
+            (M.Json_object
+               [ ("message", M.Json_string "no");
+                 ("approvals_reviewer", M.Json_string "auto_review") ])
+     && M.deepened_count = 23);
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

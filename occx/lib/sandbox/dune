@@ -74,7 +74,9 @@
   codex_network_proxy_spec_launch_semantics
   codex_shared_sandbox_launcher_semantics
   codex_windows_sandbox_mode_setup_semantics
-  codex_fs_sandbox_helper_semantics)
+  codex_fs_sandbox_helper_semantics
+  codex_guardian_context_composition_budget_semantics
+  codex_guardian_reviewer_metrics_elicitation_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

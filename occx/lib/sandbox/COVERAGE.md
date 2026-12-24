@@ -5281,3 +5281,73 @@ Build: TMPDIR=~/workspace/.tmp-cache dune build -j2
 --build-dir ~/workspace/.build-sandbox selftest exe green;
 selftest 360 checks, all pass (357 + 3 new).  No commit/push
 (integrator).
+
+## Completeness deepening round 22: guardian context composition/budget + reviewer metrics/elicitation (2026-12-25)
+
+Census at e0da71f7 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified); a non-test function-name sweep over the
+sandbox-adjacent crates (inline #[cfg(test)] bodies excluded)
+found guardian-context/src/composition.rs (891, 13 absent by
+name across all of occx), guardian-context/src/budget.rs (670,
+12 absent), ext/guardian-reviewer/src/metrics.rs (736 incl.
+tests, 13 production absent) and
+ext/guardian-reviewer/src/elicitation.rs (211, all 8 absent)
+named by no sandbox module.  Deepened 72 bodies semantic 1:1 in
+two semantic-named modules each <= 2,000 lines:
+codex_guardian_context_composition_budget_semantics.ml (1349;
+composition 21: section delivery/content projections,
+evidence_bytes/replace_text arms, has_root_conversation/
+has_images/transcript_entries/has_native_agent_action,
+compose_prepared sync-full/sync-delta/async/async-delta framing
+verbatim, compose_sections stable position order 0-12 incl.
+retained 2-vs-9 and images 9-vs-12 session arms, native-message
+transcript splitting, scheduled-message/root/node-repl/
+tool-description unsupported wording, pending-action-intro
+forcing SyncFull, permission marker protection, transcript
+image truncation observation, planned-action native call at 12
++ enclosing-call capture + encrypted-MCP flag, for_pending_action
+function-call gate, into_annotated_user_inputs pending-intro
+position gate + audio/output rejection, into_annotated_messages
+coalescing + evidence-output append, delivery metadata
+retained-start guidance + complete-source gating,
+bounded_text_parts 9000-token/36KB UTF-8-safe parts,
+user/content message shape; budget 28: metric names/boundaries,
+request_token_bucket 20k steps + 256k cutoff inclusive,
+effective_input_token_limit synthetic cap + percent clamp,
+elastic section names/aliases, synchronous policy table,
+selected_exec_tools gate, section_limits fallbacks (5000/1000/
+0/900), total_minimum_tokens + validate ceiling wording,
+limits new/with_max validation + display verbatim + decode
+deny-unknown-fields, section_cost add_content arms +
+measurements, section_costs adjacent-id merge,
+has_budget_omission, estimate_input_tokens compaction
+ciphertext framing + image 10k reservation with payload
+subtraction, content/section/framing token arithmetic incl.
+extra text-part framing, elastic_sender_text_entry_bytes),
+codex_guardian_reviewer_metrics_elicitation_semantics.ml (523;
+metrics 15: token_usage_delta clamping + budget-units drop,
+tag tables/order, sanitize_metric_tag_value 256/unspecified,
+emit order counter/duration/attempt/retry/TTFT/token
+histograms, OpenAI-Apps-only MCP tool tag, context_changed/
+turn_origin counter-only tags, retried attempt>1, token
+histogram order + cached/non-cached clamping; elicitation 8:
+form/url/other-mode/openai/user-verification arms, meta
+request-type not-requested vs approval-kind/schema/tool_name/
+tool_params decline wording verbatim, trimmed owned strings,
+empty-params default object, synthetic mcp_elicitation id,
+originating call id passthrough, decision accept/decline/
+timeout/abort mapping + auto_review meta).
+Host effects (prepare_sections, planned-action rendering,
+native estimate/evidence-output, developer rendering, retained
+omission_state, catalog window, telemetry sinks, timeout
+instructions) enter as injected inputs; ordering, framing,
+validation, wording and arithmetic execute for real.  No
+platform arms; platform_verified = false per convention.
+Approximations in module headers (content/response/section/
+analytics/elicitation projections, serde_json escaping exact
+for content items, omission_state as source texts, assoc-list
+section map, byte-wise sanitize for non-ASCII).  ococ overlap
+registered only: no ococ guardian composition/budget/metrics/
+elicitation.  Build: TMPDIR=~/workspace/.tmp-cache dune build
+-j2 --build-dir ~/workspace/.build-sandbox selftest exe green;
+selftest 363 checks, all pass (360 + 3 new).
