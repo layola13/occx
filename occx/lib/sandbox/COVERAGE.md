@@ -3912,3 +3912,61 @@ Root supply awaiting flip (integrator, not done here):
    shell_environment_policy (449); pass config
    features.use_legacy_landlock when no state (450).
 4. Render sandbox-arm config errors bare (447).
+
+Pass 15 re-scan: 455 registered surfaces (ids 1-455
+continuous, machine counted): consistent 292, version
+drift 7 (15/34/79/442/451/452/453), true differences 6
+(443/444/446/447/448/455), blocked-live 28,
+blocked-platform 122. 449/450 flipped consistent after
+root consumption (fix13 root) plus this round's child_env
+empty-map fix; new registrations 451-455 from the
+dispatch-residual deep scan (three drift, one fixed
+consistent, one low true owned by cli/root arg0 naming).
+Selftest 240 checks pass (239 + 1 new pass15 supply
+check, bwrap/seccomp real runs included), workspace
+scratch build dir and TMPDIR. Isolated CODEX_HOME real
+runs vs oracle 0.164.0-alpha.9: 48 paired cases.
+Failing cases pinned before fixing (lion technique):
+ambient sandbox_mode writes (446), default/defined
+profile denied (443), inherit=none env leak (449
+residual), execvp missing os-error suffix (454).
+
+- Launch supply is now a single root entry:
+  resolve_debug_sandbox_launch (layer selection, gate,
+  forced read-only, legacy translation, profile compile,
+  implicit builtin with legacy workspace-write settings,
+  merged-profile return for proxy/credential use), with
+  defined_profiles_of_toml / selector_layer_of_toml
+  extraction over a generic profile_toml_value root maps
+  its TOML onto. Profile records carry description,
+  table-presence flags, and the network.mitm deep table
+  (merge_toml_values deep merge +
+  network_mitm_validation_error verbatim);
+  is_credentials_only is upstream-exact; merge keeps the
+  child's description/extends declaration.
+  legacy_sandbox_mode_launch, network_spec_of_profile,
+  and credential_file_rules_of_profile complete the
+  consumption surface. ococ overlap registry only.
+- Drift split (original changed, occx follows tree):
+  451 empty-command panic vs tree context bail, 452
+  credentials-only gate counting, 453 mitm.version.
+- Blocked recheck: platform 122 composition identical,
+  machine counted; live 28 id set identical.
+
+Root supply awaiting flip (integrator, not done here):
+1. Replace the merged sandbox_mode/default_permissions
+   arm in run_sandbox with one resolve_debug_sandbox_launch
+   call: map effective [permissions] TOML via
+   defined_profiles_of_toml, per-layer selectors via
+   selector_layer_of_toml (low to high; -P and -c
+   overrides form the session-flags layer, -P injected as
+   default_permissions + selected_profile_id), pass
+   requirements force/selected and legacy
+   sandbox_workspace_write settings; render
+   resolution_error bare "Error: <msg>" exit 1 (447);
+   launch resolution_launch via run_sandbox_arm; feed
+   resolution_merged_profile to network_spec_of_profile /
+   credential_file_rules_of_profile. Flips 443/444/446/
+   447/448.
+2. Managed-network context production (verdicts 27/105)
+   stays network-proxy/core.

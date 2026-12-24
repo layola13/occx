@@ -35,9 +35,10 @@ type linux_sandbox_command = {
   (* permission_profile.network_sandbox_policy().is_enabled() *)
   network_enabled : bool;
   (* create_env(shell_environment_policy, thread_id=None) result:
-     the complete child environment. [] inherits the parent
-     environment (integrator shorthand; upstream always passes
-     the explicit map). *)
+     the complete child environment, always explicit upstream.
+     [] is an empty environment (inherit = "none" with no set
+     entries), never parent inheritance -- pass 15 pinned the
+     leak where [] inherited wholesale (verdict 449 residual). *)
   env : (string * string) list;
   transparent_tcp : bool;
   use_legacy_landlock : bool;
@@ -186,19 +187,7 @@ let validate_start cmd ~sandbox_state_disable_network =
 let network_disabled_env_var = "CODEX_SANDBOX_NETWORK_DISABLED"
 
 let child_env cmd =
-  let base =
-    if cmd.env <> [] then cmd.env
-    else
-      Array.to_list (Unix.environment ())
-      |> List.filter_map (fun entry ->
-             match String.index_opt entry '=' with
-             | Some i ->
-                 Some
-                   ( String.sub entry 0 i,
-                     String.sub entry (i + 1)
-                       (String.length entry - i - 1) )
-             | None -> None)
-  in
+  let base = cmd.env in
   if cmd.network_enabled then base
   else
     (network_disabled_env_var, "1")
@@ -211,9 +200,9 @@ let child_env cmd =
    populate_env + config/src/shell_environment_policy.rs
    From conversion). Root extracts the effective
    [shell_environment_policy] table into this record and
-   passes create_shell_env's result as cmd.env; passing []
-   inherits the parent environment wholesale, which leaks
-   excluded and non-inheritable variables (verdict 449).
+   passes create_shell_env's result as cmd.env verbatim,
+   including [] for inherit = "none" with no set entries
+   (child_env treats [] as the empty map, verdict 449).
    Patterns are case-insensitive wildmatch (star and question).
    [filters] is the canonical keyed form ((pattern,
    include|exclude)); it cannot mix with the legacy

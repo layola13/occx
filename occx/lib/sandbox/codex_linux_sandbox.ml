@@ -1187,8 +1187,9 @@ let exec_or_panic command =
       try Unix.execvp program (Array.of_list command)
       with Unix.Unix_error (error, _, _) ->
         panic ~location:"linux-sandbox/src/linux_run_main.rs:1826:5"
-          (Printf.sprintf "Failed to execvp %s: %s" program
-             (Unix.error_message error)))
+          (Printf.sprintf "Failed to execvp %s: %s (os error %d)"
+             program (Unix.error_message error)
+             (Obj.magic error : int)))
 
 (* fd_mount.rs verify_fd_mounts: markers are "<fd>:<dest>". *)
 let parse_verify_fd_mount marker =
@@ -1744,8 +1745,9 @@ let run_outer_stage cmd effective managed_network =
                 Unix.execvp exec_program (Array.of_list argv)
               with Unix.Unix_error (error, _, _) ->
                 panic ~location:"linux-sandbox/src/linux_run_main.rs:1826:5"
-                  (Printf.sprintf "Failed to execvp %s: %s" exec_program
-                     (Unix.error_message error)))
+                  (Printf.sprintf
+                     "Failed to execvp %s: %s (os error %d)" exec_program
+                     (Unix.error_message error) (Obj.magic error : int)))
          | pid ->
              (* Bridge threads inherit the blocked signals; the
                 supervising thread receives cancellation and

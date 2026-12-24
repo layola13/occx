@@ -166,7 +166,19 @@ let builtin_permission_profile_launch ~cwd = function
    default wins, defined + ambient sandbox_mode suppresses
    the gate and forces read-only). *)
 
+(* Generic TOML value the root maps its config TOML onto for
+   extraction (defined_profiles_of_toml below); sandbox has
+   no TOML library of its own. *)
+type profile_toml_value =
+  | Profile_toml_string of string
+  | Profile_toml_bool of bool
+  | Profile_toml_int of int
+  | Profile_toml_float of float
+  | Profile_toml_array of profile_toml_value list
+  | Profile_toml_table of (string * profile_toml_value) list
+
 type defined_permission_profile = {
+  profile_description : string option;
   profile_extends : string option;
   (* (path-or-special, access) in config order; access is the
      TOML spelling read/write/none (deny accepted). Special
@@ -178,6 +190,12 @@ type defined_permission_profile = {
      unflattened so an absolute base stays distinguishable
      from a bare path. *)
   profile_scoped_filesystem : (string * string * string) list;
+  (* Table presence, for is_credentials_only fidelity: an
+     empty [filesystem]/[network]/[workspace_roots] table is
+     Some upstream and disqualifies credentials-only. *)
+  profile_filesystem_present : bool;
+  profile_network_present : bool;
+  profile_workspace_roots_present : bool;
   profile_network_enabled : bool option;
   (* network.domains entries as (pattern, allow|deny); None
      when the profile defines no domains table (the
@@ -192,9 +210,13 @@ type defined_permission_profile = {
      allow_upstream_proxy, dangerously_allow_non_loopback_
      proxy, dangerously_allow_all_unix_sockets,
      allow_local_binding) as (key, toml-spelling) pairs,
-     merged per key. network.mitm deep tables are not
-     carried (registered supply gap, verdict 443). *)
+     merged per key. *)
   profile_network_proxy_fields : (string * string) list;
+  (* network.mitm deep table carried raw (pass 15; was the
+     registered supply gap under verdict 443) and merged by
+     merge_toml_values; validate with
+     network_mitm_validation_error. *)
+  profile_network_mitm : profile_toml_value option;
   (* credentials.mask_files, when set. *)
   profile_credentials_mask_files : bool option;
   (* credentials.files rules as (path, extract, url_prefixes);
@@ -210,11 +232,14 @@ type defined_permission_profile = {
 }
 
 let empty_defined_permission_profile =
-  { profile_extends = None; profile_filesystem = [];
-    profile_scoped_filesystem = [];
+  { profile_description = None; profile_extends = None;
+    profile_filesystem = []; profile_scoped_filesystem = [];
+    profile_filesystem_present = false;
+    profile_network_present = false;
+    profile_workspace_roots_present = false;
     profile_network_enabled = None; profile_network_domains = None;
     profile_network_unix_sockets = None;
-    profile_network_proxy_fields = [];
+    profile_network_proxy_fields = []; profile_network_mitm = None;
     profile_credentials_mask_files = None;
     profile_credential_files = None; profile_workspace_roots = [];
     profile_glob_scan_max_depth = None }
@@ -227,15 +252,20 @@ let empty_defined_permission_profile =
 let profile_is_credentials_only profile =
   (profile.profile_credentials_mask_files <> None
   || profile.profile_credential_files <> None)
+  && profile.profile_description = None
   && profile.profile_extends = None
+  && not profile.profile_workspace_roots_present
+  && profile.profile_workspace_roots = []
+  && not profile.profile_filesystem_present
   && profile.profile_filesystem = []
   && profile.profile_scoped_filesystem = []
+  && profile.profile_glob_scan_max_depth = None
+  && not profile.profile_network_present
   && profile.profile_network_enabled = None
   && profile.profile_network_domains = None
   && profile.profile_network_unix_sockets = None
   && profile.profile_network_proxy_fields = []
-  && profile.profile_workspace_roots = []
-  && profile.profile_glob_scan_max_depth = None
+  && profile.profile_network_mitm = None
 
 (* Launch-source precedence (debug_sandbox.rs): a sandbox
    state wins outright; -P is injected as the
@@ -807,6 +837,202 @@ let permissions_reserved_name_error names =
       else None)
     (List.sort String.compare names)
 
+(* ---- pass 15: profile extraction supply ----
+   Root maps its effective-config TOML onto profile_toml_value
+   (a mechanical recursive map) and calls
+   defined_profiles_of_toml on the [permissions] table value
+   (None when absent) and selector_layer_of_toml per config
+   layer; everything downstream (merge, gate, compile) is
+   sandbox-side. Table entries emit in BTreeMap key order. *)
+
+let profile_toml_get key = function
+  | Profile_toml_table entries -> List.assoc_opt key entries
+  | _ -> None
+
+let profile_toml_string = function
+  | Some (Profile_toml_string s) -> Some s
+  | _ -> None
+
+let profile_toml_bool = function
+  | Some (Profile_toml_bool b) -> Some b
+  | _ -> None
+
+let profile_toml_table_entries = function
+  | Some (Profile_toml_table entries) ->
+      Some (List.sort (fun (a, _) (b, _) -> String.compare a b) entries)
+  | _ -> None
+
+(* merge_toml_values: tables merge per key recursively, any
+   other overlay replaces. *)
+let rec merge_profile_toml_values base overlay =
+  match (base, overlay) with
+  | Profile_toml_table base_entries, Profile_toml_table overlay_entries ->
+      Profile_toml_table
+        (List.fold_left
+           (fun acc (key, value) ->
+             match List.assoc_opt key acc with
+             | Some existing ->
+                 (key, merge_profile_toml_values existing value)
+                 :: List.remove_assoc key acc
+             | None -> (key, value) :: acc)
+           base_entries overlay_entries
+        |> List.sort (fun (a, _) (b, _) -> String.compare a b))
+  | _, overlay -> overlay
+
+let defined_profile_of_toml value =
+  let filesystem = profile_toml_get "filesystem" value in
+  let fs_entries =
+    match profile_toml_table_entries filesystem with
+    | Some entries -> entries
+    | None -> []
+  in
+  let bare, scoped =
+    List.fold_left
+      (fun (bare, scoped) (key, entry) ->
+        match entry with
+        | Profile_toml_string access -> ((key, access) :: bare, scoped)
+        | Profile_toml_table subentries ->
+            ( bare,
+              List.fold_left
+                (fun acc (subpath, sub) ->
+                  match sub with
+                  | Profile_toml_string access ->
+                      (key, subpath, access) :: acc
+                  | _ -> acc)
+                scoped
+                (List.sort
+                   (fun (a, _) (b, _) -> String.compare a b)
+                   subentries) )
+        | _ -> (bare, scoped))
+      ([], []) fs_entries
+  in
+  let network = profile_toml_get "network" value in
+  let string_table key =
+    match profile_toml_table_entries (Option.bind network (profile_toml_get key)) with
+    | None -> None
+    | Some entries ->
+        Some
+          (List.filter_map
+             (fun (k, v) ->
+               match v with
+               | Profile_toml_string s -> Some (k, s)
+               | _ -> None)
+             entries)
+  in
+  let proxy_fields =
+    [ "proxy_url"; "socks_url"; "mode"; "enable_socks5";
+      "transparent_tcp"; "enable_socks5_udp"; "allow_upstream_proxy";
+      "dangerously_allow_non_loopback_proxy";
+      "dangerously_allow_all_unix_sockets"; "allow_local_binding" ]
+    |> List.filter_map (fun key ->
+           match Option.bind network (profile_toml_get key) with
+           | Some (Profile_toml_string s) -> Some (key, s)
+           | Some (Profile_toml_bool b) -> Some (key, string_of_bool b)
+           | _ -> None)
+  in
+  let credentials = profile_toml_get "credentials" value in
+  let credential_files =
+    match Option.bind credentials (profile_toml_get "files") with
+    | Some (Profile_toml_array rules) ->
+        Some
+          (List.filter_map
+             (fun rule ->
+               match profile_toml_string (profile_toml_get "path" rule) with
+               | None -> None
+               | Some path ->
+                   let prefixes =
+                     match profile_toml_get "url_prefixes" rule with
+                     | Some (Profile_toml_array items) ->
+                         List.filter_map
+                           (function
+                             | Profile_toml_string s -> Some s
+                             | _ -> None)
+                           items
+                     | _ -> []
+                   in
+                   Some
+                     ( path,
+                       profile_toml_string
+                         (profile_toml_get "extract" rule),
+                       prefixes ))
+             rules)
+    | _ -> None
+  in
+  { profile_description =
+      profile_toml_string (profile_toml_get "description" value);
+    profile_extends =
+      profile_toml_string (profile_toml_get "extends" value);
+    profile_filesystem = List.rev bare;
+    profile_scoped_filesystem = List.rev scoped;
+    profile_filesystem_present = filesystem <> None;
+    profile_network_enabled =
+      profile_toml_bool (Option.bind network (profile_toml_get "enabled"));
+    profile_network_domains = string_table "domains";
+    profile_network_unix_sockets = string_table "unix_sockets";
+    profile_network_proxy_fields = proxy_fields;
+    profile_network_mitm =
+      Option.bind network (profile_toml_get "mitm");
+    profile_network_present = network <> None;
+    profile_credentials_mask_files =
+      profile_toml_bool
+        (Option.bind credentials (profile_toml_get "mask_files"));
+    profile_credential_files = credential_files;
+    profile_workspace_roots =
+      (match
+         profile_toml_table_entries
+           (profile_toml_get "workspace_roots" value)
+       with
+      | Some entries ->
+          List.filter_map
+            (fun (path, enabled) ->
+              match enabled with
+              | Profile_toml_bool b -> Some (path, b)
+              | _ -> None)
+            entries
+      | None -> []);
+    profile_workspace_roots_present =
+      profile_toml_get "workspace_roots" value <> None;
+    profile_glob_scan_max_depth =
+      (match profile_toml_get "glob_scan_max_depth" (Option.value filesystem ~default:(Profile_toml_table [])) with
+      | Some (Profile_toml_int depth) -> Some depth
+      | _ -> None) }
+
+let defined_profiles_of_toml = function
+  | None -> None
+  | Some (Profile_toml_table entries) ->
+      Some
+        (entries
+        |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+        |> List.map (fun (name, value) ->
+               (name, defined_profile_of_toml value)))
+  | Some _ -> Some []
+
+(* PermissionSelectors deserialize: a layer whose sandbox_mode
+   is not a known mode or whose default_permissions is not a
+   string fails to parse and is skipped upstream. *)
+let selector_layer_of_toml ~is_session_flags value =
+  let sandbox_mode = profile_toml_get "sandbox_mode" value in
+  let default_permissions = profile_toml_get "default_permissions" value in
+  let mode_ok =
+    match sandbox_mode with
+    | None -> true
+    | Some (Profile_toml_string ("read-only" | "workspace-write" | "danger-full-access")) ->
+        true
+    | Some _ -> false
+  in
+  let default_ok =
+    match default_permissions with
+    | None | Some (Profile_toml_string _) -> true
+    | Some _ -> false
+  in
+  if mode_ok && default_ok then
+    Some
+      { layer_is_session_flags = is_session_flags;
+        layer_sandbox_mode = profile_toml_string sandbox_mode;
+        layer_default_permissions =
+          profile_toml_string default_permissions }
+  else None
+
 (* merge_permission_profiles over the extracted records
    (merge_toml_values): tables merge per key, a non-table
    overlay replaces. Filesystem: child bare keys override
@@ -821,7 +1047,10 @@ let permissions_reserved_name_error names =
    (merge_permission_profiles); unix sockets merge per
    path; network proxy scalar fields merge per key;
    credentials mask_files takes the child's value and the
-   credential files array replaces wholesale. Merged
+   credential files array replaces wholesale; description
+   and extends keep the selected (child) declaration, the
+   parent's are cleared upstream; network.mitm deep-merges
+   by merge_toml_values. Merged
    tables emit in BTreeMap key order; root extracts table
    entries in BTreeMap key order. *)
 let merge_defined_profiles parent child =
@@ -854,7 +1083,8 @@ let merge_defined_profiles parent child =
   let child_scoped_bases =
     List.map (fun (base, _, _) -> base) child.profile_scoped_filesystem
   in
-  { profile_extends = None;
+  { profile_description = child.profile_description;
+    profile_extends = child.profile_extends;
     profile_filesystem =
       List.filter
         (fun (key, _) ->
@@ -872,6 +1102,14 @@ let merge_defined_profiles parent child =
                   child.profile_scoped_filesystem))
         parent.profile_scoped_filesystem
       @ child.profile_scoped_filesystem;
+    profile_filesystem_present =
+      parent.profile_filesystem_present
+      || child.profile_filesystem_present;
+    profile_network_present =
+      parent.profile_network_present || child.profile_network_present;
+    profile_workspace_roots_present =
+      parent.profile_workspace_roots_present
+      || child.profile_workspace_roots_present;
     profile_network_enabled =
       (match child.profile_network_enabled with
       | Some _ as v -> v
@@ -885,6 +1123,13 @@ let merge_defined_profiles parent child =
     profile_network_proxy_fields =
       merge_entries parent.profile_network_proxy_fields
         child.profile_network_proxy_fields;
+    profile_network_mitm =
+      (match
+         (parent.profile_network_mitm, child.profile_network_mitm)
+       with
+      | None, mitm | mitm, None -> mitm
+      | Some parent_mitm, Some child_mitm ->
+          Some (merge_profile_toml_values parent_mitm child_mitm));
     profile_credentials_mask_files =
       (match child.profile_credentials_mask_files with
       | Some _ as v -> v
@@ -1098,3 +1343,329 @@ let permission_profile_launch ?home_dir ~cwd ~defined_profiles name =
                                      else "restricted");
                                 launch_network_enabled =
                                   network_enabled })))
+
+(* ---- pass 15: one-call root consumption supply ----
+   Root contract (single entry, verdicts 443/444/446/447/448):
+   1. Inject -P as a session-flags default_permissions layer
+      (and effective_default_permissions / selected_profile_id)
+      before extraction, mirroring debug_sandbox.rs pushing
+      the cli override; cli -c overrides form the session-flags
+      layer too, config files their own layers low to high.
+   2. defined_profiles = defined_profiles_of_toml (permissions
+      table of effective config); layers via
+      selector_layer_of_toml (skip None); effective selectors
+      are the merged config values; harness_sandbox_mode is
+      the second-pass read-only override only when root itself
+      applies it -- normally None, decide handles forcing.
+   3. Call resolve_debug_sandbox_launch once. On
+      resolution_error render bare "Error: <msg>" exit 1
+      (447). On Debug_launch_from_state use the state profile.
+      Otherwise launch resolution_launch; feed
+      resolution_merged_profile to network_spec_of_profile /
+      credential_file_rules_of_profile for proxy/credential
+      startup. Consumers of the shared launch record:
+      run_sandbox_arm (enforcement/profile_json/network),
+      validate_start, child_env. *)
+let legacy_sandbox_mode_launch ~cwd ~mode ~writable_roots ~network_access
+    ~exclude_tmpdir_env_var ~exclude_slash_tmp =
+  match mode with
+  | "workspace-write" ->
+      let roots =
+        List.fold_left
+          (fun acc root ->
+            if List.mem root acc then acc else acc @ [ root ])
+          [] (cwd :: writable_roots)
+      in
+      { launch_enforcement = Managed;
+        launch_profile_json =
+          Printf.sprintf
+            "{\"type\":\"workspace-write\",\"writable_roots\":[%s],\"network_access\":%b,\"exclude_tmpdir_env_var\":%b,\"exclude_slash_tmp\":%b}"
+            (String.concat "," (List.map (Printf.sprintf "%S") roots))
+            network_access exclude_tmpdir_env_var exclude_slash_tmp;
+        launch_network_enabled = network_access }
+  | "danger-full-access" ->
+      { launch_enforcement = Disabled;
+        launch_profile_json = "{\"type\":\"danger-full-access\"}";
+        launch_network_enabled = true }
+  | _ ->
+      { launch_enforcement = Managed;
+        launch_profile_json =
+          "{\"type\":\"read-only\",\"network_access\":false}";
+        launch_network_enabled = false }
+
+let default_builtin_permission_profile_name ~project_trust_known =
+  if project_trust_known then ":workspace" else ":read-only"
+
+(* NetworkMitmToml::validate_action_definitions over the raw
+   mitm table. Note oracle 0.164.0-alpha.9 predates the
+   version field (unknown-field config error there); the tree
+   accepts version = 2 only. *)
+let network_mitm_validation_error mitm =
+  let version =
+    match profile_toml_get "version" mitm with
+    | Some (Profile_toml_int v) -> Some v
+    | _ -> None
+  in
+  match version with
+  | Some v when v <> 2 ->
+      Some (Printf.sprintf "unsupported network.mitm.version %d" v)
+  | _ ->
+      let actions =
+        match profile_toml_table_entries (profile_toml_get "actions" mitm) with
+        | Some entries -> entries
+        | None -> []
+      in
+      let action_is_empty action =
+        profile_toml_get "body_secret_substitution" action = None
+        && profile_toml_get "aws_sigv4" action = None
+        && (match profile_toml_get "strip_request_headers" action with
+           | Some (Profile_toml_array (_ :: _)) -> false
+           | _ -> true)
+        && (match profile_toml_get "inject_request_headers" action with
+           | Some (Profile_toml_array (_ :: _)) -> false
+           | _ -> true)
+      in
+      let uses_placeholder action =
+        match profile_toml_get "inject_request_headers" action with
+        | Some (Profile_toml_array headers) ->
+            List.exists
+              (fun header ->
+                profile_toml_get "placeholder" header <> None)
+              headers
+        | _ -> false
+      in
+      let action_error =
+        List.find_map
+          (fun (name, action) ->
+            if
+              version = None
+              && (uses_placeholder action
+                 || profile_toml_get "aws_sigv4" action <> None
+                 || profile_toml_get "body_secret_substitution" action
+                    <> None)
+            then
+              Some "scoped MITM actions require network.mitm.version = 2"
+            else if action_is_empty action then
+              Some
+                (Printf.sprintf
+                   "network.mitm.actions.%s must define at least one operation"
+                   name)
+            else None)
+          actions
+      in
+      (match action_error with
+      | Some _ as e -> e
+      | None ->
+          let hooks =
+            match profile_toml_table_entries (profile_toml_get "hooks" mitm) with
+            | Some entries -> entries
+            | None -> []
+          in
+          List.find_map
+            (fun (name, hook) ->
+              let selected =
+                match profile_toml_get "action" hook with
+                | Some (Profile_toml_array items) ->
+                    List.filter_map
+                      (function
+                        | Profile_toml_string s -> Some s
+                        | _ -> None)
+                      items
+                | _ -> []
+              in
+              let count_with key =
+                List.length
+                  (List.filter
+                     (fun action_name ->
+                       match List.assoc_opt action_name actions with
+                       | Some action ->
+                           profile_toml_get key action <> None
+                       | None -> false)
+                     selected)
+              in
+              if count_with "aws_sigv4" > 1 then
+                Some
+                  (Printf.sprintf
+                     "network.mitm.hooks.%s must select at most one AWS signing action"
+                     name)
+              else if count_with "body_secret_substitution" > 1 then
+                Some
+                  (Printf.sprintf
+                     "network.mitm.hooks.%s must select at most one body substitution action"
+                     name)
+              else if
+                version = None
+                && ((match profile_toml_get "schemes" hook with
+                    | Some (Profile_toml_array (_ :: _)) -> true
+                    | _ -> false)
+                   || match profile_toml_get "ports" hook with
+                      | Some (Profile_toml_array (_ :: _)) -> true
+                      | _ -> false)
+              then Some "scoped MITM hooks require network.mitm.version = 2"
+              else if selected = [] then
+                Some
+                  (Printf.sprintf
+                     "network.mitm.hooks.%s.action must not be empty" name)
+              else None)
+            hooks)
+
+type profile_network_spec = {
+  network_spec_enabled : bool;
+  network_spec_allowed_domains : string list;
+  network_spec_denied_domains : string list;
+  network_spec_allowed_unix_sockets : string list;
+  network_spec_proxy_fields : (string * string) list;
+  network_spec_mitm : profile_toml_value option;
+  network_spec_mitm_error : string option;
+}
+
+(* NetworkToml::apply_to_network_proxy_config inputs from a
+   merged profile. Profile network.enabled drives the sandbox
+   network policy; it does not start the managed proxy on its
+   own (network_proxy_config_from_profile_network forces the
+   proxy config enabled=false until the feature gate). *)
+let network_spec_of_profile profile =
+  let domains = Option.value profile.profile_network_domains ~default:[] in
+  let unix_sockets =
+    Option.value profile.profile_network_unix_sockets ~default:[]
+  in
+  { network_spec_enabled = profile.profile_network_enabled = Some true;
+    network_spec_allowed_domains =
+      List.filter_map
+        (fun (pattern, permission) ->
+          if permission = "allow" then Some pattern else None)
+        domains;
+    network_spec_denied_domains =
+      List.filter_map
+        (fun (pattern, permission) ->
+          if permission = "deny" then Some pattern else None)
+        domains;
+    network_spec_allowed_unix_sockets =
+      List.filter_map
+        (fun (path, permission) ->
+          if permission = "allow" then Some path else None)
+        unix_sockets;
+    network_spec_proxy_fields = profile.profile_network_proxy_fields;
+    network_spec_mitm = profile.profile_network_mitm;
+    network_spec_mitm_error =
+      Option.bind profile.profile_network_mitm
+        network_mitm_validation_error }
+
+(* Credential file rules from a merged profile: only when
+   mask_files is enabled (managed policy may add more;
+   duplicate paths are validate_credential_rule_paths). *)
+let credential_file_rules_of_profile profile =
+  if profile.profile_credentials_mask_files = Some true then
+    Option.value profile.profile_credential_files ~default:[]
+  else []
+
+type debug_sandbox_launch_resolution = {
+  resolution_decision : debug_sandbox_launch_decision;
+  (* None only for Debug_launch_from_state (root uses the
+     state profile) and on error. *)
+  resolution_launch : profile_launch option;
+  (* Merged defined profile behind a named launch, for
+     proxy/credential consumption; None for builtin/legacy. *)
+  resolution_merged_profile : defined_permission_profile option;
+  (* Bare upstream error wording; root renders "Error: %s"
+     exit 1 (verdict 447). *)
+  resolution_error : string option;
+}
+
+let resolve_debug_sandbox_launch ?home_dir ~cwd ~state_present
+    ~config_uses_permission_profiles ~cli_sandbox_mode_override
+    ~harness_sandbox_mode ~effective_sandbox_mode
+    ~effective_default_permissions ~layers
+    ~requirements_force_profile_selection ~selected_profile_id
+    ~defined_profiles ~legacy_writable_roots ~legacy_network_access
+    ~legacy_exclude_tmpdir_env_var ~legacy_exclude_slash_tmp
+    ~implicit_builtin_name () =
+  let selection =
+    resolve_permission_config_selection ~harness_sandbox_mode
+      ~effective_sandbox_mode ~effective_default_permissions layers
+  in
+  let defined_profile_count =
+    match defined_profiles with
+    | None -> 0
+    | Some profiles ->
+        List.length
+          (List.filter
+             (fun (_, profile) ->
+               not (profile_is_credentials_only profile))
+             profiles)
+  in
+  let decision =
+    decide_debug_sandbox_launch ~state_present
+      ~config_uses_permission_profiles ~cli_sandbox_mode_override
+      ~requirements_force_profile_selection ~selected_profile_id
+      ~selection
+  in
+  let result launch merged error =
+    { resolution_decision = decision; resolution_launch = launch;
+      resolution_merged_profile = merged; resolution_error = error }
+  in
+  (* The gate is a config-load error: it fires even with a
+     sandbox state, before any launch. *)
+  match
+    permissions_profiles_gate_error_for_selection
+      ~defined_profile_count ~selected_profile_id ~selection
+      ~requirements_force_profile_selection
+  with
+  | Some error -> result None None (Some error)
+  | None -> (
+      match decision with
+      | Debug_launch_from_state -> result None None None
+      | Debug_launch_forced_read_only ->
+          result
+            (Some
+               (legacy_sandbox_mode_launch ~cwd ~mode:"read-only"
+                  ~writable_roots:[] ~network_access:false
+                  ~exclude_tmpdir_env_var:false
+                  ~exclude_slash_tmp:false))
+            None None
+      | Debug_launch_legacy_sandbox_mode mode ->
+          result
+            (Some
+               (legacy_sandbox_mode_launch ~cwd ~mode
+                  ~writable_roots:legacy_writable_roots
+                  ~network_access:legacy_network_access
+                  ~exclude_tmpdir_env_var:
+                    legacy_exclude_tmpdir_env_var
+                  ~exclude_slash_tmp:legacy_exclude_slash_tmp))
+            None None
+      | Debug_launch_implicit_builtin
+        when implicit_builtin_name = ":workspace" ->
+          (* Implicit builtin preserves legacy
+             [sandbox_workspace_write] settings; an explicit
+             :workspace selection ignores them. *)
+          result
+            (Some
+               (legacy_sandbox_mode_launch ~cwd ~mode:"workspace-write"
+                  ~writable_roots:legacy_writable_roots
+                  ~network_access:legacy_network_access
+                  ~exclude_tmpdir_env_var:
+                    legacy_exclude_tmpdir_env_var
+                  ~exclude_slash_tmp:legacy_exclude_slash_tmp))
+            None None
+      | Debug_launch_profile _ | Debug_launch_implicit_builtin ->
+          let name =
+            match decision with
+            | Debug_launch_profile name -> name
+            | _ -> implicit_builtin_name
+          in
+          (match
+             permission_profile_launch ?home_dir ~cwd ~defined_profiles
+               name
+           with
+          | Error error -> result None None (Some error)
+          | Ok launch ->
+              let merged =
+                if List.mem name built_in_permission_profiles then None
+                else
+                  match
+                    resolve_defined_profile ~defined_profiles name
+                  with
+                  | Ok profile -> Some profile
+                  | Error _ -> None
+              in
+              result (Some launch) merged None))

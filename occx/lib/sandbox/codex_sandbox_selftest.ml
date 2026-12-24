@@ -2520,6 +2520,124 @@ let () =
           { default_shell_environment_policy with
             shell_env_filters = [ ("a", "include"); ("b", "exclude") ] }
         = [ ("A", "1") ]);
+  check "pass15 launch supply: extraction/mitm/one-call/env-empty"
+    (let open Codex_debug_sandbox_command in
+     let toml =
+       Profile_toml_table
+         [ ( "myws",
+             Profile_toml_table
+               [ ("description", Profile_toml_string "mine");
+                 ("extends", Profile_toml_string ":workspace");
+                 ( "network",
+                   Profile_toml_table
+                     [ ("enabled", Profile_toml_bool true);
+                       ( "domains",
+                         Profile_toml_table
+                           [ ("example.com", Profile_toml_string "allow") ] );
+                       ( "mitm",
+                         Profile_toml_table
+                           [ ("version", Profile_toml_int 2);
+                             ( "actions",
+                               Profile_toml_table
+                                 [ ( "act",
+                                     Profile_toml_table
+                                       [ ( "strip_request_headers",
+                                           Profile_toml_array
+                                             [ Profile_toml_string "x-a" ] ) ] ) ] ) ] ) ] );
+                 ( "credentials",
+                   Profile_toml_table
+                     [ ("mask_files", Profile_toml_bool true);
+                       ( "files",
+                         Profile_toml_array
+                           [ Profile_toml_table
+                               [ ("path", Profile_toml_string "/tmp/cred");
+                                 ( "url_prefixes",
+                                   Profile_toml_array
+                                     [ Profile_toml_string "https://example.com" ] ) ] ] ) ] ) ] ) ]
+     in
+     let defined = defined_profiles_of_toml (Some toml) in
+     let merged =
+       match resolve_defined_profile ~defined_profiles:defined "myws" with
+       | Ok profile -> profile
+       | Error _ -> empty_defined_permission_profile
+     in
+     merged.profile_description = Some "mine"
+     && merged.profile_extends = Some ":workspace"
+     && (network_spec_of_profile merged).network_spec_allowed_domains
+        = [ "example.com" ]
+     && (network_spec_of_profile merged).network_spec_mitm_error = None
+     && credential_file_rules_of_profile merged
+        = [ ("/tmp/cred", None, [ "https://example.com" ]) ]
+     && network_mitm_validation_error
+          (Profile_toml_table [ ("version", Profile_toml_int 3) ])
+        = Some "unsupported network.mitm.version 3"
+     && profile_is_credentials_only
+          { empty_defined_permission_profile with
+            profile_credentials_mask_files = Some true }
+     && not
+          (profile_is_credentials_only
+             { empty_defined_permission_profile with
+               profile_credentials_mask_files = Some true;
+               profile_description = Some "x" })
+     && not
+          (profile_is_credentials_only
+             { empty_defined_permission_profile with
+               profile_credentials_mask_files = Some true;
+               profile_filesystem_present = true })
+     && selector_layer_of_toml ~is_session_flags:true
+          (Profile_toml_table
+             [ ("sandbox_mode", Profile_toml_string "bogus") ])
+        = None
+     && (let resolution =
+           resolve_debug_sandbox_launch ~cwd:"/ws" ~state_present:false
+             ~config_uses_permission_profiles:true
+             ~cli_sandbox_mode_override:false ~harness_sandbox_mode:None
+             ~effective_sandbox_mode:None
+             ~effective_default_permissions:(Some "myws")
+             ~layers:
+               [ { layer_is_session_flags = false;
+                   layer_sandbox_mode = None;
+                   layer_default_permissions = Some "myws" } ]
+             ~requirements_force_profile_selection:false
+             ~selected_profile_id:(Some "myws")
+             ~defined_profiles:defined ~legacy_writable_roots:[]
+             ~legacy_network_access:false
+             ~legacy_exclude_tmpdir_env_var:false
+             ~legacy_exclude_slash_tmp:false
+             ~implicit_builtin_name:":read-only" ()
+         in
+         resolution.resolution_error = None
+         && (match resolution.resolution_launch with
+            | Some launch -> launch.launch_network_enabled
+            | None -> false)
+         && resolution.resolution_merged_profile <> None)
+     && (let resolution =
+           resolve_debug_sandbox_launch ~cwd:"/ws" ~state_present:false
+             ~config_uses_permission_profiles:false
+             ~cli_sandbox_mode_override:false ~harness_sandbox_mode:None
+             ~effective_sandbox_mode:(Some "workspace-write")
+             ~effective_default_permissions:None
+             ~layers:
+               [ { layer_is_session_flags = false;
+                   layer_sandbox_mode = Some "workspace-write";
+                   layer_default_permissions = None } ]
+             ~requirements_force_profile_selection:false
+             ~selected_profile_id:None ~defined_profiles:None
+             ~legacy_writable_roots:[] ~legacy_network_access:false
+             ~legacy_exclude_tmpdir_env_var:false
+             ~legacy_exclude_slash_tmp:false
+             ~implicit_builtin_name:":workspace" ()
+         in
+         resolution.resolution_decision = Debug_launch_forced_read_only)
+     && child_env
+          { sandbox_exe = None; sandbox_policy_cwd = "/ws";
+            command_cwd = "/ws";
+            permission_profile_json = "{}"; enforcement = Managed;
+            network_enabled = false; env = [];
+            transparent_tcp = false; use_legacy_landlock = false;
+            managed_network_json = None; expected_cwd_identity = None;
+            inherit_pid_namespace = false; command = [ "/bin/true" ] }
+        = [ ("CODEX_SANDBOX_NETWORK_DISABLED", "1") ]);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
