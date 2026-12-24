@@ -2129,6 +2129,9 @@ let load options =
      layers, legacy managed_config.toml reinterpretation (highest of
      the local sources; MDM is macOS-only) compose via
      compose_requirements, then constrain the effective config. *)
+  (* original requirements layers, retained for the
+     ignored-config warning assembly (strict_config.rs) *)
+  let requirements_layers_for_warning = ref [] in
   let* requirements =
     if options.ignore_managed_requirements then Ok None
     else
@@ -2184,6 +2187,7 @@ let load options =
       let layers =
         system_layer @ options.extra_requirements_layers @ legacy_layer
       in
+      requirements_layers_for_warning := layers;
       (match
          Req.compose_requirements ~hostname:options.hostname layers
        with
@@ -2261,19 +2265,15 @@ let load options =
       go layers
   in
   let warnings =
-    let fields =
-      List.concat_map
-        (fun (layer : L.config_layer) ->
-          if L.is_disabled layer then []
-          else
-            List.map
-              (fun path ->
-                ( L.format_config_layer_source layer.name L.config_toml_file,
-                  path ))
-              (D.unknown_field_paths layer.config))
-        layers
-    in
-    (match D.ignored_config_warning fields with
+    (* strict_config.rs ignored_config_warning: unknown fields
+       of the merged effective config attributed per carrying
+       layer, plus unknown fields of the original requirements
+       layers under their own schema *)
+    (match
+       Codex_config_loader_blocked_surfaces
+       .ignored_config_warning_with_requirements ~layers
+         ~requirements:!requirements_layers_for_warning
+     with
     | Some w -> [ w ]
     | None -> [])
     @ (if

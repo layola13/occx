@@ -4853,3 +4853,52 @@ header insert/replace/skip-invalid, serde-skip fields unemitted).
 Build + tests green (dune -j 2, separate build dir): config_test
 241, upstream 133 checks (147 cases), requirements 160/160,
 loader 92/92, misc 135/135, cloud 59/59, model-provider 47/47.
+
+## Completeness deepening round 2 (2026-12-24): blocked 14 -> 0
+
+Registry recheck name-by-name against upstream 52baeae: config
+crate has 537 unit-test fn occurrences / 533 unique names (4
+names occur twice); all 533 unique names are now registered
+exactly once with executable assertion-semantics pins across
+upstream_unit (147) + requirements (160) + loader (92) + misc
+(135) = 534 checks (the extra check is the
+set_user_plugin_enabled_follows_config_symlink production pin).
+With cloud-config 59 + model-provider-info 47 the total is
+640/640, remaining unregistered 0, blocked 0 (was 14).
+
+The fourteen formerly blocked cases deepened to production
+semantics in new codex_config_loader_blocked_surfaces (1020
+lines): strict generic/Boxed ignored-field targets (TUI
+round-trip only for exact ConfigToml, feature keys always);
+ignored_config_warning assembly over merged effective config
+with per-layer attribution plus original requirements layers
+(array-element paths, network_proxy / experimental_network /
+permissions.network spellings, header_injections elements,
+cloud auth strip) -- loader warnings now use this assembly
+instead of per-layer unknown fields; thread-config layers
+inserted by precedence above CLI session flags;
+with_memory_preference (positional MemoriesToml siblings
+preserved, masked-override and managed --no-read-memories
+errors verbatim); ignore_user_and_project_exec_policy_rules
+stack marker; LocalConfigLayers projection (selector trie,
+non-table blocker ancestors, cloud index recompute) and
+load_local_config_layers raw-path loading (system/user/trusted
+project/legacy managed + system/legacy requirements, cloud
+index 1/1, denylist strip, untrusted project excluded);
+Windows ProgramData OpenAI\Codex dir + config.toml suffix,
+default CODEX_HOME/managed_config.toml ignored with the
+deprecation warning (explicit override still loads),
+has_local_managed_configuration ignoring the legacy file on
+Windows; first_layer_config_error_from_entries re-reading the
+current file through layer effective values (project
+status_line_provider ignored).  checks_merged_config pin also
+deepened from hand-assembled fields to the real assembly with
+a disabled layer.
+
+Build + tests green (dune -j 2, separate build dir + TMPDIR
+redirect, /tmp full from concurrent tracks): config_test 241,
+upstream 147 cases (146 consistent / 1 drift / 0 blocked),
+requirements 160/160, loader 92/92, misc 135/135, cloud 59/59,
+model-provider 47/47.  Remaining: 0 unregistered, 0 blocked;
+root consumption of thread/memory/ignore-rules/windows
+options and LocalConfigLayers RPC wiring stay with cli/root.

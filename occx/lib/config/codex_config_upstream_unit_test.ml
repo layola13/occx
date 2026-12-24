@@ -10,7 +10,8 @@
    drift entries carry an executable check below pinning the same
    input -> output/state/error semantics (not the Rust test shape).
    Drift = occx follows source 52baeae where the oracle binary is
-   older.  Blocked entries name the missing surface in COVERAGE.md. *)
+   older.  The fourteen formerly blocked entries were deepened
+   2026-12-24 (codex_config_loader_blocked_surfaces); blocked = 0. *)
 
 module T = Codex_config.Codex_toml
 module Ty = Codex_config.Codex_config_toml_types
@@ -24,6 +25,10 @@ module Shell = Codex_config.Codex_config_path_and_shell_env
 module Tui = Codex_config.Codex_config_tui
 module Edit = Codex_config.Codex_toml_edit
 module State = Codex_config.Codex_config_layer_stack_state
+module B = Codex_config.Codex_config_loader_blocked_surfaces
+module Req = Codex_config.Codex_config_requirements
+module Thread = Codex_config.Codex_config_thread_scoped_config
+module Perm = Codex_config.Codex_config_permissions
 
 let results : (string, bool) Hashtbl.t = Hashtbl.create 192
 
@@ -579,23 +584,25 @@ let () =
         collapsed = true"
      = None);
   check "checks_merged_config_and_ignores_disabled_layers"
-    (let fields =
-       List.map
-         (fun p -> ("enterprise-managed (Defaults, cfg)", p))
-         (D.unknown_field_paths
-            (parse
-               "[model_providers.custom]\nname = \"Custom\"\n\
-                wire_api = \"responses\"\nunknown_timeout = 1\n\
-                [model_providers.custom.http_headers]\n\
-                custom_header = \"accepted\"\n"))
-       @ List.map
-           (fun p -> ("session-flags", p))
-           (D.unknown_field_paths
-              (parse
-                 "[model_providers.custom]\nunknown_timeout = 42\n\
-                  [profiles.work.features]\ninclude_view_image_tool = false\n"))
+    (let layers =
+       [
+         LS.make_layer
+           (LS.Enterprise_managed { id = "cfg"; name = "Defaults" })
+           (parse
+              "[model_providers.custom]\nname = \"Custom\"\n\
+               wire_api = \"responses\"\nunknown_timeout = 1\n\
+               [model_providers.custom.http_headers]\n\
+               custom_header = \"accepted\"\n");
+         LS.make_layer ~disabled_reason:"not trusted" LS.Session_flags
+           (parse "disabled_unknown = true\n");
+         LS.make_layer LS.Session_flags
+           (parse
+              "[model_providers.custom]\nunknown_timeout = 42\n\
+               [profiles.work.features]\n\
+               include_view_image_tool = false\n");
+       ]
      in
-     D.ignored_config_warning fields
+     B.ignored_config_warning_with_requirements ~layers ~requirements:[]
      = Some
          "Codex is ignoring 3 unrecognized configuration settings. Check \
           for typos or deprecated settings.\n  enterprise-managed \
@@ -1812,13 +1819,427 @@ let () =
            true );
        ])
 
+(* ---------- blocked-surface deepening pins ---------- *)
+
+let mkdir_p path =
+  let rec go dir =
+    if dir <> "" && dir <> "/" && not (Sys.file_exists dir) then begin
+      go (Filename.dirname dir);
+      Unix.mkdir dir 0o755
+    end
+  in
+  go path
+
+let requirements_entry contents =
+  { Req.source = Req.Unknown; contents; base_dir = None }
+
+let () =
+  check "generic_validation_does_not_apply_config_toml_tui_fields"
+    (B.config_error_from_ignored_toml_fields B.Generic_string_int_map_target
+       ~path:"/tmp/config.toml" ~contents:"[tui]\nplugin_key = 1\n"
+     = None
+    && B.config_error_from_ignored_toml_fields B.Config_toml_target
+         ~path:"/tmp/config.toml" ~contents:"[tui]\nplugin_key = 1\n"
+       <> None
+    && B.config_error_from_ignored_toml_fields B.Generic_string_int_map_target
+         ~path:"/tmp/config.toml" ~contents:"[tui]\nplugin_key = \"x\"\n"
+       <> None);
+  check "wrapped_config_toml_still_rejects_unknown_feature_key"
+    (match
+       B.config_error_from_ignored_toml_fields B.Boxed_config_toml_target
+         ~path:"/tmp/config.toml" ~contents:"[features]\nfoo = true\n"
+     with
+    | Some error ->
+        error.D.path = "/tmp/config.toml"
+        && error.range.start.line = 2 && error.range.start.column = 1
+        && error.range.end_.line = 2 && error.range.end_.column = 3
+        && error.message = "unknown configuration field `features.foo`"
+        && B.config_error_from_ignored_toml_fields B.Boxed_config_toml_target
+             ~path:"/tmp/config.toml" ~contents:"[tui]\nplugin_key = 1\n"
+           = None
+    | None -> false);
+  check "sandbox_policy_must_precede_workspace_announcements"
+    (let announcement =
+       "[[workspace_announcements]]\nid = 'update'\nmessage = 'New release'"
+     in
+     let policy = "allowed_sandbox_modes = ['read-only']" in
+     let misplaced = requirements_entry (announcement ^ "\n" ^ policy) in
+     let valid = [ requirements_entry (policy ^ "\n" ^ announcement) ] in
+     B.ignored_config_warning_with_requirements ~layers:[]
+       ~requirements:[ misplaced ]
+     = Some
+         "Codex is ignoring 1 unrecognized configuration setting. Check \
+          for typos or deprecated settings.\n  requirements \
+          (<unspecified>): \
+          `workspace_announcements.0.allowed_sandbox_modes` is ignored."
+     && B.ignored_config_warning_with_requirements ~layers:[]
+          ~requirements:valid
+        = None
+     &&
+     match Req.compose_requirements ~hostname:None valid with
+     | Ok (Some requirements) ->
+         requirements.Req.allowed_sandbox_modes = Some [ Req.Req_read_only ]
+         && not
+              (List.mem Req.Req_danger_full_access
+                 (Option.value requirements.allowed_sandbox_modes
+                    ~default:[]))
+     | _ -> false);
+  check "managed_network_unknown_fields_are_reported_for_each_spelling"
+    (List.for_all
+       (fun table ->
+         let entry =
+           requirements_entry
+             (Printf.sprintf
+                "[%s]\nenabld = true\n[%s.domains]\n'example.com' = \
+                 'allow'\n[[%s.header_injections]]\nhost = 'example.com'\n\
+                 methods = ['GET']\npath_prefixes = ['/']\nheaders = {}\n\
+                 unknown = true\n"
+                table table table)
+         in
+         B.ignored_config_warning_with_requirements ~layers:[]
+           ~requirements:[ entry ]
+         = Some
+             (Printf.sprintf
+                "Codex is ignoring 2 unrecognized configuration settings. \
+                 Check for typos or deprecated settings.\n  requirements \
+                 (<unspecified>): `%s.enabld` is ignored.\n  requirements \
+                 (<unspecified>): `%s.header_injections.0.unknown` is \
+                 ignored."
+                table table))
+       [ "network_proxy"; "experimental_network"; "permissions.network" ]);
+  check "project_diagnostic_uses_the_current_file_and_ignores_its_provider"
+    (let dir = make_tmp () in
+     let path = dir ^ "/config.toml" in
+     let layer =
+       LS.make_layer (LS.Project { dot_codex_folder = dir }) (T.Table [])
+     in
+     write_file path
+       "ignored_setting = true\n[tui]\nstatus_line_provider = 42\n\
+        vim_mode_default = 43\n";
+     match B.first_layer_config_error_from_entries [ layer ] with
+     | Some error ->
+         error.D.path = path && error.range.start.line = 4
+         && contains error.message "43"
+     | None -> false);
+  check "includes_thread_config_layers_in_stack"
+    (let home = make_tmp () in
+     let cwd = home ^ "/project" in
+     mkdir_p cwd;
+     let options =
+       {
+         (L.default_options ~codex_home:home) with
+         L.cwd = Some cwd;
+         session_overrides = [ ("features.plugins", T.Boolean true) ];
+         system_config_path = home ^ "/system.toml";
+         system_requirements_path = home ^ "/requirements.toml";
+         legacy_managed_config_path = home ^ "/managed_config.toml";
+       }
+     in
+     match L.load options with
+     | Error _ -> false
+     | Ok loaded ->
+         let stack =
+           B.stack_with_thread_config_layers (B.make_stack loaded.L.layers)
+             [
+               Thread.Session
+                 {
+                   Thread.empty_session_thread_config with
+                   features = [ ("plugins", false) ];
+                 };
+             ]
+         in
+         let sources =
+           List.map
+             (fun (layer : LS.config_layer) -> layer.name)
+             (B.stack_layers_high_to_low stack)
+         in
+         sources
+         = [
+             LS.Session_flags;
+             LS.Session_flags;
+             LS.User { file = home ^ "/config.toml"; profile = None };
+             LS.System { file = home ^ "/system.toml" };
+             LS.Packaged_defaults { file = "defaults.toml" };
+           ]
+         && T.get_path [ "features"; "plugins" ]
+              (B.stack_effective_config stack)
+            = Some (T.Boolean false));
+  check "local_layer_projection_preserves_override_blockers_and_cloud_position"
+    (let base_dir = make_tmp () in
+     let layer source contents : LS.config_layer_source B.local_toml_layer =
+       { B.source; base_dir; toml = parse contents }
+     in
+     let layers : B.local_config_layers =
+       {
+         config =
+           {
+             B.layers =
+               [
+                 layer
+                   (LS.System { file = base_dir ^ "/system.toml" })
+                   "ignored=true\n\"literal.key\"=\"literal\"\narray=[1,2]\n\
+                    [a]\nb=1\nc=2\n";
+                 layer LS.Session_flags "a=2\nignored=false\nonly_user=true";
+                 layer LS.Legacy_managed_config_toml_from_mdm
+                   "[a]\nunrequested=true";
+               ];
+             cloud_insertion_index = 1;
+           };
+         requirements = { B.layers = []; cloud_insertion_index = 0 };
+       }
+     in
+     let only_user =
+       B.project_local_config_layers layers ~config_paths:[ [ "only_user" ] ]
+         ~requirements_paths:[]
+     in
+     List.length only_user.config.layers = 1
+     && only_user.config.cloud_insertion_index = 0
+     &&
+     let projected =
+       B.project_local_config_layers layers
+         ~config_paths:
+           [ [ "a"; "b" ]; [ "array"; "unused" ]; [ "literal.key" ] ]
+         ~requirements_paths:[]
+     in
+     projected.config.cloud_insertion_index = 1
+     && List.map (fun (l : _ B.local_toml_layer) -> l.B.toml)
+          projected.config.layers
+        = [
+            parse "\"literal.key\"=\"literal\"\narray=[1,2]\n[a]\nb=1";
+            parse "a=2";
+            parse "[a]";
+          ]
+     &&
+     let merged =
+       List.fold_left
+         (fun acc (l : _ B.local_toml_layer) ->
+           M.merge_toml_values acc l.B.toml)
+         (T.Table []) projected.config.layers
+     in
+     T.get "a" merged = Some (T.Table []));
+  check "local_layers_keep_raw_paths_order_and_legacy_requirements"
+    (let tmp = make_tmp () in
+     let codex_home = tmp ^ "/codex-home" in
+     let project = tmp ^ "/project" in
+     let dot_codex = project ^ "/.codex" in
+     let system_dir = tmp ^ "/system" in
+     let managed_dir = tmp ^ "/managed" in
+     List.iter mkdir_p [ codex_home; dot_codex; system_dir; managed_dir ];
+     write_file (project ^ "/.project-root") "";
+     let project_key = Unix.realpath project in
+     let user_config trust_level =
+       Printf.sprintf
+         "project_root_markers=[\".project-root\"]\n\
+          model_instructions_file=\"./user.md\"\n[projects.'%s']\n\
+          trust_level=\"%s\""
+         project_key trust_level
+     in
+     let user_file = codex_home ^ "/config.toml" in
+     write_file user_file
+       (user_config "trusted"
+       ^ "\n[features.network_proxy]\nenabled=true\ncredential_broker=true\n");
+     let system_file = system_dir ^ "/config.toml" in
+     write_file system_file "model_instructions_file = \"./system.md\"";
+     write_file (dot_codex ^ "/config.toml")
+       "model_instructions_file = \"./project.md\"\n\
+        openai_base_url = \"https://ignored\"";
+     let managed_file = managed_dir ^ "/managed_config.toml" in
+     write_file managed_file
+       "approval_policy = \"never\"\nsandbox_mode = \"workspace-write\"\n\
+        model_instructions_file = \"./managed.md\"";
+     let requirements_file = managed_dir ^ "/requirements.toml" in
+     write_file requirements_file
+       "allowed_sandbox_modes = [\"future-mode\"]\nlog_dir = \"./logs\"";
+     let load () =
+       B.load_local_config_layers ~codex_home ~cwd:project
+         ~system_config_path:system_file
+         ~system_requirements_path:requirements_file
+         ~managed_config_path:managed_file
+     in
+     match load () with
+     | Error _ -> false
+     | Ok layers ->
+         List.map
+           (fun (l : _ B.local_toml_layer) -> l.B.base_dir)
+           layers.config.layers
+         = [ system_dir; codex_home; dot_codex; managed_dir ]
+         && layers.config.cloud_insertion_index = 1
+         && layers.requirements.cloud_insertion_index = 1
+         && (List.nth layers.config.layers 2).toml
+            = parse "model_instructions_file = \"./project.md\""
+         && T.get "model_instructions_file"
+              (List.nth layers.config.layers 3).toml
+            = Some (T.String "./managed.md")
+         && T.get "log_dir" (List.nth layers.requirements.layers 0).toml
+            = Some (T.String "./logs")
+         && (List.nth layers.requirements.layers 1).toml
+            = parse
+                "allowed_approval_policies=[\"never\"]\n\
+                 allowed_sandbox_modes=[\"read-only\",\"workspace-write\"]"
+         &&
+         (* credential-broker case-distinct shell env hosts: the
+            project policy layer survives verbatim *)
+         (write_file system_file
+            "model_instructions_file='./system.md'\n\
+             [shell_environment_policy.set]\n\
+             GH_HOST='github.stale.example'\n\
+             GH_ENTERPRISE_TOKEN='stale'\n";
+          write_file user_file
+            (user_config "trusted"
+            ^ "\n[features.network_proxy]\nenabled=true\n\
+               credential_broker=true\n[shell_environment_policy.set]\n\
+               gh_host='github.trusted.example'\n\
+               gh_enterprise_token='trusted'\n");
+          write_file (dot_codex ^ "/config.toml")
+            "[shell_environment_policy]\ninherit='none'\n";
+          match load () with
+          | Ok layers ->
+              (List.nth layers.config.layers 2).toml
+              = parse "[shell_environment_policy]\ninherit='none'"
+          | Error _ -> false)
+         &&
+         (write_file user_file (user_config "untrusted");
+          match load () with
+          | Ok layers ->
+              List.for_all
+                (fun (l : _ B.local_toml_layer) ->
+                  match l.B.source with LS.Project _ -> false | _ -> true)
+                layers.config.layers
+          | Error _ -> false));
+  check "memory_preference_preserves_siblings_and_checks_policy_on_reload"
+    (let layer name contents = LS.make_layer name (parse contents) in
+     let stack_with managed_contents =
+       B.make_stack
+         [
+           layer
+             (LS.User { file = "/home/config.toml"; profile = None })
+             "[mcp_servers.demo]\ncommand='echo'\n";
+           layer
+             (LS.User { file = "/home/work.config.toml"; profile = Some "work" })
+             "memories=[\"v1\", false, false, false, true, true, 20, 20, \
+              20, 20, 20, 10, \"extract\", \"consolidate\", \"default\"]\n\
+              [mcp_servers.demo]\nenabled=false\n";
+           LS.make_layer LS.Session_flags
+             (parse "default_permissions = \":read-only\"\n");
+           layer
+             (LS.Legacy_managed_config_toml_from_file
+                { file = "/home/managed_config.toml" })
+             managed_contents;
+         ]
+     in
+     match B.with_memory_preference (stack_with "sandbox_mode = 'workspace-write'")
+             false with
+     | Error _ -> false
+     | Ok stack ->
+         let effective = B.stack_effective_config stack in
+         T.get_path [ "memories"; "generate_memories" ] effective
+         = Some (T.Boolean false)
+         && T.get_path [ "memories"; "use_memories" ] effective
+            = Some (T.Boolean false)
+         && Perm.resolve_permission_config
+              ~layers:[ (true, None, Some ":read-only") ] ~sandbox_mode:None
+              ~default_permissions:(Some ":read-only") ~workspace_write:None
+              ~sandbox_mode_override:None
+            = Some (Perm.Named { id = ":read-only" })
+         &&
+         (match
+            B.with_memory_preference
+              (stack_with "[memories]\nuse_memories=true\n")
+              false
+          with
+         | Error message -> contains message "--no-read-memories"
+         | Ok _ -> false));
+  check "ignore_rules_marks_config_stack_for_exec_policy_rule_skip"
+    (let stack =
+       B.stack_with_exec_policy_rules_ignored (B.make_stack []) true
+     in
+     stack.B.ignore_user_and_project_exec_policy_rules
+     && not (B.make_stack []).B.ignore_user_and_project_exec_policy_rules);
+  check "windows_codex_system_dir_uses_expected_suffix"
+    (B.windows_codex_system_dir ~program_data_dir:"D:\\ProgramData" ()
+     = "D:\\ProgramData\\OpenAI\\Codex"
+     && B.windows_codex_system_dir () = "C:\\ProgramData\\OpenAI\\Codex"
+     && B.windows_path_ends_with (B.windows_codex_system_dir ())
+          "OpenAI\\Codex");
+  check "windows_system_config_toml_file_uses_expected_suffix"
+    (B.windows_system_config_toml_file ~program_data_dir:"D:\\ProgramData" ()
+     = "D:\\ProgramData\\OpenAI\\Codex\\config.toml"
+     && B.windows_path_ends_with (B.windows_system_config_toml_file ())
+          "OpenAI\\Codex\\config.toml");
+  check "default_windows_managed_config_is_ignored_with_warning"
+    (let home = make_tmp () in
+     let codex_home = home ^ "/codex-home" in
+     mkdir_p codex_home;
+     let managed_config_path = codex_home ^ "/managed_config.toml" in
+     write_file managed_config_path
+       "model = \"legacy-model\"\napproval_policy = \"never\"\n\
+        sandbox_mode = \"danger-full-access\"\n";
+     write_file (codex_home ^ "/config.toml") "model = \"user-model\"";
+     let decision =
+       B.managed_config_decision ~platform:B.Windows_platform ~codex_home
+         ~managed_config_path:None
+     in
+     let options =
+       {
+         (L.default_options ~codex_home) with
+         L.system_config_path = home ^ "/system-config.toml";
+         system_requirements_path = home ^ "/requirements.toml";
+         legacy_managed_config_path =
+           Option.value decision.B.load_path
+             ~default:(home ^ "/absent-managed.toml");
+       }
+     in
+     decision.load_path = None
+     && decision.startup_warnings
+        = [
+            Printf.sprintf
+              "Ignoring deprecated managed config file at %s; \
+               CODEX_HOME/managed_config.toml is no longer supported on \
+               Windows. Use \
+               %%ProgramData%%\\OpenAI\\Codex\\requirements.toml for enforced \
+               settings or config.toml for defaults."
+              managed_config_path;
+          ]
+     &&
+     match L.load options with
+     | Error _ -> false
+     | Ok loaded ->
+         T.get "model" loaded.L.effective = Some (T.String "user-model")
+         && (match loaded.requirements with
+            | None -> true
+            | Some requirements ->
+                requirements.Req.allowed_approval_policies = None
+                && requirements.allowed_sandbox_modes = None)
+         && List.for_all
+              (fun (layer : LS.config_layer) ->
+                match layer.name with
+                | LS.Legacy_managed_config_toml_from_file _ -> false
+                | _ -> true)
+              loaded.layers);
+  check "windows_local_managed_configuration_ignores_legacy_file_but_detects_requirements"
+    (let home = make_tmp () in
+     let codex_home = home ^ "/codex-home" in
+     mkdir_p codex_home;
+     write_file (codex_home ^ "/managed_config.toml") "";
+     let system_requirements_path = home ^ "/requirements.toml" in
+     let legacy_only =
+       B.has_local_managed_configuration ~platform:B.Windows_platform
+         ~codex_home ~system_requirements_path ()
+     in
+     write_file system_requirements_path "";
+     let with_system_requirements =
+       B.has_local_managed_configuration ~platform:B.Windows_platform
+         ~codex_home ~system_requirements_path ()
+     in
+     (legacy_only, with_system_requirements) = (false, true))
+
+
 (* ---------- verdict registry ---------- *)
 
 type verdict = Consistent | Drift | True_diff | Blocked
 
 let registry : (string * verdict) list =
   let c names = List.map (fun n -> (n, Consistent)) names in
-  let b names = List.map (fun n -> (n, Blocked)) names in
   c
     [
       "parses_bundled_skills_config";
@@ -1955,7 +2376,7 @@ let registry : (string * verdict) list =
       "multi_agent_warns_for_explicit_user_and_project_settings";
     ]
   @ [ ("max_conversation_width_rejects_values_below_minimum", Drift) ]
-  @ b
+  @ c
       [
         "generic_validation_does_not_apply_config_toml_tui_fields";
         "wrapped_config_toml_still_rejects_unknown_feature_key";

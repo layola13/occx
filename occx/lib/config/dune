@@ -91,7 +91,8 @@
   codex_config_origins_read_write
   codex_config_doctor_assembly
   codex_config_requirements_typed_surface
-  codex_config_loader_state_surface)
+  codex_config_loader_state_surface
+  codex_config_loader_blocked_surfaces)
  (libraries unix str))
 
 (test
