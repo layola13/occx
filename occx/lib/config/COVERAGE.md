@@ -6724,3 +6724,86 @@ valid/decode_ok boolean helpers remain where the exact value is
 already pinned by sibling assertions; async transport / OAuth
 session manager / production-loader timing stay with their
 owning tracks.
+
+## Completeness deepening round 27 (2026-12-25)
+
+Registry unchanged: 640/640 (upstream 147, requirements 160,
+loader 92, misc 135, cloud 59, model-provider 47); no new check
+names, remaining unregistered 0, blocked 0.  No new file.
+
+Cluster: serde present-field error order is document order
+(round 26's long-tail item).  133 exact pins deepened inside the
+managed-permission-profiles check, mostly swapped pairs of
+ill-typed fields pinning the first in the document.
+
+Production fixes from the deepened pins:
+- Requirements typed validator: nested validators checked
+  present fields in hardcoded field order and unknown fields
+  (deny_unknown_fields) unconditionally first.  All nested
+  validators now run per-field checks in document order via
+  validate_fields_in_document_order, with the unknown-field
+  error at its own position: application (+network/storage),
+  browser/computer use, apps (+analytics result source),
+  windows, models, marketplaces, otel (+exporter body/tls),
+  gateway, hook handlers, hooks, mcp matchers, rules, network
+  requirements (+header injections), credential permissions,
+  aws_sigv4 / body_secret_substitution (+replacements), mitm
+  (version/hooks/actions, hook/action/injected-header fields),
+  profile network, permission profiles, command configs,
+  gateway delivery / openai delivery / gateway_oauth, model
+  providers (+auth/aws/capabilities), granular approval,
+  auto_review, remote_sandbox_config.  Missing-required and
+  post-deserialize semantic checks stay in the tail.
+- Flatten carriers follow serde buffering: hooks events
+  (HookEventsToml flatten) and permission profiles
+  (PermissionsRequirementsToml flatten) are processed after the
+  direct fields (managed_dir / windows_managed_dir; shared
+  filesystem/network/credentials) however the document
+  interleaves them, and in document order among themselves.
+  The shared-table reservation/rename checks moved from a
+  whole-table pre-check into the permissions validator at the
+  shared table's position: filesystem reservation after the raw
+  table (deny_read) deserializes, network/credentials rename
+  before typed validation of the captured table, scalar shared
+  tables are type errors.  Mitm unknown-field bare wording
+  preserved.
+- Top-level alias duplicates (network_proxy /
+  experimental_network, features / feature_requirements) error
+  when the second spelling is encountered, not before the whole
+  table; the first spelling type-checks, the second value does
+  not.  Hook commandWindows/command_windows duplicate likewise
+  errors at the second spelling, after the first type-checks.
+- Application network domains: permission values type-check in
+  document order during raw deserialize; domain-name validity
+  and duplicate-after-normalization then run over the BTreeMap
+  (sorted by original spelling).  Scalar application.storage /
+  domains tables are type errors instead of empty tables.
+- Network combination errors (domains/legacy, unix_sockets/
+  legacy) are custom-Deserialize tail checks: they now run
+  after the whole raw struct, header_injections included.
+- Analytics result source format/type and gateway delivery
+  name/kind ill-typed values are type errors, not
+  missing-field / requires-format-and-type.
+
+ococ overlap registration (registration only, no linking):
+serde document-order / flatten-buffering error precedence has
+no verified ococ counterpart beyond topic-only overlaps
+registered in earlier rounds; no reuse was available this round.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2,
+separate build dir): config_test 241, upstream 147
+(146 consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.  Long tail,
+honestly: config.toml decode field order was aligned in
+earlier rounds only where pinned; untagged-enum variant
+selection (gateway_oauth, mcp identity) still reports the
+chosen variant's errors in document order rather than
+did-not-match-any-variant; BTreeMap-valued fields other than
+application domains have no post-deserialize semantic pass to
+order; Windows-convention deny_read resolution stays with the
+supplied-facts modules; HOME="" is treated as no home;
+valid/decode_ok boolean helpers remain where the exact value is
+already pinned by sibling assertions; async transport / OAuth
+session manager / production-loader timing stay with their
+owning tracks.

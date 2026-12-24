@@ -769,6 +769,533 @@ let () =
               "unknown variant `bogus` for \
                `analytics_result_source.format`, expected \
                `detailed_message_search_v1`" );
+          ]
+     (* round 27: present-field errors follow document order in the
+        typed validator (serde derive over preserve_order TOML);
+        deny_unknown_fields errors at its own position, flattened
+        fields (hooks events, permission profiles) after direct
+        fields, custom-Deserialize semantic tails last.  Each pair
+        swaps two ill-typed fields and pins the first in the
+        document. *)
+     && List.for_all
+          (fun (src, expected) -> invalid_exact src expected)
+          [
+            ( "allow_appshots = 'yes'\nnetwork_proxy = {}\n\
+               experimental_network = {}\n",
+              "invalid type for `allow_appshots`, expected a boolean" );
+            ( "network_proxy = {}\nexperimental_network = {}\n\
+               allow_appshots = 'yes'\n",
+              "duplicate field `network` in requirements.toml \
+               (network_proxy / experimental_network)" );
+            ( "network_proxy = {enabled = 'yes'}\n\
+               experimental_network = {}\n",
+              "invalid type for `network_proxy.enabled`, expected a boolean" );
+            ( "network_proxy = {}\n\
+               experimental_network = {enabled = 'yes'}\n",
+              "duplicate field `network` in requirements.toml \
+               (network_proxy / experimental_network)" );
+            ( "[features]\nx = 'y'\n[feature_requirements]\n",
+              "invalid type for `features.x`, expected a boolean" );
+            ( "features = {}\nfeature_requirements = {}\n\
+               allow_appshots = 'yes'\n",
+              "duplicate field `features` in requirements.toml" );
+            ( "allowed_approval_policies = [{granular = {rules = 'x', \
+               sandbox_approval = 'y', mcp_elicitations = true}}]\n",
+              "invalid type for `granular.rules`, expected a boolean" );
+            ( "allowed_approval_policies = [{granular = \
+               {sandbox_approval = 'y', rules = 'x', \
+               mcp_elicitations = true}}]\n",
+              "invalid type for `granular.sandbox_approval`, expected a \
+               boolean" );
+            ( "[auto_review]\nrequired_on_models = 'x'\nignore_rules = 'y'\n",
+              "invalid type for `auto_review.required_on_models`, expected \
+               a list of strings" );
+            ( "[auto_review]\nignore_rules = 'y'\nrequired_on_models = 'x'\n",
+              "invalid type for `auto_review.ignore_rules`, expected a \
+               list of strings" );
+            ( "remote_sandbox_config = [{allowed_sandbox_modes = \
+               ['bogus'], hostname_patterns = 'x'}]\n",
+              "unknown variant `bogus` for `allowed_sandbox_modes`" );
+            ( "remote_sandbox_config = [{hostname_patterns = 'x', \
+               allowed_sandbox_modes = ['bogus']}]\n",
+              "invalid type: string, expected a sequence for \
+               `hostname_patterns`" );
+            ( "[application]\nbogus = 1\n[application.network]\n\
+               enabled = 'yes'\n",
+              "unknown field `bogus` in application" );
+            ( "[application.network]\nenabled = 'yes'\n[application]\n\
+               bogus = 1\n",
+              "invalid type for `application.network.enabled`" );
+            ( "[application.network]\nbogus = 1\nenabled = 'yes'\n",
+              "unknown field `bogus` in application.network" );
+            ( "[application.network]\nenabled = 'yes'\nbogus = 1\n",
+              "invalid type for `application.network.enabled`" );
+            ( "[application.network]\nenabled = 'yes'\n\
+               domains = {'a.test' = 'bogus'}\n",
+              "invalid type for `application.network.enabled`" );
+            ( "[application.network]\ndomains = {'a.test' = 'bogus'}\n\
+               enabled = 'yes'\n",
+              "unknown variant `bogus` for \
+               `application.network.domains.a.test`, expected `allow` or \
+               `deny`" );
+            ( "[application.network]\ndomains = {'a..test' = 'bogus'}\n",
+              "unknown variant `bogus` for \
+               `application.network.domains.a..test`, expected `allow` or \
+               `deny`" );
+            ( "[application.network]\ndomains = {'B.test' = 'allow', \
+               'a.test' = 'allow', 'b.test.' = 'deny', 'A.TEST' = 'deny'}\n",
+              "duplicate application.network domain after normalization: \
+               \"a.test\"" );
+            ( "[application.storage]\nbogus = 1\n\
+               default_project_parent = 1\n",
+              "unknown field `bogus` in application.storage" );
+            ( "[application.storage]\ndefault_project_parent = 1\n\
+               bogus = 1\n",
+              "invalid type for `application.storage.default_project_parent`" );
+            ( "application = {storage = 1}\n",
+              "invalid type for `application.storage`, expected a table" );
+            ( "[browser_use]\nallow_webmcp = 'x'\n\
+               allow_history_access = 'y'\n",
+              "invalid type for `browser_use.allow_webmcp`, expected a \
+               boolean" );
+            ( "[browser_use]\nallow_history_access = 'y'\n\
+               allow_webmcp = 'x'\n",
+              "invalid type for `browser_use.allow_history_access`, \
+               expected a boolean" );
+            ( "[browser_use.extension]\nrequest_headers = 'x'\n\
+               [browser_use]\nallow_webmcp = 'x'\n",
+              "invalid type for `browser_use.extension.request_headers`" );
+            ( "[browser_use]\nallow_webmcp = 'x'\n\
+               [browser_use.extension]\nrequest_headers = 'x'\n",
+              "invalid type for `browser_use.allow_webmcp`, expected a \
+               boolean" );
+            ( "[browser_use]\ndefault_origin_policy = {access = 'bogus'}\n\
+               origins = {'https://a.test' = {access = 'bogus2'}}\n",
+              "unknown variant `bogus` for \
+               `browser_use.default_origin_policy.access`, expected \
+               `allow` or `deny`" );
+            ( "[browser_use]\norigins = {'https://a.test' = \
+               {access = 'bogus2'}}\n\
+               default_origin_policy = {access = 'bogus'}\n",
+              "unknown variant `bogus2` for \
+               `browser_use.origins.https://a.test.access`, expected \
+               `allow` or `deny`" );
+            ( "[computer_use]\nallow_locked_computer_use = 'x'\n\
+               default_app_access = 'bogus'\n",
+              "invalid type for \
+               `computer_use.allow_locked_computer_use`, expected a boolean" );
+            ( "[computer_use]\ndefault_app_access = 'bogus'\n\
+               allow_locked_computer_use = 'x'\n",
+              "unknown variant `bogus` for \
+               `computer_use.default_app_access`, expected `allow` or \
+               `deny`" );
+            ( "[computer_use.windows]\naumids = {a = 'bogus'}\nexes = 'x'\n",
+              "unknown variant `bogus` for \
+               `computer_use.windows.aumids.a`, expected `allow` or `deny`" );
+            ( "[computer_use.windows]\nexes = 'x'\naumids = {a = 'bogus'}\n",
+              "invalid type for `computer_use.windows.exes`" );
+            ( "[apps.a]\nenabled = 'x'\n[apps.a.tools.t]\n\
+               approval_mode = 'bogus'\n",
+              "invalid type for `apps.a.enabled`, expected a boolean" );
+            ( "[apps.a.tools.t]\napproval_mode = 'bogus'\n[apps.a]\n\
+               enabled = 'x'\n",
+              "unknown variant `bogus`, expected one of `auto`, `prompt`, \
+               `writes`, `approve`" );
+            ( "[apps.a.tools.t]\napproval_mode = 'bogus'\n\
+               analytics_result_source = {format = 'bogus2', type = 'x'}\n",
+              "unknown variant `bogus`, expected one of `auto`, `prompt`, \
+               `writes`, `approve`" );
+            ( "[apps.a.tools.t]\n\
+               analytics_result_source = {format = 'bogus2', type = 'x'}\n\
+               approval_mode = 'bogus'\n",
+              "unknown variant `bogus2` for \
+               `analytics_result_source.format`, expected \
+               `detailed_message_search_v1`" );
+            ( "[apps.a.tools.t]\n\
+               analytics_result_source = {bogus = 1, format = 'bogus'}\n",
+              "unknown field `bogus` in analytics_result_source" );
+            ( "[apps.a.tools.t]\n\
+               analytics_result_source = {format = 'bogus', bogus = 1}\n",
+              "unknown variant `bogus` for \
+               `analytics_result_source.format`, expected \
+               `detailed_message_search_v1`" );
+            ( "[apps.a.tools.t]\nanalytics_result_source = \
+               {format = 'detailed_message_search_v1', type = 1}\n",
+              "invalid type for `analytics_result_source.type`, expected a \
+               string" );
+            ( "[apps.a.tools.t]\n\
+               analytics_result_source = {format = 1, type = 'x'}\n",
+              "invalid type for `analytics_result_source.format`, expected \
+               a string" );
+            ( "[windows]\nallow_mxc = 'x'\n\
+               allowed_sandbox_implementations = ['bogus']\n",
+              "invalid type for `windows.allow_mxc`, expected a boolean" );
+            ( "[windows]\nallowed_sandbox_implementations = ['bogus']\n\
+               allow_mxc = 'x'\n",
+              "unknown variant `bogus` for \
+               `windows.allowed_sandbox_implementations`" );
+            ( "[models.new_thread]\nmodel = 1\nservice_tier = 2\n",
+              "invalid type for `models.new_thread.model`, expected a \
+               string" );
+            ( "[models.new_thread]\nservice_tier = 2\nmodel = 1\n",
+              "invalid type for `models.new_thread.service_tier`, expected \
+               a string" );
+            ( "[marketplaces]\nbogus = 1\n\
+               restrict_to_allowed_sources = 'x'\n",
+              "unknown field `bogus` in marketplaces" );
+            ( "[marketplaces]\nrestrict_to_allowed_sources = 'x'\n\
+               bogus = 1\n",
+              "invalid type for \
+               `marketplaces.restrict_to_allowed_sources`, expected a \
+               boolean" );
+            ( "[marketplaces.allowed_sources.s]\nbogus = 1\n\
+               source = 'bogus'\n",
+              "unknown field `bogus` in marketplaces.allowed_sources" );
+            ( "[marketplaces.allowed_sources.s]\nsource = 'bogus'\n\
+               bogus = 1\n",
+              "unknown variant `bogus` for \
+               `marketplaces.allowed_sources.s.source`, expected `git`, \
+               `host_pattern`, `local`" );
+            ( "[marketplaces.allowed_sources.s]\nurl = 1\nref = 2\n",
+              "invalid type for `marketplaces.allowed_sources.s.url`, \
+               expected a string" );
+            ( "[marketplaces.allowed_sources.s]\nref = 2\nurl = 1\n",
+              "invalid type for `marketplaces.allowed_sources.s.ref`, \
+               expected a string" );
+            ( "[otel]\nbogus = 1\nheaders_helper = 1\n",
+              "unknown field `bogus` in otel" );
+            ( "[otel]\nheaders_helper = 1\nbogus = 1\n",
+              "invalid type for `otel.headers_helper`, expected a string" );
+            ( "[otel]\nenvironment = 1\nheaders_helper = 2\n",
+              "invalid type for `otel.environment`, expected a string" );
+            ( "[otel]\nheaders_helper = 2\nenvironment = 1\n",
+              "invalid type for `otel.headers_helper`, expected a string" );
+            ( "[otel]\nexporter = 'bogus'\nlog_user_prompt = 'x'\n",
+              "unknown variant `bogus` for `otel.exporter`, expected \
+               `none`, `gateway`, `statsig`, `otlp-http` or `otlp-grpc`" );
+            ( "[otel]\nlog_user_prompt = 'x'\nexporter = 'bogus'\n",
+              "invalid type for `otel.log_user_prompt`, expected a boolean" );
+            ( "[otel.exporter.otlp-http]\nprotocol = 'xml'\nendpoint = 1\n",
+              "unknown variant `xml` for \
+               `otel.exporter.otlp-http.protocol`, expected `binary`, \
+               `json`" );
+            ( "[otel.exporter.otlp-http]\nendpoint = 1\nprotocol = 'xml'\n",
+              "invalid type for `otel.exporter.otlp-http.endpoint`, \
+               expected a string" );
+            ( "[otel.exporter.otlp-http]\nendpoint = 'https://x'\n\
+               protocol = 'binary'\n\
+               tls = {client-certificate = 2, ca-certificate = 1}\n",
+              "invalid type for \
+               `otel.exporter.otlp-http.tls.client-certificate`, expected \
+               a string" );
+            ( "[gateway]\nbogus = 1\nname = 1\n",
+              "unknown field `bogus`, expected `name`, `base_url`, \
+               `requires_openai_auth` or `auth`" );
+            ( "[gateway]\nname = 1\nbogus = 1\n",
+              "invalid type for `gateway.name`, expected a string" );
+            ( "[gateway]\nrequires_openai_auth = 'x'\nname = 1\n",
+              "invalid type for `gateway.requires_openai_auth`, expected a \
+               boolean" );
+            ( "[gateway]\nbase_url = 1\nname = 2\n",
+              "invalid type: integer, expected a string for key `base_url`" );
+            ( "[gateway]\nname = 2\nbase_url = 1\n",
+              "invalid type for `gateway.name`, expected a string" );
+            ( "[[hooks.PreToolUse]]\nmatcher = 1\n[hooks]\n\
+               managed_dir = 1\n",
+              "invalid type for `hooks.managed_dir`, expected a string" );
+            ( "[[hooks.Stop]]\nmatcher = 1\n[[hooks.PreToolUse]]\n\
+               matcher = 2\n",
+              "invalid type for `hooks.Stop.matcher`, expected a string" );
+            ( "[[hooks.PreToolUse]]\nmatcher = 2\n[[hooks.Stop]]\n\
+               matcher = 1\n",
+              "invalid type for `hooks.PreToolUse.matcher`, expected a \
+               string" );
+            ( "[hooks]\nwindows_managed_dir = 1\nmanaged_dir = 2\n",
+              "invalid type for `hooks.windows_managed_dir`, expected a \
+               string" );
+            ( "[[hooks.PreToolUse]]\nmatcher = 1\n\
+               hooks = [{type = 'command', command = 'x', timeout = -1}]\n",
+              "invalid type for `hooks.PreToolUse.matcher`, expected a \
+               string" );
+            ( "[[hooks.PreToolUse]]\n\
+               hooks = [{type = 'command', command = 'x', timeout = -1}]\n\
+               matcher = 1\n",
+              "invalid type for `hooks.PreToolUse.hooks.timeout`, expected \
+               a nonnegative integer" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
+               command = 'x'\nstatusMessage = 1\ntimeout = -1\n",
+              "invalid type for `hooks.PreToolUse.hooks.statusMessage`, \
+               expected a string" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
+               command = 'x'\ntimeout = -1\nstatusMessage = 1\n",
+              "invalid type for `hooks.PreToolUse.hooks.timeout`, expected \
+               a nonnegative integer" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
+               command = 'x'\ncommandWindows = 1\ncommand_windows = 'b'\n",
+              "invalid type for `hooks.PreToolUse.hooks.commandWindows`, \
+               expected a string" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
+               command = 'x'\ncommandWindows = 'a'\ncommand_windows = 1\n",
+              "duplicate field `commandWindows` in hooks.PreToolUse.hooks" );
+            ( "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'command'\n\
+               command = 'x'\ncommand_windows = 1\ncommandWindows = 'a'\n",
+              "invalid type for `hooks.PreToolUse.hooks.command_windows`, \
+               expected a string" );
+            ( "[mcp_servers.docs.identity]\n\
+               url = {match = 'exact', bogus = 1, value = 1}\n",
+              "unknown field `bogus` in mcp_servers.docs.identity.url" );
+            ( "[mcp_servers.docs.identity]\n\
+               url = {match = 'exact', value = 1, bogus = 1}\n",
+              "invalid type for `mcp_servers.docs.identity.url.value`, \
+               expected a string" );
+            ( "[mcp_servers.docs.identity.command]\nbogus = 1\n\
+               executable = 1\n",
+              "unknown field `bogus` in mcp_servers.docs.identity.command" );
+            ( "[mcp_servers.docs.identity.command]\nexecutable = 1\n\
+               bogus = 1\n",
+              "invalid type for \
+               `mcp_servers.docs.identity.command.executable`, expected a \
+               string" );
+            ( "[mcp_servers.docs.identity.command]\n\
+               args = [{match = 'exact', value = 1}]\nexecutable = 1\n",
+              "invalid type for \
+               `mcp_servers.docs.identity.command.args.value`, expected a \
+               string" );
+            ( "[rules]\nprefix_rules = [{decision = 'bogus', \
+               canonical_matching = 'x', pattern = []}]\n",
+              "unknown variant `bogus` for `rules.prefix_rules.decision`, \
+               expected `allow`, `prompt`, `prompt-user`, `forbidden`" );
+            ( "[rules]\nprefix_rules = [{canonical_matching = 'x', \
+               decision = 'bogus', pattern = []}]\n",
+              "invalid type for `rules.prefix_rules.canonical_matching`, \
+               expected a boolean" );
+            ( "[rules]\nprefix_rules = [{pattern = [{any_of = 'x', \
+               token = 1}]}]\n",
+              "invalid type for `rules.prefix_rules.pattern.any_of`, \
+               expected a list of strings" );
+            ( "[rules]\nprefix_rules = [{pattern = [{token = 1, \
+               any_of = 'x'}]}]\n",
+              "invalid type for `rules.prefix_rules.pattern.token`, \
+               expected a string" );
+            ( "[network_proxy]\nhttp_port = 70000\nenabled = 'yes'\n",
+              "invalid value: integer `70000`, expected u16 for \
+               `network_proxy.http_port`" );
+            ( "[network_proxy]\nenabled = 'yes'\nhttp_port = 70000\n",
+              "invalid type for `network_proxy.enabled`, expected a \
+               boolean" );
+            ( "[network_proxy]\ndomains = {'a.test' = 'bogus'}\n\
+               enabled = 'yes'\n",
+              "unknown variant `bogus` for `network_proxy.domains.a.test`, \
+               expected one of `allow`, `deny`" );
+            ( "[network_proxy]\ndomains = {'a.test' = 'allow'}\n\
+               allowed_domains = ['a.test']\n\
+               header_injections = [{host = 1, methods = [], \
+               path_prefixes = [], headers = {}}]\n",
+              "invalid type for `network_proxy.header_injections.host`, \
+               expected a string" );
+            ( "[network_proxy]\nheader_injections = [{methods = 'GET', \
+               host = 1, path_prefixes = [], headers = {}}]\n",
+              "invalid type for `network_proxy.header_injections.methods`, \
+               expected a list of strings" );
+            ( "[network_proxy]\nsocks_port = 70000\n\
+               unix_sockets = {'/tmp/x' = 'allow'}\n\
+               allow_unix_sockets = ['/tmp/x']\n",
+              "invalid value: integer `70000`, expected u16 for \
+               `network_proxy.socks_port`" );
+            ( "[permissions.credentials]\nfiles = 'x'\nmask_files = 'yes'\n",
+              "invalid type for `permissions.credentials.files`, expected \
+               a list" );
+            ( "[permissions.credentials]\nmask_files = 'yes'\nfiles = 'x'\n",
+              "invalid type for `permissions.credentials.mask_files`, \
+               expected a boolean" );
+            ( "[permissions.credentials]\n\
+               files = [{bogus = 1, path = 1, url_prefixes = []}]\n",
+              "unknown field `bogus` in permissions.credentials.files" );
+            ( "[permissions.credentials]\n\
+               files = [{path = 1, bogus = 1, url_prefixes = []}]\n",
+              "invalid type for `permissions.credentials.files.path`, \
+               expected a string" );
+            ( "[permissions.build.network.mitm]\nversion = 2\n\
+               [permissions.build.network.mitm.actions.a.aws_sigv4]\n\
+               region = 1\nplaceholder_access_key_id = 2\n",
+              "invalid type for \
+               `permissions.build.network.mitm.actions.a.aws_sigv4.region`, \
+               expected a string" );
+            ( "[permissions.build.network.mitm]\nversion = 2\n\
+               [permissions.build.network.mitm.actions.a.aws_sigv4]\n\
+               bogus = 1\nport = 70000\n",
+              "unknown field `bogus` in \
+               permissions.build.network.mitm.actions.a.aws_sigv4" );
+            ( "[permissions.build.network.mitm]\nversion = 2\n\
+               [permissions.build.network.mitm.actions.a.aws_sigv4]\n\
+               port = 70000\nbogus = 1\n",
+              "invalid value: integer `70000`, expected u16 for \
+               `permissions.build.network.mitm.actions.a.aws_sigv4.port`" );
+            ( "[permissions.build.network.mitm]\nversion = 2\n\
+               [permissions.build.network.mitm.actions.a.\
+               body_secret_substitution]\nport = 70000\n\
+               replacements = 'x'\n",
+              "invalid value: integer `70000`, expected u16 for \
+               `permissions.build.network.mitm.actions.a.\
+               body_secret_substitution.port`" );
+            ( "[permissions.build.network.mitm]\nversion = 2\n\
+               [permissions.build.network.mitm.actions.a.\
+               body_secret_substitution]\n\
+               replacements = [{bogus = 1, placeholder = 1, \
+               secret = {env_var = 'S'}}]\n",
+              "unknown field `bogus` in \
+               permissions.build.network.mitm.actions.a.\
+               body_secret_substitution.replacements" );
+            ( "[permissions.build.network.mitm.hooks.h]\nhost = 1\n\
+               methods = []\npath_prefixes = []\naction = ['a']\n\
+               [permissions.build.network.mitm]\nversion = 300\n\
+               [permissions.build.network.mitm.actions.a]\n\
+               strip_request_headers = ['x']\n",
+              "invalid type for \
+               `permissions.build.network.mitm.hooks.h.host`, expected a \
+               string" );
+            ( "[permissions.build.network.mitm]\nversion = 300\n\
+               [permissions.build.network.mitm.hooks.h]\nhost = 1\n\
+               methods = []\npath_prefixes = []\naction = ['a']\n",
+              "invalid value: integer `300`, expected u8 for \
+               `permissions.build.network.mitm.version`" );
+            ( "[permissions.build.network.mitm.hooks.h]\nschemes = 'x'\n\
+               host = 1\nmethods = []\npath_prefixes = []\naction = ['a']\n",
+              "invalid type for \
+               `permissions.build.network.mitm.hooks.h.schemes`, expected \
+               a list of strings" );
+            ( "[permissions.build.network.mitm.actions.a]\n\
+               strip_request_headers = 'x'\naws_sigv4 = 42\n",
+              "invalid type for \
+               `permissions.build.network.mitm.actions.a.\
+               strip_request_headers`, expected a list of strings" );
+            ( "[[permissions.build.network.mitm.actions.a.\
+               inject_request_headers]]\nplaceholder = 1\nname = 2\n",
+              "invalid type for \
+               `permissions.build.network.mitm.actions.a.\
+               inject_request_headers.placeholder`, expected a string" );
+            ( "[permissions.build.network]\nmode = 'bogus'\n\
+               enabled = 'yes'\n",
+              "unknown variant `bogus` for \
+               `permissions.build.network.mode`, expected `limited`, \
+               `full`" );
+            ( "[permissions.build.network]\nenabled = 'yes'\n\
+               mode = 'bogus'\n",
+              "invalid type for `permissions.build.network.enabled`, \
+               expected a boolean" );
+            ( "[permissions.build.network]\nproxy_url = 1\n\
+               domains = {'a.test' = 'bogus'}\n",
+              "invalid type for `permissions.build.network.proxy_url`, \
+               expected a string" );
+            ( "[permissions.build]\nextends = 1\ndescription = 2\n",
+              "invalid type for `permissions.build.extends`, expected a \
+               string" );
+            ( "[permissions.build]\nworkspace_roots = {'/w' = 'x'}\n\
+               filesystem = {'/w' = 'bogus'}\n",
+              "invalid type for \
+               `permissions.build.workspace_roots./w`, expected a boolean" );
+            ( "[permissions.build]\nfilesystem = {'/w' = 'bogus'}\n\
+               workspace_roots = {'/w' = 'x'}\n",
+              "unknown variant `bogus` for \
+               `permissions.build.filesystem./w`, expected one of `read`, \
+               `write`, `deny`" );
+            ( "[permissions.build]\ndescription = 1\n\
+               [permissions.network]\nenabled = 'yes'\n",
+              "invalid type for `permissions.network.enabled`, expected a \
+               boolean" );
+            ( "[permissions.build]\ndescription = 1\n\
+               [permissions.filesystem]\ndescription = 'x'\n",
+              "`permissions.filesystem` is reserved for requirements-level \
+               filesystem constraints and cannot define a profile" );
+            ( "[permissions.filesystem]\ndescription = 'x'\n\
+               deny_read = 'x'\n",
+              "invalid type for `permissions.filesystem.deny_read`, \
+               expected a list of strings" );
+            ( "[permissions.network]\ndescription = 'x'\nenabled = 'yes'\n",
+              "`permissions.network` in requirements.toml is reserved for \
+               shared network constraints; rename the managed profile \
+               (for example, to `network-access`) and update \
+               `default_permissions`, `allowed_permission_profiles`, and \
+               `extends`; check saved session profile references. \
+               Profiles named `network` in config.toml remain valid" );
+            ( "permissions = {network = 1}\n",
+              "invalid type for `permissions.network`, expected a table" );
+            ( "[permissions.build]\ndescription = 1\n\
+               [permissions.alpha]\ndescription = 2\n",
+              "invalid type for `permissions.build.description`, expected \
+               a string" );
+            ( "[permissions.alpha]\ndescription = 2\n\
+               [permissions.build]\ndescription = 1\n",
+              "invalid type for `permissions.alpha.description`, expected \
+               a string" );
+            ( "[model_providers.p.gateway_oauth.credential_export]\n\
+               timeout_ms = 0\ncommand = 1\n",
+              "invalid type for \
+               `model_providers.p.gateway_oauth.credential_export.\
+               timeout_ms`, expected a nonzero integer" );
+            ( "[model_providers.p.gateway_oauth]\n\
+               credential_export = {command = 'get'}\n\
+               delivery = {kind = 'header', bogus = 1, name = 1}\n",
+              "unknown field `bogus` in \
+               model_providers.p.gateway_oauth.delivery" );
+            ( "[model_providers.p.gateway_oauth]\n\
+               credential_export = {command = 'get'}\n\
+               delivery = {kind = 'header', name = 1, bogus = 1}\n",
+              "invalid type for \
+               `model_providers.p.gateway_oauth.delivery.name`, expected a \
+               string" );
+            ( "[model_providers.p.gateway_oauth]\n\
+               credential_export = {command = 'get'}\n\
+               delivery = {kind = 'cookie', name = 1}\n",
+              "invalid type for \
+               `model_providers.p.gateway_oauth.delivery.name`, expected a \
+               string" );
+            ( "[model_providers.p.gateway_oauth]\n\
+               credential_export = {command = 'get'}\n\
+               openai_delivery = {bogus = 1, kind = 'cookie', name = 's'}\n",
+              "unknown field `bogus` in \
+               model_providers.p.gateway_oauth.openai_delivery" );
+            ( "[model_providers.p.gateway_oauth]\n\
+               credential_export = {command = 'get'}\n\
+               openai_delivery = {kind = 'cookie', bogus = 1, name = 's'}\n",
+              "unknown variant `cookie` for \
+               `model_providers.p.gateway_oauth.openai_delivery.kind`, \
+               expected `header`" );
+            ( "[model_providers.p.gateway_oauth]\nscopes = 'x'\n\
+               redirect_port = 70000\n",
+              "invalid type for `model_providers.p.gateway_oauth.scopes`, \
+               expected a list of strings" );
+            ( "[model_providers.p.gateway_oauth]\nredirect_port = 70000\n\
+               scopes = 'x'\n",
+              "invalid value: integer `70000`, expected u16 for \
+               `model_providers.p.gateway_oauth.redirect_port`" );
+            ( "[model_providers.p]\nbase_url = 1\nname = 2\n",
+              "invalid type for `model_providers.p.base_url`, expected a \
+               string" );
+            ( "[model_providers.p]\nwire_api = 'bogus'\n\
+               requires_openai_auth = 'x'\n",
+              "unknown variant `bogus` for \
+               `model_providers.p.wire_api`, expected `responses`" );
+            ( "[model_providers.p]\nrequires_openai_auth = 'x'\n\
+               wire_api = 'bogus'\n",
+              "invalid type for \
+               `model_providers.p.requires_openai_auth`, expected a \
+               boolean" );
+            ( "[model_providers.p.auth]\ntimeout_ms = 0\nargs = 'x'\n",
+              "invalid type for `model_providers.p.auth.timeout_ms`, \
+               expected a nonzero integer" );
+            ( "[model_providers.p.aws]\nregion = 1\nprofile = 2\n",
+              "invalid type for `model_providers.p.aws.region`, expected a \
+               string" );
+            ( "[model_providers.p.capabilities]\n\
+               remote_compaction = 'bogus'\ncyber_access_programs = 'x'\n",
+              "unknown variant `bogus` for \
+               `model_providers.p.capabilities.remote_compaction`, \
+               expected `unsupported`, `v2`" );
+            ( "[model_providers.p]\nhttp_headers = {a = 1}\n\
+               query_params = {b = 2}\n",
+              "invalid type for `model_providers.p.http_headers.a`, \
+               expected a string" );
           ]);
   check "deserialize_allow_appshots"
     (get [ "allow_appshots" ] "allow_appshots = true\n"
