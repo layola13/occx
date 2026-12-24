@@ -3301,5 +3301,12 @@ let () =
         ok)
     (Live_test_helper_environment_configuration_surface
      .live_helper_env_config_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper launch surface: " ^ name)
+        ok)
+    (Live_test_helper_launch_surface
+     .live_helper_launch_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

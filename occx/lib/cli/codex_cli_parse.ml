@@ -121,6 +121,8 @@ module Live_test_helper_network_surface =
   Codex_cli_live_test_helper_network_surface
 module Live_test_helper_environment_configuration_surface =
   Codex_cli_live_test_helper_environment_configuration_surface
+module Live_test_helper_launch_surface =
+  Codex_cli_live_test_helper_launch_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

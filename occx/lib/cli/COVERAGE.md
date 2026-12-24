@@ -5716,3 +5716,110 @@ upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.  Values
 deliberately not copied, only keys, sections and
 value forms.
+
+## Completeness deepening round 31: live-test helper-body process-launch surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds 5/10
+transcribed the stimulus argv and process-lifecycle
+surfaces of the 424 live case bodies and rounds
+20/22/24/26-30 the helper definitions, imports,
+attributes and helper-body async/time, filesystem,
+JSON, network and environment/configuration surfaces,
+but no round extracted how the 141 helper fns
+themselves launch processes -- the codex_command
+builders, the packaged-daemon/worktree scenario
+launchers and the sandbox spawn helpers where most
+Command construction actually lives.  Independently
+re-extracted from upstream 52baeae over all 67
+live-test .rs files (string/comment/raw-string
+aware, nested fn bodies excluded from their parent;
+the fn census reconciles exactly 565 = 424 cases +
+141 helpers, the row set equals the round-20
+Helper_fn set and the round-30 rows on file/name/line
+with async agreement, and the same extractor over
+case bodies reproduces rounds 5/10 entry for entry
+except the漏登记 below): 287 entries in 59 helpers,
+82 launching nothing in-body.  Sync-led: 35 of 86
+sync helpers carry entries against 24 of 55 async.
+Domains integration 206/40, exec 45/9, support 20/6,
+doctor 16/4; 39 files define helpers, 33 carry
+entries; max 27 in packaged_daemon_launch, then
+daemon_startup 22 and assert_plugin_list_succeeds_
+when_stdout_closes_early 18 -- the three launchers
+hold 67 of the 287.  Arg 100/25 (50 distinct, 41
+flag-like, app-server/daemon 9 each, -c 6, --version
+5; dynamic 3 .arg( + 12 literal-free .args(), Arg_
+format zero -- helpers never format an argv element).
+Command_new 46/41 (bare Command 21, assert_cmd 14,
+tokio::process 7, std::process 4; program cargo_bin
+24, &codex 4, git/sandbox-exec 2 each), Cargo_bin
+29/29 all "codex" (28 qualified, 1 bare), Background_
+command zero.  Run_output 31/25 (chain:args 15,
+chain:arg 6, field:0 2), Assert_run 1 (helpers return
+the command instead of asserting), Run_status 2/1
+(check_sigterm_cleanup's mkfifo/kill probes -- a kind
+round 10 never had), Spawn_process 5/5 all chain-
+receiver, Wait_process 6/5, Wait_with_output 4/4,
+Try_wait zero, Wait_for_helper 2 (both wait_for_exit).
+Kill_on_drop 8/8 always (true), Kill_process 1,
+Signal_send 1 (helper signal(pid, libc::SIGTERM);
+its nested-Drop twin counted outside), Drop_value 3,
+Close_value 1 (close:db), Pid_probe 6/2 (daemon 5,
+3 literal pid-file args).  Stdio_config 20/7
+(stdin:null 4, stdout/stderr:piped 3 each, handle
+pass-through 4, no file/from; 8 .stderr( predicates
+excluded by argument shape), Stdio_take 5/3 (stdout
+3, stderr 1 -- a take no case body makes -- stdin 1),
+Current_dir 16/15 (3 &-reference).  21 helpers both
+construct and pass literal argv, 22 both construct
+and run/spawn, 2 both spawn and wait.  Outside the
+taxonomy, counted: 1 nested-fn Run_output (field:0
+in worktree_start_and_fork's StopDaemon Drop),
+.arg0( 1, get_program/get_args/get_envs 1 each,
+.terminate() 4, write_all 2, Stdio:: passed as
+helper arguments 3, cli.id() 1; zero census
+write_stdin, creation_flags, pre_exec, process_group,
+setsid, start_kill, wait_timeout.  Deepened in
+codex_cli_live_test_helper_launch_surface (929 lines,
+typed kind/domain variants, wired into
+codex_cli_selftest; selftest total 1,355 + 25 =
+1,380 checks).  Goldens pin every aggregate, the
+exact round-20/round-30 row-set equality and async
+agreement, per-domain splits, launch overlaps and
+detail shapes.
+
+Recheck of rounds 5/10 against this extractor
+(registered, rounds 5/10 not rewritten): round 5's
+Arg 1,352 + Arg_format 24 reproduce as 1,351 + 24
+with dynamic counts exact (73 non-literal .arg(, 55
+literal-free .args(, 2 nested .expect messages) --
+the one difference is a nested daemon.pid("app-
+server.pid") literal inside .args([..]) in managed_
+identity_survives_locale_and_timezone_changes,
+counted as argv there, a pid-file argument here; the
+other 5 nested literals (cargo_bin("codex"), a
+join("executor-only") path, 3 format! argument
+templates) are excluded by both.  Round 10's launch
+kinds reproduce exactly (Command_new 70, Cargo_bin
+60, Assert_run 249, Run_output 118 incl. fixture:args
+9 and chain:try 3, Stdio_config 48 with 160 predicate
+spellings excluded, every other kind exact) except
+Drop_value 22 here against 23 there -- the extra is
+the fn drop(&mut self) signature of winget's nested
+StopDaemon impl counted as a drop -- and 5 Run_status
+forms outside its taxonomy, spelled but never
+registered: helper_cwd_symlinks (chain:current_dir),
+shutdown_flushes (chain:current_dir x2), sigterm_
+interrupts (chain:args), python_getpwuid (chain:arg);
+the 1 http response.status() is excluded by receiver.
+No production deviation found this round.  Remaining
+untranscribed cli surface: none known; live replay of
+the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper process-launch data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.  Argv literals are subcommand/
+flag words only, no credential values.
