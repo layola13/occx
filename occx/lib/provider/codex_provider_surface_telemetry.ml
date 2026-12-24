@@ -29,11 +29,23 @@ type accepted_line_fingerprint_event_input = {
 
 (* analytics/src/accepted_lines.rs: fn accepted_line_counts_from_unified_diff *)
 let accepted_line_counts_from_unified_diff ~unified_diff:unified_diff () =
-  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/accepted_lines.rs" ~name:"accepted_line_counts_from_unified_diff" ~params:[("unified_diff", unified_diff)] ~literals:["diff --git "; "@@ "; "+++ "; "--- "] ~numbers:["0"; "1"] ~calls:["lines"; "starts_with"]
+  match Codex_provider_shallow_semantics.string_of_json unified_diff with
+  | Some diff ->
+      let counts = Codex_provider_shallow_semantics.accepted_line_counts_from_unified_diff diff in
+      Codex_json.obj
+        [
+          ("accepted_added_lines", Codex_json.int counts.accepted_added_lines);
+          ( "accepted_deleted_lines",
+            Codex_json.int counts.accepted_deleted_lines );
+        ]
+  | None -> Codex_json.Null
 
 (* analytics/src/accepted_lines.rs: fn fingerprint_hash *)
 let fingerprint_hash ~domain:domain ~value:value () =
-  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/accepted_lines.rs" ~name:"fingerprint_hash" ~params:[("domain", domain); ("value", value)] ~literals:["file-line-v1\\0"; "\\0"] ~numbers:["0"] ~calls:["new"; "update"; "as_bytes"; "finalize"]
+  match (Codex_provider_shallow_semantics.string_of_json domain, Codex_provider_shallow_semantics.string_of_json value) with
+  | Some domain, Some value ->
+      Codex_json.str (Codex_provider_shallow_semantics.fingerprint_hash ~domain ~value)
+  | _ -> Codex_json.Null
 
 (* analytics/src/accepted_lines.rs: fn accepted_line_fingerprint_event_requests *)
 let accepted_line_fingerprint_event_requests ~input:input () =

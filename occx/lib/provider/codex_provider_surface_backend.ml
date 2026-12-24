@@ -294,7 +294,9 @@ let new_with_keyring_store_and_namespace ~codex_home:codex_home ~backend_kind:ba
 
 (* secrets/src/sanitizer.rs: fn redact_command_history *)
 let redact_command_history ~text:text () =
-  Codex_provider_surface_semantics.apply ~crate:"secrets" ~file:"secrets/src/sanitizer.rs" ~name:"redact_command_history" ~params:[("text", text)] ~literals:["authorization:"; "cookie:"; "sshpass"; "--password"; "']), "; " | "; "))         || lower.contains("; ")         || (lower.contains("; ")             && lower.split_whitespace().any(|arg| {                 matches!(arg, "; ")                     || arg.starts_with("; ")             }))     {         return "; ".to_string();     }      let redacted = BEARER_TOKEN_REGEX.replace_all(text, "] ~numbers:["9"; "20"] ~calls:["to_ascii_lowercase"; "contains"; "split_whitespace"; "any"; "trim_matches"; "starts_with"; "to_string"; "replace_all"; "into_owned"; "compile_regex"; "b"]
+  match Codex_provider_shallow_semantics.string_of_json text with
+  | Some text -> Codex_json.str (Codex_provider_shallow_semantics.redact_command_history text)
+  | None -> text
 
 (* workload-identity/src/exchange.rs: struct WorkloadIdentityExchange *)
 type workload_identity_exchange = {

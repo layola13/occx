@@ -3879,3 +3879,80 @@ registry sum, builder/predicate semantics, parser/request
 plan). Overlap registered only: analytics event-param
 schemas already in codex_analytics_events_traces under
 schema names; nothing replaced. ococ overlap unchanged.
+
+## Completeness deepening: shallow-surface ontology (2026-12-24)
+
+Registry re-verification: the fourteen surface/census registry
+tables recount exactly to their declared counts, 1,650 entries
+total (752 fn, 539 struct, 172 enum, 133 const, 28 type, 20
+trait, 6 static), no duplicate crate+name.  Independent pub-item
+re-census over the 32 provider-scope crates at 52baeae
+(pub/pub(crate)/pub(super) fn/struct/enum/trait/const/static/type
+in non-test .rs, deduplicated by crate+name, presence = snake_case
+counterpart identifier in occx/lib/provider, test_support.rs and
+the codex-api files.rs test module excluded as test-only):
+3,103 production items at indent<=4 and 3,107 at any indent.
+The earlier 2,619/3,102 figures do not reproduce under this
+methodology.  The re-census found four production items with no
+counterpart anywhere in the provider line, all in
+analytics/src/lib.rs: now_unix_seconds, serialize_enum_as_string,
+usize_to_u64, option_i64_to_u64.  They are now transcribed, and
+the re-census after this pass is missing 0 under both indents.
+Seven further name-only hits are test-only and correctly
+unregistered (login/models-manager test_support helpers, codex-api
+ChatGptTestAuth/default_http_client_pool/base_url_for); two
+digit-bearing constants (TURN_E2E_DURATION_METRIC, LINUX_48K_LIMIT)
+are present under their digit-preserving snake_case names.
+
+Semantic deepening: new codex_provider_shallow_semantics
+(1,342 lines) transcribes the upstream bodies of 37 registered
+shallow surface functions as a typed 1:1 ontology: analytics
+time/conversion helpers, accepted-line diff counting,
+fingerprint_hash (sha1 domain separation), accepted-line
+fingerprint event envelope; OTel metric/tag validation with
+MetricsError shapes, sanitize/bounded originator tag values,
+session tag assembly order, resource-attribute validation/merge
+(reserved identity keys), catalog dispatch_target; ChatGPT cookie
+host scope and wss-to-https cookie URL, Cloudflare cookie
+allowlist filtering, routing-pin cookie merge, configured-cookie
+join, Retry-After delay-seconds/remaining delay; codex-api search
+MCP resource action, safety-buffering treatment headers, header
+insertion validity, response.create client metadata trace
+overwrite; secrets redact_secrets/redact_command_history
+(bearer/OpenAI/AWS/assignment/URL-credential/prefixed-token
+matchers, whole-text credential-flag gate, mask-to-end-of-line
+assignments); Bedrock region resolution with fatal wording,
+Mantle supported/GovCloud regions and base URL, catalog
+normalization (persistent effort removal, Astra audio modality
+drop, text web search); login same_owner/same_login identity
+comparison, has_chatgpt_account, external-token variant,
+auth-mode allowance mapping; connector plugin-source filtering,
+snapshot selection with disabled/canonical-disabled rules and
+sorted display names, fresh-record predicate; AWS auth
+retryability variant table.
+
+Seventeen registered surface functions now delegate to the
+ontology over the JSON boundary instead of the generic engine
+(insert_header, search_mcp_resource_action,
+redact_command_history, chatgpt_cookie_url,
+bounded_originator_tag_value, accepted_line_counts_from_unified_diff,
+fingerprint_hash, validate_metric_name, validate_tags,
+merge_resource_attributes, response_create_client_metadata,
+treatment_from_headers, same_login, same_owner, region_from_config,
+normalize_bedrock_catalog, bearer_token_region).  The generic
+engine itself was corrected where its naming contract diverged:
+with_<field>/set_<field> builders assign the named field,
+enable_/disable_ assign boolean polarity, parsers take the first
+string argument anywhere, validators treat empty strings as
+missing, predicates also read the stripped field from named
+arguments.
+
+Verification: dune build -j 2 (provider selftest target, separate
+build dir due to parallel lines) passes; codex_provider_selftest
+all checks pass including 7 new shallow-semantics checks.
+Remaining shallow surface: the other registered functions still
+run through the generic engine as computed plans; struct/enum
+field types remain Codex_json.t at the JSON boundary.  Overlap
+registered only: sanitize_metric_tag_value already existed in
+codex_string_truncation/codex_analytics_statsig_otel under the
+same name; nothing replaced.  ococ overlap unchanged.

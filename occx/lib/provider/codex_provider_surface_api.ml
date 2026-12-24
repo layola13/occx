@@ -346,11 +346,20 @@ type image_output =
 
 (* codex-api/src/requests/headers.rs: fn insert_header *)
 let insert_header ~headers:headers ~name:name ~value:value () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/requests/headers.rs" ~name:"insert_header" ~params:[("headers", headers); ("name", name); ("value", value)] ~literals:[] ~numbers:[] ~calls:["let"; "from_str"; "insert"]
+  match (Codex_provider_shallow_semantics.string_of_json name, Codex_provider_shallow_semantics.string_of_json value) with
+  | Some name, Some value ->
+      Codex_provider_shallow_semantics.headers_to_json
+        (Codex_provider_shallow_semantics.insert_header (Codex_provider_shallow_semantics.headers_of_json headers) ~name ~value)
+  | _ -> headers
 
 (* codex-api/src/search.rs: fn search_mcp_resource_action *)
 let search_mcp_resource_action ~uri:uri () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/search.rs" ~name:"search_mcp_resource_action" ~params:[("uri", uri)] ~literals:[] ~numbers:[] ~calls:["trim_matches"; "split"; "let"; "next"; "is_empty"; "is_none"; "then_some"]
+  match Codex_provider_shallow_semantics.string_of_json uri with
+  | Some uri -> (
+      match Codex_provider_shallow_semantics.search_mcp_resource_action uri with
+      | Some action -> Codex_json.str action
+      | None -> Codex_json.Null)
+  | None -> Codex_json.Null
 
 (* codex-api/src/search.rs: struct SearchMcpSettings *)
 type search_mcp_settings = {

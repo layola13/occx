@@ -198,7 +198,17 @@ let as_raw_value  () =
 
 (* codex-api/src/common.rs: fn response_create_client_metadata *)
 let response_create_client_metadata ~client_metadata:client_metadata ~trace:trace () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/common.rs" ~name:"response_create_client_metadata" ~params:[("client_metadata", client_metadata); ("trace", trace)] ~literals:[] ~numbers:[] ~calls:["unwrap_or_default"; "and_then"; "as_deref"; "insert"; "to_string"; "is_empty"; "then_some"]
+  match
+    Codex_provider_shallow_semantics.response_create_client_metadata
+      ~client_metadata:
+        (match client_metadata with
+         | Codex_json.Null -> None
+         | other -> Some (Codex_provider_shallow_semantics.headers_of_json other))
+      ~traceparent:(Codex_json.get_string "traceparent" trace)
+      ~tracestate:(Codex_json.get_string "tracestate" trace)
+  with
+  | Some metadata -> Codex_provider_shallow_semantics.headers_to_json metadata
+  | None -> Codex_json.Null
 
 (* codex-api/src/endpoint/models.rs: struct ModelsClient *)
 type models_client = {
@@ -483,7 +493,16 @@ let strong_session_required = "daybreak_red_strong_session_required"
 
 (* codex-api/src/safety_buffering.rs: fn treatment_from_headers *)
 let treatment_from_headers ~headers:headers () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/safety_buffering.rs" ~name:"treatment_from_headers" ~params:[("headers", headers)] ~literals:[] ~numbers:[] ~calls:["contains_key"; "get"; "and_then"; "to_str"; "ok"; "map"]
+  match Codex_provider_shallow_semantics.treatment_from_headers (Codex_provider_shallow_semantics.headers_of_json headers) with
+  | Some faster_model ->
+      Codex_json.obj
+        [
+          ( "faster_model",
+            match faster_model with
+            | Some model -> Codex_json.str model
+            | None -> Codex_json.Null );
+        ]
+  | None -> Codex_json.Null
 
 (* codex-api/src/search.rs: struct SearchQuery *)
 type search_query = {

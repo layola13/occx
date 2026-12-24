@@ -549,7 +549,9 @@ let session_source_tag = "session_source"
 
 (* otel/src/metrics/tags.rs: fn bounded_originator_tag_value *)
 let bounded_originator_tag_value ~originator:originator () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/tags.rs" ~name:"bounded_originator_tag_value" ~params:[("originator", originator)] ~literals:[] ~numbers:[] ~calls:["sanitize_metric_tag_value"; "iter"; "copied"; "find"; "as_str"; "unwrap_or"]
+  match Codex_provider_shallow_semantics.string_of_json originator with
+  | Some originator -> Codex_json.str (Codex_provider_shallow_semantics.bounded_originator_tag_value originator)
+  | None -> Codex_json.str "other"
 
 (* otel/src/metrics/tags.rs: struct SessionMetricTagValues *)
 type session_metric_tag_values = {

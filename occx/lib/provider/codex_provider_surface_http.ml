@@ -28,7 +28,12 @@ let store_chatgpt_response_cookies ~uri:uri ~headers:headers () =
 
 (* http-client/src/chatgpt_cloudflare_cookies.rs: fn chatgpt_cookie_url *)
 let chatgpt_cookie_url ~uri:uri () =
-  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/chatgpt_cloudflare_cookies.rs" ~name:"chatgpt_cookie_url" ~params:[("uri", uri)] ~literals:["wss"; "https"] ~numbers:[] ~calls:["parse"; "to_string"; "ok"; "scheme"; "set_scheme"; "is_chatgpt_cookie_url"; "then_some"]
+  match Codex_provider_shallow_semantics.string_of_json uri with
+  | Some uri -> (
+      match Codex_provider_shallow_semantics.chatgpt_cookie_url uri with
+      | Some url -> Codex_json.str url
+      | None -> Codex_json.Null)
+  | None -> Codex_json.Null
 
 (* http-client/src/chatgpt_cloudflare_cookies.rs: fn with_chatgpt_cloudflare_cookie_store *)
 let with_chatgpt_cloudflare_cookie_store ~builder:builder () =

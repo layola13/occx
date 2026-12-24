@@ -3335,6 +3335,171 @@ let () =
          in
          J.get_string "method" plan = Some "GET"
          && J.get_string "kind" plan = Some "request"));
+
+  check "shallow semantics analytics helpers and fingerprint"
+    (let module S = P.Codex_provider_shallow_semantics in
+     S.codex_provider_shallow_semantics_registry_count = 37
+     && S.now_unix_seconds () > 0L
+     && S.serialize_enum_as_string (J.str "cli") = Some "cli"
+     && S.serialize_enum_as_string (J.int 3) = None
+     && S.usize_to_u64 7 = 7L
+     && S.option_i64_to_u64 (Some (-1L)) = None
+     && S.option_i64_to_u64 (Some 5L) = Some 5L
+     && S.fingerprint_hash ~domain:"repo"
+          ~value:"https://github.com/openai/codex"
+        = "03c7fbeec3ac00b366007ab418a05595c59f871a"
+     && (let counts =
+           S.accepted_line_counts_from_unified_diff
+             "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n--- old\n+++ new\n context\n"
+         in
+         counts.accepted_added_lines = 1
+         && counts.accepted_deleted_lines = 1));
+  check "shallow semantics otel validation tags resources"
+    (let module S = P.Codex_provider_shallow_semantics in
+     S.validate_metric_name "codex.turn-count" = Ok ()
+     && S.validate_metric_name "" = Error S.Empty_metric_name
+     && S.validate_metric_name "bad name"
+        = Error (S.Invalid_metric_name "bad name")
+     && S.validate_tag_value "a:b/c+d" = Ok ()
+     && S.validate_tags [ ("b", "ok"); ("a", "") ]
+        = Error (S.Empty_tag_component "tag value")
+     && S.bounded_originator_tag_value "codex_cli_rs" = "codex_cli_rs"
+     && S.bounded_originator_tag_value "my custom app!" = "other"
+     && S.sanitize_metric_tag_value "///" = "unspecified"
+     && S.merge_resource_attributes
+          ~builtins:[ ("service.name", "codex"); ("custom", "builtin") ]
+          ~configured:
+            [ ("service.name", "evil"); ("custom", "evil"); ("team", "x") ]
+        = [ ("service.name", "codex"); ("custom", "builtin"); ("team", "x") ]
+     && S.dispatch_target ~expected_endpoint:None
+          ~matches_endpoint:(fun _ -> true)
+        = "unclassified");
+  check "shallow semantics cookie scope and merge"
+    (let module S = P.Codex_provider_shallow_semantics in
+     S.chatgpt_cookie_url "wss://chatgpt.com/backend-api/codex"
+     = Some "https://chatgpt.com/backend-api/codex"
+     && S.chatgpt_cookie_url "https://evilchatgpt.com/" = None
+     && S.chatgpt_cookie_url "http://chatgpt.com/" = None
+     && S.chatgpt_cookie_url "https://foo.chat.openai.com/" = None
+     && S.only_cloudflare_cookies "__cf_bm=abc; session=secret; cf_chl_x=1"
+        = Some "__cf_bm=abc; cf_chl_x=1"
+     && S.merge_cookie_header ~pin:(Some "__oailb=new")
+          ~existing:(Some "__oailb=old; theme=dark; __cflb=old2")
+        = Some "theme=dark; __oailb=new"
+     && S.merge_cookie_header ~pin:None ~existing:(Some "theme=dark") = None
+     && S.retry_after_delay_seconds " 120 " = Some 120L
+     && S.retry_after_delay_seconds "-5" = None);
+  check "shallow semantics codex-api helpers"
+    (let module S = P.Codex_provider_shallow_semantics in
+     S.search_mcp_resource_action "/connector_openai_search_service/t/search/"
+     = Some "search"
+     && S.search_mcp_resource_action "connector_openai_search_service/t" = None
+     && S.treatment_from_headers
+          [ ("x-codex-safety-buffering-enabled", "false");
+            ("x-codex-safety-buffering-faster-model", "fast") ]
+        = Some (Some "fast")
+     && S.treatment_from_headers [] = None
+     && S.insert_header [] ~name:"X-Test" ~value:"v" = [ ("x-test", "v") ]
+     && S.insert_header [] ~name:"bad name" ~value:"v" = []
+     && S.response_create_client_metadata ~client_metadata:None
+          ~traceparent:None ~tracestate:None
+        = None
+     && S.response_create_client_metadata
+          ~client_metadata:(Some [ ("ws_request_header_traceparent", "old") ])
+          ~traceparent:(Some "new") ~tracestate:None
+        = Some [ ("ws_request_header_traceparent", "new") ]);
+  check "shallow semantics secrets redaction"
+    (let module S = P.Codex_provider_shallow_semantics in
+     S.redact_secrets "Bearer abcdefghijklmnop rest"
+     = "Bearer [REDACTED_SECRET] rest"
+     && S.redact_secrets "Bearer short good" = "Bearer short good"
+     && S.redact_command_history "curl --user bob https://example.invalid"
+        = "[REDACTED_SECRET]"
+     && S.redact_command_history "ls -la /tmp" = "ls -la /tmp"
+     && S.redact_command_history "API_KEY=supersecretvalue echo hi"
+        = "API_KEY=[REDACTED_SECRET]"
+     && S.redact_command_history "git clone https://user:pass@example.invalid/r.git"
+        = "git clone [REDACTED_SECRET]");
+  check "shallow semantics bedrock login connectors aws"
+    (let module S = P.Codex_provider_shallow_semantics in
+     S.region_from_config (Some " us-east-1 ") = Some "us-east-1"
+     && S.bearer_token_region ~config_region:None ~aws_region:(Some "eu-west-1")
+          ~aws_default_region:None
+        = Ok "eu-west-1"
+     && (match
+           S.bearer_token_region ~config_region:None ~aws_region:None
+             ~aws_default_region:None
+         with
+         | Error _ -> true
+         | Ok _ -> false)
+     && S.bedrock_mantle_base_url "us-gov-east-1"
+        = Ok "https://bedrock-mantle.us-gov-east-1.api.aws/openai/v1"
+     && (match S.bedrock_mantle_base_url "us-west-1" with
+         | Error _ -> true
+         | Ok _ -> false)
+     && (let identity owner =
+           {
+             S.api_auth_mode = "chatgpt";
+             api_workload_identity = None;
+             chatgpt_user_id = Some "user";
+             account_id = Some "ws";
+             login_owner_id = owner;
+           }
+         in
+         S.same_owner (Some (identity (Some "a"))) (Some (identity None))
+         && not (S.same_login (Some (identity (Some "a"))) (Some (identity None)))
+         && S.same_login (Some (identity (Some "a"))) (Some (identity (Some "a"))))
+     && (let source id name ids =
+           S.plugin_connector_source_from_ids ~plugin_id:id
+             ~plugin_display_name:name ~connector_ids:ids
+         in
+         let snapshot =
+           S.connector_snapshot_from_plugin_sources
+             ~sources:
+               [
+                 source "p1" "Beta" [ "c1"; "c1"; " " ];
+                 source "p2" "Alpha" [ "c1"; "c2" ];
+                 source "off" "Off" [ "c3" ];
+               ]
+             ~disabled_plugin_ids:[ "off" ]
+             ~canonical_disabled_connector_ids:[ "c2" ]
+         in
+         snapshot.snapshot_connector_ids = [ "c1" ]
+         && S.plugin_display_names_for_connector_id snapshot "c1"
+            = [ "Alpha"; "Beta" ]
+         && List.mem "c3" (S.disabled_connector_ids snapshot)
+         && List.mem "c2" (S.disabled_connector_ids snapshot))
+     && S.aws_auth_error_is_retryable ~variant:"credentials"
+          ~credentials_error:(Some "provider_timed_out")
+     && not
+          (S.aws_auth_error_is_retryable ~variant:"missing_region"
+             ~credentials_error:None));
+  check "shallow semantics surface delegation"
+    (P.Codex_provider_surface_api.search_mcp_resource_action
+       ~uri:(J.str "connector_openai_search_service/t/open") ()
+     = J.str "open"
+     && P.Codex_provider_surface_otel.bounded_originator_tag_value
+          ~originator:(J.str "codex-tui") ()
+        = J.str "codex-tui"
+     && P.Codex_provider_census_login.same_login
+          ~previous:
+            (J.obj
+               [
+                 ("api_auth_mode", J.str "chatgpt");
+                 ("chatgpt_user_id", J.str "u");
+                 ("account_id", J.str "w");
+                 ("login_owner_id", J.str "a");
+               ])
+          ~current:
+            (J.obj
+               [
+                 ("api_auth_mode", J.str "chatgpt");
+                 ("chatgpt_user_id", J.str "u");
+                 ("account_id", J.str "w");
+                 ("login_owner_id", J.str "a");
+               ])
+          ()
+        = J.bool true);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

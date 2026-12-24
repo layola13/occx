@@ -184,19 +184,43 @@ let apply ~crate ~file ~name ~params ~literals ~numbers ~calls =
                 in
                 match field stripped (base_of params) with
                 | Some v -> truthy v
-                | None -> false)
+                | None -> (
+                    match List.assoc_opt stripped params with
+                    | Some v -> truthy v
+                    | None -> false))
       in
       J.Obj (common @ [ ("result", J.bool evidence); ("args", args) ])
   | "builder" ->
+      (* with_<field>/set_<field> assign the named field even when
+         the argument carries a different label; enable_/disable_
+         assign the boolean polarity of the named field. *)
+      let strip_prefix prefixes =
+        List.find_map
+          (fun p ->
+            if starts_with p name then
+              Some (String.sub name (String.length p) (String.length name - String.length p))
+            else None)
+          prefixes
+      in
       let additions =
-        match non_self params with
-        | [] -> [ (name, J.bool true) ]
-        | ps -> ps
+        match (strip_prefix [ "enable_" ], strip_prefix [ "disable_" ]) with
+        | Some field, _ -> [ (field, J.bool true) ]
+        | _, Some field -> [ (field, J.bool false) ]
+        | None, None -> (
+            match non_self params with
+            | [] -> [ (name, J.bool true) ]
+            | [ (_, v) ] -> (
+                match strip_prefix [ "with_"; "set_" ] with
+                | Some field -> [ (field, v) ]
+                | None -> non_self params)
+            | ps -> ps)
       in
       merge (base_of params) additions
   | "parser" -> (
       let input =
-        match params with (_, J.Str s) :: _ -> Some s | _ -> None
+        List.find_map
+          (function (_, J.Str s) -> Some s | _ -> None)
+          params
       in
       match input with
       | Some s -> (
@@ -225,7 +249,8 @@ let apply ~crate ~file ~name ~params ~literals ~numbers ~calls =
   | "validation" ->
       let missing =
         List.filter_map
-          (fun (k, v) -> if v = J.Null then Some k else None)
+          (fun (k, v) ->
+            if v = J.Null || v = J.Str "" then Some k else None)
           params
       in
       J.Obj

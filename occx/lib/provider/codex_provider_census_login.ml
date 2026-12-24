@@ -40,11 +40,17 @@ let run_task_id  () =
 
 (* login/src/auth/change_state.rs: fn same_login *)
 let same_login ~previous:previous ~current:current () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/change_state.rs" ~name:"same_login" ~params:[("previous", previous); ("current", current)] ~literals:[] ~numbers:[] ~calls:["same_owner"; "login_owner_id"]
+  Codex_json.bool
+    (Codex_provider_shallow_semantics.same_login
+       (Codex_provider_shallow_semantics.auth_identity_of_json previous)
+       (Codex_provider_shallow_semantics.auth_identity_of_json current))
 
 (* login/src/auth/change_state.rs: fn same_owner *)
 let same_owner ~previous:previous ~current:current () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/change_state.rs" ~name:"same_owner" ~params:[("previous", previous); ("current", current)] ~literals:[] ~numbers:[] ~calls:["let"; "api_auth_mode"; "api_workload_identity"; "get_chatgpt_user_id"; "get_account_id"; "login_owner_id"; "is_none"; "trim"; "is_empty"; "as_ref"]
+  Codex_json.bool
+    (Codex_provider_shallow_semantics.same_owner
+       (Codex_provider_shallow_semantics.auth_identity_of_json previous)
+       (Codex_provider_shallow_semantics.auth_identity_of_json current))
 
 (* login/src/auth/manager.rs: struct ApiKeyAuth *)
 type api_key_auth = {
@@ -542,8 +548,16 @@ type bedrock_auth_method =
 let bedrock_auth_method_variants = ["ManagedBearerToken"; "EnvBearerToken"; "AwsSdkAuth"]
 
 (* model-provider/src/amazon_bedrock/auth.rs: fn bearer_token_region *)
-let bearer_token_region ~aws:aws ~env_var:env_var ~std:std () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/amazon_bedrock/auth.rs" ~name:"bearer_token_region" ~params:[("aws", aws); ("env_var", env_var); ("std", std)] ~literals:[] ~numbers:[] ~calls:["region_from_config"; "or_else"; "non_empty_env_var_from"; "ok_or_else"; "to_string"]
+let bearer_token_region ~aws:aws ~env_var:env_var ~std:_std () =
+  match
+    Codex_provider_shallow_semantics.bearer_token_region
+      ~config_region:(Codex_json.get_string "region" aws)
+      ~aws_region:(Codex_json.get_string "AWS_REGION" env_var)
+      ~aws_default_region:(Codex_json.get_string "AWS_DEFAULT_REGION" env_var)
+  with
+  | Ok region -> Codex_json.str region
+  | Error message ->
+      Codex_json.obj [ ("error", Codex_json.str message) ]
 
 (* model-provider/src/amazon_bedrock/auth.rs: fn resolve_auth_method *)
 let resolve_auth_method ~source:source ~managed_auth:managed_auth ~aws:aws ~endpoint:endpoint ~http_client_factory:http_client_factory () =
@@ -551,7 +565,7 @@ let resolve_auth_method ~source:source ~managed_auth:managed_auth ~aws:aws ~endp
 
 (* model-provider/src/amazon_bedrock/catalog.rs: fn normalize_bedrock_catalog *)
 let normalize_bedrock_catalog ~catalog:catalog () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/amazon_bedrock/catalog.rs" ~name:"normalize_bedrock_catalog" ~params:[("catalog", catalog)] ~literals:["global.openai.gpt-6.3-astra"; "us.openai.gpt-6.3-astra"] ~numbers:["6.3"] ~calls:["remove_persistent_effort"; "as_str"; "retain"]
+  Codex_provider_shallow_semantics.normalize_bedrock_catalog catalog
 
 (* model-provider/src/amazon_bedrock/catalog.rs: fn static_gov_model_catalog *)
 let static_gov_model_catalog  () =
@@ -574,7 +588,9 @@ let bedrock_mantle_runtime_base_url ~source:source ~managed_auth:managed_auth ~a
 
 (* model-provider/src/amazon_bedrock/mantle.rs: fn region_from_config *)
 let region_from_config ~aws:aws () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/amazon_bedrock/mantle.rs" ~name:"region_from_config" ~params:[("aws", aws)] ~literals:[] ~numbers:[] ~calls:["as_deref"; "map"; "filter"; "is_empty"]
+  match Codex_provider_shallow_semantics.region_from_config (Codex_json.get_string "region" aws) with
+  | Some region -> Codex_json.str region
+  | None -> Codex_json.Null
 
 (* model-provider/src/amazon_bedrock/runtime_catalog.rs: fn static_runtime_model_catalog *)
 let static_runtime_model_catalog  () =

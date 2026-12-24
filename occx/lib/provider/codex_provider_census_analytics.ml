@@ -1114,7 +1114,9 @@ let from_snapshot ~snapshot:snapshot () =
 
 (* otel/src/metrics/validation.rs: fn validate_metric_name *)
 let validate_metric_name ~name:name () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/validation.rs" ~name:"validate_metric_name" ~params:[("name", name)] ~literals:[] ~numbers:[] ~calls:["is_empty"; "chars"; "all"; "to_string"]
+  match Codex_provider_shallow_semantics.string_of_json name with
+  | Some name -> Codex_provider_shallow_semantics.validation_to_json (Codex_provider_shallow_semantics.validate_metric_name name)
+  | None -> Codex_provider_shallow_semantics.validation_to_json (Codex_provider_shallow_semantics.validate_metric_name "")
 
 (* otel/src/metrics/validation.rs: fn validate_tag_key *)
 let validate_tag_key ~key:key () =
@@ -1126,7 +1128,7 @@ let validate_tag_value ~value:value () =
 
 (* otel/src/metrics/validation.rs: fn validate_tags *)
 let validate_tags ~tags:tags () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/validation.rs" ~name:"validate_tags" ~params:[("tags", tags)] ~literals:[] ~numbers:[] ~calls:["for"; "validate_tag_key"; "validate_tag_value"]
+  Codex_provider_shallow_semantics.validation_to_json (Codex_provider_shallow_semantics.validate_tags (Codex_provider_shallow_semantics.headers_of_json tags))
 
 (* otel/src/network_policy.rs: struct PolicyExporter *)
 type policy_exporter = {
@@ -1175,7 +1177,10 @@ let http_traces_make ~value () = value
 
 (* otel/src/resource_attributes.rs: fn merge_resource_attributes *)
 let merge_resource_attributes ~builtins:builtins ~configured:configured () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/resource_attributes.rs" ~name:"merge_resource_attributes" ~params:[("builtins", builtins); ("configured", configured)] ~literals:["service.name"; "service.version"; "env"; "host.name"] ~numbers:[] ~calls:["them"; "iter"; "filter"; "as_str"; "any"; "map"; "new"; "clone"; "extend"]
+  Codex_provider_shallow_semantics.headers_to_json
+    (Codex_provider_shallow_semantics.merge_resource_attributes
+       ~builtins:(Codex_provider_shallow_semantics.headers_of_json builtins)
+       ~configured:(Codex_provider_shallow_semantics.headers_of_json configured))
 
 (* otel/src/skill_invocation.rs: struct SkillInvocationEvent *)
 type skill_invocation_event = {
