@@ -3154,6 +3154,15 @@ let () =
     (Codex_protocol.Codex_app_server_v2_surface_semantics.check_count
      = 50);
   List.iter
+    (fun (name, ok) ->
+      check ("app server v2 exec policy mcp surface: " ^ name) ok)
+    Codex_protocol.Codex_app_server_v2_exec_policy_mcp_surface_semantics
+    .checks;
+  check "app server v2 exec policy mcp surface pin count"
+    (Codex_protocol.Codex_app_server_v2_exec_policy_mcp_surface_semantics
+     .check_count
+     = 50);
+  List.iter
     (fun (name, ok) -> check ("thread history surface: " ^ name) ok)
     Codex_protocol.Codex_thread_history_surface_semantics.checks;
   check "thread history surface pin count"

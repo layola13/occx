@@ -441,6 +441,7 @@ type experimental_spec =
   | Exp_reason of string
   | Exp_inspect_fields of (string * string) list
   | Exp_inspect_login_tag
+  | Exp_inspect_granular_approval
 
 type params_kind =
   | Unit_optional
@@ -470,11 +471,14 @@ let define variant method_ params scope experimental =
 let client_definitions =
   [ define "Initialize" "initialize" (Object_specs initialize_specs)
       Scope_none Exp_none;
-    define "ThreadStart" "thread/start" Pass_object Scope_none Exp_none;
+    define "ThreadStart" "thread/start" Pass_object Scope_none
+      Exp_inspect_granular_approval;
     define "ThreadResume" "thread/resume" Pass_object
-      (Scope_thread_or_path ("threadId", "path")) Exp_none;
+      (Scope_thread_or_path ("threadId", "path"))
+      Exp_inspect_granular_approval;
     define "ThreadFork" "thread/fork" Pass_object
-      (Scope_thread_or_path ("threadId", "path")) Exp_none;
+      (Scope_thread_or_path ("threadId", "path"))
+      Exp_inspect_granular_approval;
     define "ThreadArchive" "thread/archive"
       (Object_specs [ req "threadId" ]) (Scope_thread "threadId") Exp_none;
     define "ThreadGoalSet" "thread/goal/set"
@@ -875,6 +879,17 @@ let experimental_reason_of definition params =
   | Exp_inspect_login_tag -> (
       match string_param params "type" with
       | Some tag -> List.assoc_opt tag login_account_experimental_reasons
+      | None -> None)
+  | Exp_inspect_granular_approval -> (
+      (* AskForApproval::Granular carries
+         #[experimental("askForApproval.granular")]; the params
+         approvalPolicy field is #[experimental(nested)]. *)
+      match params with
+      | Some json -> (
+          match J.find "approvalPolicy" json with
+          | Some (J.Object fields) when List.mem_assoc "granular" fields ->
+              Some "askForApproval.granular"
+          | _ -> None)
       | None -> None)
 
 let client_request_experimental_reason request =

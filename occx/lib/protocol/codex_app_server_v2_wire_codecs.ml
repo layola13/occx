@@ -1515,7 +1515,7 @@ let command_exec_params_specs =
     opt "timeoutMs";
     opt "cwd";
     opt "env";
-    opt "size";
+    nested_opt "size" [ req "rows"; req "cols" ];
     opt "sandboxPolicy";
     opt "permissionProfile" ]
 
@@ -1537,7 +1537,7 @@ let process_spawn_params_specs =
     double_opt "outputBytesCap";
     double_opt "timeoutMs";
     opt "env";
-    opt "size" ]
+    nested_opt "size" [ req "rows"; req "cols" ] ]
 
 let process_spawn_params_of_json json =
   let* normalized = normalize_specs process_spawn_params_specs json in

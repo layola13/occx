@@ -154,6 +154,8 @@
   codex_app_server_common_surface_semantics
   codex_app_server_v2_wire_codecs
   codex_app_server_v2_surface_semantics
+  codex_app_server_v2_exec_policy_mcp_codecs
+  codex_app_server_v2_exec_policy_mcp_surface_semantics
   codex_thread_history_surface_semantics))
 
 (executable

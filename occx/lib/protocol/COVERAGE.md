@@ -5978,3 +5978,81 @@ surface); nothing reused.
 
 Remaining shallow pins: 544 (rollout 167, state 243,
 app-server-protocol 134, of which v2/tests.rs 117).
+
+## Completeness deepening round 16: app-server v2 exec/policy/MCP surface
+## (2026-12-25)
+
+Shallow pins deepened: the next 50 Registered_semantics cases
+of app-server-protocol protocol/v2/tests.rs
+(command_exec_write_round_trips_close_only_payload through
+audio_references_round_trip_through_core_and_json) are now
+executable semantic 1:1 pins in
+codex_app_server_v2_exec_policy_mcp_surface_semantics
+(586 lines), run by codex_protocol_selfcheck (1115 -> 1166
+checks incl. pin count, all green, dune -j 2, independent
+build dir under the round TMPDIR; the pre-existing
+compress-rollout check fails only when the run itself
+inherits that TMPDIR and passes without it), and flipped to
+Already_pinned in codex_app_server_protocol_unit_test_registry
+(app-server-protocol Registered_semantics 134 -> 84; total
+Registered_semantics 544 -> 494). Modelled deltas pin their
+observable surface as in prior rounds: typed values as
+normalized camelCase wire JSON, core policies as typed
+records, the tempdir workspace root as a scratch dir with
+.git metadata, canonical JSON equality, absent-vs-null
+asserted where upstream serde skips or older-server
+defaults fill (process exited drain flag, MCP inventory
+Option fields, elicitation _meta).
+
+New production body: codex_app_server_v2_exec_policy_mcp_codecs
+(1,433 lines) transcribes the v2 surface the tests exercise
+-- command/exec write/terminate/resize/outputDelta and
+process writeStdin/resizePty/kill/outputDelta/exited plus
+command-execution outputDelta (closeStdin skip-false, stream
+enum, terminal size u16), SandboxPolicy v2 wire with legacy
+access/readOnlyAccess fullAccess-ignored / restricted
+-rejected wording verbatim, try_to_core absolute-root
+InvalidInput, core round trips, and the permission-profile
+template projection (root read, project_roots write,
+slash_tmp/tmpdir unless excluded, writable roots as PathUri
+write entries incl. foreign roots, protected metadata
+subpaths, legacy template back-conversion), AskForApproval
+granular core conversion and experimental marking through
+Config (approval_policy nested, approvalsReviewer, apps),
+ConfigRequirements (allowedApprovalPolicies nested, marked
+fields in declaration order) and ThreadStart/Resume/Fork +
+TurnStart params, config-requirements read (allowLocal
+defaults true for older servers, foreign PathUri
+sqliteHome/logDir/modelCatalogJson validated),
+MCP elicitation response <-> rmcp result (_meta rendered
+null, dropped back), elicitation request from core
+(url/form/openai-form/userVerification, snake_case core to
+camelCase v2, _meta always rendered) with the typed
+2025-11-25 primitive schema (deny_unknown_fields, untagged
+enum/string/number/boolean order, legacy titled enum via
+enumNames, BTreeMap properties, integer-schema integral
+float bounds rendered as integers while exact i64/u64 and
+number spellings keep source text; null/invalid form
+schemas rejected), MCP server status inventory (absent
+serverInfo/metadata null, older inventory defaults) and
+startup-status notification envelope, guardian approval
+review (aborted status) and review actions (foreign legacy
+cwd verbatim, writeStdin core PathUri <-> legacy spelling
+for native/drive/UNC), network requirements (canonical
+BTreeMap domains/unixSockets beside legacy lists, all
+Option nulls), and audio user-input references through
+core (flattened url/fileId, legacy durationMs dropped).
+
+Production-body deviations the pins exposed, fixed 1:1:
+core granular approval decode now requires
+sandbox_approval/rules/mcp_elicitations (only
+skill_approval/request_permissions default) instead of
+defaulting every missing flag; command/exec and
+process/spawn size is a nested {rows,cols} object instead
+of an opaque value; common-envelope ThreadStart/Resume/Fork
+experimental_reason now inspects approvalPolicy for the
+granular variant. ococ overlap registered only (ococ has
+no codex app-server v2 wire surface); nothing reused.
+
+Remaining shallow pins: 494 (rollout 167, state 243,
+app-server-protocol 84, of which v2/tests.rs 67).

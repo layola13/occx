@@ -277,6 +277,36 @@ let granular_of_json j =
     mcp_elicitations = J.bool_or j "mcp_elicitations" false;
   }
 
+(* Strict serde form: sandbox_approval/rules/mcp_elicitations are
+   required bools; only skill_approval/request_permissions carry
+   #[serde(default)]. *)
+let granular_of_json_result j =
+  let required name =
+    match J.find name j with
+    | Some (J.Bool value) -> Ok value
+    | Some _ -> Error ("invalid type for `" ^ name ^ "`, expected a boolean")
+    | None -> Error ("missing field `" ^ name ^ "`")
+  in
+  let optional name =
+    match J.find name j with
+    | None -> Ok false
+    | Some (J.Bool value) -> Ok value
+    | Some _ -> Error ("invalid type for `" ^ name ^ "`, expected a boolean")
+  in
+  match
+    ( required "sandbox_approval", required "rules",
+      optional "skill_approval", optional "request_permissions",
+      required "mcp_elicitations" )
+  with
+  | Ok sandbox_approval, Ok rules, Ok skill_approval,
+    Ok request_permissions, Ok mcp_elicitations ->
+      Ok
+        { sandbox_approval; rules; skill_approval; request_permissions;
+          mcp_elicitations }
+  | Error e, _, _, _, _ | _, Error e, _, _, _ | _, _, Error e, _, _
+  | _, _, _, Error e, _ | _, _, _, _, Error e ->
+      Error e
+
 (* GranularApprovalConfig accessors (protocol.rs): each flag is
    field-driven, no cross-flag implication. *)
 let granular_allows_sandbox_approval g = g.sandbox_approval
@@ -297,7 +327,9 @@ let ask_for_approval_of_json = function
   | J.String "never" -> Ok Never
   | J.Object _ as j -> (
       match J.find "granular" j with
-      | Some g -> Ok (Granular (granular_of_json g))
+      | Some g ->
+          Result.map (fun granular -> Granular granular)
+            (granular_of_json_result g)
       | None -> Error "ask_for_approval: unknown object shape")
   | _ -> Error "ask_for_approval: expected string or {granular:...}"
 
