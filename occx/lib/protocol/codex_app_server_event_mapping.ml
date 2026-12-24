@@ -302,15 +302,58 @@ let thread_item_payload_of_turn_item item =
                J.some (J.String (str_field item "result")) ) ])
   | "Extension" -> (
       (* ExtensionItem::{ImageGeneration,Sleep,WebSearch}
-         unwrap to the inner payload. *)
+         unwrap to the inner payload. The canonical wire form is
+         the flattened kind-tagged envelope
+         ({"kind":"image_gen.generation",...}); the payload type
+         is the app-server wrapper variant. *)
       match J.find "item" item with
       | Some inner -> camelize_json inner
-      | None -> base)
+      | None -> (
+          match J.opt_string item "kind" with
+          | Some kind ->
+              let payload_type =
+                match kind with
+                | "image_gen.generation" -> "imageGeneration"
+                | "clock.sleep" -> "sleep"
+                | "web.search" -> "webSearch"
+                | other -> raise (Unsupported_item_event other)
+              in
+              base |> (fun j -> remove_field j "kind")
+              |> fun j -> set_field j "type" (J.String payload_type)
+          | None -> base))
   | _ -> base
 
 (* ThreadItem::new/completed: payload flat on the wire;
-   completed_at_ms 0 means unrecorded -> null. *)
+   completed_at_ms 0 means unrecorded -> null. ThreadItem::new
+   also prepares an ImageGeneration payload for clients: a
+   savedPath that is not an absolute path in the native (POSIX)
+   convention is foreign, so it leaves the legacy field and is
+   kept for display only when no savedPathUri identifies it. *)
 let thread_item_json payload started_at_ms completed_at_ms =
+  let payload =
+    if str_field payload "type" <> "imageGeneration" then payload
+    else
+      match J.opt_string payload "savedPath" with
+      | None -> payload
+      | Some path ->
+          let foreign =
+            match
+              Codex_path_uri
+              .legacy_app_path_string_infer_absolute_path_convention
+                (Codex_path_uri.legacy_app_path_string_from_string
+                   path)
+            with
+            | Some Codex_path_uri.Posix -> false
+            | Some Codex_path_uri.Windows | None -> true
+          in
+          if not foreign then payload
+          else
+            let payload = remove_field payload "savedPath" in
+            (match J.find "savedPathUri" payload with
+             | None | Some J.Null ->
+                 set_field payload "savedPathDisplay" (J.String path)
+             | Some _ -> payload)
+  in
   let with_started =
     set_field payload "startedAtMs"
       (match started_at_ms with

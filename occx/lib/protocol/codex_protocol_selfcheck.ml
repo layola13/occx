@@ -3105,6 +3105,24 @@ let () =
     (Codex_protocol.Codex_history_retained_surface_semantics.check_count
      + Codex_protocol.Codex_history_wire_surface_semantics.check_count
      = 44);
+  List.iter
+    (fun (name, ok) ->
+      check ("turn metadata extraction surface: " ^ name) ok)
+    Codex_protocol.Codex_turn_metadata_extraction_surface_semantics
+    .checks;
+  check "turn metadata extraction surface pin count"
+    (Codex_protocol.Codex_turn_metadata_extraction_surface_semantics
+     .check_count
+     = 13);
+  List.iter
+    (fun (name, ok) ->
+      check ("app server projection surface: " ^ name) ok)
+    Codex_protocol.Codex_app_server_projection_surface_semantics
+    .checks;
+  check "app server projection surface pin count"
+    (Codex_protocol.Codex_app_server_projection_surface_semantics
+     .check_count
+     = 27);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

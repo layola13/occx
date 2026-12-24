@@ -513,6 +513,8 @@ let file_update_change_display_paths change cwd =
   in
   List.map
     (fun p ->
+      (* PathBuf display is lossy: invalid UTF-8 becomes U+FFFD. *)
+      let p = J.utf8_lossy p in
       if
         String.contains p '"'
         || contains_control p
@@ -601,7 +603,14 @@ let command_execution_item payload status aggregated_output exit_code
       ("pluginId", J.some (opt_json (J.find "plugin_id" payload)));
       ("scriptPath", J.some (opt_json (J.find "script_path" payload)));
       ("command", J.some (J.String presentation.cep_command));
-      ("cwd", J.some (J.String (str_field payload "cwd")));
+      ( "cwd",
+        J.some
+          (J.String
+             (match path_uri_of_cwd (str_field payload "cwd") with
+              | Some uri ->
+                  Path_uri.legacy_app_path_string_into_string
+                    (Path_uri.legacy_app_path_string_of_path_uri uri)
+              | None -> str_field payload "cwd")) );
       ("processId", J.some (opt_json (J.find "process_id" payload)));
       ( "source",
         J.some

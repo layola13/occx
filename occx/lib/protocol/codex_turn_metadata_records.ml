@@ -1109,62 +1109,74 @@ let collect_attachments content client_id in_summary : record list option =
     client_id := None;
     v
   in
+  (* UserInput::Text deserialization defaults text_elements to
+     the empty list, and the steer record re-serializes it. *)
+  let normalize_input input =
+    match (as_str (get "type" input), input) with
+    | Some "text", J.Object fields
+      when not (List.mem_assoc "text_elements" fields) ->
+        J.Object (fields @ [ ("text_elements", J.Array []) ])
+    | _ -> input
+  in
+  (* client_id.take() happens in content order upstream, so the
+     head record is built (and takes the id) before recursing. *)
   let rec go index = function
     | [] -> Some []
     | input :: rest -> (
+        let input = normalize_input input in
         let ty = as_str (get "type" input) in
-        match ty with
-        | Some ("audio" | "localAudio") -> None
-        | Some "localImage" when in_summary -> (
-            match as_str (get "path" input) with
-            | Some path -> (
-                match go (index + 1) rest with
-                | Some rs -> Some (Rec_attachment { path } :: rs)
-                | None -> None)
-            | None -> None)
-        | _ when in_summary -> go (index + 1) rest
-        | Some "image" ->
-            let url = as_str (get "url" input) in
-            let inline_ok =
-              match url with
-              | Some u ->
-                  is_rollout_image_reference u
-                  || (String.length u >= 5
-                      && eq_ignore_case (String.sub u 0 5) "data:")
-              | None -> false
-            in
-            if inline_ok then
-              match go (index + 1) rest with
-              | Some rs ->
-                  Some
-                    (Rec_steer_inline_image
-                       { image_ref = None;
-                         detail =
-                           (let d = get "detail" input in
-                            if is_null d then None else Some d);
-                         content_index = index;
-                         client_id = take_client_id () }
-                    :: rs)
-              | None -> None
-            else
-              (match go (index + 1) rest with
-               | Some rs ->
-                   Some
+        let head =
+          match ty with
+          | Some ("audio" | "localAudio") -> None
+          | Some "localImage" when in_summary -> (
+              match as_str (get "path" input) with
+              | Some path -> Some (Some (Rec_attachment { path }))
+              | None -> None)
+          | _ when in_summary -> Some None
+          | Some "image" ->
+              let url = as_str (get "url" input) in
+              let inline_ok =
+                match url with
+                | Some u ->
+                    is_rollout_image_reference u
+                    || (String.length u >= 5
+                        && eq_ignore_case (String.sub u 0 5) "data:")
+                | None -> false
+              in
+              if inline_ok then
+                Some
+                  (Some
+                     (Rec_steer_inline_image
+                        { image_ref = None;
+                          detail =
+                            (let d = get "detail" input in
+                             if is_null d then None else Some d);
+                          content_index = index;
+                          client_id = take_client_id () }))
+              else
+                Some
+                  (Some
                      (Rec_steer
                         { content_index = index;
                           client_id = take_client_id ();
-                          input }
-                     :: rs)
-               | None -> None)
-        | _ -> (
+                          input }))
+          | _ ->
+              Some
+                (Some
+                   (Rec_steer
+                      { content_index = index;
+                        client_id = take_client_id ();
+                        input }))
+        in
+        match head with
+        | None -> None
+        | Some head -> (
             match go (index + 1) rest with
             | Some rs ->
                 Some
-                  (Rec_steer
-                     { content_index = index;
-                       client_id = take_client_id ();
-                       input }
-                  :: rs)
+                  (match head with
+                   | Some record -> record :: rs
+                   | None -> rs)
             | None -> None))
   in
   go 0 content

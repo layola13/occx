@@ -5661,3 +5661,51 @@ surface); nothing reused.
 
 Remaining shallow pins: 843 (rollout 185, state 267,
 app-server-protocol 391).
+
+## Completeness deepening round 10: app-server projection +
+## turn-metadata extraction surface (2026-12-24)
+
+Shallow pins deepened: 40 Registered_semantics cases of the
+app-server-protocol crate (protocol/event_mapping.rs tests 6,
+protocol/item_builders_tests.rs 4,
+protocol/live_thread_projection_tests.rs 10,
+protocol/thread_history_projection_tests.rs 7, and the non-MCP
+turn_metadata_extractors activity 3 + agents 4 + attachments 1 +
+extraction 4 + images 1) are now executable semantic 1:1 pins in
+codex_app_server_projection_surface_semantics (1,003 lines) +
+codex_turn_metadata_extraction_surface_semantics (327 lines),
+run by codex_protocol_selfcheck (809 -> 851 checks incl. pin
+counts, all green, dune -j 2; the pre-existing compress-rollout
+check flaked once under concurrent load and passed on rerun),
+and flipped to Already_pinned in
+codex_app_server_protocol_unit_test_registry
+(app-server-protocol Registered_semantics 391 -> 351; total
+Registered_semantics 843 -> 803). Modelled deltas pin their
+observable surface as in prior rounds: core events fed as
+snake_case wire JSON, notifications as (method, params),
+ThreadItems as flat camelCase payload plus lifecycle
+timestamps, builder UUIDv7 id generators injected
+deterministically, canonical JSON equality, and a missing
+contentTokenCount pinned at the notification constructor's null
+default.
+
+Production-body deviations the pins exposed, fixed 1:1: steer
+records now take client_id in content order (the recursion took
+it first, so it landed on the last steer record) and a text
+steer input re-serializes the serde-default empty
+text_elements; command-execution items render cwd as a
+LegacyAppPathString instead of the core PathUri spelling;
+file-change display paths are UTF-8-lossy (invalid bytes become
+U+FFFD); Extension turn items unwrap the flattened kind-tagged
+envelope (image_gen.generation/clock.sleep/web.search) to the
+app-server payload type instead of passing through as
+"extension"; ThreadItem::new strips a foreign (non-native
+convention) imageGeneration savedPath, keeping it as
+savedPathDisplay only when no savedPathUri identifies it. ococ
+overlap registered only (ococ has no codex app-server
+projection or turn-metadata extraction surface); nothing
+reused.
+
+Remaining shallow pins: 803 (rollout 185, state 267,
+app-server-protocol 351, of which turn_metadata_extractors
+mcp_tests 23).
