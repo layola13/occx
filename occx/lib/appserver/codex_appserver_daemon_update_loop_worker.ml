@@ -733,14 +733,21 @@ let handle_request supply daemon fd restore_release =
       let unsupported =
         match result with Ok (`Unsupported _) -> true | _ -> false
       in
+      (* handle_request answers Result<UpdateOutput, String>
+         JSON: {"Ok":<output>} or {"Err":"<message>"} *)
       let payload =
         match result with
-        | Ok (`Output json) -> J.to_string json
-        | Ok (`Unsupported outcome) ->
-            String.trim outcome.Driver.stdout
+        | Ok (`Output json) ->
+            J.to_string (J.Object [ ("Ok", json) ])
+        | Ok (`Unsupported outcome) -> (
+            match J.parse (String.trim outcome.Driver.stdout) with
+            | Ok json -> J.to_string (J.Object [ ("Ok", json) ])
+            | Error _ -> String.trim outcome.Driver.stdout)
         | Ok `Interrupted ->
-            J.to_string (J.String "Interrupted")
-        | Error message -> J.to_string (J.String message)
+            J.to_string
+              (J.Object [ ("Err", J.String "Interrupted") ])
+        | Error message ->
+            J.to_string (J.Object [ ("Err", J.String message) ])
       in
       (try Driver.write_all fd payload with _ -> ());
       if interrupted then Stop
@@ -800,6 +807,27 @@ let run_worker supply daemon ~restore_release =
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   Sys.set_signal Sys.sigterm
     (Sys.Signal_handle (fun _ -> terminated := true));
+  (* update_loop::run order: current updater identity first
+     (hashing the running executable), then legacy identity
+     promotion for both backends (inspection failures ignored),
+     and only then the manual-update socket bind -- a visible
+     socket therefore means the worker is ready to answer
+     frames, not still hashing. *)
+  let running_identity =
+    match
+      Pid_backend.executable_identity_result Sys.executable_name
+    with
+    | Ok identity -> identity
+    | Error _ ->
+        { Pid_backend.digest = ""; path_digest = None }
+  in
+  List.iter
+    (fun backend ->
+      ignore (Pid_backend.promote_legacy_identity backend))
+    [
+      Driver.backend_paths daemon Pid_backend.default_settings;
+      Driver.updater_backend daemon Pid_backend.default_settings;
+    ];
   let socket_path =
     Pid_backend.manual_update_socket_path
       ~codex_home:daemon.Driver.codex_home
@@ -812,14 +840,6 @@ let run_worker supply daemon ~restore_release =
     (try Unix.close listener with _ -> ());
     guard_drop ();
     result
-  in
-  let running_identity =
-    match
-      Pid_backend.executable_identity_result Sys.executable_name
-    with
-    | Ok identity -> identity
-    | Error _ ->
-        { Pid_backend.digest = ""; path_digest = None }
   in
   let needs_managed_handoff =
     match

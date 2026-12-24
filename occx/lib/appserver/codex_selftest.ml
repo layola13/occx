@@ -1437,6 +1437,33 @@ for line in sys.stdin:
        [ ("connectors", true); ("hooks", true) ]
        [ ("apps", false) ]
      = [ ("apps", false); ("hooks", true) ]);
+  check "schema stable page response names and dynamic tool file"
+    (let turns =
+       read_text
+         (Filename.concat schema_dir
+            "v2/ThreadTurnsListResponse.json")
+     in
+     let items =
+       read_text
+         (Filename.concat schema_dir
+            "v2/ThreadItemsListResponse.json")
+     in
+     let dynamic =
+       read_text
+         (Filename.concat schema_dir
+            "DynamicToolCallResponse.json")
+     in
+     text_contains "\"title\": \"ThreadTurnsListResponse\"" turns
+     && text_contains "#/definitions/ThreadTurnsListTurn" turns
+     && text_contains "\"title\": \"ThreadItemsListResponse\""
+          items
+     && text_contains "#/definitions/ThreadItemEntry" items
+     && not
+          (Sys.file_exists
+             (Filename.concat schema_dir
+                "v2/ThreadTurnsListPage.json"))
+     && text_contains "\"oneOf\"" dynamic
+     && text_contains "\"structuredContent\"" dynamic);
   check "schema AskForApproval granular snake fields"
     (let text =
        read_text
@@ -2115,6 +2142,57 @@ for line in sys.stdin:
        (String.sub input 65536 (String.length input - 65536));
      Pid_backend.Blake3.finalize hasher
      = Pid_backend.Blake3.hash_string input);
+  check "promote legacy pid identity and record order"
+    (let module Pid_backend =
+       Codex_appserver.Codex_appserver_daemon_pid_backend
+     in
+     let home = Filename.concat test_home "promote15" in
+     Pid_backend.mkdir_p
+       (Filename.concat home "app-server-daemon");
+     let backend =
+       {
+         Pid_backend.codex_bin = "/nonexistent/codex";
+         pid_file = Pid_backend.pid_file ~codex_home:home;
+         feature_overrides = [];
+         kind =
+           Pid_backend.App_server
+             { remote_control_enabled = false };
+       }
+     in
+     (* no record: reservation lock file is still created *)
+     let missing = Pid_backend.promote_legacy_identity backend in
+     let lock_created =
+       Sys.file_exists
+         (Filename.concat home
+            "app-server-daemon/daemon.pid.lock")
+     in
+     let start =
+       Option.value
+         (Pid_backend.process_start_time (Unix.getpid ()))
+         ~default:""
+     in
+     let oc = open_out_bin backend.Pid_backend.pid_file in
+     output_string oc
+       (Printf.sprintf
+          "{\"pid\":%d,\"processStartTime\":\"%s\",\"executableIdentity\":{\"digest\":[%s]}}"
+          (Unix.getpid ()) start
+          (String.concat "," (List.init 32 (fun _ -> "0"))));
+     close_out oc;
+     let promoted = Pid_backend.promote_legacy_identity backend in
+     let text = read10 backend.Pid_backend.pid_file in
+     let index needle =
+       let rec go i =
+         if i + String.length needle > String.length text then -1
+         else if String.sub text i (String.length needle) = needle
+         then i
+         else go (i + 1)
+       in
+       go 0
+     in
+     missing = Ok () && lock_created && promoted = Ok ()
+     && contains10 "\"processIdentity\":{\"bootId\":" text
+     && index "\"processIdentity\""
+        < index "\"executableIdentity\"");
   let ephemeral_id =
     let r =
       result11 200
@@ -2292,6 +2370,12 @@ for line in sys.stdin:
      bootstrap.exit_code = 1
      && exists bootstrap_home "daemon.lock"
      && exists bootstrap_home "daemon.pid.lock"
+     && Sys.file_exists
+          (Filename.concat bootstrap_home
+             "packages/app-server-daemon")
+     && not
+          (Sys.file_exists
+             (Filename.concat update_home "packages"))
      && update.exit_code = 0
      && contains10 "\"status\":\"unsupported\"" update.stdout
      && exists update_home "daemon.lock"
@@ -2403,9 +2487,14 @@ for line in sys.stdin:
      J.find "code" e1 = Some (J.Number "-32601")
      && J.string_field "message" e1
         = Some "list_turns is not supported yet"
-     && J.find "code" e2 = Some (J.Number "-32601")
+     && J.find "code" e2 = Some (J.Number "-32600")
      && J.string_field "message" e2
-        = Some "list_turns is not supported yet");
+        = Some
+            (Printf.sprintf
+               "thread %s is not materialized yet; \
+                thread/turns/list is unavailable before first \
+                user message"
+               tid13));
   check "queue add idle auto-dequeues and starts turn"
     (let lines =
        feed session13
@@ -2660,7 +2749,9 @@ for line in sys.stdin:
          Unix.kill pid Sys.sigterm;
          let _, status = Unix.waitpid [] pid in
          check_response = ""
-         && contains10 "\"status\":\"unsupported\"" update_response
+         && contains10
+              "{\"Ok\":{\"status\":\"unsupported\""
+              update_response
          && status = Unix.WEXITED 0);
   check "installer script env tail and exit status"
     (match

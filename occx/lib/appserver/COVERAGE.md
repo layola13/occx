@@ -4159,3 +4159,106 @@ wire semantics):
   (40/595/646); schema bundle definition-set/source-new
   drift (36/37/319/321/329/593); sqrequest companion
   beside binary.
+
+## Differential fix round 15 (T8) / pass 16 acceptance
+
+- Daemon pid-update-loop acceptance (new 653, fixed; cluster
+  32/416/417/420/421/424-427/432/437/439 stays 真不同 for
+  managed-package live execution): root dispatch
+  (4d3e2b02) verified live through the bin -- fresh-home
+  check? (empty reply), update
+  ({"Ok":{"status":"unsupported",...}} byte-identical to
+  oracle), bogus (empty), SIGTERM exit 0.  Three in-partition
+  defects pinned and fixed: (1) manual frame payload was the
+  bare UpdateOutput/error string, not the
+  Result<UpdateOutput,String> wire {"Ok":...}/{"Err":...}
+  (manual_update::handle_request); producer worker and
+  consumer driver (status_of_response/outcome_of_response)
+  both normalized.  (2) Worker bound the manual socket
+  before hashing the running executable, so a visible socket
+  accepted but did not answer for seconds under load;
+  entry order now matches update_loop::run -- current
+  updater identity, then promote_legacy_identity for both
+  backends (new in pid_backend: reservation lock file
+  created even with no record, legacy record gains
+  bootId/startTicks only while the legacy timestamp check
+  identifies the process with native identity unchanged on
+  both sides, rewrite via .pid.tmp + rename; inspection
+  failures ignored), then bind.  Oracle alpha.9 leaves only
+  daemon.pid.lock where source promotion also creates
+  daemon-updater.pid.lock (source-new, not forced back).
+  Pid record JSON order corrected to serde declaration
+  order (processIdentity before executableIdentity).
+  (3) prepare_install now create_dir_all
+  (packages/app-server-daemon) before the local-package
+  source check (prepare_from_package order), so failed
+  bootstrap/restart leave the directory like oracle;
+  daemon version/stop/restart/bootstrap/update/enable/
+  disable stdout/stderr/rc and file sets match oracle
+  (arg0 helper leftovers are cli/root).
+- Schema bundle (new 654, fixed; 36/37/319/321/329/593 stay
+  真不同 for bundle definition-set + source-new drift):
+  stable_schema page responses were exported under the
+  generic type name with unresolved Rows (ThreadTurnsListPage
+  data:true / TS data: unknown); descriptors now carry the
+  schemars/ts rename ThreadTurnsListResponse /
+  ThreadItemsListResponse with concrete stable rows
+  (Vec<ThreadTurnsListTurn> / Vec<ThreadItemEntry>) across
+  responses/params/methods/ts-namespaces/descriptions/
+  surface tables.  Server response schemas are named by
+  variant: DynamicToolCallResult lands in
+  DynamicToolCallResponse.json with the export.rs
+  exactly-one-result-key oneOf overlay (title/bundle
+  definition keep the type name).  Generated vs oracle
+  alpha.9: JSON ora-only 3 -> 0, identical 233/318
+  unchanged, occx-only 18 -> 15 (source-new); TS identical
+  639 -> 640/748, ora-only 6 -> 4; flat v2 bundle identical
+  definitions 559 -> 560, ora-only
+  ImageGenerationInputImage/PathUri remain.  Experimental
+  page rows (Vec<ThreadListTurn>/Vec<ThreadListEntry>) are
+  not distinguished from stable rows yet.
+- Thread bodies (new 655 fixed, 656 new residual;
+  535/536/538/539/541 unchanged core supply): turns/list on
+  a loaded unmaterialized thread is -32600 "thread {id} is
+  not materialized yet; thread/turns/list is unavailable
+  before first user message" and on a missing thread
+  "thread not loaded: {id}" (load_thread_turns_list_history),
+  not -32601 list_turns / no-rollout; read includeTurns
+  unmaterialized stays -32601 list_turns matching oracle.
+  Direct resume of an unmaterialized thread matches oracle
+  (no rollout, all excludeTurns/initialTurnsPage variants).
+  New 656 (真不同): oracle read includeTurns on an
+  unmaterialized thread emits deprecationNotice and flips a
+  later resume to -32601 list_turns (state/projection side
+  effect occx does not reproduce), and stored
+  read/unarchive after archive report model null where occx
+  retains the resolved catalog model.
+- Selftest: 217 -> 219 checks, 0 failures (promote legacy
+  identity + record order, stable page/dynamic-tool schema
+  files; four-arm packages-dir and manual-envelope pins
+  extended in existing checks).  Bin rebuilt in an isolated
+  build dir (other-line tui error transiently blocked the
+  shared build); daemon/thread/schema probes oracle vs occx
+  bin/harness as above.  ococ overlap register-only; no
+  replacement performed.
+- Verdicts: 一致 462 -> 465 (new 653-655 fixed same
+  round), 真不同 27 -> 28 (new 656), 版本漂移 14,
+  blocked-live 149, total 652 -> 656.
+
+### Root-supply pending flips (coordinator, round 15 update)
+
+- Managed-package daemon live execution under a real
+  selected release: restart-if-running, pruning, bootstrap
+  locked order, updater eligibility, shutdown ack, feature
+  launch merge, telemetry diagnostics (daemon cluster
+  32/416/417/420/421/424-427/432/437/439; dispatch, manual
+  socket, worker machinery are in-partition and
+  live-verified); core goal continuation (539), multi-agent
+  live spawn graph attach (541), resume permit/recovery/
+  shared recheck (535/536/538), bespoke abort core path
+  (80), rollout core lines + timeline/items ordinal shift
+  (40/595/646); schema bundle definition-set/source-new
+  drift (36/37/319/321/329/593); read-includeTurns
+  projection state + stored model (656, store/core);
+  sqrequest companion beside binary; arg0 helper cleanup
+  (cli/root).

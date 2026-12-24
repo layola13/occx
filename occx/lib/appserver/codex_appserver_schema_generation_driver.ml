@@ -2966,9 +2966,55 @@ let json_schema_files ~experimental : generated_file list =
             else Some ""
           in
           let write_file = List.mem (namespace, name) file_payloads in
+          (* server response schemas are named by variant
+             (export_server_response_schemas): DynamicToolCall's
+             result type DynamicToolCallResult lands in
+             DynamicToolCallResponse.json, with the export.rs
+             exactly-one-result-key oneOf overlay; the schema
+             title and bundle definition keep the type name *)
+          let file_name, schema =
+            if name = "DynamicToolCallResult" then
+              ( "DynamicToolCallResponse",
+                match schema with
+                | J.Object fields ->
+                    J.Object
+                      (fields
+                      @ [
+                          ( "oneOf",
+                            J.Array
+                              [
+                                J.Object
+                                  [
+                                    ( "required",
+                                      J.Array
+                                        [ J.String "contentItems" ]
+                                    );
+                                  ];
+                                J.Object
+                                  [
+                                    ( "required",
+                                      J.Array
+                                        [
+                                          J.String
+                                            "structuredContent";
+                                        ] );
+                                  ];
+                                J.Object
+                                  [
+                                    ( "required",
+                                      J.Array
+                                        [
+                                          J.String "errorMessage";
+                                        ] );
+                                  ];
+                              ] );
+                        ])
+                | other -> other )
+            else (name, schema)
+          in
           (match dir with
           | Some "" ->
-              if write_file then push (name ^ ".json") schema;
+              if write_file then push (file_name ^ ".json") schema;
               add_schema None name false schema
           | Some "v1" ->
               if write_file then push ("v1/" ^ name ^ ".json") schema;

@@ -823,37 +823,40 @@ let bytes_of_json = function
   | _ -> None
 
 let pid_record_json record =
+  (* PidRecord serde declaration order: pid, processStartTime,
+     processIdentity, executableIdentity (camelCase). *)
   J.Object
     ([
        ("pid", J.int record.pid);
        ("processStartTime", J.String record.process_start_time);
      ]
-    @ (match record.executable_identity with
-      | Some identity ->
+    @ (match
+         (record.identity_boot_id, record.identity_start_ticks)
+       with
+      | Some boot, Some ticks ->
           [
-            ( "executableIdentity",
+            ( "processIdentity",
               J.Object
-                (("digest", bytes_json identity.digest)
-                 ::
-                 (match identity.path_digest with
-                 | Some path_digest ->
-                     [ ("pathDigest", bytes_json path_digest) ]
-                 | None -> [])) );
+                [
+                  ("bootId", J.String boot);
+                  ("startTicks", J.Number ticks);
+                ] );
           ]
-      | None -> [])
+      | _ -> [])
     @
-    match (record.identity_boot_id, record.identity_start_ticks) with
-    | Some boot, Some ticks ->
+    match record.executable_identity with
+    | Some identity ->
         [
-          ( "processIdentity",
+          ( "executableIdentity",
             J.Object
-              [
-                ("bootId", J.String boot);
-                ( "startTicks",
-                  J.Number ticks );
-              ] );
+              (("digest", bytes_json identity.digest)
+              ::
+              (match identity.path_digest with
+              | Some path_digest ->
+                  [ ("pathDigest", bytes_json path_digest) ]
+              | None -> [])) );
         ]
-    | _ -> [])
+    | None -> [])
 
 let pid_record_of_json json =
   match J.find "pid" json with
@@ -1050,6 +1053,84 @@ let acquire_reservation_lock backend =
     ~timeout_message:
       (Printf.sprintf "timed out waiting for pid lock %s"
          (lock_file_of backend.pid_file))
+
+(* backend/pid_identity.rs promote_legacy_identity: under the
+   reservation lock (whose file is created even when no record
+   exists), a running legacy record (no native processIdentity)
+   gains bootId/startTicks only while its legacy timestamp check
+   still identifies the process and the native identity is
+   unchanged on both sides of that check; the record is
+   rewritten via <name>.pid.tmp + rename.  Inspection failures
+   are the caller's to ignore (update_loop run_with_http). *)
+let promote_legacy_identity backend =
+  match acquire_reservation_lock backend with
+  | Error _ as error -> error
+  | Ok lock_fd ->
+      let result =
+        match read_pid_contents backend.pid_file with
+        | Error _ as error -> error
+        | Ok None -> Ok ()
+        | Ok (Some contents) when String.trim contents = "" ->
+            Ok ()
+        | Ok (Some contents) -> (
+            match J.parse contents with
+            | Error _ ->
+                Error
+                  (Printf.sprintf
+                     "invalid pid file contents in %s"
+                     backend.pid_file)
+            | Ok json -> (
+                match pid_record_of_json json with
+                | None ->
+                    Error
+                      (Printf.sprintf
+                         "invalid pid file contents in %s"
+                         backend.pid_file)
+                | Some record -> (
+                    match
+                      ( record.identity_boot_id,
+                        record.identity_start_ticks )
+                    with
+                    | Some _, Some _ -> Ok ()
+                    | _ -> (
+                        match
+                          ( process_details record.pid,
+                            boot_id () )
+                        with
+                        | Some (false, ticks), Some boot
+                          when record_is_active record
+                               && process_details record.pid
+                                  = Some (false, ticks) ->
+                            let promoted =
+                              {
+                                record with
+                                identity_boot_id = Some boot;
+                                identity_start_ticks =
+                                  Some ticks;
+                              }
+                            in
+                            let temporary =
+                              Filename.chop_extension
+                                backend.pid_file
+                              ^ ".pid.tmp"
+                            in
+                            (try
+                               let oc =
+                                 open_out_bin temporary
+                               in
+                               output_string oc
+                                 (J.to_string
+                                    (pid_record_json promoted));
+                               close_out oc;
+                               Unix.rename temporary
+                                 backend.pid_file;
+                               Ok ()
+                             with exn ->
+                               Error (Printexc.to_string exn))
+                        | _ -> Ok ()))))
+      in
+      Unix.close lock_fd;
+      result
 
 let refresh_after_stale_record backend expected =
   match acquire_reservation_lock backend with

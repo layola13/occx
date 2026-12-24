@@ -420,8 +420,8 @@ let table : (string * string) list =
     ("ThreadItemPayload::SubAgentActivity.reasoning_effort", "Resolved reasoning effort at sub-agent creation, when known.");
     ("ThreadItemsListAnchor", "An exclusive item position within the requested visible turn.");
     ("ThreadItemsListCursor", "Starting position for an item-history page.");
-    ("ThreadItemsListPage.backwards_cursor", "Opaque cursor to pass as `cursor` when reversing `sortDirection`.\nThis is only populated when the page contains at least one item.");
-    ("ThreadItemsListPage.next_cursor", "Opaque cursor to pass to the next call to continue after the last item.\nif None, there are no more items to return.");
+    ("ThreadItemsListResponse.backwards_cursor", "Opaque cursor to pass as `cursor` when reversing `sortDirection`.\nThis is only populated when the page contains at least one item.");
+    ("ThreadItemsListResponse.next_cursor", "Opaque cursor to pass to the next call to continue after the last item.\nif None, there are no more items to return.");
     ("ThreadItemsListParams.cursor", "Opaque continuation cursor or an exclusive item anchor in the requested visible turn.\nAn item anchor requires a non-empty `turnId`; ascending (the default) returns items\nafter it, and descending returns items before it. Continue with the returned string cursor.");
     ("ThreadItemsListParams.defer_images", "Replace eligible inline images on this page with references. Defaults to false.");
     ("ThreadItemsListParams.defer_output", "For a single turn, choose which saved outputs to fetch separately by item ID.");

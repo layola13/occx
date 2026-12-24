@@ -700,7 +700,7 @@ let v2_types : (string, unit) Hashtbl.t =
       "ThreadItemPayload";
       "ThreadItemsListAnchor";
       "ThreadItemsListCursor";
-      "ThreadItemsListPage";
+      "ThreadItemsListResponse";
       "ThreadItemsListParams";
       "ThreadItemsReadParams";
       "ThreadItemsReadResponse";
@@ -861,7 +861,7 @@ let v2_types : (string, unit) Hashtbl.t =
       "ThreadTurnProviderCredit";
       "ThreadTurnProviderIcon";
       "ThreadTurnSearchLink";
-      "ThreadTurnsListPage";
+      "ThreadTurnsListResponse";
       "ThreadTurnsListParams";
       "ThreadTurnsListTurn";
       "ThreadUnarchiveParams";

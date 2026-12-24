@@ -296,7 +296,12 @@ let prepare_install daemon settings =
     Ok ()
   else if Pid_backend.present (Filename.concat root "current") then
     ensure_managed_codex_bin daemon
-  else
+  else begin
+    (* prepare_from_package: create_dir_all(root) runs before the
+       backend/probe rechecks and the local-package source check,
+       so a failed bootstrap/restart still leaves the dedicated
+       packages/app-server-daemon directory behind. *)
+    Pid_backend.mkdir_p root;
     match local_package_dir () with
     | None ->
         Error
@@ -381,6 +386,7 @@ let prepare_install daemon settings =
               end;
               Ok ()
             end)
+  end
 
 (* ---------- updater eligibility (ensure_managed_updater) ---------- *)
 
@@ -1332,27 +1338,29 @@ let manual_update_request daemon =
     Unix.close fd;
     Buffer.contents buffer
   in
+  (* Result<UpdateOutput, String> wire: {"Ok":<output>} or
+     {"Err":"<message>"} (manual_update::handle_request) *)
   let status_of_response response =
     match J.parse response with
-    | Ok json -> J.string_field "status" json
+    | Ok json -> (
+        match J.find "Ok" json with
+        | Some output -> J.string_field "status" output
+        | None -> None)
     | Error _ -> None
   in
   let outcome_of_response response =
     match J.parse response with
-    | Ok (J.Object fields) -> (
-        (* Result<UpdateOutput, String> wire: Ok object or
-           Err string *)
-        match List.assoc_opt "status" fields with
-        | Some _ ->
+    | Ok json -> (
+        match (J.find "Ok" json, J.find "Err" json) with
+        | Some output, _ ->
             {
-              stdout = J.to_string (J.Object fields) ^ "\n";
+              stdout = J.to_string output ^ "\n";
               stderr = "";
               exit_code = 0;
             }
-        | None ->
-            error_outcome "invalid response from daemon updater")
-    | Ok (J.String message) -> error_outcome message
-    | _ -> error_outcome "invalid response from daemon updater"
+        | None, Some (J.String message) -> error_outcome message
+        | _ -> error_outcome "invalid response from daemon updater")
+    | Error _ -> error_outcome "invalid response from daemon updater"
   in
   let updater_running settings =
     match

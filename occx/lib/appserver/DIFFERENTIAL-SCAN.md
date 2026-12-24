@@ -427,6 +427,42 @@ probes oracle-side + selftest.  ococ overlap register-only.
 Verdicts: 一致 459 -> 462 (new 650-652 fixed same round),
 真不同 27, 版本漂移 14, blocked-live 149, total 649 -> 652.
 
+Fix round 15 / pass 16 (see COVERAGE.md "Differential fix
+round 15"): root pid-update-loop dispatch accepted live --
+manual socket check?/update/bogus frames byte-identical to
+oracle after fixing the Result<UpdateOutput,String> envelope
+({"Ok":...}/{"Err":...}, producer worker + consumer driver),
+worker entry order (executable identity + legacy pid identity
+promotion for both backends before socket bind, so a visible
+socket means ready), pid record field order
+(processIdentity before executableIdentity), and
+prepare_install create_dir_all(packages/app-server-daemon)
+before the no-local-package error (bootstrap/restart file
+sets match oracle; arg0 leftovers are cli/root).  Schema:
+stable_schema page responses export as
+ThreadTurnsListResponse/ThreadItemsListResponse with concrete
+data rows (was *Page with data:true/unknown), DynamicToolCall
+result lands in DynamicToolCallResponse.json with the
+exactly-one-key oneOf; JSON ora-only 3 -> 0, identical
+233/318 unchanged, TS identical 639 -> 640/748, flat bundle
+identical 559 -> 560, no file regressed.  Thread turns/list:
+unmaterialized loaded thread is -32600 not-materialized
+wording and missing is "thread not loaded" (was -32601
+list_turns / no-rollout); read includeTurns stays -32601.
+New residual 656: oracle read includeTurns on an
+unmaterialized thread flips a later resume to -32601
+list_turns with a deprecationNotice, and stored
+read/unarchive report model null where occx retains the
+resolved model.  Daemon cluster (32/416/417/420/421/
+424-427/432/437/439) stays 真不同 for managed-package live
+execution (restart-if-running/pruning/telemetry under a real
+selected release), not dispatch or the manual socket.
+Selftest 217 -> 219 checks, 0 failures.  ococ overlap
+register-only.
+Verdicts: 一致 462 -> 465 (new 653-655 fixed same round),
+真不同 27 -> 28 (new 656), 版本漂移 14, blocked-live 149,
+total 652 -> 656.
+
 ## True differences, density-sorted (clusters, not 96 independent bugs)
 
 1. **Thread/turn execution core unwired in bin** (entries 12,13,16-18,40,41,
@@ -1171,3 +1207,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 650 | daemon update loop worker restart decision manual request | state-compare | 一致 | E1-selftest worker manual socket unsupported+SIGTERM,installer env/tail,restart table;root dispatch+http supply pending |
 | 651 | timeline items pagination cursor gates | notification-order | 一致 | E1-oracle missing/unmaterialized -32601 gates+selftest desc/cursor/anchor/turnCompleted;ordinal core-line shift 646 |
 | 652 | schema method descriptions websearch active profile ts | file-compare | 一致 | E1-generate TS identical 638->639/748 WebSearchItem identical,JSON 233/318,method arm descriptions |
+| 653 | daemon prepare packages dir pid-loop readiness envelope promote | state-compare | 一致 | E1-bin pid-update-loop check?/update/bogus frames byte-equal oracle,bootstrap/restart packages dir;selftest promote+four-arm |
+| 654 | schema stable page response dynamic tool response file | file-compare | 一致 | E1-generate JSON ora-only 3->0 identical 233/318,TS identical 639->640/748,flat bundle identical 559->560 |
+| 655 | thread turns list unmaterialized missing wording | jsonrpc-bytes | 一致 | E1-oracle unmaterialized -32600 not-materialized,missing thread not loaded;selftest pin |
+| 656 | read includeTurns state flip resume stored model | state-compare | 真不同 | E1-oracle read includeTurns then resume -32601 list_turns+deprecation,stored read/unarchive model null;occx no-rollout+model retained |

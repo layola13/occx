@@ -835,14 +835,14 @@ let entries : entry list =
     { name = "ThreadPrepareApprovedPlanResponse"; kind = Struct; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["prompt"] };
     { name = "ThreadTurnsListParams"; kind = Struct; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["thread_id"; "defer_images"; "cursor"; "limit"; "sort_direction"; "items_view"] };
     { name = "ThreadTurnsListTurn"; kind = Struct; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["turn"; "metadata"] };
-    { name = "ThreadTurnsListPage"; kind = Struct; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["data"; "items_revision"; "next_cursor"; "backwards_cursor"] };
+    { name = "ThreadTurnsListResponse"; kind = Struct; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["data"; "items_revision"; "next_cursor"; "backwards_cursor"] };
     { name = "ThreadItemsListParams"; kind = Struct; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["thread_id"; "defer_images"; "turn_id"; "cursor"; "limit"; "sort_direction"; "defer_output"] };
     { name = "ThreadItemOutputDeferral"; kind = Struct; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["command_execution"; "mcp_tool_call"] };
     { name = "ThreadItemsListCursor"; kind = Enum; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["Opaque"; "Anchor"] };
     { name = "ThreadItemsListAnchor"; kind = Enum; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["Item"] };
     { name = "ThreadItemEntry"; kind = Struct; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["turn_id"; "item"; "output_deferred"; "started_at_ms"; "completed_at_ms"] };
     { name = "DeferredItemOutput"; kind = Struct; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["turn_id"; "item_id"] };
-    { name = "ThreadItemsListPage"; kind = Struct; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["data"; "next_cursor"; "backwards_cursor"] };
+    { name = "ThreadItemsListResponse"; kind = Struct; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["data"; "next_cursor"; "backwards_cursor"] };
     { name = "ThreadItemsReadParams"; kind = Struct; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["thread_id"; "turn_id"; "item_ids"; "defer_images"; "defer_output"] };
     { name = "ThreadImageReadParams"; kind = Struct; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["thread_id"; "turn_id"; "item_id"; "index"; "source_key"] };
     { name = "ThreadImageReadResponse"; kind = Enum; file = "app-server-protocol/src/protocol/v2/thread.rs"; fields = ["Input"; "Generated"] };

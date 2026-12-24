@@ -2877,9 +2877,14 @@ let dispatch ctx id wire raw_params =
                    ("readState", Store.read_state_json thread);
                  ]))
   | "thread/turns/list" ->
+      (* load_thread_turns_list_history: a missing thread is
+         "thread not loaded"; a loaded unmaterialized thread
+         fails history load with the not-materialized wording
+         (invalid request, not the list_turns unsupported
+         operation thread/read includeTurns surfaces) *)
       with_thread_missing ctx id params
         (fun thread_id ->
-          Printf.sprintf "no rollout found for thread id %s" thread_id)
+          Printf.sprintf "thread not loaded: %s" thread_id)
         (fun thread ->
           if thread.Store.ephemeral then
             invalid id
@@ -2889,11 +2894,12 @@ let dispatch ctx id wire raw_params =
             | Some path -> not (Sys.file_exists path)
             | None -> true
           then
-            [
-              respond_error id
-                (R.method_not_found
-                   "list_turns is not supported yet");
-            ]
+            invalid id
+              (Printf.sprintf
+                 "thread %s is not materialized yet; \
+                  thread/turns/list is unavailable before first \
+                  user message"
+                 thread.Store.id)
           else
           let view =
             match str_field params "itemsView" with
