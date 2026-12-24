@@ -1904,6 +1904,114 @@ let () =
           ~config_use_mxc:false
      && credential_prepare_silent_exit ~rule_count:1
           ~prepare_returned:false);
+  check "debug sandbox profile name and builtin launch supply"
+    (let open Codex_debug_sandbox_command in
+     permission_profile_name_error ~defined_profiles:None "nosuch"
+     = Some "default_permissions requires a `[permissions]` table"
+     && permission_profile_name_error ~defined_profiles:(Some [])
+          "nosuch"
+        = Some
+            "default_permissions refers to undefined profile `nosuch`"
+     && permission_profile_name_error
+          ~defined_profiles:(Some [ "myro" ]) "myro"
+        = None
+     && permission_profile_name_error ~defined_profiles:None ":bogus"
+        = Some
+            "default_permissions refers to unknown built-in profile \
+             `:bogus`"
+     && permission_profile_name_error ~defined_profiles:None
+          ":workspace"
+        = None
+     && (match builtin_permission_profile_launch ~cwd:"/ws" ":workspace" with
+         | Some launch ->
+             launch.launch_enforcement = Managed
+             && not launch.launch_network_enabled
+             && launch.launch_profile_json
+                = "{\"type\":\"workspace-write\",\"writable_roots\":[\"/ws\"],\"network_access\":false,\"exclude_tmpdir_env_var\":false,\"exclude_slash_tmp\":false}"
+         | None -> false)
+     && (match
+           builtin_permission_profile_launch ~cwd:"/ws"
+             ":danger-full-access"
+         with
+         | Some launch ->
+             launch.launch_enforcement = Disabled
+             && launch.launch_network_enabled
+         | None -> false)
+     && builtin_permission_profile_launch ~cwd:"/ws" "myro" = None);
+  check "debug sandbox state json parse and resolve supply"
+    (let open Codex_debug_sandbox_command in
+     let err text =
+       match parse_sandbox_state_json text with
+       | Error msg -> msg
+       | Ok _ -> "ok"
+     in
+     err "not-json"
+     = "invalid --sandbox-state-json value: expected ident at line 1 \
+        column 2"
+     && err "{}"
+        = "invalid --sandbox-state-json value: missing field \
+           `permissionProfile` at line 1 column 2"
+     && err "{\"x\":1}"
+        = "invalid --sandbox-state-json value: missing field \
+           `permissionProfile` at line 1 column 7"
+     && err "[]"
+        = "invalid --sandbox-state-json value: invalid length 0, \
+           expected struct SandboxState with 5 elements at line 1 \
+           column 2"
+     && err "\"x\""
+        = "invalid --sandbox-state-json value: invalid type: string \
+           \"x\", expected struct SandboxState at line 1 column 3"
+     && err "{\"permissionProfile\":{\"type\":\"disabled\"}}"
+        = "invalid --sandbox-state-json value: missing field \
+           `sandboxCwd` at line 1 column 41"
+     && err
+          "{\"permissionProfile\":{\"type\":\"bogus\"},\"sandboxCwd\":\"file:///tmp\"}"
+        = "invalid --sandbox-state-json value: data did not match \
+           any variant of untagged enum PermissionProfileDe at line \
+           1 column 37"
+     && err
+          "{\"permissionProfile\":{\"type\":\"disabled\"},\"permissionProfile\":{\"type\":\"disabled\"},\"sandboxCwd\":\"file:///tmp\"}"
+        = "invalid --sandbox-state-json value: duplicate field \
+           `permissionProfile` at line 1 column 60"
+     && err "{\"sandboxCwd\":\"/tmp\"}"
+        = "invalid --sandbox-state-json value: invalid URI: \
+           relative URL without a base at line 1 column 21"
+     && (match
+           parse_sandbox_state_json
+             "{\"permissionProfile\":{\"type\":\"disabled\"},\"codexLinuxSandboxExe\":null,\"sandboxCwd\":\"file:///tmp\"}"
+         with
+         | Ok launch ->
+             launch.state_profile.launch_enforcement = Disabled
+             && launch.state_profile.launch_network_enabled
+             && launch.state_cwd = "/tmp"
+             && launch.state_codex_linux_sandbox_exe = None
+         | Error _ -> false)
+     && (match
+           parse_sandbox_state_json
+             "[{\"type\":\"external\",\"network\":\"enabled\"},null,\"file:///tmp\"]"
+         with
+         | Ok launch ->
+             launch.state_profile.launch_enforcement = Managed
+             && not launch.state_profile.launch_network_enabled
+             && launch.state_profile.launch_profile_json
+                = "{\"type\":\"read-only\",\"network_access\":false}"
+         | Error _ -> false)
+     && (match
+           parse_sandbox_state_json
+             "{\"permissionProfile\":{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"}]},\"network\":\"enabled\"},\"sandboxCwd\":\"file:///ws\",\"useLegacyLandlock\":true}"
+         with
+         | Ok launch ->
+             launch.state_profile.launch_network_enabled
+             && launch.state_use_legacy_landlock
+             &&
+             let rewritten =
+               apply_sandbox_state_rewrite launch
+                 ~readable_roots:[ "/ws/secret" ] ~disable_network:true
+             in
+             (not rewritten.state_profile.launch_network_enabled)
+             && rewritten.state_profile.launch_profile_json
+                = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"path\",\"path\":\"/ws/secret\"},\"access\":\"read\"}]},\"network\":\"restricted\"}"
+         | Error _ -> false));
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

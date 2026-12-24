@@ -701,3 +701,937 @@ let start_first_failure ~sandbox_state_json_error
                       "--transparent-tcp requires a managed \
                        network proxy"
                   else Start_ok
+
+(* ---- pass 10 supply: -P profile + --sandbox-state-json ----
+   Root landed validation-only consumption at 84f42475 (pass 9
+   verdicts 440/441): unknown -P names and syntactically invalid
+   state JSON now error before launch, but a valid builtin or
+   defined profile and a valid sandbox state still do not change
+   the launched profile (real-run pass 10: -P :workspace and
+   -P :danger-full-access run read-only; a disabled state runs
+   read-only with the network marker set; state cwd, readable
+   roots and disable-network are not applied). The pure
+   resolution layer below is the sandbox-side supply the root
+   arm consumes next: name validation wording, builtin profile
+   launch shapes, and a SandboxState parser/resolver with
+   serde-shaped errors (codex-mcp sandbox_metadata.rs
+   SandboxState, protocol models.rs PermissionProfileDe,
+   debug_sandbox.rs start_command_under_sandbox order: state
+   parse, state cwd, config load, base profile from state with
+   External substituted read-only, readable-root /
+   disable-network rewrite, disabled + disable-network bail).
+   ococ has no debug-sandbox equivalent (overlap registered
+   only). *)
+
+type profile_launch = {
+  launch_enforcement : enforcement;
+  launch_profile_json : string;
+  launch_network_enabled : bool;
+}
+
+let built_in_permission_profiles =
+  [ ":read-only"; ":workspace"; ":danger-full-access" ]
+
+(* default_permissions resolution errors (core config
+   permissions.rs), verbatim. [defined_profiles] is None when
+   the effective config has no [permissions] table at all and
+   Some names when the table exists (possibly empty: an empty
+   table yields the undefined-profile error, not the
+   missing-table error -- oracle pass 10). Builtins resolve
+   with or without a table. *)
+let permission_profile_name_error ~defined_profiles name =
+  if List.mem name built_in_permission_profiles then None
+  else if String.length name > 0 && name.[0] = ':' then
+    Some
+      (Printf.sprintf
+         "default_permissions refers to unknown built-in profile \
+          `%s`"
+         name)
+  else
+    match defined_profiles with
+    | None ->
+        Some "default_permissions requires a `[permissions]` table"
+    | Some names ->
+        if List.mem name names then None
+        else
+          Some
+            (Printf.sprintf
+               "default_permissions refers to undefined profile `%s`"
+               name)
+
+(* Builtin profile launch shapes in the legacy SandboxPolicy
+   JSON the Linux helper already accepts (the same shapes the
+   root arm builds for sandbox_mode): :read-only is managed
+   read-only with restricted network, :workspace is managed
+   workspace-write rooted at the command cwd with restricted
+   network, :danger-full-access is Disabled with network
+   enabled and no marker. Defined [permissions.<name>]
+   profiles resolve in cli/core config; this covers builtins
+   only. *)
+let builtin_permission_profile_launch ~cwd = function
+  | ":read-only" ->
+      Some
+        { launch_enforcement = Managed;
+          launch_profile_json =
+            "{\"type\":\"read-only\",\"network_access\":false}";
+          launch_network_enabled = false }
+  | ":workspace" ->
+      Some
+        { launch_enforcement = Managed;
+          launch_profile_json =
+            Printf.sprintf
+              "{\"type\":\"workspace-write\",\"writable_roots\":[%S],\
+               \"network_access\":false,\
+               \"exclude_tmpdir_env_var\":false,\
+               \"exclude_slash_tmp\":false}"
+              cwd;
+          launch_network_enabled = false }
+  | ":danger-full-access" ->
+      Some
+        { launch_enforcement = Disabled;
+          launch_profile_json = "{\"type\":\"danger-full-access\"}";
+          launch_network_enabled = true }
+  | _ -> None
+
+(* SandboxState JSON: span-tracking parse so serde error
+   positions (line/column of the offending value end, missing
+   field at the closing brace, duplicate field at the duplicate
+   value end) render verbatim. *)
+type state_json =
+  | SNull
+  | SBool of bool
+  | SNumber of string
+  | SString of string
+  | SArray of state_json list
+  | SObject of (string * state_json) list
+
+type state_span = { span_start : int; span_end : int }
+(* span_end is one past the last byte; serde column for a value
+   error is the 1-based column of its last byte. *)
+
+exception State_json_error of string
+
+let state_line_col text offset =
+  let line = ref 1 in
+  let col = ref 0 in
+  for i = 0 to min offset (String.length text) - 1 do
+    if text.[i] = '\n' then begin
+      incr line;
+      col := 0
+    end
+    else incr col
+  done;
+  (!line, !col)
+
+let state_error_at text offset msg =
+  let line, col = state_line_col text offset in
+  raise
+    (State_json_error
+       (Printf.sprintf "%s at line %d column %d" msg line col))
+
+let parse_state_json text =
+  let n = String.length text in
+  let pos = ref 0 in
+  let peek () = if !pos < n then Some text.[!pos] else None in
+  let skip_ws () =
+    while
+      !pos < n
+      && (text.[!pos] = ' ' || text.[!pos] = '\t'
+         || text.[!pos] = '\n' || text.[!pos] = '\r')
+    do
+      incr pos
+    done
+  in
+  let rec parse_value () =
+    skip_ws ();
+    let start = !pos in
+    match peek () with
+    | None ->
+        (* serde EOF column is the byte count, not +1. *)
+        let line, col = state_line_col text !pos in
+        raise
+          (State_json_error
+             (Printf.sprintf
+                "EOF while parsing a value at line %d column %d" line
+                col))
+    | Some '{' ->
+        incr pos;
+        skip_ws ();
+        if peek () = Some '}' then begin
+          incr pos;
+          (SObject [], { span_start = start; span_end = !pos })
+        end
+        else
+          let rec fields acc =
+            skip_ws ();
+            (match peek () with
+             | Some '"' -> ()
+             | Some '}' ->
+                 state_error_at text (!pos + 1) "trailing comma"
+             | _ ->
+                 state_error_at text (!pos + 1) "key must be a string");
+            let key =
+              match parse_value () with SString k, _ -> k | _ -> ""
+            in
+            skip_ws ();
+            (match peek () with
+             | Some ':' -> incr pos
+             | _ -> state_error_at text (!pos + 1) "expected `:`");
+            let value, _ = parse_value () in
+            skip_ws ();
+            match peek () with
+            | Some ',' ->
+                incr pos;
+                fields ((key, value) :: acc)
+            | Some '}' ->
+                incr pos;
+                ( SObject (List.rev ((key, value) :: acc)),
+                  { span_start = start; span_end = !pos } )
+            | _ ->
+                state_error_at text (!pos + 1) "expected `,` or `}`"
+          in
+          fields []
+    | Some '[' ->
+        incr pos;
+        skip_ws ();
+        if peek () = Some ']' then begin
+          incr pos;
+          (SArray [], { span_start = start; span_end = !pos })
+        end
+        else
+          let rec items acc =
+            let value, _ = parse_value () in
+            skip_ws ();
+            match peek () with
+            | Some ',' ->
+                incr pos;
+                items (value :: acc)
+            | Some ']' ->
+                incr pos;
+                ( SArray (List.rev (value :: acc)),
+                  { span_start = start; span_end = !pos } )
+            | _ ->
+                state_error_at text (!pos + 1) "expected `,` or `]`"
+          in
+          items []
+    | Some '"' ->
+        let s = parse_string () in
+        (SString s, { span_start = start; span_end = !pos })
+    | Some ('t' | 'f' | 'n') ->
+        let word, value =
+          match text.[!pos] with
+          | 't' -> ("true", SBool true)
+          | 'f' -> ("false", SBool false)
+          | _ -> ("null", SNull)
+        in
+        let lw = String.length word in
+        let rec check i =
+          if i = lw then begin
+            pos := start + lw;
+            (value, { span_start = start; span_end = !pos })
+          end
+          else if start + i >= n then begin
+            pos := n;
+            let line, col = state_line_col text n in
+            raise
+              (State_json_error
+                 (Printf.sprintf
+                    "EOF while parsing a value at line %d column %d"
+                    line col))
+          end
+          else if text.[start + i] <> word.[i] then
+            state_error_at text (start + i + 1) "expected ident"
+          else check (i + 1)
+        in
+        check 0
+    | Some c when c = '-' || (c >= '0' && c <= '9') ->
+        let number = parse_number () in
+        (SNumber number, { span_start = start; span_end = !pos })
+    | Some _ -> state_error_at text (!pos + 1) "expected value"
+  and parse_string () =
+    incr pos;
+    let buf = Buffer.create 32 in
+    let rec go () =
+      if !pos >= n then begin
+        let line, col = state_line_col text n in
+        raise
+          (State_json_error
+             (Printf.sprintf
+                "EOF while parsing a string at line %d column %d" line
+                col))
+      end;
+      match text.[!pos] with
+      | '"' ->
+          incr pos;
+          Buffer.contents buf
+      | '\\' ->
+          incr pos;
+          if !pos >= n then go ()
+          else begin
+            (match text.[!pos] with
+             | '"' -> Buffer.add_char buf '"'
+             | '\\' -> Buffer.add_char buf '\\'
+             | '/' -> Buffer.add_char buf '/'
+             | 'b' -> Buffer.add_char buf '\b'
+             | 'f' -> Buffer.add_char buf '\012'
+             | 'n' -> Buffer.add_char buf '\n'
+             | 'r' -> Buffer.add_char buf '\r'
+             | 't' -> Buffer.add_char buf '\t'
+             | 'u' ->
+                 if !pos + 4 < n then begin
+                   let hex = String.sub text (!pos + 1) 4 in
+                   (match int_of_string_opt ("0x" ^ hex) with
+                    | Some code when code < 0x80 ->
+                        Buffer.add_char buf (Char.chr code)
+                    | Some code when code < 0x800 ->
+                        Buffer.add_char buf
+                          (Char.chr (0xC0 lor (code lsr 6)));
+                        Buffer.add_char buf
+                          (Char.chr (0x80 lor (code land 0x3F)))
+                    | Some code ->
+                        Buffer.add_char buf
+                          (Char.chr (0xE0 lor (code lsr 12)));
+                        Buffer.add_char buf
+                          (Char.chr
+                             (0x80 lor ((code lsr 6) land 0x3F)));
+                        Buffer.add_char buf
+                          (Char.chr (0x80 lor (code land 0x3F)))
+                    | None ->
+                        state_error_at text (!pos + 1)
+                          "invalid escape");
+                   pos := !pos + 4
+                 end
+                 else
+                   state_error_at text (!pos + 1) "invalid escape"
+             | _ -> state_error_at text (!pos + 1) "invalid escape");
+            incr pos;
+            go ()
+          end
+      | c ->
+          Buffer.add_char buf c;
+          incr pos;
+          go ()
+    in
+    go ()
+  and parse_number () =
+    let start = !pos in
+    if peek () = Some '-' then incr pos;
+    (match peek () with
+     | Some '0' ->
+         incr pos;
+         (match peek () with
+          | Some c when c >= '0' && c <= '9' ->
+              state_error_at text (!pos + 1) "invalid number"
+          | _ -> ())
+     | Some c when c >= '1' && c <= '9' ->
+         while
+           match peek () with
+           | Some c -> c >= '0' && c <= '9'
+           | None -> false
+         do
+           incr pos
+         done
+     | _ -> state_error_at text (!pos + 1) "invalid number");
+    if peek () = Some '.' then begin
+      incr pos;
+      while
+        match peek () with
+        | Some c -> c >= '0' && c <= '9'
+        | None -> false
+      do
+        incr pos
+      done
+    end;
+    (match peek () with
+     | Some ('e' | 'E') ->
+         incr pos;
+         (match peek () with
+          | Some ('+' | '-') -> incr pos
+          | _ -> ());
+         while
+           match peek () with
+           | Some c -> c >= '0' && c <= '9'
+           | None -> false
+         do
+           incr pos
+         done
+     | _ -> ());
+    String.sub text start (!pos - start)
+  in
+  (* Field spans for object members are recovered by re-scanning
+     the raw text for member value ends in validation below via
+     [state_member_spans]; the top-level span is returned here. *)
+  let value, span = parse_value () in
+  skip_ws ();
+  if !pos <> n then
+    state_error_at text (!pos + 1) "trailing characters";
+  (value, span)
+
+(* Re-scan an object/array literal's immediate member
+   (key end, value end) offsets, in source order, for serde
+   error positions (duplicate field reports at the duplicate
+   key end; value errors at the value end). The text is
+   known-valid JSON at this point. *)
+let state_member_ends text =
+  let n = String.length text in
+  let pos = ref 0 in
+  let skip_ws () =
+    while
+      !pos < n
+      && (text.[!pos] = ' ' || text.[!pos] = '\t'
+         || text.[!pos] = '\n' || text.[!pos] = '\r')
+    do
+      incr pos
+    done
+  in
+  let rec skip_value () =
+    skip_ws ();
+    if !pos < n then
+      match text.[!pos] with
+      | '{' ->
+          incr pos;
+          skip_ws ();
+          if !pos < n && text.[!pos] = '}' then incr pos
+          else
+            let rec members () =
+              skip_value ();
+              skip_ws ();
+              if !pos < n && text.[!pos] = ':' then incr pos;
+              skip_value ();
+              skip_ws ();
+              if !pos < n && text.[!pos] = ',' then begin
+                incr pos;
+                members ()
+              end
+              else if !pos < n && text.[!pos] = '}' then incr pos
+            in
+            members ()
+      | '[' ->
+          incr pos;
+          skip_ws ();
+          if !pos < n && text.[!pos] = ']' then incr pos
+          else
+            let rec items () =
+              skip_value ();
+              skip_ws ();
+              if !pos < n && text.[!pos] = ',' then begin
+                incr pos;
+                items ()
+              end
+              else if !pos < n && text.[!pos] = ']' then incr pos
+            in
+            items ()
+      | '"' ->
+          incr pos;
+          while !pos < n && text.[!pos] <> '"' do
+            if text.[!pos] = '\\' then incr pos;
+            if !pos < n then incr pos
+          done;
+          if !pos < n then incr pos
+      | _ ->
+          while
+            !pos < n
+            && (match text.[!pos] with
+                | ',' | '}' | ']' | ' ' | '\t' | '\n' | '\r' ->
+                    false
+                | _ -> true)
+          do
+            incr pos
+          done
+  in
+  skip_ws ();
+  let ends = ref [] in
+  (if !pos < n && (text.[!pos] = '{' || text.[!pos] = '[') then begin
+     let is_object = text.[!pos] = '{' in
+     incr pos;
+     skip_ws ();
+     if
+       !pos < n
+       && ((is_object && text.[!pos] = '}')
+          || ((not is_object) && text.[!pos] = ']'))
+     then incr pos
+     else
+       let rec members () =
+         let key_end =
+           if is_object then begin
+             skip_value ();
+             let key_end = !pos in
+             skip_ws ();
+             if !pos < n && text.[!pos] = ':' then incr pos;
+             key_end
+           end
+           else !pos
+         in
+         skip_value ();
+         ends := (key_end, !pos) :: !ends;
+         skip_ws ();
+         if !pos < n && text.[!pos] = ',' then begin
+           incr pos;
+           members ()
+         end
+       in
+       members ()
+   end);
+  List.rev !ends
+
+let rec state_json_to_string = function
+  | SNull -> "null"
+  | SBool b -> if b then "true" else "false"
+  | SNumber number -> number
+  | SString s -> Printf.sprintf "%S" s
+  | SArray items ->
+      "[" ^ String.concat "," (List.map state_json_to_string items)
+      ^ "]"
+  | SObject fields ->
+      "{"
+      ^ String.concat ","
+          (List.map
+             (fun (k, v) ->
+               Printf.sprintf "%S:%s" k (state_json_to_string v))
+             fields)
+      ^ "}"
+
+let state_field fields key = List.assoc_opt key fields
+
+let state_network_enabled = function
+  | Some (SString "enabled") -> Some true
+  | Some (SString "restricted") -> Some false
+  | _ -> None
+
+let state_entry_valid = function
+  | SObject entry -> (
+      match (state_field entry "path", state_field entry "access") with
+      | Some (SObject path), Some (SString access)
+        when List.mem access [ "read"; "write"; "deny"; "none" ] -> (
+          match state_field path "type" with
+          | Some (SString "path") -> (
+              match state_field path "path" with
+              | Some (SString _) -> true
+              | _ -> false)
+          | Some (SString "glob_pattern") -> (
+              match state_field path "pattern" with
+              | Some (SString _) -> true
+              | _ -> false)
+          | Some (SString "special") -> (
+              match state_field path "value" with
+              | Some (SObject special) -> (
+                  match state_field special "kind" with
+                  | Some
+                      (SString
+                         ( "root" | "minimal" | "project_roots"
+                         | "tmpdir" | "slash_tmp"
+                         | "current_working_directory" | "unknown" )) ->
+                      true
+                  | Some (SString "inherited_metadata") -> (
+                      match state_field special "source" with
+                      | Some (SString _) -> true
+                      | _ -> false)
+                  | _ -> false)
+              | _ -> false)
+          | _ -> false)
+      | _ -> false)
+  | _ -> false
+
+let state_entries_valid = function
+  | Some (SArray entries) -> List.for_all state_entry_valid entries
+  | _ -> false
+
+(* PermissionProfileDe: tagged managed/disabled/external, or
+   legacy {network?, file_system?} with unknown fields denied.
+   Any mismatch is the untagged-enum error at the profile value
+   end. Returns (enforcement, network_enabled) with External
+   already substituted to the read-only managed launch. *)
+let state_profile_launch profile =
+  match profile with
+  | SObject fields -> (
+      match state_field fields "type" with
+      | Some (SString "disabled") -> Some (Disabled, true)
+      | Some (SString "external") -> (
+          match state_network_enabled (state_field fields "network") with
+          | Some _ -> Some (Managed, false)
+          | None -> None)
+      | Some (SString "managed") -> (
+          match
+            ( state_field fields "file_system",
+              state_network_enabled (state_field fields "network") )
+          with
+          | Some (SObject fs), Some network -> (
+              match state_field fs "type" with
+              | Some (SString "unrestricted") -> Some (Managed, network)
+              | Some (SString "restricted") ->
+                  if state_entries_valid (state_field fs "entries")
+                  then Some (Managed, network)
+                  else None
+              | _ -> None)
+          | _ -> None)
+      | Some _ -> None
+      | None ->
+          let keys = List.map fst fields in
+          if
+            not
+              (List.for_all
+                 (fun k -> k = "network" || k = "file_system")
+                 keys)
+          then None
+          else
+            let network =
+              match state_field fields "network" with
+              | None | Some SNull -> Some false
+              | Some (SObject net) -> (
+                  match state_field net "enabled" with
+                  | None | Some SNull -> Some false
+                  | Some (SBool b) -> Some b
+                  | _ -> None)
+              | _ -> None
+            in
+            let fs_ok =
+              match state_field fields "file_system" with
+              | None | Some SNull -> true
+              | Some (SObject fs) ->
+                  state_entries_valid (state_field fs "entries")
+              | _ -> false
+            in
+            (match network with
+             | Some network when fs_ok -> Some (Managed, network)
+             | _ -> None))
+  | _ -> None
+
+type sandbox_state_launch = {
+  state_profile : profile_launch;
+  state_cwd : string;
+  state_codex_linux_sandbox_exe : string option;
+  state_use_legacy_landlock : bool;
+  state_use_mxc : bool;
+}
+
+let state_type_name = function
+  | SNull -> "null"
+  | SBool b -> Printf.sprintf "boolean `%b`" b
+  | SNumber number ->
+      if String.contains number '.' || String.contains number 'e'
+         || String.contains number 'E'
+      then Printf.sprintf "floating point `%s`" number
+      else Printf.sprintf "integer `%s`" number
+  | SString s -> Printf.sprintf "string %S" s
+  | SArray _ -> "sequence"
+  | SObject _ -> "map"
+
+let percent_decode s =
+  let buf = Buffer.create (String.length s) in
+  let n = String.length s in
+  let rec go i =
+    if i < n then
+      if
+        s.[i] = '%' && i + 2 < n
+        && int_of_string_opt ("0x" ^ String.sub s (i + 1) 2) <> None
+      then begin
+        Buffer.add_char buf
+          (Char.chr
+             (Option.get
+                (int_of_string_opt ("0x" ^ String.sub s (i + 1) 2))));
+        go (i + 3)
+      end
+      else begin
+        Buffer.add_char buf s.[i];
+        go (i + 1)
+      end
+  in
+  go 0;
+  Buffer.contents buf
+
+(* PathUri sandboxCwd to a native path: file:///abs and
+   file:relative resolve; a non-file scheme is the serde
+   unsupported-scheme error; no scheme is the relative-URL
+   error; a host or Windows drive is the not-native context
+   error (anyhow shape, no invalid-json prefix). *)
+let state_cwd_native text value_end uri =
+  let invalid msg = state_error_at text value_end msg in
+  let starts prefix =
+    String.length uri >= String.length prefix
+    && String.sub uri 0 (String.length prefix) = prefix
+  in
+  if starts "file://" then
+    let rest = String.sub uri 7 (String.length uri - 7) in
+    if String.length rest > 0 && rest.[0] = '/' then
+      let path = percent_decode rest in
+      if
+        String.length path >= 3
+        && path.[1] >= 'A' && path.[1] <= 'Z' && path.[2] = ':'
+      then
+        raise
+          (State_json_error
+             (Printf.sprintf
+                "%s\n\nCaused by:\n    '%s' is invalid on 'linux'"
+                sandbox_state_cwd_not_native uri))
+      else path
+    else
+      raise
+        (State_json_error
+           (Printf.sprintf
+              "%s\n\nCaused by:\n    '%s' is invalid on 'linux'"
+              sandbox_state_cwd_not_native uri))
+  else if starts "file:" then
+    percent_decode (String.sub uri 5 (String.length uri - 5))
+  else
+    match String.index_opt uri ':' with
+    | Some i when i > 0 ->
+        invalid
+          (Printf.sprintf "unsupported path URI scheme `%s`"
+             (String.sub uri 0 i))
+    | _ -> invalid "invalid URI: relative URL without a base"
+
+(* Parse and resolve --sandbox-state-json. Error strings are
+   the full message after "Error: " (invalid-json prefix
+   included, except the not-native cwd context). Field errors
+   fire in source order before missing-field checks, matching
+   serde derive; unknown fields are ignored; the sequence form
+   [profile, exe, cwd, useLegacyLandlock?, useMxc?] is the
+   serde struct sequence shape. *)
+let parse_sandbox_state_json text =
+  try
+    let value, span = parse_state_json text in
+    let ends = state_member_ends text in
+    let end_at index =
+      match List.nth_opt ends index with
+      | Some (_, e) -> e
+      | None -> span.span_end
+    in
+    let key_end_at index =
+      match List.nth_opt ends index with
+      | Some (e, _) -> e
+      | None -> span.span_end
+    in
+    let invalid_at offset msg =
+      let line, col = state_line_col text offset in
+      raise
+        (State_json_error
+           (Printf.sprintf
+              "invalid --sandbox-state-json value: %s at line %d \
+               column %d"
+              msg line col))
+    in
+    let check_profile index profile =
+      match state_profile_launch profile with
+      | Some launch -> launch
+      | None ->
+          invalid_at (end_at index)
+            "data did not match any variant of untagged enum \
+             PermissionProfileDe"
+    in
+    let check_exe index = function
+      | SNull -> None
+      | SString path -> Some path
+      | other ->
+          invalid_at (end_at index)
+            (Printf.sprintf "invalid type: %s, expected path string"
+               (state_type_name other))
+    in
+    let check_cwd index = function
+      | SString uri -> (
+          (* PathUri errors report one past the string value end,
+             where serde has peeked the delimiter. *)
+          try state_cwd_native text (end_at index + 1) uri
+          with State_json_error msg ->
+            if
+              String.length msg >= 8
+              && String.sub msg 0 8 = "invalid "
+            then
+              raise
+                (State_json_error
+                   ("invalid --sandbox-state-json value: " ^ msg))
+            else if
+              String.length msg >= 12
+              && String.sub msg 0 12 = "unsupported "
+            then
+              raise
+                (State_json_error
+                   ("invalid --sandbox-state-json value: " ^ msg))
+            else raise (State_json_error msg))
+      | other ->
+          invalid_at (end_at index)
+            (Printf.sprintf "invalid type: %s, expected a string"
+               (state_type_name other))
+    in
+    let check_bool index = function
+      | SBool b -> b
+      | other ->
+          invalid_at (end_at index)
+            (Printf.sprintf "invalid type: %s, expected a boolean"
+               (state_type_name other))
+    in
+    let build profile profile_value cwd exe legacy mxc =
+      let enforcement, network = profile in
+      let profile_json =
+        match profile_value with
+        | SObject fields
+          when state_field fields "type" = Some (SString "external")
+          ->
+            "{\"type\":\"read-only\",\"network_access\":false}"
+        | _ -> state_json_to_string profile_value
+      in
+      { state_profile =
+          { launch_enforcement = enforcement;
+            launch_profile_json = profile_json;
+            launch_network_enabled =
+              (if enforcement = Disabled then true else network) };
+        state_cwd = cwd;
+        state_codex_linux_sandbox_exe = exe;
+        state_use_legacy_landlock = legacy;
+        state_use_mxc = mxc }
+    in
+    match value with
+    | SObject fields ->
+        let seen = ref [] in
+        let profile = ref None in
+        let profile_value = ref SNull in
+        let cwd = ref None in
+        let exe = ref None in
+        let legacy = ref false in
+        let mxc = ref false in
+        List.iteri
+          (fun index (key, field_value) ->
+            if
+              List.mem key
+                [ "permissionProfile"; "codexLinuxSandboxExe";
+                  "sandboxCwd"; "useLegacyLandlock"; "useMxc" ]
+            then begin
+              if List.mem key !seen then
+                invalid_at (key_end_at index)
+                  (Printf.sprintf "duplicate field `%s`" key);
+              seen := key :: !seen;
+              match key with
+              | "permissionProfile" ->
+                  profile := Some (check_profile index field_value);
+                  profile_value := field_value
+              | "codexLinuxSandboxExe" ->
+                  exe := check_exe index field_value
+              | "sandboxCwd" -> cwd := Some (check_cwd index field_value)
+              | "useLegacyLandlock" ->
+                  legacy := check_bool index field_value
+              | _ -> mxc := check_bool index field_value
+            end)
+          fields;
+        (match !profile with
+         | None ->
+             invalid_at span.span_end
+               "missing field `permissionProfile`"
+         | Some profile -> (
+             match !cwd with
+             | None ->
+                 invalid_at span.span_end "missing field `sandboxCwd`"
+             | Some cwd ->
+                 Ok (build profile !profile_value cwd !exe !legacy !mxc)))
+    | SArray items ->
+        let count = List.length items in
+        if count < 3 || count > 5 then
+          invalid_at span.span_end
+            (Printf.sprintf
+               "invalid length %d, expected struct SandboxState \
+                with 5 elements"
+               count);
+        let profile_value = List.nth items 0 in
+        let profile = check_profile 0 profile_value in
+        let exe = check_exe 1 (List.nth items 1) in
+        let cwd = check_cwd 2 (List.nth items 2) in
+        let legacy =
+          if count > 3 then check_bool 3 (List.nth items 3) else false
+        in
+        let mxc =
+          if count > 4 then check_bool 4 (List.nth items 4) else false
+        in
+        Ok (build profile profile_value cwd exe legacy mxc)
+    | other ->
+        invalid_at span.span_end
+          (Printf.sprintf "invalid type: %s, expected struct SandboxState"
+             (state_type_name other))
+  with State_json_error msg ->
+    if
+      String.length msg >= 8 && String.sub msg 0 8 = "invalid "
+      || String.length msg >= 13
+         && String.sub msg 0 13 = "sandbox state"
+    then Error msg
+    else Error ("invalid --sandbox-state-json value: " ^ msg)
+
+(* Readable-root / disable-network rewrite over a resolved
+   state launch (debug_sandbox.rs): applies only to a
+   non-Disabled base profile; disable-network forces the
+   network restricted in both the marker and the profile JSON;
+   readable roots append read entries to a managed restricted
+   or legacy file_system entry list (deny entries keep
+   precedence upstream, so an appended read does not override
+   a deny). Disabled + disable-network is the validate_start
+   bail, checked by the caller. *)
+let apply_sandbox_state_rewrite launch ~readable_roots
+    ~disable_network =
+  let profile = launch.state_profile in
+  if
+    profile.launch_enforcement = Disabled
+    || (readable_roots = [] && not disable_network)
+  then launch
+  else
+    let parsed, _ = parse_state_json profile.launch_profile_json in
+    let rewrite_fields fields =
+      let fields =
+        if disable_network then
+          match state_field fields "type" with
+          | Some (SString "managed") ->
+              List.map
+                (fun (k, v) ->
+                  if k = "network" then (k, SString "restricted")
+                  else (k, v))
+                fields
+          | Some (SString "read-only") ->
+              List.map
+                (fun (k, v) ->
+                  if k = "network_access" then (k, SBool false)
+                  else (k, v))
+                fields
+          | _ ->
+              ("network", SObject [ ("enabled", SBool false) ])
+              :: List.filter (fun (k, _) -> k <> "network") fields
+        else fields
+      in
+      if readable_roots = [] then fields
+      else
+        let root_entries =
+          List.map
+            (fun root ->
+              SObject
+                [ ( "path",
+                    SObject
+                      [ ("type", SString "path");
+                        ("path", SString root) ] );
+                  ("access", SString "read") ])
+            readable_roots
+        in
+        let append_entries fs_fields =
+          List.map
+            (fun (k, v) ->
+              if k = "entries" then
+                match v with
+                | SArray entries -> (k, SArray (entries @ root_entries))
+                | _ -> (k, v)
+              else (k, v))
+            fs_fields
+        in
+        match state_field fields "file_system" with
+        | Some (SObject fs) ->
+            List.map
+              (fun (k, v) ->
+                if k = "file_system" then
+                  (k, SObject (append_entries fs))
+                else (k, v))
+              fields
+        | _ -> fields
+    in
+    let profile_json =
+      match parsed with
+      | SObject fields -> state_json_to_string (SObject (rewrite_fields fields))
+      | _ -> profile.launch_profile_json
+    in
+    { launch with
+      state_profile =
+        { profile with
+          launch_profile_json = profile_json;
+          launch_network_enabled =
+            profile.launch_network_enabled && not disable_network } }

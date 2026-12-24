@@ -3527,3 +3527,80 @@ Root supply awaiting flip (integrator, not done here):
    arm using the supplied decision layer (verdicts 440/441).
 2. Managed-network context production (verdicts 27/105)
    stays network-proxy/core.
+
+## Differential fix round 9 + pass 10 acceptance (2026-12-24, T6 sandbox line)
+Baseline 30d23212 (integrator root 84f42475 landed -P /
+--sandbox-state-json validation consumption); only
+occx/lib/sandbox/ touched. Pass 10 re-scan: 445 registered
+surfaces (ids 1-445 contiguous, machine counted): consistent
+286, version skew 4 (15/34/79/442), true-diff 5
+(440/441/443/444/445), blocked-live 28, blocked-platform
+122. Selftest 235 checks, all pass (233 + 2 new supply
+checks). Build: workspace scratch build dir, full main.exe +
+selftest under concurrent tracks; isolated CODEX_HOME
+real-run vs oracle 0.164.0-alpha.9.
+
+- Flip acceptance 440 (-P): name validation flipped
+  (nonexistent / :bogus / empty / --permissions-profile
+  alias: identical wording exit 1 both sides); profile
+  effect NOT flipped (-P :workspace and
+  -P :danger-full-access still run the default read-only
+  profile: workspace write denied, network marker 1;
+  oracle writes through, danger marker empty; -C sub
+  cwd applies but write still denied). Root validates the
+  name only; mode still comes from config sandbox_mode.
+- Flip acceptance 441 (state-json): {} identical exit 1;
+  not-json / [] / "x" / 123 / null error wording and
+  columns differ from serde; missing sandboxCwd, bogus
+  profile type, wrong-typed fields and duplicate fields
+  pass validation and run; a valid disabled state still
+  runs read-only with marker 1, state cwd is not applied,
+  disabled + disable-network does not bail, a managed
+  network-enabled state with a deny entry still runs
+  read-only with the secret readable, readable-root /
+  disable-network rewrite is not applied, and the serde
+  sequence form is rejected where the oracle accepts it.
+- New sandbox-side supply in codex_debug_sandbox_command
+  for the root arm's next consumption round:
+  permission_profile_name_error (builtin / unknown builtin
+  / missing table / empty-table undefined distinction,
+  verbatim), builtin_permission_profile_launch (builtin
+  name + cwd -> enforcement, legacy profile JSON the
+  helper already accepts, network flag),
+  parse_sandbox_state_json (full SandboxState validation
+  with serde-shaped errors and columns: untagged
+  PermissionProfileDe, duplicate-field key column,
+  missing-field closing-brace column, field type errors,
+  PathUri scheme / relative / not-native shapes, sequence
+  form; resolves enforcement, profile JSON with External
+  substituted read-only, native cwd, helper exe,
+  useLegacyLandlock / useMxc), apply_sandbox_state_rewrite
+  (readable-root read entries + disable-network rewrite,
+  no-op on Disabled). ococ has no debug-sandbox
+  equivalent; overlap registered only.
+- Deep-scan new findings: 443 `-c
+  default_permissions=':workspace'` effect ignored;
+  444 defined [permissions.<name>] without
+  default_permissions fails occx config load before -P
+  can supply it (empty table wording also differs); 445
+  -C nonexistent cwd error wording (anyhow Display vs
+  Os Debug shape).
+- Blocked recheck: platform 122 composition identical to
+  pass 9 (windows-sandbox-rs 48, network-proxy 23,
+  windows-sandbox-service 22, sandboxing 15, mxc-sandbox
+  10, uds 2, shell-command 1, utils 1), machine counted;
+  live 28 id set identical. Consistent spot checks:
+  -P/state conflict and requires-argument clap errors
+  byte-identical exit 2, missing -p profile runs hello
+  both sides, --help delta unchanged (-c wording +
+  --transparent-tcp, verdict 442 skew).
+
+Root supply awaiting flip (integrator, not done here):
+1. Consume the profile/state launch supply above in the
+   sandbox arm: -P builtin launch (defined profiles via
+   cli/core config resolution, incl. the 444 loader gate
+   and 443 -c default_permissions), parse_sandbox_state_
+   json + apply_sandbox_state_rewrite + state cwd/exe/
+   legacy-landlock (verdicts 440/441/443/444).
+2. Managed-network context production (verdicts 27/105)
+   stays network-proxy/core.
