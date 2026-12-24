@@ -5425,3 +5425,65 @@ request, settings or node-repl evidence.  Build: TMPDIR=
 ~/workspace/.tmp-cache dune build -j2 --build-dir
 ~/workspace/.build-sandbox selftest exe green; selftest 366
 checks, all pass (363 + 3 new).  No push (integrator).
+
+## Completeness deepening round 24: guardian reviewer prompt/shadow (2026-12-25)
+
+Census at 0d063003 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  A non-test function-name sweep over the
+sandbox-adjacent crates found ext/guardian-reviewer/src/
+approval_request_json.rs (252, all 4 bodies absent by name),
+prompt.rs, instructions.rs, model.rs, planned_action.rs and
+shadow_metrics.rs likewise absent, with context_mode.rs,
+context_policy.rs, evidence_changes.rs, sender_evidence.rs,
+session.rs, review_action.rs and the root-evidence task-local
+half of deadline.rs named only by shallow summaries.  Deepened
+49 bodies semantic 1:1 in
+codex_guardian_reviewer_prompt_shadow_semantics.ml (1,546 lines,
+semantic name, <= 2,000): approval JSON 4 (per-kind shape structs
+in declaration order, skip-none omission, camelCase trigger keys
+with cwd overwritten by the inferred native spelling,
+environment_id appended last, action_for_review dropping only
+the two MCP descriptions, sort-all-objects pretty rendering over
+an exact JSON reader/renderer for the opaque projections),
+prompt 5 (compose/compose_with_preparation host-prepare boundary
+with Fixed budgeting + empty extras on the sync arm,
+select_transcript full/delta + cursor accounting,
+TranscriptMode::select generation/bounds fallback,
+guardian_truncate_text), instructions 7 (conversation-history
+prompt verbatim, followup reminder threshold arm,
+reviewer_instructions retrieval-guidance append,
+GuardianPolicyInstructions new/role/kind/markers/body with
+template-only placeholder substitution and JSON-format
+transcript instructions), model 3 (catalog min-priority with
+Rust min_by_key last-equal-minimum, low-effort preference,
+override/default/parent fallback arms), planned action 2
+(per-kind kind selection, MCP tool-descriptions none arm,
+elastic PlannedAction entry cap, for_mcp pretty/compact/
+arguments-preview admission ladder with EvidenceLimitExceeded
+wording), shadow metrics 8 (cohort start v2/v3 shared clock,
+preparation_failed abort/timeout/preparation arms, finish
+outcome/reason/elapsed mapping, report tags, drop cancellation,
+pair record with live/shadow ordering + v3_ready, scope_tag),
+context mode/policy 5 (labels, history-snapshot precedence,
+checkpoint compatibility, reuse-feature gate, parent-compaction
+legacy/independent none + reuse-unusable none + thread-owned
+unusable wording), evidence changes 4 (sequence, subscribe
+publish-receiver-publish, notify receiver-gated publish,
+send-if-modified monotonic publish), sender exchanges 1
+(local-only adjacency, assistant take, complete/incomplete
+rendering), session 2, review action 1 (WriteStdin approval_id
+freshness vs target item id), deadline 7 (root-evidence
+task-local scope/restore, from_timeout/is_elapsed/cap/wait,
+run_before_review_deadline deadline/work/cancel arms with a
+still-pending none).  Host effects (prepare_context,
+telemetry, checkpoint lookup, watch channel, task-local, clocks)
+enter as injected inputs; no platform arms,
+platform_verified = false.  Approximations in module header
+(opaque JSON projections, PathUri strings, effort spellings,
+explicit watch drop, select fairness, ASCII trim).  ococ
+overlap registered only: no ococ guardian reviewer
+prompt/shadow code.  Build: TMPDIR=~/workspace/.tmp-cache dune
+build -j2 --build-dir ~/workspace/.build-sandbox selftest exe
+green; selftest 369 checks, all pass (366 + 3 new).  No push
+(integrator).

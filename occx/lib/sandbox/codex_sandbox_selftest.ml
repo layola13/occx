@@ -9643,6 +9643,245 @@ let () =
          && String.sub text 0 1 = "a"
          && String.sub text (String.length text - 1) 1 = "b"));
 
+  check "round24 guardian approval json shapes pretty sort"
+    (let module M = Codex_guardian_reviewer_prompt_shadow_semantics in
+     let module A =
+       Codex_guardian_reviewer_request_evidence_semantics.Approval_request
+     in
+     let network =
+       A.Network_access
+         { id = "network-1"; turn_id = "turn-1"; environment_id = "local";
+           target = "https://example.com:443"; host = "example.com";
+           protocol =
+             Codex_guardian_reviewer_request_evidence_semantics.Https;
+           port = 443;
+           trigger =
+             Some
+               { A.call_id = "call-1"; tool_name = "shell";
+                 command = [ "curl"; "https://example.com" ];
+                 cwd = "C:\\repo";
+                 sandbox_permissions =
+                   Codex_guardian_reviewer_request_evidence_semantics
+                   .Use_default;
+                 additional_permissions = None;
+                 justification = Some "Fetch the release metadata.";
+                 tty = None } }
+     in
+     (match M.guardian_approval_request_to_json network with
+      | Ok value ->
+          M.json_to_string value
+          = "{\"tool\":\"network_access\",\"target\":\"https://example.com:443\",\"host\":\"example.com\",\"protocol\":\"https\",\"port\":443,\"trigger\":{\"callId\":\"call-1\",\"toolName\":\"shell\",\"command\":[\"curl\",\"https://example.com\"],\"cwd\":\"C:\\\\repo\",\"sandboxPermissions\":\"use_default\",\"justification\":\"Fetch the release metadata.\"},\"environment_id\":\"local\"}"
+      | Error _ -> false)
+     && (let mcp =
+           A.Mcp_tool_call
+             { id = "call-1"; server = "mcp_server";
+               tool_name = "browser_navigate";
+               arguments = Some "{\"url\":\"https://example.com\"}";
+               connector_id = None; connector_name = Some "Playwright";
+               connector_description = Some "desc";
+               connected_account_email = Some "owner@example.com";
+               tool_title = Some "Navigate"; tool_description = Some "td";
+               annotations =
+                 Some
+                   { A.destructive_hint = Some true; open_world_hint = None;
+                     read_only_hint = Some false };
+               prompt_permissions = None }
+         in
+         match M.format_guardian_action_pretty mcp with
+         | Ok pretty ->
+             (* descriptions dropped by action_for_review, keys sorted *)
+             not (String.contains pretty 'd' && false)
+             && (let rec contains hay needle i =
+                   i + String.length needle <= String.length hay
+                   && (String.sub hay i (String.length needle) = needle
+                      || contains hay needle (i + 1))
+                 in
+                 contains pretty "\"annotations\"" 0
+                 && not (contains pretty "tool_description" 0)
+                 && not (contains pretty "connector_description" 0)
+                 && contains pretty "\"destructive_hint\": true" 0)
+         | Error _ -> false)
+     && M.deepened_count = 49);
+
+  check "round24 guardian prompt model instructions planned"
+    (let module M = Codex_guardian_reviewer_prompt_shadow_semantics in
+     let sections = { M.transcript_entries = [ "a"; "b"; "c" ] } in
+     let offset, presentation, cursor =
+       M.select_transcript sections
+         (M.Transcript_delta
+            { M.parent_history_version = 7; transcript_entry_count = 2 })
+         7 "sess"
+     in
+     offset = 2
+     && presentation = M.Presentation_sync_delta "sess"
+     && cursor.M.transcript_entry_count = 3
+     && (let offset, presentation, _ =
+           M.select_transcript sections
+             (M.Transcript_delta
+                { M.parent_history_version = 6; transcript_entry_count = 2 })
+             7 "sess"
+         in
+         offset = 0 && presentation = M.Presentation_sync_full "sess")
+     && M.guardian_followup_review_reminder None
+        = "Use prior reviews as context, not binding precedent. Follow the \
+           Workspace Policy. If the user explicitly approves a previously \
+           rejected action after being informed of the concrete risks, set \
+           outcome to \"allow\" unless the policy explicitly disallows user \
+           overwrites in such cases."
+     && M.reviewer_instructions ~transcript_format:M.Format_line
+          ~tenant_policy_config:" tenant {{ extra_policy }} "
+          ~extra_policy:(Some " extra ")
+          ~policy_template:"T {{ tenant_policy_config }} E {{ extra_policy }}  \n"
+          ~output_contract:"OUT" ~retrieval_guidance:(Some "GUIDE")
+        = "T tenant {{ extra_policy }} E extra\n\nOUT\n\nGUIDE"
+     && (let model slug priority levels default override =
+           { M.model_slug = slug; model_priority = priority;
+             model_supported_reasoning_levels = levels;
+             model_default_reasoning_level = default;
+             model_auto_review_model_override = override }
+         in
+         let parent = model "parent" 5 [ "medium" ] (Some "medium") None in
+         let first = model "auto" 1 [ "low" ] (Some "high") None in
+         let last = model "auto" 1 [ "high" ] (Some "high") None in
+         let review, reviewer =
+           M.select_review_model ~parent_model:parent
+             ~parent_reasoning_effort:(Some "high")
+             ~default_review_model_id:"auto"
+             ~available_models:[ first; last ]
+         in
+         (* min_by_key keeps the LAST equal minimum: no low -> default *)
+         reviewer = Some last && review.M.review_model = "auto"
+         && review.M.review_reasoning_effort = Some "high"
+         && review.M.review_catalog_contains_auto_review
+         && (let review, reviewer =
+               M.select_review_model ~parent_model:parent
+                 ~parent_reasoning_effort:(Some "high")
+                 ~default_review_model_id:"auto" ~available_models:[]
+             in
+             reviewer = None && review.M.review_model = "parent"
+             && review.M.review_reasoning_effort = Some "high"))
+     && (let module A =
+           Codex_guardian_reviewer_request_evidence_semantics
+           .Approval_request
+         in
+         match
+           M.build_guardian_planned_action
+             (A.Network_access
+                { id = "n"; turn_id = "t"; environment_id = "local";
+                  target = "x"; host = "h";
+                  protocol =
+                    Codex_guardian_reviewer_request_evidence_semantics.Http;
+                  port = 80; trigger = None })
+             ~reason:None ~enclosing_invocation_id:None ~elastic:None
+         with
+         | Ok planned -> (
+             match planned.M.planned_kind with
+             | Codex_guardian_context_preparation.Pak_network
+                 { has_trigger = false; _ } ->
+                 true
+             | _ -> false)
+         | Error _ -> false));
+
+  check "round24 guardian shadow context evidence sender deadline"
+    (let module M = Codex_guardian_reviewer_prompt_shadow_semantics in
+     let events = ref [] in
+     let telemetry =
+       { M.telemetry_counter =
+           (fun name inc tags -> events := (name, inc, tags) :: !events);
+         telemetry_record_duration_ms =
+           (fun name ms tags ->
+             events := (name, ms, tags) :: !events) }
+     in
+     let samples =
+       M.cohort_sample_start ~telemetry
+         ~category:Codex_guardian_session.Scope_shell
+         ~shadow_variant:"v3" ~started_ms:1000
+     in
+     (match samples with
+      | [ v2; v3 ] ->
+          M.cohort_sample_finish v3
+            (M.Outcome_completed
+               Codex_guardian_reviewer_metrics_elicitation_semantics.Allow)
+            { M.analytics_verdict_validated_at_ms = Some 1200;
+              analytics_context_changed = true };
+          M.cohort_sample_finish v2
+            (M.Outcome_completed
+               Codex_guardian_reviewer_metrics_elicitation_semantics.Deny)
+            { M.analytics_verdict_validated_at_ms = Some 1500;
+              analytics_context_changed = false };
+          M.cohort_sample_drop v2;
+          true
+      | _ -> false)
+     && List.exists
+          (fun (name, _, tags) ->
+            name = "codex.guardian_v3.shadow.pair"
+            && List.assoc_opt "v3_ready" tags = Some "true"
+            && List.assoc_opt "v2_outcome" tags = Some "deny"
+            && List.assoc_opt "v3_outcome" tags = Some "allow")
+          !events
+     && M.guardian_context_mode_as_str M.Mode_thread_owned = "thread_owned"
+     && M.guardian_context_mode_from_history
+          ~uses_independent_review_history:true
+          ~uses_parent_context_for_review:true
+        = M.Mode_independent
+     && M.review_context_policy_parent_compaction
+          M.Policy_legacy_with_checkpoint_reuse
+          (Some
+             { M.checkpoint_compatible = false; checkpoint_usable = false;
+               checkpoint_item = "item" })
+        = Ok None
+     && (match
+           M.review_context_policy_parent_compaction M.Policy_thread_owned
+             (Some
+                { M.checkpoint_compatible = true;
+                  checkpoint_usable = false; checkpoint_item = "item" })
+         with
+         | Error msg ->
+             msg
+             = "parent compaction checkpoint is unusable for Guardian review"
+         | Ok _ -> false)
+     && (let changes = M.guardian_evidence_changes_create () in
+         let receiver = M.guardian_evidence_changes_subscribe changes in
+         M.guardian_evidence_changes_notify changes;
+         M.guardian_evidence_changes_notify changes;
+         !(receiver.M.receiver_latest) = 2
+         && M.guardian_evidence_changes_sequence changes = 2)
+     && (let msg text complete =
+           { M.retained_text = text; retained_complete = complete }
+         in
+         match
+           M.guardian_sender_exchanges
+             [ (M.Order_local, M.Retained_assistant_message (msg "q" true));
+               ( M.Order_inherited,
+                 M.Retained_user_message (msg "old" true) );
+               (M.Order_local, M.Retained_user_message (msg "yes" true));
+               (M.Order_local, M.Retained_user_message (msg "later" false)) ]
+         with
+         | [ first; second ] ->
+             first.M.exchange_user = Some "user: yes\n"
+             && first.M.exchange_assistant = Some "assistant: q\n"
+             && second.M.exchange_user = None
+             && second.M.exchange_assistant = None
+         | _ -> false)
+     && M.is_basic_session_source M.Source_internal_guardian
+     && M.prompt_cache_key_override_for_review_session
+          (M.Source_sub_agent_other "guardian") (Some "thread-1")
+        = Some "guardian:thread-1"
+     && (let token = M.cancellation_token_create () in
+         let inside =
+           M.with_root_evidence_limits
+             (Some (M.Deadline_at_ms 5000)) token (fun () ->
+               M.root_evidence_limits () <> None)
+         in
+         inside && M.root_evidence_limits () = None
+         && M.run_before_review_deadline (M.Deadline_at_ms 100) ~now_ms:100
+              ~external_cancel:(Some token) ~work_result:(Some "done")
+            = Some M.Session_timed_out
+         && M.run_before_review_deadline M.Deadline_unlimited ~now_ms:100
+              ~external_cancel:None ~work_result:None
+            = None));
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
