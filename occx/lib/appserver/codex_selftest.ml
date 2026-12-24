@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1578 && V.blocked_count = 1841
+     (V.consistent_count = 1628 && V.blocked_count = 1791
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -18542,6 +18542,354 @@ for line in sys.stdin:
             ~message:"disk" ())
            .Codex_appserver.Codex_rpc.code
          = -32603));
+
+  (* deepening round 29: account login/logout/refresh decision core *)
+  (let module A =
+     Codex_appserver.Codex_appserver_account_login_logout_refresh_semantics
+   in
+   check_eq "deepening29 modules transcribed" "7"
+     (string_of_int (List.length A.transcribed_modules));
+   check "auth mode wire and classification"
+     (A.auth_mode_wire A.Api_key = "apikey"
+     && A.api_auth_mode_wire A.Api_key = "apiKey"
+     && A.api_auth_mode_wire A.Bedrock_access_keys = "bedrockAccessKeys"
+     && A.has_chatgpt_account A.Chatgpt_auth_tokens
+     && not (A.has_chatgpt_account A.Bedrock_api_key)
+     && A.uses_codex_backend A.Personal_access_token
+     && not (A.uses_codex_backend A.Api_key));
+   check "login guards order and wording"
+     (A.provider_login_guard ~workload_identity:true
+        ~external_chatgpt_active:true ~forced:A.Forced_chatgpt
+        ~provider_name:"Amazon Bedrock login"
+      = Error A.configured_auth_owned_by_host_error
+     && A.provider_login_guard ~workload_identity:false
+          ~external_chatgpt_active:true ~forced:A.Forced_none
+          ~provider_name:"Amazon Bedrock login"
+        = Error A.external_auth_active_error
+     && A.provider_login_guard ~workload_identity:false
+          ~external_chatgpt_active:false ~forced:A.Forced_chatgpt
+          ~provider_name:"Amazon Bedrock login"
+        = Error
+            "Amazon Bedrock login is disabled. Use ChatGPT login \
+             instead."
+     && A.api_key_login_guard ~external_chatgpt_active:false
+          ~forced:A.Forced_chatgpt
+        = Error "API key login is disabled. Use ChatGPT login instead."
+     && A.chatgpt_login_guard ~external_chatgpt_active:false
+          ~forced:A.Forced_api
+        = Error "ChatGPT login is disabled. Use API key login instead."
+     && A.external_tokens_login_guard ~forced:A.Forced_api
+        = Error
+            "External ChatGPT auth is disabled. Use API key login \
+             instead.");
+   check "login notifications completed then updated, failure alone"
+     (A.login_notifications ~login_id:None ~success:true ~error:None
+        ~account_read_error:None ~auth_mode:(Some A.Api_key)
+        ~plan_type:None
+      = [
+          ( "account/login/completed",
+            None,
+            true,
+            None,
+            None,
+            None );
+          ("account/updated", None, true, None, Some "apiKey", None);
+        ]
+     && A.login_notifications ~login_id:(Some "l1") ~success:false
+          ~error:(Some "device auth failed with status 400")
+          ~account_read_error:None ~auth_mode:None ~plan_type:None
+        = [
+            ( "account/login/completed",
+              Some "l1",
+              false,
+              Some "device auth failed with status 400",
+              None,
+              None );
+          ]
+     && (match
+           A.login_notifications ~login_id:None ~success:true
+             ~error:None ~account_read_error:(Some "read failed")
+             ~auth_mode:(Some A.Chatgpt) ~plan_type:(Some "pro")
+         with
+        | (_, _, false, Some "read failed", _, _) :: _ -> true
+        | _ -> false));
+   check "same-owner refresh preserves login, owner change downgrades"
+     (A.chatgpt_completion_outcome ~success:true ~error:None
+        ~owner_changed:false
+      = (true, None)
+     && A.chatgpt_completion_outcome ~success:true ~error:None
+          ~owner_changed:true
+        = (false, Some "account changed before sign-in completed")
+     && A.routing_tokens_after_same_owner_refresh
+          ~stage:A.Refresh_during_routing ~delayed_is_routing:true
+        = [ "initial"; "refreshed" ]
+     && A.routing_tokens_after_same_owner_refresh
+          ~stage:A.Refresh_during_account_read_requirements
+          ~delayed_is_routing:false
+        = [ "refreshed" ]);
+   check "api key login plan and save failure"
+     (match
+        A.api_key_login_plan ~external_chatgpt_active:false
+          ~forced:A.Forced_none ~save_ok:true
+      with
+     | Ok steps ->
+         List.mem "persist_api_key" steps
+         && List.mem "notify_account_updated" steps
+     | Error _ -> false
+     && A.api_key_login_plan ~external_chatgpt_active:false
+          ~forced:A.Forced_none ~save_ok:false
+        = Error "failed to save api key");
+   check "bedrock credential validation and normalization"
+     (A.validate_bedrock_credentials (A.Bedrock_key "  ")
+      = Error "Amazon Bedrock API key must not be empty."
+     && A.validate_bedrock_credentials
+          (A.Bedrock_keys
+             {
+               access_key_id = " ";
+               secret_access_key = "s";
+               session_token = None;
+             })
+        = Error
+            "AWS access key ID and secret access key must not be \
+             empty."
+     && A.normalized_bedrock_credentials
+          (A.Bedrock_keys
+             {
+               access_key_id = " id ";
+               secret_access_key = " secret ";
+               session_token = Some "  ";
+             })
+        = A.Bedrock_keys
+            {
+              access_key_id = "id";
+              secret_access_key = "secret";
+              session_token = None;
+            }
+     && A.bedrock_auth_mode (A.Bedrock_key "k") = A.Bedrock_api_key);
+   check "bedrock provider settings region only for access keys"
+     (A.bedrock_provider_settings
+        ~credentials:(A.Bedrock_key "k") ~region:"us-west-2"
+      = [ ("aws.profile", None) ]
+     && A.bedrock_provider_settings
+          ~credentials:
+            (A.Bedrock_keys
+               {
+                 access_key_id = "i";
+                 secret_access_key = "s";
+                 session_token = None;
+               })
+          ~region:" us-west-2 "
+        = [ ("aws.profile", None); ("aws.region", Some "us-west-2") ]
+     && A.bedrock_provider_id_wire `Amazon_bedrock_runtime
+        = "amazon-bedrock-runtime");
+   check "bedrock session-flag override rejection and allowance"
+     (A.bedrock_override_check ~target_provider:"amazon-bedrock"
+        ~model_provider_override:(Some "mock_provider") ~aws_overrides:[]
+        ~credentials:(A.Bedrock_key "k")
+      = Error
+          "Cannot configure `model_provider`: Overridden by session \
+           flags"
+     && A.bedrock_override_check ~target_provider:"amazon-bedrock"
+          ~model_provider_override:(Some "amazon-bedrock")
+          ~aws_overrides:[] ~credentials:(A.Bedrock_key "k")
+        = Ok ()
+     && A.bedrock_override_check ~target_provider:"amazon-bedrock"
+          ~model_provider_override:None ~aws_overrides:[ "aws.region" ]
+          ~credentials:
+            (A.Bedrock_keys
+               {
+                 access_key_id = "i";
+                 secret_access_key = "s";
+                 session_token = None;
+               })
+        = Error
+            "Cannot configure \
+             `model_providers.amazon-bedrock.aws.region`: Overridden \
+             by session flags"
+     && A.bedrock_override_check ~target_provider:"amazon-bedrock"
+          ~model_provider_override:None ~aws_overrides:[ "aws.region" ]
+          ~credentials:(A.Bedrock_key "k")
+        = Ok ());
+   check "bedrock login plan order and persisted shape"
+     (match
+        A.bedrock_login_plan ~guard_ok:true ~credentials_ok:true
+          ~region_supported:true ~prepare_ok:true ~save_ok:true
+      with
+     | Ok steps ->
+         List.hd steps = "cancel_active_login"
+         && List.mem "commit_provider_config" steps
+         && List.mem "persist_bedrock_auth" steps
+     | Error _ -> false
+     && A.bedrock_login_plan ~guard_ok:true ~credentials_ok:false
+          ~region_supported:true ~prepare_ok:true ~save_ok:true
+        = Error `Credentials
+     && A.bedrock_persisted_auth_fields (A.Bedrock_key "k")
+        = [
+            "auth_mode=bedrockApiKey";
+            "OPENAI_API_KEY=null";
+            "bedrock_api_key";
+          ]
+     && A.bedrock_account_read ~managed:true
+        = (Some "amazonBedrock", true, false));
+   check "browser login options and outcome mapping"
+     (A.login_issuer ~override:(Some " https://issuer.example ")
+        ~default:"https://auth.openai.com"
+      = " https://issuer.example "
+     && A.login_issuer ~override:(Some "  ")
+          ~default:"https://auth.openai.com"
+        = "https://auth.openai.com"
+     && A.login_success_page ~hosted:true ~app_brand:None
+        = `Hosted ("https://chatgpt.com/codex/open-app", "codex")
+     && A.allowed_workspace_params [ "w1"; "w2" ]
+        = [ ("allowed_workspace_id", "w1"); ("allowed_workspace_id", "w2") ]
+     && A.browser_login_completion A.Browser_timeout
+        = (false, Some "Login timed out")
+     && A.browser_login_completion (A.Browser_callback_error "boom")
+        = (false, Some "Login server error: boom")
+     && A.clear_active_login ~active_id:(Some "a") ~attempt_id:"a"
+     && not (A.clear_active_login ~active_id:(Some "b") ~attempt_id:"a"));
+   check "device code start and completion decisions"
+     (A.device_code_start_error ~is_not_found:true ~message:"nope"
+      = (`Invalid_request, "nope")
+     && A.device_code_start_error ~is_not_found:false ~message:"boom"
+        = (`Internal_error, "failed to request device code: boom")
+     && A.device_login_completion A.Device_cancelled
+        = (false, Some "Login was not completed")
+     && A.device_login_completion
+          (A.Device_poll_error "device auth failed with status 400")
+        = (false, Some "device auth failed with status 400")
+     && A.device_verification_url "https://issuer.example"
+        = "https://issuer.example/codex/device");
+   check "cancel login and replacement decisions"
+     (A.cancel_login_decision ~id_parseable:false
+        ~enterprise_cancelled:false ~active_matches:true
+      = `Invalid_login_id
+     && A.cancel_login_decision ~id_parseable:true
+          ~enterprise_cancelled:true ~active_matches:false
+        = `Canceled
+     && A.cancel_login_decision ~id_parseable:true
+          ~enterprise_cancelled:false ~active_matches:false
+        = `Not_found
+     && A.invalid_login_id_error "xyz" = "invalid login id: xyz"
+     && A.login_replaces_active "chatgptAuthTokens"
+     && A.login_replaces_active "amazonBedrockAccessKeys"
+     && not (A.login_replaces_active "unknown"));
+   check "external tokens workspace check and in-memory plan"
+     (A.external_tokens_workspace_check
+        ~expected:(Some [ "w1"; "w2" ]) ~account_id:"w2"
+      = Ok ()
+     && A.external_tokens_workspace_check
+          ~expected:(Some [ "w1" ]) ~account_id:"w9"
+        = Error
+            "External auth must use one of workspace(s) [\"w1\"], but \
+             received \"w9\"."
+     && (match
+           A.external_tokens_login_plan ~forced:A.Forced_none
+             ~expected:None ~account_id:"w1"
+         with
+        | Ok steps ->
+            List.mem "set_external_auth_in_memory" steps
+            && not (List.mem "persist_api_key" steps)
+        | Error _ -> false));
+   check "refresh outcome external noop permanent transient"
+     (A.refresh_token_outcome ~external_active:true ~do_refresh:true
+        ~refresh_error:(Some (Some "reused"))
+      = A.Not_attempted_or_succeeded
+     && A.refresh_token_outcome ~external_active:false ~do_refresh:false
+          ~refresh_error:(Some (Some "reused"))
+        = A.Not_attempted_or_succeeded
+     && A.refresh_token_outcome ~external_active:false ~do_refresh:true
+          ~refresh_error:(Some None)
+        = A.Failed_transiently
+     && A.refresh_token_outcome ~external_active:false ~do_refresh:true
+          ~refresh_error:(Some (Some "refresh_token_reused"))
+        = A.Failed_permanently
+     && not
+          (A.account_read_after_refresh ~outcome:A.Failed_permanently
+             ~has_chatgpt_account:true)
+     && A.account_read_after_refresh ~outcome:A.Failed_transiently
+          ~has_chatgpt_account:true
+     && A.config_for_account_read ~reload_ok:false = `Startup
+     && A.config_for_account_read ~reload_ok:true = `Latest);
+   check "external refresh on unauthorized turn outcomes"
+     (A.external_refresh_reason = "unauthorized"
+     && A.external_refresh_turn_outcome A.Refresh_ok_same_workspace
+        = `Turn_completed
+     && A.external_refresh_turn_outcome A.Refresh_rpc_error
+        = `Turn_failed
+     && A.external_refresh_turn_outcome A.Refresh_workspace_mismatch
+        = `Turn_failed
+     && A.external_refresh_turn_outcome A.Refresh_invalid_token
+        = `Turn_failed
+     && A.model_requests_after_refresh ~path:`Responses = 2
+     && A.model_requests_after_refresh ~path:`Discovery = 1);
+   check "chatgpt account read shape"
+     (A.chatgpt_account_read ~email:(Some "user@example.com")
+        ~plan_type:(Some "pro") ~user_id:(Some "user-123")
+        ~requires_openai_auth:true
+      = ( Some "chatgpt",
+          Some "user@example.com",
+          Some "pro",
+          Some "user-123",
+          true )
+     && A.account_updated_payload ~auth_mode:None ~plan_type:None
+        = (None, None, None));
+   check "logout plan reload tolerance and enterprise cleanup"
+     ((match A.logout_plan ~workload_identity:false with
+      | Ok steps ->
+          List.hd steps = "cancel_active_login"
+          && List.mem "notify_account_updated" steps
+      | Error _ -> false)
+     && A.logout_plan ~workload_identity:true
+        = Error A.configured_auth_owned_by_host_error
+     && A.logout_reload_decision ~auth_reload_ok:false
+          ~config_reload_ok:true
+        = `Fail_internal_keep_auth
+     && A.logout_reload_decision ~auth_reload_ok:true
+          ~config_reload_ok:false
+        = `Proceed_fallback_config
+     && A.logout_failed_error "boom" = "logout failed: boom"
+     && A.enterprise_cleanup_outcome ~primary_removed:true
+          ~cleanup_ok:false
+     && A.sort_dedupe_lock_names [ "b"; "a"; "b" ] = [ "a"; "b" ]
+     && A.enterprise_logout_key_present ~has_scope:true
+          ~config_loaded:true ~has_profile:true
+     && not
+          (A.enterprise_logout_key_present ~has_scope:true
+             ~config_loaded:false ~has_profile:true));
+   check "bedrock logout config clearing and changed provider"
+     (A.bedrock_config_paths_to_clear ~provider_is_bedrock:true
+        ~provider_id:"amazon-bedrock-runtime"
+      = [
+          "model_provider";
+          "model";
+          "model_providers.amazon-bedrock-runtime.aws";
+        ]
+     && A.bedrock_config_paths_to_clear ~provider_is_bedrock:false
+          ~provider_id:"amazon-bedrock"
+        = []
+     && A.clear_bedrock_retry ~first_error_is_version_conflict:true
+          ~already_retried:false
+     && not
+          (A.clear_bedrock_retry ~first_error_is_version_conflict:true
+             ~already_retried:true)
+     && A.logout_preserves_changed_provider
+          ~current_provider_is_bedrock:false);
+   check "startup requirements load stage"
+     (not (A.startup_fetches_cloud A.Local_auth_before_cloud)
+     && A.startup_fetches_cloud A.Local_mxc_after_cloud_selection
+     && A.startup_outcome ~stage:A.Local_auth_before_cloud
+          ~on_windows:true ~mxc_available:false
+        = `Initialize_account_none
+     && A.startup_outcome ~stage:A.Cloud_mxc_without_default_recovery
+          ~on_windows:true ~mxc_available:true
+        = `Exit_failure
+     && A.startup_outcome ~stage:A.Cloud_mxc_without_default_recovery
+          ~on_windows:false ~mxc_available:false
+        = `Initialize
+     && A.startup_outcome ~stage:A.Local_mxc_after_cloud_selection
+          ~on_windows:true ~mxc_available:true
+        = `Initialize));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

@@ -5677,3 +5677,54 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 17 new deepening28 pins; full appserver selftest
   739 checks, 0 failures (dune -j 2, separate build dir under
   TMPDIR due to concurrent track builds).
+
+### Completeness deepening round 29 (account login/logout/refresh; appserver round28 dispatch)
+
+- New `codex_appserver_account_login_logout_refresh_semantics.ml`
+  (656 lines): executable decision core for all 50 blocked
+  `app-server/tests/suite/v2/account.rs` entries: auth-mode wire/
+  classification; login guard order (workload identity > external
+  auth > forced method) with verbatim wordings; login completion
+  notifications (completed then account/updated on success,
+  completed only on failure, post-login read failure downgrade,
+  owner-change downgrade vs same-owner refresh preservation across
+  routing/requirements/account-read stages); api-key login plan;
+  bedrock credential validation/normalization, provider settings
+  (aws.profile cleared, aws.region only for access keys),
+  session-flag override rejection/allowance, credential_export
+  rejection, login plan order and persisted auth shape; browser
+  login issuer/success-page/workspace params and outcome mapping;
+  device-code start-error mapping and completion outcomes; cancel
+  decisions and login replacement; external-token workspace check
+  and in-memory-only plan; refresh outcomes (external noop,
+  permanent vs transient, account omission, startup-config
+  fallback); external refresh on 401 (reason, single retry,
+  responses/discovery request counts, error/mismatch/invalid-token
+  turn failure); logout plan, auth-reload requirement vs
+  config-reload tolerance, enterprise cleanup ordering/lock
+  dedupe, bedrock config clearing paths with one version-conflict
+  retry and changed-provider preservation; startup requirements
+  load-stage decisions. Live login server, token endpoint,
+  credential store/keyring, enterprise IdP cleanup and cloud
+  bundle fetch stay behind these decisions.
+- Production deviations fixed in
+  `codex_appserver_account_marketplace_processors.ml`: login
+  success emitted only account/login/completed (now also
+  account/updated with authMode/planType, upstream order);
+  chatgptAuthTokens persisted external tokens to auth.json (now
+  in-memory only, never persisted); amazonBedrock{,AccessKeys}
+  login persisted nothing (now writes trimmed bedrock auth
+  replacing primary auth, blank session token dropped, save
+  failure internal with upstream wording). Also fixed
+  workspace-mismatch error wording in
+  `codex_appserver_permissions_history_account_semantics.ml` to
+  the upstream "External auth must use one of workspace(s) ..."
+  form.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,578 consistent / 1,841 blocked -> 1,628 consistent / 1,791
+  blocked (50 entries blocked -> consistent, 0 real differences).
+- Selftest: 20 new deepening29 pins; full appserver selftest
+  759 checks, 0 failures (dune -j 2, separate build dir under
+  TMPDIR due to concurrent track builds).

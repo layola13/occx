@@ -1376,7 +1376,9 @@ let login_external_auth_active_error =
     "External auth is active. Use account/login/start (chatgptAuthTokens) \
      to update it or account/logout to clear it."
 
-let login_success_notifications login_id =
+(* Upstream send_account_login_notifications: login/completed then
+   account/updated (current auth mode/plan, reason null). *)
+let login_success_notifications ?auth_mode ?plan_type login_id =
   [
     ( "account/login/completed",
       J.Object
@@ -1385,6 +1387,13 @@ let login_success_notifications login_id =
           ("success", J.Bool true);
           ("error", J.Null);
           ("onboardingEntrypoint", J.Null);
+        ] );
+    ( "account/updated",
+      J.Object
+        [
+          ("reason", J.Null);
+          ("authMode", J.opt_string auth_mode);
+          ("planType", J.opt_string plan_type);
         ] );
   ]
 
@@ -1458,7 +1467,7 @@ let login_start env state params =
                 (J.Object [ ("OPENAI_API_KEY", J.String api_key) ]);
               with_notify
                 (ok (J.Object [ ("type", J.String "apiKey") ]))
-                (login_success_notifications None)
+                (login_success_notifications ~auth_mode:"apiKey" None)
             with exn ->
               no_notify
                 (internal
@@ -1518,26 +1527,16 @@ let login_start env state params =
       match (str params "accessToken", str params "chatgptAccountId") with
       | None, _ -> no_notify (missing "accessToken")
       | _, None -> no_notify (missing "chatgptAccountId")
-      | Some access_token, Some account_id ->
+      | Some _access_token, Some _account_id ->
+          (* External auth is held in memory only upstream
+             (set_external_auth); never persisted to auth.json.
+             Starting it cancels any active login. *)
           state.active_login_id <- None;
           state.external_auth_active <- true;
-          (try
-             write_auth_json env.codex_home
-               (J.Object
-                  [
-                    ("auth_mode", J.String "chatgpt");
-                    ("OPENAI_API_KEY", J.Null);
-                    ( "tokens",
-                      J.Object
-                        [
-                          ("access_token", J.String access_token);
-                          ("account_id", J.String account_id);
-                        ] );
-                  ])
-           with _ -> ());
           with_notify
             (ok (J.Object [ ("type", J.String "chatgptAuthTokens") ]))
-            (login_success_notifications None))
+            (login_success_notifications ~auth_mode:"chatgptAuthTokens"
+               ?plan_type:(str params "chatgptPlanType") None))
   | Some ("amazonBedrock" | "amazonBedrockAccessKeys" as kind) -> (
       if state.external_auth_active then
         no_notify login_external_auth_active_error
@@ -1576,9 +1575,76 @@ let login_start env state params =
                           region))
                 else begin
                   state.active_login_id <- None;
-                  with_notify
-                    (ok (J.Object [ ("type", J.String "amazonBedrock") ]))
-                    (login_success_notifications None)
+                  (* Persist bedrock auth replacing primary auth,
+                     credentials trimmed, blank session token
+                     dropped. *)
+                  let auth_mode, auth_json =
+                    if kind = "amazonBedrock" then
+                      ( "bedrockApiKey",
+                        J.Object
+                          [
+                            ("auth_mode", J.String "bedrockApiKey");
+                            ("OPENAI_API_KEY", J.Null);
+                            ( "bedrock_api_key",
+                              J.Object
+                                [
+                                  ( "api_key",
+                                    J.String
+                                      (String.trim
+                                         (Option.value
+                                            (str params "apiKey")
+                                            ~default:"")) );
+                                  ("region", J.String region);
+                                ] );
+                          ] )
+                    else
+                      let session_token =
+                        match str params "sessionToken" with
+                        | Some token when nonblank token ->
+                            [
+                              ( "session_token",
+                                J.String (String.trim token) );
+                            ]
+                        | _ -> []
+                      in
+                      ( "bedrockAccessKeys",
+                        J.Object
+                          [
+                            ("auth_mode", J.String "bedrockAccessKeys");
+                            ("OPENAI_API_KEY", J.Null);
+                            ( "bedrock_access_keys",
+                              J.Object
+                                ([
+                                   ( "access_key_id",
+                                     J.String
+                                       (String.trim
+                                          (Option.value
+                                             (str params "accessKeyId")
+                                             ~default:"")) );
+                                   ( "secret_access_key",
+                                     J.String
+                                       (String.trim
+                                          (Option.value
+                                             (str params
+                                                "secretAccessKey")
+                                             ~default:"")) );
+                                 ]
+                                @ session_token) );
+                          ] )
+                  in
+                  try
+                    write_auth_json env.codex_home auth_json;
+                    with_notify
+                      (ok
+                         (J.Object
+                            [ ("type", J.String "amazonBedrock") ]))
+                      (login_success_notifications ~auth_mode None)
+                  with exn ->
+                    no_notify
+                      (internal
+                         (Printf.sprintf
+                            "failed to save Amazon Bedrock auth: %s"
+                            (Printexc.to_string exn)))
                 end))
   | Some other ->
       no_notify

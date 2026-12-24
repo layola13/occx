@@ -4240,9 +4240,9 @@ module Account_processor = struct
      workspace check, then set external auth. *)
   let workspace_mismatch_error expected actual =
     Printf.sprintf
-      "chatgpt account id %s does not match the expected workspace \
-       %s"
-      actual expected
+      "External auth must use one of workspace(s) [%S], but received \
+       %S."
+      expected actual
 
   (* Login completion notification payload; success is downgraded
      when the post-login account read fails or the auth owner

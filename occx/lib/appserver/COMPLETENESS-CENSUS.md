@@ -346,3 +346,13 @@ blocked plugin_read.rs onboarding entries; generic-note modules
 stay 0, all 300 inventory modules stay Partial, census verdicts
 advance 1,522 consistent / 1,897 blocked -> 1,578 consistent /
 1,841 blocked (56 blocked -> consistent, 0 real differences).
+Deepening round 29 (account login/logout/refresh): executable
+guard/notification/bedrock-login/browser-device/external-token/
+refresh/logout/startup-stage decision core in
+`codex_appserver_account_login_logout_refresh_semantics.ml`,
+covering all 50 blocked account.rs entries (live login server,
+token endpoint, credential store and enterprise IdP cleanup stay
+behind the decisions); generic-note modules stay 0, all 300
+inventory modules stay Partial, census verdicts advance 1,578
+consistent / 1,841 blocked -> 1,628 consistent / 1,791 blocked
+(50 blocked -> consistent, 0 real differences).
