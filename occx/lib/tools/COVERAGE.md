@@ -1,5 +1,51 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 11 (2026-12-24, tools line):
+registry-only shallow surface, next layer.  Word-boundary
+census (CamelCase or acronym-aware snake_case token;
+registry/selftest excluded; test files, *_tests mods,
+cfg(test) mods and bin test servers excluded) over the 18
+owning crates: private struct/enum 173 absent (struct 140,
+enum 33) plus pub/pub-restricted leftovers 18 (pub struct
+6, pub fn 2, pub(crate) fn 9, pub(crate) const 1).  This
+round bodies all 191 occurrences:
+- codex_private_struct_enum_surface_semantics.ml (1,866):
+  core/tools 66 (executed-call recorder/retained state,
+  network-approval attribution state, registry pub(crate)
+  registration machine incl. RESERVED_EXTERNAL_TOOL_NAMES,
+  reserved/duplicate collision rules, mcp/deferred
+  namespaces, dispatch admission; handler arg/output
+  shapes with serde aliases, deny_unknown_fields, flatten
+  and skip-None wire order; multi-agent v1/v2 args),
+  core/unified_exec 6, tools 2 (OutputSchemaStorage,
+  log_payload), codex-mcp 39 (agent-plugin tagged server,
+  connection view/pool slot states, elicitation guards,
+  EMA leases/receipts, plugin file untagged shape, startup
+  params, catalog cache identity, trusted-access wire
+  enums), rmcp-client 34 (auth-status check, EMA metadata
+  flatten, OAuth resource untagged, headers cache epochs,
+  stdio transport variants, keyring-load fallback classes,
+  callback guard/result, unix/windows terminators, poll
+  schedule, verification request params), apply-patch 3
+  (ParseMode lenient heredoc strip, streaming state),
+  file-system 2, file-search 3, file-watcher 3,
+  exec-server-protocol 1 (bounded value seed), code-mode
+  6, code-mode-host 4, code-mode-protocol 2 (exec pragma
+  deny-unknown, schema renderer budgets), code-mode-
+  runtime 6 (cell context, retained/head-tail output),
+  shell-command 4, execpolicy 2, git-utils 3, ext/goal 5
+  (accounting inner/turn/wall-clock, runtime inner,
+  update-goal args).
+Remaining after this round by this census: private
+struct/enum 0, pub 0, pub-restricted 0, private fn 627
+(629 before; 2 incidental).  Note: this census does not
+reproduce the round-10 ledger's struct/enum 187 / fn
+1,166 (it finds 173 / 629 entering the round); the
+difference is registered here, not silently absorbed --
+the fn layer is the only remaining private layer either
+way.  ococ overlap: registered only, no replacement.
+Selftest +8 checks.
+
 Completeness deepening round 10 (2026-12-24, tools line):
 registry-only shallow surface, next layer.  Corrected
 word-boundary census (SCREAMING_SNAKE consts lower-cased,

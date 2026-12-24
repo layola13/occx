@@ -12484,6 +12484,198 @@ let () =
      && Priv.Metadata_batch.max_concurrent_probes = 256)
 
 
+(* ---- completeness deepening round 11: private
+   struct/enum layer + pub/pub(crate) leftovers ---- *)
+module Privse = Codex_tools.Codex_private_struct_enum_surface_semantics
+
+let () =
+  check "privse11 counts + code-mode result json skip-none"
+    (Privse.bodied_occurrences = 191
+     && Privse.Json.to_string
+          (Privse.unified_exec_code_mode_result_to_json
+             { Privse.uecmr_chunk_id = None;
+               uecmr_wall_time_seconds = 1.5;
+               uecmr_exit_code = Some 0;
+               uecmr_session_id = None;
+               uecmr_original_token_count = None;
+               uecmr_output = "hi" })
+        = "{\"wall_time_seconds\":1.5,\"exit_code\":0,\"output\":\"hi\"}"
+     && Privse.reserved_external_tool_names
+        = [ "exec_command"; "shell_command" ]);
+  check "privse11 retained bodies + recorder + attribution"
+    (let bodies = Privse.retained_result_bodies_default () in
+     Privse.retained_result_bodies_insert bodies ~id:"a" ~size:10 "x";
+     Privse.retained_result_bodies_insert bodies ~id:"b" ~size:5 "y";
+     bodies.Privse.rrb_bytes = 15
+     && (Privse.retained_result_bodies_remove bodies ~id:"a" ~size:10;
+         bodies.Privse.rrb_bytes = 5)
+     && Privse.active_network_approval_attribution_of_calls []
+        = Privse.Attribution_none
+     && Privse.active_network_approval_attribution_of_calls [ 1 ]
+        = Privse.Attribution_single 1
+     && Privse.active_network_approval_attribution_of_calls [ 1; 2 ]
+        = Privse.Attribution_ambiguous);
+  check "privse11 registry trusted/external/collision/namespaces"
+    (let errors = ref [] in
+     let registry =
+       Privse.private_tool_registry_create
+         ~policy_allows:(fun _ -> true)
+         ~error_or_panic:(fun message -> errors := message :: !errors)
+     in
+     let tool = ref "" in
+     Privse.register_trusted_with_exposure registry
+       ~tool_name:(None, "exec_command")
+       ~prepare:(fun () -> tool)
+       ~set_native_review:(fun _ _ -> ())
+       ~set_trusted:(fun _ _ -> ());
+     Privse.register_trusted_with_exposure registry
+       ~tool_name:(None, "exec_command")
+       ~prepare:(fun () -> tool)
+       ~set_native_review:(fun _ _ -> ())
+       ~set_trusted:(fun _ _ -> ());
+     !errors = [ "tool exec_command already registered" ]
+     && not
+          (Privse.register_external registry
+             ~tool_name:(None, "shell_command") ~exposure:"direct"
+             ~prepare:(fun () -> tool))
+     && registry.Privse.ptr_first_collision = None
+     && Privse.register_external registry
+          ~tool_name:(Some "mcp__srv", "tool") ~exposure:"deferred"
+          ~prepare:(fun () -> tool)
+     && not
+          (Privse.register_external registry
+             ~tool_name:(Some "mcp__srv", "tool")
+             ~exposure:"deferred" ~prepare:(fun () -> tool))
+     && registry.Privse.ptr_first_collision
+        = Some (Some "mcp__srv", "tool")
+     && Privse.mcp_namespaces registry
+          ~mcp_server_name:(fun _ -> Some "srv")
+        = [ ("srv", "mcp__srv") ]
+     && Privse.deferred_tool_namespaces registry
+          ~is_deferred:(fun _ -> true)
+          ~namespace_description:(fun _ -> "desc")
+        = [ ("mcp__srv", "desc") ]);
+  check "privse11 handler args aliases + deny-unknown + defaults"
+    (Privse.exec_wait_args_of_json
+       (Privse.Json.Object [ ("cell_id", Privse.Json.String "c1") ])
+     = Ok
+         { Privse.ewa_cell_id = "c1";
+           ewa_yield_time_ms = 10_000;
+           ewa_max_tokens = None;
+           ewa_terminate = false }
+     && Privse.recommended_plugin_install_args_of_json
+          (Privse.Json.Object
+             [ ("tool_id", Privse.Json.String "p");
+               ("suggest_reason", Privse.Json.String "why") ])
+        = Ok
+            { Privse.rpia_plugin_id = "p";
+              rpia_suggest_reason = "why" }
+     && (Privse.request_permissions_environment_args_of_json
+           (Privse.Json.Object
+              [ ("environmentId", Privse.Json.String "e1") ]))
+          .Privse.rpea_environment_id
+        = Some "e1"
+     && Privse.list_agent_models_args_of_json
+          (Privse.Json.Object [ ("x", Privse.Json.Int 1) ])
+        = Error "unknown field `x`"
+     && Privse.log_payload
+          (Privse.Payload_tool_search { tpl_query = "q" })
+        = "q");
+  check "privse11 mcp plugin file + trusted access + guards"
+    (Privse.agent_plugin_mcp_server_type_tag
+       (Privse.Agent_plugin_sse
+          { apms_sse_url = "u"; apms_sse_headers = None })
+     = "sse"
+     && (match
+           Privse.plugin_mcp_file_of_json
+             (Privse.Json.Object
+                [ ( "mcpServers",
+                    Privse.Json.Object
+                      [ ("s", Privse.Json.Object []) ] ) ])
+         with
+         | Privse.Plugin_mcp_servers_object file ->
+             List.length file.Privse.pmsf_mcp_servers = 1
+         | Privse.Plugin_mcp_server_map _ -> false)
+     && Privse.trusted_access_level_of_string "tac2" = Some Privse.Tac2
+     && Privse.verified_access_state_to_string Privse.Verified_active
+        = "active"
+     && (let pending = ref false in
+         let guard =
+           { Privse.mrg_pending = pending; mrg_claimed = false }
+         in
+         Privse.mcp_reconnect_guard_claim guard
+         && !pending
+         && (Privse.mcp_reconnect_guard_drop guard;
+             not !pending)));
+  check "privse11 rmcp oauth resource + keyring fallback + params"
+    (Privse.oauth_resource_to_list
+       (match
+          Privse.oauth_resource_of_json
+            (Privse.Json.Array [ Privse.Json.String "a" ])
+        with
+        | Some resource -> resource
+        | None -> Privse.OAuth_resource_single "bad")
+     = [ "a" ]
+     && not
+          (Privse.oauth_keyring_load_error_allows_fallback
+             (Privse.Keyring_store_lock "locked"))
+     && Privse.oauth_keyring_load_error_allows_fallback
+          (Privse.Keyring_backend "down")
+     && Privse.host_identity_of_json (Privse.Json.Object [])
+        = { Privse.hi_pid = 0; hi_creation_time = "" }
+     && (match
+           Privse.request_params_of_json
+             (Privse.Json.Object
+                [ ("mode", Privse.Json.String "m");
+                  ("title", Privse.Json.String "t");
+                  ("description", Privse.Json.String "d");
+                  ("challenge", Privse.Json.String "c");
+                  ("extra", Privse.Json.Int 1) ])
+         with
+         | Error _ -> true
+         | Ok _ -> false)
+     && Privse.poll_schedule_delay_ms
+          { Privse.psch_server_ms = Some 250; psch_fallback_ms = 100 }
+        = 250);
+  check "privse11 apply-patch lenient + wire fs + bounded seed"
+    (Privse.parse_mode_normalize Privse.Parse_lenient
+       "<<'EOF'\n*** Begin Patch\nEOF\n"
+     = "*** Begin Patch"
+     && Privse.parse_mode_normalize Privse.Parse_strict "<<'EOF'\nx\nEOF\n"
+        = "<<'EOF'\nx\nEOF\n"
+     && Privse.Json.to_string
+          (Privse.wire_file_system_policy_context_to_json
+             { Privse.wfspc_cwd = None;
+               wfspc_workspace_roots = [ "/w" ] })
+        = "{\"workspaceRoots\":[\"/w\"]}"
+     && (let seed = { Privse.bvs_remaining = ref 1 } in
+         Privse.bounded_value_seed_consume seed
+         && not (Privse.bounded_value_seed_consume seed)));
+  check "privse11 code-mode pragma + ps ids + ownership drop"
+    (Privse.code_mode_exec_pragma_of_json
+       (Privse.Json.Object [ ("yield_time_ms", Privse.Json.Int 5) ])
+     = Ok
+         { Privse.cmep_yield_time_ms = Some 5;
+           cmep_max_output_tokens = None }
+     && (match
+           Privse.code_mode_exec_pragma_of_json
+             (Privse.Json.Object [ ("nope", Privse.Json.Int 1) ])
+         with
+         | Error _ -> true
+         | Ok _ -> false)
+     && (let released = ref 0 in
+         let ownership =
+           { Privse.eo_session = "s";
+             eo_execution_id = "e";
+             eo_armed = true }
+         in
+         Privse.execution_ownership_drop ownership
+           ~release:(fun _ _ -> incr released);
+         Privse.execution_ownership_drop ownership
+           ~release:(fun _ _ -> incr released);
+         !released = 1))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

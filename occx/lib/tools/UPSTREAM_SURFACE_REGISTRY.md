@@ -169,3 +169,14 @@ codex_private_const_type_surface_semantics (120);
 pub and pub-restricted absent are now 0, private
 const/static/type/mod/macro absent 0.  Remaining
 private non-test: struct/enum 187, fn 1,166.
+
+Deepening round 11 (2026-12-24): word-boundary census
+finds the private struct/enum layer at 173 absent
+(struct 140, enum 33) plus 18 pub/pub-restricted
+leftovers.  Round 11 bodies all 191 in
+codex_private_struct_enum_surface_semantics; private
+struct/enum, pub and pub-restricted absent are now 0.
+Remaining private non-test layer: fn 627 by this census
+(round-10 ledger said struct/enum 187 / fn 1,166
+entering the round; denominator difference registered
+in COVERAGE.md).

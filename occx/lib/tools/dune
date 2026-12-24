@@ -177,7 +177,8 @@
   codex_core_tools_type_surface_semantics
   codex_mcp_type_surface_semantics
   codex_rmcp_goal_type_surface_semantics
-  codex_private_const_type_surface_semantics)
+  codex_private_const_type_surface_semantics
+  codex_private_struct_enum_surface_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
