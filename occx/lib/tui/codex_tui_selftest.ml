@@ -3142,6 +3142,150 @@ let () =
      && R.max_recent_chunks = 3
      && R.popup_height = 17
      && R.is_unified_exec_source "unified_exec_startup");
+  check "body composer reconnect mentions surface"
+    (let module C = Codex_composer_reconnect_mentions_surface in
+     C.is_handoff C.Draft_handoff
+     && not (C.is_handoff C.Disconnected)
+     && C.choices "goal" ~member_usage_hidden:false
+        = [ "clear"; "edit"; "pause"; "resume" ]
+     && C.probe = "__codex_completion_probe__"
+     && C.dollar_query_kind ~is_common_env_var:(fun s -> s = "HOME")
+          "HOME"
+        = C.Shell_variable
+     && C.dollar_query_kind ~is_common_env_var:(fun _ -> false) "1a"
+        = C.Ambiguous_shell_parameter
+     && C.plugin_mention_name ~is_common_env_var:(fun _ -> false)
+          "my-plugin" "My Plugin"
+        = "My-Plugin"
+     && C.empty_message C.file_search_default = "no matches"
+     && C.mentions_calculate_required_height 80 = 17);
+  check "body terminal palette stderr alternate surface"
+    (let module T = Codex_terminal_palette_stderr_alternate_surface in
+     T.rgb_color (1, 2, 3) = T.Rgb (1, 2, 3)
+     && T.xterm_fixed_color 16 = Some (0, 0, 0)
+     && T.xterm_fixed_color 231 = Some (255, 255, 255)
+     && T.xterm_fixed_color 255 = Some (238, 238, 238)
+     && T.default_color_query = "\x1b]10;?\x1b\\\x1b]11;?\x1b\\"
+     && T.enable_pointer_capture_ansi
+        = "\x1b[?1000h\x1b[?1002h\x1b[?1003h"
+     && T.set_status_ansi ~id:None
+          ~status:(T.Blocked T.Permission) ~iterm_detail:""
+          ~emit_iterm_status:false
+        = "\x1b]7501;state=blocked:app=codex:kind=permission\x1b\\"
+     && T.iterm_indicator T.Working = "#ff9500");
+  check "body pets catalog preview protocol surface"
+    (let module P = Codex_pets_catalog_preview_protocol_surface in
+     P.spritesheet_width = 1536 && P.spritesheet_height = 1872
+     && List.length P.builtin_pets = 8
+     && (match P.builtin_pet "dewey" with
+         | Some pet -> pet.P.display_name = "Dewey"
+         | None -> false)
+     && P.protocol_selection_of_string "sixel" = Ok P.Sixel
+     && P.kitty_delete_image ~wrap:(fun s -> s) 7
+        = "\x1b_Ga=d,d=I,i=7,q=2;\x1b\\"
+     && P.sixel_cache_path ~cache_dir:"/c" ~stem:"f" ~height_px:40
+        = "/c/f_h40_v2.six"
+     && P.preview_desired_height 80 = 4);
+  check "body recap inline visualization surface"
+    (let module R = Codex_recap_inline_visualization_surface in
+     R.year = 2026
+     && R.in_season ~day_year:2026 ~day_month:12
+     && R.in_season ~day_year:2027 ~day_month:1
+     && not (R.in_season ~day_year:2027 ~day_month:2)
+     && R.animation_image_id = 0xC0E0
+     && R.lightness (10, 20, 30) = 150
+     && (R.quadrant [| (0, 0, 0); (0, 0, 0); (0, 0, 0); (0, 0, 0) |]).R.mask
+        = 0
+     && R.max_fragment_bytes = 2 * 1024 * 1024
+     && R.parse_directive_file "::codex-inline-vis{file=\"a.html\"}"
+          ~json_path:None
+        = Some "a.html");
+  check "body app event link provider surface"
+    (let module A = Codex_app_event_link_provider_surface in
+     A.server_notification_thread_target ~kind:"Warning"
+       ~thread_id:None ~parse_thread_id:(fun s -> Some s)
+     = A.Global
+     && A.server_notification_thread_target
+          ~kind:"McpServerStatusUpdated" ~thread_id:None
+          ~parse_thread_id:(fun s -> Some s)
+        = A.App_scoped
+     && A.loading_view = "model_provider_loading"
+     && A.create_custom_provider = "Create a custom provider or gateway"
+     && A.provider_field_absent "variable" = "None");
+  check "body app terminal resume star statusline surface"
+    (let module S = Codex_app_terminal_resume_star_statusline_surface in
+     S.max_report_bytes = 2048
+     && S.uses_default_home ~codex_home:"/home/u/.codex"
+          ~user_home:"/home/u" ~canonical_default:None
+     && S.star_width = 60 && S.star_height = 15 && S.star = 41
+     && S.glyphs "gpt-5.2-codex" = Some [ 5; 10; 2 ]
+     && S.glyphs "other" = None
+     && S.picker = "statusline-providers"
+     && S.discovery_failure_reason `Timed_out
+        = "no result by the 5-second discovery deadline");
+  check "body bottom async questions verification surface"
+    (let module B = Codex_bottom_async_questions_verification_surface in
+     B.other_selected ~has_options:true ~selected:(Some 3)
+       ~options_len:3
+     && B.other_prefix_width ~options_len:3 ~width:40 = 5
+     && B.desired_spacers_between_sections = 2
+     && List.length
+          (B.user_verification_options ~approve_shortcuts:[]
+             ~cancel_shortcuts:[])
+        = 2
+     && B.waiting_title = "Waiting for verification\xe2\x80\xa6"
+     && (match B.rate_limit_preview_copy "5h 42% left" with
+         | Some copy -> copy.B.copy_name = "five-hour-limit"
+         | None -> false));
+  check "body chatwidget config image transcript surface"
+    (let module C = Codex_chatwidget_config_image_transcript_surface in
+     C.reasoning_summary_unavailable
+     = "Reasoning summary is unavailable."
+     && C.max_image_bytes = 32 * 1024 * 1024
+     && C.prepare_image_budget ~remote_bytes:0 ~file_sizes:[ 10 ]
+          ~inline_lengths:[ 16 ]
+        = Ok (C.max_image_bytes - 16)
+     && C.has_undispatched_input [ ("a", None) ]
+     && not (C.has_undispatched_input [ ("a", Some "a") ])
+     && C.transcript_state_default.C.response_order = 0);
+  check "body windows sandbox pipe snapshot surface"
+    (let module W = Codex_windows_sandbox_pipe_snapshot_surface in
+     W.elevated_windows_sandbox_setup_required
+       ~requires_elevated:true ~host_is_local:true
+       ~elevated_setup_complete:false
+     && List.length
+          (W.enable_prompt_items ~allow_elevated:true
+             ~allow_unelevated:true)
+        = 3
+     && W.timeout_io_error = "timed out waiting for IDE context"
+     && W.remaining_timeout_ms ~now_ms:100 ~deadline_ms:100 = 0
+     && W.snapshot_source ~selection_present:false ~held_present:true
+        = `Held_reading);
+  check "body analytics report sections client surface"
+    (let module A = Codex_analytics_report_sections_client_surface in
+     A.credit_groupings A.Consumer = [ A.Surface ]
+     && A.thread_usage_supported (Some "Business")
+     && not (A.thread_usage_supported (Some "Plus"))
+     && A.visible_sections (Some A.Unknown_kind) ~thread_usage:false
+        = [ A.Summary_section ]
+     && A.section_range_days 0 = 7 && A.section_range_days 1 = 30
+     && A.route A.Plugins_report A.Surface A.Enterprise
+        = Some (A.Plugins_route 8)
+     && A.request_error (Some 404)
+        = "This report endpoint is unavailable. Press R to retry.");
+  check "body app dynamic tools view history surface"
+    (let module D = Codex_app_dynamic_tools_view_history_surface in
+     D.wait_for_archive_decision ~latest_turn_id:(Some "t1")
+       ~turn_id:"t1" ~turn_in_progress:true ~call_completed:false
+     && D.accept_backend_completion ~is_completion:true
+          ~generation_matches:false
+        = false
+     && D.finish_stream_reflow (Some "Preserve") = D.Preserve_reflow
+     && D.no_selection = max_int
+     && D.cancel_browsing (Some D.Inline_origin) = (true, [])
+     && D.browsing_details ~overlay_is_transcript:false
+          ~overlay_detailed:true ~view_detailed:false
+        = false);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

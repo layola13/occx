@@ -4689,3 +4689,96 @@ ococ overlap registered only (mini/tui_input/tui_dialog/
 tui_message shapes named in module headers); no
 replacement. Only occx/lib/tui/ files changed; not
 committed, not pushed.
+
+### Body-implementation round ten (tui line, 2026-12-24)
+
+Completeness deepening round nine: 356 more registered
+declarations moved to semantic 1:1 bodies -- whole non-test
+bodies of the largest remaining main-path clusters
+(chat_composer reconnect/slash_argument/completion_target
+and mentions_v2 first, per main-path priority; textarea
+residual is inline tests only, resume_picker likewise);
+cfg(test) and inline-test declarations stay registered
+(terminal_palette test palette, terminal_stderr macOS test
+module, pets catalog test spritesheet, inline_visualization
+counters, app_server_event_targets tests).  Registry
+entries removed, residual 10,676 -> 10,320 of 25,710
+(12,060 name-present before + 3,330 body + 10,320
+residual).  New modules (semantic names, each <= 2000
+lines, 5,435 lines total):
+
+- codex_composer_reconnect_mentions_surface
+  (chat_composer/reconnect.rs 10: restricted modes,
+  disconnected selection carry, handoff key routing;
+  slash_argument.rs 6 + mcp COLLAPSED + named PROBE:
+  choices, target gates, popup sync/key handling;
+  completion_target.rs 2: dollar-query classification and
+  token arbitration; mentions_v2/popup.rs 10 and
+  search_catalog.rs 10: popup/file-search state, skill/
+  plugin/task catalog; file_search.rs 9: session manager).
+- codex_terminal_palette_stderr_alternate_surface
+  (terminal_palette.rs 9: rgb/indexed, xterm fixed colors,
+  OSC 10/11 replies, attempted cache; tui/terminal_stderr
+  .rs 7: macOS suppression state; tui/alternate_screen.rs
+  9: pointer/mouse/keyboard pairing; terminal_program_
+  status.rs 9: OSC 7501/21337 status cache and ANSI).
+- codex_pets_catalog_preview_protocol_surface (pets/
+  catalog.rs 8: frame geometry and 8 built-in pets;
+  image_protocol.rs 10: Kitty transmit/move/delete, Sixel
+  cache; preview.rs 10: picker preview state/render).
+- codex_recap_inline_visualization_surface (recap/mod.rs
+  10: season/invitation/idle/offer; recap/display.rs 9:
+  viewport, blossom composite, quadrant cells;
+  inline_visualization.rs 10: directive constants, context
+  resolution, rewrite decisions, trusted links).
+- codex_app_event_link_provider_surface (app/app_server_
+  event_targets.rs 2: request/notification thread routing
+  tables; app/link_hover.rs 10: hover gates, preview,
+  painted link, passive drag; app/provider.rs 10: provider
+  list/item/hint/details wording).
+- codex_app_terminal_resume_star_statusline_surface (app/
+  terminal_resume.rs 10: OSC 7577 launch/write-access/
+  reporter publish; app/model_welcome/star.rs 10: palette,
+  star shape, Braille digits verbatim, glyphs/unpack/pairs;
+  app/statusline_picker.rs 9: discovery failures, rows,
+  applies-to, open/choose gates).
+- codex_bottom_async_questions_verification_surface
+  (async_questions/input.rs 10 and layout.rs 2: Other
+  routing, prefix/input geometry, section layout;
+  user_verification.rs 10: decision/state/shortcuts/details;
+  status_surface_preview.rs 10: preview values, rate-limit
+  copy, picker rows).
+- codex_chatwidget_config_image_transcript_surface
+  (config_panel.rs 10: editor routing, preference apply,
+  refresh; image_submission.rs 10: serialized preparation,
+  32MiB budget, restore/requeue; transcript.rs 10: layout
+  cache key, cloud replay, copy/turn resets;
+  input_receipts.rs 9: admission, hold/requeue/restore).
+- codex_windows_sandbox_pipe_snapshot_surface
+  (windows_sandbox_prompts.rs 10: enable/fallback items,
+  counters, setup status; ide_context/windows_pipe.rs 10:
+  overlapped completion, owner validation, timeout;
+  transcript_view/snapshot.rs 10: capture/hold/release/
+  rewrap retention).
+- codex_analytics_report_sections_client_surface
+  (report_data.rs 10: projection records; models.rs 9:
+  account kind, credit groupings, history types;
+  sections.rs 9: section order, range groups, start/change
+  range; client.rs 9: trust gate, identity, grouping
+  coercion, route table, error wording).
+- codex_app_dynamic_tools_view_history_surface
+  (app/dynamic_tool_tasks.rs 9: archive wait, stale
+  cancellation, backend generations, reply; app/
+  view_history.rs 9: history output, reflow, fragment
+  discard/correction; app_backtrack/browsing.rs 9: origin
+  retention, primed cancel, details).
+
+Host effects are explicit state records, hooks and ordered
+effect lists; guard order, wording, constants and state
+transitions follow upstream.  selftest +11 body checks,
+336 checks ok.  Remaining residual by kind: fn 9,418,
+const 350, struct 329, enum 113, mod 52, type 26,
+static 29, trait 3.  ococ overlap registered only
+(tui_input/tui_dialog/tui_message/mini shapes named in
+module headers); no replacement.  Only occx/lib/tui/ files
+changed; not committed, not pushed.

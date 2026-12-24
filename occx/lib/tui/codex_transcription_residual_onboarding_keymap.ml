@@ -15,24 +15,6 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/app_backtrack/browsing.rs:14"; kind = "fn"; name = "update_backtrack_selection";
-    detail = "pub(crate) fn update_backtrack_selection( &mut self, nth_user_message: usize, mut overlay: Option<&mut Overlay>, )" };
-  { source = "src/app_backtrack/browsing.rs:38"; kind = "fn"; name = "reset_backtrack_state";
-    detail = "pub(crate) fn reset_backtrack_state(&mut self)" };
-  { source = "src/app_backtrack/browsing.rs:49"; kind = "fn"; name = "cancel_browsing";
-    detail = "pub(crate) fn cancel_browsing(&mut self, overlay: Option<&mut Overlay>) -> bool" };
-  { source = "src/app_backtrack/browsing.rs:70"; kind = "fn"; name = "browsing_needs_history";
-    detail = "pub(crate) fn browsing_needs_history(&self) -> bool" };
-  { source = "src/app_backtrack/browsing.rs:79"; kind = "fn"; name = "cancel_primed_browsing_for_event";
-    detail = "pub(crate) fn cancel_primed_browsing_for_event(&mut self, event: &TuiEvent)" };
-  { source = "src/app_backtrack/browsing.rs:99"; kind = "fn"; name = "remember_browsing_origin";
-    detail = "pub(super) fn remember_browsing_origin(&mut self, tui: &tui::Tui)" };
-  { source = "src/app_backtrack/browsing.rs:110"; kind = "fn"; name = "cancel_transcript_browsing";
-    detail = "pub(crate) fn cancel_transcript_browsing(&mut self, tui: &mut tui::Tui)" };
-  { source = "src/app_backtrack/browsing.rs:121"; kind = "fn"; name = "set_browsing_details";
-    detail = "pub(super) fn set_browsing_details(&mut self, detailed: bool)" };
-  { source = "src/app_backtrack/browsing.rs:136"; kind = "fn"; name = "browsing_details";
-    detail = "pub(super) fn browsing_details(&self) -> bool" };
   { source = "src/app_backtrack/legacy_input.rs:16"; kind = "fn"; name = "handle_owned_backtrack_event";
     detail = "pub(crate) fn handle_owned_backtrack_event( &mut self, tui: &mut tui::Tui, event: &TuiEvent, ) -> Result<bool>" };
   { source = "src/app_backtrack/legacy_input.rs:70"; kind = "fn"; name = "handle_legacy_transcript_event";
