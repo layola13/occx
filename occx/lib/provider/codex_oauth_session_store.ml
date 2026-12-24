@@ -71,17 +71,70 @@ let stored_token_to_json t =
   in
   J.obj fields
 
+
+(* serde strictness for StoredToken / TokenResponse: known fields
+   must carry their declared types, duplicates of known fields
+   fail, unknown fields are ignored (no deny_unknown_fields). *)
+let strict_fields j =
+  match j with J.Obj fields -> Some fields | _ -> None
+
+let strict_no_duplicate_known known fields =
+  List.for_all
+    (fun name ->
+      List.length (List.filter (fun (k, _) -> k = name) fields) <= 1)
+    known
+
+let strict_opt_string fields name =
+  match List.assoc_opt name fields with
+  | None | Some J.Null -> Ok None
+  | Some (J.Str v) -> Ok (Some v)
+  | Some _ -> Error ()
+
+let strict_req_string fields name =
+  match List.assoc_opt name fields with
+  | Some (J.Str v) -> Ok v
+  | _ -> Error ()
+
+let strict_opt_int64 fields name =
+  match List.assoc_opt name fields with
+  | None | Some J.Null -> Ok None
+  | Some (J.Num raw) -> (
+      (* serde i64: integer spelling only, range checked *)
+      match Int64.of_string_opt raw with
+      | Some v
+        when not
+               (String.contains raw '.'
+               || String.contains raw 'e'
+               || String.contains raw 'E') ->
+          Ok (Some v)
+      | _ -> Error ())
+  | Some _ -> Error ()
+
+let strict_opt_u64 fields name =
+  match strict_opt_int64 fields name with
+  | Ok (Some v) when v < 0L -> Error ()
+  | other -> other
+
 let stored_token_of_json j =
-  match J.get_string "access_token" j with
+  match strict_fields j with
   | None -> None
-  | Some access_token ->
-      Some
-        {
-          access_token;
-          authorization_id = J.get_string "authorization_id" j;
-          refresh_token = J.get_string "refresh_token" j;
-          expires_at = J.get_int64 "expires_at" j;
-        }
+  | Some fields ->
+      if
+        not
+          (strict_no_duplicate_known
+             [ "access_token"; "authorization_id"; "refresh_token"; "expires_at" ]
+             fields)
+      then None
+      else
+        match
+          ( strict_req_string fields "access_token",
+            strict_opt_string fields "authorization_id",
+            strict_opt_string fields "refresh_token",
+            strict_opt_int64 fields "expires_at" )
+        with
+        | Ok access_token, Ok authorization_id, Ok refresh_token, Ok expires_at ->
+            Some { access_token; authorization_id; refresh_token; expires_at }
+        | _ -> None
 
 type token_response = {
   tr_access_token : string;
@@ -91,16 +144,27 @@ type token_response = {
 }
 
 let token_response_of_json j =
-  match J.get_string "access_token" j with
+  match strict_fields j with
   | None -> None
-  | Some tr_access_token ->
-      Some
-        {
-          tr_access_token;
-          tr_token_type = J.get_string "token_type" j;
-          tr_refresh_token = J.get_string "refresh_token" j;
-          tr_expires_in = J.get_int64 "expires_in" j;
-        }
+  | Some fields ->
+      if
+        not
+          (strict_no_duplicate_known
+             [ "access_token"; "token_type"; "refresh_token"; "expires_in" ]
+             fields)
+      then None
+      else
+        match
+          ( strict_req_string fields "access_token",
+            strict_opt_string fields "token_type",
+            strict_opt_string fields "refresh_token",
+            strict_opt_u64 fields "expires_in" )
+        with
+        | Ok tr_access_token, Ok tr_token_type, Ok tr_refresh_token, Ok tr_expires_in
+          ->
+            Some
+              { tr_access_token; tr_token_type; tr_refresh_token; tr_expires_in }
+        | _ -> None
 
 let token_response_into_stored ?(now = Int64.of_float (Unix.gettimeofday ()))
     resp previous =
@@ -119,6 +183,8 @@ let token_response_into_stored ?(now = Int64.of_float (Unix.gettimeofday ()))
       | None -> Ok None
       | Some e ->
           if e < 0L then Error "provider OAuth token lifetime is too large"
+          else if e > Int64.sub Int64.max_int now then
+            Error "provider OAuth token expiry overflows"
           else Ok (Some (Int64.add now e))
     in
     match expires_at with
@@ -192,7 +258,7 @@ let endpoint_error_rejected ~config:(config : P.oauth_session_config) ~grant_typ
   in
   let pkce = if grant_type = "authorization_code" then "S256" else "not applicable" in
   let kind =
-    if rejection.status >= 500 || rejection.status = 408 || rejection.status = 429
+    if (rejection.status >= 500 && rejection.status <= 599) || rejection.status = 408 || rejection.status = 429
     then "other"
     else "permission_denied"
   in
@@ -292,8 +358,7 @@ let storage_new ~codex_home ~mode ~load_key ~save_key =
 let invalid_credentials = "stored provider OAuth credentials are invalid"
 
 let read_tokens path =
-  if not (Sys.file_exists path) then Ok []
-  else
+  let read_all () =
     let ic = open_in_bin path in
     let buf = Buffer.create 1024 in
     (try
@@ -302,25 +367,37 @@ let read_tokens path =
        done
      with End_of_file -> ());
     close_in ic;
-    match J.of_string (Buffer.contents buf) with
-    | Ok (J.Obj fields) ->
-        let tokens =
-          List.filter_map
-            (fun (k, v) ->
-              match stored_token_of_json v with
-              | Some t -> Some (k, t)
-              | None -> None)
-            fields
-        in
-        if List.length tokens = List.length fields then Ok tokens
-        else Error invalid_credentials
-    | _ -> Error invalid_credentials
+    Buffer.contents buf
+  in
+  match (try Ok (read_all ()) with Sys_error msg -> Error msg) with
+  | Error msg ->
+      (* upstream: only NotFound yields the empty map; other IO
+         errors propagate verbatim *)
+      if Sys.file_exists path then Error msg else Ok []
+  | Ok body -> (
+      match J.of_string body with
+      | Ok (J.Obj fields) ->
+          (* BTreeMap<String, StoredToken>: duplicate ids keep the
+             last value, every value must decode strictly *)
+          let rec go acc = function
+            | [] -> Ok acc
+            | (k, v) :: rest -> (
+                match stored_token_of_json v with
+                | Some t -> go ((k, t) :: List.remove_assoc k acc) rest
+                | None -> Error invalid_credentials)
+          in
+          go [] fields
+      | _ -> Error invalid_credentials)
 
 let write_tokens_atomically path tokens =
   let dir = Filename.dirname path in
-  (try
-     if not (Sys.file_exists dir) then Unix.mkdir dir 0o700
-   with Unix.Unix_error _ -> ());
+  let rec mkdir_all d =
+    if d <> "" && d <> "." && not (Sys.file_exists d) then begin
+      mkdir_all (Filename.dirname d);
+      try Unix.mkdir d 0o700 with Unix.Unix_error _ -> ()
+    end
+  in
+  mkdir_all dir;
   let sorted = List.sort (fun (a, _) (b, _) -> String.compare a b) tokens in
   let json =
     J.to_string
@@ -403,8 +480,13 @@ let storage_delete storage credential_id =
    is the flock equivalent for a held fd. *)
 let open_lock_file ~codex_home name =
   let directory = Filename.concat codex_home "secrets" in
-  (try if not (Sys.file_exists directory) then Unix.mkdir directory 0o700
-   with Unix.Unix_error _ -> ());
+  let rec mkdir_all d =
+    if d <> "" && d <> "." && not (Sys.file_exists d) then begin
+      mkdir_all (Filename.dirname d);
+      try Unix.mkdir d 0o700 with Unix.Unix_error _ -> ()
+    end
+  in
+  mkdir_all directory;
   Unix.openfile (Filename.concat directory name)
     [ Unix.O_RDWR; Unix.O_CREAT ] 0o600
 

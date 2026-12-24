@@ -6262,3 +6262,91 @@ from Codex_plugin_fetch, root supply from
 Codex_provider_plugin_root_semantics, tar.gz unpack from the
 archive-reconcile module; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 28: login workspace/oauth-session execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-];
+every provider .ml is in the dune module list (selftest is the
+executable module).  Semantic deepening: two new modules
+(semantic names, each <=2000 lines:
+codex_provider_login_workspace_execution_semantics 1,172,
+codex_provider_login_oauth_session_execution_semantics 1,480)
+transcribe the executing layer round 13 left as decision
+ladders over supplied state — workspace_switching.rs whole
+(WorkspaceSwitch/WorkspaceLogin save with user/workspace JWT
+gate and login-owner retention, validate ladder, switch with
+validate -> auth() -> refresh lock -> revalidate -> snapshot
+session binding -> same-workspace short circuit -> exchange ->
+allowlist/external recheck -> agent-identity drop ->
+replace_if_current under the write lock -> reload, rollback
+with grant equality + exchange back + reload even on replace
+failure, exchange POST with default headers/bearer/30s/
+no-redirect/no-logging route class and status-Display
+rejection), saved_accounts.rs whole (accounts, active,
+AccountChangeSource check, AddAccountLogin one-shot save
+inside edit_sessions, selected_login/saved_document/
+begin_account_change with sidecar lock + browser-source
+tracking, safe_to_auto_logout, supports_saved_accounts,
+add_account_login, refresh_inactive_credential failure-keeps-
+auth, inactive_accounts_for_logout, cache_saved_workspaces),
+workspace_routing.rs both crates (resolver OnceLock assert,
+owner-generation/account gate, apply_workspace_routing origin
+validation + NO_CONSTRAINT/us/us_cr header, connection key);
+oauth_session.rs + oauth_session_login.rs +
+oauth_session_callback.rs + oauth_session_request.rs whole
+(manager new/without-interactive, resolve ladder with terminal
+status and login_required arms, refresh two-attempt reconcile
+under the credential lock with pending-rotation retention and
+400 invalid_grant/unauthorized_client/unsupported_grant_type
+login-required arm, persist_pending, logout, automatic-login
+device gate, browser authorize over a real loopback callback
+listener thread with 400/404/success pages and 10-minute wait,
+login control/session sharing by credential id + store,
+explicit-login flag, status publish dedupe + NotReady
+re-notify + snapshot expiry downgrade, status_blocking
+busy/terminal arms, needs_login/start_reauth_if_required/
+start_login_if_missing/authorization_id, login_with_method
+guard + safe failure wording, device-code authorize with
+browser fallback, replace_login isolated candidate with
+concurrent-grant guard, request credentials/reject/recovering,
+binding generation).  39+66 registry entries.  Production
+deviations fixed: workspace exchange sends default headers and
+rejects with HTTP status Display ("403 Forbidden") in
+codex_saved_accounts; StoredToken/TokenResponse decode is
+serde-strict (declared types, duplicate known fields,
+negative/float expires_in) and token expiry uses checked
+addition ("provider OAuth token expiry overflows"), endpoint
+error kind is the 500..599 server-error range, gateway_oauth
+file read propagates non-NotFound IO errors and duplicate ids
+keep the last value, lock/write directories are create_dir_all
+in codex_oauth_session_store; authorization URL appends to an
+existing query with '&' (query_pairs_mut) in codex_login_flow.
+Missing remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider-r28
+(provider selftest target) passes; codex_provider_selftest
+617 ok lines, all self-checks passed (3 new: workspace
+switch to acct-2 + stored grant + exchange headers/URL +
+rollback to acct-1 + allowlist/empty validation + 403 Display
+production fix + routing origin/header/NO_CONSTRAINT/invalid
+origin; oauth missing-login NotReady/needs_login, expired
+refresh resolve + authorization_id preserved + rejected-token
+refresh, request credentials/reject/recovering, strict decode
++ expiry-overflow production fixes, logout; browser login
+over the real loopback callback with existing-query authorize
+URL, replace_login candidate publication with new grant id).
+Remaining shallow surface: 0 registered functions run through
+the generic engine; struct/enum field types remain Codex_json.t
+at the JSON boundary; HTTP sends ride the registered sqrequest
+seam with the send injectable, auth()/reload() and
+auth_for_saved_credential/inactive-refresh/device-authorize are
+host seams over the round-26 manager本体, keyring entries ride
+the secret-tool backend, POSIX lockf merges same-process login
+locks where upstream flock separates them, and the async
+cancellation/spawn arms collapse to synchronous execution with
+the same lock/status ordering.  Overlap registered only:
+document/storage本体 from the round-26 storage module,
+decision cores from Codex_saved_accounts, persistence/token
+shaping from Codex_oauth_session_store, exchange shaping from
+Codex_login_flow; nothing replaced.  ococ overlap unchanged.

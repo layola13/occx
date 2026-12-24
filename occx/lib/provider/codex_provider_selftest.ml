@@ -13265,6 +13265,378 @@ let () =
      routing_ok && prompt_ok && skill_gate_ok && remove_ok && npm_ok
      && D.registry_count = 42);
 
+  (* --- round 28: login workspace + oauth session execution本体 --- *)
+  let module WS = P.Codex_provider_login_workspace_execution_semantics in
+  let module OSE = P.Codex_provider_login_oauth_session_execution_semantics in
+  let r28_home suffix =
+    let dir =
+      Filename.temp_file ("occx-r28-" ^ suffix) "" |> fun f ->
+      Sys.remove f;
+      f
+    in
+    Unix.mkdir dir 0o700;
+    dir
+  in
+  check "r28 workspace switch/rollback/routing本体"
+    (let home = r28_home "ws" in
+     let storage =
+       AS.create_auth_storage ~codex_home:home
+         ~mode:P.Codex_auth_modes.File ~kind:P.Codex_auth_modes.Direct
+     in
+     AS.policy_set_enabled storage.AS.cs_saved_accounts true;
+     let auth = r26_auth "user-1" "acct-1" "refresh-1" in
+     let last_request = ref None in
+     let send (req : P.Codex_transport.http_request) =
+       last_request := Some req;
+       let target =
+         match req.body with
+         | Some body when body = "{\"workspace_id\":\"acct-2\"}" -> "acct-2"
+         | _ -> "acct-1"
+       in
+       Ok
+         {
+           P.Codex_transport.status = 200;
+           headers = [];
+           body =
+             Printf.sprintf "{\"access_token\":%S}" (r26_jwt "user-1" target);
+         }
+     in
+     let manager =
+       WS.manager_create ~send ~chatgpt_base_url:"https://example.test/" ()
+     in
+     let managed =
+       { WS.storage; current = ref (Some auth) }
+     in
+     manager.WS.cached_auth := Some (WS.Chatgpt managed);
+     let saved = AS.committed_save storage auth = Ok () in
+     let validate_ok =
+       (match WS.validate_workspace_switch manager "owner-user-1" "  " with
+        | Error e -> e.AS.message = "accountId must not be empty"
+        | Ok () -> false)
+       &&
+       (manager.WS.allowed_workspaces := Some [ "acct-9" ];
+        let denied =
+          match WS.validate_workspace_switch manager "owner-user-1" "acct-2" with
+          | Error e ->
+              e.AS.kind = "PermissionDenied"
+              && e.AS.message = "Login is restricted to workspace id(s) acct-9."
+          | Ok () -> false
+        in
+        manager.WS.allowed_workspaces := None;
+        denied)
+     in
+     let switch_ok =
+       match WS.switch_workspace manager "owner-user-1" "acct-2" with
+       | Error _ -> false
+       | Ok switched ->
+           switched.WS.accounts <> []
+           && (List.hd switched.WS.accounts).WS.workspace_id = Some "acct-2"
+           &&
+           (match AS.committed_load_account_grant storage with
+            | Ok (Some grant) ->
+                (match grant.P.Codex_auth.tokens with
+                 | Some tokens -> tokens.P.Codex_auth.account_id = Some "acct-2"
+                 | None -> false)
+            | _ -> false)
+           &&
+           (match !last_request with
+            | Some req ->
+                req.P.Codex_transport.url
+                = "https://example.test/accounts/switch-workspace-token"
+                && List.mem_assoc "originator" req.P.Codex_transport.headers
+                && List.mem_assoc "authorization" req.P.Codex_transport.headers
+            | None -> false)
+           && WS.rollback_workspace_switch manager switched = Ok ()
+           &&
+           (match AS.committed_load_account_grant storage with
+            | Ok (Some grant) ->
+                (match grant.P.Codex_auth.tokens with
+                 | Some tokens -> tokens.P.Codex_auth.account_id = Some "acct-1"
+                 | None -> false)
+            | _ -> false)
+     in
+     let rejection_ok =
+       match
+         P.Codex_saved_accounts.exchange_workspace_token
+           ~send:(fun _ ->
+             Ok { P.Codex_transport.status = 403; headers = []; body = "" })
+           ~chatgpt_base_url:"https://example.test" ~access_token:"t"
+           ~workspace_id:"acct-2" ~user_id:"user-1"
+       with
+       | Error e ->
+           e.P.Codex_saved_accounts.message
+           = "Workspace switch was rejected (HTTP 403 Forbidden)"
+       | Ok _ -> false
+     in
+     let routing_ok =
+       let provider =
+         {
+           WS.base_url = "https://chatgpt.com/backend-api/codex?x=1";
+           headers = [ (WS.account_routing_header, "us_cr") ];
+         }
+       in
+       WS.apply_workspace_routing provider
+         {
+           WS.chatgpt_account_id = "acct-2";
+           backend_origin = "https://eu.example.test:8443";
+           account_routing_override = "us";
+         }
+       = Ok ()
+       && provider.WS.base_url
+          = "https://eu.example.test:8443/backend-api/codex?x=1"
+       && provider.WS.headers = [ (WS.account_routing_header, "us") ]
+       && WS.apply_workspace_routing provider
+            {
+              WS.chatgpt_account_id = "acct-2";
+              backend_origin = "https://eu.example.test";
+              account_routing_override = "NO_CONSTRAINT";
+            }
+          = Ok ()
+       && provider.WS.headers = []
+       &&
+       (match
+          WS.apply_workspace_routing provider
+            {
+              WS.chatgpt_account_id = "acct-2";
+              backend_origin = "http://eu.example.test";
+              account_routing_override = "us";
+            }
+        with
+        | Error e -> e.AS.message = "invalid workspace backend origin"
+        | Ok () -> false)
+     in
+     saved && validate_ok && switch_ok && rejection_ok && routing_ok
+     && WS.registry_count = 39);
+  check "r28 oauth session resolve/refresh/logout/strict本体"
+    (let home = r28_home "oauth" in
+     let config : P.Codex_provider_info.oauth_session_config =
+       {
+         authorization_url = "https://example.test/authorize";
+         token_url = "https://example.test/token";
+         device_authorization_url = None;
+         client_id = "client-1";
+         resource = None;
+         scopes = [ "openid" ];
+         redirect_port = None;
+         credentials_store = P.Codex_provider_info.File;
+       }
+     in
+     let counter = ref 0 in
+     let send (_req : P.Codex_transport.http_request) =
+       incr counter;
+       Ok
+         {
+           P.Codex_transport.status = 200;
+           headers = [];
+           body =
+             Printf.sprintf
+               "{\"access_token\":\"access-%d\",\"token_type\":\"Bearer\",\"refresh_token\":\"refresh-%d\",\"expires_in\":3600}"
+               !counter !counter;
+         }
+     in
+     match
+       OSE.manager_create ~config ~codex_home:home ~factory_id:"r28-a" ~send
+         ~load_key:(fun ~service:_ ~account:_ -> Ok None)
+         ~save_key:(fun ~service:_ ~account:_ ~value:_ -> Ok ())
+         ()
+     with
+     | Error _ -> false
+     | Ok manager ->
+         let passive = OSE.without_interactive_login manager in
+         let missing_ok =
+           (match OSE.resolve_access_token passive with
+            | Error e -> OSE.is_login_required e
+            | Ok _ -> false)
+           && OSE.snapshot_status manager = OSE.Not_ready
+           && OSE.needs_login manager = Ok true
+         in
+         let expired : P.Codex_oauth_session_store.stored_token =
+           {
+             access_token = "access-0";
+             authorization_id = Some "grant-1";
+             refresh_token = Some "refresh-0";
+             expires_at = Some 1L;
+           }
+         in
+         let seeded =
+           P.Codex_oauth_session_store.storage_save manager.OSE.storage
+             (OSE.credential_id manager) expired
+           = Ok ()
+         in
+         let resolve_ok =
+           OSE.resolve_access_token passive = Ok "access-1"
+           && OSE.snapshot_status manager = OSE.Succeeded
+           && OSE.authorization_id manager = Ok "grant-1"
+           && OSE.refresh_access_token passive "access-1" = Ok "access-2"
+         in
+         let request = OSE.begin_request passive in
+         let request_ok =
+           (match OSE.request_credentials request with
+            | Ok credentials ->
+                credentials.OSE.credentials_access_token = "access-2"
+                && credentials.OSE.credentials_authorization_id
+                   = Some "grant-1"
+            | Error _ -> false)
+           && OSE.request_reject_credentials request
+           && OSE.request_is_recovering request
+           && not (OSE.request_reject_credentials request)
+         in
+         let strict_ok =
+           P.Codex_oauth_session_store.stored_token_of_json
+             (J.obj
+                [
+                  ("access_token", J.str "a");
+                  ("expires_at", J.str "soon");
+                ])
+           = None
+           && P.Codex_oauth_session_store.stored_token_of_json
+                (J.obj
+                   [ ("access_token", J.str "a"); ("access_token", J.str "b") ])
+              = None
+           && P.Codex_oauth_session_store.token_response_of_json
+                (J.obj
+                   [
+                     ("access_token", J.str "a");
+                     ("expires_in", J.int (-1));
+                   ])
+              = None
+           &&
+           (match
+              P.Codex_oauth_session_store.token_response_into_stored
+                ~now:Int64.max_int
+                {
+                  P.Codex_oauth_session_store.tr_access_token = "a";
+                  tr_token_type = None;
+                  tr_refresh_token = None;
+                  tr_expires_in = Some 10L;
+                }
+                None
+            with
+            | Error message ->
+                message = "provider OAuth token expiry overflows"
+            | Ok _ -> false)
+         in
+         let logout_ok =
+           OSE.logout manager = Ok true
+           && OSE.snapshot_status manager = OSE.Not_ready
+           &&
+           (match OSE.authorization_id manager with
+            | Error e -> OSE.is_login_required e
+            | Ok _ -> false)
+         in
+         missing_ok && seeded && resolve_ok && request_ok && strict_ok
+         && logout_ok && OSE.registry_count = 66);
+  check "r28 oauth browser callback/replace-login本体"
+    (let home = r28_home "browser" in
+     let config : P.Codex_provider_info.oauth_session_config =
+       {
+         authorization_url = "https://example.test/authorize?tenant=acme";
+         token_url = "https://example.test/token";
+         device_authorization_url = None;
+         client_id = "client-2";
+         resource = None;
+         scopes = [];
+         redirect_port = None;
+         credentials_store = P.Codex_provider_info.File;
+       }
+     in
+     let counter = ref 0 in
+     let send (_req : P.Codex_transport.http_request) =
+       incr counter;
+       Ok
+         {
+           P.Codex_transport.status = 200;
+           headers = [];
+           body =
+             Printf.sprintf
+               "{\"access_token\":\"browser-%d\",\"expires_in\":3600}" !counter;
+         }
+     in
+     match
+       OSE.manager_create ~config ~codex_home:home ~factory_id:"r28-b" ~send
+         ~load_key:(fun ~service:_ ~account:_ -> Ok None)
+         ~save_key:(fun ~service:_ ~account:_ ~value:_ -> Ok ())
+         ()
+     with
+     | Error _ -> false
+     | Ok manager ->
+         let seen_url = ref "" in
+         manager.OSE.open_browser_hook :=
+           (fun url ->
+             seen_url := url;
+             let query =
+               match String.index_opt url '?' with
+               | Some i ->
+                   String.sub url (i + 1) (String.length url - i - 1)
+               | None -> ""
+             in
+             let params =
+               P.Codex_encoding_utilities.decode_query query
+             in
+             let redirect =
+               Option.value (List.assoc_opt "redirect_uri" params) ~default:""
+             in
+             let state =
+               Option.value (List.assoc_opt "state" params) ~default:""
+             in
+             (* http://127.0.0.1:PORT/callback *)
+             let port =
+               let authority =
+                 String.sub redirect 7 (String.length redirect - 7)
+               in
+               match String.split_on_char '/' authority with
+               | host_port :: _ -> (
+                   match String.split_on_char ':' host_port with
+                   | [ _; port ] -> int_of_string port
+                   | _ -> 0)
+               | [] -> 0
+             in
+             let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+             Unix.connect fd
+               (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+             let request =
+               Printf.sprintf
+                 "GET /callback?code=code-1&state=%s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+                 state
+             in
+             ignore
+               (Unix.write fd (Bytes.of_string request) 0
+                  (String.length request));
+             let buffer = Bytes.create 4096 in
+             ignore (Unix.read fd buffer 0 (Bytes.length buffer));
+             Unix.close fd);
+         let login_ok =
+           OSE.login_with_browser manager ~cancelled:(fun () -> false)
+             !(manager.OSE.open_browser_hook)
+           = Ok ()
+           && String.contains !seen_url '&'
+           && OSE.snapshot_status manager = OSE.Succeeded
+           && OSE.resolve_access_token (OSE.without_interactive_login manager)
+              = Ok "browser-1"
+         in
+         let first_grant = OSE.authorization_id manager in
+         let replace_ok =
+           match OSE.try_start_login manager with
+           | Error _ -> false
+           | Ok attempt -> (
+               match
+                 OSE.replace_login attempt (fun _candidate candidate_attempt ->
+                     OSE.attempt_login candidate_attempt
+                       OSE.gateway_login_failure)
+               with
+               | Error _ -> false
+               | Ok () ->
+                   OSE.release_attempt attempt;
+                   OSE.resolve_access_token
+                     (OSE.without_interactive_login manager)
+                   = Ok "browser-2"
+                   &&
+                   (match (first_grant, OSE.authorization_id manager) with
+                    | Ok first, Ok second -> first <> second
+                    | _ -> false))
+         in
+         login_ok && replace_ok);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

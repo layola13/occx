@@ -463,8 +463,9 @@ let exchange_workspace_token ~send ~chatgpt_base_url ~access_token ~workspace_id
       meth = "POST";
       url = endpoint;
       headers =
-        [ ("authorization", "Bearer " ^ access_token);
-          ("content-type", "application/json") ];
+        A.default_headers ()
+        @ [ ("authorization", "Bearer " ^ access_token);
+            ("content-type", "application/json") ];
       body = Some (J.to_string (J.obj [ ("workspace_id", J.str workspace_id) ]));
     }
   in
@@ -477,7 +478,8 @@ let exchange_workspace_token ~send ~chatgpt_base_url ~access_token ~workspace_id
           else "other"
         in
         io_err kind
-          (Printf.sprintf "Workspace switch was rejected (HTTP %d)" resp.status)
+          (Printf.sprintf "Workspace switch was rejected (HTTP %s)"
+             (U.http_status_display resp.status))
       else
         match J.of_string resp.body with
         | Error e -> io_err "other" e

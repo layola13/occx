@@ -1300,7 +1300,17 @@ let oauth_session_authorize_url session ~redirect_uri ~pkce ~state =
     | Some resource -> params @ [ ("resource", resource) ]
     | None -> params
   in
-  session.config.authorization_url ^ "?" ^ U.encode_query params
+  (* Url::query_pairs_mut appends to any existing query *)
+  let separator =
+    if String.contains session.config.authorization_url '?' then
+      if
+        U.ends_with ~suffix:"?" session.config.authorization_url
+        || U.ends_with ~suffix:"&" session.config.authorization_url
+      then ""
+      else "&"
+    else "?"
+  in
+  session.config.authorization_url ^ separator ^ U.encode_query params
 
 (* oauth_session persistence/lifecycle: Codex_oauth_session_store. *)
 
