@@ -194,12 +194,21 @@ let record_feedback_tags fb fields =
     | Some json -> (
         let rest = List.remove_assoc "tags_json" fields in
         match J.of_string json with
-        | Ok (J.Obj pairs) ->
+        | Ok (J.Obj pairs)
+          when List.for_all
+                 (fun (_, v) -> match v with J.Str _ -> true | _ -> false)
+                 pairs ->
+            (* serde BTreeMap<String, String>: any non-string value
+               fails the whole expansion (tags_json already removed);
+               duplicate keys keep the last value. *)
             let expanded =
-              List.filter_map
-                (fun (k, v) ->
-                  match v with J.Str s -> Some (k, s) | _ -> None)
-                pairs
+              List.fold_left
+                (fun acc (k, v) ->
+                  match v with
+                  | J.Str value -> (k, value) :: List.remove_assoc k acc
+                  | _ -> acc)
+                [] pairs
+              |> List.rev
             in
             (* BTreeMap extend: expanded overwrites same-name *)
             List.filter
@@ -508,19 +517,37 @@ let encode_attachment_envelope ~timestamp ~event_id att =
 (* parse_retry_after: u64 delta-seconds, else HTTP-date delta
    clamped at zero; unparsable is None. *)
 let parse_retry_after ~now_epoch value =
+  (* Rust u64::from_str: optional leading '+', digits only, and
+     overflow past u64::MAX fails (then HTTP-date also fails). *)
   let digits =
-    value <> ""
-    && (let rec go i =
-          i >= String.length value
-          || (value.[i] >= '0' && value.[i] <= '9' && go (i + 1))
-        in
-        go 0)
+    let body =
+      if String.length value > 0 && value.[0] = '+' then
+        String.sub value 1 (String.length value - 1)
+      else value
+    in
+    let stripped =
+      let i = ref 0 in
+      while !i < String.length body && body.[!i] = '0' do
+        incr i
+      done;
+      String.sub body !i (String.length body - !i)
+    in
+    if
+      body <> ""
+      && (let rec go i =
+            i >= String.length body
+            || (body.[i] >= '0' && body.[i] <= '9' && go (i + 1))
+          in
+          go 0)
+      && (String.length stripped < 20
+          || (String.length stripped = 20
+              && stripped <= "18446744073709551615"))
+    then Some body
+    else None
   in
-  if digits then
-    match float_of_string_opt value with
-    | Some secs -> Some secs
-    | None -> None
-  else
+  match digits with
+  | Some body -> float_of_string_opt body
+  | None ->
     match Codex_retry.parse_http_date value with
     | Some epoch -> Some (max 0.0 (Int64.to_float epoch -. now_epoch))
     | None -> None
@@ -546,7 +573,11 @@ let sentry_rate_limit_delay header_values =
           if applies then begin
             let delay =
               match float_of_string_opt seconds with
-              | Some secs when secs = secs && secs >= 0.0 ->
+              | Some secs
+                when secs = secs && secs >= 0.0
+                     && secs < 1.8446744073709552e19 ->
+                  (* Duration::try_from_secs_f64(ceil): inf/NaN/
+                     negative/overflow all fall back to 60s. *)
                   ceil secs
               | _ -> default_rate_limit_secs
             in
@@ -765,13 +796,59 @@ let feedback_transport_send ~send ~now dsn envelope =
       if status >= 200 && status < 300 then Accepted { retry_after }
       else Rejected { status; retry_after }
 
+(* Uuid::parse_str spellings (hyphenated, simple, braced, urn)
+   normalized to the hyphenated lowercase Display form the
+   envelope header carries. *)
+let uuid_normalize value =
+  let hex_digits text =
+    let rec go i =
+      i >= String.length text
+      || ((text.[i] >= '0' && text.[i] <= '9')
+          || (text.[i] >= 'a' && text.[i] <= 'f')
+          || (text.[i] >= 'A' && text.[i] <= 'F'))
+         && go (i + 1)
+    in
+    go 0
+  in
+  let hyphenated text =
+    String.length text = 36
+    && text.[8] = '-' && text.[13] = '-' && text.[18] = '-'
+    && text.[23] = '-'
+    &&
+    let stripped =
+      String.concat ""
+        (String.split_on_char '-' text)
+    in
+    String.length stripped = 32 && hex_digits stripped
+  in
+  let candidate =
+    if String.length value = 32 && hex_digits value then
+      Some
+        (String.sub value 0 8 ^ "-" ^ String.sub value 8 4 ^ "-"
+       ^ String.sub value 12 4 ^ "-" ^ String.sub value 16 4 ^ "-"
+       ^ String.sub value 20 12)
+    else if
+      String.length value = 38
+      && value.[0] = '{'
+      && value.[37] = '}'
+    then Some (String.sub value 1 36)
+    else if
+      String.length value = 45
+      && String.sub value 0 9 = "urn:uuid:"
+    then Some (String.sub value 9 36)
+    else Some value
+  in
+  match candidate with
+  | Some text when hyphenated text -> Some (String.lowercase_ascii text)
+  | _ -> None
+
 (* prepare_report_event: stable caller UUID as event id; auth
    tags retained only when this report's caller supplied them. *)
 let prepare_report_event snap ~cli_version ~report_id ~classification ~reason
     ~client_tags ~session_source ~timestamp =
-  if U.uuid_parse_bytes report_id = None then
-    Error "invalid feedback report ID"
-  else
+  match uuid_normalize report_id with
+  | None -> Error "invalid feedback report ID"
+  | Some report_id ->
     let ev =
       feedback_event snap ~cli_version ~classification ~reason ~client_tags
         ~session_source
@@ -800,12 +877,18 @@ let prepare_report_event snap ~cli_version ~report_id ~classification ~reason
     else Ok body
 
 let prepare_report_attachment ~report_id ~timestamp att =
-  if U.uuid_parse_bytes report_id = None then
-    Error "invalid feedback report ID"
-  else
-    match encode_attachment_envelope ~timestamp ~event_id:report_id att with
-    | Ok body -> Ok body
-    | Error _ -> Error "feedback envelope exceeds the size limit"
+  match uuid_normalize report_id with
+  | None -> Error "invalid feedback report ID"
+  | Some report_id -> (
+      (* prepare_envelope only: the decoded-envelope bound, not
+         encode_attachment_envelope's attachment bound. *)
+      let body, decoded =
+        encode_envelope ~timestamp ~event_id:report_id
+          [ Attachment_item att ]
+      in
+      if decoded > max_decoded_upload_bytes then
+        Error "feedback envelope exceeds the size limit"
+      else Ok body)
 
 (* ---------- upload_feedback (lib.rs) ---------- *)
 
@@ -873,7 +956,8 @@ let upload_feedback ~send ~now ~sleep ~cli_version snap options ~on_accepted =
         | Ok status when status < 200 || status >= 300 ->
             Error
               (Printf.sprintf
-                 "Sentry rejected feedback upload with HTTP status %d" status)
+                 "Sentry rejected feedback upload with HTTP status %s"
+                 (U.http_status_display status))
         | Ok _ ->
             on_accepted report_id;
             let attachments = ordered_attachments snap options in
@@ -1322,10 +1406,27 @@ type zip_entry = {
 let save_feedback_archive ~path ~report ~attachments ~rollouts ~limits =
   if not (Filename.is_relative path = false) then
     Error "feedback save path must be absolute"
-  else if Sys.file_exists path then
-    Error "feedback save path already exists"
+  else if
+    (* Path::exists follows symlinks upstream, but publication is
+       no-clobber: a dangling symlink at the destination still
+       blocks persist_noclobber, so lstat is the honest gate. *)
+    (try
+       ignore (Unix.lstat path);
+       true
+     with Unix.Unix_error _ -> false)
+  then Error "feedback save path already exists"
   else begin
     let parent = Filename.dirname path in
+    (* NamedTempFile::new_in(parent) happens before any attachment
+       is read upstream: an unwritable parent fails first and a
+       failed export leaves no partial ZIP behind. *)
+    let temp =
+      try Ok (Filename.temp_file ~temp_dir:parent "feedback-archive-" ".tmp")
+      with Sys_error message -> Error message
+    in
+    match temp with
+    | Error message -> Error message
+    | Ok temp -> begin
     let remaining = ref limits.archive_max_bytes in
     let budget_write contents =
       if String.length contents > !remaining then
@@ -1503,7 +1604,9 @@ let save_feedback_archive ~path ~report ~attachments ~rollouts ~limits =
                         (J.to_string (J.arr !manifest)))))
     in
     match result with
-    | Error e -> Error e
+    | Error e ->
+        (try Unix.unlink temp with _ -> ());
+        Error e
     | Ok () ->
         let central_offset = Buffer.length out in
         let entries = List.rev !entries in
@@ -1532,10 +1635,8 @@ let save_feedback_archive ~path ~report ~attachments ~rollouts ~limits =
         put32 central_size;
         put32 central_offset;
         put16 0;
-        (* Same-directory temp + no-clobber publication. *)
-        let temp =
-          Filename.temp_file ~temp_dir:parent "feedback-archive-" ".tmp"
-        in
+        (* Same-directory temp (created up front) + no-clobber
+           publication. *)
         let publish () =
           let channel = open_out_bin temp in
           output_string channel (Buffer.contents out);
@@ -1551,4 +1652,5 @@ let save_feedback_archive ~path ~report ~attachments ~rollouts ~limits =
          | exception Unix.Unix_error (error, _, _) ->
              (try Unix.unlink temp with _ -> ());
              Error (Unix.error_message error))
+      end
   end

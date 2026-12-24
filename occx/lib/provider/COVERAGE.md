@@ -5907,3 +5907,91 @@ Codex_provider_backend_local_execution_semantics, discovery
 resolution from Codex_gateway_discovery, runtime-auth-denial
 classification from Codex_api_error; nothing replaced.  ococ
 overlap unchanged.
+
+## Completeness deepening round 24: feedback execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-];
+every provider .ml is in the dune module list (selftest is the
+executable module).  Semantic deepening: one new module
+(semantic name, 1,998 lines <=2000:
+codex_provider_feedback_execution_semantics) transcribes the
+executing layer rounds 7/10/15 left as shaping helpers and
+decision ladders over supplied state — feedback/src/{lib,
+archive,rollout_archive,upload,report_upload,daemon_logs,
+feedback_diagnostics,guardian}.rs本体: CodexFeedback with
+mutex ring + tags, writer, logger layer filter table (TRACE
+default, verbatim per-target caps, longest-prefix Targets
+semantics) and metadata layer on_event (target guard,
+tags_json expansion, visitor field spellings incl. Rust f64
+Display, 512 cap), request-tag emission with auth-env fields
+delivered through the metadata layer, snapshot with
+diagnostics collected from the real environment,
+refresh_logs / with_feedback_diagnostics, attachment-path
+reading over the real filesystem (rollout filename grammar
+with timestamp/UUID validation and reverted ids, plain/
+compressed sibling resolution with the four-attempt 50ms open
+retry, bounded decoded prefix, undecodable raw fallback,
+custom .zst exact-bytes fallback, known-rollout content
+type), daemon-log tails (suffix-major legacy fallback,
+symlink/nonregular rejection, 256KiB cap), guardian review
+retention (process-global table, 250ms persist timeout on its
+own thread, persisted+fallback merge sorted/deduped/
+re-retained), the full upload_feedback orchestration (event
+accepted before diagnostics are read, on_accepted before
+attachments, lazy attachment thunks in upstream order with
+the rollout archive spliced in and path partition by rollout
+recognition, shared deadline and rate-limit gates checked in
+upstream order, attachment retry without replaying the event,
+transport-failure class redaction, status Display wording),
+save_feedback chain order, and the report transport /
+prepare arms.  78 registry entries.  Production deviations
+fixed in codex_sentry_feedback: parse_retry_after is Rust
+u64 (leading '+' accepted, overflow rejected), Sentry quota
+delays fall back to 60s on inf/NaN/negative/overflow,
+tags_json expansion is strict (any non-string value fails the
+whole expansion, duplicate keys last-wins), rejected-upload
+wording uses HTTP status Display, report UUIDs accept
+hyphenated/simple/braced/urn spellings and normalize to the
+envelope header form, prepare_report_attachment uses only
+the decoded-envelope bound, and the archive export creates
+its same-directory temp before reading attachments, rejects
+dangling-symlink destinations, and cleans the temp on
+failure.  Missing remains 0: no registry entry was removed
+or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider-r24
+(provider selftest target) passes; codex_provider_selftest
+606 ok lines, all self-checks passed (3 new: ring/writer/
+snapshot refresh, diagnostics consent gate, metadata tags
+incl. strict tags_json and emitted auth-env fields, logger/
+metadata filter tables, daemon tails with legacy fallback +
+symlink rejection + tail cap, guardian persist-timeout
+warning + merge dedupe; rollout filename grammar, compressed
+sibling decode to canonical name/content type, undecodable
+raw fallback, custom .zst decode and exact-bytes fallback,
+RLE + skippable frame + checksum zstd prefix decoding,
+oversized/nonregular/missing ladder, Retry-After/quota/UUID
+production fixes; upload order event->logs->extra->
+diagnostics->rollout archive->diagnostic path with
+on_accepted after the event only, attachment 500 retry
+without event replay, quota stop, 403 Display rejection,
+save_feedback zip entries + no-clobber, report transport
+429 cooldown/unconfirmed/prepare normalization).  Remaining
+shallow surface: 0 registered functions run through the
+generic engine; struct/enum field types remain Codex_json.t
+at the JSON boundary; HTTP sends ride the registered
+sqrequest seam with the send injectable and per-attempt
+timeout handed over, guardian state-db persist/list are
+injected, tracing is the host's (layers are filter tables
+plus typed on_event/emit), and zstd sequence-coded blocks
+are the external zstd crate's — they surface as InvalidData
+driving upstream's undecodable-raw fallback unless a decoder
+is injected at the read seam, while raw/RLE/skippable/
+concatenated frames and content checksums decode for real.
+Overlap registered only: envelope/event/tag/archive shaping
+from Codex_sentry_feedback, diagnostics/daemon/guardian
+ladders from Codex_provider_feedback_metrics_root_semantics,
+rollout filename grammar from the rollout crate, gunzip in
+selftest from the plugin archive module; nothing replaced.
+ococ overlap unchanged.

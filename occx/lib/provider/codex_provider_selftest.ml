@@ -11770,6 +11770,568 @@ let () =
      && saved_ineligible);
 
 
+  (* --- round 24: feedback execution本体 --- *)
+  let module FB = P.Codex_provider_feedback_execution_semantics in
+  let module SF = P.Codex_sentry_feedback in
+  let r24_home =
+    let dir =
+      Filename.temp_file "occx-r24" "" |> fun f ->
+      Sys.remove f;
+      f
+    in
+    Unix.mkdir dir 0o700;
+    dir
+  in
+  let r24_write path contents =
+    let oc = open_out_bin path in
+    output_string oc contents;
+    close_out oc
+  in
+  check "r24 feedback本体/tags/diagnostics/daemon/guardian"
+    (let fb = FB.feedback_with_capacity 10 in
+     let writer =
+       FB.make_writer_writer (FB.feedback_make_writer fb)
+     in
+     ignore (FB.writer_write writer "0123456789ABC");
+     FB.feedback_report_failure fb "XY";
+     let snap =
+       FB.snapshot_of_feedback fb ~session_id:(Some "thread-r24")
+         ~env_pairs:[ ("HTTPS_PROXY", "proxy.invalid:8080") ] ()
+     in
+     let ring_ok = snap.FB.snapshot_bytes = "56789ABCXY" in
+     ignore (FB.writer_write writer "zz");
+     FB.snapshot_refresh_logs snap fb;
+     let refresh_ok =
+       snap.FB.snapshot_bytes = "789ABCXYzz"
+       && snap.FB.snapshot_thread_id = "thread-r24"
+     in
+     let diagnostics_ok =
+       FB.snapshot_diagnostics_attachment_text snap ~include_logs:true
+       = Some
+           "Connectivity diagnostics\n\n- Proxy environment variables are \
+            set and may affect connectivity.\n  - HTTPS_PROXY = \
+            proxy.invalid:8080"
+       && FB.snapshot_diagnostics_attachment_text snap ~include_logs:false
+          = None
+     in
+     let layer = FB.feedback_metadata_layer fb in
+     FB.metadata_layer_on_event layer ~target:"other"
+       [ ("ignored", FB.Tag_str "1") ];
+     FB.metadata_layer_on_event layer ~target:FB.feedback_tags_target
+       [
+         ("plain", FB.Tag_str "a");
+         ("count", FB.Tag_i64 42L);
+         ("ratio", FB.Tag_f64 1.5);
+         ("tags_json", FB.Tag_str {|{"plain":"b","extra":"c"}|});
+       ];
+     (* Non-string tags_json fails the whole expansion upstream. *)
+     FB.metadata_layer_on_event layer ~target:FB.feedback_tags_target
+       [
+         ("kept", FB.Tag_str "yes");
+         ("tags_json", FB.Tag_str {|{"bad":1,"extra":"overwritten"}|});
+       ];
+     let emitted =
+       FB.emit_feedback_request_tags_with_auth_env
+         {
+           SF.endpoint = "https://example.invalid/v1";
+           auth_header_attached = true;
+           auth_header_name = Some "authorization";
+           auth_mode = None;
+           auth_retry_after_unauthorized = Some false;
+           auth_recovery_mode = None;
+           auth_recovery_phase = None;
+           auth_connection_reused = None;
+           auth_request_id = None;
+           auth_cf_ray = None;
+           auth_error = None;
+           auth_error_code = None;
+           auth_recovery_followup_success = None;
+           auth_recovery_followup_status = Some 200;
+         }
+         {
+           FB.openai_api_key_env_present = true;
+           codex_api_key_env_present = false;
+           codex_api_key_env_enabled = false;
+           provider_env_key_name = Some "custom";
+           provider_env_key_present = Some true;
+           refresh_token_url_override_present = false;
+         }
+     in
+     FB.deliver_emitted layer emitted;
+     let snap2 =
+       FB.snapshot_of_feedback fb ~session_id:(Some "thread-r24")
+         ~env_pairs:[] ()
+     in
+     let tag name = List.assoc_opt name snap2.FB.snapshot_tags in
+     let tags_ok =
+       tag "ignored" = None && tag "plain" = Some "b"
+       && tag "extra" = Some "c" && tag "kept" = Some "yes"
+       && tag "count" = Some "42" && tag "ratio" = Some "1.5"
+       && tag "endpoint" = Some "\"https://example.invalid/v1\""
+       && tag "auth_env_provider_key_name" = Some "\"custom\""
+     in
+     let logger = FB.feedback_logger_layer fb in
+     let filter_ok =
+       FB.targets_enabled logger.FB.logger_filter ~target:"tungstenite"
+         ~level:FB.Level_debug
+       && not
+            (FB.targets_enabled logger.FB.logger_filter
+               ~target:"tungstenite" ~level:FB.Level_trace)
+       && not
+            (FB.targets_enabled logger.FB.logger_filter
+               ~target:FB.hook_timing_target ~level:FB.Level_error)
+       && FB.targets_enabled logger.FB.logger_filter ~target:"anything"
+            ~level:FB.Level_trace
+       && not
+            (FB.targets_enabled layer.FB.metadata_filter ~target:"other"
+               ~level:FB.Level_error)
+     in
+     (* Daemon tails: legacy fallback break, previous suffix,
+        symlink rejection, 256KiB tail cap. *)
+     let daemon_dir = Filename.concat r24_home "app-server-daemon" in
+     Unix.mkdir daemon_dir 0o700;
+     r24_write
+       (Filename.concat daemon_dir "daemon-updater.stderr.log")
+       (String.make 300000 'a' ^ "tail-end");
+     r24_write
+       (Filename.concat daemon_dir "app-server-updater.stderr.log")
+       "legacy-must-not-appear";
+     Unix.symlink
+       (Filename.concat daemon_dir "daemon-updater.stderr.log")
+       (Filename.concat daemon_dir
+          "daemon-updater.stderr.log.previous");
+     r24_write
+       (Filename.concat daemon_dir
+          "app-server-updater.stderr.log.previous")
+       "previous-legacy";
+     let daemon, daemon_warnings = FB.daemon_log_attachments r24_home in
+     let daemon_ok =
+       daemon_warnings = []
+       && List.length daemon = 2
+       && (List.nth daemon 0).SF.filename = "daemon-updater.stderr.log"
+       && String.length (List.nth daemon 0).SF.buffer = 256 * 1024
+       && String.sub (List.nth daemon 0).SF.buffer (256 * 1024 - 8) 8
+          = "tail-end"
+       && (List.nth daemon 1).SF.buffer = "previous-legacy"
+     in
+     (* Guardian: persist timeout warning, merge dedupe. *)
+     let record id thread text =
+       { FB.record_id = id; thread_id = thread; record = text }
+     in
+     let warnings =
+       FB.record_guardian_review_failure
+         ~persist:(fun _ ->
+           Unix.sleepf 0.3;
+           Ok ())
+         ~persist_timeout:0.05
+         (record "r24-g1" "thread-r24-g" "{\"n\":1}")
+     in
+     ignore
+       (FB.record_guardian_review_failure
+          (record "r24-g2" "thread-r24-g" "{\"n\":2}"));
+     let failures, load_warnings =
+       FB.guardian_review_failures
+         ~list_persisted:(fun () ->
+           Ok [ record "r24-g1" "thread-r24-g" "{\"n\":1}" ])
+         [ "thread-r24-g" ]
+     in
+     let guardian_ok =
+       warnings
+       = [
+           "failed to persist Guardian feedback; retaining an in-memory \
+            fallback";
+         ]
+       && load_warnings = []
+       && failures.FB.failures_thread_ids = [ "thread-r24-g" ]
+       &&
+       match failures.FB.failures_attachment with
+       | Some att -> att.SF.buffer = "{\"n\":1}\n{\"n\":2}\n"
+       | None -> false
+     in
+     ring_ok && refresh_ok && diagnostics_ok && tags_ok && filter_ok
+     && daemon_ok && guardian_ok);
+  check "r24 rollout reading/zstd/attachment ladder"
+    (let uuid = "01900000-0000-7000-8000-000000000001" in
+     let name = "rollout-2026-12-25T01-02-03-" ^ uuid ^ ".jsonl" in
+     let grammar_ok =
+       FB.rollout_id_from_path ("/x/" ^ name) = Some uuid
+       && FB.rollout_id_from_path
+            ("/x/rollout-2026-02-30T01-02-03-" ^ uuid ^ ".jsonl")
+          = None
+       && FB.rollout_id_from_path
+            ("/x/rollout-2026-12-25T01-02-03-" ^ uuid
+           ^ "_01900000-0000-7000-8000-000000000002.jsonl.zst")
+          = Some "01900000-0000-7000-8000-000000000002"
+       && FB.plain_rollout_path "/x/a.jsonl.zst" = "/x/a.jsonl"
+     in
+     (* Minimal zstd frame: single-segment, raw last block. *)
+     let zstd_raw payload =
+       let size = String.length payload in
+       let header = 1 lor (size lsl 3) in
+       "\x28\xb5\x2f\xfd\x20"
+       ^ String.make 1 (Char.chr size)
+       ^ String.make 1 (Char.chr (header land 0xff))
+       ^ String.make 1 (Char.chr ((header lsr 8) land 0xff))
+       ^ String.make 1 (Char.chr ((header lsr 16) land 0xff))
+       ^ payload
+     in
+     let plain_path = Filename.concat r24_home name in
+     r24_write (plain_path ^ ".zst") (zstd_raw "{\"line\":1}\n");
+     let decoded =
+       FB.attachment_path_read_rollout
+         { SF.attachment_path = plain_path; attachment_filename_override = None }
+         ~max_bytes:1024
+     in
+     let decoded_ok =
+       match decoded with
+       | Ok { FB.read_attachment = Some att; _ } ->
+           att.SF.buffer = "{\"line\":1}\n" && att.SF.filename = name
+           && att.SF.content_type = Some "application/jsonl"
+       | _ -> false
+     in
+     (* Corrupt compressed sibling, no plain: raw fallback. *)
+     let corrupt_name =
+       "rollout-2026-12-25T01-02-03-01900000-0000-7000-8000-000000000003.jsonl"
+     in
+     let corrupt_plain = Filename.concat r24_home corrupt_name in
+     r24_write (corrupt_plain ^ ".zst") "not-a-zstd-frame";
+     let raw =
+       FB.attachment_path_read
+         {
+           SF.attachment_path = corrupt_plain;
+           attachment_filename_override = None;
+         }
+         ~max_bytes:1024
+     in
+     let raw_ok =
+       match raw with
+       | Ok { FB.read_attachment = Some att; _ } ->
+           att.SF.buffer = "not-a-zstd-frame"
+           && att.SF.filename = corrupt_name ^ ".zst"
+       | _ -> false
+     in
+     (* Custom .zst: valid decodes, corrupt keeps exact bytes. *)
+     let custom = Filename.concat r24_home "custom.zst" in
+     r24_write custom (zstd_raw "custom-bytes");
+     let custom_ok =
+       match
+         FB.attachment_path_read_rollout
+           { SF.attachment_path = custom; attachment_filename_override = None }
+           ~max_bytes:1024
+       with
+       | Ok { FB.read_attachment = Some att; _ } ->
+           att.SF.buffer = "custom-bytes" && att.SF.filename = "custom"
+       | _ -> false
+     in
+     r24_write custom "corrupt-custom";
+     let custom_raw_ok =
+       match
+         FB.attachment_path_read_rollout
+           { SF.attachment_path = custom; attachment_filename_override = None }
+           ~max_bytes:1024
+       with
+       | Ok { FB.read_attachment = Some att; _ } ->
+           att.SF.buffer = "corrupt-custom"
+           && att.SF.content_type = Some "application/zstd"
+       | _ -> false
+     in
+     (* RLE block + skippable frame + checksum verification. *)
+     let rle_frame =
+       let payload = String.make 50 'r' in
+       let checksum =
+         Int64.to_int
+           (Int64.logand (FB.xxhash64 payload) 0xffffffffL)
+       in
+       let block_header = 1 lor (2 lsl 1) lor (50 lsl 3) in
+       let skippable =
+         "\x50\x2a\x4d\x18\x03\x00\x00\x00abc"
+       in
+       skippable ^ "\x28\xb5\x2f\xfd\x24\x32"
+       ^ String.make 1 (Char.chr (block_header land 0xff))
+       ^ String.make 1 (Char.chr ((block_header lsr 8) land 0xff))
+       ^ String.make 1 (Char.chr ((block_header lsr 16) land 0xff))
+       ^ "r"
+       ^ String.init 4 (fun i ->
+             Char.chr ((checksum lsr (8 * i)) land 0xff))
+     in
+     let zstd_ok =
+       FB.zstd_decode_prefix ~limit:1024 rle_frame
+       = Ok (String.make 50 'r')
+       && FB.zstd_decode_prefix ~limit:10 rle_frame
+          = Ok (String.make 10 'r')
+       &&
+       match FB.zstd_decode_prefix ~limit:1024 "" with
+       | Error e -> e.FB.io_kind = "UnexpectedEof"
+       | Ok _ -> false
+     in
+     (* Oversized plain file skips; directory skips; missing errors. *)
+     let big = Filename.concat r24_home "big.log" in
+     r24_write big (String.make 100 'x');
+     let ladder_ok =
+       (match
+          FB.attachment_path_read
+            { SF.attachment_path = big; attachment_filename_override = None }
+            ~max_bytes:10
+        with
+        | Ok { FB.read_attachment = None; _ } -> true
+        | _ -> false)
+       && (match
+             FB.attachment_path_read
+               {
+                 SF.attachment_path = r24_home;
+                 attachment_filename_override = None;
+               }
+               ~max_bytes:10
+           with
+           | Ok { FB.read_attachment = None; _ } -> true
+           | _ -> false)
+       && (match
+             FB.attachment_path_read
+               {
+                 SF.attachment_path = Filename.concat r24_home "missing.log";
+                 attachment_filename_override = None;
+               }
+               ~max_bytes:10
+           with
+           | Error e -> e.FB.io_kind = "NotFound" && e.FB.io_raw_os_error
+           | Ok _ -> false)
+     in
+     (* Production fixes: u64 Retry-After, quota inf, UUID forms. *)
+     let fixes_ok =
+       FB.parse_retry_after ~now_epoch:0.0 "+5" = Some 5.0
+       && FB.parse_retry_after ~now_epoch:0.0 "18446744073709551616"
+          = None
+       && FB.sentry_rate_limit_delay [ "inf:error" ] = Some 60.0
+       && FB.sentry_rate_limit_delay [ "-3:error" ] = Some 60.0
+       && SF.uuid_normalize "{01900000-0000-7000-8000-0000000000AB}"
+          = Some "01900000-0000-7000-8000-0000000000ab"
+       && SF.uuid_normalize "urn:uuid:01900000-0000-7000-8000-000000000001"
+          = Some uuid
+       && SF.uuid_normalize "01900000000070008000000000000001" = Some uuid
+       && SF.uuid_normalize "not-a-uuid" = None
+     in
+     grammar_ok && decoded_ok && raw_ok && custom_ok && custom_raw_ok
+     && zstd_ok && ladder_ok && fixes_ok);
+  check "r24 upload/save/report execution"
+    (let fb = FB.feedback_new () in
+     FB.feedback_report_failure fb "log-bytes";
+     let snap =
+       FB.snapshot_of_feedback fb ~session_id:(Some "thread-r24-up")
+         ~env_pairs:[ ("HTTP_PROXY", "proxy.invalid:3128") ] ()
+     in
+     let diag_path = Filename.concat r24_home "diag.txt" in
+     r24_write diag_path "diagnostic-file";
+     let options : FB.upload_options =
+       {
+         classification = "bug";
+         reason = Some "synthetic";
+         client_tags = None;
+         include_logs = true;
+         rollouts =
+           {
+             SF.selected_rollouts =
+               [
+                 {
+                   SF.filename = "selected.jsonl";
+                   content_type = Some "application/jsonl";
+                   buffer = "{\"selected\":true}\n";
+                 };
+               ];
+             rollout_images = None;
+             rollout_omissions = None;
+           };
+         extra_attachments =
+           [
+             {
+               SF.filename = "extra.json";
+               content_type = Some "application/json";
+               buffer = "{}";
+             };
+           ];
+         extra_attachment_paths =
+           [
+             {
+               SF.attachment_path = diag_path;
+               attachment_filename_override = None;
+             };
+           ];
+         session_source = None;
+         logs_override = None;
+       }
+     in
+     let now = ref 1000.0 in
+     let requests = ref [] in
+     let accepted_at = ref (-1) in
+     let send ~timeout:_ (request : P.Codex_transport.http_request) =
+       requests := request :: !requests;
+       SF.Responded { status = 200; headers = [] }
+     in
+     let result =
+       FB.upload_feedback ~send ~now:(fun () -> !now)
+         ~sleep_fn:(fun d -> now := !now +. d)
+         ~cli_version:"0.0.0-test" snap options
+         ~on_accepted:(fun _ -> accepted_at := List.length !requests)
+     in
+     let decode_body body =
+       if
+         String.length body >= 2 && body.[0] = '\x1f' && body.[1] = '\x8b'
+       then
+         match
+           P.Codex_provider_plugin_archive_reconcile_root_semantics.gunzip
+             body
+         with
+         | Ok decoded -> decoded
+         | Error _ -> body
+       else body
+     in
+     let bodies =
+       List.rev_map
+         (fun (r : P.Codex_transport.http_request) ->
+           decode_body (Option.value r.body ~default:""))
+         !requests
+     in
+     let contains needle haystack =
+       let ln = String.length needle and lh = String.length haystack in
+       let rec go i =
+         i + ln <= lh && (String.sub haystack i ln = needle || go (i + 1))
+       in
+       ln = 0 || go 0
+     in
+     let upload_ok =
+       result.FB.upload_outcome = Ok ()
+       && result.FB.uploaded_attachments = 5
+       && !accepted_at = 1
+       && List.length bodies = 6
+       && contains "\"type\":\"event\"" (List.nth bodies 0)
+       && contains "codex-logs.log" (List.nth bodies 1)
+       && contains "extra.json" (List.nth bodies 2)
+       && contains "codex-connectivity-diagnostics.txt"
+            (List.nth bodies 3)
+       && contains "rollouts.tar.gz" (List.nth bodies 4)
+       && contains "diag.txt" (List.nth bodies 5)
+     in
+     (* Attachment 500 retries without replaying the event. *)
+     let attempts = ref 0 in
+     let send_retry ~timeout:_ _request =
+       incr attempts;
+       if !attempts = 2 then SF.Responded { status = 500; headers = [] }
+       else SF.Responded { status = 200; headers = [] }
+     in
+     let retry_options =
+       {
+         options with
+         FB.rollouts = SF.empty_feedback_rollouts;
+         extra_attachments = [];
+         extra_attachment_paths = [];
+       }
+     in
+     let retry_result =
+       FB.upload_feedback ~send:send_retry ~now:(fun () -> !now)
+         ~sleep_fn:(fun d -> now := !now +. d)
+         ~cli_version:"0.0.0-test" snap retry_options
+         ~on_accepted:(fun _ -> ())
+     in
+     let retry_ok =
+       retry_result.FB.upload_outcome = Ok ()
+       && retry_result.FB.uploaded_attachments = 2 && !attempts = 4
+     in
+     (* Quota on the accepted event stops attachments. *)
+     let send_quota ~timeout:_ _request =
+       SF.Responded
+         { status = 200; headers = [ ("X-Sentry-Rate-Limits", "60:error") ] }
+     in
+     let quota_result =
+       FB.upload_feedback ~send:send_quota ~now:(fun () -> !now)
+         ~sleep_fn:(fun _ -> ()) ~cli_version:"0.0.0-test" snap
+         retry_options ~on_accepted:(fun _ -> ())
+     in
+     let quota_ok =
+       quota_result.FB.upload_outcome
+       = Error
+           "feedback report was accepted, but some attachments failed to \
+            upload"
+       && quota_result.FB.uploaded_attachments = 0
+     in
+     (* Rejected event: status Display wording, no acceptance. *)
+     let accepted = ref false in
+     let rejected =
+       FB.upload_feedback
+         ~send:(fun ~timeout:_ _ ->
+           SF.Responded { status = 403; headers = [] })
+         ~now:(fun () -> !now) ~sleep_fn:(fun _ -> ())
+         ~cli_version:"0.0.0-test" snap retry_options
+         ~on_accepted:(fun _ -> accepted := true)
+     in
+     let rejected_ok =
+       (not !accepted)
+       && rejected.FB.upload_outcome
+          = Error
+              "Sentry rejected feedback upload with HTTP status 403 \
+               Forbidden"
+     in
+     (* save_feedback: zip entries, consent, no-clobber. *)
+     let zip_path = Filename.concat r24_home "feedback.zip" in
+     let save_ok =
+       FB.save_feedback ~now:(fun () -> !now) ~cli_version:"0.0.0-test"
+         snap options ~path:zip_path
+       = Ok ()
+       &&
+       let contents =
+         let ic = open_in_bin zip_path in
+         let data = really_input_string ic (in_channel_length ic) in
+         close_in ic;
+         data
+       in
+       contains "report.json" contents
+       && contains "attachments/0000/codex-logs.log" contents
+       && contains "manifest.json" contents
+       && FB.save_feedback ~now:(fun () -> !now)
+            ~cli_version:"0.0.0-test" snap options ~path:zip_path
+          = Error "feedback save path already exists"
+     in
+     (* Report transport: 429 cooldown, unconfirmed, prepare. *)
+     let transport_ok =
+       match FB.feedback_transport_new () with
+       | Error _ -> false
+       | Ok transport ->
+           FB.feedback_transport_send
+             ~send:(fun ~timeout:_ _ ->
+               SF.Responded { status = 429; headers = [] })
+             ~now:(fun () -> !now) transport "envelope"
+           = FB.Rejected { status = 429; retry_after = Some 60.0 }
+           && FB.feedback_transport_send
+                ~send:(fun ~timeout:_ _ ->
+                  SF.Transport_failed
+                    {
+                      SF.message = "boom";
+                      is_timeout = false;
+                      is_connect = true;
+                      is_request = false;
+                      is_body = false;
+                      has_failure_class = false;
+                    })
+                ~now:(fun () -> !now) transport "envelope"
+              = FB.Unconfirmed
+           &&
+           (match
+              FB.prepare_report_attachment
+                ~report_id:"{01900000-0000-7000-8000-000000000001}"
+                ~timestamp:!now
+                {
+                  SF.filename = "a.txt";
+                  content_type = Some "text/plain";
+                  buffer = "hi";
+                }
+            with
+            | Ok body ->
+                contains "01900000-0000-7000-8000-000000000001"
+                  (decode_body body)
+            | Error _ -> false)
+     in
+     upload_ok && retry_ok && quota_ok && rejected_ok && save_ok
+     && transport_ok && FB.registry_count = 78);
+
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

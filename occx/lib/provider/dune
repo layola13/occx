@@ -166,7 +166,8 @@
   codex_provider_chatgpt_local_execution_semantics
   codex_provider_cloud_transport_execution_semantics
   codex_provider_cloud_thread_execution_semantics
-  codex_provider_cloud_config_execution_semantics))
+  codex_provider_cloud_config_execution_semantics
+  codex_provider_feedback_execution_semantics))
 
 (executable
  (name codex_provider_selftest)
