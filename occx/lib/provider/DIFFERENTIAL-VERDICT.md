@@ -1,5 +1,54 @@
 # T4 provider differential loop pass 1 — verdict registry (2026-12-23)
 
+## Fix round 9 + pass 10 acceptance (2026-12-24, provider partition only)
+
+Counts: total 165, 一致 108, 真不同 5 (5, net 0),
+版本漂移 13 (12), blocked-live 39. No flip: the five
+remaining (#1, #8, #28, #53, #153) narrowed again.
+New: #165 (danger-full-access approval text arm is
+source-newer, 版本漂移). Build: provider selftest 172
+checks pass (1 new, 1 updated); main.exe built in shared
+tree at 30d23212 + provider changes (other tracks' WIP
+present in tree during build; exec hi path unaffected).
+Mock pass 10 (evidence ~/.cache/occx-t4-pass10, env-key
+mock provider): hi/err401/err500 request counts match
+oracle (1/6/30), exit codes match. hi input now developer
+base + developer permissions + user environment + user,
+matching oracle item order; permissions text byte-identical
+(341 chars), environment text identical modulo cwd path
+(475 vs 479 = occx/oracle dir name). Remaining hi diff:
+developer skills content part, tools 6 vs 9, base text
+drift (#162). Sandbox config scenarios: workspace-write /
+danger-full-access oracle tags seccomp/workspace-write and
+none/danger-full-access with matching permissions/environment
+renders; occx still default seccomp/read-only everywhere
+(root with_sandbox_mode call pending, #153) — that one
+call now also flips the permissions/environment renders,
+since both derive from the identity sandbox_mode.
+
+- Default prefix supply completed (codex_responses):
+  assemble_exec_request splices base + permissions
+  developer items and the environment user item when input
+  has no developer message (environment skipped if already
+  present, never duplicated on later rounds).
+  permissions_instructions_text transcribes
+  prompts/templates/permissions sandbox_mode templates +
+  approval never (danger arm per 52baeae, #165);
+  workspace-write lists sorted writable roots cwd + /tmp.
+  environment_context_text renders cwd/shell ($SHELL
+  basename, bash fallback)/current_date/timezone (TZ env
+  else /etc/localtime zoneinfo target) + filesystem
+  workspace_roots/permission_profile per mode (read-only
+  :root read; workspace-write cwd/:slash_tmp/:tmpdir write
+  + .git/.agents/.codex/.aws read children; danger disabled
+  unrestricted; external). Public for root supply.
+  Residual root: skills item, configured writable roots /
+  network access / approval policy, multi-environment,
+  full tool set, warning render, sandbox override call.
+  Overlap registered: protocol track carries full
+  permissions composition; this is the exec-default subset.
+- blocked-live unchanged: no real credentials used.
+
 ## Fix round 8 + pass 9 acceptance (2026-12-24, provider partition only)
 
 Counts: total 164, 一致 108 (107), 真不同 5 (5, net 0),
@@ -550,7 +599,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 
 | # | Surface | Verdict | Evidence / deviation |
 |---|---|---|---|
-| 1 | Responses request body assembly | 真不同 | pass9 mock: developer base item + sandbox seccomp/read-only now present matching oracle default, body/client_metadata/prompt_cache_key/reasoning match; remaining developer skills/permissions + user environment items and tools 6 vs oracle 9 are session/tools/root (#153), base text drift #162 |
+| 1 | Responses request body assembly | 真不同 | pass10 mock: developer base + developer permissions (byte-identical) + user environment (identical modulo cwd) + user, sandbox seccomp/read-only matching oracle default; remaining developer skills content part and tools 6 vs oracle 9 are session/tools/root (#153), base text drift #162 |
 | 2 |  Responses SSE event parsing  | 一致 | live mock SSE replay both binaries: agent_message 'Hello from mock', usage 11/3/0/5/2 identical, turn.completed; occx lacks only model-metadata warning item (item 8) |
 | 3 |  SSE error/refusal mapping  | 一致 | fix round 1 provider-side: Protocol(Err_stream) Display 'stream disconnected before completion: ...' + outer reconnect x5; not live-rerun (no toolchain) |
 | 4 |  API error taxonomy/wording  | 一致 | fix round 1 provider-side: api_bridge ladder + protocol Display (401 unexpected-status w/ url+request-id, 500 high-demand); selftest checks added, not live-rerun |
@@ -703,7 +752,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 151 |  sqrequest four-capability clearance  | 一致 | round 6: four capabilities executable in native engine (timeout/ws proxy+head/client identity/h2 ALPN) with admission refusal wording; clearance verdicts now backed by execution |
 | 152 |  Adjacent crate census totals  | 一致 | census re-measured: 14 adjacent crates, non-test .rs counts sum 180 |
 
-| 153 | Root integration for provider fixes | 真不同 | landed: originator+suffix, assemble_exec_request (now splices base developer item + default sandbox tags), on_retry+reset, recovery, login, debug models, identity defaults. Supply ready one-call: assemble_exec_request_supplied prefix_items, with_sandbox_mode override for non-default modes (pass9 workspace/danger tags still default read-only), instruction_prefix_items, warning item, engine session. Remaining root: prepend skills/permissions/environment input + full tool set, sandbox override call, warning item render, final error event, compression gate pass-through, unbounded-retry gate (internal/Bedrock/post-turn), engine-session binding |
+| 153 | Root integration for provider fixes | 真不同 | landed: originator+suffix, assemble_exec_request (now splices base developer item + default sandbox tags), on_retry+reset, recovery, login, debug models, identity defaults. Supply ready one-call: assemble_exec_request_supplied prefix_items, with_sandbox_mode override for non-default modes (pass10 workspace/danger tags + permissions/environment renders still default read-only; the one override call flips all three), instruction_prefix_items, warning item, engine session. Remaining root: prepend skills input + full tool set, sandbox override call, warning item render, final error event, compression gate pass-through, unbounded-retry gate (internal/Bedrock/post-turn), engine-session binding |
 | 154 |  Partial output on reconnect  | 一致 | pass4 partial_then_ok: 2 req both, partial text not duplicated, Reconnecting 1/5 identical |
 | 155 | User-Agent OS/terminal shape | 一致 | pass6 hi UA byte-identical to oracle incl. (codex_exec; version) suffix; terminal-detection env table + lsb_release os_info + caching transcribed round 5 |
 | 156 | Usage-limit Display snapshot arms | 一致 | fix round 2: all Display arms + bridge header snapshot/promo/reached-type + prolite/promax spellings; selftest |
@@ -715,3 +764,4 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 162 | Bundled fallback base instructions | 版本漂移 | new pass8: models-manager/prompt.md asset was absent from provider (unknown-slug developer item would be empty vs oracle 16979 chars); embedded verbatim at 52baeae (20903 bytes, codex_base_instructions_data) + bundled supply, selftest; oracle 0.164.0-alpha.9 text predates Planning/update_plan sections, source spelling kept per CONTRACT §7; root prepend still #153 |
 | 163 | Proxy CONNECT 407 retry cadence | 一致 | new pass8: oracle refusing-proxy capture 5 CONNECT per waiting-for-network round; occx doubled to 10 via h2->http/1.1 downgrade retry after CONNECT refusal; Proxy_connect_failed now skips downgrade, local harness 5 CONNECT + waiting wording, ws 407 wording preserved |
 | 164 | Socks proxy scheme handling | 一致 | new pass9: oracle socks5/socks5h-cred/socks4 env proxy = waiting-for-network, proxy never dialed, 0 req/60s (reqwest built without socks feature, http-client/Cargo.toml; tungstenite UnsupportedProxyScheme for ws); occx previously fell back to sqrequest which would dial socks; native Unsupported_proxy route for http/https/ws/wss + bare socks:// direct now matches oracle on all four schemes |
+| 165 | Danger-full-access approval text arm | 版本漂移 | new pass10: source 52baeae prompts permissions_instructions renders never_full_access ("Approval policy is currently never.") for danger-full-access + network enabled + approval never; oracle 0.164.0-alpha.9 sends the long never text (362-char permissions item); provider default follows source per CONTRACT §7, root-supplied prefix can match either |

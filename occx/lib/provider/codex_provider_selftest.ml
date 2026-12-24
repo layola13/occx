@@ -1554,11 +1554,70 @@ let () =
        R.assemble_exec_request_supplied ~identity ~model:"gpt-mock"
          ~prefix_items:[] ~input:[ R.user_message "hi" ] ~tools:None
      in
-     roles request.R.input = [ Some "developer"; Some "user" ]
-     && roles again.R.input = [ Some "developer"; Some "user" ]
+     roles request.R.input
+     = [ Some "developer"; Some "developer"; Some "user"; Some "user" ]
+     && roles again.R.input = roles request.R.input
      && roles supplied.R.input = [ Some "user" ]
      && String.length (R.base_instructions_for_slug "gpt-mock")
         = 20903);
+  check "default prefix permissions and environment supply"
+    (let module R = P.Codex_responses in
+     let identity =
+       R.exec_identity ~installation_id:"inst" ~session_id:"s"
+         ~thread_id:"t" ~turn_id:"turn" ~window_number:0
+         ~context_window_id:"ctx" ~agent_name:"/root"
+     in
+     let text_of item =
+       match P.Codex_json.get "content" item with
+       | Some (P.Codex_json.Arr (part :: _)) ->
+           P.Codex_json.get_string "text" part
+       | _ -> None
+     in
+     let contains text sub =
+       match text with
+       | Some text ->
+           P.Codex_encoding_utilities.contains_substring text sub
+       | None -> false
+     in
+     let request, _ =
+       R.assemble_exec_request ~identity ~model:"gpt-mock"
+         ~input:[ R.user_message "hi" ] ~tools:None
+     in
+     let workspace =
+       match R.with_sandbox_mode identity ~mode:"workspace-write" () with
+       | Some stamped -> stamped
+       | None -> identity
+     in
+     let ws_request, _ =
+       R.assemble_exec_request ~identity:workspace ~model:"gpt-mock"
+         ~input:[ R.user_message "hi" ] ~tools:None
+     in
+     (match request.R.input with
+      | [ _base; permissions; environment; _user ] ->
+          contains (text_of permissions)
+            "`sandbox_mode` is `read-only`"
+          && contains (text_of permissions)
+               "Approval policy is currently never. Do not provide"
+          && contains (text_of environment) "<environment_context>"
+          && contains (text_of environment)
+               "<entry access=\"read\"><special>:root</special></entry>"
+      | _ -> false)
+     && (match ws_request.R.input with
+         | [ _base; permissions; environment; _user ] ->
+             contains (text_of permissions)
+               "`sandbox_mode` is `workspace-write`"
+             && contains (text_of permissions) "The writable roots are"
+             && contains (text_of environment) ":slash_tmp"
+             && contains (text_of environment) "/.git</path>"
+         | _ -> false)
+     && R.permissions_instructions_text ~mode:"danger-full-access"
+          ~cwd:"/work"
+        = "<permissions instructions>\nFilesystem sandboxing defines \
+           which files can be read or written. `sandbox_mode` is \
+           `danger-full-access`: No filesystem sandboxing - all \
+           commands are permitted. Network access is enabled.\n\
+           Approval policy is currently never.\n\
+           </permissions instructions>");
   check "socks proxy unsupported route applicability"
     (let module N = P.Codex_native_http in
      Unix.putenv "ALL_PROXY" "socks5h://user:pass@127.0.0.1:1080";

@@ -1059,6 +1059,200 @@ let input_has_developer_message input =
       && J.get_string "role" item = Some "developer")
     input
 
+(* Default developer/user prefix supply for the exec surface,
+   transcribed from prompts/templates/permissions (sandbox_mode
+   + approval_policy/never) and core environment_context
+   rendering. The mode comes from the identity sandbox tags,
+   so a root with_sandbox_mode override flows into both the
+   permissions developer item and the environment user item;
+   exec defaults are approval never, network restricted except
+   danger-full-access, workspace root = cwd. Skills items,
+   configured writable roots / network access / approval
+   policy, and multi-environment rendering remain root supply
+   through assemble_exec_request_supplied (protocol track
+   carries the full composition; overlap registered). *)
+let xml_escape_text s =
+  let buf = Buffer.create (String.length s) in
+  String.iter
+    (fun c ->
+      match c with
+      | '&' -> Buffer.add_string buf "&amp;"
+      | '<' -> Buffer.add_string buf "&lt;"
+      | '>' -> Buffer.add_string buf "&gt;"
+      | c -> Buffer.add_char buf c)
+    s;
+  Buffer.contents buf
+
+let permissions_instructions_text ~mode ~cwd =
+  let sandbox =
+    match mode with
+    | "workspace-write" ->
+        "Filesystem sandboxing defines which files can be read or \
+         written. `sandbox_mode` is `workspace-write`: The sandbox \
+         permits reading files, and editing files in `cwd` and \
+         `writable_roots`. Editing files in other directories \
+         requires approval. Network access is restricted."
+    | "danger-full-access" ->
+        "Filesystem sandboxing defines which files can be read or \
+         written. `sandbox_mode` is `danger-full-access`: No \
+         filesystem sandboxing - all commands are permitted. \
+         Network access is enabled."
+    | _ ->
+        "Filesystem sandboxing defines which files can be read or \
+         written. `sandbox_mode` is `read-only`: The sandbox only \
+         permits reading files. Network access is restricted."
+  in
+  (* approval_policy/never, except the danger-full-access +
+     network-enabled + never arm uses never_full_access at
+     52baeae (oracle 0.164.0-alpha.9 predates that arm and
+     still sends the long never text; source spelling kept). *)
+  let approval =
+    if mode = "danger-full-access" then
+      "Approval policy is currently never."
+    else
+      "Approval policy is currently never. Do not provide the \
+       `sandbox_permissions` for any reason, commands will be \
+       rejected."
+  in
+  let roots =
+    if mode = "workspace-write" then
+      let sorted = List.sort String.compare [ cwd; "/tmp" ] in
+      Printf.sprintf "\n The writable roots are %s."
+        (String.concat ", "
+           (List.map (fun root -> "`" ^ root ^ "`") sorted))
+    else ""
+  in
+  Printf.sprintf
+    "<permissions instructions>\n%s\n%s%s\n</permissions instructions>"
+    sandbox approval roots
+
+let environment_filesystem_text ~mode ~cwd =
+  let cwd = xml_escape_text cwd in
+  let profile =
+    match mode with
+    | "danger-full-access" ->
+        "<permission_profile type=\"disabled\"><file_system \
+         type=\"unrestricted\" /></permission_profile>"
+    | "external-sandbox" ->
+        "<permission_profile type=\"external\"><file_system \
+         type=\"external\" /></permission_profile>"
+    | "workspace-write" ->
+        let protected =
+          String.concat ""
+            (List.map
+               (fun name ->
+                 Printf.sprintf
+                   "<entry access=\"read\"><path>%s/%s</path></entry>"
+                   cwd name)
+               [ ".git"; ".agents"; ".codex"; ".aws" ])
+        in
+        Printf.sprintf
+          "<permission_profile type=\"managed\"><file_system \
+           type=\"restricted\"><entry access=\"read\"><special>:root</special></entry><entry \
+           access=\"write\"><path>%s</path></entry><entry \
+           access=\"write\"><special>:slash_tmp</special></entry><entry \
+           access=\"write\"><special>:tmpdir</special></entry>%s</file_system></permission_profile>"
+          cwd protected
+    | _ ->
+        "<permission_profile type=\"managed\"><file_system \
+         type=\"restricted\"><entry \
+         access=\"read\"><special>:root</special></entry></file_system></permission_profile>"
+  in
+  Printf.sprintf
+    "<filesystem><workspace_roots><root>%s</root></workspace_roots>%s</filesystem>"
+    cwd profile
+
+let environment_context_text ~mode ~cwd ~shell ~current_date
+    ~timezone =
+  let optional name = function
+    | Some value ->
+        Printf.sprintf "  <%s>%s</%s>\n" name
+          (xml_escape_text value) name
+    | None -> ""
+  in
+  Printf.sprintf
+    "<environment_context>\n  <cwd>%s</cwd>\n%s%s%s  %s\n</environment_context>"
+    (xml_escape_text cwd)
+    (optional "shell" shell)
+    (optional "current_date" current_date)
+    (optional "timezone" timezone)
+    (environment_filesystem_text ~mode ~cwd)
+
+let default_shell_name () =
+  match Sys.getenv_opt "SHELL" with
+  | Some shell when shell <> "" -> Some (Filename.basename shell)
+  | _ -> Some "bash"
+
+let default_timezone_name () =
+  match Sys.getenv_opt "TZ" with
+  | Some tz when tz <> "" ->
+      Some
+        (if U.starts_with ~prefix:":" tz then
+           String.sub tz 1 (String.length tz - 1)
+         else tz)
+  | _ -> (
+      try
+        let target = Unix.readlink "/etc/localtime" in
+        let marker = "zoneinfo/" in
+        let rec find i =
+          if i + String.length marker > String.length target then None
+          else if
+            String.sub target i (String.length marker) = marker
+          then
+            Some
+              (String.sub target
+                 (i + String.length marker)
+                 (String.length target - i - String.length marker))
+          else find (i + 1)
+        in
+        find 0
+      with _ -> None)
+
+let default_current_date () =
+  let tm = Unix.localtime (Unix.time ()) in
+  Some
+    (Printf.sprintf "%04d-%02d-%02d" (tm.Unix.tm_year + 1900)
+       (tm.Unix.tm_mon + 1) tm.Unix.tm_mday)
+
+let input_has_environment_context input =
+  List.exists
+    (fun item ->
+      match J.get "content" item with
+      | Some (J.Arr parts) ->
+          List.exists
+            (fun part ->
+              match J.get_string "text" part with
+              | Some text ->
+                  U.contains_substring text "<environment_context>"
+              | None -> false)
+            parts
+      | _ -> false)
+    input
+
+(* Prefix items the default exec assembly splices when the
+   caller supplied no developer item: base instructions,
+   permissions (developer), environment context (user), in
+   oracle injection order minus the skills item (root supply).
+   The environment item is skipped when the input already
+   carries one. *)
+let default_prefix_items ~identity ~model ~input =
+  let mode =
+    match identity.metadata.sandbox_mode with
+    | Some mode -> mode
+    | None -> "read-only"
+  in
+  let cwd = try Sys.getcwd () with _ -> "." in
+  [ developer_message (base_instructions_for_slug model);
+    developer_message (permissions_instructions_text ~mode ~cwd) ]
+  @
+  if input_has_environment_context input then []
+  else
+    [ user_message
+        (environment_context_text ~mode ~cwd
+           ~shell:(default_shell_name ())
+           ~current_date:(default_current_date ())
+           ~timezone:(default_timezone_name ())) ]
+
 (* One-call exec assembly with explicit input supply: request
    body fields (reasoning summary, client_metadata,
    prompt_cache_key = thread id) plus the full header set.
@@ -1109,19 +1303,19 @@ let assemble_exec_request_supplied ~identity ~model ~prefix_items
   (request, headers)
 
 (* Default exec assembly: when the caller supplied no
-   developer item, the base-instructions developer item is
+   developer item, the default prefix (base instructions +
+   permissions developer items, environment user item) is
    spliced first, as core/client.rs does (the oracle hi body
    opens developer base + developer skills/permissions +
-   user environment + user). Later rounds already carry the
-   developer item in history, so it is never duplicated.
-   Skills/permissions/environment items and a config
+   user environment + user; the skills item and any config
    base-instructions override remain root supply through
-   assemble_exec_request_supplied. *)
+   assemble_exec_request_supplied). Later rounds already
+   carry the developer item in history, so the prefix is
+   never duplicated. *)
 let assemble_exec_request ~identity ~model ~input ~tools =
   let prefix_items =
     if input_has_developer_message input then []
-    else
-      [ developer_message (base_instructions_for_slug model) ]
+    else default_prefix_items ~identity ~model ~input
   in
   assemble_exec_request_supplied ~identity ~model ~prefix_items
     ~input ~tools

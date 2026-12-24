@@ -3628,12 +3628,33 @@ environment, tools 6 vs 9, base text drift #162).
   Unsupported_proxy instead of falling back to sqrequest,
   whose Bun engine would dial socks; occx pass 9 matches
   oracle on all four schemes.
-Remaining true: #1/#8/#153 root supply (skills/
-permissions/environment input, tool set, non-default
-sandbox override, warning render, final error event,
-compression + unbounded gates, engine-session binding),
-#28/#53 TLS ClientHello fingerprint (openssl vs rustls,
-no X25519MLKEM768 in OpenSSL 3.0).
+Remaining true: #1/#8/#153 root supply (skills input,
+tool set, non-default sandbox override, warning render,
+final error event, compression + unbounded gates,
+engine-session binding), #28/#53 TLS ClientHello
+fingerprint (openssl vs rustls, no X25519MLKEM768 in
+OpenSSL 3.0).
+
+## Fix round 9 (2026-12-24)
+
+- Default prefix supply completed: assemble_exec_request
+  now splices base + permissions developer items and the
+  environment user item (pass 10 hi: permissions
+  byte-identical to oracle, environment identical modulo
+  cwd). Both renders derive from the identity
+  sandbox_mode, so the pending root with_sandbox_mode
+  call flips tags + permissions + environment together.
+  permissions_instructions_text /
+  environment_context_text are public root supply;
+  exec defaults approval never, network restricted except
+  danger-full-access, writable roots cwd + /tmp, shell
+  from $SHELL, timezone TZ else /etc/localtime target.
+  Danger approval arm follows source 52baeae (#165 drift
+  vs oracle). Overlap registered only: protocol track
+  carries the full permissions composition; provider
+  carries the exec-default subset, nothing replaced.
+- Counts pass 10: total 165, 一致 108, 真不同 5,
+  版本漂移 13, blocked-live 39. Selftest 172 checks.
 
 ## ococ overlap candidates (registered 2026-12-24, fix round 8)
 
