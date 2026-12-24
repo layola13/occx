@@ -65,7 +65,8 @@ let theme_lines ?start ~filter ~selected ~current () =
       visible
   in
   let rows =
-    if rows = [] then [ "  No themes match" ] else rows
+    (* alpha oracle theme filter frame: bare "no matches" *)
+    if rows = [] then [ "no matches" ] else rows
   in
   [ ""; "  Select Syntax Theme";
     "  Move up/down to live preview themes"; "";

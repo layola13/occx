@@ -384,7 +384,7 @@ let () =
                                     && Codex_streaming.live_tail st = "| a |\n");
   check "exec truncate" (List.length
       (Codex_exec_cell.truncate_output ~max_lines:5
-         "1\n2\n3\n4\n5\n6\n7") = 6);
+         "1\n2\n3\n4\n5\n6\n7") = 5);
 
   (* --- surfaces / inventory / app events --- *)
   let ob = Codex_onboarding_resume_pager.onboarding_create
@@ -1292,4 +1292,64 @@ let () =
           { label = "5h"; used_percent = 90;
             resets_at = None; turn_only = false }
         = None);
+  (* --- fix round twelve: exec preview + elicitation
+     notes editor (alpha oracle PTY) --- *)
+  check "exec tail preview and exited header"
+    (Codex_exec_cell.render ~command:"seq 1 20"
+       ~output:"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n"
+       ~status:(Codex_exec_cell.Completed 0) ~user_shell:false
+     = [ "\xe2\x80\xa2 Ran seq 1 20"; "  \xe2\x94\x94 18";
+         "    19"; "    20";
+         "    + 17 lines (^t to expand)" ]
+     && Codex_exec_cell.render
+          ~command:"echo out-line; exit 3"
+          ~output:"out-line\nerr-line\n"
+          ~status:(Codex_exec_cell.Failed 3) ~user_shell:false
+        = [ "\xe2\x80\xa2 Exited (status 3) echo out-line; exit 3";
+            "  \xe2\x94\x94 out-line"; "    err-line" ]
+     && Codex_exec_cell.preview_output "a\nb\nc\nd\n"
+        = [ "b"; "c"; "d"; "    + 1 line (^t to expand)" ]);
+  check "elicitation notes editor"
+    (let open Codex_elicitation_surface in
+     let request =
+       { request_questions =
+           [ { question_id = "color"; question_header = "Color";
+               question_text = "Which color?";
+               question_is_other = true; question_is_secret = false;
+               question_options =
+                 [ { option_label = "Red"; option_description = "" } ] } ];
+         request_is_blocking = true }
+     in
+     let key state code = handle_key state (Codex_key.plain code) in
+     (* Down to None row, Enter opens notes, j types,
+        esc clears, Tab reopens, Enter submits empty *)
+     match key (create request) Codex_key.Down with
+     | Continue state -> (
+         match key state Codex_key.Enter with
+         | Continue state ->
+             state.notes_active
+             && List.mem "  \xe2\x80\xba Add notes"
+                  (lines ~width:80 state)
+             && (match key state (Codex_key.Char 'j') with
+                 | Continue state ->
+                     state.notes = "j"
+                     && (match key state Codex_key.Esc with
+                         | Continue state ->
+                             (not state.notes_active)
+                             && state.notes = ""
+                             && (match key state Codex_key.Tab with
+                                 | Continue state -> (
+                                     match
+                                       key state Codex_key.Enter
+                                     with
+                                     | Submit
+                                         [ { answer_id = "color";
+                                             answer_values = [] } ] ->
+                                         true
+                                     | _ -> false)
+                                 | _ -> false)
+                         | _ -> false)
+                 | _ -> false)
+         | _ -> false)
+     | _ -> false);
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks

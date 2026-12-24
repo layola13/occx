@@ -531,6 +531,14 @@ let mention_panel_lines ~width (composer : Codex_composer.t) =
                  popup_query = ""
                  || Codex_picker.fuzzy_score popup_query name <> None)
       in
+      let name_width =
+        List.fold_left
+          (fun acc (name, desc) ->
+            if desc = None then
+              max acc (Codex_text.display_width name + 2)
+            else acc)
+          0 skills
+      in
       let rows =
         skills
         |> List.mapi (fun i (name, desc) ->
@@ -544,8 +552,47 @@ let mention_panel_lines ~width (composer : Codex_composer.t) =
                       ^ Codex_text.pad_to_width
                           (Codex_text.truncate_to_width d 53) 53
                       ^ "  Skill"
-                  | None -> marker ^ name)
+                  | None ->
+                      (* file row (alpha oracle @READ frame):
+                         name, parent dir "./", kind column
+                         starting at width-6 *)
+                      let parent =
+                        match String.rindex_opt name '/' with
+                        | Some j ->
+                            "./" ^ String.sub name 0 (j + 1)
+                        | None -> "./"
+                      in
+                      let base =
+                        match String.rindex_opt name '/' with
+                        | Some j ->
+                            String.sub name (j + 1)
+                              (String.length name - j - 1)
+                        | None -> name
+                      in
+                      let kind =
+                        if base = "" then "Directory" else "File"
+                      in
+                      let shown =
+                        if base = "" then name else base
+                      in
+                      let desc_width =
+                        max 0 (width - 8 - 2 - name_width)
+                      in
+                      marker
+                      ^ Codex_text.pad_to_width shown name_width
+                      ^ Codex_text.pad_to_width
+                          (Codex_text.truncate_to_width parent
+                             desc_width)
+                          desc_width
+                      ^ "  " ^ kind)
                  width)
+      in
+      (* results area is fixed at 9 rows (5 skill rows +
+         4 blanks, or 1 file row + 8 blanks; alpha oracle
+         mention frames), so the panel covers the header
+         cwd row at 80x24 *)
+      let pad =
+        List.init (max 0 (9 - List.length rows)) (fun _ -> "")
       in
       [ "  Mentions";
         "  Files, directories, plugins, skills and tasks";
@@ -555,9 +602,8 @@ let mention_panel_lines ~width (composer : Codex_composer.t) =
         (if popup_query = "" then "  Type to search mentions"
          else "  " ^ popup_query);
         "" ]
-      @ rows
-      @ [ ""; ""; ""; "";
-          "  enter/tab insert \xc2\xb7 esc close \xc2\xb7 \xe2\x86\x91/\xe2\x86\x93 select \xc2\xb7 \xe2\x86\x90/\xe2\x86\x92 filter" ]
+      @ rows @ pad
+      @ [ "  enter/tab insert \xc2\xb7 esc close \xc2\xb7 \xe2\x86\x91/\xe2\x86\x93 select \xc2\xb7 \xe2\x86\x90/\xe2\x86\x92 filter" ]
   | _ -> []
 
 (* Mention panel styling (oracle esc frame): bold title,
@@ -575,6 +621,7 @@ let mention_styled_lines ~width (composer : Codex_composer.t)
       else if
         line = "  Files, directories, plugins, skills and tasks"
         || line = "  Type to search mentions"
+        || i = 5 (* typed query row is dim, oracle esc *)
       then
         pair_of_spans
           [ span "  ";
@@ -797,6 +844,12 @@ let style_override_lines lines : styled_line list =
             span
               ~style:(if is_bold then bold style else style)
               (String.sub line 2 (String.length line - 2)) ])
+      else if line = "no matches" then (
+        (* theme filter empty state: dim+italic (oracle
+           esc frame) *)
+        prev_selected := false;
+        pair_of_spans
+          [ span ~style:(italic dim_style) line ])
       else if
         line = "  Select Syntax Theme" || line = "  Keymap"
         || line = " Resume a previous session"

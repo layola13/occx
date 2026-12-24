@@ -159,14 +159,26 @@ let lines ~width state =
                 ^ row.option_description)
             rows
       in
-      let notes_lines =
-        if state.notes_active || state.notes <> "" then
-          [ ""; "  Notes: " ^ state.notes ]
-        else []
-      in
-      [ header; "  " ^ question.question_text; "" ]
-      @ body @ notes_lines
-      @ [ ""; hint; "  esc to interrupt" ]
+      (* Notes editor (alpha oracle PTY fix round twelve):
+         Enter on "None of the above" or Tab opens it:
+         blank, "  › Add notes" placeholder (typed text
+         replaces it), blank, clear/submit hint; no esc
+         line while editing. *)
+      if state.notes_active then
+        [ header; "  " ^ question.question_text; "" ]
+        @ body
+        @ [ "";
+            "  \xe2\x80\xba "
+            ^ (if state.notes = "" then "Add notes"
+               else state.notes);
+            "";
+            "  tab or esc to clear notes | " ^ submit_hint ]
+        |> List.map (fun line ->
+               Codex_text.truncate_to_width line width)
+      else
+        [ header; "  " ^ question.question_text; "" ]
+        @ body
+        @ [ ""; hint; "  esc to interrupt" ]
       |> List.map (fun line -> Codex_text.truncate_to_width line width)
 
 let record_answer state values =
@@ -212,9 +224,19 @@ let handle_key state (ev : Codex_key.event) : outcome =
       let count =
         if question.question_options = [] then 1 else List.length rows
       in
-      if ev.code = Esc then Cancel
+      (* Notes editor keys (alpha oracle): esc/tab clear
+         notes instead of interrupting; Enter on the
+         "None of the above" row opens the editor rather
+         than submitting; printable keys (incl. j/k) type
+         into notes / free text. *)
+      if ev.code = Esc then
+        if state.notes_active then
+          Continue { state with notes = ""; notes_active = false }
+        else Cancel
       else if ev.code = Tab then
-        Continue { state with notes_active = not state.notes_active }
+        if state.notes_active then
+          Continue { state with notes = ""; notes_active = false }
+        else Continue { state with notes_active = true }
       else if ev.code = Enter then
         if question.question_options = [] then
           let values =
@@ -223,17 +245,33 @@ let handle_key state (ev : Codex_key.event) : outcome =
           advance state values
         else
           let row = List.nth rows state.selected in
-          let values =
-            if row.option_label = none_label then
-              if state.notes = "" then [] else [ state.notes ]
-            else if state.notes = "" then [ row.option_label ]
-            else [ row.option_label; state.notes ]
-          in
-          advance state values
-      else if ev.code = Down || ev = plain (Char 'j') then
+          if row.option_label = none_label
+             && not state.notes_active
+          then Continue { state with notes_active = true }
+          else
+            (* notes encode as "user_note: <text>" entries
+               (request_user_input/mod.rs answer_list) *)
+            let values =
+              if row.option_label = none_label then
+                if state.notes = "" then []
+                else [ "user_note: " ^ state.notes ]
+              else if state.notes = "" then [ row.option_label ]
+              else
+                [ row.option_label; "user_note: " ^ state.notes ]
+            in
+            advance state values
+      else if ev.code = Down
+              || (ev = plain (Char 'j')
+                  && not state.notes_active
+                  && question.question_options <> [])
+      then
         Continue
           { state with selected = min (state.selected + 1) (count - 1) }
-      else if ev.code = Up || ev = plain (Char 'k') then
+      else if ev.code = Up
+              || (ev = plain (Char 'k')
+                  && not state.notes_active
+                  && question.question_options <> [])
+      then
         Continue { state with selected = max 0 (state.selected - 1) }
       else if ev.code = Right then
         Continue
@@ -290,10 +328,40 @@ let answered_cell_text request answers =
           | Some answer -> answer.answer_values
           | None -> []
         in
-        [ "  \xe2\x80\xa2 " ^ question.question_text;
-          "    answer: "
-          ^ (if values = [] then "(none)"
-             else String.concat ", " values) ])
+        (* split_request_user_input_answer: options each
+           get an answer line, the user_note entry a note
+           line (answer line when no options); missing
+           answers mark the question "(unanswered)" *)
+        if values = [] then
+          [ "  \xe2\x80\xa2 " ^ question.question_text
+            ^ " (unanswered)" ]
+        else if question.question_is_secret then
+          [ "  \xe2\x80\xa2 " ^ question.question_text;
+            "    answer: \xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2" ]
+        else
+          let options, note =
+            List.fold_left
+              (fun (options, note) entry ->
+                if String.length entry >= 11
+                   && String.sub entry 0 11 = "user_note: "
+                then
+                  ( options,
+                    Some
+                      (String.sub entry 11
+                         (String.length entry - 11)) )
+                else (options @ [ entry ], note))
+              ([], None) values
+          in
+          ("  \xe2\x80\xa2 " ^ question.question_text)
+          :: List.map (fun option -> "    answer: " ^ option)
+               options
+          @ (match note with
+             | None -> []
+             | Some note ->
+                 [ (if question.question_options = [] then
+                      "    answer: "
+                    else "    note: ")
+                   ^ note ]))
       request.request_questions
   in
   String.concat "\n"

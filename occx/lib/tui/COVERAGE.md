@@ -4032,3 +4032,23 @@ lib/tui_dialog.ml hint shape; permission picker <->
 lib/tui_dialog.ml option list shape. No replacement
 performed; differential convergence first per
 standing instruction.
+
+### Fix round twelve (pass thirteen)
+
+- codex_exec_cell: tool preview last-3 + expand line,
+  Exited (status N) header, middle-truncation ellipsis
+  inside budget with transcript hint, user-shell
+  Show details.
+- codex_elicitation_surface: notes editor state
+  machine (None-row Enter/Tab opens, esc/tab clears,
+  j/k typing), user_note: encoding, answered-cell
+  answer/note/unanswered/secret lines.
+- codex_render: Mentions fixed 9-row results area,
+  file row parent/kind columns, dim query row,
+  dim+italic theme "no matches".
+- codex_chatwidget: esc backtrack arm requires a
+  previous user cell.
+- codex_history_render: failed bullet bold/no-fg,
+  Exited title parse.
+- codex_picker_surfaces: theme no-match text.
+- codex_tui_selftest: +2 checks (212 total).

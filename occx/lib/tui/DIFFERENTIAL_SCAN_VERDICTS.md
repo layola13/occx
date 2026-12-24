@@ -1730,3 +1730,108 @@ Remaining true clusters: elicitation root wiring (7),
 activity/usage (146,147,150), file-change approval
 (157), config internal residuals (238,240,241),
 internal routing (256,257,258,264,266).
+
+
+## Fix round twelve — PTY pass thirteen (2026-12-24)
+
+Method: fresh scan home ~/workspace/occx-scan-home/tui12
+(mock Responses on 127.0.0.1:18722, fake env key only;
+oracle /opt/hatch-image/bin/codex --no-daemon
+0.164.0-alpha.9 vs occx main.exe, build dir
+tui12/build). Evidence tui12/evidence/{oracle,occx}12-*
+(+ .esc.txt), normalised only for clock/Worked.
+Selftest 210 -> 212 checks ok. One main build failed
+mid-round on another track's appserver WIP type error
+(codex_transport.ml); retry after that track moved
+built clean. tui true-diff stays 13 (no flips: every
+remaining entry is root-consumption), supply density
+down on 7/146/147/157 and picker/blossom/tooltip
+residuals closed tui-side.
+
+Exec/tool cells (146/147/157 supply):
+- Tool exec preview is the LAST 3 output lines plus
+  "    + N line(s) (^t to expand)" (oracle seq 1 20:
+  18/19/20 + 17 lines; seq 1 4: + 1 line singular;
+  empty: "(no output)"). occx previously head/tail 5.
+  preview_output in codex_exec_cell, DETAIL_PREVIEW=3.
+- Failed tool exec header "• Exited (status N) <cmd>",
+  bullet bold with no fg (esc frame); success bullet
+  green+bold unchanged. Title parser handles the
+  multi-word Exited title before bash highlighting.
+- User shell (!seq 1 60 at 80x60): 24 head + "    …
+  +11 lines (^t to view transcript)" + 25 tail = 50
+  rows, then "    + Show details". truncate_output
+  now keeps the ellipsis row inside the budget
+  (head (max-1)/2, tail rest) with the transcript
+  hint; render appends Show details when truncated.
+  shelltall-wait plain frame identical to oracle.
+  Esc residual: bash highlight colours bare numbers
+  (occx number orange vs oracle teal args) and output
+  dim span splitting differs in tmux esc capture.
+- Live cells still need root emit_* +
+  function_call_output feedback; kept true-diff.
+
+Elicitation (7 supply):
+- Enter on "None of the above" opens the notes editor
+  instead of submitting; Tab opens it from any row.
+  Editor frame: blank, "  › Add notes" placeholder
+  (typed text replaces it), blank, "  tab or esc to
+  clear notes | enter to submit answer/all"; no esc
+  line while editing (oracle planask13/planasknotes).
+- Esc/Tab inside the editor clear notes (not turn
+  interrupt); printable keys incl. j/k type into
+  notes/free text (j/k navigation suppressed there).
+- Notes encode as "user_note: <text>" answer entries;
+  answered cell renders "    answer: <label>" plus a
+  separate "    note: <text>" line (oracle: Red /
+  note: hello), "(unanswered)" suffix on missing
+  answers, secret answers masked. Typing letters on
+  option rows is ignored both sides; esc on the form
+  interrupts with the ■ cell (oracle planaskesc).
+- Root wiring still missing (run_turn discards tool
+  calls); kept true-diff, supply now frame-exact.
+
+Picker / blossom / tooltip residuals:
+- /model, /permissions (enter/down), /theme (enter)
+  plain frames identical. Theme filter no-match row
+  is bare dim+italic "no matches" at column 0 (was
+  "  No themes match"); tfilter frame now identical.
+- Mentions panel: results area fixed at 9 rows so the
+  panel covers the header cwd row; file rows render
+  "› README.md  ./<pad>File" (parent dir, kind column
+  at width-6); typed query row dim. mention13
+  at/typed/wait/esc plain frames identical. Oracle
+  shows "  loading..." while file search is in flight
+  (slash13 mention after C-u, which also left "/ @READ"
+  in the oracle composer); occx answers synchronously
+  from root candidates — registered residual.
+- Blossom: click/esc/done frames identical; esc on a
+  fresh session no longer arms the backtrack hint
+  (arm requires a previous user cell).
+- Tooltip/scroll anchor (tip13 e3/e4): oracle top row
+  is the first user message with its agent line
+  compressed out (inline scrollback insertion), occx
+  tail-window shows a blank then Worked. Registered
+  residual, unchanged; not a tail-window off-by-one.
+- Slash filter ("/ mod" + /model row) identical.
+
+New findings registered:
+- Alpha exec preview wording is "(^t to expand)" for
+  tool cells but "(^t to view transcript)" for the
+  user-shell middle ellipsis; source 52baeae uses
+  transcript_hint in both places (drift noted).
+- Answered-cell note is a separate line and the wire
+  encoding is the user_note: prefix, not a second
+  plain answer value.
+
+Root supply pending flips (unchanged): elicitation
+callback wiring (7), emit_exec/emit_patch/
+emit_mcp_tool_call + function_call_output (157, live
+146/147), usage_notice snapshot (150), status_lines
+Permissions, session registry/thread switch, exit
+token usage, goal tokens, cyber specialty
+(238/240/241/256/257/258/264/266 root surfaces).
+Remaining true clusters unchanged: elicitation root
+wiring (7), activity/usage (146,147,150), file-change
+approval (157), config internal residuals
+(238,240,241), internal routing (256,257,258,264,266).

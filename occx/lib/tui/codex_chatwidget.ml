@@ -302,6 +302,15 @@ let handle_esc t =
        leaves the warning footer) *)
     (t, [ Redraw ])
   else if t.esc_armed then backtrack t
+  else if
+    not
+      (List.exists
+         (function Codex_history_cell.User _ -> true | _ -> false)
+         t.transcript.committed)
+  then
+    (* no previous message to edit: esc does not arm
+       (alpha oracle blossom esc frame, fresh session) *)
+    (t, [ Redraw ])
   else
     ( { t with esc_armed = true; footer_mode = Codex_status.Esc_hint },
       [ Redraw ] )

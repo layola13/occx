@@ -59,7 +59,9 @@ let exec_styled ~command ~output ~status ~user_shell =
     | Codex_exec_cell.Completed 0 ->
         bold (fg (Indexed 2) default_style)
     | Codex_exec_cell.Running -> dim default_style
-    | _ -> bold (fg (Indexed 1) default_style)
+    (* failed bullet is bold with no fg (alpha oracle
+       esc frame, exit 3) *)
+    | _ -> bold default_style
   in
   List.mapi
     (fun i l ->
@@ -72,6 +74,15 @@ let exec_styled ~command ~output ~status ~user_shell =
         in
         let title, cmd =
           match String.index_opt rest ' ' with
+          | Some _ when String.length rest > 16
+                        && String.sub rest 0 16
+                           = "Exited (status " -> (
+              match String.index_opt rest ')' with
+              | Some k ->
+                  ( String.sub rest 0 (k + 1),
+                    String.sub rest (k + 1)
+                      (String.length rest - k - 1) )
+              | None -> (rest, ""))
           | Some j when String.sub rest 0 j = "You" ->
               (match String.index_from_opt rest (j + 1) ' ' with
                | Some k ->
