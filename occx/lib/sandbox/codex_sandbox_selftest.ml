@@ -5437,6 +5437,293 @@ let () =
             "abort_all listener tasks" ]
      && N.proxy_listeners_cancel listeners = [ "abort_all listener tasks" ]);
 
+  check "round8 runtime registry/blocked/local-binding"
+    (let module R = Codex_network_proxy_runtime_semantics in
+     let entry =
+       R.blocked_request_new ~now:1700000000L
+         { R.args_host = "evil.com"; R.args_reason = "denied";
+           R.args_client = None; R.args_method = Some "CONNECT";
+           R.args_mode = Some R.Cfg.Limited; R.args_protocol = "https_connect";
+           R.args_decision = Some "deny"; R.args_source = None;
+           R.args_port = Some 443 }
+     in
+     entry.R.blocked_execution_id <- Some "exec-hidden";
+     R.deepened_count = 110
+     && List.length (List.sort_uniq compare R.deepened) = 110
+     && not R.platform_verified
+     && R.blocked_request_to_json entry
+        = "{\"host\":\"evil.com\",\"reason\":\"denied\",\"client\":null,\
+           \"method\":\"CONNECT\",\"mode\":\"limited\",\
+           \"protocol\":\"https_connect\",\"decision\":\"deny\",\
+           \"port\":443,\"timestamp\":1700000000}"
+     && R.blocked_request_violation_log_line
+          ~serialize:(fun _ -> Error "boom") ~log:(fun _ -> ()) entry
+        = "CODEX_NETWORK_POLICY_VIOLATION host=evil.com reason=denied"
+     && R.local_binding_resolve R.Require_true
+          { R.default_runtime_config with R.cfg_enabled = true }
+     && not
+          (R.local_binding_resolve R.Require_true R.default_runtime_config)
+     && not
+          (R.local_binding_resolve R.Default_false
+             { R.default_runtime_config with R.cfg_enabled = true })
+     && (R.local_binding_resolved_config R.Require_true
+           { R.default_runtime_config with R.cfg_enabled = true })
+          .R.cfg_allow_local_binding
+        = Some true
+     && R.static_config_reloader.R.reloader_reload_now ()
+        = Error "static config state cannot be reloaded");
+  check "round8 host decision order"
+    (let module R = Codex_network_proxy_runtime_semantics in
+     let build =
+       R.build_policy_state
+         ~compile_mitm_hooks:(fun _ -> Ok ([], []))
+         ~validate_unix_socket_paths:(fun _ _ -> Ok ())
+     in
+     let entry pattern permission =
+       { R.Cfg.entry_pattern = pattern; R.Cfg.entry_permission = permission }
+     in
+     let config =
+       { R.default_runtime_config with
+         R.cfg_enabled = true;
+         R.cfg_domains =
+           Some
+             [ entry "example.com" R.Cfg.Allow_domain;
+               entry "review.com" R.Cfg.Allow_domain;
+               entry "evil.com" R.Cfg.Deny_domain;
+               entry "127.0.0.1" R.Cfg.Allow_domain ];
+         R.cfg_review_domains = [ "review.com" ] }
+     in
+     match build config R.default_constraints "linux" with
+     | Error _ -> false
+     | Ok state ->
+         let proxy = R.with_reloader state R.static_config_reloader in
+         let public_lookup _ _ = R.Lookup_ok [ "93.184.216.34" ] in
+         let private_lookup _ _ = R.Lookup_ok [ "10.0.0.9" ] in
+         R.configured_host_decision state "evil.com" = R.Blocked R.Denied
+         && R.configured_host_decision state "review.com"
+            = R.Blocked R.Not_allowed
+         && R.host_blocked ~lookup:public_lookup proxy "example.com" 443
+            = Ok R.Allowed
+         && R.host_blocked ~lookup:private_lookup proxy "example.com" 443
+            = Ok (R.Blocked R.Not_allowed_local)
+         && R.host_blocked ~lookup:(fun _ _ -> R.Lookup_error "nx") proxy
+              "example.com" 443
+            = Ok (R.Blocked R.Not_allowed_local)
+         && R.host_blocked ~lookup:public_lookup proxy "127.0.0.1" 8080
+            = Ok R.Allowed
+         && R.host_blocked ~lookup:public_lookup proxy "10.0.0.1" 8080
+            = Ok (R.Blocked R.Not_allowed_local)
+         && R.host_blocked_with_local_binding ~lookup:public_lookup proxy
+              "other.com" 443 None R.Approved
+            = Ok R.Allowed
+         && R.host_blocked_with_local_binding ~lookup:public_lookup proxy
+              "evil.com" 443 None R.Approved
+            = Ok (R.Blocked R.Denied)
+         && R.host_requires_review ~lookup:public_lookup proxy "review.com"
+              443
+            = Ok true
+         && R.host_requires_review ~lookup:public_lookup proxy "example.com"
+              443
+            = Ok false
+         && R.resolved_target_blocked proxy "example.com" "93.184.216.34"
+              R.Require_allowlist
+            = Ok false);
+  check "round8 attribution/blocked queue"
+    (let module R = Codex_network_proxy_runtime_semantics in
+     let build =
+       R.build_policy_state
+         ~compile_mitm_hooks:(fun _ -> Ok ([], []))
+         ~validate_unix_socket_paths:(fun _ _ -> Ok ())
+     in
+     match
+       build
+         { R.default_runtime_config with R.cfg_enabled = true }
+         R.default_constraints "linux"
+     with
+     | Error _ -> false
+     | Ok state ->
+         let proxy = R.with_reloader state R.static_config_reloader in
+         let observed = ref [] in
+         R.set_blocked_request_observer proxy
+           (Some (fun e -> observed := e.R.blocked_host :: !observed));
+         let registered =
+           R.register_execution proxy "tok" "env-1" "exec-1" = Ok ()
+           && R.register_execution proxy "tok" "env-1" "exec-1"
+              = Error "network proxy attribution token is already in use"
+         in
+         let attributed =
+           match R.for_execution_token proxy "tok" with
+           | Some p ->
+               R.environment_id p = Some "env-1"
+               && R.execution_id p = Some "exec-1"
+               && p.R.proxy_file_credentials <> None
+           | None -> false
+         in
+         let mk i =
+           R.blocked_request_new ~now:(Int64.of_int i)
+             { R.args_host = "h" ^ string_of_int i;
+               R.args_reason = "not_allowed"; R.args_client = None;
+               R.args_method = None; R.args_mode = None;
+               R.args_protocol = "http"; R.args_decision = None;
+               R.args_source = None; R.args_port = None }
+         in
+         for i = 1 to 205 do
+           ignore (R.record_blocked proxy (mk i))
+         done;
+         let snapshot = R.blocked_snapshot proxy in
+         let drained = R.drain_blocked proxy in
+         R.unregister_execution proxy "tok";
+         registered && attributed
+         && (match snapshot with
+             | Ok entries ->
+                 List.length entries = 200
+                 && (List.hd entries).R.blocked_host = "h6"
+             | Error _ -> false)
+         && (match drained with Ok entries -> List.length entries = 200 | Error _ -> false)
+         && R.blocked_snapshot proxy = Ok []
+         && state.R.blocked_total = 205L
+         && List.length !observed = 205
+         && R.for_execution_token proxy "tok" = None);
+  check "round8 reload/replace preservation"
+    (let module R = Codex_network_proxy_runtime_semantics in
+     let build =
+       R.build_policy_state
+         ~compile_mitm_hooks:(fun _ -> Ok ([], []))
+         ~validate_unix_socket_paths:(fun _ _ -> Ok ())
+     in
+     let entry pattern =
+       { R.Cfg.entry_pattern = pattern;
+         R.Cfg.entry_permission = R.Cfg.Allow_domain }
+     in
+     let mk_state domains =
+       build
+         { R.default_runtime_config with
+           R.cfg_enabled = true;
+           R.cfg_domains = Some (List.map entry domains) }
+         R.default_constraints "linux"
+     in
+     match (mk_state [ "a.com" ], mk_state [ "A.com"; "b.com" ]) with
+     | Ok state, Ok fresh ->
+         let next = ref (Ok fresh) in
+         let reloader =
+           { R.reloader_source_label = (fun () -> "test source");
+             R.reloader_maybe_reload = (fun () -> Ok None);
+             R.reloader_reload_now = (fun () -> !next) }
+         in
+         let proxy = R.with_reloader state reloader in
+         state.R.blocked_total <- 7L;
+         ignore
+           (R.record_blocked proxy
+              (R.blocked_request_new ~now:1L
+                 { R.args_host = "x.com"; R.args_reason = "denied";
+                   R.args_client = None; R.args_method = None;
+                   R.args_mode = None; R.args_protocol = "http";
+                   R.args_decision = None; R.args_source = None;
+                   R.args_port = None }));
+         let forced = R.force_reload proxy = Ok () in
+         (* force_reload: queue kept, total from fresh state (0) *)
+         let after_force =
+           List.length !(proxy.R.proxy_state).R.blocked = 1
+           && !(proxy.R.proxy_state).R.blocked_total = 0L
+           && List.mem "info: config entry added to allowlist: b.com"
+                !(proxy.R.proxy_logs)
+           && not
+                (List.exists
+                   (fun l -> String.length l > 38
+                             && String.sub l 0 38
+                                = "info: config entry added to allowlist:")
+                   (List.filter
+                      (fun l -> l <> "info: config entry added to allowlist: b.com")
+                      !(proxy.R.proxy_logs)))
+         in
+         next := Error "disk gone";
+         let failed_keeps =
+           R.force_reload proxy = Error "disk gone"
+           && R.current_patterns proxy = Ok ([ "A.com"; "b.com" ], [])
+         in
+         forced && after_force && failed_keeps
+     | _ -> false);
+  check "round8 domain-list/mode/mitm/unix arms"
+    (let module R = Codex_network_proxy_runtime_semantics in
+     let build =
+       R.build_policy_state
+         ~compile_mitm_hooks:(fun _ -> Ok ([], []))
+         ~validate_unix_socket_paths:(fun _ _ -> Ok ())
+     in
+     let config =
+       { R.default_runtime_config with
+         R.cfg_enabled = true; R.cfg_mitm = true;
+         R.cfg_credential_broker = true;
+         R.cfg_allow_unix_sockets = [ "/tmp/../tmp/sock" ] }
+     in
+     match build config R.default_constraints "linux" with
+     | Error _ -> false
+     | Ok state ->
+         state.R.state_mitm <- Some "mitm";
+         let proxy = R.with_reloader state R.static_config_reloader in
+         let validate _ _ = Ok () in
+         let added =
+           R.add_allowed_domain ~validate ~build proxy "Example.COM" = Ok ()
+           && R.add_allowed_domain ~validate ~build proxy "example.com"
+              = Ok ()
+           && R.current_patterns proxy = Ok ([ "example.com" ], [])
+           && R.add_denied_domain ~validate ~build proxy "example.com"
+              = Ok ()
+           && R.current_patterns proxy = Ok ([], [ "example.com" ])
+         in
+         let mode =
+           R.set_network_mode ~validate proxy R.Cfg.Limited = Ok ()
+           && R.method_allowed proxy "GET" = Ok true
+           && R.method_allowed proxy "POST" = Ok false
+           && R.network_mode proxy = Ok R.Cfg.Limited
+         in
+         let headers = ref [ ("authorization", "Bearer orig") ] in
+         let broker = R.credential_broker proxy in
+         let broker =
+           { broker with
+             R.broker_ops =
+               { broker.R.broker_ops with
+                 R.op_inject_request_headers =
+                   (fun _ headers _ ->
+                     R.header_insert headers "authorization"
+                       "Bearer broker") } }
+         in
+         proxy.R.proxy_credential_broker := broker;
+         let files =
+           { (R.default_file_credentials ()) with
+             R.file_selected_authorization =
+               (fun _ _ -> Some "Bearer file");
+             R.file_requires_tls = (fun host _ -> host = "api.com") }
+         in
+         let attributed =
+           { proxy with R.proxy_file_credentials = Some files }
+         in
+         R.inject_mitm_request_credentials attributed "api.com" headers;
+         let arbitrated =
+           R.header_get headers "authorization" = Some "Bearer orig"
+         in
+         let unix =
+           R.is_unix_socket_allowed ~canonicalize:(fun p -> Some p) proxy
+             "/tmp/sock"
+           = Ok false
+           && (let mac_proxy = { proxy with R.proxy_on_macos = true } in
+               R.is_unix_socket_allowed ~canonicalize:(fun p -> Some p)
+                 mac_proxy "/tmp/sock"
+               = Ok true
+               && R.is_unix_socket_allowed ~canonicalize:(fun p -> Some p)
+                    mac_proxy "relative/sock"
+                  = Ok false)
+         in
+         added && mode && arbitrated && unix
+         && R.host_mitm_requirement attributed "api.com" 443
+            = Ok
+                (R.Mitm_credential
+                   { R.proto_tls = true; R.proto_http = false })
+         && R.bind_jwt_bearer_grant
+              ~bind_jwt:(fun _ _ _ _ _ -> Ok ())
+              proxy "env-1" "api.com" "/v1" "grant"
+            = Ok ());
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

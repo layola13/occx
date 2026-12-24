@@ -4424,3 +4424,68 @@ is_safe_for_authorization reused from existing occx modules
 (copy-style, no ococ library linking).  Build: dune build -j2
 (separate workspace build dir, TMPDIR redirected) selftest
 exe green; selftest 300 checks, all pass (295 + 5 new).
+
+## Completeness deepening round 8: plan-only / network-proxy (2026-12-24)
+
+Census at 9834572f vs upstream 52baeae: remaining plan-only 0
+(round 4) and exact-name network-proxy census 845/845 (round 6),
+but runtime.rs (3,035 lines, the largest network-proxy body) was
+only reached through fragments (attribution registry projection,
+proxy_windows_residual blocked/domain summary, helper_stage_order
+configured_host_decision, round-7 audit types).  Deepened 110
+bodies semantic 1:1 in codex_network_proxy_runtime_semantics.ml
+(1,870 lines, semantic name, <= 2,000): BlockedRequest::new +
+violation log line (serde field order, execution_id skipped,
+decision/source/port skip-if-none, serialize-error fallback);
+ConfigState::new/with_platform_roots over state.rs
+build_policy_state (brokerage default allowlist, transparent/
+broker/mitm_ca gates, deny global-wildcard rejection, set compile
+order), configured_host_decision (deny > review-demotion > allow,
+numeric-host restriction arms), local_aws_signers gate;
+StaticConfigReloader/StaticNetworkProxyReloader and
+BlockedRequestObserver Arc/closure forwarding;
+LocalBindingPolicy resolve/resolved_config; all
+NetworkProxyState constructors (executor/remote-launch/static/
+standalone/with_reloader family, broker configure on resolved
+config, cached-broker swap), Clone cell sharing, Debug shape;
+register/unregister/revoke/for_execution_token/
+for_environment_id attribution (duplicate-token wording, revoke
+on unregister), observer/span-validity/metadata setters;
+bind_credential_broker_environment (complete-capture context,
+disabled wording), install_config/revoke_file_credentials
+unconditional revoke+signer refresh, every credential-broker
+delegation in upstream order, prepare_credential_file gates,
+inject_mitm_request_credentials original-header arbitration;
+plaintext/current_cfg{,_with_brokerage_provenance}/patterns/
+enabled reads, force_reload (queue kept, blocked_total NOT
+preserved) vs reload_if_needed/replace_config_state (both kept),
+failure keeps previous config with warn wording;
+host_requires_review local-literal arm, host_blocked{,_with_
+local_binding,_with_lookup} decision order (deny, explicit-local
+allowlist incl. standalone/expansion arms, DNS-rebinding
+fail-closed on error/timeout, Approved arm), record_blocked
+200-cap FIFO + observer + telemetry/violation debug lines,
+blocked_snapshot/drain_blocked, is_unix_socket_allowed (macOS
+gate, absolute-only, allow-all, canonical fallback, invalid-entry
+warn), method/upstream/local-binding/mode/mitm reads,
+resolved_target_blocked review-IP arms, set_network_mode and
+update_domain_list optimistic-retry loops (constraint context
+wordings, mitm preservation, no-op when already listed),
+evaluate_mitm_hook_request JWT-gate/alias arms,
+bind_jwt_bearer_grant gate, host_mitm_requirement protocol OR;
+free helpers host_resolves_to_non_public_ip, log_policy_changes/
+log_domain_list_changes (case-insensitive dedup, added-then-
+removed), domains_match_host_or_unscoped, is_explicit_local_
+allowlisted (wildcard/glob refusal), unix_timestamp,
+unix_socket_permissions_supported.  Host effects (DNS outcome
+incl. timeout, clock, canonicalize, MITM construction, hook
+evaluation, JWT binding, broker/cache ops, parent-env capture,
+tracing sink) enter as injected inputs at the upstream call
+boundary; live listener/TLS/stream execution and the macOS
+unix-socket arm remain unverified on this Linux host
+(platform_verified = false).  ococ overlap registered only: no
+ococ network proxy; normalize_host/pattern sets/IP
+classification reused copy-style from existing occx modules, no
+ococ library linking.  Build: dune build -j2 (separate workspace
+build dir, TMPDIR redirected) selftest exe green; selftest 305
+checks, all pass (300 + 5 new).  No commit/push (integrator).
