@@ -3567,3 +3567,29 @@ conversion, plugin_cmd.rs selector validation and clap tip
 behaviour, verified byte-wise against the oracle and, where
 the oracle is older, against source 52baeae per CONTRACT
 section 7 (drift registered, spec not rolled back).
+
+## Differential fix round 8 (2026-12-24, T3 cli)
+
+Pass-9 acceptance of root 901db8ff (sandbox arm, version_line,
+prepare_path_env) + cli-side residual fixes.  Full evidence
+and verdict deltas in DIFFERENTIAL_SCAN_VERDICTS.md (fix
+round 8 section): cli true differences 48 -> 45 net
+(2 to 一致, 1 to 版本漂移, 5 new 一致 findings; registered
+393).  Selftest 452 checks, 0 failures.
+
+Modules touched: codex_cli_doctor_assembly (config/auth
+detail order + display_list + startup warnings + provider
+auth arms, inputs extended for root adoption, PATH dedup),
+codex_cli_subcommand_driver (review custom-prompt stdin
+semantics + commit_title arg id, fork no-prompt guards,
+output-schema load in startup, migrate-rollouts empty scan
++ migrate-nfs-db stdin guard), codex_exec_run_logic
+(load_output_schema Rust io wording), codex_cli_selftest
+(round-8 checks).
+
+Reuse: no ococ code carried verbatim this round; fixes are
+transcriptions of upstream doctor.rs / exec/src/lib.rs /
+migrate_rollouts.rs behaviour verified byte-wise against
+the oracle and, where the oracle is older, against source
+52baeae per CONTRACT section 7 (drift registered, spec not
+rolled back).

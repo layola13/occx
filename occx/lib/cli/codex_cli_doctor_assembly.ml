@@ -41,11 +41,20 @@ type inputs = {
   model_provider_name : string;
   mcp_server_count : int;
   enabled_feature_flags : string list;
-  feature_flag_overrides : int;
+  (* "key=true/false" rows differing from the spec default
+     (doctor.rs feature_flag_details overrides list). *)
+  feature_flag_overrides : string list;
+  legacy_feature_usages : (string * string) list;
+  startup_warnings : string list;
+  tui_fullscreen : bool;
   config_load_ms : int;
   approval_policy : string;
   linux_sandbox_helper : string option;
   auth_mode : string;
+  auth_storage_mode : string;
+  provider_requires_openai_auth : bool;
+  provider_env_key : string option;
+  provider_env_key_instructions : string option;
   check_for_update_on_startup : bool;
   network_only : bool;
 }
@@ -65,11 +74,18 @@ let default_inputs ~codex_home ~cwd ~version =
     model_provider_name = "OpenAI";
     mcp_server_count = 0;
     enabled_feature_flags = [];
-    feature_flag_overrides = 0;
+    feature_flag_overrides = [];
+    legacy_feature_usages = [];
+    startup_warnings = [];
+    tui_fullscreen = true;
     config_load_ms = 0;
     approval_policy = "OnRequest";
     linux_sandbox_helper = None;
     auth_mode = "none";
+    auth_storage_mode = "File";
+    provider_requires_openai_auth = true;
+    provider_env_key = None;
+    provider_env_key_instructions = None;
     check_for_update_on_startup = true;
     network_only = false;
   }
@@ -302,7 +318,17 @@ let system_check () =
     ~os_language:None
 
 let installation_check inputs =
-  let path_entries = find_all_on_path "codex" in
+  (* codex_path_entries: which_all order, duplicates dropped. *)
+  let path_entries =
+    let seen = ref [] in
+    List.filter
+      (fun path ->
+        if List.mem path !seen then false
+        else (
+          seen := path :: !seen;
+          true))
+      (find_all_on_path "codex")
+  in
   let details =
     [
       "current executable: " ^ inputs.current_exe;
@@ -320,69 +346,149 @@ let installation_check inputs =
   Doctor.installation_check ~status:Doctor.Ok_status
     ~summary:"installation looks consistent" ~details ~remediation:None
 
+(* doctor.rs display_list: empty renders "none". *)
+let display_list items =
+  if items = [] then "none" else String.concat ", " items
+
 let config_check inputs =
   match inputs.config_check with
   | Some check -> check
   | None ->
+      (* Detail order is doctor.rs config_check +
+         feature_flag_details + config_toml_details, with the
+         "configuration load ms" row appended by build_report. *)
       let home = inputs.codex_home in
       let config_toml = Filename.concat home "config.toml" in
+      let config_toml_rows =
+        [ "config.toml: " ^ config_toml ]
+        @
+        match read_file_opt config_toml with
+        | Some _ -> [ "config.toml parse: ok" ]
+        | None ->
+            if Sys.file_exists config_toml then
+              [ "config.toml read: Permission denied (os error 13)" ]
+            else [ "config.toml: missing" ]
+      in
+      let warning_rows =
+        if inputs.startup_warnings = [] then []
+        else
+          let count needle =
+            List.length
+              (List.filter
+                 (fun warning ->
+                   let lower = String.lowercase_ascii warning in
+                   let rec contains i =
+                     i + String.length needle <= String.length lower
+                     && (String.sub lower i (String.length needle) = needle
+                        || contains (i + 1))
+                   in
+                   contains 0)
+                 inputs.startup_warnings)
+          in
+          [
+            Printf.sprintf "startup warnings: %d"
+              (List.length inputs.startup_warnings);
+            Printf.sprintf "startup warning skills: %d" (count "skill");
+            Printf.sprintf "startup warning hooks: %d" (count "hook");
+            Printf.sprintf "startup warning plugins: %d" (count "plugin");
+            Printf.sprintf "startup warning MCP: %d" (count "mcp");
+            Printf.sprintf "startup warning deprecated: %d"
+              (count "deprecated");
+          ]
+          @ List.map
+              (fun warning -> "startup warning: " ^ warning)
+              inputs.startup_warnings
+      in
       let details =
         [
+          "configuration scope: invocation config, including \
+           cloud-managed policy";
+          "active thread overrides: not inspected";
           "CODEX_HOME: " ^ home;
           "cwd: " ^ inputs.cwd;
-          "config.toml: " ^ config_toml;
+          "model: " ^ Option.value inputs.model ~default:"<default>";
+          "model provider: " ^ inputs.model_provider;
+          "configured TUI mode: "
+          ^ (if inputs.tui_fullscreen then "fullscreen" else "scrollback");
+          "log dir: " ^ Filename.concat home "log";
+          "sqlite home: " ^ home;
+          Printf.sprintf "mcp servers: %d" inputs.mcp_server_count;
+          Printf.sprintf "feature flags enabled: %d"
+            (List.length inputs.enabled_feature_flags);
+          "enabled feature flags: "
+          ^ display_list inputs.enabled_feature_flags;
+          "feature flag overrides: "
+          ^ display_list inputs.feature_flag_overrides;
         ]
-        @ (if Sys.file_exists config_toml then []
-           else [ "config.toml: missing" ])
+        @ List.map
+            (fun (alias, key) ->
+              Printf.sprintf "legacy feature flag: %s -> %s" alias key)
+            inputs.legacy_feature_usages
+        @ config_toml_rows @ warning_rows
         @ [
-            "log dir: " ^ Filename.concat home "log";
-            "sqlite home: " ^ home;
-            "model: " ^ Option.value inputs.model ~default:"<default>";
-            "model provider: " ^ inputs.model_provider;
-            Printf.sprintf "mcp servers: %d" inputs.mcp_server_count;
-            Printf.sprintf "feature flags enabled: %d"
-              (List.length inputs.enabled_feature_flags);
-          ]
-        @ (if inputs.enabled_feature_flags = [] then []
-           else
-             [
-               "enabled feature flags: "
-               ^ String.concat ", " inputs.enabled_feature_flags;
-             ])
-        @ [
-            (if inputs.feature_flag_overrides = 0 then
-               "feature flag overrides: none"
-             else
-               Printf.sprintf "feature flag overrides: %d"
-                 inputs.feature_flag_overrides);
-            "configuration scope: invocation config, including \
-             cloud-managed policy";
-            "active thread overrides: not inspected";
-            "configured TUI mode: fullscreen";
             Printf.sprintf "configuration load ms: %d"
               inputs.config_load_ms;
           ]
       in
-      Doctor.config_load_check (Ok details)
+      let check = Doctor.config_load_check (Ok details) in
+      if inputs.startup_warnings = [] then check
+      else { check with Doctor.status = Doctor.Warning }
 
 let auth_check inputs =
   match inputs.auth_check with
   | Some check -> check
   | None ->
-      if
-        env_present "OPENAI_API_KEY" || env_present "CODEX_API_KEY"
-      then Doctor.auth_credentials_check Doctor.Auth_from_env
-      else
-        let check = Doctor.auth_credentials_check Doctor.Auth_none in
-        {
-          check with
-          Doctor.details =
-            [
-              "auth storage mode: File";
-              "auth file: "
-              ^ Filename.concat inputs.codex_home "auth.json";
-            ];
-        }
+      (* doctor.rs auth_check detail prefix, then
+         provider_specific_auth_check, then the stored/env/none
+         arms.  Stored credentials enter via inputs.auth_check
+         from the owning track; the default covers env/none. *)
+      let env_auth_vars =
+        List.filter env_present
+          [ "OPENAI_API_KEY"; "CODEX_API_KEY"; "CODEX_ACCESS_TOKEN" ]
+      in
+      let base_details =
+        [
+          "auth storage mode: " ^ inputs.auth_storage_mode;
+          "auth file: " ^ Filename.concat inputs.codex_home "auth.json";
+        ]
+        @ (if env_auth_vars = [] then []
+           else
+             [ "auth env vars present: " ^ String.concat ", " env_auth_vars ])
+        @ [
+            Printf.sprintf "model provider requires OpenAI auth: %b"
+              inputs.provider_requires_openai_auth;
+          ]
+      in
+      let with_base check =
+        { check with Doctor.details = base_details @ check.Doctor.details }
+      in
+      if not inputs.provider_requires_openai_auth then
+        match inputs.provider_env_key with
+        | Some env_key when env_present env_key ->
+            with_base
+              {
+                (Doctor.auth_credentials_check
+                   Doctor.Auth_provider_env_present)
+                with
+                Doctor.details =
+                  [ Printf.sprintf "provider auth env var: %s (present)" env_key ];
+              }
+        | Some env_key ->
+            let check =
+              Doctor.auth_credentials_check
+                (Doctor.Auth_provider_env_missing env_key)
+            in
+            let check = with_base check in
+            (match inputs.provider_env_key_instructions with
+            | Some instructions ->
+                { check with Doctor.remediation = Some instructions }
+            | None -> check)
+        | None ->
+            with_base
+              (Doctor.auth_credentials_check Doctor.Auth_not_required)
+      else if env_auth_vars <> [] then
+        with_base (Doctor.auth_credentials_check Doctor.Auth_from_env)
+      else with_base (Doctor.auth_credentials_check Doctor.Auth_none)
 
 let mcp_check inputs =
   match inputs.mcp_check with

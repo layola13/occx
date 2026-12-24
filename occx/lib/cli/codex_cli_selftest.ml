@@ -1673,6 +1673,84 @@ let () =
     "tip: a similar argument exists: '--sandbox-state-json'\n  tip: to \
      pass '--state-json' as a value, use '-- --state-json'";
 
+  (* fix round 8: review custom-prompt stdin semantics, fork
+     no-prompt guards, output-schema load, doctor detail order,
+     migrate arms *)
+  let exec_fx_git =
+    { exec_fx with Subcommand_driver.in_git_repo = (fun ~cwd:_ -> true);
+      auth_ready = (fun () -> Ok ()) } in
+  let startup argv =
+    exec_log := [];
+    let result =
+      Subcommand_driver.run_exec_startup exec_fx_git
+        (expect_parsed "round8 startup parse" argv) in
+    (result, String.concat "" (List.rev !exec_log)) in
+  let proceeds argv prompt =
+    match startup argv with
+    | Subcommand_driver.Exec_proceed { prompt = p; _ }, text ->
+        p = prompt && not (contains text "Reading additional")
+    | _ -> false in
+  let exits argv needle =
+    match startup argv with
+    | Subcommand_driver.Exec_exit 1, text -> contains text needle
+    | _ -> false in
+  check "review custom prompt ignores stdin, trimmed"
+    (proceeds [ "review"; "  look here  " ] "look here");
+  check "review empty custom prompt bails"
+    (exits [ "exec"; "review"; "   " ] "Error: Review prompt cannot be empty");
+  check "review commit title arg id"
+    (Clap.get_one
+       (expect_parsed "review title" [ "review"; "--commit"; "abc"; "--title"; "T" ])
+       "commit_title"
+     = Some "T"
+     && proceeds [ "review"; "--commit"; "abc"; "--title"; "T" ] "");
+  check "fork no prompt proceeds fork-only"
+    (proceeds [ "exec"; "fork"; "00000000-0000-0000-0000-000000000000" ] "");
+  check "fork ephemeral requires prompt"
+    (exits
+       [ "exec"; "fork"; "--ephemeral"; "00000000-0000-0000-0000-000000000000" ]
+       "Error: Ephemeral forks require a prompt");
+  check "fork output options require prompt"
+    (exits
+       [ "exec"; "fork"; "--output-last-message"; "/tmp/out";
+         "00000000-0000-0000-0000-000000000000" ]
+       "Error: Forking with output options requires a prompt");
+  check "exec output schema missing file wording"
+    (exits [ "exec"; "--output-schema"; "/nonexistent-occx-schema.json"; "hi" ]
+       "Failed to read output schema file /nonexistent-occx-schema.json: \
+        No such file or directory (os error 2)");
+  check "doctor config/auth detail order"
+    (let inputs =
+       Doctor_assembly.default_inputs ~codex_home:"/nonexistent-home"
+         ~cwd:"/nonexistent-cwd" ~version:"0.0.0-test" in
+     let config = Doctor_assembly.config_check inputs in
+     let auth = Doctor_assembly.auth_check inputs in
+     (match config.details with
+      | first :: _ ->
+          first = "configuration scope: invocation config, including \
+                   cloud-managed policy"
+      | [] -> false)
+     && List.mem "enabled feature flags: none" config.details
+     && List.mem "feature flag overrides: none" config.details
+     && List.mem "config.toml: missing" config.details
+     && List.mem "model provider requires OpenAI auth: true" auth.details
+     && List.mem "auth storage mode: File" auth.details);
+  check "migrate empty scan + nfs stdin guard"
+    (let effects =
+       { Subcommand_driver.default_effects with
+         Subcommand_driver.codex_home = (fun () -> "/nonexistent-home");
+         stdin_is_terminal = (fun () -> false) } in
+     let run argv =
+       Subcommand_driver.run effects ~os:"linux"
+         (expect_parsed "migrate parse" argv) in
+     (match run [ "migrate-rollouts"; "--json" ] with
+      | Subcommand_driver.Ran o ->
+          o.exit_code = 0 && o.stdout = "{\n  \"outcomes\": []\n}\n"
+      | Not_cli_owned -> false)
+     && match run [ "migrate-nfs-db" ] with
+        | Subcommand_driver.Ran o ->
+            o.exit_code = 1 && o.stderr = "Error: stdin is not a terminal\n"
+        | Not_cli_owned -> false);
 
   (* round-13: executable root, daemon/remote-control entry,
      TLS record/X.509/HKDF, miniz flushing + byte goldens.

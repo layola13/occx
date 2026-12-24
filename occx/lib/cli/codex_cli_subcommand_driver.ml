@@ -303,55 +303,112 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
             match fx.login_restrictions () with
             | Error err -> bare_exit err
             | Ok () ->
-                (* Prompt resolution.  Review prompts come from
-                   flags, not stdin, unless a custom prompt is
-                   given (resolve_prompt_with_stdin_context). *)
+                (* Prompt resolution (exec/src/lib.rs
+                   initial_operation).  Review: build_review_request
+                   -- flag targets never read stdin; a custom prompt
+                   goes through resolve_prompt (a literal prompt
+                   ignores piped stdin, "-" forces stdin) and must
+                   be non-empty after trimming.  Fork with no
+                   prompt is ForkOnly unless images / output
+                   options / ephemeral require one.  Plain and
+                   resume use resolve_prompt_with_stdin_context. *)
                 let prompt_arg = Clap.get_positional m "prompt" in
+                let is_fork = path = [ "codex"; "exec"; "fork" ] in
                 let behavior =
                   match Exec_logic.prompt_source prompt_arg with
                   | Exec_logic.Arg_prompt _ -> Exec_logic.Optional_append
                   | Exec_logic.Stdin b -> b
                 in
+                let read_stdin_prompt behavior =
+                  match
+                    Exec_logic.stdin_decision behavior
+                      ~stdin_is_terminal:(fx.stdin_is_terminal ())
+                  with
+                  | Exec_logic.Exit_no_prompt msg -> Error (`Bare msg)
+                  | Exec_logic.No_stdin ->
+                      Ok (Option.value prompt_arg ~default:"")
+                  | Exec_logic.Read_stdin notice -> (
+                      Option.iter (fun n -> fx.print_err (n ^ "\n")) notice;
+                      match fx.read_stdin () with
+                      | Error err ->
+                          Error
+                            (`Bare (Exec_logic.failed_read_prompt_error err))
+                      | Ok content -> (
+                          match
+                            Exec_logic.stdin_content_decision behavior content
+                          with
+                          | `Exit msg -> Error (`Bare msg)
+                          | `None -> Ok (Option.value prompt_arg ~default:"")
+                          | `Prompt text ->
+                              Ok
+                                (match prompt_arg with
+                                | Some p
+                                  when p <> "-"
+                                       && behavior
+                                          = Exec_logic.Optional_append ->
+                                    Exec_logic.prompt_with_stdin_context p
+                                      text
+                                | _ -> text)))
+                in
                 let prompt_result =
-                  if is_review && prompt_arg = None then
-                    match
-                      Exec_logic.build_review_target
-                        ~uncommitted:(Clap.get_flag m "uncommitted")
-                        ~base:(Clap.get_one m "base")
-                        ~commit:(Clap.get_one m "commit")
-                        ~title:(Clap.get_one m "title") ~prompt:None
-                    with
-                    | Ok _ -> Ok ""
-                    | Error msg -> Error (`Anyhow msg)
-                  else
-                    match
-                      Exec_logic.stdin_decision behavior
-                        ~stdin_is_terminal:(fx.stdin_is_terminal ())
-                    with
-                    | Exec_logic.Exit_no_prompt msg -> Error (`Bare msg)
-                    | Exec_logic.No_stdin ->
-                        Ok (Option.value prompt_arg ~default:"")
-                    | Exec_logic.Read_stdin notice -> (
-                        Option.iter (fun n -> fx.print_err (n ^ "\n")) notice;
-                        match fx.read_stdin () with
-                        | Error err ->
-                            Error
-                              (`Bare (Exec_logic.failed_read_prompt_error err))
-                        | Ok content -> (
-                            match
-                              Exec_logic.stdin_content_decision behavior
-                                content
-                            with
-                            | `Exit msg -> Error (`Bare msg)
-                            | `None ->
-                                Ok (Option.value prompt_arg ~default:"")
-                            | `Prompt text ->
-                                Ok
-                                  (match prompt_arg with
-                                  | Some p when p <> "-" ->
-                                      Exec_logic.prompt_with_stdin_context
-                                        p text
-                                  | _ -> text)))
+                  if is_review then
+                    match prompt_arg with
+                    | Some prompt when prompt <> "-" -> (
+                        match
+                          Exec_logic.build_review_target ~uncommitted:false
+                            ~base:None ~commit:None ~title:None
+                            ~prompt:(Some prompt)
+                        with
+                        | Ok (Exec_logic.Custom text) -> Ok text
+                        | Ok _ -> Ok prompt
+                        | Error msg -> Error (`Anyhow msg))
+                    | Some _ -> (
+                        (* "-" custom prompt: resolve_prompt forces
+                           stdin, then the trimmed-empty check. *)
+                        match read_stdin_prompt Exec_logic.Forced with
+                        | Error _ as err -> err
+                        | Ok text ->
+                            if String.trim text = "" then
+                              Error (`Anyhow "Review prompt cannot be empty")
+                            else Ok (String.trim text))
+                    | None -> (
+                        match
+                          Exec_logic.build_review_target
+                            ~uncommitted:(Clap.get_flag m "uncommitted")
+                            ~base:(Clap.get_one m "base")
+                            ~commit:(Clap.get_one m "commit")
+                            ~title:(Clap.get_one m "commit_title")
+                            ~prompt:None
+                        with
+                        | Ok _ -> Ok ""
+                        | Error msg -> Error (`Anyhow msg))
+                  else if is_fork && prompt_arg = None then
+                    if Clap.get_all m "images" <> [] then
+                      Error (`Anyhow "Forking with images requires a prompt")
+                    else if
+                      Clap.get_one m "output_schema" <> None
+                      || Clap.get_one m "last_message_file" <> None
+                    then
+                      Error
+                        (`Anyhow "Forking with output options requires a prompt")
+                    else if Clap.get_flag m "ephemeral" then
+                      Error (`Anyhow "Ephemeral forks require a prompt")
+                    else Ok ""
+                  else read_stdin_prompt behavior
+                in
+                (* load_output_schema runs in the plain and resume
+                   arms after prompt resolution (bare eprintln +
+                   exit 1); fork/review never reach it here. *)
+                let prompt_result =
+                  match prompt_result with
+                  | Ok _ when not is_review && not is_fork -> (
+                      match
+                        Exec_logic.load_output_schema
+                          (Clap.get_one m "output_schema")
+                      with
+                      | Ok _ -> prompt_result
+                      | Error msg -> Error (`Bare msg))
+                  | _ -> prompt_result
                 in
                 match prompt_result with
                 | Error (`Bare msg) -> bare_exit msg
@@ -1276,6 +1333,69 @@ let run_app_server_proxy (effects : effects) (m : Clap.matches) =
       Unix.close fd;
       !result
 
+(* migrate-rollouts / migrate-nfs-db (cli/src/migrate_*.rs).
+   The rollout store itself is protocol-owned; the empty scan
+   (no rollout files under sessions/ or archived_sessions/) is
+   cli-computable and byte-exact, including --json and the
+   --apply disk-usage line at zero.  A non-empty scan hands off.
+   migrate-nfs-db's stdin-terminal guard is cli-owned. *)
+let rollout_file_count home =
+  let rec walk path count =
+    match Unix.opendir path with
+    | handle ->
+        let rec loop count =
+          match Unix.readdir handle with
+          | "." | ".." -> loop count
+          | name ->
+              let child = Filename.concat path name in
+              let count =
+                match Unix.stat child with
+                | st when st.Unix.st_kind = Unix.S_DIR -> walk child count
+                | st when st.Unix.st_kind = Unix.S_REG ->
+                    if
+                      String.length name >= 8
+                      && String.sub name 0 8 = "rollout-"
+                    then count + 1
+                    else count
+                | _ -> count
+                | exception Unix.Unix_error _ -> count
+              in
+              loop count
+          | exception End_of_file ->
+              Unix.closedir handle;
+              count
+        in
+        loop count
+    | exception Unix.Unix_error _ -> count
+  in
+  walk (Filename.concat home "sessions") 0
+  + walk (Filename.concat home "archived_sessions") 0
+
+let run_migrate (effects : effects) (m : Clap.matches) =
+  match m.Clap.command_path with
+  | [ "codex"; "migrate-nfs-db" ] ->
+      if not (effects.stdin_is_terminal ()) then
+        anyhow_error "stdin is not a terminal"
+      else Not_cli_owned
+  | [ "codex"; "migrate-rollouts" ] ->
+      if rollout_file_count (effects.codex_home ()) > 0 then Not_cli_owned
+      else if Clap.get_flag m "json" then
+        ran ~stdout:"{\n  \"outcomes\": []\n}\n" 0
+      else
+        let apply = Clap.get_flag m "apply" in
+        let stdout =
+          Printf.sprintf
+            "%s complete in 0s.\n\
+             Scanned 0 rollout(s): 0 %s, 0 already paginated, 0 skipped \
+             (0 empty, 0 busy), 0 failed.\n%s"
+            (if apply then "Migration" else "Scan")
+            (if apply then "migrated" else "eligible")
+            (if apply then "Disk used for thread storage: 0 B -> 0 B\n"
+             else "")
+        in
+        ran ~stdout ~stderr:"Scanning local rollouts...\n" 0
+  | _ -> Not_cli_owned
+
 let run_app_server (effects : effects) (m : Clap.matches) =
   match m.Clap.command_path with
   | [ "codex"; "app-server" ] -> (
@@ -1410,6 +1530,8 @@ let run (effects : effects) ~os (m : Clap.matches) =
             "API key must be provided via stdin (e.g. printenv \
              OPENAI_API_KEY | env -u OPENAI_API_KEY \
              codex-responses-api-proxy)")
+  | [ "codex"; "migrate-rollouts" ] | [ "codex"; "migrate-nfs-db" ] ->
+      run_migrate effects m
   | [ "codex"; "agents" ] | [ "codex"; "resume" ] | [ "codex"; "fork" ]
   | [ "codex"; "app" ] ->
       run_tui_entry_guard effects m

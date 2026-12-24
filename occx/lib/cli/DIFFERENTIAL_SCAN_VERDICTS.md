@@ -1206,3 +1206,143 @@ approval policy, linux-sandbox helper) -- flips
 doctor-human-report/doctor-json-report/env-proxy-both-cases;
 tools/sandbox execpolicy parse-error starlark wording
 (unchanged).
+
+## Fix round 8 (2026-12-24, T3 cli) + pass-9 acceptance
+
+Baseline: pass-8 cli 388 registered (一致 186, 版本漂移 100,
+真不同 48, blocked-live 54), root 901db8ff (sandbox arm,
+version_line, prepare_path_env_at_startup).  Probes: isolated
+CODEX_HOME under ~/workspace/occx-scan-home/cli8, stdin closed,
+dead proxy 127.0.0.1:18301, TERM=xterm-256color; oracle
+0.164.0-alpha.9 vs main.exe built in cli8-build from the
+working tree (full main build does not fit the 512M /tmp
+tmpfs; cli library + selftest built in /tmp/occx-build-cli,
+selftest 451 checks, 0 failures).  Toolchain vanished once
+mid-round; restored via occx-toolchain/restore-toolchain.sh.
+
+Pass-9 acceptance of root wiring (901db8ff), measured:
+
+- bin-version-name 真不同 -> 一致: --version, exec --version,
+  resume --version, fork --version byte-exact.  exec
+  resume/fork/review --version stay clap errors both sides;
+  the similar-argument tip names --verbosity (source-new
+  flag), registered drift, not a version-name residual.
+- path-aliases-tmp-warning 真不同 -> 版本漂移: existing
+  CODEX_HOME under /tmp warns both sides, wording is source
+  52baeae vs oracle ("Refusing to create helper binaries
+  under temporary dir...").  Nonexistent /tmp home: occx
+  warns (source validate starts_with), oracle silent; drift.
+- sandbox arm: sandbox -- echo hello, /etc write refusal,
+  exit-3 propagation byte-exact.  sandbox-launch-entries
+  stays 真不同: empty command oracle panics rc101
+  ("No command specified to execute.", linux_run_main.rs
+  :152) vs occx rc1 "Error: sandbox command must not be
+  empty"; unknown command both panic rc101 but panic line
+  and "(os error 2)" suffix differ (sandbox track/root).
+
+Cli-side fixes this round:
+
+- Doctor assembly adoption supply, detail-level: config.load
+  details now in doctor.rs config_check +
+  feature_flag_details + config_toml_details order (scope,
+  thread overrides, CODEX_HOME, cwd, model, provider, TUI
+  mode, log/sqlite, mcp, feature rows with display_list
+  "none", legacy usages, config.toml path + parse/missing,
+  startup-warning counts + rows with Warning status,
+  configuration load ms last); auth.credentials default
+  carries the upstream detail prefix (storage mode, auth
+  file, auth env vars present, model-provider-requires row)
+  and the provider-specific env-key arms; inputs extended
+  (feature_flag_overrides is now the "key=bool" row list,
+  legacy_feature_usages, startup_warnings, tui_fullscreen,
+  auth_storage_mode, provider_requires_openai_auth,
+  provider_env_key[_instructions]) so root adoption is
+  still one outcome_of_matches call; installation PATH
+  codex entries deduplicated (codex_path_entries).  Binary
+  doctor still runs the subset effect (3248B vs 12927B
+  JSON), so doctor-human-report / doctor-json-report /
+  env-proxy-both-cases / doctor-dns-lookup stay 真不同
+  until bin adopts; oracle auth details lack the
+  provider-requires row and oracle DNS lookup fails in this
+  cell -- drift/resolver notes unchanged.
+- Exec/review startup (exec/src/lib.rs initial_operation):
+  review custom prompt now goes through resolve_prompt
+  semantics (literal prompt ignores piped stdin and is
+  trimmed, "-" forces stdin, empty/whitespace bails
+  "Review prompt cannot be empty" byte-exact); the
+  --commit --title lookup used the wrong arg id ("title"
+  vs spec "commit_title") and dropped the title; fork with
+  no prompt is ForkOnly (was stdin-required) with the
+  images / output-options / ephemeral guard wording
+  (ephemeral byte-exact vs oracle; fork-only then reaches
+  the auth effect, oracle reaches thread/fork -- root/
+  provider residual); plain/resume load_output_schema now
+  runs in startup after prompt resolution with Rust io
+  wording ("Failed to read output schema file ...: No such
+  file or directory (os error 2)"; the only oracle diff is
+  the stdin-notice suffix, source drift).  Review routing
+  residual re-measured: review / exec review no-target,
+  --remote review, review --profile, review --output-schema
+  unknown-flag all byte-exact; review targets and custom
+  prompts reach occx auth exit (62B) where oracle starts
+  the turn and retries -- exec-tests cluster, root/provider
+  auth_ready, not cli routing.  exec review --output-schema
+  guard is source-new (oracle accepts): drift.
+- Migrate arms in the subcommand driver: migrate-rollouts
+  empty scan (no rollout-* files under sessions/ or
+  archived_sessions/) byte-exact in human, --json and
+  --apply forms; non-empty scan stays Not_cli_owned
+  (protocol store).  migrate-nfs-db stdin-terminal guard
+  byte-exact (command itself is source-new vs oracle).
+- Help/completion residual re-measured: help tree 73 oracle
+  pages, 47 differ only by the -c/--enable/--disable
+  wording (16 changed lines); every larger diff is
+  source-new flags/wording or oracle-only apply/cloud
+  commands (archive --worktree visibility is mut_arg hide
+  in source).  Completion 5 shells diff is command-set /
+  new-flag drift.  No new true help/completion residual.
+
+Verdict flips measured (pass-9):
+
+- 真不同 -> 一致 (2): bin-version-name,
+  residual-state-db-migrate (migrate-nfs-db guard executes;
+  command surface is source drift vs oracle).
+- 真不同 -> 版本漂移 (1): path-aliases-tmp-warning.
+
+New findings registered this round (5, all fixed same round):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| migrate-rollouts-empty-scan | 一致 | subcommand-output | human/--json/--apply empty scan byte-exact |
+| review-custom-prompt-stdin | 一致 | exec-tests | literal prompt ignores stdin, trimmed; empty bails byte-exact |
+| fork-no-prompt-guards | 一致 | exec-tests | ForkOnly + ephemeral/output guard wording |
+| exec-output-schema-load | 一致 | exec-tests | missing-file wording byte-exact modulo notice drift |
+| doctor-config-auth-detail-order | 一致 | subcommand-output | config/auth detail order + display_list vs doctor.rs source |
+
+Counts: cli true 48 -> 45 net (-2 to 一致, -1 to 版本漂移,
++0 new true), registered 388 -> 393 (一致 193, 版本漂移 101,
+真不同 45, blocked-live 54).  Remaining true clusters:
+integration suites (12) + exec tests (7) turn surfaces,
+doctor binary assembly adoption (3 + dns), standalone/root
+wiring (6), sandbox launch (2, empty-command panic),
+startup identity/oauth (3), miniz/serde goldens (2),
+broken-pipe / arg0 / legacy-keys / execpolicy parse wording
+(tools/root/sandbox).  Registry .ml tables not synced this
+round (verdict md is the record, as in rounds 1-7).
+
+Root supply needed (coordinator): bin doctor effect adopt
+Doctor_assembly.outcome_of_matches with real inputs --
+version, config/auth/mcp checks or the new detail inputs
+(enabled feature flags + overrides rows, startup warnings,
+load ms, approval policy, auth storage/provider rows,
+linux-sandbox helper = arg0 alias dir +
+/codex-linux-sandbox) -- flips doctor-human-report/
+doctor-json-report/env-proxy-both-cases (dns resolver
+residual stays); exec auth_ready should not pre-empt the
+turn for unauthenticated exec/review/fork (oracle starts
+the turn; occx exits 62B not-logged-in) -- exec-tests
+cluster; sandbox empty-command panic shape (rc101,
+"No command specified to execute.") and execvp panic line/
+os-error suffix (sandbox track); apply_patch argv0 no-arg
+usage/exit (unchanged); tools/sandbox execpolicy
+parse-error starlark wording (unchanged).

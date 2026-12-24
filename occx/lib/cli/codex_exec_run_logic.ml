@@ -651,14 +651,36 @@ let load_output_schema = function
   | None -> Ok None
   | Some path -> (
       match
-        let ic = open_in path in
+        let fd = Unix.openfile path [ Unix.O_RDONLY ] 0 in
         Fun.protect
-          ~finally:(fun () -> close_in_noerr ic)
-          (fun () -> really_input_string ic (in_channel_length ic))
+          ~finally:(fun () -> Unix.close fd)
+          (fun () ->
+            let buf = Buffer.create 4096 in
+            let chunk = Bytes.create 4096 in
+            let rec loop () =
+              match Unix.read fd chunk 0 4096 with
+              | 0 -> Buffer.contents buf
+              | n ->
+                  Buffer.add_subbytes buf chunk 0 n;
+                  loop ()
+            in
+            loop ())
       with
-      | exception Sys_error err ->
+      | exception Unix.Unix_error (err, _, _) ->
+          (* Rust io::Error Display: "<strerror> (os error <errno>)". *)
+          let errno =
+            match err with
+            | Unix.ENOENT -> 2
+            | Unix.EACCES -> 13
+            | Unix.EISDIR -> 21
+            | Unix.ENOTDIR -> 20
+            | _ -> 1
+          in
           Error
-            (Printf.sprintf "Failed to read output schema file %s: %s" path err)
+            (Printf.sprintf "Failed to read output schema file %s: %s (os error %d)"
+               path
+               (String.capitalize_ascii (Unix.error_message err))
+               errno)
       | contents -> (
           match Codex_exec_events.json_value_of_string contents with
           | Ok value -> Ok (Some value)
