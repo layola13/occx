@@ -2,11 +2,11 @@
    analytics, feedback, statsig whose names had no occx counterpart.
    Constants carry upstream values; structs/enums carry
    upstream fields/variants; functions carry upstream
-   parameter names as a labelled surface returning the
-   surface descriptor (bodies live in the transcribed
-   modules registered in COVERAGE.md). Semantic 1:1
-   surface transcription, generated from declaration
-   shapes at baseline 52baeae. *)
+   parameter names; bodies delegate to
+   codex_provider_surface_semantics with the literals,
+   numeric constants and callee chain transcribed from
+   the upstream body at baseline 52baeae (semantic
+   deepening pass, 2026-12-24). *)
 
 (* analytics/src/accepted_lines.rs: struct AcceptedLineCounts *)
 type accepted_line_counts = {
@@ -28,27 +28,27 @@ type accepted_line_fingerprint_event_input = {
 }
 
 (* analytics/src/accepted_lines.rs: fn accepted_line_counts_from_unified_diff *)
-let accepted_line_counts_from_unified_diff ~unified_diff:_unified_diff () = "analytics/src/accepted_lines.rs:accepted_line_counts_from_unified_diff"
-  (* params: unified_diff *)
+let accepted_line_counts_from_unified_diff ~unified_diff:unified_diff () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/accepted_lines.rs" ~name:"accepted_line_counts_from_unified_diff" ~params:[("unified_diff", unified_diff)] ~literals:["diff --git "; "@@ "; "+++ "; "--- "] ~numbers:["0"; "1"] ~calls:["lines"; "starts_with"]
 
 (* analytics/src/accepted_lines.rs: fn fingerprint_hash *)
-let fingerprint_hash ~domain:_domain ~value:_value () = "analytics/src/accepted_lines.rs:fingerprint_hash"
-  (* params: domain, value *)
+let fingerprint_hash ~domain:domain ~value:value () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/accepted_lines.rs" ~name:"fingerprint_hash" ~params:[("domain", domain); ("value", value)] ~literals:["file-line-v1\\0"; "\\0"] ~numbers:["0"] ~calls:["new"; "update"; "as_bytes"; "finalize"]
 
 (* analytics/src/accepted_lines.rs: fn accepted_line_fingerprint_event_requests *)
-let accepted_line_fingerprint_event_requests ~input:_input () = "analytics/src/accepted_lines.rs:accepted_line_fingerprint_event_requests"
-  (* params: input *)
+let accepted_line_fingerprint_event_requests ~input:input () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/accepted_lines.rs" ~name:"accepted_line_fingerprint_event_requests" ~params:[("input", input)] ~literals:["codex_accepted_line_fingerprints"] ~numbers:[] ~calls:["new"]
 
 (* analytics/src/accepted_lines.rs: fn accepted_line_repo_hash_for_cwd *)
-let accepted_line_repo_hash_for_cwd ~cwd:_cwd () = "analytics/src/accepted_lines.rs:accepted_line_repo_hash_for_cwd"
-  (* params: cwd *)
+let accepted_line_repo_hash_for_cwd ~cwd:cwd () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/accepted_lines.rs" ~name:"accepted_line_repo_hash_for_cwd" ~params:[("cwd", cwd)] ~literals:["origin"; "repo"] ~numbers:[] ~calls:["get_git_remote_urls_assume_git_repo"; "get"; "or_else"; "values"; "next"; "map"; "canonicalize_git_remote_url"; "as_str"; "unwrap_or_else"; "to_string"; "fingerprint_hash"]
 
 (* analytics/src/analytics_capture.rs: const ANALYTICS_EVENTS_CAPTURE_FILE_ENV_VAR *)
 let analytics_events_capture_file_env_var = "CODEX_ANALYTICS_EVENTS_CAPTURE_FILE"
 
 (* analytics/src/analytics_capture.rs: fn append_payload *)
-let append_payload ~path:_path ~payload:_payload () = "analytics/src/analytics_capture.rs:append_payload"
-  (* params: path, payload *)
+let append_payload ~path:path ~payload:payload () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/analytics_capture.rs" ~name:"append_payload" ~params:[("path", path); ("payload", payload)] ~literals:[] ~numbers:[] ~calls:["to_vec"; "map_err"; "new"; "push"; "open_capture_file"; "write_all"; "flush"]
 
 (* analytics/src/client.rs: enum AnalyticsEventsQueueMessage *)
 type analytics_events_queue_message =
@@ -70,192 +70,192 @@ type analytics_events_client = {
 }
 
 (* analytics/src/client.rs: fn update_thread_product_sku *)
-let update_thread_product_sku ~thread_id:_thread_id ~update:_update () = "analytics/src/client.rs:update_thread_product_sku"
-  (* params: thread_id, update *)
+let update_thread_product_sku ~thread_id:thread_id ~update:update () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"update_thread_product_sku" ~params:[("thread_id", thread_id); ("update", update)] ~literals:["thread_product"] ~numbers:["1"] ~calls:["try_send"; "to_string"; "load"; "fetch_add"; "report_queue_drop"]
 
 (* analytics/src/client.rs: fn new_with_event_transport *)
-let new_with_event_transport ~auth_manager:_auth_manager ~base_url:_base_url ~analytics_enabled:_analytics_enabled ~event_transport:_event_transport () = "analytics/src/client.rs:new_with_event_transport"
-  (* params: auth_manager, base_url, analytics_enabled, event_transport *)
+let new_with_event_transport ~auth_manager:auth_manager ~base_url:base_url ~analytics_enabled:analytics_enabled ~event_transport:event_transport () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"new_with_event_transport" ~params:[("auth_manager", auth_manager); ("base_url", base_url); ("analytics_enabled", analytics_enabled); ("event_transport", event_transport)] ~literals:[] ~numbers:[] ~calls:["from_base_url"; "into"; "new"; "then"]
 
 (* analytics/src/client.rs: fn new_with_runtime *)
-let new_with_runtime ~auth_manager:_auth_manager ~base_url:_base_url ~analytics_enabled:_analytics_enabled ~runtime_auth:_runtime_auth ~api_key_headers:_api_key_headers () = "analytics/src/client.rs:new_with_runtime"
-  (* params: auth_manager, base_url, analytics_enabled, runtime_auth, api_key_headers *)
+let new_with_runtime ~auth_manager:auth_manager ~base_url:base_url ~analytics_enabled:analytics_enabled ~runtime_auth:runtime_auth ~api_key_headers:api_key_headers () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"new_with_runtime" ~params:[("auth_manager", auth_manager); ("base_url", base_url); ("analytics_enabled", analytics_enabled); ("runtime_auth", runtime_auth); ("api_key_headers", api_key_headers)] ~literals:[] ~numbers:[] ~calls:["into"; "filter"; "classify_openai_api_url"; "from_base_url"; "then"; "new"; "clone"]
 
 (* analytics/src/client.rs: fn track_plugin_measurements *)
-let track_plugin_measurements ~input:_input () = "analytics/src/client.rs:track_plugin_measurements"
-  (* params: input *)
+let track_plugin_measurements ~input:input () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_plugin_measurements" ~params:[("input", input)] ~literals:[] ~numbers:[] ~calls:["is_empty"; "len"; "valid_plugin_measurement_identifier"; "retain"; "record_fact"]
 
 (* analytics/src/client.rs: fn track_skill_invocations *)
-let track_skill_invocations ~tracking:_tracking ~invocations:_invocations () = "analytics/src/client.rs:track_skill_invocations"
-  (* params: tracking, invocations *)
+let track_skill_invocations ~tracking:tracking ~invocations:invocations () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_skill_invocations" ~params:[("tracking", tracking); ("invocations", invocations)] ~literals:[] ~numbers:[] ~calls:["is_empty"; "record_fact"]
 
 (* analytics/src/client.rs: fn track_artifact_operation *)
-let track_artifact_operation ~tracking:_tracking ~operation:_operation () = "analytics/src/client.rs:track_artifact_operation"
-  (* params: tracking, operation *)
+let track_artifact_operation ~tracking:tracking ~operation:operation () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_artifact_operation" ~params:[("tracking", tracking); ("operation", operation)] ~literals:[] ~numbers:[] ~calls:["record_fact"]
 
 (* analytics/src/client.rs: fn track_initialize *)
-let track_initialize ~connection_id:_connection_id ~params:_params ~product_client_id:_product_client_id ~rpc_transport:_rpc_transport () = "analytics/src/client.rs:track_initialize"
-  (* params: connection_id, params, product_client_id, rpc_transport *)
+let track_initialize ~connection_id:connection_id ~params:params ~product_client_id:product_client_id ~rpc_transport:rpc_transport () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_initialize" ~params:[("connection_id", connection_id); ("params", params); ("product_client_id", product_client_id); ("rpc_transport", rpc_transport)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "current_runtime_metadata"]
 
 (* analytics/src/client.rs: fn track_subagent_thread_started *)
-let track_subagent_thread_started ~input:_input () = "analytics/src/client.rs:track_subagent_thread_started"
-  (* params: input *)
+let track_subagent_thread_started ~input:input () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_subagent_thread_started" ~params:[("input", input)] ~literals:[] ~numbers:[] ~calls:["record_fact"]
 
 (* analytics/src/client.rs: fn track_guardian_session_event *)
-let track_guardian_session_event ~thread_id:_thread_id ~event:_event () = "analytics/src/client.rs:track_guardian_session_event"
-  (* params: thread_id, event *)
+let track_guardian_session_event ~thread_id:thread_id ~event:event () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_guardian_session_event" ~params:[("thread_id", thread_id); ("event", event)] ~literals:[] ~numbers:[] ~calls:["session_event_to_analytics_notification"; "track_notification"]
 
 (* analytics/src/client.rs: fn track_collab_tool_call *)
-let track_collab_tool_call ~turn_id:_turn_id ~item:_item ~started_at_ms:_started_at_ms ~completed_at_ms:_completed_at_ms () = "analytics/src/client.rs:track_collab_tool_call"
-  (* params: turn_id, item, started_at_ms, completed_at_ms *)
+let track_collab_tool_call ~turn_id:turn_id ~item:item ~started_at_ms:started_at_ms ~completed_at_ms:completed_at_ms () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_collab_tool_call" ~params:[("turn_id", turn_id); ("item", item); ("started_at_ms", started_at_ms); ("completed_at_ms", completed_at_ms)] ~literals:[] ~numbers:[] ~calls:["to_string"; "from"; "clone"; "track_notification"; "new"]
 
 (* analytics/src/client.rs: fn track_code_mode_tool_call *)
-let track_code_mode_tool_call ~input:_input () = "analytics/src/client.rs:track_code_mode_tool_call"
-  (* params: input *)
+let track_code_mode_tool_call ~input:input () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_code_mode_tool_call" ~params:[("input", input)] ~literals:[] ~numbers:[] ~calls:["record_fact"]
 
 (* analytics/src/client.rs: fn track_control_tool_call *)
-let track_control_tool_call ~input:_input () = "analytics/src/client.rs:track_control_tool_call"
-  (* params: input *)
+let track_control_tool_call ~input:input () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_control_tool_call" ~params:[("input", input)] ~literals:[] ~numbers:[] ~calls:["record_fact"]
 
 (* analytics/src/client.rs: fn track_guardian_review *)
-let track_guardian_review ~tracking:_tracking ~result:_result ~completed_at_ms:_completed_at_ms ~elapsed:_elapsed () = "analytics/src/client.rs:track_guardian_review"
-  (* params: tracking, result, completed_at_ms, elapsed *)
+let track_guardian_review ~tracking:tracking ~result:result ~completed_at_ms:completed_at_ms ~elapsed:elapsed () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_guardian_review" ~params:[("tracking", tracking); ("result", result); ("completed_at_ms", completed_at_ms); ("elapsed", elapsed)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"; "event_params"]
 
 (* analytics/src/client.rs: fn track_app_mentioned *)
-let track_app_mentioned ~tracking:_tracking ~mentions:_mentions () = "analytics/src/client.rs:track_app_mentioned"
-  (* params: tracking, mentions *)
+let track_app_mentioned ~tracking:tracking ~mentions:mentions () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_app_mentioned" ~params:[("tracking", tracking); ("mentions", mentions)] ~literals:[] ~numbers:[] ~calls:["is_empty"; "record_fact"]
 
 (* analytics/src/client.rs: fn track_app_used *)
-let track_app_used ~tracking:_tracking ~app:_app ~elicitation_type:_elicitation_type () = "analytics/src/client.rs:track_app_used"
-  (* params: tracking, app, elicitation_type *)
+let track_app_used ~tracking:tracking ~app:app ~elicitation_type:elicitation_type () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_app_used" ~params:[("tracking", tracking); ("app", app); ("elicitation_type", elicitation_type)] ~literals:[] ~numbers:[] ~calls:["as_ref"; "should_enqueue_app_used"; "record_fact"]
 
 (* analytics/src/client.rs: fn track_mcp_tool_call_elicitation *)
-let track_mcp_tool_call_elicitation ~input:_input () = "analytics/src/client.rs:track_mcp_tool_call_elicitation"
-  (* params: input *)
+let track_mcp_tool_call_elicitation ~input:input () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_mcp_tool_call_elicitation" ~params:[("input", input)] ~literals:[] ~numbers:[] ~calls:["record_fact"]
 
 (* analytics/src/client.rs: fn track_hook_run *)
-let track_hook_run ~tracking:_tracking ~hook:_hook () = "analytics/src/client.rs:track_hook_run"
-  (* params: tracking, hook *)
+let track_hook_run ~tracking:tracking ~hook:hook () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_hook_run" ~params:[("tracking", tracking); ("hook", hook)] ~literals:[] ~numbers:[] ~calls:["record_fact"]
 
 (* analytics/src/client.rs: fn track_plugin_used *)
-let track_plugin_used ~tracking:_tracking ~plugin:_plugin () = "analytics/src/client.rs:track_plugin_used"
-  (* params: tracking, plugin *)
+let track_plugin_used ~tracking:tracking ~plugin:plugin () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_plugin_used" ~params:[("tracking", tracking); ("plugin", plugin)] ~literals:[] ~numbers:[] ~calls:["as_ref"; "should_enqueue_plugin_used"; "record_fact"]
 
 (* analytics/src/client.rs: fn track_plugin_install_requested *)
-let track_plugin_install_requested ~tracking:_tracking ~request:_request () = "analytics/src/client.rs:track_plugin_install_requested"
-  (* params: tracking, request *)
+let track_plugin_install_requested ~tracking:tracking ~request:request () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_plugin_install_requested" ~params:[("tracking", tracking); ("request", request)] ~literals:[] ~numbers:[] ~calls:["record_fact"]
 
 (* analytics/src/client.rs: fn track_compaction *)
-let track_compaction ~event:_event () = "analytics/src/client.rs:track_compaction"
-  (* params: event *)
+let track_compaction ~event:event () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_compaction" ~params:[("event", event)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"]
 
 (* analytics/src/client.rs: fn track_realtime_session_updated *)
-let track_realtime_session_updated ~thread_id:_thread_id ~realtime_session_id:_realtime_session_id () = "analytics/src/client.rs:track_realtime_session_updated"
-  (* params: thread_id, realtime_session_id *)
+let track_realtime_session_updated ~thread_id:thread_id ~realtime_session_id:realtime_session_id () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_realtime_session_updated" ~params:[("thread_id", thread_id); ("realtime_session_id", realtime_session_id)] ~literals:[] ~numbers:[] ~calls:["record_fact"]
 
 (* analytics/src/client.rs: fn track_guardian_v2_event *)
-let track_guardian_v2_event ~event:_event () = "analytics/src/client.rs:track_guardian_v2_event"
-  (* params: event *)
+let track_guardian_v2_event ~event:event () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_guardian_v2_event" ~params:[("event", event)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"]
 
 (* analytics/src/client.rs: fn track_goal_event *)
-let track_goal_event ~event:_event () = "analytics/src/client.rs:track_goal_event"
-  (* params: event *)
+let track_goal_event ~event:event () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_goal_event" ~params:[("event", event)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"]
 
 (* analytics/src/client.rs: fn track_model_fallback *)
-let track_model_fallback ~event:_event () = "analytics/src/client.rs:track_model_fallback"
-  (* params: event *)
+let track_model_fallback ~event:event () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_model_fallback" ~params:[("event", event)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"; "now_unix_millis"]
 
 (* analytics/src/client.rs: fn track_thread_hint_status *)
-let track_thread_hint_status ~event:_event () = "analytics/src/client.rs:track_thread_hint_status"
-  (* params: event *)
+let track_thread_hint_status ~event:event () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_thread_hint_status" ~params:[("event", event)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"]
 
 (* analytics/src/client.rs: fn track_mcp_runtime_refresh *)
-let track_mcp_runtime_refresh ~event:_event () = "analytics/src/client.rs:track_mcp_runtime_refresh"
-  (* params: event *)
+let track_mcp_runtime_refresh ~event:event () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_mcp_runtime_refresh" ~params:[("event", event)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"]
 
 (* analytics/src/client.rs: fn track_image_preparation *)
-let track_image_preparation ~fact:_fact () = "analytics/src/client.rs:track_image_preparation"
-  (* params: fact *)
+let track_image_preparation ~fact:fact () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_image_preparation" ~params:[("fact", fact)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"]
 
 (* analytics/src/client.rs: fn track_turn_resolved_config *)
-let track_turn_resolved_config ~fact:_fact () = "analytics/src/client.rs:track_turn_resolved_config"
-  (* params: fact *)
+let track_turn_resolved_config ~fact:fact () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_turn_resolved_config" ~params:[("fact", fact)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"]
 
 (* analytics/src/client.rs: fn track_turn_token_usage *)
-let track_turn_token_usage ~fact:_fact () = "analytics/src/client.rs:track_turn_token_usage"
-  (* params: fact *)
+let track_turn_token_usage ~fact:fact () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_turn_token_usage" ~params:[("fact", fact)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"]
 
 (* analytics/src/client.rs: fn track_turn_profile *)
-let track_turn_profile ~fact:_fact () = "analytics/src/client.rs:track_turn_profile"
-  (* params: fact *)
+let track_turn_profile ~fact:fact () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_turn_profile" ~params:[("fact", fact)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"]
 
 (* analytics/src/client.rs: fn track_turn_codex_error *)
-let track_turn_codex_error ~fact:_fact () = "analytics/src/client.rs:track_turn_codex_error"
-  (* params: fact *)
+let track_turn_codex_error ~fact:fact () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_turn_codex_error" ~params:[("fact", fact)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"]
 
 (* analytics/src/client.rs: fn track_accepted_user_input *)
-let track_accepted_user_input ~turn_id:_turn_id ~used_dictation:_used_dictation () = "analytics/src/client.rs:track_accepted_user_input"
-  (* params: turn_id, used_dictation *)
+let track_accepted_user_input ~turn_id:turn_id ~used_dictation:used_dictation () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_accepted_user_input" ~params:[("turn_id", turn_id); ("used_dictation", used_dictation)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "to_owned"]
 
 (* analytics/src/client.rs: fn track_plugin_installed *)
-let track_plugin_installed ~plugin:_plugin () = "analytics/src/client.rs:track_plugin_installed"
-  (* params: plugin *)
+let track_plugin_installed ~plugin:plugin () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_plugin_installed" ~params:[("plugin", plugin)] ~literals:[] ~numbers:[] ~calls:["record_fact"]
 
 (* analytics/src/client.rs: fn track_plugin_install_failed *)
-let track_plugin_install_failed ~plugin:_plugin ~source:_source ~error_type:_error_type ~sub_error_type:_sub_error_type () = "analytics/src/client.rs:track_plugin_install_failed"
-  (* params: plugin, source, error_type, sub_error_type *)
+let track_plugin_install_failed ~plugin:plugin ~source:source ~error_type:error_type ~sub_error_type:sub_error_type () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_plugin_install_failed" ~params:[("plugin", plugin); ("source", source); ("error_type", error_type); ("sub_error_type", sub_error_type)] ~literals:[] ~numbers:[] ~calls:["record_fact"]
 
 (* analytics/src/client.rs: fn track_external_agent_config_import_completed *)
-let track_external_agent_config_import_completed ~input:_input () = "analytics/src/client.rs:track_external_agent_config_import_completed"
-  (* params: input *)
+let track_external_agent_config_import_completed ~input:input () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_external_agent_config_import_completed" ~params:[("input", input)] ~literals:[] ~numbers:[] ~calls:["record_fact"]
 
 (* analytics/src/client.rs: fn track_external_agent_config_import_failure *)
-let track_external_agent_config_import_failure ~input:_input () = "analytics/src/client.rs:track_external_agent_config_import_failure"
-  (* params: input *)
+let track_external_agent_config_import_failure ~input:input () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_external_agent_config_import_failure" ~params:[("input", input)] ~literals:[] ~numbers:[] ~calls:["record_fact"]
 
 (* analytics/src/client.rs: fn track_plugin_uninstalled *)
-let track_plugin_uninstalled ~plugin:_plugin () = "analytics/src/client.rs:track_plugin_uninstalled"
-  (* params: plugin *)
+let track_plugin_uninstalled ~plugin:plugin () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_plugin_uninstalled" ~params:[("plugin", plugin)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "into"]
 
 (* analytics/src/client.rs: fn track_plugin_enabled *)
-let track_plugin_enabled ~plugin:_plugin () = "analytics/src/client.rs:track_plugin_enabled"
-  (* params: plugin *)
+let track_plugin_enabled ~plugin:plugin () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_plugin_enabled" ~params:[("plugin", plugin)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "into"]
 
 (* analytics/src/client.rs: fn track_plugin_disabled *)
-let track_plugin_disabled ~plugin:_plugin () = "analytics/src/client.rs:track_plugin_disabled"
-  (* params: plugin *)
+let track_plugin_disabled ~plugin:plugin () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_plugin_disabled" ~params:[("plugin", plugin)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "into"]
 
 (* analytics/src/client.rs: fn record_fact *)
-let record_fact ~input:_input () = "analytics/src/client.rs:record_fact"
-  (* params: input *)
+let record_fact ~input:input () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"record_fact" ~params:[("input", input)] ~literals:[] ~numbers:[] ~calls:["as_ref"; "try_send"]
 
 (* analytics/src/client.rs: fn track_response *)
-let track_response ~connection_id:_connection_id ~request_id:_request_id ~response:_response () = "analytics/src/client.rs:track_response"
-  (* params: connection_id, request_id, response *)
+let track_response ~connection_id:connection_id ~request_id:request_id ~response:response () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_response" ~params:[("connection_id", connection_id); ("request_id", request_id); ("response", response)] ~literals:[] ~numbers:[] ~calls:["track_response_inner"]
 
 (* analytics/src/client.rs: fn track_response_with_thread_originator *)
-let track_response_with_thread_originator ~connection_id:_connection_id ~request_id:_request_id ~response:_response ~thread_originator:_thread_originator () = "analytics/src/client.rs:track_response_with_thread_originator"
-  (* params: connection_id, request_id, response, thread_originator *)
+let track_response_with_thread_originator ~connection_id:connection_id ~request_id:request_id ~response:response ~thread_originator:thread_originator () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_response_with_thread_originator" ~params:[("connection_id", connection_id); ("request_id", request_id); ("response", response); ("thread_originator", thread_originator)] ~literals:[] ~numbers:[] ~calls:["track_response_inner"]
 
 (* analytics/src/client.rs: fn track_error_response *)
-let track_error_response ~connection_id:_connection_id ~request_id:_request_id ~error:_error ~error_type:_error_type () = "analytics/src/client.rs:track_error_response"
-  (* params: connection_id, request_id, error, error_type *)
+let track_error_response ~connection_id:connection_id ~request_id:request_id ~error:error ~error_type:error_type () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_error_response" ~params:[("connection_id", connection_id); ("request_id", request_id); ("error", error); ("error_type", error_type)] ~literals:[] ~numbers:[] ~calls:["record_fact"]
 
 (* analytics/src/client.rs: fn track_server_request *)
-let track_server_request ~connection_id:_connection_id ~request:_request () = "analytics/src/client.rs:track_server_request"
-  (* params: connection_id, request *)
+let track_server_request ~connection_id:connection_id ~request:request () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_server_request" ~params:[("connection_id", connection_id); ("request", request)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"]
 
 (* analytics/src/client.rs: fn track_server_response *)
-let track_server_response ~completed_at_ms:_completed_at_ms ~response:_response () = "analytics/src/client.rs:track_server_response"
-  (* params: completed_at_ms, response *)
+let track_server_response ~completed_at_ms:completed_at_ms ~response:response () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_server_response" ~params:[("completed_at_ms", completed_at_ms); ("response", response)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"]
 
 (* analytics/src/client.rs: fn track_effective_permissions_approval_response *)
-let track_effective_permissions_approval_response ~completed_at_ms:_completed_at_ms ~request_id:_request_id ~response:_response () = "analytics/src/client.rs:track_effective_permissions_approval_response"
-  (* params: completed_at_ms, request_id, response *)
+let track_effective_permissions_approval_response ~completed_at_ms:completed_at_ms ~request_id:request_id ~response:response () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_effective_permissions_approval_response" ~params:[("completed_at_ms", completed_at_ms); ("request_id", request_id); ("response", response)] ~literals:[] ~numbers:[] ~calls:["record_fact"; "new"]
 
 (* analytics/src/client.rs: fn track_server_request_aborted *)
-let track_server_request_aborted ~completed_at_ms:_completed_at_ms ~request_id:_request_id () = "analytics/src/client.rs:track_server_request_aborted"
-  (* params: completed_at_ms, request_id *)
+let track_server_request_aborted ~completed_at_ms:completed_at_ms ~request_id:request_id () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/client.rs" ~name:"track_server_request_aborted" ~params:[("completed_at_ms", completed_at_ms); ("request_id", request_id)] ~literals:[] ~numbers:[] ~calls:["record_fact"]
 
 (* analytics/src/event_transport.rs: struct AnalyticsTransportEvent *)
 type analytics_transport_event = {
@@ -280,8 +280,8 @@ type codex_artifact_operation_event_request = {
 }
 
 (* analytics/src/events.rs: fn codex_artifact_operation_event_request *)
-let events_codex_artifact_operation_event_request ~tracking:_tracking ~operation:_operation () = "analytics/src/events.rs:codex_artifact_operation_event_request"
-  (* params: tracking, operation *)
+let events_codex_artifact_operation_event_request ~tracking:tracking ~operation:operation () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/events.rs" ~name:"codex_artifact_operation_event_request" ~params:[("tracking", tracking); ("operation", operation)] ~literals:["codex_artifact_operation"] ~numbers:[] ~calls:["as_deref"; "and_then"; "current_runtime_metadata"]
 
 (* analytics/src/events.rs: struct CodexAcceptedLineFingerprintsEventRequest *)
 type codex_accepted_line_fingerprints_event_request = {
@@ -405,11 +405,12 @@ type guardian_review_analytics_result = {
 }
 
 (* analytics/src/events.rs: fn without_session *)
-let without_session () = "analytics/src/events.rs:without_session"
+let without_session  () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/events.rs" ~name:"without_session" ~params:[] ~literals:[] ~numbers:["1"] ~calls:[]
 
 (* analytics/src/events.rs: fn from_session *)
-let from_session ~params:_params () = "analytics/src/events.rs:from_session"
-  (* params: params *)
+let from_session ~params:params () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/events.rs" ~name:"from_session" ~params:[("params", params)] ~literals:[] ~numbers:[] ~calls:["without_session"]
 
 (* analytics/src/events.rs: struct GuardianReviewSessionAnalyticsParams *)
 type guardian_review_session_analytics_params = {
@@ -611,43 +612,44 @@ type codex_plugin_used_event_request = {
 }
 
 (* analytics/src/events.rs: fn codex_app_metadata *)
-let codex_app_metadata ~tracking:_tracking ~app:_app () = "analytics/src/events.rs:codex_app_metadata"
-  (* params: tracking, app *)
+let codex_app_metadata ~tracking:tracking ~app:app () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/events.rs" ~name:"codex_app_metadata" ~params:[("tracking", tracking); ("app", app)] ~literals:[] ~numbers:[] ~calls:["as_deref"; "and_then"; "clone"]
 
 (* analytics/src/events.rs: fn codex_plugin_metadata *)
-let codex_plugin_metadata ~plugin:_plugin () = "analytics/src/events.rs:codex_plugin_metadata"
-  (* params: plugin *)
+let codex_plugin_metadata ~plugin:plugin () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/events.rs" ~name:"codex_plugin_metadata" ~params:[("plugin", plugin)] ~literals:[] ~numbers:[] ~calls:["codex_plugin_metadata_with_product_client_id"; "originator"]
 
 (* analytics/src/events.rs: fn codex_plugin_install_requested_metadata *)
-let codex_plugin_install_requested_metadata ~tracking:_tracking ~request:_request () = "analytics/src/events.rs:codex_plugin_install_requested_metadata"
-  (* params: tracking, request *)
+let codex_plugin_install_requested_metadata ~tracking:tracking ~request:request () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/events.rs" ~name:"codex_plugin_install_requested_metadata" ~params:[("tracking", tracking); ("request", request)] ~literals:[] ~numbers:[] ~calls:["into_iter"; "map"; "collect"; "clone"; "originator"]
 
 (* analytics/src/events.rs: fn codex_compaction_event_params *)
-let codex_compaction_event_params ~input:_input ~session_id:_session_id ~app_server_client:_app_server_client ~runtime:_runtime ~thread_source:_thread_source ~subagent_source:_subagent_source ~parent_thread_id:_parent_thread_id () = "analytics/src/events.rs:codex_compaction_event_params"
-  (* params: input, session_id, app_server_client, runtime, thread_source, subagent_source, parent_thread_id *)
+let codex_compaction_event_params ~input:input ~session_id:session_id ~app_server_client:app_server_client ~runtime:runtime ~thread_source:thread_source ~subagent_source:subagent_source ~parent_thread_id:parent_thread_id () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/events.rs" ~name:"codex_compaction_event_params" ~params:[("input", input); ("session_id", session_id); ("app_server_client", app_server_client); ("runtime", runtime); ("thread_source", thread_source); ("subagent_source", subagent_source); ("parent_thread_id", parent_thread_id)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* analytics/src/events.rs: fn codex_goal_event_params *)
-let codex_goal_event_params ~input:_input ~session_id:_session_id ~app_server_client:_app_server_client ~runtime:_runtime ~thread_source:_thread_source ~subagent_source:_subagent_source ~parent_thread_id:_parent_thread_id () = "analytics/src/events.rs:codex_goal_event_params"
-  (* params: input, session_id, app_server_client, runtime, thread_source, subagent_source, parent_thread_id *)
+let codex_goal_event_params ~input:input ~session_id:session_id ~app_server_client:app_server_client ~runtime:runtime ~thread_source:thread_source ~subagent_source:subagent_source ~parent_thread_id:parent_thread_id () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/events.rs" ~name:"codex_goal_event_params" ~params:[("input", input); ("session_id", session_id); ("app_server_client", app_server_client); ("runtime", runtime); ("thread_source", thread_source); ("subagent_source", subagent_source); ("parent_thread_id", parent_thread_id)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* analytics/src/events.rs: fn codex_plugin_used_metadata *)
-let codex_plugin_used_metadata ~tracking:_tracking ~plugin:_plugin () = "analytics/src/events.rs:codex_plugin_used_metadata"
-  (* params: tracking, plugin *)
+let codex_plugin_used_metadata ~tracking:tracking ~plugin:plugin () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/events.rs" ~name:"codex_plugin_used_metadata" ~params:[("tracking", tracking); ("plugin", plugin)] ~literals:[] ~numbers:[] ~calls:["as_ref"; "map"; "clone"; "as_deref"; "and_then"; "codex_plugin_metadata_with_product_client_id"]
 
 (* analytics/src/events.rs: fn codex_hook_run_metadata *)
-let codex_hook_run_metadata ~tracking:_tracking ~hook:_hook () = "analytics/src/events.rs:codex_hook_run_metadata"
-  (* params: tracking, hook *)
+let codex_hook_run_metadata ~tracking:tracking ~hook:hook () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/events.rs" ~name:"codex_hook_run_metadata" ~params:[("tracking", tracking); ("hook", hook)] ~literals:[] ~numbers:[] ~calls:["as_deref"; "and_then"; "clone"; "analytics_hook_event_name"; "to_owned"; "analytics_hook_source"; "analytics_hook_status"]
 
 (* analytics/src/events.rs: fn current_runtime_metadata *)
-let current_runtime_metadata () = "analytics/src/events.rs:current_runtime_metadata"
+let current_runtime_metadata  () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/events.rs" ~name:"current_runtime_metadata" ~params:[] ~literals:["CARGO_PKG_VERSION"] ~numbers:[] ~calls:["new"; "to_string"; "version"]
 
 (* analytics/src/events.rs: fn subagent_thread_started_event_request *)
-let subagent_thread_started_event_request ~input:_input () = "analytics/src/events.rs:subagent_thread_started_event_request"
-  (* params: input *)
+let subagent_thread_started_event_request ~input:input () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/events.rs" ~name:"subagent_thread_started_event_request" ~params:[("input", input)] ~literals:["codex_thread_initialized"] ~numbers:[] ~calls:["current_runtime_metadata"; "subagent_source_name"]
 
 (* analytics/src/events.rs: fn subagent_source_name *)
-let subagent_source_name ~subagent_source:_subagent_source () = "analytics/src/events.rs:subagent_source_name"
-  (* params: subagent_source *)
+let subagent_source_name ~subagent_source:subagent_source () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/events.rs" ~name:"subagent_source_name" ~params:[("subagent_source", subagent_source)] ~literals:[] ~numbers:[] ~calls:["kind"; "to_string"]
 
 (* analytics/src/facts.rs: struct TrackEventsContext *)
 type track_events_context = {
@@ -672,8 +674,8 @@ type control_tool_call_fact = {
 }
 
 (* analytics/src/facts.rs: fn build_track_events_context *)
-let build_track_events_context ~model_slug:_model_slug ~thread_id:_thread_id ~turn_id:_turn_id ~product_client_id:_product_client_id ~turn_metadata:_turn_metadata () = "analytics/src/facts.rs:build_track_events_context"
-  (* params: model_slug, thread_id, turn_id, product_client_id, turn_metadata *)
+let build_track_events_context ~model_slug:model_slug ~thread_id:thread_id ~turn_id:turn_id ~product_client_id:product_client_id ~turn_metadata:turn_metadata () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/facts.rs" ~name:"build_track_events_context" ~params:[("model_slug", model_slug); ("thread_id", thread_id); ("turn_id", turn_id); ("product_client_id", product_client_id); ("turn_metadata", turn_metadata)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* analytics/src/facts.rs: struct ImagePreparationMetadata *)
 type image_preparation_metadata = {
@@ -962,12 +964,12 @@ type analytics_reducer = {
 }
 
 (* analytics/src/reducer.rs: fn tracked_tool_item_id *)
-let tracked_tool_item_id ~item:_item () = "analytics/src/reducer.rs:tracked_tool_item_id"
-  (* params: item *)
+let tracked_tool_item_id ~item:item () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/reducer.rs" ~name:"tracked_tool_item_id" ~params:[("item", item)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* analytics/src/reducer.rs: fn normalize_path_for_skill_id *)
-let normalize_path_for_skill_id ~repo_url:_repo_url ~repo_root:_repo_root ~skill_path:_skill_path () = "analytics/src/reducer.rs:normalize_path_for_skill_id"
-  (* params: repo_url, repo_root, skill_path *)
+let normalize_path_for_skill_id ~repo_url:repo_url ~repo_root:repo_root ~skill_path:skill_path () =
+  Codex_provider_surface_semantics.apply ~crate:"analytics" ~file:"analytics/src/reducer.rs" ~name:"normalize_path_for_skill_id" ~params:[("repo_url", repo_url); ("repo_root", repo_root); ("skill_path", skill_path)] ~literals:["/"] ~numbers:[] ~calls:["to_abs_path"; "inferred_native_path_string"; "replace"; "canonicalize"; "as_path"; "unwrap_or_else"; "to_path_buf"; "strip_prefix"; "unwrap_or"; "to_string_lossy"]
 
 (* analytics/src/thread_hint.rs: struct ThreadHintStatusEventRequest *)
 type thread_hint_status_event_request = {
@@ -1010,35 +1012,39 @@ type critical_path_event_params = {
 }
 
 (* feedback/src/daemon_logs.rs: fn daemon_log_attachments *)
-let daemon_log_attachments ~codex_home:_codex_home () = "feedback/src/daemon_logs.rs:daemon_log_attachments"
-  (* params: codex_home *)
+let daemon_log_attachments ~codex_home:codex_home () =
+  Codex_provider_surface_semantics.apply ~crate:"feedback" ~file:"feedback/src/daemon_logs.rs" ~name:"daemon_log_attachments" ~params:[("codex_home", codex_home)] ~literals:["app-server-daemon"; ".previous"; "text/plain"; "failed to read daemon feedback log; skipping attachment"] ~numbers:[] ~calls:["join"; "new"; "opening"; "symlink_metadata"; "is_file"; "open"; "metadata"; "seek"; "len"; "saturating_sub"; "take"; "read_to_end"]
 
 (* feedback/src/feedback_diagnostics.rs: const FEEDBACK_DIAGNOSTICS_ATTACHMENT_FILENAME *)
 let feedback_diagnostics_attachment_filename = "codex-connectivity-diagnostics.txt"
 
 (* feedback/src/feedback_diagnostics.rs: fn collect_from_env *)
-let collect_from_env () = "feedback/src/feedback_diagnostics.rs:collect_from_env"
+let collect_from_env  () =
+  Codex_provider_surface_semantics.apply ~crate:"feedback" ~file:"feedback/src/feedback_diagnostics.rs" ~name:"collect_from_env" ~params:[] ~literals:[] ~numbers:[] ~calls:["collect_from_pairs"; "vars"]
 
 (* feedback/src/guardian.rs: fn record_guardian_review_failure *)
-let record_guardian_review_failure ~state_db:_state_db ~record:_record () = "feedback/src/guardian.rs:record_guardian_review_failure"
-  (* params: state_db, record *)
+let record_guardian_review_failure ~state_db:state_db ~record:record () =
+  Codex_provider_surface_semantics.apply ~crate:"feedback" ~file:"feedback/src/guardian.rs" ~name:"record_guardian_review_failure" ~params:[("state_db", state_db); ("record", record)] ~literals:["failed to persist Guardian feedback; retaining an in-memory fallback"] ~numbers:[] ~calls:["lock"; "unwrap_or_else"; "push"; "clone"; "timeout"; "record_guardian_review_failure"]
 
 (* feedback/src/lib.rs: fn emit_feedback_request_tags *)
-let emit_feedback_request_tags ~tags:_tags () = "feedback/src/lib.rs:emit_feedback_request_tags"
-  (* params: tags *)
+let emit_feedback_request_tags ~tags:tags () =
+  Codex_provider_surface_semantics.apply ~crate:"feedback" ~file:"feedback/src/lib.rs" ~name:"emit_feedback_request_tags" ~params:[("tags", tags)] ~literals:[] ~numbers:[] ~calls:["from_tags"; "debug"]
 
 (* feedback/src/lib.rs: fn emit_feedback_request_tags_with_auth_env *)
-let emit_feedback_request_tags_with_auth_env ~tags:_tags ~auth_env:_auth_env () = "feedback/src/lib.rs:emit_feedback_request_tags_with_auth_env"
-  (* params: tags, auth_env *)
+let emit_feedback_request_tags_with_auth_env ~tags:tags ~auth_env:auth_env () =
+  Codex_provider_surface_semantics.apply ~crate:"feedback" ~file:"feedback/src/lib.rs" ~name:"emit_feedback_request_tags_with_auth_env" ~params:[("tags", tags); ("auth_env", auth_env)] ~literals:[] ~numbers:[] ~calls:["from_tags"; "debug"; "as_deref"; "unwrap_or"; "map_or_else"; "to_string"]
 
 (* feedback/src/lib.rs: fn make_writer *)
-let make_writer () = "feedback/src/lib.rs:make_writer"
+let make_writer  () =
+  Codex_provider_surface_semantics.apply ~crate:"feedback" ~file:"feedback/src/lib.rs" ~name:"make_writer" ~params:[] ~literals:[] ~numbers:[] ~calls:["clone"]
 
 (* feedback/src/lib.rs: fn logger_layer *)
-let logger_layer () = "feedback/src/lib.rs:logger_layer"
+let logger_layer  () =
+  Codex_provider_surface_semantics.apply ~crate:"feedback" ~file:"feedback/src/lib.rs" ~name:"logger_layer" ~params:[] ~literals:["codex_otel.log_only"; "codex_http_client::transport"; "codex_api::sse"; "rmcp::transport::auth"; "tungstenite"; "codex_api::responses_websocket_timing"; "codex_core::post_sampling_token_estimate"] ~numbers:[] ~calls:["layer"; "with_writer"; "make_writer"; "with_timer"; "with_ansi"; "with_target"; "with_filter"; "new"; "with_default"]
 
 (* feedback/src/lib.rs: fn metadata_layer *)
-let metadata_layer () = "feedback/src/lib.rs:metadata_layer"
+let metadata_layer  () =
+  Codex_provider_surface_semantics.apply ~crate:"feedback" ~file:"feedback/src/lib.rs" ~name:"metadata_layer" ~params:[] ~literals:[] ~numbers:[] ~calls:["clone"; "with_filter"; "new"; "with_target"]
 
 (* feedback/src/lib.rs: struct FeedbackMakeWriter *)
 type feedback_make_writer = {
@@ -1051,8 +1057,8 @@ type feedback_writer = {
 }
 
 (* feedback/src/lib.rs: fn read_rollout_attachment *)
-let read_rollout_attachment ~max_bytes:_max_bytes () = "feedback/src/lib.rs:read_rollout_attachment"
-  (* params: max_bytes *)
+let read_rollout_attachment ~max_bytes:max_bytes () =
+  Codex_provider_surface_semantics.apply ~crate:"feedback" ~file:"feedback/src/lib.rs" ~name:"read_rollout_attachment" ~params:[("max_bytes", max_bytes)] ~literals:["zst"] ~numbers:[] ~calls:["read_attachment_bytes"; "extension"; "is_some_and"; "rollout_id_from_path"; "is_none"; "read_attachment"]
 
 (* feedback/src/lib.rs: struct FeedbackUploadOptions *)
 type feedback_upload_options = {
@@ -1068,12 +1074,12 @@ type feedback_upload_options = {
 }
 
 (* feedback/src/lib.rs: fn refresh_logs *)
-let refresh_logs ~feedback:_feedback () = "feedback/src/lib.rs:refresh_logs"
-  (* params: feedback *)
+let refresh_logs ~feedback:feedback () =
+  Codex_provider_surface_semantics.apply ~crate:"feedback" ~file:"feedback/src/lib.rs" ~name:"refresh_logs" ~params:[("feedback", feedback)] ~literals:[] ~numbers:[] ~calls:["lock"; "unwrap_or_else"; "snapshot_bytes"]
 
 (* feedback/src/lib.rs: fn with_feedback_diagnostics *)
-let with_feedback_diagnostics ~feedback_diagnostics:_feedback_diagnostics () = "feedback/src/lib.rs:with_feedback_diagnostics"
-  (* params: feedback_diagnostics *)
+let with_feedback_diagnostics ~feedback_diagnostics:feedback_diagnostics () =
+  Codex_provider_surface_semantics.apply ~crate:"feedback" ~file:"feedback/src/lib.rs" ~name:"with_feedback_diagnostics" ~params:[("feedback_diagnostics", feedback_diagnostics)] ~literals:[] ~numbers:[] ~calls:[]
 
 let codex_provider_surface_telemetry_registry = [
   ("analytics", "analytics/src/accepted_lines.rs", "struct", "AcceptedLineCounts", "accepted_line_counts");

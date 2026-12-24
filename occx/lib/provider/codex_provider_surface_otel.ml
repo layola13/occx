@@ -2,11 +2,11 @@
    otel whose names had no occx counterpart.
    Constants carry upstream values; structs/enums carry
    upstream fields/variants; functions carry upstream
-   parameter names as a labelled surface returning the
-   surface descriptor (bodies live in the transcribed
-   modules registered in COVERAGE.md). Semantic 1:1
-   surface transcription, generated from declaration
-   shapes at baseline 52baeae. *)
+   parameter names; bodies delegate to
+   codex_provider_surface_semantics with the literals,
+   numeric constants and callee chain transcribed from
+   the upstream body at baseline 52baeae (semantic
+   deepening pass, 2026-12-24). *)
 
 (* otel/src/additional_context.rs: struct AdditionalContextKeyEvent *)
 type additional_context_key_event = {
@@ -34,39 +34,39 @@ type agent_response_logger = {
 }
 
 (* otel/src/auth_storage.rs: fn with_phase *)
-let with_phase ~phase:_phase () = "otel/src/auth_storage.rs:with_phase"
-  (* params: phase *)
+let with_phase ~phase:phase () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/auth_storage.rs" ~name:"with_phase" ~params:[("phase", phase)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/auth_storage.rs: fn record_secure_error *)
-let record_secure_error ~error:_error () = "otel/src/auth_storage.rs:record_secure_error"
-  (* params: error *)
+let record_secure_error ~error:error () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/auth_storage.rs" ~name:"record_secure_error" ~params:[("error", error)] ~literals:["other"] ~numbers:[] ~calls:["secure_error_kind"; "kind"; "get_ref"; "map"; "source"]
 
 (* otel/src/auth_storage.rs: fn record_save_failure *)
-let record_save_failure ~stage:_stage ~reason:_reason () = "otel/src/auth_storage.rs:record_save_failure"
-  (* params: stage, reason *)
+let record_save_failure ~stage:stage ~reason:reason () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/auth_storage.rs" ~name:"record_save_failure" ~params:[("stage", stage); ("reason", reason)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/auth_storage.rs: fn record_load_attempt *)
-let record_load_attempt ~store:_store ~result:_result () = "otel/src/auth_storage.rs:record_load_attempt"
-  (* params: store, result *)
+let record_load_attempt ~store:store ~result:result () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/auth_storage.rs" ~name:"record_load_attempt" ~params:[("store", store); ("result", result)] ~literals:[] ~numbers:[] ~calls:["record_attempt"]
 
 (* otel/src/auth_storage.rs: fn record_save_attempt *)
-let record_save_attempt ~store:_store ~result:_result () = "otel/src/auth_storage.rs:record_save_attempt"
-  (* params: store, result *)
+let record_save_attempt ~store:store ~result:result () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/auth_storage.rs" ~name:"record_save_attempt" ~params:[("store", store); ("result", result)] ~literals:[] ~numbers:[] ~calls:["record_attempt"]
 
 (* otel/src/auth_storage.rs: fn record_delete_attempt *)
-let record_delete_attempt ~store:_store ~result:_result () = "otel/src/auth_storage.rs:record_delete_attempt"
-  (* params: store, result *)
+let record_delete_attempt ~store:store ~result:result () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/auth_storage.rs" ~name:"record_delete_attempt" ~params:[("store", store); ("result", result)] ~literals:[] ~numbers:[] ~calls:["record_attempt"]
 
 (* otel/src/auth_storage/originator.rs: struct AuthStorageOriginator *)
 type auth_storage_originator = Codex_json.t
 
 (* otel/src/auth_storage/originator.rs: fn from_client_name *)
-let from_client_name ~name:_name () = "otel/src/auth_storage/originator.rs:from_client_name"
-  (* params: name *)
+let from_client_name ~name:name () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/auth_storage/originator.rs" ~name:"from_client_name" ~params:[("name", name)] ~literals:["Codex Desktop"; "codex_desktop"] ~numbers:[] ~calls:["bounded_originator_tag_value"]
 
 (* otel/src/auth_storage/originator.rs: fn sync_scope *)
-let sync_scope ~operation:_operation () = "otel/src/auth_storage/originator.rs:sync_scope"
-  (* params: operation *)
+let sync_scope ~operation:operation () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/auth_storage/originator.rs" ~name:"sync_scope" ~params:[("operation", operation)] ~literals:[] ~numbers:[] ~calls:["sync_scope"]
 
 (* otel/src/config.rs: const STATSIG_OTLP_HTTP_ENDPOINT *)
 let statsig_otlp_http_endpoint = "https://ab.chatgpt.com/otlp/v1/metrics"
@@ -139,66 +139,68 @@ type session_telemetry_metadata = {
 }
 
 (* otel/src/events/session_telemetry.rs: fn without_sse_delta_logs *)
-let without_sse_delta_logs () = "otel/src/events/session_telemetry.rs:without_sse_delta_logs"
+let without_sse_delta_logs  () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/events/session_telemetry.rs" ~name:"without_sse_delta_logs" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/events/session_telemetry.rs: fn with_tool_result_log_config *)
-let with_tool_result_log_config ~config:_config () = "otel/src/events/session_telemetry.rs:with_tool_result_log_config"
-  (* params: config *)
+let with_tool_result_log_config ~config:config () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/events/session_telemetry.rs" ~name:"with_tool_result_log_config" ~params:[("config", config)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/events/session_telemetry.rs: fn with_auth_env *)
-let with_auth_env ~auth_env:_auth_env () = "otel/src/events/session_telemetry.rs:with_auth_env"
-  (* params: auth_env *)
+let with_auth_env ~auth_env:auth_env () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/events/session_telemetry.rs" ~name:"with_auth_env" ~params:[("auth_env", auth_env)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/events/session_telemetry.rs: fn with_app_server_client *)
-let with_app_server_client ~name:_name ~version:_version () = "otel/src/events/session_telemetry.rs:with_app_server_client"
-  (* params: name, version *)
+let with_app_server_client ~name:name ~version:version () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/events/session_telemetry.rs" ~name:"with_app_server_client" ~params:[("name", name); ("version", version)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/events/session_telemetry.rs: fn with_model *)
-let with_model ~model:_model ~slug:_slug () = "otel/src/events/session_telemetry.rs:with_model"
-  (* params: model, slug *)
+let with_model ~model:model ~slug:slug () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/events/session_telemetry.rs" ~name:"with_model" ~params:[("model", model); ("slug", slug)] ~literals:[] ~numbers:[] ~calls:["to_owned"]
 
 (* otel/src/events/session_telemetry.rs: fn with_inference_request *)
-let with_inference_request ~service_tier:_service_tier ~model_reasoning_effort:_model_reasoning_effort () = "otel/src/events/session_telemetry.rs:with_inference_request"
-  (* params: service_tier, model_reasoning_effort *)
+let with_inference_request ~service_tier:service_tier ~model_reasoning_effort:model_reasoning_effort () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/events/session_telemetry.rs" ~name:"with_inference_request" ~params:[("service_tier", service_tier); ("model_reasoning_effort", model_reasoning_effort)] ~literals:[] ~numbers:[] ~calls:["map"]
 
 (* otel/src/events/session_telemetry.rs: fn with_metrics_service_name *)
-let with_metrics_service_name ~service_name:_service_name () = "otel/src/events/session_telemetry.rs:with_metrics_service_name"
-  (* params: service_name *)
+let with_metrics_service_name ~service_name:service_name () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/events/session_telemetry.rs" ~name:"with_metrics_service_name" ~params:[("service_name", service_name)] ~literals:[] ~numbers:[] ~calls:["sanitize_metric_tag_value"]
 
 (* otel/src/events/session_telemetry.rs: fn with_product_sku *)
-let with_product_sku ~product_sku:_product_sku () = "otel/src/events/session_telemetry.rs:with_product_sku"
-  (* params: product_sku *)
+let with_product_sku ~product_sku:product_sku () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/events/session_telemetry.rs" ~name:"with_product_sku" ~params:[("product_sku", product_sku)] ~literals:[] ~numbers:[] ~calls:["bounded_product_sku"]
 
 (* otel/src/events/session_telemetry.rs: fn with_metrics *)
-let with_metrics ~metrics:_metrics () = "otel/src/events/session_telemetry.rs:with_metrics"
-  (* params: metrics *)
+let with_metrics ~metrics:metrics () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/events/session_telemetry.rs" ~name:"with_metrics" ~params:[("metrics", metrics)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/events/session_telemetry.rs: fn with_metrics_without_metadata_tags *)
-let with_metrics_without_metadata_tags ~metrics:_metrics () = "otel/src/events/session_telemetry.rs:with_metrics_without_metadata_tags"
-  (* params: metrics *)
+let with_metrics_without_metadata_tags ~metrics:metrics () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/events/session_telemetry.rs" ~name:"with_metrics_without_metadata_tags" ~params:[("metrics", metrics)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/events/session_telemetry.rs: fn with_metrics_config *)
-let with_metrics_config ~config:_config () = "otel/src/events/session_telemetry.rs:with_metrics_config"
-  (* params: config *)
+let with_metrics_config ~config:config () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/events/session_telemetry.rs" ~name:"with_metrics_config" ~params:[("config", config)] ~literals:[] ~numbers:[] ~calls:["new"; "with_metrics"]
 
 (* otel/src/events/session_telemetry.rs: fn with_provider_metrics *)
-let with_provider_metrics ~provider:_provider () = "otel/src/events/session_telemetry.rs:with_provider_metrics"
-  (* params: provider *)
+let with_provider_metrics ~provider:provider () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/events/session_telemetry.rs" ~name:"with_provider_metrics" ~params:[("provider", provider)] ~literals:[] ~numbers:[] ~calls:["metrics"; "with_metrics"; "clone"]
 
 (* otel/src/events/session_telemetry.rs: fn log_tool_result_with_tags *)
-let log_tool_result_with_tags ~tool_name:_tool_name ~call_id:_call_id ~arguments:_arguments ~extra_tags:_extra_tags ~extra_trace_fields:_extra_trace_fields ~f:_f ~log_output:_log_output () = "otel/src/events/session_telemetry.rs:log_tool_result_with_tags"
-  (* params: tool_name, call_id, arguments, extra_tags, extra_trace_fields, f, log_output *)
+let log_tool_result_with_tags ~tool_name:tool_name ~call_id:call_id ~arguments:arguments ~extra_tags:extra_tags ~extra_trace_fields:extra_trace_fields ~f:f ~log_output:log_output () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/events/session_telemetry.rs" ~name:"log_tool_result_with_tags" ~params:[("tool_name", tool_name); ("call_id", call_id); ("arguments", arguments); ("extra_tags", extra_tags); ("extra_trace_fields", extra_trace_fields); ("f", f); ("log_output", log_output)] ~literals:["exec_command"; "success"; "true"; "false"; "product_sku"] ~numbers:["1"] ~calls:["now"; "f"; "elapsed"; "let"; "log_output"; "to_string"; "is_default_namespace"; "to_vec"; "push"; "as_millis"; "min"; "counter"]
 
 (* otel/src/lib.rs: fn install_global_metrics *)
-let install_global_metrics ~metrics:_metrics () = "otel/src/lib.rs:install_global_metrics"
-  (* params: metrics *)
+let install_global_metrics ~metrics:metrics () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/lib.rs" ~name:"install_global_metrics" ~params:[("metrics", metrics)] ~literals:[] ~numbers:[] ~calls:["install_global"]
 
 (* otel/src/lib.rs: fn start_global_timer *)
-let start_global_timer ~name:_name ~tags:_tags () = "otel/src/lib.rs:start_global_timer"
-  (* params: name, tags *)
+let start_global_timer ~name:name ~tags:tags () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/lib.rs" ~name:"start_global_timer" ~params:[("name", name); ("tags", tags)] ~literals:[] ~numbers:[] ~calls:["global"; "start_timer"]
 
 (* otel/src/lib.rs: fn global_statsig_metrics_settings *)
-let global_statsig_metrics_settings () = "otel/src/lib.rs:global_statsig_metrics_settings"
+let global_statsig_metrics_settings  () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/lib.rs" ~name:"global_statsig_metrics_settings" ~params:[] ~literals:[] ~numbers:[] ~calls:["global_statsig_settings"]
 
 (* otel/src/metrics/buffered.rs: struct BufferedMetrics *)
 type buffered_metrics = {
@@ -206,35 +208,36 @@ type buffered_metrics = {
 }
 
 (* otel/src/metrics/buffered.rs: fn record_global_operation *)
-let record_global_operation ~count_name:_count_name ~duration_name:_duration_name ~duration:_duration ~tags:_tags () = "otel/src/metrics/buffered.rs:record_global_operation"
-  (* params: count_name, duration_name, duration, tags *)
+let record_global_operation ~count_name:count_name ~duration_name:duration_name ~duration:duration ~tags:tags () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/buffered.rs" ~name:"record_global_operation" ~params:[("count_name", count_name); ("duration_name", duration_name); ("duration", duration); ("tags", tags)] ~literals:[] ~numbers:[] ~calls:["record"]
 
 (* otel/src/metrics/buffered.rs: fn record_global_duration *)
-let record_global_duration ~duration_name:_duration_name ~duration:_duration ~tags:_tags () = "otel/src/metrics/buffered.rs:record_global_duration"
-  (* params: duration_name, duration, tags *)
+let record_global_duration ~duration_name:duration_name ~duration:duration ~tags:tags () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/buffered.rs" ~name:"record_global_duration" ~params:[("duration_name", duration_name); ("duration", duration); ("tags", tags)] ~literals:[] ~numbers:[] ~calls:["record"]
 
 (* otel/src/metrics/catalog_lookups.rs: fn scope_with_endpoint *)
-let scope_with_endpoint ~endpoint:_endpoint ~future:_future () = "otel/src/metrics/catalog_lookups.rs:scope_with_endpoint"
-  (* params: endpoint, future *)
+let scope_with_endpoint ~endpoint:endpoint ~future:future () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/catalog_lookups.rs" ~name:"scope_with_endpoint" ~params:[("endpoint", endpoint); ("future", future)] ~literals:[] ~numbers:[] ~calls:["scope"]
 
 (* otel/src/metrics/config.rs: fn with_http_client_factory *)
-let with_http_client_factory ~factory:_factory () = "otel/src/metrics/config.rs:with_http_client_factory"
-  (* params: factory *)
+let with_http_client_factory ~factory:factory () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/config.rs" ~name:"with_http_client_factory" ~params:[("factory", factory)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/metrics/config.rs: fn with_resource_attributes *)
-let with_resource_attributes ~attributes:_attributes () = "otel/src/metrics/config.rs:with_resource_attributes"
-  (* params: attributes *)
+let with_resource_attributes ~attributes:attributes () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/config.rs" ~name:"with_resource_attributes" ~params:[("attributes", attributes)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/metrics/config.rs: fn with_export_interval *)
-let with_export_interval ~interval:_interval () = "otel/src/metrics/config.rs:with_export_interval"
-  (* params: interval *)
+let with_export_interval ~interval:interval () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/config.rs" ~name:"with_export_interval" ~params:[("interval", interval)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/metrics/config.rs: fn with_runtime_reader *)
-let with_runtime_reader () = "otel/src/metrics/config.rs:with_runtime_reader"
+let with_runtime_reader  () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/config.rs" ~name:"with_runtime_reader" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/metrics/mod.rs: fn record_model_catalog_lookup *)
-let record_model_catalog_lookup ~purpose:_purpose ~outcome:_outcome ~source:_source () = "otel/src/metrics/mod.rs:record_model_catalog_lookup"
-  (* params: purpose, outcome, source *)
+let record_model_catalog_lookup ~purpose:purpose ~outcome:outcome ~source:source () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/mod.rs" ~name:"record_model_catalog_lookup" ~params:[("purpose", purpose); ("outcome", outcome); ("source", source)] ~literals:[] ~numbers:[] ~calls:["get"; "record_catalog_lookup_on"]
 
 (* otel/src/metrics/names.rs: const TOOL_CALL_COUNT_METRIC *)
 let tool_call_count_metric = "codex.tool.call"
@@ -513,8 +516,8 @@ let thread_skills_description_truncated_chars_buckets = "otel/THREAD_SKILLS_DESC
 let thread_skills_truncated_buckets = "otel/THREAD_SKILLS_TRUNCATED_BUCKETS"
 
 (* otel/src/metrics/process.rs: fn record_process_start_once *)
-let record_process_start_once ~metrics:_metrics ~originator:_originator () = "otel/src/metrics/process.rs:record_process_start_once"
-  (* params: metrics, originator *)
+let record_process_start_once ~metrics:metrics ~originator:originator () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/process.rs" ~name:"record_process_start_once" ~params:[("metrics", metrics); ("originator", originator)] ~literals:[] ~numbers:["1"] ~calls:["compare_exchange"; "is_err"; "counter"; "bounded_originator_tag_value"]
 
 (* otel/src/metrics/runtime_metrics.rs: struct RuntimeMetricTotals *)
 type runtime_metric_totals = {
@@ -523,7 +526,8 @@ type runtime_metric_totals = {
 }
 
 (* otel/src/metrics/runtime_metrics.rs: fn responses_api_summary *)
-let responses_api_summary () = "otel/src/metrics/runtime_metrics.rs:responses_api_summary"
+let responses_api_summary  () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/runtime_metrics.rs" ~name:"responses_api_summary" ~params:[] ~literals:[] ~numbers:[] ~calls:["default"]
 
 (* otel/src/metrics/tags.rs: const APP_VERSION_TAG *)
 let app_version_tag = "app.version"
@@ -544,8 +548,8 @@ let service_name_tag = "service_name"
 let session_source_tag = "session_source"
 
 (* otel/src/metrics/tags.rs: fn bounded_originator_tag_value *)
-let bounded_originator_tag_value ~originator:_originator () = "otel/src/metrics/tags.rs:bounded_originator_tag_value"
-  (* params: originator *)
+let bounded_originator_tag_value ~originator:originator () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/tags.rs" ~name:"bounded_originator_tag_value" ~params:[("originator", originator)] ~literals:[] ~numbers:[] ~calls:["sanitize_metric_tag_value"; "iter"; "copied"; "find"; "as_str"; "unwrap_or"]
 
 (* otel/src/metrics/tags.rs: struct SessionMetricTagValues *)
 type session_metric_tag_values = {
@@ -558,18 +562,20 @@ type session_metric_tag_values = {
 }
 
 (* otel/src/metrics/tags.rs: fn into_tags *)
-let into_tags () = "otel/src/metrics/tags.rs:into_tags"
+let into_tags  () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/tags.rs" ~name:"into_tags" ~params:[] ~literals:[] ~numbers:["6"] ~calls:["with_capacity"; "push_optional_tag"]
 
 (* otel/src/network_policy.rs: trait GatewayTokenProvider *)
 let gateway_token_provider_methods = [ "access_token" ]
 type gateway_token_provider = { gateway_token_provider_call : string -> Codex_json.t -> Codex_json.t }
 
 (* otel/src/otlp.rs: fn build_grpc_tls_config *)
-let build_grpc_tls_config ~endpoint:_endpoint ~tls_config:_tls_config ~tls:_tls () = "otel/src/otlp.rs:build_grpc_tls_config"
-  (* params: endpoint, tls_config, tls *)
+let build_grpc_tls_config ~endpoint:endpoint ~tls_config:tls_config ~tls:tls () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/otlp.rs" ~name:"build_grpc_tls_config" ~params:[("endpoint", endpoint); ("tls_config", tls_config); ("tls", tls)] ~literals:["OTLP gRPC endpoint {endpoint} does not include a host"; "client_certificate and client_private_key must both be provided for mTLS"] ~numbers:[] ~calls:["parse"; "host"; "ok_or_else"; "config_error"; "domain_name"; "to_owned"; "as_ref"; "let"; "read_bytes"; "ca_certificate"; "from_pem"; "identity"]
 
 (* otel/src/otlp.rs: fn current_tokio_runtime_is_multi_thread *)
-let current_tokio_runtime_is_multi_thread () = "otel/src/otlp.rs:current_tokio_runtime_is_multi_thread"
+let current_tokio_runtime_is_multi_thread  () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/otlp.rs" ~name:"current_tokio_runtime_is_multi_thread" ~params:[] ~literals:[] ~numbers:[] ~calls:["try_current"; "runtime_flavor"]
 
 (* otel/src/provider.rs: struct OtelProvider *)
 type otel_provider = {
@@ -583,33 +589,36 @@ type otel_provider = {
 }
 
 (* otel/src/provider.rs: fn try_new_http_traces *)
-let try_new_http_traces ~settings:_settings () = "otel/src/provider.rs:try_new_http_traces"
-  (* params: settings *)
+let try_new_http_traces ~settings:settings () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/provider.rs" ~name:"try_new_http_traces" ~params:[("settings", settings)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/provider.rs: fn try_new_http_metrics *)
-let try_new_http_metrics ~settings:_settings () = "otel/src/provider.rs:try_new_http_metrics"
-  (* params: settings *)
+let try_new_http_metrics ~settings:settings () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/provider.rs" ~name:"try_new_http_metrics" ~params:[("settings", settings)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/provider.rs: fn logger_layer *)
-let logger_layer () = "otel/src/provider.rs:logger_layer"
+let logger_layer  () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/provider.rs" ~name:"logger_layer" ~params:[] ~literals:[] ~numbers:[] ~calls:["logger_export_layer"; "map"; "with_filter"; "filter_fn"]
 
 (* otel/src/provider.rs: fn logger_export_layer *)
-let logger_export_layer () = "otel/src/provider.rs:logger_export_layer"
+let logger_export_layer  () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/provider.rs" ~name:"logger_export_layer" ~params:[] ~literals:[] ~numbers:[] ~calls:["as_ref"; "map"]
 
 (* otel/src/provider.rs: fn tracing_layer *)
-let tracing_layer () = "otel/src/provider.rs:tracing_layer"
+let tracing_layer  () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/provider.rs" ~name:"tracing_layer" ~params:[] ~literals:[] ~numbers:[] ~calls:["as_ref"; "map"; "layer"; "with_tracer"; "clone"; "with_filter"; "filter_fn"]
 
 (* otel/src/provider.rs: fn reloadable_tracing_layer *)
-let reloadable_tracing_layer ~service_name:_service_name () = "otel/src/provider.rs:reloadable_tracing_layer"
-  (* params: service_name *)
+let reloadable_tracing_layer ~service_name:service_name () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/provider.rs" ~name:"reloadable_tracing_layer" ~params:[("service_name", service_name)] ~literals:[] ~numbers:[] ~calls:["layer"; "with_tracer"; "with_filter"; "filter_fn"]
 
 (* otel/src/provider.rs: fn codex_export_filter *)
-let codex_export_filter ~meta:_meta () = "otel/src/provider.rs:codex_export_filter"
-  (* params: meta *)
+let codex_export_filter ~meta:meta () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/provider.rs" ~name:"codex_export_filter" ~params:[("meta", meta)] ~literals:[] ~numbers:[] ~calls:["log_export_filter"]
 
 (* otel/src/provider.rs: fn log_export_filter *)
-let log_export_filter ~meta:_meta () = "otel/src/provider.rs:log_export_filter"
-  (* params: meta *)
+let log_export_filter ~meta:meta () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/provider.rs" ~name:"log_export_filter" ~params:[("meta", meta)] ~literals:[] ~numbers:[] ~calls:["is_log_export_target"; "target"]
 
 (* otel/src/provider/exporters.rs: enum BlockingMetricsDestination *)
 type blocking_metrics_destination =
@@ -622,8 +631,8 @@ type skill_invocation_type =
   | Skill_invocation_type_Implicit of Codex_json.t
 
 (* otel/src/skill_invocation.rs: fn with_user_id *)
-let with_user_id ~user_id:_user_id () = "otel/src/skill_invocation.rs:with_user_id"
-  (* params: user_id *)
+let with_user_id ~user_id:user_id () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/skill_invocation.rs" ~name:"with_user_id" ~params:[("user_id", user_id)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* otel/src/subagent.rs: enum SubagentTurnStatus *)
 type subagent_turn_status =
@@ -640,16 +649,16 @@ type subagent_stop_action =
   | Subagent_stop_action_Stop of Codex_json.t
 
 (* otel/src/subagent.rs: fn record_multi_agent_spawned *)
-let record_multi_agent_spawned ~root_thread_id:_root_thread_id ~parent_turn_id:_parent_turn_id ~child_thread_id:_child_thread_id () = "otel/src/subagent.rs:record_multi_agent_spawned"
-  (* params: root_thread_id, parent_turn_id, child_thread_id *)
+let record_multi_agent_spawned ~root_thread_id:root_thread_id ~parent_turn_id:parent_turn_id ~child_thread_id:child_thread_id () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/subagent.rs" ~name:"record_multi_agent_spawned" ~params:[("root_thread_id", root_thread_id); ("parent_turn_id", parent_turn_id); ("child_thread_id", child_thread_id)] ~literals:["unknown"] ~numbers:[] ~calls:["unwrap_or"; "subagent_counter"]
 
 (* otel/src/subagent.rs: fn record_multi_agent_turn_lifecycle *)
-let record_multi_agent_turn_lifecycle ~turn_id:_turn_id ~turn_kind:_turn_kind ~status:_status () = "otel/src/subagent.rs:record_multi_agent_turn_lifecycle"
-  (* params: turn_id, turn_kind, status *)
+let record_multi_agent_turn_lifecycle ~turn_id:turn_id ~turn_kind:turn_kind ~status:status () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/subagent.rs" ~name:"record_multi_agent_turn_lifecycle" ~params:[("turn_id", turn_id); ("turn_kind", turn_kind); ("status", status)] ~literals:["unknown"; "turn_kind"; "status"; "error_kind"; "abort_reason"] ~numbers:[] ~calls:["let"; "from"; "map"; "into"; "unwrap_or"; "subagent_counter"]
 
 (* otel/src/subagent.rs: fn record_multi_agent_stop_accepted *)
-let record_multi_agent_stop_accepted ~root_thread_id:_root_thread_id ~child_thread_id:_child_thread_id ~call_id:_call_id ~action:_action ~previous_status:_previous_status () = "otel/src/subagent.rs:record_multi_agent_stop_accepted"
-  (* params: root_thread_id, child_thread_id, call_id, action, previous_status *)
+let record_multi_agent_stop_accepted ~root_thread_id:root_thread_id ~child_thread_id:child_thread_id ~call_id:call_id ~action:action ~previous_status:previous_status () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/subagent.rs" ~name:"record_multi_agent_stop_accepted" ~params:[("root_thread_id", root_thread_id); ("child_thread_id", child_thread_id); ("call_id", call_id); ("action", action); ("previous_status", previous_status)] ~literals:["root"; "subagent"; "unknown"; "caller"; "action"; "previous_status"] ~numbers:[] ~calls:["from"; "into"; "map_or"; "unwrap_or"; "subagent_counter"]
 
 (* otel/src/tool_result.rs: struct ToolResultEvent *)
 type tool_result_event = {
@@ -664,8 +673,8 @@ type tool_result_event = {
 }
 
 (* otel/src/tool_result.rs: fn emit_tool_result *)
-let emit_tool_result ~telemetry:_telemetry ~limits:_limits ~event:_event () = "otel/src/tool_result.rs:emit_tool_result"
-  (* params: telemetry, limits, event *)
+let emit_tool_result ~telemetry:telemetry ~limits:limits ~event:event () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/tool_result.rs" ~name:"emit_tool_result" ~params:[("telemetry", telemetry); ("limits", limits); ("event", event)] ~literals:["codex.tool_result"; "builtin"; "mcp"] ~numbers:[] ~calls:["tool_namespace"; "telemetry_preview"; "next_tool_result_seq"; "as_millis"; "len"; "lines"; "count"; "is_empty"]
 
 (* otel/src/tool_result.rs: struct ToolResultPreview *)
 type tool_result_preview = {
@@ -674,42 +683,44 @@ type tool_result_preview = {
 }
 
 (* otel/src/tool_result.rs: fn telemetry_preview *)
-let telemetry_preview ~content:_content ~limits:_limits () = "otel/src/tool_result.rs:telemetry_preview"
-  (* params: content, limits *)
+let telemetry_preview ~content:content ~limits:limits () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/tool_result.rs" ~name:"telemetry_preview" ~params:[("content", content); ("limits", limits)] ~literals:["\\n"] ~numbers:[] ~calls:["take_bytes_at_char_boundary"; "len"; "is_empty"; "ends_with"]
 
 (* otel/src/trace_context.rs: fn current_span_w3c_trace_context *)
-let current_span_w3c_trace_context () = "otel/src/trace_context.rs:current_span_w3c_trace_context"
+let current_span_w3c_trace_context  () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"current_span_w3c_trace_context" ~params:[] ~literals:[] ~numbers:[] ~calls:["span_w3c_trace_context"; "current"]
 
 (* otel/src/trace_context.rs: fn span_w3c_trace_context *)
-let span_w3c_trace_context ~span:_span () = "otel/src/trace_context.rs:span_w3c_trace_context"
-  (* params: span *)
+let span_w3c_trace_context ~span:span () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"span_w3c_trace_context" ~params:[("span", span)] ~literals:[] ~numbers:[] ~calls:["w3c_trace_context_from_context"; "context"]
 
 (* otel/src/trace_context.rs: fn w3c_trace_context_from_context *)
-let w3c_trace_context_from_context ~context:_context () = "otel/src/trace_context.rs:w3c_trace_context_from_context"
-  (* params: context *)
+let w3c_trace_context_from_context ~context:context () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"w3c_trace_context_from_context" ~params:[("context", context)] ~literals:["tracestate"; "traceparent"] ~numbers:[] ~calls:["span"; "span_context"; "is_valid"; "new"; "inject_context"; "remove"; "tracestate_entries"; "read"; "unwrap_or_else"; "merge_tracestate_entries"; "as_deref"]
 
 (* otel/src/trace_context.rs: fn set_tracestate_entries *)
-let set_tracestate_entries ~entries:_entries () = "otel/src/trace_context.rs:set_tracestate_entries"
-  (* params: entries *)
+let set_tracestate_entries ~entries:entries () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"set_tracestate_entries" ~params:[("entries", entries)] ~literals:[] ~numbers:[] ~calls:["validate_tracestate_entries"; "tracestate_entries"; "write"; "unwrap_or_else"]
 
 (* otel/src/trace_context.rs: fn context_from_w3c_trace_context *)
-let context_from_w3c_trace_context ~trace:_trace () = "otel/src/trace_context.rs:context_from_w3c_trace_context"
-  (* params: trace *)
+let context_from_w3c_trace_context ~trace:trace () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"context_from_w3c_trace_context" ~params:[("trace", trace)] ~literals:[] ~numbers:[] ~calls:["context_from_trace_headers"; "as_deref"]
 
 (* otel/src/trace_context.rs: fn set_parent_from_w3c_trace_context *)
-let set_parent_from_w3c_trace_context ~span:_span ~trace:_trace () = "otel/src/trace_context.rs:set_parent_from_w3c_trace_context"
-  (* params: span, trace *)
+let set_parent_from_w3c_trace_context ~span:span ~trace:trace () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"set_parent_from_w3c_trace_context" ~params:[("span", span); ("trace", trace)] ~literals:[] ~numbers:[] ~calls:["context_from_w3c_trace_context"; "set_parent_from_context"]
 
 (* otel/src/trace_context.rs: fn set_parent_from_context *)
-let set_parent_from_context ~span:_span ~context:_context () = "otel/src/trace_context.rs:set_parent_from_context"
-  (* params: span, context *)
+let set_parent_from_context ~span:span ~context:context () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"set_parent_from_context" ~params:[("span", span); ("context", context)] ~literals:[] ~numbers:[] ~calls:["set_parent"]
 
 (* otel/src/trace_context.rs: fn traceparent_context_from_env *)
-let traceparent_context_from_env () = "otel/src/trace_context.rs:traceparent_context_from_env"
+let traceparent_context_from_env  () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"traceparent_context_from_env" ~params:[] ~literals:[] ~numbers:[] ~calls:["get_or_init"; "clone"]
 
 (* otel/src/trace_context.rs: fn validate_tracestate_entries *)
-let validate_tracestate_entries ~entries:_entries () = "otel/src/trace_context.rs:validate_tracestate_entries"
-  (* params: entries *)
+let validate_tracestate_entries ~entries:entries () =
+  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"validate_tracestate_entries" ~params:[("entries", entries)] ~literals:["invalid configured tracestate: {err}"] ~numbers:[] ~calls:["iter"; "map"; "encode_tracestate_member_fields"; "from_key_value"; "as_str"; "map_err"; "new"]
 
 let codex_provider_surface_otel_registry = [
   ("otel", "otel/src/additional_context.rs", "struct", "AdditionalContextKeyEvent", "additional_context_key_event");

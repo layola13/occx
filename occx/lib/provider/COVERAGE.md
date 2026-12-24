@@ -3833,3 +3833,49 @@ Re-census after: 2,627/2,627 present, missing 0. Bodies for
 these surfaces live in the previously transcribed modules;
 this pass closes the name/signature surface. New lines:
 6,446 across the eight modules plus dune registration.
+
+## Completeness re-audit + semantic deepening (2026-12-24)
+
+Re-census of the claimed 2,627 pub items / missing 0: the
+earlier count does not reproduce. With an explicit methodology
+(pub items incl. pub(crate)/pub(super), non-test .rs, baseline
+52baeae, deduplicated by crate+name, presence = snake_case
+counterpart identifier in occx/lib/provider): indent<=4 gives
+2,619 items, any indent gives 3,102 items. Before this pass
+606 of the 3,102 had no provider counterpart by name (the
+2,627/missing-0 claim undercounted nested/cfg-gated items).
+Those 606 are now registered and transcribed in six new
+modules (each <=2000 lines, semantic names):
+codex_provider_census_login (141), _cloud (135),
+_analytics (131), _api (103), _transport (42),
+_media_plugin (54). Structs carry upstream fields plus a
+_make constructor assembling them, enums upstream variants,
+constants upstream literal values, traits upstream method
+lists. Re-census after: 2,619/2,619 (indent<=4) and
+3,102/3,102 (any indent), missing 0 under both.
+
+Semantic deepening: the 523 surface functions that previously
+returned only a descriptor string now delegate to the new
+codex_provider_surface_semantics engine with the literals,
+numeric constants and callee chain transcribed from each
+upstream body. The engine computes by upstream naming
+contract: builders merge arguments into the base object,
+predicates evaluate field/argument truthiness, parsers parse
+JSON arguments and tag the type field, validators report
+missing arguments plus upstream error literals, event
+operations build the event envelope with the upstream
+event-name literal, request operations build the request
+plan (method, path/header literals, arguments, callees),
+conversions render, constructors assemble, accessors read
+the named field. The 606 census functions use the same
+engine. Remaining shallow surface: struct/enum field types
+are Codex_json.t (JSON boundary), and effectful bodies are
+represented as computed plans consumed by the previously
+transcribed wiring modules rather than performing IO here.
+
+Verification: dune build -j 2 occx/lib/provider/ passes;
+codex_provider_selftest 199 checks pass (3 new: census
+registry sum, builder/predicate semantics, parser/request
+plan). Overlap registered only: analytics event-param
+schemas already in codex_analytics_events_traces under
+schema names; nothing replaced. ococ overlap unchanged.

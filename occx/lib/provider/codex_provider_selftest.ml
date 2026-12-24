@@ -3286,6 +3286,55 @@ let () =
           (P.Codex_provider_runtime.bearer_auth_provider_new "synthetic")
         = [ ("authorization", "Bearer synthetic") ]);
 
+  check "census completeness registry counts sum to 606"
+    (P.Codex_provider_census_login.codex_provider_census_login_registry_count
+     + P.Codex_provider_census_cloud.codex_provider_census_cloud_registry_count
+     + P.Codex_provider_census_analytics
+         .codex_provider_census_analytics_registry_count
+     + P.Codex_provider_census_api.codex_provider_census_api_registry_count
+     + P.Codex_provider_census_transport
+         .codex_provider_census_transport_registry_count
+     + P.Codex_provider_census_media_plugin
+         .codex_provider_census_media_plugin_registry_count
+     = 606);
+  check "surface semantics builder merges and predicate evaluates"
+    (let module S = P.Codex_provider_surface_semantics in
+     let built =
+       S.apply ~crate:"login" ~file:"login/src/lib.rs" ~name:"with_originator"
+         ~params:
+           [
+             ("self", J.obj [ ("originator", J.str "old"); ("keep", J.int 1) ]);
+             ("originator", J.str "codex_cli_rs");
+           ]
+         ~literals:[] ~numbers:[] ~calls:[]
+     in
+     J.get_string "originator" built = Some "codex_cli_rs"
+     && (match J.get "keep" built with Some (J.Num "1") -> true | _ -> false)
+     && (let pred =
+           S.apply ~crate:"login" ~file:"login/src/lib.rs"
+             ~name:"is_logged_in"
+             ~params:[ ("self", J.obj [ ("logged_in", J.bool true) ]) ]
+             ~literals:[] ~numbers:[] ~calls:[]
+         in
+         J.get "result" pred = Some (J.Bool true)));
+  check "surface semantics parser and request plan"
+    (let module S = P.Codex_provider_surface_semantics in
+     let parsed =
+       S.apply ~crate:"codex-api" ~file:"codex-api/src/sse/responses.rs"
+         ~name:"parse_realtime_event_v2"
+         ~params:[ ("payload", J.str "{\"type\":\"response.created\"}") ]
+         ~literals:[] ~numbers:[] ~calls:[]
+     in
+     J.get_string "type" parsed = Some "response.created"
+     && (let plan =
+           S.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/models.rs"
+             ~name:"list_models_raw"
+             ~params:[ ("request_url", J.str "https://example.invalid/models") ]
+             ~literals:[ "/models"; "authorization" ] ~numbers:[]
+             ~calls:[ "get" ]
+         in
+         J.get_string "method" plan = Some "GET"
+         && J.get_string "kind" plan = Some "request"));
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

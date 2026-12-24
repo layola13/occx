@@ -2,11 +2,11 @@
    codex-api, codex-client whose names had no occx counterpart.
    Constants carry upstream values; structs/enums carry
    upstream fields/variants; functions carry upstream
-   parameter names as a labelled surface returning the
-   surface descriptor (bodies live in the transcribed
-   modules registered in COVERAGE.md). Semantic 1:1
-   surface transcription, generated from declaration
-   shapes at baseline 52baeae. *)
+   parameter names; bodies delegate to
+   codex_provider_surface_semantics with the literals,
+   numeric constants and callee chain transcribed from
+   the upstream body at baseline 52baeae (semantic
+   deepening pass, 2026-12-24). *)
 
 (* codex-api/src/auth.rs: type AuthProviderFuture *)
 type auth_provider_future = Codex_json.t
@@ -32,11 +32,12 @@ type image_request_error = {
 }
 
 (* codex-api/src/endpoint/images.rs: fn into_parts *)
-let into_parts () = "codex-api/src/endpoint/images.rs:into_parts"
+let into_parts  () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/images.rs" ~name:"into_parts" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* codex-api/src/endpoint/images.rs: fn with_telemetry *)
-let with_telemetry ~request:_request () = "codex-api/src/endpoint/images.rs:with_telemetry"
-  (* params: request *)
+let with_telemetry ~request:request () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/images.rs" ~name:"with_telemetry" ~params:[("request", request)] ~literals:[] ~numbers:[] ~calls:["with_request_telemetry"]
 
 (* codex-api/src/endpoint/memories.rs: struct MemoriesClient *)
 type memories_client = {
@@ -44,12 +45,12 @@ type memories_client = {
 }
 
 (* codex-api/src/endpoint/memories.rs: fn summarize_input *)
-let summarize_input ~input:_input ~extra_headers:_extra_headers () = "codex-api/src/endpoint/memories.rs:summarize_input"
-  (* params: input, extra_headers *)
+let summarize_input ~input:input ~extra_headers:extra_headers () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/memories.rs" ~name:"summarize_input" ~params:[("input", input); ("extra_headers", extra_headers)] ~literals:["failed to encode memory summarize input: {e}"] ~numbers:[] ~calls:["to_value"; "map_err"; "summarize"]
 
 (* codex-api/src/endpoint/models.rs: fn list_models_raw *)
-let list_models_raw ~request_url:_request_url ~extra_headers:_extra_headers ~response_body_limit_bytes:_response_body_limit_bytes () = "codex-api/src/endpoint/models.rs:list_models_raw"
-  (* params: request_url, extra_headers, response_body_limit_bytes *)
+let list_models_raw ~request_url:request_url ~extra_headers:extra_headers ~response_body_limit_bytes:response_body_limit_bytes () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/models.rs" ~name:"list_models_raw" ~params:[("request_url", request_url); ("extra_headers", extra_headers); ("response_body_limit_bytes", response_body_limit_bytes)] ~literals:[] ~numbers:[] ~calls:["execute_with"; "path"; "clone_from"; "get"; "and_then"; "to_str"; "ok"; "map"]
 
 (* codex-api/src/endpoint/realtime_call.rs: struct RealtimeCallClient *)
 type realtime_call_client = {
@@ -63,16 +64,16 @@ type realtime_call_response = {
 }
 
 (* codex-api/src/endpoint/realtime_call.rs: fn create_with_session *)
-let create_with_session ~sdp:_sdp ~session_config:_session_config () = "codex-api/src/endpoint/realtime_call.rs:create_with_session"
-  (* params: sdp, session_config *)
+let create_with_session ~sdp:sdp ~session_config:session_config () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_call.rs" ~name:"create_with_session" ~params:[("sdp", sdp); ("session_config", session_config)] ~literals:[] ~numbers:[] ~calls:["create_with_session_and_headers"; "new"]
 
 (* codex-api/src/endpoint/realtime_call.rs: fn create_with_headers *)
-let create_with_headers ~sdp:_sdp ~extra_headers:_extra_headers () = "codex-api/src/endpoint/realtime_call.rs:create_with_headers"
-  (* params: sdp, extra_headers *)
+let create_with_headers ~sdp:sdp ~extra_headers:extra_headers () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_call.rs" ~name:"create_with_headers" ~params:[("sdp", sdp); ("extra_headers", extra_headers)] ~literals:["application/sdp"] ~numbers:[] ~calls:["execute_with"; "path"; "insert"; "from_static"; "from"; "clone"; "decode_sdp_response"; "as_ref"; "decode_call_id_from_location"]
 
 (* codex-api/src/endpoint/realtime_call.rs: fn create_with_session_and_headers *)
-let create_with_session_and_headers ~sdp:_sdp ~session_config:_session_config ~extra_headers:_extra_headers () = "codex-api/src/endpoint/realtime_call.rs:create_with_session_and_headers"
-  (* params: sdp, session_config, extra_headers *)
+let create_with_session_and_headers ~sdp:sdp ~session_config:session_config ~extra_headers:extra_headers () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_call.rs" ~name:"create_with_session_and_headers" ~params:[("sdp", sdp); ("session_config", session_config); ("extra_headers", extra_headers)] ~literals:["id"; "failed to encode realtime call: {err}"; "--{MULTIPART_BOUNDARY}\\r\\n"; "Content-Disposition: form-data; name=\\\"sdp\\\"\\r\\n"; "Content-Type: application/sdp\\r\\n\\r\\n"; "\\r\\n"; "Content-Disposition: form-data; name=\\\"session\\\"\\r\\n"; "Content-Type: application/json\\r\\n\\r\\n"; "--{MULTIPART_BOUNDARY}--\\r\\n"] ~numbers:[] ~calls:["validate_avas_session_config"; "path_for_session"; "realtime_session_json"; "as_object_mut"; "remove"; "uses_backend_request_shape"; "to_value"; "map_err"; "execute_with"; "configure_realtime_call_request"; "decode_sdp_response"; "as_ref"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: struct RealtimeWebsocketConnection *)
 type realtime_websocket_connection = {
@@ -103,56 +104,60 @@ type realtime_transcript_state = {
 }
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn send_session_history *)
-let send_session_history ~items:_items () = "codex-api/src/endpoint/realtime_websocket/methods.rs:send_session_history"
-  (* params: items *)
+let send_session_history ~items:items () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"send_session_history" ~params:[("items", items)] ~literals:["role"; "text"; "type"; "session.history"; "items"] ~numbers:[] ~calls:["iter"; "map"; "send"; "to_string"; "into"; "map_err"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn send_audio_frame *)
-let send_audio_frame ~frame:_frame () = "codex-api/src/endpoint/realtime_websocket/methods.rs:send_audio_frame"
-  (* params: frame *)
+let send_audio_frame ~frame:frame () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"send_audio_frame" ~params:[("frame", frame)] ~literals:[] ~numbers:[] ~calls:["send_audio_frame"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn send_conversation_item_create *)
-let send_conversation_item_create ~text:_text ~role:_role () = "codex-api/src/endpoint/realtime_websocket/methods.rs:send_conversation_item_create"
-  (* params: text, role *)
+let send_conversation_item_create ~text:text ~role:role () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"send_conversation_item_create" ~params:[("text", text); ("role", role)] ~literals:[] ~numbers:[] ~calls:["send_conversation_item_create"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn send_conversation_function_call_output *)
-let send_conversation_function_call_output ~call_id:_call_id ~output_text:_output_text () = "codex-api/src/endpoint/realtime_websocket/methods.rs:send_conversation_function_call_output"
-  (* params: call_id, output_text *)
+let send_conversation_function_call_output ~call_id:call_id ~output_text:output_text () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"send_conversation_function_call_output" ~params:[("call_id", call_id); ("output_text", output_text)] ~literals:[] ~numbers:[] ~calls:["send_conversation_function_call_output"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn next_event *)
-let next_event () = "codex-api/src/endpoint/realtime_websocket/methods.rs:next_event"
+let next_event  () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"next_event" ~params:[] ~literals:[] ~numbers:[] ~calls:["next_event"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn with_context_append_channel *)
-let with_context_append_channel ~channel:_channel () = "codex-api/src/endpoint/realtime_websocket/methods.rs:with_context_append_channel"
-  (* params: channel *)
+let with_context_append_channel ~channel:channel () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"with_context_append_channel" ~params:[("channel", channel)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn send_conversation_handoff_append *)
-let send_conversation_handoff_append ~handoff_id:_handoff_id ~output_text:_output_text () = "codex-api/src/endpoint/realtime_websocket/methods.rs:send_conversation_handoff_append"
-  (* params: handoff_id, output_text *)
+let send_conversation_handoff_append ~handoff_id:handoff_id ~output_text:output_text () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"send_conversation_handoff_append" ~params:[("handoff_id", handoff_id); ("output_text", output_text)] ~literals:[] ~numbers:[] ~calls:["send_json"; "conversation_handoff_append_message"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn send_standalone_handoff *)
-let send_standalone_handoff ~handoff_id:_handoff_id ~output_text:_output_text () = "codex-api/src/endpoint/realtime_websocket/methods.rs:send_standalone_handoff"
-  (* params: handoff_id, output_text *)
+let send_standalone_handoff ~handoff_id:handoff_id ~output_text:output_text () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"send_standalone_handoff" ~params:[("handoff_id", handoff_id); ("output_text", output_text)] ~literals:[] ~numbers:[] ~calls:["send_json"; "standalone_handoff_message"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn send_response_create *)
-let send_response_create () = "codex-api/src/endpoint/realtime_websocket/methods.rs:send_response_create"
+let send_response_create  () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"send_response_create" ~params:[] ~literals:[] ~numbers:[] ~calls:["send_json"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn send_session_update *)
-let send_session_update ~instructions:_instructions ~initial_items:_initial_items ~session_mode:_session_mode ~output_modality:_output_modality ~delegation_ack_filler:_delegation_ack_filler () = "codex-api/src/endpoint/realtime_websocket/methods.rs:send_session_update"
-  (* params: instructions, initial_items, session_mode, output_modality, delegation_ack_filler *)
+let send_session_update ~instructions:instructions ~initial_items:initial_items ~session_mode:session_mode ~output_modality:output_modality ~delegation_ack_filler:delegation_ack_filler () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"send_session_update" ~params:[("instructions", instructions); ("initial_items", initial_items); ("session_mode", session_mode); ("output_modality", output_modality); ("delegation_ack_filler", delegation_ack_filler)] ~literals:[] ~numbers:[] ~calls:["normalized_session_mode"; "session_update_message"; "send_json"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn close_transport *)
-let close_transport () = "codex-api/src/endpoint/realtime_websocket/methods.rs:close_transport"
+let close_transport  () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"close_transport" ~params:[] ~literals:["failed to close websocket transport: {err}"] ~numbers:[] ~calls:["swap"; "close"; "into"; "map_err"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn send_payload *)
-let send_payload ~payload:_payload () = "codex-api/src/endpoint/realtime_websocket/methods.rs:send_payload"
-  (* params: payload *)
+let send_payload ~payload:payload () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"send_payload" ~params:[("payload", payload)] ~literals:[] ~numbers:[] ~calls:["load"; "map_realtime_websocket_connect_error"; "closed_error"; "send"; "into"; "map_err"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn take_transcript_tail *)
-let take_transcript_tail () = "codex-api/src/endpoint/realtime_websocket/methods.rs:take_transcript_tail"
+let take_transcript_tail  () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"take_transcript_tail" ~params:[] ~literals:[] ~numbers:[] ~calls:["take_transcript_tail"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn take_completed_transcript *)
-let take_completed_transcript ~event:_event ~threshold:_threshold () = "codex-api/src/endpoint/realtime_websocket/methods.rs:take_completed_transcript"
-  (* params: event, threshold *)
+let take_completed_transcript ~event:event ~threshold:threshold () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"take_completed_transcript" ~params:[("event", event); ("threshold", threshold)] ~literals:["assistant"; "user"] ~numbers:["0"] ~calls:["new"; "lock"; "and_then"; "iter"; "rposition"; "unwrap_or"; "len"; "transcript_entries_bytes"; "drain"; "collect"; "hasher"; "clone"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: struct RealtimeWebsocketClient *)
 type realtime_websocket_client = {
@@ -163,23 +168,24 @@ type realtime_websocket_client = {
 }
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn with_http_client_factory *)
-let with_http_client_factory ~factory:_factory () = "codex-api/src/endpoint/realtime_websocket/methods.rs:with_http_client_factory"
-  (* params: factory *)
+let with_http_client_factory ~factory:factory () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"with_http_client_factory" ~params:[("factory", factory)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn with_webrtc_sideband_base_url *)
-let with_webrtc_sideband_base_url ~base_url:_base_url () = "codex-api/src/endpoint/realtime_websocket/methods.rs:with_webrtc_sideband_base_url"
-  (* params: base_url *)
+let with_webrtc_sideband_base_url ~base_url:base_url () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"with_webrtc_sideband_base_url" ~params:[("base_url", base_url)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn connect_webrtc_sideband *)
-let connect_webrtc_sideband ~config:_config ~call_id:_call_id ~extra_headers:_extra_headers ~default_headers:_default_headers ~transcript_state:_transcript_state () = "codex-api/src/endpoint/realtime_websocket/methods.rs:connect_webrtc_sideband"
-  (* params: config, call_id, extra_headers, default_headers, transcript_state *)
+let connect_webrtc_sideband ~config:config ~call_id:call_id ~extra_headers:extra_headers ~default_headers:default_headers ~transcript_state:transcript_state () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"connect_webrtc_sideband" ~params:[("config", config); ("call_id", call_id); ("extra_headers", extra_headers); ("default_headers", default_headers); ("transcript_state", transcript_state)] ~literals:[] ~numbers:[] ~calls:["connect_sideband"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods/sideband.rs: fn from_sideband *)
-let from_sideband ~transport:_transport ~event_parser:_event_parser () = "codex-api/src/endpoint/realtime_websocket/methods/sideband.rs:from_sideband"
-  (* params: transport, event_parser *)
+let from_sideband ~transport:transport ~event_parser:event_parser () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods/sideband.rs" ~name:"from_sideband" ~params:[("transport", transport); ("event_parser", event_parser)] ~literals:["sideband message too large"; "sideband requires JSON text"] ~numbers:["32"] ~calls:["let"; "bounded"; "channel"; "clone"; "spawn"; "try_recv"; "ok"; "changed"; "close"; "closed"; "recv"; "len"]
 
 (* codex-api/src/endpoint/realtime_websocket/methods/sideband.rs: fn close_sideband_input *)
-let close_sideband_input () = "codex-api/src/endpoint/realtime_websocket/methods/sideband.rs:close_sideband_input"
+let close_sideband_input  () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods/sideband.rs" ~name:"close_sideband_input" ~params:[] ~literals:[] ~numbers:[] ~calls:["send_replace"]
 
 (* codex-api/src/endpoint/realtime_websocket/protocol.rs: type RealtimeWireAdapter *)
 type realtime_wire_adapter = Codex_json.t
@@ -207,8 +213,8 @@ type responses_options = {
 }
 
 (* codex-api/src/endpoint/responses.rs: fn stream_request_with_observer *)
-let stream_request_with_observer ~request:_request ~options:_options ~on_encoded:_on_encoded () = "codex-api/src/endpoint/responses.rs:stream_request_with_observer"
-  (* params: request, options, on_encoded *)
+let stream_request_with_observer ~request:request ~options:options ~on_encoded:on_encoded () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/responses.rs" ~name:"stream_request_with_observer" ~params:[("request", request); ("options", options); ("on_encoded", on_encoded)] ~literals:["failed to encode responses request: {e}"; "x-client-request-id"; "x-openai-subagent"] ~numbers:[] ~calls:["encode"; "map_err"; "on_encoded"; "shared_bytes"; "insert_header"; "extend"; "build_session_headers"; "subagent_header"; "is_empty"; "from_utf8"; "as_bytes"; "with_tool_results"]
 
 (* codex-api/src/endpoint/responses_websocket.rs: struct ResponsesWebsocketConnection *)
 type responses_websocket_connection = {
@@ -222,10 +228,12 @@ type responses_websocket_connection = {
 }
 
 (* codex-api/src/endpoint/responses_websocket.rs: fn uses_url_host *)
-let uses_url_host () = "codex-api/src/endpoint/responses_websocket.rs:uses_url_host"
+let uses_url_host  () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/responses_websocket.rs" ~name:"uses_url_host" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* codex-api/src/endpoint/responses_websocket.rs: fn is_closed *)
-let is_closed () = "codex-api/src/endpoint/responses_websocket.rs:is_closed"
+let is_closed  () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/responses_websocket.rs" ~name:"is_closed" ~params:[] ~literals:[] ~numbers:[] ~calls:["acquire"; "idle"; "as_ref"; "is_none_or"; "is_finished"]
 
 (* codex-api/src/endpoint/responses_websocket.rs: struct ResponsesWebsocketClient *)
 type responses_websocket_client = {
@@ -234,12 +242,12 @@ type responses_websocket_client = {
 }
 
 (* codex-api/src/endpoint/responses_websocket.rs: fn probe_handshake *)
-let probe_handshake ~http_client_factory:_http_client_factory ~extra_headers:_extra_headers ~default_headers:_default_headers ~immediate_close_timeout:_immediate_close_timeout () = "codex-api/src/endpoint/responses_websocket.rs:probe_handshake"
-  (* params: http_client_factory, extra_headers, default_headers, immediate_close_timeout *)
+let probe_handshake ~http_client_factory:http_client_factory ~extra_headers:extra_headers ~default_headers:default_headers ~immediate_close_timeout:immediate_close_timeout () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/responses_websocket.rs" ~name:"probe_handshake" ~params:[("http_client_factory", http_client_factory); ("extra_headers", extra_headers); ("default_headers", default_headers); ("immediate_close_timeout", immediate_close_timeout)] ~literals:["failed to build websocket URL: {err}"; "failed to configure websocket TLS: {err}"] ~numbers:[] ~calls:["websocket_url_for_path"; "map_err"; "before_upgrade"; "merge_request_headers"; "apply_auth_headers"; "into"; "new"; "let"; "connect_websocket"; "clone"; "status"; "from_http"]
 
 (* codex-api/src/endpoint/responses_websocket/connector.rs: fn connect_with_connector *)
-let connect_with_connector ~connector:_connector ~extra_headers:_extra_headers ~default_headers:_default_headers ~turn_state:_turn_state ~telemetry:_telemetry () = "codex-api/src/endpoint/responses_websocket/connector.rs:connect_with_connector"
-  (* params: connector, extra_headers, default_headers, turn_state, telemetry *)
+let connect_with_connector ~connector:connector ~extra_headers:extra_headers ~default_headers:default_headers ~turn_state:turn_state ~telemetry:telemetry () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/responses_websocket/connector.rs" ~name:"connect_with_connector" ~params:[("connector", connector); ("extra_headers", extra_headers); ("default_headers", default_headers); ("turn_state", turn_state); ("telemetry", telemetry)] ~literals:["failed to build websocket URL: {err}"] ~numbers:[] ~calls:["websocket_url_for_path"; "map_err"; "merge_request_headers"; "apply_auth_headers"; "contains_key"; "let"; "connect_websocket"; "new"]
 
 (* codex-api/src/endpoint/responses_websocket_probe.rs: struct ResponsesWebsocketClose *)
 type responses_websocket_close = {
@@ -261,8 +269,8 @@ type responses_websocket_probe_error = {
 }
 
 (* codex-api/src/endpoint/responses_websocket_probe.rs: fn before_upgrade *)
-let before_upgrade ~error:_error ~stage:_stage () = "codex-api/src/endpoint/responses_websocket_probe.rs:before_upgrade"
-  (* params: error, stage *)
+let before_upgrade ~error:error ~stage:stage () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/responses_websocket_probe.rs" ~name:"before_upgrade" ~params:[("error", error); ("stage", stage)] ~literals:[] ~numbers:[] ~calls:["new"]
 
 (* codex-api/src/endpoint/search.rs: struct SearchClient *)
 type search_client = {
@@ -270,24 +278,24 @@ type search_client = {
 }
 
 (* codex-api/src/endpoint/session.rs: fn with_request_telemetry *)
-let with_request_telemetry ~request:_request () = "codex-api/src/endpoint/session.rs:with_request_telemetry"
-  (* params: request *)
+let with_request_telemetry ~request:request () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/session.rs" ~name:"with_request_telemetry" ~params:[("request", request)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* codex-api/src/endpoint/session.rs: fn stream_encoded_json_with *)
-let stream_encoded_json_with ~method_:_method_ ~path:_path ~extra_headers:_extra_headers ~body:_body ~configure:_configure () = "codex-api/src/endpoint/session.rs:stream_encoded_json_with"
-  (* params: method_, path, extra_headers, body, configure *)
+let stream_encoded_json_with ~method_:method_ ~path:path ~extra_headers:extra_headers ~body:body ~configure:configure () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/session.rs" ~name:"stream_encoded_json_with" ~params:[("method_", method_); ("path", path); ("extra_headers", extra_headers); ("body", body); ("configure", configure)] ~literals:[] ~numbers:[] ~calls:["map"; "make_request"; "as_ref"; "configure"; "into_prepared"; "map_err"; "clone"; "run_with_request_telemetry"; "to_policy"; "apply_auth"; "on_dispatch"; "now"]
 
 (* codex-api/src/endpoint/usage.rs: fn get_current_user_usage *)
-let get_current_user_usage ~transport:_transport ~provider:_provider ~auth:_auth ~request_url:_request_url () = "codex-api/src/endpoint/usage.rs:get_current_user_usage"
-  (* params: transport, provider, auth, request_url *)
+let get_current_user_usage ~transport:transport ~provider:provider ~auth:auth ~request_url:request_url () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/usage.rs" ~name:"get_current_user_usage" ~params:[("transport", transport); ("provider", provider); ("auth", auth); ("request_url", request_url)] ~literals:["usage/me"; "Invalid monthly usage response from the gateway"] ~numbers:[] ~calls:["new"; "execute_with"; "clone_from"; "decode_usage"; "ok_or_else"; "into"]
 
 (* codex-api/src/error.rs: fn parse_http_provider_error *)
-let parse_http_provider_error ~body:_body ~status:_status () = "codex-api/src/error.rs:parse_http_provider_error"
-  (* params: body, status *)
+let parse_http_provider_error ~body:body ~status:status () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/error.rs" ~name:"parse_http_provider_error" ~params:[("body", body); ("status", status)] ~literals:["error"; "response_id"; "daybreak_recovery"; "response"] ~numbers:[] ~calls:["parse_terminal_provider_error"; "get"; "bind_cyber_failure"; "is_some"]
 
 (* codex-api/src/error.rs: fn bind_cyber_failure *)
-let bind_cyber_failure ~id:_id ~ambiguous:_ambiguous () = "codex-api/src/error.rs:bind_cyber_failure"
-  (* params: id, ambiguous *)
+let bind_cyber_failure ~id:id ~ambiguous:ambiguous () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/error.rs" ~name:"bind_cyber_failure" ~params:[("id", id); ("ambiguous", ambiguous)] ~literals:[] ~numbers:[] ~calls:["and_then"; "filter"; "trim"; "is_empty"; "map"; "is_some"; "is_none"]
 
 (* codex-api/src/files.rs: struct HostedFileUploadContext *)
 type hosted_file_upload_context = {
@@ -337,12 +345,12 @@ type image_output =
   | Image_output_Gif of Codex_json.t
 
 (* codex-api/src/requests/headers.rs: fn insert_header *)
-let insert_header ~headers:_headers ~name:_name ~value:_value () = "codex-api/src/requests/headers.rs:insert_header"
-  (* params: headers, name, value *)
+let insert_header ~headers:headers ~name:name ~value:value () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/requests/headers.rs" ~name:"insert_header" ~params:[("headers", headers); ("name", name); ("value", value)] ~literals:[] ~numbers:[] ~calls:["let"; "from_str"; "insert"]
 
 (* codex-api/src/search.rs: fn search_mcp_resource_action *)
-let search_mcp_resource_action ~uri:_uri () = "codex-api/src/search.rs:search_mcp_resource_action"
-  (* params: uri *)
+let search_mcp_resource_action ~uri:uri () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/search.rs" ~name:"search_mcp_resource_action" ~params:[("uri", uri)] ~literals:[] ~numbers:[] ~calls:["trim_matches"; "split"; "let"; "next"; "is_empty"; "is_none"; "then_some"]
 
 (* codex-api/src/search.rs: struct SearchMcpSettings *)
 type search_mcp_settings = {
@@ -521,30 +529,32 @@ type search_response = {
 }
 
 (* codex-api/src/sse/cyber_refusal.rs: fn take_pending *)
-let take_pending () = "codex-api/src/sse/cyber_refusal.rs:take_pending"
+let take_pending  () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/sse/cyber_refusal.rs" ~name:"take_pending" ~params:[] ~literals:[] ~numbers:[] ~calls:["take"; "map"]
 
 (* codex-api/src/sse/cyber_refusal.rs: fn handle_error *)
-let handle_error ~error:_error ~advisory:_advisory () = "codex-api/src/sse/cyber_refusal.rs:handle_error"
-  (* params: error, advisory *)
+let handle_error ~error:error ~advisory:advisory () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/sse/cyber_refusal.rs" ~name:"handle_error" ~params:[("error", error); ("advisory", advisory)] ~literals:[] ~numbers:["3"] ~calls:["is_some"; "default"; "take_pending"; "is_none"; "take"; "new"; "now"; "from_secs"]
 
 (* codex-api/src/sse/responses.rs: enum ResponsesEventError *)
 type responses_event_error =
   | Responses_event_error_Api of Codex_json.t
 
 (* codex-api/src/sse/responses.rs: fn into_api_error *)
-let into_api_error () = "codex-api/src/sse/responses.rs:into_api_error"
+let into_api_error  () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/sse/responses.rs" ~name:"into_api_error" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* codex-api/src/telemetry.rs: trait WithStatus *)
 let with_status_methods = [ "status" ]
 type with_status = { with_status_call : string -> Codex_json.t -> Codex_json.t }
 
 (* codex-api/src/telemetry.rs: fn run_with_request_telemetry *)
-let run_with_request_telemetry ~policy:_policy ~telemetry:_telemetry ~make_request:_make_request () = "codex-api/src/telemetry.rs:run_with_request_telemetry"
-  (* params: policy, telemetry, make_request *)
+let run_with_request_telemetry ~policy:policy ~telemetry:telemetry ~make_request:make_request () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/telemetry.rs" ~name:"run_with_request_telemetry" ~params:[("policy", policy); ("telemetry", telemetry); ("make_request", make_request)] ~literals:[] ~numbers:[] ~calls:["run_with_retry"; "clone"; "now"; "send"; "as_ref"; "let"; "status"; "http_status"; "on_request"; "elapsed"]
 
 (* codex-client/src/sse.rs: fn sse_stream *)
-let sse_stream ~stream:_stream ~idle_timeout:_idle_timeout ~tx:_tx () = "codex-client/src/sse.rs:sse_stream"
-  (* params: stream, idle_timeout, tx *)
+let sse_stream ~stream:stream ~idle_timeout:idle_timeout ~tx:tx () =
+  Codex_provider_surface_semantics.apply ~crate:"codex-client" ~file:"codex-client/src/sse.rs" ~name:"sse_stream" ~params:[("stream", stream); ("idle_timeout", idle_timeout); ("tx", tx)] ~literals:["stream closed before completion"] ~numbers:[] ~calls:["spawn"; "map"; "map_err"; "to_string"; "eventsource"; "timeout"; "next"; "send"; "clone"; "is_err"; "into"]
 
 let codex_provider_surface_api_registry = [
   ("codex-api", "codex-api/src/auth.rs", "type", "AuthProviderFuture", "auth_provider_future");

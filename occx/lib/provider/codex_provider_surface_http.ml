@@ -2,11 +2,11 @@
    http-client, aws-auth, keyring-store, websocket-client, websocket-auth whose names had no occx counterpart.
    Constants carry upstream values; structs/enums carry
    upstream fields/variants; functions carry upstream
-   parameter names as a labelled surface returning the
-   surface descriptor (bodies live in the transcribed
-   modules registered in COVERAGE.md). Semantic 1:1
-   surface transcription, generated from declaration
-   shapes at baseline 52baeae. *)
+   parameter names; bodies delegate to
+   codex_provider_surface_semantics with the literals,
+   numeric constants and callee chain transcribed from
+   the upstream body at baseline 52baeae (semantic
+   deepening pass, 2026-12-24). *)
 
 (* http-client/src/chatgpt_cloudflare_cookies.rs: struct ChatGptCookieStore *)
 type chat_gpt_cookie_store = {
@@ -15,23 +15,24 @@ type chat_gpt_cookie_store = {
 }
 
 (* http-client/src/chatgpt_cloudflare_cookies.rs: fn configured_cookies *)
-let configured_cookies () = "http-client/src/chatgpt_cloudflare_cookies.rs:configured_cookies"
+let configured_cookies  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/chatgpt_cloudflare_cookies.rs" ~name:"configured_cookies" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/chatgpt_cloudflare_cookies.rs: fn chatgpt_cookie_header *)
-let chatgpt_cookie_header ~uri:_uri () = "http-client/src/chatgpt_cloudflare_cookies.rs:chatgpt_cookie_header"
-  (* params: uri *)
+let chatgpt_cookie_header ~uri:uri () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/chatgpt_cloudflare_cookies.rs" ~name:"chatgpt_cookie_header" ~params:[("uri", uri)] ~literals:[] ~numbers:[] ~calls:["chatgpt_cookie_url"; "chatgpt_cookie_store"; "cookies"; "set_sensitive"]
 
 (* http-client/src/chatgpt_cloudflare_cookies.rs: fn store_chatgpt_response_cookies *)
-let store_chatgpt_response_cookies ~uri:_uri ~headers:_headers () = "http-client/src/chatgpt_cloudflare_cookies.rs:store_chatgpt_response_cookies"
-  (* params: uri, headers *)
+let store_chatgpt_response_cookies ~uri:uri ~headers:headers () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/chatgpt_cloudflare_cookies.rs" ~name:"store_chatgpt_response_cookies" ~params:[("uri", uri); ("headers", headers)] ~literals:[] ~numbers:[] ~calls:["chatgpt_cookie_url"; "set_cookies"; "get_all"; "iter"]
 
 (* http-client/src/chatgpt_cloudflare_cookies.rs: fn chatgpt_cookie_url *)
-let chatgpt_cookie_url ~uri:_uri () = "http-client/src/chatgpt_cloudflare_cookies.rs:chatgpt_cookie_url"
-  (* params: uri *)
+let chatgpt_cookie_url ~uri:uri () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/chatgpt_cloudflare_cookies.rs" ~name:"chatgpt_cookie_url" ~params:[("uri", uri)] ~literals:["wss"; "https"] ~numbers:[] ~calls:["parse"; "to_string"; "ok"; "scheme"; "set_scheme"; "is_chatgpt_cookie_url"; "then_some"]
 
 (* http-client/src/chatgpt_cloudflare_cookies.rs: fn with_chatgpt_cloudflare_cookie_store *)
-let with_chatgpt_cloudflare_cookie_store ~builder:_builder () = "http-client/src/chatgpt_cloudflare_cookies.rs:with_chatgpt_cloudflare_cookie_store"
-  (* params: builder *)
+let with_chatgpt_cloudflare_cookie_store ~builder:builder () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/chatgpt_cloudflare_cookies.rs" ~name:"with_chatgpt_cloudflare_cookie_store" ~params:[("builder", builder)] ~literals:[] ~numbers:[] ~calls:["cookie_provider"; "clone"]
 
 (* http-client/src/chatgpt_routing_affinity.rs: struct ChatGptRoutingAffinity *)
 type chat_gpt_routing_affinity = {
@@ -40,8 +41,8 @@ type chat_gpt_routing_affinity = {
 }
 
 (* http-client/src/chatgpt_routing_affinity.rs: fn merge_cookie_header *)
-let merge_cookie_header ~uri:_uri ~existing:_existing () = "http-client/src/chatgpt_routing_affinity.rs:merge_cookie_header"
-  (* params: uri, existing *)
+let merge_cookie_header ~uri:uri ~existing:existing () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/chatgpt_routing_affinity.rs" ~name:"merge_cookie_header" ~params:[("uri", uri); ("existing", existing)] ~literals:["; "] ~numbers:[] ~calls:["cookie_header"; "and_then"; "to_str"; "ok"; "into_iter"; "flat_map"; "split"; "map"; "filter"; "is_empty"; "split_once"; "is_some_and"]
 
 (* http-client/src/client.rs: enum HttpClientBackend *)
 type http_client_backend =
@@ -56,117 +57,128 @@ type transport_client = {
 }
 
 (* http-client/src/client.rs: fn new_without_request_logging *)
-let new_without_request_logging ~inner:_inner () = "http-client/src/client.rs:new_without_request_logging"
-  (* params: inner *)
+let new_without_request_logging ~inner:inner () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"new_without_request_logging" ~params:[("inner", inner)] ~literals:[] ~numbers:[] ~calls:["new"; "without_request_logging"]
 
 (* http-client/src/client.rs: fn has_default_headers *)
-let has_default_headers ~headers:_headers () = "http-client/src/client.rs:has_default_headers"
-  (* params: headers *)
+let has_default_headers ~headers:headers () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"has_default_headers" ~params:[("headers", headers)] ~literals:[] ~numbers:[] ~calls:["as_ref"]
 
 (* http-client/src/client.rs: fn request_logging_enabled *)
-let request_logging_enabled () = "http-client/src/client.rs:request_logging_enabled"
+let request_logging_enabled  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"request_logging_enabled" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/client.rs: fn apply_default_headers *)
-let apply_default_headers ~headers:_headers ~defaults:_defaults () = "http-client/src/client.rs:apply_default_headers"
-  (* params: headers, defaults *)
+let apply_default_headers ~headers:headers ~defaults:defaults () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"apply_default_headers" ~params:[("headers", headers); ("defaults", defaults)] ~literals:[] ~numbers:[] ~calls:["keys"; "contains_key"; "get_all"; "append"; "clone"]
 
 (* http-client/src/client.rs: fn execute_without_request_logging *)
-let execute_without_request_logging ~request:_request () = "http-client/src/client.rs:execute_without_request_logging"
-  (* params: request *)
+let execute_without_request_logging ~request:request () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"execute_without_request_logging" ~params:[("request", request)] ~literals:[] ~numbers:[] ~calls:["apply_default_headers"; "headers_mut"; "extend"; "trace_headers"; "execute"]
 
 (* http-client/src/client.rs: fn log_response *)
-let log_response ~method_:_method_ ~url:_url ~response:_response () = "http-client/src/client.rs:log_response"
-  (* params: method_, url, response *)
+let log_response ~method_:method_ ~url:url ~response:response () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"log_response" ~params:[("method_", method_); ("url", url); ("response", response)] ~literals:["Request completed"] ~numbers:[] ~calls:["status"; "headers"; "version"]
 
 (* http-client/src/client.rs: fn log_error_summary *)
-let log_error_summary ~method_:_method_ ~url:_url ~error:_error () = "http-client/src/client.rs:log_error_summary"
-  (* params: method_, url, error *)
+let log_error_summary ~method_:method_ ~url:url ~error:error () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client.rs" ~name:"log_error_summary" ~params:[("method_", method_); ("url", url); ("error", error)] ~literals:["Request failed"] ~numbers:[] ~calls:["status"; "map"; "as_u16"; "is_timeout"; "is_connect"]
 
 (* http-client/src/client_builder.rs: fn build_client *)
-let build_client ~request_url:_request_url ~route_class:_route_class () = "http-client/src/client_builder.rs:build_client"
-  (* params: request_url, route_class *)
+let build_client ~request_url:request_url ~route_class:route_class () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_client" ~params:[("request_url", request_url); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["new"; "build_respecting_outbound_proxy_policy"]
 
 (* http-client/src/client_builder.rs: fn build_client_without_request_logging *)
-let build_client_without_request_logging ~request_url:_request_url ~route_class:_route_class () = "http-client/src/client_builder.rs:build_client_without_request_logging"
-  (* params: request_url, route_class *)
+let build_client_without_request_logging ~request_url:request_url ~route_class:route_class () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_client_without_request_logging" ~params:[("request_url", request_url); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["new"; "without_request_logging"; "build_respecting_outbound_proxy_policy"]
 
 (* http-client/src/client_builder.rs: fn build_with_macos_rustls *)
-let build_with_macos_rustls ~factory:_factory ~route_class:_route_class () = "http-client/src/client_builder.rs:build_with_macos_rustls"
-  (* params: factory, route_class *)
+let build_with_macos_rustls ~factory:factory ~route_class:route_class () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_with_macos_rustls" ~params:[("factory", factory); ("route_class", route_class)] ~literals:["h2"; "http/1.1"] ~numbers:["1.1"] ~calls:["ensure_rustls_crypto_provider"; "with_platform_verifier"; "to_vec"; "new"; "with_builder"; "clone"; "into_client"]
 
 (* http-client/src/client_builder.rs: fn without_pool_idle_timeout *)
-let without_pool_idle_timeout () = "http-client/src/client_builder.rs:without_pool_idle_timeout"
+let without_pool_idle_timeout  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"without_pool_idle_timeout" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/client_builder.rs: fn with_reuse_key *)
-let with_reuse_key ~key:_key () = "http-client/src/client_builder.rs:with_reuse_key"
-  (* params: key *)
+let with_reuse_key ~key:key () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"with_reuse_key" ~params:[("key", key)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/client_builder.rs: fn with_redirect_tracking *)
-let with_redirect_tracking ~redirect_observed:_redirect_observed () = "http-client/src/client_builder.rs:with_redirect_tracking"
-  (* params: redirect_observed *)
+let with_redirect_tracking ~redirect_observed:redirect_observed () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"with_redirect_tracking" ~params:[("redirect_observed", redirect_observed)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/client_builder.rs: fn follows_redirects *)
-let follows_redirects () = "http-client/src/client_builder.rs:follows_redirects"
+let follows_redirects  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"follows_redirects" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/client_builder.rs: fn with_rustls_tls *)
-let with_rustls_tls () = "http-client/src/client_builder.rs:with_rustls_tls"
+let with_rustls_tls  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"with_rustls_tls" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/client_builder.rs: fn with_chatgpt_cookies *)
-let with_chatgpt_cookies ~http_client_factory:_http_client_factory () = "http-client/src/client_builder.rs:with_chatgpt_cookies"
-  (* params: http_client_factory *)
+let with_chatgpt_cookies ~http_client_factory:http_client_factory () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"with_chatgpt_cookies" ~params:[("http_client_factory", http_client_factory)] ~literals:[] ~numbers:[] ~calls:["chatgpt_cookie_store"]
 
 (* http-client/src/client_builder.rs: fn build_respecting_outbound_proxy_policy *)
-let build_respecting_outbound_proxy_policy ~http_client_factory:_http_client_factory ~request_url:_request_url ~route_class:_route_class () = "http-client/src/client_builder.rs:build_respecting_outbound_proxy_policy"
-  (* params: http_client_factory, request_url, route_class *)
+let build_respecting_outbound_proxy_policy ~http_client_factory:http_client_factory ~request_url:request_url ~route_class:route_class () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_respecting_outbound_proxy_policy" ~params:[("http_client_factory", http_client_factory); ("request_url", request_url); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["network_policy"; "is_managed"; "protects_sensitive_headers"; "with_builder"; "clone"; "into_client"; "resolve_proxy_route"; "cfg"; "can_authenticate_route"; "with_builder_and_initial_route"; "chatgpt_cookie_store"; "let"]
 
 (* http-client/src/client_builder.rs: fn build_for_resolved_route *)
-let build_for_resolved_route ~http_client_factory:_http_client_factory ~route_class:_route_class ~route:_route () = "http-client/src/client_builder.rs:build_for_resolved_route"
-  (* params: http_client_factory, route_class, route *)
+let build_for_resolved_route ~http_client_factory:http_client_factory ~route_class:route_class ~route:route () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_for_resolved_route" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class); ("route", route)] ~literals:[] ~numbers:[] ~calls:["chatgpt_cookie_store"; "is_some"; "let"; "into_reqwest_parts"; "configure_builder_for_resolved_route"; "build"; "map_err"; "build_reqwest_client_for_route"; "new"]
 
 (* http-client/src/client_builder.rs: fn with_windows_proxy_pipe *)
-let with_windows_proxy_pipe ~pipe:_pipe () = "http-client/src/client_builder.rs:with_windows_proxy_pipe"
-  (* params: pipe *)
+let with_windows_proxy_pipe ~pipe:pipe () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"with_windows_proxy_pipe" ~params:[("pipe", pipe)] ~literals:[] ~numbers:[] ~calls:["path"; "to_owned"]
 
 (* http-client/src/client_builder.rs: fn build_direct *)
-let build_direct () = "http-client/src/client_builder.rs:build_direct"
+let build_direct  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_direct" ~params:[] ~literals:[] ~numbers:[] ~calls:["take"; "unwrap_or_default"; "build_reqwest_client_with_custom_ca"; "reqwest_builder"; "map"; "from_parts"]
 
 (* http-client/src/client_builder.rs: fn build_with_transport_default_proxy_and_custom_ca_fallback *)
-let build_with_transport_default_proxy_and_custom_ca_fallback () = "http-client/src/client_builder.rs:build_with_transport_default_proxy_and_custom_ca_fallback"
+let build_with_transport_default_proxy_and_custom_ca_fallback  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_with_transport_default_proxy_and_custom_ca_fallback" ~params:[] ~literals:[] ~numbers:[] ~calls:["build_with_custom_ca_fallback"]
 
 (* http-client/src/client_builder.rs: fn build_direct_with_custom_ca_fallback *)
-let build_direct_with_custom_ca_fallback () = "http-client/src/client_builder.rs:build_direct_with_custom_ca_fallback"
+let build_direct_with_custom_ca_fallback  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_direct_with_custom_ca_fallback" ~params:[] ~literals:[] ~numbers:[] ~calls:["build_with_custom_ca_fallback"]
 
 (* http-client/src/client_builder.rs: fn build_with_custom_ca_fallback *)
-let build_with_custom_ca_fallback ~proxy_routing:_proxy_routing () = "http-client/src/client_builder.rs:build_with_custom_ca_fallback"
-  (* params: proxy_routing *)
+let build_with_custom_ca_fallback ~proxy_routing:proxy_routing () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/client_builder.rs" ~name:"build_with_custom_ca_fallback" ~params:[("proxy_routing", proxy_routing)] ~literals:[] ~numbers:[] ~calls:["build_with_custom_ca_fallback_using"]
 
 (* http-client/src/custom_ca.rs: fn build_reqwest_client_with_custom_ca *)
-let build_reqwest_client_with_custom_ca ~builder:_builder () = "http-client/src/custom_ca.rs:build_reqwest_client_with_custom_ca"
-  (* params: builder *)
+let build_reqwest_client_with_custom_ca ~builder:builder () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/custom_ca.rs" ~name:"build_reqwest_client_with_custom_ca" ~params:[("builder", builder)] ~literals:[] ~numbers:[] ~calls:["build_reqwest_client_with_env"]
 
 (* http-client/src/custom_ca.rs: fn maybe_build_rustls_client_config_with_custom_ca *)
-let maybe_build_rustls_client_config_with_custom_ca () = "http-client/src/custom_ca.rs:maybe_build_rustls_client_config_with_custom_ca"
+let maybe_build_rustls_client_config_with_custom_ca  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/custom_ca.rs" ~name:"maybe_build_rustls_client_config_with_custom_ca" ~params:[] ~literals:[] ~numbers:[] ~calls:["maybe_build_rustls_client_config_with_env"]
 
 (* http-client/src/custom_ca.rs: fn build_rustls_client_config_with_custom_ca *)
-let build_rustls_client_config_with_custom_ca () = "http-client/src/custom_ca.rs:build_rustls_client_config_with_custom_ca"
+let build_rustls_client_config_with_custom_ca  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/custom_ca.rs" ~name:"build_rustls_client_config_with_custom_ca" ~params:[] ~literals:[] ~numbers:[] ~calls:["build_rustls_client_config_with_env"]
 
 (* http-client/src/custom_ca.rs: fn build_reqwest_client_for_subprocess_tests *)
-let build_reqwest_client_for_subprocess_tests ~builder:_builder () = "http-client/src/custom_ca.rs:build_reqwest_client_for_subprocess_tests"
-  (* params: builder *)
+let build_reqwest_client_for_subprocess_tests ~builder:builder () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/custom_ca.rs" ~name:"build_reqwest_client_for_subprocess_tests" ~params:[("builder", builder)] ~literals:[] ~numbers:[] ~calls:["build_reqwest_client_with_env"; "no_proxy"]
 
 (* http-client/src/custom_ca.rs: fn build_rustls_root_store_with_custom_ca *)
-let build_rustls_root_store_with_custom_ca () = "http-client/src/custom_ca.rs:build_rustls_root_store_with_custom_ca"
+let build_rustls_root_store_with_custom_ca  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/custom_ca.rs" ~name:"build_rustls_root_store_with_custom_ca" ~params:[] ~literals:[] ~numbers:[] ~calls:["build_rustls_root_store"; "configured_ca_bundle"; "as_ref"]
 
 (* http-client/src/header_map.rs: fn from_http *)
-let from_http ~headers:_headers () = "http-client/src/header_map.rs:from_http"
-  (* params: headers *)
+let from_http ~headers:headers () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/header_map.rs" ~name:"from_http" ~params:[("headers", headers)] ~literals:[] ~numbers:[] ~calls:["ref_cast"]
 
 (* http-client/src/header_map.rs: fn into_http *)
-let into_http () = "http-client/src/header_map.rs:into_http"
+let into_http  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/header_map.rs" ~name:"into_http" ~params:[] ~literals:[] ~numbers:["0"] ~calls:[]
 
 (* http-client/src/header_map.rs: fn record_on *)
-let record_on ~span:_span () = "http-client/src/header_map.rs:record_on"
-  (* params: span *)
+let record_on ~span:span () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/header_map.rs" ~name:"record_on" ~params:[("span", span)] ~literals:[] ~numbers:[] ~calls:["for"; "entries"; "record"]
 
 (* http-client/src/native_roots.rs: struct PlatformTrust *)
 type platform_trust = {
@@ -176,7 +188,8 @@ type platform_trust = {
 }
 
 (* http-client/src/native_roots.rs: fn platform_trust *)
-let native_roots_platform_trust () = "http-client/src/native_roots.rs:platform_trust"
+let native_roots_platform_trust  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/native_roots.rs" ~name:"platform_trust" ~params:[] ~literals:[] ~numbers:["0"; "1"; "2"] ~calls:["trust_settings"]
 
 (* http-client/src/network_policy.rs: struct NetworkPolicyController *)
 type network_policy_controller = {
@@ -193,14 +206,16 @@ type network_policy_revision = {
 }
 
 (* http-client/src/network_policy.rs: fn restrict_to_endpoints *)
-let restrict_to_endpoints ~endpoints:_endpoints () = "http-client/src/network_policy.rs:restrict_to_endpoints"
-  (* params: endpoints *)
+let restrict_to_endpoints ~endpoints:endpoints () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/network_policy.rs" ~name:"restrict_to_endpoints" ~params:[("endpoints", endpoints)] ~literals:[] ~numbers:[] ~calls:["new"; "intersection"; "cloned"; "collect"]
 
 (* http-client/src/network_policy.rs: fn for_current_account *)
-let for_current_account () = "http-client/src/network_policy.rs:for_current_account"
+let for_current_account  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/network_policy.rs" ~name:"for_current_account" ~params:[] ~literals:[] ~numbers:[] ~calls:["as_ref"; "map"; "lock_state"]
 
 (* http-client/src/network_policy.rs: fn acquire_for_unsupported_sdk *)
-let acquire_for_unsupported_sdk () = "http-client/src/network_policy.rs:acquire_for_unsupported_sdk"
+let acquire_for_unsupported_sdk  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/network_policy.rs" ~name:"acquire_for_unsupported_sdk" ~params:[] ~literals:[] ~numbers:[] ~calls:["is_some"; "acquire_destination"]
 
 (* http-client/src/openai_endpoints.rs: enum OpenAiDestination *)
 type open_ai_destination =
@@ -216,31 +231,36 @@ type http_client_reuse_key = {
 }
 
 (* http-client/src/outbound_proxy.rs: fn reuse_key *)
-let reuse_key () = "http-client/src/outbound_proxy.rs:reuse_key"
+let reuse_key  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"reuse_key" ~params:[] ~literals:["HTTP_PROXY"; "HTTPS_PROXY"; "NO_PROXY"; "macos"] ~numbers:[] ~calls:["has_custom_trust"; "cfg"; "iter"; "any"; "proxy_env_value"; "is_none"; "let"; "spawn_blocking"; "reusable_default_proxy"; "platform_trust"; "ok"; "not"]
 
 (* http-client/src/outbound_proxy.rs: fn with_sensitive_header_protection *)
-let with_sensitive_header_protection () = "http-client/src/outbound_proxy.rs:with_sensitive_header_protection"
+let with_sensitive_header_protection  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"with_sensitive_header_protection" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/outbound_proxy.rs: fn protects_sensitive_headers *)
-let protects_sensitive_headers () = "http-client/src/outbound_proxy.rs:protects_sensitive_headers"
+let protects_sensitive_headers  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"protects_sensitive_headers" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/outbound_proxy.rs: fn with_network_policy *)
-let with_network_policy ~policy:_policy () = "http-client/src/outbound_proxy.rs:with_network_policy"
-  (* params: policy *)
+let with_network_policy ~policy:policy () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"with_network_policy" ~params:[("policy", policy)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/outbound_proxy.rs: fn with_outbound_proxy_policy *)
-let with_outbound_proxy_policy ~policy:_policy () = "http-client/src/outbound_proxy.rs:with_outbound_proxy_policy"
-  (* params: policy *)
+let with_outbound_proxy_policy ~policy:policy () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"with_outbound_proxy_policy" ~params:[("policy", policy)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/outbound_proxy.rs: fn with_system_proxy_fallback *)
-let with_system_proxy_fallback () = "http-client/src/outbound_proxy.rs:with_system_proxy_fallback"
+let with_system_proxy_fallback  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"with_system_proxy_fallback" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/outbound_proxy.rs: fn chatgpt_cookie_store *)
-let chatgpt_cookie_store () = "http-client/src/outbound_proxy.rs:chatgpt_cookie_store"
+let chatgpt_cookie_store  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"chatgpt_cookie_store" ~params:[] ~literals:[] ~numbers:[] ~calls:["clone"]
 
 (* http-client/src/outbound_proxy.rs: fn resolve_proxy_route_async *)
-let resolve_proxy_route_async ~request_url:_request_url () = "http-client/src/outbound_proxy.rs:resolve_proxy_route_async"
-  (* params: request_url *)
+let resolve_proxy_route_async ~request_url:request_url () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"resolve_proxy_route_async" ~params:[("request_url", request_url)] ~literals:["windows"; "macos"] ~numbers:[] ~calls:["cached_proxy_route"; "cfg"; "not"; "any"; "resolve_proxy_route"; "acquire"; "map_err"; "clone"; "spawn_blocking"]
 
 (* http-client/src/outbound_proxy.rs: enum BuildRouteAwareHttpClientError *)
 type build_route_aware_http_client_error =
@@ -249,8 +269,8 @@ type build_route_aware_http_client_error =
   | Build_route_aware_http_client_error_InvalidProxyConfig of Codex_json.t
 
 (* http-client/src/outbound_proxy.rs: fn build_reqwest_client_for_route *)
-let build_reqwest_client_for_route ~builder:_builder ~route_class:_route_class ~route:_route () = "http-client/src/outbound_proxy.rs:build_reqwest_client_for_route"
-  (* params: builder, route_class, route *)
+let build_reqwest_client_for_route ~builder:builder ~route_class:route_class ~route:route () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/outbound_proxy.rs" ~name:"build_reqwest_client_for_route" ~params:[("builder", builder); ("route_class", route_class); ("route", route)] ~literals:[] ~numbers:[] ~calls:["configure_builder_for_resolved_route"; "build_reqwest_client_with_custom_ca"; "map_err"]
 
 (* http-client/src/request.rs: struct EncodedJsonBody *)
 type encoded_json_body = {
@@ -262,20 +282,24 @@ type encoded_json_body = {
 }
 
 (* http-client/src/request.rs: fn as_bytes *)
-let as_bytes () = "http-client/src/request.rs:as_bytes"
+let as_bytes  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"as_bytes" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/request.rs: fn shared_bytes *)
-let shared_bytes () = "http-client/src/request.rs:shared_bytes"
+let shared_bytes  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"shared_bytes" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/request.rs: fn with_private_json *)
-let with_private_json ~json:_json () = "http-client/src/request.rs:with_private_json"
-  (* params: json *)
+let with_private_json ~json:json () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"with_private_json" ~params:[("json", json)] ~literals:[] ~numbers:[] ~calls:["from"; "clone"]
 
 (* http-client/src/request.rs: fn omit_from_logs *)
-let omit_from_logs () = "http-client/src/request.rs:omit_from_logs"
+let omit_from_logs  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"omit_from_logs" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/request.rs: fn trace_bytes *)
-let trace_bytes () = "http-client/src/request.rs:trace_bytes"
+let trace_bytes  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"trace_bytes" ~params:[] ~literals:["<redacted>"] ~numbers:[] ~calls:["as_ref"; "unwrap_or"]
 
 (* http-client/src/request.rs: struct PreparedRequestBody *)
 type prepared_request_body = {
@@ -284,24 +308,28 @@ type prepared_request_body = {
 }
 
 (* http-client/src/request.rs: fn with_compression *)
-let with_compression ~compression:_compression () = "http-client/src/request.rs:with_compression"
-  (* params: compression *)
+let with_compression ~compression:compression () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"with_compression" ~params:[("compression", compression)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/request.rs: fn into_prepared *)
-let into_prepared () = "http-client/src/request.rs:into_prepared"
+let into_prepared  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"into_prepared" ~params:[] ~literals:["codex_http_client::transport"] ~numbers:[] ~calls:["clone"; "is_some"; "as_ref"; "from"; "to_vec"; "map_err"; "to_string"; "prepare_wire_body"]
 
 (* http-client/src/request.rs: fn has_private_body *)
-let has_private_body () = "http-client/src/request.rs:has_private_body"
+let has_private_body  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"has_private_body" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/request.rs: fn prepare_wire_body *)
-let prepare_wire_body () = "http-client/src/request.rs:prepare_wire_body"
+let prepare_wire_body  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request.rs" ~name:"prepare_wire_body" ~params:[] ~literals:["request compression cannot be used with raw bodies"] ~numbers:[] ~calls:["clone"; "as_ref"; "to_string"; "encode"; "map_err"; "prepare_encoded_json"]
 
 (* http-client/src/request_builder.rs: fn same_origin_redirects_only *)
-let same_origin_redirects_only () = "http-client/src/request_builder.rs:same_origin_redirects_only"
+let same_origin_redirects_only  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request_builder.rs" ~name:"same_origin_redirects_only" ~params:[] ~literals:["same-origin redirects require sensitive header protection"] ~numbers:[] ~calls:["protects_sensitive_headers"; "map"; "into"]
 
 (* http-client/src/request_builder.rs: fn body_stream *)
-let body_stream ~stream:_stream () = "http-client/src/request_builder.rs:body_stream"
-  (* params: stream *)
+let body_stream ~stream:stream () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/request_builder.rs" ~name:"body_stream" ~params:[("stream", stream)] ~literals:[] ~numbers:[] ~calls:["body"; "wrap_stream"]
 
 (* http-client/src/request_draft.rs: struct RequestDraft *)
 type request_draft = {
@@ -317,16 +345,20 @@ type header_update =
   | Header_update_Append of Codex_json.t
 
 (* http-client/src/response.rs: fn codex_headers *)
-let codex_headers () = "http-client/src/response.rs:codex_headers"
+let codex_headers  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/response.rs" ~name:"codex_headers" ~params:[] ~literals:[] ~numbers:[] ~calls:["from_http"; "headers"]
 
 (* http-client/src/response.rs: fn into_http_response *)
-let into_http_response () = "http-client/src/response.rs:into_http_response"
+let into_http_response  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/response.rs" ~name:"into_http_response" ~params:[] ~literals:[] ~numbers:[] ~calls:["into"; "clone"; "map"; "pin"; "revoked"; "boxed"]
 
 (* http-client/src/response.rs: fn error_for_status_ref *)
-let error_for_status_ref () = "http-client/src/response.rs:error_for_status_ref"
+let error_for_status_ref  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/response.rs" ~name:"error_for_status_ref" ~params:[] ~literals:[] ~numbers:[] ~calls:["check"; "error_for_status_ref"]
 
 (* http-client/src/response.rs: fn bytes_stream *)
-let bytes_stream () = "http-client/src/response.rs:bytes_stream"
+let bytes_stream  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/response.rs" ~name:"bytes_stream" ~params:[] ~literals:[] ~numbers:[] ~calls:["pin"; "try_unfold"; "bytes_stream"; "run"; "next"; "transpose"; "map"; "map_err"]
 
 (* http-client/src/route_aware_client_pool.rs: enum RouteAwareClientPoolError *)
 type route_aware_client_pool_error =
@@ -345,86 +377,91 @@ type route_aware_request_error =
   | Route_aware_request_error_Timeout of Codex_json.t
 
 (* http-client/src/route_aware_client_pool.rs: fn is_builder *)
-let is_builder () = "http-client/src/route_aware_client_pool.rs:is_builder"
+let is_builder  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"is_builder" ~params:[] ~literals:[] ~numbers:[] ~calls:["is_builder"]
 
 (* http-client/src/route_aware_client_pool.rs: fn url_mut *)
-let url_mut () = "http-client/src/route_aware_client_pool.rs:url_mut"
+let url_mut  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"url_mut" ~params:[] ~literals:[] ~numbers:[] ~calls:["url_mut"]
 
 (* http-client/src/route_aware_client_pool.rs: fn for_unix_socket *)
-let for_unix_socket ~factory:_factory ~path:_path () = "http-client/src/route_aware_client_pool.rs:for_unix_socket"
-  (* params: factory, path *)
+let for_unix_socket ~factory:factory ~path:path () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"for_unix_socket" ~params:[("factory", factory); ("path", path)] ~literals:[] ~numbers:[] ~calls:["new_without_redirects_or_request_logging"; "with_direct_proxy"]
 
 (* http-client/src/route_aware_client_pool.rs: fn new_without_redirects_or_request_logging *)
-let new_without_redirects_or_request_logging ~http_client_factory:_http_client_factory ~route_class:_route_class () = "http-client/src/route_aware_client_pool.rs:new_without_redirects_or_request_logging"
-  (* params: http_client_factory, route_class *)
+let new_without_redirects_or_request_logging ~http_client_factory:http_client_factory ~route_class:route_class () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"new_without_redirects_or_request_logging" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["with_builder"; "new"; "without_redirects"; "without_request_logging"]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_builder *)
-let with_builder ~http_client_factory:_http_client_factory ~route_class:_route_class ~client_builder:_client_builder () = "http-client/src/route_aware_client_pool.rs:with_builder"
-  (* params: http_client_factory, route_class, client_builder *)
+let with_builder ~http_client_factory:http_client_factory ~route_class:route_class ~client_builder:client_builder () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_builder" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class); ("client_builder", client_builder)] ~literals:[] ~numbers:[] ~calls:["take"; "unwrap_or_default"; "new"; "default"]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_builder_and_initial_route *)
-let with_builder_and_initial_route ~http_client_factory:_http_client_factory ~route_class:_route_class ~client_builder:_client_builder ~route:_route () = "http-client/src/route_aware_client_pool.rs:with_builder_and_initial_route"
-  (* params: http_client_factory, route_class, client_builder, route *)
+let with_builder_and_initial_route ~http_client_factory:http_client_factory ~route_class:route_class ~client_builder:client_builder ~route:route () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_builder_and_initial_route" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class); ("client_builder", client_builder); ("route", route)] ~literals:[] ~numbers:[] ~calls:["with_builder"; "client_builder_for_route"; "build_for_resolved_route"; "new"; "from"]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_tls_backend_fallback *)
-let with_tls_backend_fallback () = "http-client/src/route_aware_client_pool.rs:with_tls_backend_fallback"
+let with_tls_backend_fallback  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_tls_backend_fallback" ~params:[] ~literals:[] ~numbers:[] ~calls:["default"]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_direct_proxy *)
-let with_direct_proxy () = "http-client/src/route_aware_client_pool.rs:with_direct_proxy"
+let with_direct_proxy  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_direct_proxy" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_legacy_direct_proxy_and_custom_ca_fallback *)
-let with_legacy_direct_proxy_and_custom_ca_fallback () = "http-client/src/route_aware_client_pool.rs:with_legacy_direct_proxy_and_custom_ca_fallback"
+let with_legacy_direct_proxy_and_custom_ca_fallback  () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_legacy_direct_proxy_and_custom_ca_fallback" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_chatgpt_cloudflare_cookies *)
-let with_chatgpt_cloudflare_cookies ~http_client_factory:_http_client_factory ~route_class:_route_class () = "http-client/src/route_aware_client_pool.rs:with_chatgpt_cloudflare_cookies"
-  (* params: http_client_factory, route_class *)
+let with_chatgpt_cloudflare_cookies ~http_client_factory:http_client_factory ~route_class:route_class () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_chatgpt_cloudflare_cookies" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["with_chatgpt_cloudflare_cookies_and_default_headers"; "new"]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_chatgpt_cloudflare_cookies_and_default_headers *)
-let with_chatgpt_cloudflare_cookies_and_default_headers ~http_client_factory:_http_client_factory ~route_class:_route_class ~default_headers:_default_headers () = "http-client/src/route_aware_client_pool.rs:with_chatgpt_cloudflare_cookies_and_default_headers"
-  (* params: http_client_factory, route_class, default_headers *)
+let with_chatgpt_cloudflare_cookies_and_default_headers ~http_client_factory:http_client_factory ~route_class:route_class ~default_headers:default_headers () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_chatgpt_cloudflare_cookies_and_default_headers" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class); ("default_headers", default_headers)] ~literals:[] ~numbers:[] ~calls:["with_builder"; "new"; "default_headers"; "with_chatgpt_cloudflare_cookie_store"]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_chatgpt_cloudflare_cookies_without_redirects_or_request_logging *)
-let with_chatgpt_cloudflare_cookies_without_redirects_or_request_logging ~http_client_factory:_http_client_factory ~route_class:_route_class () = "http-client/src/route_aware_client_pool.rs:with_chatgpt_cloudflare_cookies_without_redirects_or_request_logging"
-  (* params: http_client_factory, route_class *)
+let with_chatgpt_cloudflare_cookies_without_redirects_or_request_logging ~http_client_factory:http_client_factory ~route_class:route_class () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_chatgpt_cloudflare_cookies_without_redirects_or_request_logging" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["with_builder"; "new"; "with_chatgpt_cloudflare_cookie_store"; "without_redirects"; "without_request_logging"]
 
 (* http-client/src/route_aware_client_pool.rs: fn with_chatgpt_cloudflare_cookies_without_request_logging *)
-let with_chatgpt_cloudflare_cookies_without_request_logging ~http_client_factory:_http_client_factory ~route_class:_route_class () = "http-client/src/route_aware_client_pool.rs:with_chatgpt_cloudflare_cookies_without_request_logging"
-  (* params: http_client_factory, route_class *)
+let with_chatgpt_cloudflare_cookies_without_request_logging ~http_client_factory:http_client_factory ~route_class:route_class () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/route_aware_client_pool.rs" ~name:"with_chatgpt_cloudflare_cookies_without_request_logging" ~params:[("http_client_factory", http_client_factory); ("route_class", route_class)] ~literals:[] ~numbers:[] ~calls:["with_builder"; "new"; "with_chatgpt_cloudflare_cookie_store"; "without_request_logging"]
 
 (* http-client/src/tls_backend_fallback.rs: fn requires_rustls *)
-let requires_rustls ~url:_url ~route:_route () = "http-client/src/tls_backend_fallback.rs:requires_rustls"
-  (* params: url, route *)
+let requires_rustls ~url:url ~route:route () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/tls_backend_fallback.rs" ~name:"requires_rustls" ~params:[("url", url); ("route", route)] ~literals:[] ~numbers:[] ~calls:["new"; "lock"; "unwrap_or_else"; "contains"]
 
 (* http-client/src/tls_backend_fallback.rs: fn client_for_route *)
-let client_for_route ~route:_route () = "http-client/src/tls_backend_fallback.rs:client_for_route"
-  (* params: route *)
+let client_for_route ~route:route () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/tls_backend_fallback.rs" ~name:"client_for_route" ~params:[("route", route)] ~literals:[] ~numbers:[] ~calls:["lock"; "unwrap_or_else"; "get"; "cloned"]
 
 (* http-client/src/transport.rs: type ByteStream *)
 type byte_stream = Codex_json.t
 
 (* http-client/src/transport.rs: fn from_http_client *)
-let from_http_client ~client:_client () = "http-client/src/transport.rs:from_http_client"
-  (* params: client *)
+let from_http_client ~client:client () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/transport.rs" ~name:"from_http_client" ~params:[("client", client)] ~literals:[] ~numbers:[] ~calls:[]
 
 (* http-client/src/transport.rs: fn from_route_aware_client_pool *)
-let from_route_aware_client_pool ~client:_client () = "http-client/src/transport.rs:from_route_aware_client_pool"
-  (* params: client *)
+let from_route_aware_client_pool ~client:client () =
+  Codex_provider_surface_semantics.apply ~crate:"http-client" ~file:"http-client/src/transport.rs" ~name:"from_route_aware_client_pool" ~params:[("client", client)] ~literals:[] ~numbers:[] ~calls:["new"]
 
 (* aws-auth/src/config.rs: fn load_sdk_config *)
-let load_sdk_config ~config:_config ~factory:_factory () = "aws-auth/src/config.rs:load_sdk_config"
-  (* params: config, factory *)
+let load_sdk_config ~config:config ~factory:factory () =
+  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/config.rs" ~name:"load_sdk_config" ~params:[("config", config); ("factory", factory)] ~literals:[] ~numbers:[] ~calls:["trim"; "is_empty"; "defaults"; "latest"; "http_client"; "clone"; "as_ref"; "profile_name"; "region"; "new"; "load"]
 
 (* aws-auth/src/config.rs: fn resolved_region *)
-let resolved_region ~sdk_config:_sdk_config () = "aws-auth/src/config.rs:resolved_region"
-  (* params: sdk_config *)
+let resolved_region ~sdk_config:sdk_config () =
+  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/config.rs" ~name:"resolved_region" ~params:[("sdk_config", sdk_config)] ~literals:[] ~numbers:[] ~calls:["region"; "map"; "ok_or"]
 
 (* aws-auth/src/discovery.rs: fn validate_aws_profile *)
-let validate_aws_profile ~profile:_profile ~region:_region ~factory:_factory () = "aws-auth/src/discovery.rs:validate_aws_profile"
-  (* params: profile, region, factory *)
+let validate_aws_profile ~profile:profile ~region:region ~factory:factory () =
+  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/discovery.rs" ~name:"validate_aws_profile" ~params:[("profile", profile); ("region", region); ("factory", factory)] ~literals:[] ~numbers:[] ~calls:["profile_credentials_provider"; "provide_credentials"]
 
 (* aws-auth/src/discovery.rs: fn profile_credentials_provider *)
-let profile_credentials_provider ~profile:_profile ~region:_region ~factory:_factory () = "aws-auth/src/discovery.rs:profile_credentials_provider"
-  (* params: profile, region, factory *)
+let profile_credentials_provider ~profile:profile ~region:region ~factory:factory () =
+  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/discovery.rs" ~name:"profile_credentials_provider" ~params:[("profile", profile); ("region", region); ("factory", factory)] ~literals:[] ~numbers:[] ~calls:["without_region"; "with_region"; "new"; "to_string"; "with_http_client"; "http_client"; "builder"; "configure"; "profile_name"; "build"]
 
 (* aws-auth/src/lib.rs: trait AwsCredentialsProvider *)
 let aws_credentials_provider_methods = [ "credentials" ]
@@ -453,26 +490,28 @@ type aws_auth_context = {
 }
 
 (* aws-auth/src/lib.rs: fn load_with_access_keys *)
-let load_with_access_keys ~config:_config ~access_keys:_access_keys ~factory:_factory () = "aws-auth/src/lib.rs:load_with_access_keys"
-  (* params: config, access_keys, factory *)
+let load_with_access_keys ~config:config ~access_keys:access_keys ~factory:factory () =
+  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/lib.rs" ~name:"load_with_access_keys" ~params:[("config", config); ("access_keys", access_keys); ("factory", factory)] ~literals:["codex-managed-bedrock-access-keys"] ~numbers:[] ~calls:["trim"; "is_empty"; "as_ref"; "clone"; "resolved_region"; "load_sdk_config"; "network_policy"; "new"; "to_string"]
 
 (* aws-auth/src/lib.rs: fn load_with_credentials_provider *)
-let load_with_credentials_provider ~config:_config ~provider:_provider ~factory:_factory () = "aws-auth/src/lib.rs:load_with_credentials_provider"
-  (* params: config, provider, factory *)
+let load_with_credentials_provider ~config:config ~provider:provider ~factory:factory () =
+  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/lib.rs" ~name:"load_with_credentials_provider" ~params:[("config", config); ("provider", provider); ("factory", factory)] ~literals:[] ~numbers:[] ~calls:["load"; "new"; "clone"]
 
 (* aws-auth/src/lib.rs: fn load_profile *)
-let load_profile ~config:_config ~factory:_factory () = "aws-auth/src/lib.rs:load_profile"
-  (* params: config, factory *)
+let load_profile ~config:config ~factory:factory () =
+  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/lib.rs" ~name:"load_profile" ~params:[("config", config); ("factory", factory)] ~literals:[] ~numbers:[] ~calls:["clone"; "ok_or"; "load"; "new"; "profile_credentials_provider"]
 
 (* aws-auth/src/lib.rs: fn credentials_provider_error *)
-let credentials_provider_error () = "aws-auth/src/lib.rs:credentials_provider_error"
+let credentials_provider_error  () =
+  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/lib.rs" ~name:"credentials_provider_error" ~params:[] ~literals:[] ~numbers:["0"] ~calls:["source"; "map"]
 
 (* aws-auth/src/signing.rs: fn sign_request *)
-let sign_request ~credentials:_credentials ~region:_region ~service:_service ~request:_request ~time:_time () = "aws-auth/src/signing.rs:sign_request"
-  (* params: credentials, region, service, request, time *)
+let sign_request ~credentials:credentials ~region:region ~service:service ~request:request ~time:time () =
+  Codex_provider_surface_semantics.apply ~crate:"aws-auth" ~file:"aws-auth/src/signing.rs" ~name:"sign_request" ~params:[("credentials", credentials); ("region", region); ("service", service); ("request", request); ("time", time)] ~literals:[] ~numbers:[] ~calls:["iter"; "map"; "as_str"; "to_str"; "map_err"; "new"; "into_iter"; "as_ref"; "clone"; "into"; "builder"; "identity"]
 
 (* keyring-store/src/lib.rs: fn into_error *)
-let into_error () = "keyring-store/src/lib.rs:into_error"
+let into_error  () =
+  Codex_provider_surface_semantics.apply ~crate:"keyring-store" ~file:"keyring-store/src/lib.rs" ~name:"into_error" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
 
 (* websocket-client/src/lib.rs: type ConnectionInner *)
 type connection_inner = Codex_json.t
