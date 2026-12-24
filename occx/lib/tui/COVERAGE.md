@@ -4466,3 +4466,64 @@ multi_select_picker.rs 21, keymap_setup.rs 20. ococ
 overlap registered only (tui_input/tui_dialog/
 tui_message/mini shapes named in module headers); no
 replacement. Only occx/lib/tui/ files changed.
+
+### Body-implementation round seven (tui line, 2026-12-24)
+
+Completeness deepening round six: 358 more registered
+declarations moved to semantic 1:1 bodies -- whole non-test
+bodies of the largest remaining main-path clusters
+(inline-test modules stay registered; cfg(test) non-module
+declarations included as registered, as before); registry
+entries removed, residual 11,755 -> 11,397 of 25,710
+(12,060 name-present before + 2,253 body + 11,397
+residual). New modules (semantic names, each <= 2000
+lines, 6,408 lines total):
+
+- codex_footer_surface (bottom_pane/footer.rs, 27: mode
+  transitions, single-line collapse order, mode/goal/right
+  indicators, side-context line, right-aligned geometry,
+  hint items, passive status composition),
+  codex_sparkle_surface (chat_composer/sparkle.rs, 24:
+  draft/phase, arming gates, key/paste/replaced tracking,
+  render gate/fade), codex_tool_lifecycle_surface
+  (chatwidget/tool_lifecycle.rs, 23: patch/image/MCP/web/
+  collab/sub-agent routing, pending MCP, computer grouping).
+- codex_status_card_surface (status/card.rs, 22: report
+  state, token/context spans, rate-limit rows, permission
+  label, tab/full-report assembly, copy text),
+  codex_multi_select_picker_surface (21: items/builder,
+  reorder guards, preview, match_item),
+  codex_bedrock_onboarding_surface (onboarding/bedrock.rs,
+  20: wizard state/methods/confirm, GovCloud guidance,
+  discovery/setup plans), codex_status_indicator_surface
+  (19: header sample timing, details/inline/hook updates,
+  wrapped details).
+- codex_app_command_sender_surface (app_command.rs 15 +
+  app_event_sender.rs 18: redacted realtime payloads, cloud
+  intent, view routing/scoping, parked-voice allowance,
+  migration), codex_chatwidget_constants_paste_burst_surface
+  (chatwidget.rs constants/init 18 + paste_burst.rs 18),
+  codex_activity_rate_limit_surface (analytics/
+  activity_chart.rs 18 + status/rate_limits.rs 18: 52-week
+  bucketing/levels, snapshot display, compose-many ordering/
+  staleness, USD/credit formatting).
+- codex_markdown_links_surface (markdown_render/
+  local_links.rs 18 + markdown.rs 15: location suffixes,
+  sidebar/bare links, display shortening, entry points,
+  md-fence table unwrapping), codex_popup_catalog_surface
+  (skill_popup.rs 16 + command_popup.rs 16: cloud-skill
+  preparation, mention tiers/frequency order, command
+  filtering/availability/rows), codex_launch_statusline_surface
+  (app/model_welcome/launch.rs 16 + chatwidget/
+  statusline_state.rs 16: launch gates, upgrade/save plans,
+  statusline projection types/run state).
+
+Host effects are explicit state records, hooks and ordered
+effect lists; guard order, wording, constants and state
+transitions follow upstream. selftest +13 body checks.
+Remaining residual by kind: fn 10,162, const 487, struct
+457, enum 166, mod 54, type 32, static 36, trait 3.
+ococ overlap registered only (tui_input/tui_dialog/
+tui_message/mini shapes named in module headers); no
+replacement. Only occx/lib/tui/ files changed; not
+committed, not pushed.

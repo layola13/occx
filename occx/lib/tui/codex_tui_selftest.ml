@@ -2841,6 +2841,98 @@ let () =
      && S.reasoning_summary_from_config ~configured_summary:None
           ~provider_is_openai:true
         = Some "auto");
+  check "body footer surface"
+    (let module F = Codex_footer_surface in
+     F.footer_context_gap_cols = 1
+     && F.esc_hint_mode F.Composer_empty false = F.Esc_hint
+     && F.reset_mode_after_activity F.History_search = F.Composer_empty
+     && F.line_text
+          (Option.value
+             (F.goal_status_indicator_line (Some (F.Goal_active None)))
+             ~default:[])
+        = "Pursuing goal"
+     && F.right_aligned_x { F.x = 0; y = 0; width = 20; height = 1 } 5
+        = Some 13);
+  check "body sparkle surface"
+    (let module S = Codex_sparkle_surface in
+     S.is_sparkle_model "gpt-6.3-astra"
+     && not (S.is_sparkle_model "gpt-6.2-sol")
+     && S.frame_tick_ms = 150 && S.idle_timeout_ms = 15_000);
+  check "body tool lifecycle surface"
+    (let module T = Codex_tool_lifecycle_surface in
+     T.completes_pending_mcp_call
+       { T.state_default with
+         mcp_calls =
+           [ ( "c1",
+               { T.pending_turn_id = "t1"; pending_group = None;
+                 pending_deferred_progress = None } ) ] }
+       ~is_mcp_tool_call:true ~id:"c1" ~status:"completed"
+       ~has_item_completion:false "t1");
+  check "body status card surface"
+    (let module C = Codex_status_card_surface in
+     C.chatgpt_usage_url = "https://chatgpt.com/settings/usage"
+     && C.tab_titles = [ "Overview"; "Configuration"; "Session" ]
+     && C.format_tokens_compact 1500 = "1.5K"
+     && C.workspace_root_suffix [ "/a"; "/b" ] "/a" = Some " [/b]");
+  check "body multi select picker surface"
+    (let module M = Codex_multi_select_picker_surface in
+     M.item_name_truncate_len = 21
+     && M.match_item
+          ~fuzzy_match:(fun name _ ->
+            if name = "alpha" then Some ([ 0 ], 3) else None)
+          "a" "alpha" "beta"
+        = Some (Some [ 0 ], 3));
+  check "body bedrock onboarding surface"
+    (let module B = Codex_bedrock_onboarding_surface in
+     B.gov_cloud_guidance_url
+     = "https://learn.chatgpt.com/docs/enterprise/govcloud-configuration"
+     && B.is_text_entry_active
+          { B.guidance_state with view = B.View_profile_entry "" }
+     && B.check_gov_cloud_result (Ok (Ok true)));
+  check "body status indicator surface"
+    (let module I = Codex_status_indicator_surface in
+     I.status_details_default_max_lines = 3
+     && I.fmt_elapsed_compact 3661 = "1h 01m 01s"
+     && I.heading_interval_ms = 3_500);
+  check "body app command sender surface"
+    (let module A = Codex_app_command_sender_surface in
+     A.is_review (A.Command_review { target = "x" })
+     && A.realtime_sdp_debug (A.realtime_sdp_of_string "secret")
+        = "<redacted>"
+     && A.routes_to_view (A.for_app "chan") = false);
+  check "body chatwidget constants paste burst surface"
+    (let module P =
+       Codex_chatwidget_constants_paste_burst_surface
+     in
+     P.default_status_line_items
+     = [ "model-with-reasoning"; "current-dir"; "thread-name" ]
+     && P.recommended_flush_delay_ms = 9
+     && P.retro_start_index "abcd" 2 = 2);
+  check "body activity rate limit surface"
+    (let module R = Codex_activity_rate_limit_surface in
+     R.week_count = 52 && R.cell_count = 364
+     && R.format_usd_amount "1.005" = Some "$1.01"
+     && R.format_credit_amount "1234.6" = Some "1,235"
+     && R.graded_levels [ 0; 1; 4 ] = [ 0; 1; 4 ]);
+  check "body markdown links surface"
+    (let module L = Codex_markdown_links_surface in
+     L.normalize_hash_location_suffix_fragment "L12C3-L14"
+     = Some ":12:3-14"
+     && L.extract_colon_location_suffix "src/a.rs:10:2" = Some ":10:2"
+     && L.is_local_path_like_link "./a.rs"
+     && L.markdown_fence_contains_table "| A |\n| --- |" false);
+  check "body popup catalog surface"
+    (let module P = Codex_popup_catalog_surface in
+     P.max_popup_rows = 8 && P.mention_name_truncate_len = 28
+     && P.requires_explicit_selection (P.Item_builtin "exit")
+     && P.skill_popup_hint_line = "enter insert \xc2\xb7 esc close");
+  check "body launch statusline surface"
+    (let module L = Codex_launch_statusline_surface in
+     L.target = "gpt-6.3-astra" && L.sol = "gpt-6.2-sol"
+     && L.consumer_or_business "plus"
+     && L.status_line_run_state ~mcp_startup_status_present:true
+          ~is_task_running:false ~terminal_title_status:"working"
+        = L.Run_starting);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

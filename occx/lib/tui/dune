@@ -251,6 +251,19 @@
   codex_slash_dispatch_surface
   codex_app_event_routing_surface
   codex_app_server_session_surface
+  codex_footer_surface
+  codex_sparkle_surface
+  codex_tool_lifecycle_surface
+  codex_status_card_surface
+  codex_multi_select_picker_surface
+  codex_bedrock_onboarding_surface
+  codex_status_indicator_surface
+  codex_app_command_sender_surface
+  codex_chatwidget_constants_paste_burst_surface
+  codex_activity_rate_limit_surface
+  codex_markdown_links_surface
+  codex_popup_catalog_surface
+  codex_launch_statusline_surface
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests
