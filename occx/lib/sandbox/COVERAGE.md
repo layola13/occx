@@ -4319,3 +4319,53 @@ platform_verified = false. Build: dune build -j2 (separate
 workspace build dir, TMPDIR redirected) selftest exe green;
 selftest 290 checks, all pass (285 + 5 new). No commit/push
 (integrator).
+
+## Completeness deepening round 6: plan-only / network-proxy (2026-12-24)
+
+Census at d4e47f60 vs upstream 52baeae: remaining plan-only 0
+(round 4), but a fresh exact-name census of network-proxy/src
+(845 non-test fn occurrences, inline #[cfg(test)] stripped)
+found 57 occurrences / 56 unique names with no executable body
+under the upstream name.  Deepened all 57 semantic 1:1 in
+codex_network_proxy_residual_semantics.ml (1,691 lines,
+semantic name, <= 2,000): proxy.rs 32 (reserved-listener
+take-once/poison recovery, builder observer/standalone flag,
+loopback-ephemeral reserve real Linux bind, windows managed
+listener candidate order/fallback warnings/clamp, into_sandbox
+_inputs CA-source gate, runtime_settings poison-clone,
+set_env_keys, prepare_for_client incl. CA-bundle env arm /
+attribution / loopback-port sort-dedup / windows ports env,
+apply_to_env{,_for_snapshot,_for_environment,_for_optional_
+environment}, restore{,_and_disable}_brokered_credentials,
+remote_output_policy revision binding, mask/redact scope-
+conflict arms, credential_environment_id precedence,
+prepare_for_remote_environment TrustedBridge,
+environment_proxy_addrs cache/scope/client-type/shared-ingress
+arms, validate_config_update frozen-field order, replace_policy
+local/non-local branch, stop_runtimes order), credential_
+broker.rs 15 (discover_parent_credentials_for_environment
+carried-identity gate, virtualize child/snapshot destination
+arm, restore_and_disable_child_env marker rules,
+child_alias_matches owner-set equality, host_protocols OR,
+accepts_executor_output revision gate, mask_process_output,
+restore_text longest-dummy-first, inject headers,
+request_matches_hooked_host_alias, write_state poison
+recovery, virtualize_env_var carried-dummy fallback,
+brokerable trim/header gate, provider definitions github/
+openai/configured order), windows_proxy_ingress.rs 7
+(active_socks_addr, register_route SID collision loop,
+is_running, ensure_socks_listener stopped/reserve/convert/
+spawn order, spawn/run listener log line, random_restricting
+_sid format), policy.rs 2 (parse_for_constraints /
+parse_domain_for_constraints incl. bracket/IPv6 canonical/
+glob-passthrough/parse-failure-empty), state.rs 1
+(into_anyhow Display).  Host effects enter as injected inputs
+at the upstream call boundary; windows ingress/managed-
+listener and live listener/TLS/stream execution remains
+unverified on this Linux host (platform_verified = false),
+macOS arms are on_macos decision tables, likewise unverified.
+Post-round census: 845/845 exact names present.  Build: dune
+build -j2 (separate workspace build dir, TMPDIR redirected)
+selftest exe green; selftest 295 checks, all pass (290 + 5
+new, incl. real loopback ephemeral bind/take-once).  No
+commit/push (integrator).

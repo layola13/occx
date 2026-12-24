@@ -4823,6 +4823,374 @@ let () =
      && B.managed_ca_certificate_lock_path "/h/proxy/ca-abc.pem"
         = Some "/h/proxy/.ca-abc.pem.lock"
      && B.is_ip_literal "127.0.0.1" && not (B.is_ip_literal "example.com"));
+  check "round6 network-proxy residual registry"
+    (let module R = Codex_network_proxy_residual_semantics in
+     R.deepened_count = 57
+     && List.length (List.sort_uniq compare R.deepened) = 57
+     && not R.platform_verified);
+  check "round6 reserved/windows listeners"
+    (let module R = Codex_network_proxy_residual_semantics in
+     let real_ok =
+       match R.reserve_loopback_ephemeral_listeners true with
+       | Error _ -> false
+       | Ok set ->
+           let reserved = R.into_reserved_listeners set in
+           (match (R.take_http reserved, R.take_socks reserved) with
+            | Some http, Some socks ->
+                let ok =
+                  http.R.listener_addr.R.ip = "127.0.0.1"
+                  && http.R.listener_addr.R.port > 0
+                  && socks.R.listener_addr.R.port > 0
+                  && http.R.listener_addr.R.port
+                     <> socks.R.listener_addr.R.port
+                  && R.take_http reserved = None
+                in
+                R.close_listener http;
+                R.close_listener socks;
+                ok
+            | _ -> false)
+     in
+     let warnings = ref [] in
+     let warn msg = warnings := msg :: !warnings in
+     let listener port =
+       { R.listener_addr = { R.ip = "127.0.0.1"; R.port };
+         R.listener_fd = None }
+     in
+     let bind addr =
+       if addr.R.port = 3128 then
+         Error { R.bind_kind = R.Bind_addr_in_use; R.bind_message = "busy" }
+       else Ok (listener addr.R.port)
+     in
+     real_ok
+     && (match
+           R.reserve_windows_managed_listener ~bind ~warn
+             ~fallback:(fun () -> Error "none")
+             { R.ip = "127.0.0.1"; R.port = 3128 } (3128, 3159) "HTTP"
+         with
+         | Ok chosen -> chosen.R.listener_addr.R.port = 3129
+         | Error _ -> false)
+     && List.length !warnings = 1
+     && R.reserve_windows_managed_listener ~bind ~warn
+          ~fallback:(fun () -> Error "none")
+          { R.ip = "127.0.0.1"; R.port = 0 } (3128, 3159) "HTTP"
+        = Error
+            "managed Windows HTTP proxy must use a fixed non-zero port"
+     && (match
+           R.reserve_windows_managed_listener
+             ~bind:(fun _ ->
+               Error
+                 { R.bind_kind = R.Bind_permission_denied;
+                   R.bind_message = "denied" })
+             ~warn ~fallback:(fun () -> Ok (listener 4444))
+             { R.ip = "127.0.0.1"; R.port = 8081 } (8081, 8082) "SOCKS5"
+         with
+         | Ok chosen -> chosen.R.listener_addr.R.port = 4444
+         | Error _ -> false)
+     && R.windows_managed_loopback_addr ~warn
+          { R.ip = "0.0.0.0"; R.port = 3128 }
+        = { R.ip = "127.0.0.1"; R.port = 3128 }
+     && R.windows_managed_loopback_addr ~warn { R.ip = "::1"; R.port = 3128 }
+        = { R.ip = "127.0.0.1"; R.port = 3128 });
+  check "round6 prepare/validate/stop/scope"
+    (let module R = Codex_network_proxy_residual_semantics in
+     let module N = Codex_network_proxy in
+     let credential_env = ref None in
+     let hooks =
+       { R.hook_mask_local_aws_credentials = (fun env _ -> env);
+         R.hook_virtualize_child_credentials =
+           (fun env id -> credential_env := id; env);
+         R.hook_virtualize_snapshot_credentials = (fun env _ -> env);
+         R.hook_restore_child_credentials = (fun env cmd -> (env, cmd));
+         R.hook_restore_and_disable_child_credentials =
+           (fun env cmd -> (env, cmd));
+         R.hook_broker_snapshot = (fun () -> ("broker", 7));
+         R.hook_mask_process_output = (fun _ id _ -> Some id);
+         R.hook_mask_context_text = (fun text _ -> Some text);
+         R.hook_redact_context_blocks = (fun blocks _ -> Some blocks);
+         R.hook_register_windows_route = (fun _ -> ());
+         R.hook_absolutize_ca_path = (fun path -> Ok path);
+         R.hook_warn = (fun _ -> ()) }
+     in
+     let settings =
+       { R.settings_transparent_tcp = true;
+         R.settings_allow_local_binding = false;
+         R.settings_allow_unix_sockets = [ "/run/x.sock" ];
+         R.settings_dangerously_allow_all_unix_sockets = false;
+         R.settings_mitm_ca_trust_bundle =
+           Some
+             { R.bundle_path = "/ca/bundle.pem";
+               R.bundle_startup_env_values =
+                 [ ("SSL_CERT_FILE", "/startup.pem") ] } }
+     in
+     let local =
+       { R.local_http_addr = { R.ip = "127.0.0.1"; R.port = 3128 };
+         R.local_socks_addr = { R.ip = "127.0.0.1"; R.port = 8081 };
+         R.local_ingress_socks_addr = None;
+         R.local_socks_enabled = true;
+         R.local_socks5_udp_enabled = true;
+         R.local_runtime_settings = settings;
+         R.local_runtime_settings_poisoned = true;
+         R.local_environment_proxies = [];
+         R.local_on_windows = true;
+         R.local_on_macos = false;
+         R.local_windows_runtime_present = true;
+         R.local_windows_active_socks_addr =
+           Some { R.ip = "127.0.0.1"; R.port = 9999 };
+         R.local_windows_route_active = true }
+     in
+     let proxy =
+       { R.proxy_local = Some local;
+         R.proxy_execution_scope = Some ("env1", "tok");
+         R.proxy_state_environment_id = None;
+         R.proxy_hooks = hooks }
+     in
+     let create _ = Error "unused" in
+     let prepared =
+       R.prepare_for_client ~create proxy
+         [ ("SSL_CERT_FILE", "/custom.pem") ] R.Sandboxed_process None
+     in
+     (match prepared with
+      | Ok (env, route) ->
+          List.assoc_opt "HTTP_PROXY" env = Some "http://127.0.0.1:3128"
+          && List.assoc_opt "ALL_PROXY" env
+             = Some "socks5h://127.0.0.1:9999"
+          && List.assoc_opt "SSL_CERT_FILE" env = Some "/custom.pem"
+          && List.assoc_opt "DENO_CERT" env = Some "/ca/bundle.pem"
+          && List.assoc_opt N.proxy_attribution_token_env_key env
+             = Some "tok"
+          && List.assoc_opt N.windows_sandbox_proxy_ports_env_key env
+             = Some "3128,9999"
+          && route.R.route_portable.R.context_loopback_ports
+             = [ 3128; 9999 ]
+          && route.R.route_ca_bundle = R.Ca_prepared (Some "/ca/bundle.pem")
+      | Error _ -> false)
+     && !credential_env = Some "env1"
+     && R.proxy_mask_process_output proxy [] (Some "env2") "withhold"
+        = None
+     && R.proxy_mask_process_output proxy [] (Some "env1") "withhold"
+        = Some "env1"
+     && R.remote_output_policy proxy
+        = { R.policy_broker_id = "broker"; R.policy_revision = 7 }
+     && (let fields enabled proxy_url =
+           { R.update_enabled = enabled;
+             R.update_proxy_url = proxy_url;
+             R.update_socks_url = "socks5://127.0.0.1:8081";
+             R.update_enable_socks5 = true;
+             R.update_enable_socks5_udp = true }
+         in
+         R.validate_config_update (fields true "a") (fields false "b")
+         = Error "cannot update network.enabled on a running proxy"
+         && R.validate_config_update (fields true "a") (fields true "a")
+            = Ok ())
+     && (let cancelled = ref [] in
+         let handle =
+           { R.handle_runtime = Some (R.Listeners_runtime "main");
+             R.handle_environment_proxies =
+               Some
+                 [ ( "a",
+                     { R.environment_addrs =
+                         ( { R.ip = "127.0.0.1"; R.port = 1 },
+                           { R.ip = "127.0.0.1"; R.port = 2 } );
+                       R.environment_runtime =
+                         R.Shared_ingress_runtime "a" } );
+                   ( "b",
+                     { R.environment_addrs =
+                         ( { R.ip = "127.0.0.1"; R.port = 3 },
+                           { R.ip = "127.0.0.1"; R.port = 4 } );
+                       R.environment_runtime = R.Listeners_runtime "b" } ) ];
+             R.handle_windows_active_route = Some true }
+         in
+         R.stop_runtimes
+           ~cancel:(fun id -> cancelled := id :: !cancelled)
+           handle
+         = [ "main"; "b" ]
+         && List.rev !cancelled = [ "main"; "b" ]
+         && R.stop_runtimes ~cancel:(fun _ -> ()) handle = [])
+     && R.into_sandbox_inputs
+          ~is_managed_mitm_ca_trust_bundle_path:(fun _ -> false)
+          ~managed_mitm_ca_from_env:(fun _ -> Some "/env.pem")
+          { R.route_portable =
+              { R.context_transparent_tcp = false;
+                R.context_loopback_ports = [];
+                R.context_allow_local_binding = false;
+                R.context_allow_unix_sockets = [];
+                R.context_dangerously_allow_all_unix_sockets = false };
+            R.route_ca_bundle = R.Ca_prepared (Some "/ca/bundle.pem") }
+          []
+        |> snd = None
+     && R.build_standalone
+          ~build:(fun builder -> builder.R.builder_managed_by_codex)
+          { R.builder_has_state = true;
+            R.builder_managed_by_codex = true;
+            R.builder_reserve_listeners = false;
+            R.builder_blocked_request_observer = None }
+        = false);
+  check "round6 broker residual"
+    (let module R = Codex_network_proxy_residual_semantics in
+     let module B = Codex_credential_broker_live_table in
+     let state = B.new_broker_state ~enabled:true in
+     let record =
+       { B.record_env_var = "API_KEY";
+         B.record_provider_id = "openai";
+         B.record_host_binding =
+           { B.binding_hosts = [ "api.example.com" ];
+             B.binding_label = "openai" };
+         B.record_additional_bindings = [];
+         B.record_fallback_bindings = [];
+         B.record_environment_id = None;
+         B.record_real_value = "real-secret-value";
+         B.record_dummy_value = "dummy-secret-value";
+         B.record_source_values = [] }
+     in
+     state.B.state_credentials <- [ record ];
+     state.B.state_aliases <-
+       [ { B.alias_env_var = "OTHER_KEY";
+           B.alias_dummy_value = "dummy-secret-value" } ];
+     state.B.state_config_revision <- 3;
+     let broker =
+       { R.broker_state = state; R.broker_poisoned = true;
+         R.broker_on_windows = false }
+     in
+     let header value = if value = "" then None else Some value in
+     R.brokerable_credential_value ~request_header_value:header broker
+       [ ("API_KEY", "  padded  ") ] "API_KEY" R.Builtin_provider
+     = Some "padded"
+     && R.brokerable_credential_value ~request_header_value:header broker
+          [ ("API_KEY", "  padded  ") ] "API_KEY" R.Configured_provider
+        = Some "  padded  "
+     && R.brokerable_credential_value ~request_header_value:header broker
+          [ ("API_KEY", "dummy-secret-value") ] "API_KEY" R.Builtin_provider
+        = None
+     && R.credential_provider_definitions state
+        = [ (R.Builtin_provider, "github"); (R.Builtin_provider, "openai") ]
+     && R.accepts_executor_output
+          ~free_of_registered_values:(fun _ text -> text = "clean")
+          broker "clean" 3
+     && not
+          (R.accepts_executor_output
+             ~free_of_registered_values:(fun _ _ -> true)
+             broker "clean" 2)
+     && R.child_alias_matches
+          ~contains_embedded:(fun _ text dummy ->
+            B.contains_sub text dummy)
+          ~bypasses_local_binding:(fun _ -> false)
+          broker "OTHER_KEY" "dummy-secret-value" "dummy-secret-value" None
+     && (let env =
+           R.restore_and_disable_child_env
+             ~contains_embedded:(fun _ text dummy ->
+               B.contains_sub text dummy)
+             broker
+             [ (B.credential_broker_active_env_key, "1");
+               (B.brokered_credentials_env_key, "[]");
+               ("API_KEY", "dummy-secret-value") ]
+             []
+         in
+         env = [ ("API_KEY", "real-secret-value") ])
+     && R.host_protocols_for_environment
+          ~binding_protocols:(fun _ binding host port ->
+            { R.protocol_tls =
+                B.binding_matches_host binding host && port = 443;
+              R.protocol_http = false })
+          broker "API.EXAMPLE.COM." 443 None
+        = { R.protocol_tls = true; R.protocol_http = false }
+     && (let registered = ref [] in
+         R.discover_parent_credentials_for_environment
+           ~request_header_value:header
+           ~active_sources:(fun _ ->
+             [ { R.source_provider_id = "openai";
+                 R.source_provider_kind = R.Builtin_provider;
+                 R.source_env_vars = [ "NEW_KEY" ];
+                 R.source_host_binding_label = "openai" } ])
+           ~observe_owners:(fun _ -> ())
+           ~has_carried_identity:(fun _ _ -> false)
+           ~is_builtin_shaped:(fun _ -> false)
+           ~contains_embedded_value:(fun _ _ _ -> false)
+           ~register:(fun env_var _ _ _ real _ ->
+             registered := (env_var, real) :: !registered;
+             Some "dummy")
+           broker
+           [ ("NEW_KEY", "  fresh-secret  ") ]
+           [ ("COPY", "fresh-secret") ]
+           None;
+         !registered = [ ("NEW_KEY", "fresh-secret") ])
+     && (let state2 = B.new_broker_state ~enabled:true in
+         let mk dummy real =
+           { record with
+             B.record_dummy_value = dummy; B.record_real_value = real }
+         in
+         state2.B.state_credentials <-
+           [ mk "dummy" "R2"; mk "abcdummy" "R1" ];
+         R.restore_text ~is_builtin_shaped:(fun _ -> false)
+           ~is_operational_path:(fun _ _ _ -> false)
+           { broker with R.broker_state = state2 }
+           "x abcdummy y"
+         = ("x R1 y", true)));
+  check "round6 ingress/policy/state"
+    (let module R = Codex_network_proxy_residual_semantics in
+     let ingress =
+       { R.ingress_http_addr = { R.ip = "127.0.0.1"; R.port = 3128 };
+         R.ingress_socks_addr = { R.ip = "127.0.0.1"; R.port = 8081 };
+         R.ingress_http_task_finished = false;
+         R.ingress_socks_task_finished = None;
+         R.ingress_routes =
+           [ ( "S-1-5-21-1-2-3-4",
+               { R.route_http_service = "old";
+                 R.route_socks_service = None } ) ] }
+     in
+     let numbers = ref [ 1; 2; 3; 4; 5; 6; 7; 8 ] in
+     let random_u32 () =
+       match !numbers with
+       | n :: rest -> numbers := rest; n
+       | [] -> 0
+     in
+     let route = R.register_route ~random_u32 ingress "http" (Some "socks") in
+     route.R.windows_route_sid = "S-1-5-21-5-6-7-8"
+     && R.active_socks_addr ingress = None
+     && R.is_running ingress
+     && (let spawned = ref None in
+         R.ensure_socks_listener
+           ~reserve:(fun addr ->
+             Ok
+               { R.listener_addr = addr; R.listener_fd = None })
+           ~convert:(fun listener -> Ok listener)
+           ~spawn:(fun descriptor -> spawned := Some descriptor; 1)
+           ingress { R.ip = "127.0.0.1"; R.port = 8085 }
+         = Ok ()
+         && !spawned
+            = Some
+                { R.descriptor_protocol = "SOCKS5";
+                  R.descriptor_addr = { R.ip = "127.0.0.1"; R.port = 8085 } }
+         && R.active_socks_addr ingress
+            = Some { R.ip = "127.0.0.1"; R.port = 8085 })
+     && (ingress.R.ingress_socks_task_finished <- Some true;
+         R.ensure_socks_listener
+           ~reserve:(fun _ -> Error "unused")
+           ~convert:(fun listener -> Ok listener)
+           ~spawn:(fun _ -> 1) ingress
+           { R.ip = "127.0.0.1"; R.port = 8085 }
+         = Error "shared managed Windows SOCKS5 ingress stopped"
+         && not (R.is_running ingress))
+     && R.parse_for_constraints "**.Example.COM."
+        = R.Apex_and_subdomains "example.com"
+     && R.parse_for_constraints "*.api.example.com"
+        = R.Subdomains_only "api.example.com"
+     && R.parse_for_constraints "[0:0:0:0:0:0:0:1]"
+        = R.Exact_domain "::1"
+     && R.parse_domain_for_constraints "a*.example.com"
+        = "a*.example.com"
+     && R.parse_domain_for_constraints "exa mple.com" = ""
+     && R.allows (R.Subdomains_only "example.com")
+          (R.Exact_domain "api.example.com")
+     && not
+          (R.allows (R.Subdomains_only "example.com")
+             (R.Exact_domain "example.com"))
+     && R.allows (R.Apex_and_subdomains "example.com")
+          (R.Subdomains_only "api.example.com")
+     && R.into_anyhow
+          { R.error_field_name = "network.mode";
+            R.error_candidate = "bogus";
+            R.error_allowed = "limited or full" }
+        = "invalid value for network.mode: bogus (allowed limited or full)");
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

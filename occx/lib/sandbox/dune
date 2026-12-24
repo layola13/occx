@@ -49,7 +49,8 @@
   codex_windows_live_execution_semantics
   codex_permission_profile_resolution_semantics
   codex_permission_profile_target_semantics
-  codex_proxy_launch_decision_semantics)
+  codex_proxy_launch_decision_semantics
+  codex_network_proxy_residual_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
