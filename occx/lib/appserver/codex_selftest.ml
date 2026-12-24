@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "2063"
+   check_eq "census verdicts registered" "2281"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 650 && V.blocked_count = 1413
+     (V.consistent_count = 760 && V.blocked_count = 1521
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -7195,6 +7195,363 @@ for line in sys.stdin:
           ~auth_mode:"chatgpt" ~token_hidden_kind:true ~include_token:true
           ~permanent_refresh_failure:false ~token:(Some "t")
         = (Some "chatgpt", None, Some true)));
+
+  (* deepening round 12: MCP connection/auth/resource and
+     turn-metadata extractor/cache Partial modules; census
+     verdicts clear MCP tool/resource/status, executor/selected
+     capability, connection sharing, event stream, mcp refresh,
+     turn metadata and codex-mcp unit entries in scope *)
+  (let module M =
+     Codex_appserver.Codex_appserver_mcp_connection_auth_semantics
+   in
+   let module T =
+     Codex_appserver.Codex_appserver_turn_metadata_extractor_semantics
+   in
+   check_eq "deepening12 modules transcribed" "26"
+     (string_of_int
+        (List.length M.transcribed_modules
+        + List.length T.transcribed_modules));
+   check_eq "deepening12 upstream lines transcribed" "5879"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0 M.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 T.transcribed_modules));
+   check "mcp connection pool sharing and lease decisions"
+     (let key =
+        {
+          M.server_name = "s";
+          identity = "i";
+          account = "a";
+          auth_manager_id = Some 1;
+          owner_generation = 2;
+          source_generation = 3;
+          login_generation = 4;
+          startup_timeout_ms = 1000;
+          catalog_item_limit = 10;
+        }
+      in
+      M.connection_key_equal key key
+      && not
+           (M.connection_key_equal key
+              { key with owner_generation = 5 })
+      && M.sharing_finish ~protocol_version:"2026-07-28"
+           ~sharing_declined:false
+         = (M.Negotiated, `Detach_callback)
+      && M.sharing_finish ~protocol_version:"2025-06-18"
+           ~sharing_declined:false
+         = (M.Private, `Cancel_sharing_declined)
+      && M.negotiation_elicitation ~callback_attached:false
+         = `Cancel_empty
+      && M.server_lease_visible M.Shared
+      && not (M.server_lease_visible M.Owned)
+      && M.acquire_decision ~slot_retired:true
+           ~existing_joinable:true ~peeked_closed:false
+         = M.Acquire_cancelled
+      && M.connect_decision ~role:`Joiner ~outcome:`Ready
+           ~client_sharing:M.Private
+         = M.Connect_private_fallback
+      && M.catalog_source `Joiner = `Relist_uncached
+      && M.lease_release_decision ~owner_present:true
+           ~is_last_owner:false ~has_server_lease:true
+         = M.Release_server_lease
+      && M.server_lease_release_steps ~opened_ok:false = []);
+   check "mcp oauth scopes callback and auth status guards"
+     (M.resolve_oauth_scopes ~explicit:None
+        ~configured:(Some []) ~discovered:(Some [ "d" ])
+      = ([], M.Configured)
+     && M.resolve_oauth_scopes ~explicit:None ~configured:None
+          ~discovered:(Some [])
+        = ([], M.Empty)
+     && M.should_retry_without_scopes ~source:M.Discovered
+          ~provider_error:true
+     && not
+          (M.should_retry_without_scopes ~source:M.Configured
+             ~provider_error:true)
+     && M.oauth_callback_decision ~server_callback:(Some "cb")
+          ~client_id:(Some "id") ~global_callback:(Some "g")
+        = `Server "cb"
+     && M.oauth_callback_decision ~server_callback:None
+          ~client_id:(Some "  ") ~global_callback:(Some "g")
+        = `Global (Some "g")
+     && not
+          (M.oauth_login_candidate ~transport:"streamableHttp"
+             ~bearer_token_env_var:(Some "TOKEN"))
+     && M.auth_status_entry ~has_request_auth_provider:true
+          ~computed:(Ok M.Auth_oauth)
+        = M.Auth_unsupported
+     && M.oauth_discovery_timeout ~is_local_environment:true = "LOCAL");
+   check "ema account source and recovery decisions"
+     (let markers = M.ema_reject [] "reg" "rev1" in
+      let markers = M.ema_reject markers "reg" "rev2" in
+      List.length markers = 1
+      && M.ema_requires_sign_in markers "reg" "rev2"
+      && not (M.ema_requires_sign_in markers "other" "rev2")
+      && M.ema_source_selection ~account_usable:true
+           ~requires_sign_in:false ~has_provenance:true
+           ~has_local_snapshot:false
+         = Ok M.Account_source
+      && M.ema_initial_step_up ~source:M.Account_source
+           ~auth_required:true ~rejected:true
+           ~has_local_snapshot:true
+      && not
+           (M.ema_initial_step_up ~source:M.Keyring_source
+              ~auth_required:true ~rejected:true
+              ~has_local_snapshot:true)
+      && M.ema_acquire_decision ~attempt:0 ~idp_rejected:true
+           ~reauth_required:false ~credential_changed:true
+           ~revision_changed:false
+         = M.Ema_retry_rotated
+      && M.ema_acquire_decision ~attempt:1 ~idp_rejected:true
+           ~reauth_required:false ~credential_changed:true
+           ~revision_changed:false
+         = M.Ema_unexpected_rotation
+      && M.ema_storage_change ~was_disabled:true ~now_disabled:false
+           ~ready:true ~has_local_grant:false
+         = false
+      && M.ema_connect_gate ~xaa_enabled:true
+           ~catalog_source:"config" ~registration_equal:true
+           ~has_registration:true
+         = Ok ());
+   check "resource origin bounds and read guards"
+     (let origin =
+        {
+          M.call_id = "c";
+          turn_id = Some "t";
+          tool = "tool";
+          connector_id = "conn";
+          link_id = Some "link";
+          uri = "https://example.com";
+          ambiguous_account = false;
+        }
+      in
+      M.origin_insert [] origin = [ origin ]
+      && M.origin_checkpoint ~widgets:[] ~turns:[] ~current_turn_id:None
+         = None
+      && M.origin_ambiguous ~argument_link_id:(Some "other")
+           ~link_id:(Some "link")
+      && not (M.origin_link_scheme_ok "plugin")
+      && M.resource_target_meta ~connector_id:"conn" ~link_id:None
+         = [ ("connector_id", J.String "conn"); ("link_id", J.Null) ]
+      && (match
+            M.read_for_origin_guard ~uri_matches:true ~ambiguous:true
+              ~tool_available:true ~connector_matches:true
+              ~link_allowed:true ~policy_enabled:true
+          with
+          | Error _ -> true
+          | Ok () -> false)
+      && M.read_for_origin_routing ~link_id:None
+         = `Legacy_selected_connector);
+   check "trusted access gate and response mapping"
+     (M.trusted_access_gate
+        ~requested:(Some [ Some "cyber_trusted_access" ])
+        ~plugin_id:(Some "p") ~arguments_empty:true
+        ~default_environment:true ~origin_stdio:true ~read_only:true
+        ~has_context:true
+     && not
+          (M.trusted_access_gate
+             ~requested:(Some [ Some "cyber_trusted_access"; None ])
+             ~plugin_id:(Some "p") ~arguments_empty:true
+             ~default_environment:true ~origin_stdio:true
+             ~read_only:true ~has_context:true)
+     && M.trusted_response_status ~http_status:200 ~body_bytes:10
+          ~cyber_programs:1 ~state:"active" ~grant_count:1
+        = Some "granted"
+     && M.trusted_response_status ~http_status:200 ~body_bytes:10
+          ~cyber_programs:2 ~state:"active" ~grant_count:1
+        = None
+     && M.trusted_response_status ~http_status:200
+          ~body_bytes:(1024 * 1024 + 1) ~cyber_programs:1
+          ~state:"inactive" ~grant_count:0
+        = None
+     && M.trusted_grant_source "organization" = Some "current_account"
+     && M.trusted_access_url "https://example.com/"
+        = "https://example.com/accounts/verified_access");
+   check "mcp resources file params and request auth"
+     (M.skips_resource_templates ~server_known:true
+        ~host_owned_apps:true
+     && M.resource_read_context "s" "u"
+        = "resources/read failed for `s` (u)"
+     && M.declared_file_params
+          (Some
+             [
+               ( "openai/fileParams",
+                 J.Array [ J.String "f"; J.String ""; J.Number "1" ] );
+             ])
+        = [ "f" ]
+     && (let root =
+           [
+             ( "properties",
+               J.Object
+                 [
+                   ( "f",
+                     J.Object
+                       [
+                         ("type", J.String "object");
+                         ( "properties",
+                           J.Object
+                             [ ("mime_type", J.Object []) ] );
+                         ("additionalProperties", J.Bool false);
+                       ] );
+                 ] );
+           ]
+         in
+         M.supported_file_optional_fields root
+           (match J.find "properties" (J.Object root) with
+            | Some (J.Object props) -> Some props
+            | _ -> None)
+           [ "f" ]
+         = [ ("f", [ "mime_type" ]) ])
+     && (match
+           M.rewrite_file_property
+             (J.Object [ ("type", J.String "array") ])
+         with
+         | J.Object fields ->
+             List.assoc_opt "type" fields = Some (J.String "array")
+         | _ -> false)
+     && M.request_auth_headers_decision
+          ~captured_owner:(Ok "a") ~request_owner:"b"
+        = Error "MCP request auth owner changed"
+     && M.needs_owner_refresh ~captured:(Some "a") ~current:None);
+   check "sandbox parent socket and event stream decisions"
+     (M.sandbox_executable_gate ~default_environment:true
+        ~local_environment:true ~transport:"stdio"
+        ~exe_absolute_utf8:true ~supports_state:true
+     && (match
+           M.augment_sandbox_metadata
+             (Some
+                (J.Object
+                   [ (M.sandbox_launcher_meta_key, J.String "stale") ]))
+             (J.Object []) None
+         with
+         | Some (J.Object fields) ->
+             List.mem_assoc M.sandbox_state_capability fields
+             && List.mem_assoc M.sandbox_state_meta_capability fields
+             && not (List.mem_assoc M.sandbox_launcher_meta_key fields)
+         | _ -> false)
+     && M.parent_binding_match
+          [
+            {
+              M.plugin_id = "p";
+              server_name = "s";
+              binding_id = "1";
+            };
+            {
+              M.plugin_id = "p";
+              server_name = "s";
+              binding_id = "1";
+            };
+          ]
+          ~source_is_plugin:true ~transport_stdio:true ~has_env:true
+          ~local_environment:true ~plugin_id:"p" ~server_name:"s"
+          ~binding_id:(Some "1")
+        = None
+     && M.event_stream_reconnect_delay 3 = 4
+     && M.event_stream_reconnect_decision ~ready_pending:false
+          ~attempts:3
+        = false
+     && (match
+           M.event_stream_start_guard ~server:"other"
+             ~thread_id_error:None ~subscription_id:"x"
+             ~duplicate:false ~active:0
+         with
+         | Error (M.Invalid_request _) -> true
+         | _ -> false));
+   check "turn metadata activity agents attachments images"
+     (T.format_tag = 4096
+     && T.extract_route ~item_id:"" ~kind:"mcpToolCall" = None
+     && T.activity_reasoning [ ""; "x" ] = `Reasoning
+     && T.activity_command [ `Read ("/a/.codex/skills/s/SKILL.md", "s") ]
+        = `Decline
+     && T.activity_command [ `Unknown ] = `Command
+     && T.agent_preview "## My request:\nhello" = Some "hello"
+     && T.agent_preview_deferred ~assignment:(Some "x") ~preview:None
+     && T.attachment_decision ~kind:"audio" ~in_summary:false
+          ~inline_rollout_or_data:false
+        = T.Attach_decline
+     && T.attachment_decision ~kind:"localImage" ~in_summary:true
+          ~inline_rollout_or_data:false
+        = T.Attach_record
+     && T.has_panorama_prompt (Some "a 360 Panorama") = Some true
+     && T.generated_image_file_id (`Inline) = None);
+   check "turn metadata file edits native and pages"
+     (T.file_patch_gate ~status:"completed" ~item_id:"i"
+        ~change_count:1
+     && T.file_edits_finish
+          [
+            [
+              {
+                T.path = "a";
+                renamed_to = Some "b";
+                added = None;
+                removed = None;
+              };
+            ];
+          ]
+          [
+            {
+              T.path = "a";
+              renamed_to = Some "b";
+              added = Some 3;
+              removed = Some 1;
+            };
+          ]
+        = Some [ ("b", Some 3, Some 1) ]
+     && T.native_dynamic_gate ~namespace:None
+          ~tool:"finalize_environment"
+     && T.native_created_task ~success:true ~kind:None
+          ~host_id_present:false ~host_id:None
+          ~thread_id:(Some " t ") ~client_thread_id:None
+        = Some ("codex", Some "t", None, None)
+     && T.native_automation_card ~mode:"view" ~result_is_null:true
+          ~result_mode:None ~automation_id:"a"
+          ~delete_status_is_string:false ~snapshot_valid:false
+        = Some `Automation_view
+     && T.pages_action_name "pages_read_page" = ("read_page", true)
+     && T.page_activity "read_page" = Some "read"
+     && T.page_edit_title_index
+          ~results:(Some [ (0, Some "rejected"); (1, Some "applied") ])
+          ~operations:[ "set_title"; "set_title" ]
+        = Some (Some 1));
+   check "turn metadata tool cards and mcp extractor"
+     (T.is_drive_name "google-drive_search"
+     && T.is_site ~server:"codex_apps" ~tool:"sites_create" ~uri:None
+     && T.schedule_suggestion ~is_null:true ~title:None ~prompt:None
+          ~schedule:None
+        = Some None
+     && T.mcp_collect_gate ~server:"s" ~tool:"t" ~status:"failed"
+          ~has_result:false ~has_error:true
+     && not
+          (T.mcp_collect_gate ~server:"s" ~tool:"t"
+             ~status:"inProgress" ~has_result:false ~has_error:false)
+     && T.provider_credits_valid ~version:1 ~count:33 = false
+     && T.mcp_resources_source ~status:"completed"
+          ~declared_version:(Some 2)
+        = `Decline
+     && T.mcp_card_route ~requires_full_item:false
+          ~site_schedule:false ~server:"s" ~tool:"t"
+          ~pages_action:false ~is_site:true ~is_drive:true
+        = `Decline
+     && T.legacy_resource_kind "Notion Fetch" = Some "read"
+     && T.figma_title (Some "File \"Plan\" created successfully.")
+        = Some (Some "Plan")
+     && T.web_url_ok ~scheme:"https" ~has_host:true ~username:""
+          ~has_password:false);
+   check "turn metadata cache reader worker decisions"
+     (T.metadata_limit (Some 999) = 128
+     && T.metadata_limit (Some 0) = 1
+     && T.metadata_cursor_decision ~cursor_kind:`Turn
+          ~turn_id_present:true ~same_thread:true ~same_turn:false
+        = Error "invalid metadata cursor for this listing"
+     && T.metadata_records_decision ~has_source:true
+          ~has_unsupported:true ~row_count:0 ~limit:128
+          ~has_anchor:true
+        = `Unavailable
+     && T.worker_change_admitted ~is_file_edits:true ~capacity:1
+        = false
+     && T.worker_change_admitted ~is_file_edits:false ~capacity:0
+     && T.worker_continues ~next_byte:10 ~range_start:10
+     && not (T.worker_continues ~next_byte:10 ~range_start:11)
+     && T.worker_records_kept ~fact_count:2 ~item_id_len:257 = false
+     && T.contains_sub "CREATE TABLE facts" T.cache_schema));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

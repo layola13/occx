@@ -4753,3 +4753,65 @@ wire semantics):
   build `TMPDIR=~/workspace/occx-tmp dune build -j 2
   occx/lib/appserver/codex_selftest.exe` (independent build dir
   under ~/workspace/occx-tmp).
+
+### Completeness deepening round 12 (MCP connection/auth, turn-metadata extractors)
+
+- 26 formerly backend/long-tail-note Partial modules (5,879
+  upstream lines) now have behavioral transcription in
+  `codex_appserver_mcp_connection_auth_semantics.ml` (1,478
+  lines) and `codex_appserver_turn_metadata_extractor_semantics.ml`
+  (1,193 lines): codex-mcp connection_pool, mcp/auth,
+  ema_token_source, resource_origin, ema_auth, trusted_access,
+  connection_manager/resources, codex_apps/file_params, auth,
+  ema_account, sandbox_metadata, parent_socket, app-server
+  mcp_event_stream, protocol turn_metadata_extractors
+  mod/activity/agents/attachments/file_edits/images/mcp/native/
+  pages/tool_cards and app-server turn_metadata
+  schema/reader/worker.  Connection-key equality (generations,
+  not credential refresh), stateless-protocol sharing
+  negotiation and startup-elicitation decline, joiner catalog
+  relist, lease open/release ordering and 5s bounds, OAuth
+  scope/callback precedence and auth-status guard order, EMA
+  account-vs-keyring source pinning, step-up and bounded
+  rotation retry, rejection markers per registration,
+  resource-origin 64/1024 bounds and read guard order,
+  trusted-access plugin/read-only/empty-args gate and
+  verified-access response mapping (1MiB, duplicate cyber,
+  state/grants agreement), resource listing omission and
+  hosted-Apps template skip, openai/fileParams schema
+  derivation ($ref/anyOf/array/additionalProperties) and
+  local-path masking, request-auth owner binding, sandbox
+  dual-key metadata with stale-launcher removal, parent-socket
+  exact-one binding, event-stream 64 cap, activation and
+  3-attempt reconnect backoff; turn-metadata FORMAT 4096
+  routing and decline conditions, skill-path/commentary
+  guards, assignment preview stripping and 256 UTF-16 bound,
+  attachment summary/steer split, panorama detection,
+  file-edit single-rename attribution, native task/automation
+  cards, Pages confirmed-operation titles, Drive/Site/Browser
+  display-field cards, MCP receipt unwrap, provider-credit
+  and resource-activity validation, legacy Notion/Figma
+  extraction, cache schema verbatim, reader limit/cursor/page
+  decisions and worker continuity/publish/repeated-id bounds.
+  Live MCP transports, OAuth/IdP HTTP, keyring, rollout/SQLite
+  and thread backends remain pending.  ococ overlap registered
+  only (lib/mcp*.ml, lib/json.ml, lib/sqlite_store.ml shapes;
+  no linking).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 26 of them
+  moved to deepening-round-12 behavioral notes; 107
+  backend/long-tail-note modules (16,617 upstream lines) remain.
+- Census verdicts: 2,063 -> 2,281 of 3,419 registered (760
+  consistent via selftest pins, 1,521 blocked with concrete
+  live-backend/platform reasons, 0 real differences); 218 new
+  this round (110 consistent, 108 blocked), clearing every MCP
+  tool/resource/status, executor/selected-capability MCP,
+  connection-sharing, event-stream, mcp-refresh, turn-metadata
+  extractor/cache and codex-mcp auth/pool/pagination/trusted
+  census entry in scope.  The remaining 1,138 census entries
+  stay verdict-less.
+- Selftest: 406 checks, 0 failures (13 new deepening12 pins);
+  build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
+  --build-dir ~/workspace/.tmp-cache/appserver-build-r12
+  occx/lib/appserver/codex_selftest.exe` (independent build dir;
+  the shared _build was locked by a concurrent line).

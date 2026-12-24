@@ -116,14 +116,14 @@ Deepening round 8 (thread_processor, protocol common): the last
 modules 2 (12,197 lines) -> 0.
 
 - The 3,419 tests registered here have assertion class only;
-  deepening rounds 2-11 registered 2,063 verdicts in
-  `codex_appserver_census_verdict_registry.ml` (650 consistent via
-  selftest pins, 1,413 blocked with concrete live-backend/platform
-  reasons, 0 real differences; round 11 added 260: 133 consistent,
-  127 blocked, clearing account/auth, rate-limit/reset-credit,
-  workspace routing/switching, gateway-OAuth, enterprise-login,
-  Bedrock gov-cloud/setup and GCP entries).  The remaining 1,356
-  entries have no verdict yet.
+  deepening rounds 2-12 registered 2,281 verdicts in
+  `codex_appserver_census_verdict_registry.ml` (760 consistent via
+  selftest pins, 1,521 blocked with concrete live-backend/platform
+  reasons, 0 real differences; round 12 added 218: 110 consistent,
+  108 blocked, clearing MCP tool/resource/status, executor and
+  selected-capability MCP, connection sharing, event stream,
+  mcp refresh, turn-metadata extractor/cache and codex-mcp unit
+  entries).  The remaining 1,138 entries have no verdict yet.
 Deepening round 9 (remote-control transport, protocol v2 wire):
 12 backend/long-tail-note Partial modules (5,616 lines)
 transcribed in
@@ -151,5 +151,19 @@ rate-limit-resets/security-setup/usage/voice-settings, protocol
 v2 account/bedrock/gcp); generic-note modules stay 0, all 300
 inventory modules stay Partial, 133 backend/long-tail-note
 modules (22,496 lines) remain.
+Deepening round 12 (MCP connection/auth, turn-metadata
+extractors): 26 backend/long-tail-note Partial modules (5,879
+lines) transcribed in
+`codex_appserver_mcp_connection_auth_semantics.ml` (codex-mcp
+connection_pool, mcp/auth, ema_token_source, resource_origin,
+ema_auth, trusted_access, connection_manager/resources,
+codex_apps/file_params, auth, ema_account, sandbox_metadata,
+parent_socket, app-server mcp_event_stream) +
+`codex_appserver_turn_metadata_extractor_semantics.ml`
+(turn_metadata_extractors mod/activity/agents/attachments/
+file_edits/images/mcp/native/pages/tool_cards, turn_metadata
+schema/reader/worker); generic-note modules stay 0, all 300
+inventory modules stay Partial, 107 backend/long-tail-note
+modules (16,617 lines) remain.
 - Non-`.rs` upstream assets (fixtures/goldens/schemas) are out of
   this census; schema goldens remain tracked in DIFFERENTIAL-SCAN.

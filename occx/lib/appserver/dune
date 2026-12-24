@@ -64,6 +64,8 @@
   codex_appserver_protocol_v2_wire_semantics
   codex_appserver_plugin_marketplace_apps_semantics
   codex_appserver_account_auth_rate_limit_semantics
+  codex_appserver_mcp_connection_auth_semantics
+  codex_appserver_turn_metadata_extractor_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 
