@@ -4765,3 +4765,51 @@ built green before the block and all five new files typecheck
 (ocamlc -i) against the built cma, pins executed via toplevel
 against that cma (misc 132/135 before the keymap transcription
 above, requirements 154/160 before alias/input-shape fixes).
+
+## Completeness re-verification + shallow-pin deepening (2026-12-24)
+
+Registry re-counted name-by-name against upstream config crate
+(52baeae): 75 production files / 23,712 lines (excluding the two
+test_support files) confirmed; unit-test fns are 533, not 534
+(488 in *_tests.rs incl. test_case::test_case fns + 45 inline;
+the round above miscounted both halves).  All 533 upstream
+names are registered exactly once across
+codex_config_upstream_unit_test (146) +
+codex_config_requirements_unit_surface_test (160) +
+codex_config_loader_unit_surface_test (92) +
+codex_config_misc_unit_surface_test (135); remaining
+unregistered 0 confirmed.
+
+Shallow pins deepened to upstream assertion semantics (all
+`|| true` tautologies removed): gateway enrollment arms
+(MDM replaces system as a unit, server providers without
+trusting a lower local file, stale-provider fallback,
+effective-server-list allowlist, provider auth kept out of
+config_server OAuth incl. delivery, remote cannot
+enroll/reroute, loopback HTTP, invalid enrollment matrix);
+cloud daemon-update and OTel helper-install bans;
+provider-auth missing command rejected after composition
+(production: decode_requirements now rejects auth without
+command); worktree hook inheritance (production:
+codex_config_shallow_pin_semantics transcribes git-utils
+trust.rs checkout validation incl. forged-pointer rejection
+and loader root-checkout hooks merge; loader records
+hooks_config_folder_override, empty disabled layers for
+missing/malformed-untrusted project config, project layers
+bounded to project_root..cwd); managed-discovery broker
+gates (broker state from trusted network_proxy + managed
+network requirements strips project shell_snapshot;
+self-contained strip-only policy gate; project cannot define
+permissions.credentials); thread-config remote proto
+roundtrip through the wire codec (capabilities matrix,
+defaults); plugin symlink following (edits write through a
+symlinked config.toml atomically, symlink preserved).
+
+Also fixed from the completeness round's failing pins:
+network mirror same-policy check wired into layer validation
+(describes_same_policy), windows project-trust lookup order
+(normalized exact key, then sorted aliases), keybinding
+validation errors preserved with context.action, windows
+drive deny-read patterns.  Build + config selftests green
+(dune -j 2): requirements 160/160, loader 92/92, misc
+135/135, upstream 133 checks, codex_config_test 241 checks.

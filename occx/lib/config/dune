@@ -11,6 +11,7 @@
   codex_config_layer_source
   codex_config_diagnostics
   codex_config_requirements
+  codex_config_shallow_pin_semantics
   codex_config_loader
   codex_toml_edit
   codex_config_model_provider

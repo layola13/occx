@@ -368,46 +368,52 @@ let validate_layers_shell_policy layers =
 (* ---------- project_trust.rs ---------- *)
 
 let normalize_project_key ~windows key =
-  let key =
-    if windows then String.lowercase_ascii key else key
-  in
-  let key =
-    if key <> "" && key.[String.length key - 1] = '/' then
-      String.sub key 0 (String.length key - 1)
+  (* normalize_lookup_key (project_trust.rs): windows folds ASCII
+     case only; posix is literal.  A trailing separator is not
+     part of the key on either convention. *)
+  let key = if windows then String.lowercase_ascii key else key in
+  let rec strip key =
+    let n = String.length key in
+    if n > 1 && (key.[n - 1] = '/' || (windows && key.[n - 1] = '\\')) then
+      strip (String.sub key 0 (n - 1))
     else key
   in
-  key
+  strip key
 
-(* Lookup order: cwd, then ancestors to root; posix preserves case and
-   alias order, windows prefers exact normalized key then sorted
-   aliases. *)
+(* Lookup order (project_trust.rs get_active_project_for_lookup
+   over cwd then ancestors): for each candidate key, an exact
+   entry for the normalized key wins; on windows, otherwise the
+   smallest alias key that normalizes to it.  POSIX matching is
+   case-sensitive. *)
 let project_trust_lookup ~windows ~projects ~cwd =
+  let is_sep c = c = '/' || (windows && c = '\\') in
   let rec ancestors path =
     path
     ::
-    (match String.rindex_opt path '/' with
-    | Some 0 -> [ "/" ]
-    | Some i -> ancestors (String.sub path 0 i)
-    | None -> [])
+    (let rec find i =
+       if i < 0 then None
+       else if is_sep path.[i] then Some i
+       else find (i - 1)
+     in
+     match find (String.length path - 1) with
+     | Some 0 -> [ String.sub path 0 1 ]
+     | Some i -> ancestors (String.sub path 0 i)
+     | None -> [])
   in
-  let candidates = ancestors cwd in
-  let find key =
-    List.find_map
-      (fun (project_key, trust) ->
-        if normalize_project_key ~windows project_key
-           = normalize_project_key ~windows key
-        then Some trust
-        else None)
-      projects
+  let find_for candidate =
+    if not windows then List.assoc_opt candidate projects
+    else
+      let normalized = normalize_project_key ~windows candidate in
+      match List.assoc_opt normalized projects with
+      | Some _ as hit -> hit
+      | None ->
+          projects
+          |> List.filter (fun (key, _) ->
+                 normalize_project_key ~windows key = normalized)
+          |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+          |> (function (_, trust) :: _ -> Some trust | [] -> None)
   in
-  if windows then
-    (* exact normalized cwd first, then sorted aliases *)
-    match find cwd with
-    | Some _ as hit -> hit
-    | None ->
-        let sorted = List.sort String.compare candidates in
-        List.find_map find sorted
-  else List.find_map find candidates
+  List.find_map find_for (ancestors cwd)
 
 (* Project config sanitization beyond the denylist: protected
    features, guardian v3 settings, permission shortcuts, credential
@@ -440,10 +446,16 @@ let sanitize_project_config config =
             in
             Some (key, T.Table kept)
         | "permissions" ->
-            (* shortcut bindings (string values) are dropped *)
+            (* shortcut bindings (string values) are dropped, and a
+               project cannot define or rebind the credentials
+               profile (managed discovery broker gates) *)
             let kept =
               List.filter
-                (fun (_, v) -> match v with T.Table _ -> true | _ -> false)
+                (fun (name, v) ->
+                  if name = "credentials" then (
+                    ignored := "permissions.credentials" :: !ignored;
+                    false)
+                  else match v with T.Table _ -> true | _ -> false)
                 (entries_of value)
             in
             Some (key, T.Table kept)
@@ -512,17 +524,22 @@ let normalize_legacy_speed_denial config =
 (* ---------- path_context / filesystem constraints ---------- *)
 
 let deny_read_pattern_valid pattern =
-  (* reject ambiguous roots, streams, and glob syntax in facts *)
-  if String.contains pattern ':' && not (String.contains pattern '/') then
-    false
-  else if
-    let rec has_stream i =
-      i < String.length pattern
-      && (pattern.[i] = ':' || has_stream (i + 1))
-    in
-    String.length pattern > 2 && has_stream 2
-  then false
-  else pattern <> ""
+  (* reject ambiguous roots, streams, and glob syntax in facts;
+     a windows drive root (C:\\ or C:/) is unambiguous, a colon
+     anywhere else is a stream/ambiguous root *)
+  let drive_root =
+    String.length pattern >= 3
+    && pattern.[1] = ':'
+    && (pattern.[2] = '\\' || pattern.[2] = '/')
+    && ((pattern.[0] >= 'A' && pattern.[0] <= 'Z')
+       || (pattern.[0] >= 'a' && pattern.[0] <= 'z'))
+  in
+  let rec has_colon_from i =
+    i < String.length pattern && (pattern.[i] = ':' || has_colon_from (i + 1))
+  in
+  if pattern = "" then false
+  else if drive_root then not (has_colon_from 2)
+  else not (has_colon_from 0)
 
 let resolve_deny_read ~base_dir ~home pattern =
   if pattern = "" then Error "empty deny_read pattern"

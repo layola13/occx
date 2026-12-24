@@ -1862,6 +1862,16 @@ let load options =
                    markers)
           |> Option.value ~default:cwd
         in
+        (* linked-worktree checkout (git-utils trust.rs): trust
+           falls back dir -> project root -> main repo root; a
+           forged .git pointer yields no repo root. *)
+        let checkout =
+          Codex_config_shallow_pin_semantics.discover_git_checkout cwd
+        in
+        let repo_root =
+          Option.bind checkout (fun c ->
+              c.Codex_config_shallow_pin_semantics.trust_root)
+        in
         let decision_for_dir dir =
           match options.project_trust with
           | Some level -> (dir, Some level)
@@ -1871,7 +1881,14 @@ let load options =
               | None -> (
                   match saved_decision project_root with
                   | Some (key, level) -> (key, Some level)
-                  | None -> (project_root, None)))
+                  | None -> (
+                      match
+                        Option.bind repo_root saved_decision
+                      with
+                      | Some (key, level) -> (key, Some level)
+                      | None ->
+                          ( Option.value repo_root ~default:project_root,
+                            None ))))
         in
         let user_config_file =
           Filename.concat options.codex_home L.config_toml_file
@@ -1894,43 +1911,184 @@ let load options =
                 trust_key user_config_file
         in
         let closest_disabled = ref None in
+        (* broker state: trusted features.network_proxy
+           credential_broker + managed network requirements
+           (apply_credential_broker_requirements) *)
+        let broker_enabled =
+          let network_proxy =
+            T.get_path [ "features"; "network_proxy" ] merged_so_far
+          in
+          let configured =
+            match network_proxy with
+            | Some table ->
+                T.get "credential_broker" table = Some (T.Boolean true)
+            | None -> false
+          in
+          if not configured then false
+          else
+            let trusted_enabled =
+              match network_proxy with
+              | Some table ->
+                  T.get "enabled" table = Some (T.Boolean true)
+              | None -> false
+            in
+            let requirement_layers =
+              (match read_file options.system_requirements_path with
+               | Ok (Some contents) ->
+                   [
+                     {
+                       Req.source =
+                         Req.System_requirements_toml
+                           { file = options.system_requirements_path };
+                       contents;
+                       base_dir =
+                         Some
+                           (Filename.dirname
+                              options.system_requirements_path);
+                     };
+                   ]
+               | _ -> [])
+              @ options.extra_requirements_layers
+            in
+            let managed_network_enabled, feature_pin =
+              match
+                Req.compose_requirements ~hostname:options.hostname
+                  requirement_layers
+              with
+              | Ok (Some req) ->
+                  ( (match
+                       T.get_path [ "network"; "enabled" ] req.Req.raw
+                     with
+                    | Some (T.Boolean b) -> Some b
+                    | _ -> None),
+                    List.assoc_opt "network_proxy"
+                      req.Req.feature_requirements )
+              | _ -> (None, None)
+            in
+            Codex_config_shallow_pin_semantics
+            .apply_credential_broker_requirements
+              ~state:
+                (if trusted_enabled then
+                   Codex_config_shallow_pin_semantics.Broker_enabled
+                 else Codex_config_shallow_pin_semantics.Broker_disabled)
+              ~requirements_credential_masking:None
+              ~trusted_credential_masking:None
+              ~requirements_network_proxy:feature_pin
+              ~trusted_network_proxy_enabled:trusted_enabled
+              ~managed_network_enabled
+            = Codex_config_shallow_pin_semantics.Broker_enabled
+        in
+        (* discover_project_layers (loader/mod.rs): only dirs
+           carrying a .codex directory are project layers (the
+           user codex_home itself is skipped); a missing
+           config.toml still records an empty layer; a malformed
+           config is an error only when trusted, otherwise an
+           empty disabled layer that does not read root hooks. *)
         let rec go = function
           | [] -> Ok ()
           | dir :: rest ->
               let dot_codex = Filename.concat dir ".codex" in
-              let file = Filename.concat dot_codex L.config_toml_file in
-              (match
-                 load_file_layer
-                   (L.Project { dot_codex_folder = dot_codex })
-                   file
-               with
-              | Ok (Some layer) ->
-                  let decision = decision_for_dir dir in
-                  let trusted =
-                    snd decision
-                    = Some Codex_config_toml_types.Trusted
+              if
+                (not
+                   (try
+                      (Unix.lstat dot_codex).Unix.st_kind = Unix.S_DIR
+                    with Unix.Unix_error _ -> false))
+                || canonical dot_codex = canonical options.codex_home
+              then go rest
+              else
+                let file = Filename.concat dot_codex L.config_toml_file in
+                let decision = decision_for_dir dir in
+                let trusted =
+                  snd decision = Some Codex_config_toml_types.Trusted
+                in
+                let hooks_override =
+                  Codex_config_shallow_pin_semantics
+                  .root_checkout_hooks_folder checkout dir
+                in
+                let make config load_hooks =
+                  let config =
+                    if trusted then L.strip_project_local_denylist config
+                    else config
                   in
-                  let layer =
-                    if trusted then
-                      {
-                        layer with
-                        config =
-                          L.strip_project_local_denylist layer.config;
-                      }
-                    else begin
-                      closest_disabled := Some decision;
-                      {
-                        layer with
-                        disabled_reason = Some (disabled_reason decision);
-                      }
-                    end
+                  (* credential broker enabled (loader/mod.rs
+                     sanitize_project_config): project shell_snapshot
+                     and shell profile hooks are stripped *)
+                  let config =
+                    if trusted && broker_enabled then
+                      match config with
+                      | T.Table entries ->
+                          T.Table
+                            (List.map
+                               (fun (key, value) ->
+                                 match (key, value) with
+                                 | "features", T.Table fields ->
+                                     ( key,
+                                       T.Table
+                                         (List.filter
+                                            (fun (k, _) ->
+                                              k <> "shell_snapshot")
+                                            fields) )
+                                 | "shell_environment_policy", T.Table fields
+                                   ->
+                                     ( key,
+                                       T.Table
+                                         (List.filter
+                                            (fun (k, _) ->
+                                              k
+                                              <> "experimental_use_profile")
+                                            fields) )
+                                 | _ -> (key, value))
+                               entries)
+                      | other -> other
+                    else config
                   in
-                  add layer;
-                  go rest
-              | Ok None -> go rest
-              | Error e -> Error e)
+                  let config_result =
+                    if load_hooks then
+                      Codex_config_shallow_pin_semantics
+                      .merge_root_checkout_hooks ~config
+                        ~hooks_folder:hooks_override ~trusted
+                    else Ok config
+                  in
+                  match config_result with
+                  | Error e -> Error e
+                  | Ok config ->
+                      if not trusted then
+                        closest_disabled := Some decision;
+                      add
+                        (L.make_layer
+                           ?disabled_reason:
+                             (if trusted then None
+                              else Some (disabled_reason decision))
+                           ?hooks_config_folder_override:hooks_override
+                           (L.Project { dot_codex_folder = dot_codex })
+                           config);
+                      go rest
+                in
+                (match read_file file with
+                 | Error e -> Error e
+                 | Ok None -> make (T.Table []) true
+                 | Ok (Some contents) -> (
+                     match parse_layer ~path:file contents with
+                     | Ok value ->
+                         make
+                           (resolve_layer_paths
+                              (Filename.dirname file) value)
+                           true
+                     | Error e ->
+                         if trusted then Error e
+                         else make (T.Table []) false))
         in
-        let* () = go dirs in
+        (* dirs are root-first; project layers run project_root..cwd *)
+        let project_dirs =
+          List.filter
+            (fun dir ->
+              dir = project_root
+              || (String.length dir > String.length project_root
+                 && String.sub dir 0 (String.length project_root + 1)
+                    = project_root ^ "/"))
+            dirs
+        in
+        let* () = go project_dirs in
         (* load_result trust: explicit cwd decision wins, else the
            closest disabled layer's decision (loader/mod.rs) *)
         (match saved_decision cwd with

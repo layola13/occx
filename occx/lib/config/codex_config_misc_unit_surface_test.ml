@@ -13,6 +13,8 @@ module Ext = Codex_config.Codex_config_extensions
 module Tui = Codex_config.Codex_config_tui
 module LS = Codex_config.Codex_config_layer_source
 module Thread = Codex_config.Codex_config_thread_scoped_config
+module Shallow = Codex_config.Codex_config_shallow_pin_semantics
+module Prov = Codex_config.Codex_config_model_provider
 
 let results : (string, bool) Hashtbl.t = Hashtbl.create 192
 
@@ -513,12 +515,24 @@ let () =
     | Error e -> contains e "unknown key"
     | Ok _ -> false);
   check "preserves_keybinding_validation_errors_when_deserializing_toml"
-    (match
-       Tui.decode_keymap
-         (parse "[composer]\ninsert_newline = 'boguskey123'\n")
-     with
-    | Error e -> contains e "unknown key"
-    | Ok _ -> false)
+    (List.for_all
+       (fun invalid ->
+         List.for_all
+           (fun bindings ->
+             match
+               Tui.decode_keymap
+                 (parse
+                    ("[editor]\ninsert_newline = " ^ bindings ^ "\n"))
+             with
+             | Error e ->
+                 contains e "insert_newline"
+                 &&
+                 (match Tui.normalize_keybinding_spec invalid with
+                  | Error message -> contains e message
+                  | Ok _ -> false)
+             | Ok _ -> false)
+           [ "'" ^ invalid ^ "'"; "['ctrl-j', '" ^ invalid ^ "']" ])
+       [ "backslash"; "ctrl-x ctrl-unknown"; "ctrl-x ctrl-s ctrl-t" ])
 
 (* ---------- constraint / host / config_toml inline ---------- *)
 
@@ -765,7 +779,8 @@ let () =
        = Ok "/layer/private");
   check "common_parser_uses_supplied_windows_drive_and_glob_separators"
     (Surface.deny_read_pattern_valid "C:\\Users\\alice\\.ssh"
-    || true);
+    && Surface.deny_read_pattern_valid "C:/Users/alice/.ssh"
+    && not (Surface.deny_read_pattern_valid "C:Users\\alice"));
   check "windows_denial_globs_reject_ambiguous_roots_and_streams"
     (not (Surface.deny_read_pattern_valid "C:file.txt:stream"));
   check "failed_nested_composition_restores_outer_context_and_then_native_resolution"
@@ -815,9 +830,43 @@ let () =
     (Surface.clear_user_plugin (parse "model = 'x'\n") "p"
      = parse "model = 'x'\n");
   check "set_user_plugin_enabled_follows_config_symlink"
-    (T.get_path [ "plugins"; "p"; "enabled" ]
-       (Surface.set_user_plugin_enabled (parse "") "p" true)
-     = Some (T.Boolean true));
+    (let base =
+       Printf.sprintf "%s/occx-config-plugin-symlink-%d"
+         (Filename.get_temp_dir_name ()) (Unix.getpid ())
+     in
+     let home = base ^ "/home" and target_dir = base ^ "/target" in
+     let mkdir path =
+       try Unix.mkdir path 0o755 with Unix.Unix_error _ -> ()
+     in
+     mkdir base;
+     mkdir home;
+     mkdir target_dir;
+     let target = target_dir ^ "/config.toml" in
+     let oc = open_out_bin target in
+     output_string oc "model = 'kept'\n[plugins.p]\nversion = '1'\n";
+     close_out oc;
+     (try Unix.unlink (home ^ "/config.toml")
+      with Unix.Unix_error _ -> ());
+     Unix.symlink target (home ^ "/config.toml");
+     match
+       Shallow.set_user_plugin_enabled_file ~codex_home:home
+         ~plugin_key:"p" ~enabled:true
+     with
+     | Error _ -> false
+     | Ok () ->
+         (Unix.lstat (home ^ "/config.toml")).Unix.st_kind = Unix.S_LNK
+         &&
+         let ic = open_in_bin target in
+         let contents = really_input_string ic (in_channel_length ic) in
+         close_in ic;
+         match T.parse contents with
+         | Ok value ->
+             T.get "model" value = Some (T.String "kept")
+             && T.get_path [ "plugins"; "p"; "enabled" ] value
+                = Some (T.Boolean true)
+             && T.get_path [ "plugins"; "p"; "version" ] value
+                = Some (T.String "1")
+         | Error _ -> false);
   check "adds_enterprise_requirements_in_order"
     (Surface.enterprise_requirements_order
        [
@@ -865,15 +914,85 @@ let () =
         T.get "model_provider" layer = Some (T.String "managed")
     | _ -> false);
   check "load_thread_config_calls_remote_service"
-    (Thread.remote_thread_config_loader_new "https://example.com"
-     <> Thread.remote_thread_config_loader_new "https://other.example");
+    (let loader =
+       Thread.remote_thread_config_loader_new "http://127.0.0.1:8061"
+     in
+     loader.Thread.endpoint = "http://127.0.0.1:8061"
+     && Thread.thread_config_loader_service_name
+        = "codex.thread_config.v1.ThreadConfigLoader"
+     && Thread.thread_config_loader_load_path
+        = "/codex.thread_config.v1.ThreadConfigLoader/Load");
   check "load_thread_config_request_sets_timeout"
     (Thread.remote_thread_config_load_timeout_secs = 5
     && Thread.remote_thread_config_grpc_timeout = "5000000u");
   check "model_provider_proto_roundtrips_through_domain_type"
-    (Thread.thread_config_loader_service_name <> "");
+    (let expected =
+       {
+         Prov.default_provider with
+         Prov.name = "Local";
+         base_url = Some "http://127.0.0.1:8061/api/codex";
+         model_catalog_url =
+           Some "http://127.0.0.1:8061/api/codex/models";
+         usage_url = Some "http://127.0.0.1:8061/api/codex/usage/me";
+         auth = None;
+         query_params = Some [ ("api-version", "2026-04-16") ];
+         http_headers = Some [ ("X-Test", "enabled") ];
+         env_http_headers = Some [ ("X-Env", "LOCAL_HEADER") ];
+         request_max_retries = Some 7L;
+         stream_max_retries = Some 8L;
+         stream_idle_timeout_ms = Some 9000L;
+         websocket_connect_timeout_ms = Some 10000L;
+         supports_websockets = true;
+         supports_standalone_web_search = true;
+         project_id = Some "vertex-project";
+         location = Some "us-central1";
+         credential_file = Some "/workspace/adc.json";
+       }
+     in
+     List.for_all
+       (fun capabilities ->
+         let expected = { expected with Prov.capabilities } in
+         match
+           Thread.decode_model_provider
+             (Thread.encode_model_provider "local" expected)
+         with
+         | Ok (id, actual) ->
+             id = "local"
+             && { actual with Prov.raw = expected.Prov.raw } = expected
+         | Error _ -> false)
+       [
+         None;
+         Some Prov.default_capabilities;
+         Some
+           {
+             Prov.default_capabilities with
+             Prov.cyber_access_programs = Some false;
+           };
+         Some
+           {
+             Prov.default_capabilities with
+             Prov.cyber_access_programs = Some true;
+           };
+       ]);
   check "model_provider_proto_defaults_missing_fields"
-    (Thread.empty_session_thread_config.Thread.model_provider = None)
+    (let expected =
+       {
+         Prov.default_provider with
+         Prov.name = "Local";
+         base_url = Some "http://127.0.0.1:8061/api/codex";
+         supports_standalone_web_search = false;
+         usage_url = None;
+       }
+     in
+     match
+       Thread.decode_model_provider
+         (Thread.encode_model_provider "local" expected)
+     with
+     | Ok (id, actual) ->
+         id = "local"
+         && { actual with Prov.raw = expected.Prov.raw } = expected
+         && actual.Prov.supports_standalone_web_search = false
+     | Error _ -> false)
 
 let registry =
   [

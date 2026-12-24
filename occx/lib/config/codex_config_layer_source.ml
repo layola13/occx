@@ -71,10 +71,32 @@ type config_layer = {
   config : T.value;
   disabled_reason : string option;
   raw_toml : string option;
+  (* state.rs ConfigLayerEntry.hooks_config_folder_override:
+     linked-worktree project layers read hooks from the main
+     checkout's matching .codex folder. *)
+  hooks_config_folder_override : string option;
 }
 
-let make_layer ?(version = "") ?disabled_reason ?raw_toml name config =
-  { name; version; config; disabled_reason; raw_toml }
+let make_layer ?(version = "") ?disabled_reason ?raw_toml
+    ?hooks_config_folder_override name config =
+  {
+    name;
+    version;
+    config;
+    disabled_reason;
+    raw_toml;
+    hooks_config_folder_override;
+  }
+
+(* hooks_config_folder (state.rs): the override when set, else
+   the project layer's own .codex folder. *)
+let hooks_config_folder layer =
+  match layer.hooks_config_folder_override with
+  | Some _ as override -> override
+  | None -> (
+      match layer.name with
+      | Project { dot_codex_folder } -> Some dot_codex_folder
+      | _ -> None)
 
 let is_disabled layer = layer.disabled_reason <> None
 

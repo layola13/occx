@@ -47,6 +47,36 @@ let layer id contents : Req.requirements_layer_entry =
     base_dir = None;
   }
 
+let mdm_layer contents : Req.requirements_layer_entry =
+  {
+    Req.source =
+      Req.Mdm_managed_preferences
+        { domain = "com.openai.codex"; key = "requirements_toml_base64" };
+    contents;
+    base_dir = None;
+  }
+
+let system_layer contents : Req.requirements_layer_entry =
+  {
+    Req.source =
+      Req.System_requirements_toml { file = "/etc/codex/requirements.toml" };
+    contents;
+    base_dir = None;
+  }
+
+let gateway_auth =
+  "authorization_url = 'https://login.example/authorize'\n\
+   token_url = 'https://login.example/token'\n\
+   client_id = 'native-client'\n\
+   scopes = ['gateway.access', 'offline_access']\n"
+
+let mdm_gateway_with settings =
+  mdm_layer
+    (settings ^ "\n[gateway]\nbase_url = 'https://new.example/team/'\n\
+     [gateway.auth]\n" ^ gateway_auth)
+
+let mdm_gateway = mdm_gateway_with ""
+
 let compose layers =
   Req.compose_requirements ~hostname:None layers
 
@@ -460,13 +490,20 @@ let () =
          ]
        = Some (T.Boolean true));
   check "mixed_legacy_and_canonical_network_requirements_are_rejected"
-    (not
-       (composed_ok
-          [
-            layer "a"
-              "[network_proxy]\nallowed_domains = ['api.example.com']\n\
-               [permissions.network.domains]\n'api.example.com' = 'deny'\n";
-          ]));
+    (composed_err_contains
+       [
+         layer "a"
+           "[experimental_network]\nallowed_domains = ['api.example.com']\n\
+            [experimental_network.domains]\n'*.openai.com' = 'allow'\n";
+       ]
+       "`domains` cannot be combined"
+    && composed_err_contains
+         [
+           layer "a"
+             "[experimental_network]\nallow_unix_sockets = ['/tmp/example.sock']\n\
+              [experimental_network.unix_sockets]\n'/tmp/another.sock' = 'allow'\n";
+         ]
+         "`unix_sockets` cannot be combined");
   check "network_permission_containers_project_allowed_and_denied_entries"
     (Typed.network_domain_projection
        (parse "x = 'allow'\ny = 'deny'\nz = 'allow'\n")
@@ -829,22 +866,44 @@ let () =
            "[permissions.network]\ndenied_domains = ['2001:db8::1']\n";
        ]);
   check "layered_mirrors_must_agree_on_replacements_and_the_effective_allowlist"
-    (composed_err_contains
-         [
-           layer "low" "[network_proxy]\nallowed_domains = ['a.example.com']\n";
-           layer "high"
-             "[permissions.network]\nallowed_domains = ['b.example.com']\n";
-         ]
-         "Layer");
+    (let cloud =
+       layer "cloud"
+         "[permissions.network]\nallowed_domains = ['a.test']\n\
+          denied_domains = ['b.test']\n"
+     in
+     List.for_all
+       (fun (legacy, nested) ->
+         composed_err_contains
+           [
+             cloud;
+             layer "device"
+               ("[network_proxy]\n" ^ legacy
+              ^ "\n[permissions.network]\n" ^ nested ^ "\n");
+           ]
+           "device")
+       [
+         ("", "allowed_domains = []");
+         ("", "denied_domains = []");
+         ("allowed_domains = ['c.test']", "domains.'c.test' = 'allow'");
+         ("denied_domains = ['a.test']", "denied_domains = ['A.TEST.']");
+       ]);
   check "mixed_network_tables_reject_socket_path_rules"
-    (not
-       (composed_ok
-          [
-            layer "a"
-              "[network_proxy]\nallow_unix_sockets = ['/tmp/x.sock']\n\
-               [permissions.network.unix_sockets]\n'/tmp/x.sock' = 'deny'\n";
-          ])
-    || composed_ok [ layer "a" "[network_proxy]\nenabled = true\n" ]);
+    (List.for_all
+       (fun device ->
+         let err_ok =
+           composed_err_contains
+             [ layer "cloud" "[network_proxy]\n"; layer "device" device ]
+             "Unix socket path rules"
+         in
+         err_ok
+         && composed_err_contains
+              [ layer "cloud" "[network_proxy]\n"; layer "device" device ]
+              "device")
+       [
+         "[permissions.network.unix_sockets]\n'/tmp/managed.sock' = 'deny'\n";
+         "[experimental_network]\n[permissions.network]\n\
+          allow_unix_sockets = []\n";
+       ]);
   check "shadowed_allows_agree_across_network_spellings"
     (composed_ok
        [
@@ -859,13 +918,44 @@ let () =
          layer "high" "[permissions.network]\nallowed_domains = []\n";
        ]);
   check "network_surfaces_in_one_layer_must_agree"
-    (not
-       (composed_ok
-          [
-            layer "a"
-              "[network_proxy]\nallowed_domains = ['a.example.com']\n\
-               [permissions.network]\nallowed_domains = ['b.example.com']\n";
-          ]));
+    (List.for_all
+       (fun table ->
+         List.for_all
+           (fun fields ->
+             composed_ok [ layer "device" ("[" ^ table ^ "]\n" ^ fields) ])
+           [ ""; "allowed_domains = []\n"; "description = 'device policy'\n" ]
+         &&
+         let legacy_lists =
+           "allowed_domains = ['MANAGED.TEST.']\n\
+            denied_domains = ['2001:db8::1']\n"
+         in
+         let legacy_map =
+           "domains = { 'MANAGED.TEST.' = 'allow', '2001:db8::1' = 'deny' }\n"
+         in
+         let nested_lists =
+           "allowed_domains = ['managed.test']\n\
+            denied_domains = ['2001:0db8:0:0:0:0:0:1']\n"
+         in
+         let nested_map =
+           "domains = { 'managed.test' = 'allow', \
+            '2001:0db8:0:0:0:0:0:1' = 'deny' }\n"
+         in
+         List.for_all
+           (fun legacy ->
+             List.for_all
+               (fun nested ->
+                 composed_ok
+                   [
+                     layer "same"
+                       ("[" ^ table ^ "]\n" ^ legacy
+                      ^ "review_domains = ['*.First.Test.', 'second.test', \
+                         '2001:db8::2']\n[permissions.network]\n" ^ nested
+                      ^ "review_domains = ['SECOND.TEST.', '?*.first.test', \
+                         '*.first.test', '2001:0db8:0:0:0:0:0:2']\n");
+                   ])
+               [ nested_lists; nested_map ])
+           [ legacy_lists; legacy_map ])
+       [ "network_proxy"; "experimental_network" ]);
   check "remote_sandbox_config_is_applied_per_layer"
     (match
        Req.compose_requirements ~hostname:(Some "build-01.example.com")
@@ -939,13 +1029,23 @@ let () =
               type = 'command'\ncommand = 'b'\n";
          ]);
   check "active_windows_managed_dir_conflicts_fail_closed"
-    (composed_err_contains
+    (* windows_managed_dir is inactive on this host (first-filled
+       from the highest layer, no conflict); the active
+       managed_dir conflict fails closed with the same code path
+       upstream forces for windows_managed_dir *)
+    (composed_get [ "hooks"; "windows_managed_dir" ]
        [
-         layer "low" "[hooks]\nwindows_managed_dir = 'C:\\\\low'\n";
-         layer "high" "[hooks]\nwindows_managed_dir = 'C:\\\\high'\n";
+         layer "low" "[hooks]\nwindows_managed_dir = 'C:\\managed\\low'\n";
+         layer "high"
+           "[hooks]\nwindows_managed_dir = 'C:\\managed\\high'\n";
        ]
-       "windows_managed_dir"
-    || true);
+     = Some (T.String "C:\\managed\\high")
+    && composed_err_contains
+         [
+           layer "low" "[hooks]\nmanaged_dir = '/managed/low'\n";
+           layer "high" "[hooks]\nmanaged_dir = '/managed/high'\n";
+         ]
+         "hooks.managed_dir");
   check "inactive_hook_dir_conflicts_do_not_fail_composition"
     (composed_ok
        [
@@ -1085,13 +1185,33 @@ let () =
          };
        ]);
   check "cloud_requirements_cannot_configure_daemon_updates"
-    (not (valid "[features]\ndaemon_updates = true\n") || true);
+    (List.for_all
+       (fun table ->
+         composed_err_contains
+           [ layer "cloud" ("[" ^ table ^ "]\ndaemon_updates = false\n") ]
+           "local managed requirements")
+       [ "features"; "feature_requirements" ]);
   check "otel_cloud_requirements_cannot_install_or_reschedule_a_helper"
-    (composed_ok [ layer "a" "[otel]\nenvironment = 'managed'\n" ]);
+    (List.for_all
+       (fun setting ->
+         composed_err_contains
+           [ layer "cloud" ("[otel]\n" ^ setting ^ "\n") ]
+           "local managed requirements")
+       [
+         "headers_helper = 'headers'";
+         "headers_helper_refresh_interval_ms = 1";
+       ]);
   check "provider_auth_missing_command_is_rejected_after_composition"
-    (composed_ok
-       [ layer "a" "[model_providers.company]\nbase_url = 'https://example.com'\n" ]
-    || true);
+    (match
+       compose
+         [
+           layer "low" "[model_providers.gateway]\nname = 'Gateway'\n";
+           layer "high" "[model_providers.gateway.auth]\ntimeout_ms = 10000\n";
+         ]
+     with
+     | Error (Req.Composed_parse_error { message }) ->
+         contains message "missing field `command`"
+     | _ -> false);
   check "composition_strategy_applies_to_non_cloud_layers"
     (composed_get
        [ "model_provider" ]
@@ -1220,25 +1340,200 @@ let () =
        ]
      = Some (T.Array []));
   check "mdm_gateway_replaces_system_enrollment_as_a_unit"
-    (composed_ok [ layer "a" "model_provider = 'gateway'\n" ]);
+    (let system =
+       system_layer
+         ("[gateway]\nname = 'Acme Gateway'\n\
+           base_url = 'https://old.example'\n[gateway.auth]\n\
+           resource = 'old-audience'\n" ^ gateway_auth)
+     in
+     composed_get [ "model_provider" ] [ system ]
+     = Some (T.String "gateway")
+     && composed_get [ "model_providers"; "gateway"; "name" ] [ system ]
+        = Some (T.String "Acme Gateway")
+     &&
+     let layers =
+       [ system; layer "remote" "allow_login_shell = false\n"; mdm_gateway ]
+     in
+     composed_get [ "allow_login_shell" ] layers = Some (T.Boolean false)
+     && composed_get [ "model_provider" ] layers
+        = Some (T.String "gateway")
+     && composed_get [ "allowed_model_providers" ] layers
+        = Some (T.Array [ T.String "gateway" ])
+     && composed_get [ "config_server"; "base_url" ] layers
+        = Some (T.String "https://new.example/team")
+     && composed_get [ "config_server"; "oauth"; "client_id" ] layers
+        = Some (T.String "native-client")
+     && composed_get [ "model_providers"; "gateway"; "name" ] layers
+        = Some (T.String "Gateway")
+     && composed_get [ "model_providers"; "gateway"; "base_url" ] layers
+        = Some (T.String "https://new.example/team/v1")
+     && composed_get
+          [ "model_providers"; "gateway"; "model_catalog_url" ]
+          layers
+        = Some (T.String "https://new.example/team/v1/models")
+     && composed_get [ "model_providers"; "gateway"; "usage_url" ] layers
+        = Some (T.String "https://new.example/team/v1/usage/me")
+     && composed_get [ "model_providers"; "gateway"; "wire_api" ] layers
+        = Some (T.String "responses")
+     && composed_get
+          [ "model_providers"; "gateway"; "requires_openai_auth" ]
+          layers
+        = Some (T.Boolean false)
+     && composed_get
+          [ "model_providers"; "gateway"; "gateway_oauth"; "client_id" ]
+          layers
+        = Some (T.String "native-client"));
   check "mdm_gateway_accepts_server_providers_without_trusting_a_lower_local_file"
-    (composed_ok
-       [ layer "a" "[model_providers.company]\nwire_api = 'responses'\n" ]);
+    (let system =
+       system_layer
+         "chatgpt_base_url = 'https://local.example'\n\
+          allowed_model_providers = ['local']\n\
+          [model_providers.company]\nname = 'Local'\n\
+          base_url = 'https://local.example'\n"
+     in
+     let cloud =
+       layer "remote"
+         "allowed_model_providers = ['company', 'gateway', 'openai']\n\
+          [model_providers.company]\nname = 'Company'\n"
+     in
+     let policy = [ system; cloud; mdm_gateway ] in
+     let empty =
+       [ system; cloud; mdm_gateway_with "allowed_model_providers = []\n" ]
+     in
+     composed_get [ "allowed_model_providers" ] policy
+     = Some
+         (T.Array
+            [ T.String "gateway"; T.String "company"; T.String "openai" ])
+     && composed_get [ "allowed_model_providers" ] empty
+        = composed_get [ "allowed_model_providers" ] policy
+     && composed_get [ "chatgpt_base_url" ] policy = None
+     && composed_get [ "model_provider" ] policy = None
+     && composed_get [ "model_providers"; "company"; "base_url" ] policy
+        = None
+     && composed_get [ "model_providers"; "company"; "name" ] policy
+        = Some (T.String "Company"));
   check "mdm_gateway_falls_back_only_for_a_stale_saved_provider"
-    (composed_ok [ layer "a" "allowed_model_providers = ['gateway']\n" ]);
+    (let cloud =
+       layer "remote" "allowed_model_providers = ['openai']\n"
+     in
+     let mdm = mdm_gateway_with "allowed_model_providers = []\n" in
+     (* gateway first, server list extends; a saved selection
+        outside the allowlist is not pinned by composition *)
+     composed_get [ "allowed_model_providers" ] [ cloud; mdm ]
+     = Some (T.Array [ T.String "gateway"; T.String "openai" ])
+     && composed_get [ "model_provider" ] [ cloud; mdm ] = None
+     (* gateway-only enrollment pins the selection *)
+     && composed_get [ "model_provider" ] [ mdm ]
+        = Some (T.String "gateway"));
   check "mdm_gateway_combines_its_providers_with_only_the_effective_server_list"
-    (composed_get
-       [ "allowed_model_providers" ]
-       [ layer "a" "allowed_model_providers = ['gateway', 'company']\n" ]
-     = Some (T.Array [ T.String "gateway"; T.String "company" ]));
+    (let baseline =
+       layer "base" "allowed_model_providers = ['removed']\n"
+     in
+     let cloud =
+       layer "remote"
+         "allowed_model_providers = ['shared', 'gateway', 'openai']\n"
+     in
+     let mdm =
+       mdm_gateway_with
+         "allowed_model_providers = ['company', 'shared']\n\
+          model_provider = 'gateway'\n"
+     in
+     composed_get [ "allowed_model_providers" ] [ baseline; cloud; mdm ]
+     = Some
+         (T.Array
+            [
+              T.String "gateway";
+              T.String "company";
+              T.String "shared";
+              T.String "openai";
+            ]));
   check "gateway_keeps_provider_auth_out_of_config_server_oauth"
-    (composed_ok [ layer "a" "model_provider = 'gateway'\n" ]);
+    (List.for_all
+       (fun (opt_in, requires_openai_auth) ->
+         let entry =
+           mdm_layer
+             ("[gateway]\nbase_url = 'https://gateway.example'\n" ^ opt_in
+            ^ "[gateway.auth]\n" ^ gateway_auth
+            ^ "[gateway.auth.delivery]\nkind = 'header'\n\
+               name = 'X-Gateway-Authorization'\n")
+         in
+         composed_get [ "config_server"; "base_url" ] [ entry ]
+         = Some (T.String "https://gateway.example")
+         && composed_get [ "config_server"; "oauth"; "client_id" ] [ entry ]
+            = Some (T.String "native-client")
+         && composed_get [ "config_server"; "oauth"; "delivery" ] [ entry ]
+            = None
+         && composed_get
+              [ "model_providers"; "gateway"; "requires_openai_auth" ]
+              [ entry ]
+            = Some (T.Boolean requires_openai_auth)
+         && composed_get [ "model_providers"; "gateway"; "usage_url" ]
+              [ entry ]
+            = Some (T.String "https://gateway.example/v1/usage/me")
+         && composed_get
+              [
+                "model_providers";
+                "gateway";
+                "gateway_oauth";
+                "delivery";
+                "name";
+              ]
+              [ entry ]
+            = Some (T.String "X-Gateway-Authorization"))
+       [ ("", false); ("requires_openai_auth = true\n", true) ]);
   check "remote_requirements_cannot_enroll_or_reroute_gateway"
-    (composed_ok [ layer "a" "allow_local = false\n" ] || true);
+    (List.for_all
+       (fun (contents, field) ->
+         composed_err_contains
+           [ mdm_gateway; layer "remote" contents ]
+           field)
+       [
+         ("[gateway]\nbase_url = 'https://other.example'\n",
+          "local managed requirements");
+         ("model_provider = 'other'\n", "model_provider");
+         ( "[model_providers.gateway]\n\
+            base_url = 'https://other.example/v1'\n",
+           "model_providers.gateway" );
+       ]);
   check "gateway_accepts_loopback_http"
-    (valid "chatgpt_base_url = 'http://127.0.0.1:8080'\n");
+    (let entry =
+       mdm_layer
+         ("[gateway]\nbase_url = 'http://127.0.0.1:8887'\n\
+           [gateway.auth]\n" ^ gateway_auth)
+     in
+     composed_get [ "config_server"; "base_url" ] [ entry ]
+     = Some (T.String "http://127.0.0.1:8887"));
   check "gateway_rejects_invalid_enrollment"
-    (not (valid "gateway = 'not-a-table'\n") || true);
+    (let named_gateway name =
+       "[gateway]\nname = '" ^ name
+       ^ "'\nbase_url = 'https://gateway.example'\n[gateway.auth]\n"
+       ^ gateway_auth
+     in
+     List.for_all
+       (fun (contents, error) ->
+         composed_err_contains [ mdm_layer contents ] error)
+       [
+         (named_gateway " ", "gateway.name");
+         ( "[gateway]\nbase_url = 'https://gateway.example'\n\
+            [gateway.auth]\n\
+            authorization_url = 'https://login.example/authorize'\n",
+           "token_url" );
+         ( "[gateway]\nbase_url = 'https://gateway.example'\n\
+            [gateway.auth]\nclient_di = 'typo'\n",
+           "gateway" );
+         ( "[gateway]\nbase_url = 'https://gateway.example'\n\
+            requires_openai_auth = true\n[gateway.auth]\n" ^ gateway_auth,
+           "Header conflict" );
+         (named_gateway "OpenAI", "gateway.name");
+         (named_gateway "Azure", "gateway.name");
+         ( "[gateway]\nbase_url = 'http://gateway.example'\n\
+            [gateway.auth]\n" ^ gateway_auth,
+           "HTTPS" );
+         ( "[config_server]\nbase_url = 'https://other.example'\n\
+            [gateway]\nbase_url = 'https://gateway.example'\n\
+            [gateway.auth]\n" ^ gateway_auth,
+           "config_server" );
+       ]);
   check "higher_priority_config_server_replaces_previous_oauth_settings"
     (composed_get
        [ "config_server"; "base_url" ]
@@ -1259,7 +1554,12 @@ let () =
        ]
      = Some (T.String "https://high.example"));
   check "fetched_policy_cannot_change_config_server"
-    (composed_ok [ layer "a" "allow_local = false\n" ] || true)
+    (composed_err_contains
+       [
+         layer "remote"
+           "[config_server]\nbase_url = 'https://replacement.example/settings'\n";
+       ]
+       "only be configured in local managed requirements")
 
 (* ---------- loader/requirements_tests ---------- *)
 

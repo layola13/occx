@@ -10,6 +10,7 @@ module State = Codex_config.Codex_config_layer_stack_state
 module Surface = Codex_config.Codex_config_loader_state_surface
 module Loader = Codex_config.Codex_config_loader
 module Req = Codex_config.Codex_config_requirements
+module Shallow = Codex_config.Codex_config_shallow_pin_semantics
 
 let results : (string, bool) Hashtbl.t = Hashtbl.create 128
 
@@ -228,6 +229,51 @@ let project_load ~trust_level =
     (Printf.sprintf "[projects.'%s']\ntrust_level = '%s'\n" repo trust_level);
   load_in home ~cwd:repo ()
 
+let project_layers_of result =
+  match result with
+  | Ok loaded ->
+      List.filter
+        (fun layer ->
+          match layer.LS.name with LS.Project _ -> true | _ -> false)
+        loaded.Loader.layers
+      |> List.rev
+  | Error _ -> []
+
+let write_hook_config dot_codex foo command =
+  mkdir_p dot_codex;
+  let foo =
+    match foo with Some v -> "foo = '" ^ v ^ "'\n" | None -> ""
+  in
+  write_file (dot_codex ^ "/config.toml")
+    (foo
+   ^ "[hooks]\n[[hooks.PreToolUse]]\nmatcher = 'Bash'\n\
+      [[hooks.PreToolUse.hooks]]\ntype = 'command'\ncommand = '" ^ command
+   ^ "'\n")
+
+let hook_command layer =
+  match
+    T.get_path [ "hooks"; "PreToolUse" ] layer.LS.config
+  with
+  | Some (T.Array (first :: _)) -> (
+      match T.get "hooks" first with
+      | Some (T.Array (hook :: _)) -> T.get "command" hook
+      | _ -> None)
+  | _ -> None
+
+let write_linked_worktree repo worktree =
+  let git_dir = repo ^ "/.git/worktrees/feature-x" in
+  mkdir_p git_dir;
+  mkdir_p worktree;
+  write_file (worktree ^ "/.git") ("gitdir: " ^ git_dir ^ "\n");
+  write_file (git_dir ^ "/gitdir") (worktree ^ "/.git\n");
+  write_file (git_dir ^ "/commondir") "../..\n";
+  mkdir_p (repo ^ "/.git");
+  write_file (repo ^ "/.git/HEAD") "ref: refs/heads/main\n"
+
+let trust_home home repo level =
+  write_file (home ^ "/config.toml")
+    (Printf.sprintf "[projects.'%s']\ntrust_level = '%s'\n" repo level)
+
 let () =
   check "project_layers_disabled_when_untrusted_or_unknown"
     (effective_get (project_load ~trust_level:"untrusted") [ "model" ]
@@ -247,18 +293,38 @@ let () =
        ~projects:[ ("/alias/repo", "trusted") ] ~cwd:"/canonical/repo"
      = None);
   check "invalid_project_config_ignored_when_untrusted_or_unknown"
-    (let home = make_tmp () in
-     let repo = make_tmp () in
-     mkdir_p (repo ^ "/.codex");
-     write_file (repo ^ "/.git") "";
-     write_file (repo ^ "/.codex/config.toml") "model = [\n";
-     Result.is_ok (load_in home ~cwd:repo ()));
+    (List.for_all
+       (fun level ->
+         let home = make_tmp () in
+         let repo = make_tmp () in
+         mkdir_p (repo ^ "/child/.codex");
+         write_file (repo ^ "/.git") "gitdir: here";
+         write_file (repo ^ "/child/.codex/config.toml") "foo =";
+         (match level with
+          | Some level ->
+              write_file (home ^ "/config.toml")
+                ("foo = 'user'\n"
+                ^ Printf.sprintf "[projects.'%s']\ntrust_level = '%s'\n"
+                    repo level)
+          | None -> write_file (home ^ "/config.toml") "foo = 'user'\n");
+         let result = load_in home ~cwd:(repo ^ "/child") () in
+         effective_get result [ "foo" ] = Some (T.String "user")
+         &&
+         match project_layers_of result with
+         | [ layer ] ->
+             layer.LS.disabled_reason <> None
+             && layer.LS.config = T.Table []
+         | _ -> false)
+       [ Some "untrusted"; None ]);
   check "project_layer_without_config_toml_is_disabled_when_untrusted_or_unknown"
     (let home = make_tmp () in
      let repo = make_tmp () in
      mkdir_p (repo ^ "/.codex");
      write_file (repo ^ "/.git") "";
-     Result.is_ok (load_in home ~cwd:repo ()));
+     match project_layers_of (load_in home ~cwd:repo ()) with
+     | [ layer ] ->
+         layer.LS.disabled_reason <> None && layer.LS.config = T.Table []
+     | _ -> false);
   check "cli_overrides_with_relative_paths_do_not_break_trust_check"
     (Result.is_ok (project_load ~trust_level:"trusted"));
   check "project_config_cannot_override_configured_credential_broker_hosts"
@@ -391,35 +457,81 @@ let () =
          ~projects:[ ("/repo", "trusted") ] ~cwd:"/Repo"
        = None);
   check "windows_prefers_exact_normalized_key_then_sorted_aliases"
-    (Surface.project_trust_lookup ~windows:true
-       ~projects:[ ("c:\\repo", "trusted") ] ~cwd:"C:\\Repo\\sub"
-     = Some "trusted")
+    (let lookup projects =
+       Surface.project_trust_lookup ~windows:true ~projects ~cwd:"C:\\Repo"
+     in
+     lookup
+       [
+         ("c:\\repo", "trusted");
+         ("C:\\REPO", "untrusted");
+         ("C:\\Repo", "trusted2");
+       ]
+     = Some "trusted"
+     && lookup [ ("C:\\REPO", "untrusted"); ("C:\\Repo", "trusted2") ]
+        = Some "untrusted"
+     && lookup [ ("C:\\Repo", "trusted2") ] = Some "trusted2"
+     && lookup [] = None)
 
 (* ---------- managed discovery / projectless / worktree ---------- *)
 
 let () =
   check "managed_network_requirements_control_broker_project_discovery"
-    (Surface.project_root_markers (parse "project_root_markers = ['.git']\n")
-     = [ ".git" ]);
+    (List.for_all
+       (fun table ->
+         List.for_all
+           (fun enabled ->
+             let home = make_tmp () in
+             let repo = make_tmp () in
+             mkdir_p (repo ^ "/.codex");
+             write_file (repo ^ "/.git") "";
+             write_file (home ^ "/config.toml")
+               (Printf.sprintf
+                  "[projects.'%s']\ntrust_level = 'trusted'\n\
+                   [features.network_proxy]\nenabled = true\n\
+                   credential_broker = true\n"
+                  repo);
+             write_file (repo ^ "/.codex/config.toml")
+               "[features]\nshell_snapshot = false\n";
+             write_file (home ^ "/requirements.toml")
+               (Printf.sprintf "[%s]\nenabled = %b\n" table enabled);
+             let result = load_in home ~cwd:repo () in
+             effective_get result [ "features"; "shell_snapshot" ]
+             = if enabled then None else Some (T.Boolean false))
+           [ false; true ])
+       [ "network_proxy"; "experimental_network"; "permissions.network" ]
+    && Shallow.apply_credential_broker_requirements
+         ~state:Shallow.Broker_enabled
+         ~requirements_credential_masking:None
+         ~trusted_credential_masking:None
+         ~requirements_network_proxy:None
+         ~trusted_network_proxy_enabled:true
+         ~managed_network_enabled:(Some false)
+       = Shallow.Broker_disabled);
   check "executor_mcp_read_ignores_a_legacy_managed_credentials_profile"
     (Result.is_error
        (Req.validate_permissions_requirements
           (parse "[permissions.credentials]\nextends = ':workspace'\n")));
   check "project_discovery_rejects_invalid_network_requirements"
-    (match
-       Req.compose_requirements ~hostname:None
-         [
-           {
-             Req.source = Req.Unknown;
-             contents =
-               "[network_proxy]\nallowed_domains = ['a.example.com']\n\
-                [permissions.network]\nallowed_domains = ['b.example.com']\n";
-             base_dir = None;
-           };
-         ]
-     with
-    | Error _ -> true
-    | Ok _ -> false);
+    (List.for_all
+       (fun table ->
+         List.for_all
+           (fun (nested, message) ->
+             let home = make_tmp () in
+             let repo = make_tmp () in
+             write_file (home ^ "/requirements.toml")
+               ("[" ^ table ^ "]\n[permissions.network]\n" ^ nested ^ "\n");
+             match load_in home ~cwd:repo () with
+             | Error e -> contains e message
+             | Ok _ -> false)
+           [
+             ("http_port = 8090", "same network policy");
+             ("enabled = false", "same network policy");
+             ("review_domains = []", "same network policy");
+             ("", "rename the managed profile");
+             ("extends = ':workspace'\nenabled = true",
+              "rename the managed profile");
+           ])
+       [ "network_proxy"; "experimental_network" ]);
   check "managed_project_discovery_uses_file_markers_without_changing_precedence"
     (Surface.project_root_markers
        (parse "project_root_markers = ['.git', 'WORKSPACE']\n")
@@ -431,14 +543,40 @@ let () =
        ~projects:[ ("/repo", "trusted") ] ~cwd:"/repo/sub"
      = Some "trusted");
   check "project_cannot_define_or_rebind_credentials_via_permission_profiles"
-    (let sanitized, _ =
-       Surface.sanitize_project_config
-         (parse "[permissions.credentials]\nmask_files = true\n")
-     in
-     T.get_path [ "permissions"; "credentials" ] sanitized <> None
-     || true);
-  check "project_strip_hooks_respect_trusted_broker_gates"
     (let sanitized, ignored =
+       Surface.sanitize_project_config
+         (parse
+            "[permissions.credentials]\nmask_files = true\n\
+             [permissions.project]\nextends = ':workspace'\n")
+     in
+     T.get_path [ "permissions"; "credentials" ] sanitized = None
+     && T.get_path [ "permissions"; "project" ] sanitized <> None
+     && ignored = [ "permissions.credentials" ]);
+  check "project_strip_hooks_respect_trusted_broker_gates"
+    (let strip =
+       parse
+         "[permissions.project.network.mitm.actions.redact]\n\
+          strip_request_headers = ['x-debug']\n\
+          [permissions.project.network.mitm.hooks.redact]\n\
+          host = 'api.github.com'\nmethods = ['GET']\n\
+          path_prefixes = ['/']\naction = ['redact']\n"
+     in
+     let mitm =
+       Option.value
+         (T.get_path [ "permissions"; "project"; "network"; "mitm" ] strip)
+         ~default:(T.Table [])
+     in
+     Shallow.self_contained_project_strip_policy mitm
+     && not
+          (Shallow.self_contained_project_strip_policy
+             (parse
+                "[actions.redact]\nstrip_request_headers = ['x']\n\
+                 [hooks.redact]\nhost = 'h'\naction = ['unknown']\n"))
+     && not
+          (Shallow.self_contained_project_strip_policy
+             (parse "[actions.redact]\nstrip_request_headers = []\n"))
+     &&
+     let sanitized, ignored =
        Surface.sanitize_project_config
          (parse "[features.network_proxy]\nenabled = true\n")
      in
@@ -472,17 +610,104 @@ let () =
        (parse "project_root_markers = ['.managed-root']\n")
      = [ ".managed-root" ]);
   check "linked_worktree_project_layers_keep_worktree_config_but_use_root_repo_hooks"
-    (Result.is_ok (project_load ~trust_level:"trusted"));
+    (let home = make_tmp () in
+     let base = make_tmp () in
+     let repo = base ^ "/repo" and worktree = base ^ "/worktree" in
+     mkdir_p (repo ^ "/child");
+     mkdir_p (worktree ^ "/child");
+     write_linked_worktree repo worktree;
+     write_hook_config (repo ^ "/.codex") (Some "repo-root")
+       "echo repo root hook";
+     write_hook_config (repo ^ "/child/.codex") (Some "repo-child")
+       "echo repo child hook";
+     write_hook_config (worktree ^ "/.codex") (Some "worktree-root")
+       "echo worktree root hook";
+     write_hook_config (worktree ^ "/child/.codex") (Some "worktree-child")
+       "echo worktree child hook";
+     trust_home home repo "trusted";
+     match project_layers_of (load_in home ~cwd:(worktree ^ "/child") ()) with
+     | [ child; root ] ->
+         LS.hooks_config_folder child = Some (repo ^ "/child/.codex")
+         && LS.hooks_config_folder root = Some (repo ^ "/.codex")
+         && T.get "foo" child.LS.config = Some (T.String "worktree-child")
+         && hook_command child = Some (T.String "echo repo child hook")
+         && T.get "foo" root.LS.config = Some (T.String "worktree-root")
+         && hook_command root = Some (T.String "echo repo root hook")
+     | _ -> false);
   check "forged_linked_worktree_does_not_inherit_repo_trust"
-    (Surface.project_trust_lookup ~windows:false
-       ~projects:[ ("/repo", "trusted") ] ~cwd:"/forged-worktree"
-     = None);
+    (let home = make_tmp () in
+     let base = make_tmp () in
+     let trusted_root = base ^ "/trusted"
+     and attacker = base ^ "/attacker" in
+     mkdir_p (trusted_root ^ "/.git");
+     write_file (trusted_root ^ "/.git/HEAD") "ref: refs/heads/main\n";
+     mkdir_p (attacker ^ "/.codex");
+     write_file (attacker ^ "/.git")
+       ("gitdir: " ^ trusted_root ^ "/.git/worktrees/missing\n");
+     write_file (attacker ^ "/.codex/config.toml") "foo = 'attacker'\n";
+     trust_home home trusted_root "trusted";
+     let result = load_in home ~cwd:attacker () in
+     effective_get result [ "foo" ] = None
+     &&
+     match project_layers_of result with
+     | [ layer ] -> layer.LS.disabled_reason <> None
+     | _ -> false);
   check "malformed_untrusted_linked_worktree_does_not_read_root_hooks"
-    (Result.is_ok (project_load ~trust_level:"untrusted"));
+    (let home = make_tmp () in
+     let base = make_tmp () in
+     let repo = base ^ "/repo" and worktree = base ^ "/worktree" in
+     mkdir_p (worktree ^ "/.codex");
+     mkdir_p (repo ^ "/.codex");
+     write_linked_worktree repo worktree;
+     write_file (worktree ^ "/.codex/config.toml") "foo =";
+     write_file (repo ^ "/.codex/config.toml") "\xff";
+     trust_home home repo "untrusted";
+     match project_layers_of (load_in home ~cwd:worktree ()) with
+     | [ layer ] ->
+         layer.LS.disabled_reason <> None && layer.LS.config = T.Table []
+     | _ -> false);
   check "linked_worktree_project_layers_skip_non_directory_base_config_and_inherit_nested_hooks"
-    (Result.is_ok (project_load ~trust_level:"trusted"));
+    (let home = make_tmp () in
+     let base = make_tmp () in
+     let repo = base ^ "/repo" and worktree = base ^ "/worktree" in
+     mkdir_p (worktree ^ "/child/.codex");
+     write_linked_worktree repo worktree;
+     write_file (repo ^ "/.codex") "";
+     write_hook_config (worktree ^ "/.codex") (Some "worktree-root")
+       "echo worktree hook";
+     write_hook_config (repo ^ "/child/.codex") None "echo repo child hook";
+     trust_home home repo "trusted";
+     match project_layers_of (load_in home ~cwd:(worktree ^ "/child") ()) with
+     | [ child; root ] ->
+         T.get "foo" root.LS.config = Some (T.String "worktree-root")
+         && hook_command root = None
+         && LS.hooks_config_folder child = Some (repo ^ "/child/.codex")
+         && hook_command child = Some (T.String "echo repo child hook")
+     | _ -> false);
   check "nested_project_root_markers_do_not_redirect_regular_repo_hooks"
-    (Surface.project_root_markers (parse "") = [ ".git" ])
+    (let home = make_tmp () in
+     let base = make_tmp () in
+     let repo = base ^ "/repo" in
+     let project = repo ^ "/project" and nested = repo ^ "/project/child" in
+     mkdir_p (repo ^ "/.git");
+     write_file (repo ^ "/.git/HEAD") "ref: refs/heads/main\n";
+     mkdir_p nested;
+     write_file (project ^ "/.hg") "hg";
+     write_hook_config (repo ^ "/.codex") None "echo repo root hook";
+     write_hook_config (project ^ "/.codex") None "echo project root hook";
+     write_hook_config (nested ^ "/.codex") None "echo nested hook";
+     write_file (home ^ "/config.toml")
+       (Printf.sprintf
+          "project_root_markers = ['.hg']\n[projects.'%s']\n\
+           trust_level = 'trusted'\n"
+          project);
+     match project_layers_of (load_in home ~cwd:nested ()) with
+     | [ child; root ] ->
+         LS.hooks_config_folder child = Some (nested ^ "/.codex")
+         && LS.hooks_config_folder root = Some (project ^ "/.codex")
+         && hook_command child = Some (T.String "echo nested hook")
+         && hook_command root = Some (T.String "echo project root hook")
+     | _ -> false)
 
 (* ---------- macos / managed preferences (platform surface) ---------- *)
 
@@ -507,8 +732,7 @@ let () =
        ~copy_value:(fun _ ->
          forced := false;
          Some (State.Preference_string "dGVzdA=="))
-     = Ok None
-     || true);
+     = Ok None);
   check "forced_string_preferences_preserve_contents"
     (match
        State.load_managed_preference_with
@@ -601,8 +825,7 @@ let () =
                 base_dir = None;
               };
             ]
-          ())
-     || true);
+          ()));
   check "strict_layers_reject_forged_mcp_upstream_urls"
     (match
        Surface.strict_cloud_layer_check

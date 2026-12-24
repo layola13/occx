@@ -344,11 +344,26 @@ let decode_requirements ~source raw =
           (fun (k, _) -> not (List.mem k config_requirements_toml_fields))
           entries
       in
-      (match unknown with
-      | Some (k, _) ->
+      let provider_auth_error =
+        match T.get "model_providers" raw with
+        | Some (T.Table providers) ->
+            List.find_map
+              (fun (_id, provider) ->
+                match T.get "auth" provider with
+                | Some (T.Table _ as auth) ->
+                    if T.get "command" auth = None then
+                      Some "missing field `command`"
+                    else None
+                | _ -> None)
+              providers
+        | _ -> None
+      in
+      (match (unknown, provider_auth_error) with
+      | Some (k, _), _ ->
           Error
             (Printf.sprintf "unknown field `%s` in requirements.toml" k)
-      | None ->
+      | None, Some message -> Error message
+      | None, None ->
           let get k = T.get k raw in
           let bool_opt k =
             match get k with Some (T.Boolean b) -> Some b | _ -> None
@@ -3522,11 +3537,42 @@ let compose_requirements ?(bootstrap = false) ?resolution ~hostname layers =
             | Error _ as e -> e
             | Ok () -> (
                 match validate_permissions_requirements value with
-                | Ok () -> Ok ()
                 | Error message ->
                     Error
                       (Parse_error
-                         { layer_source = layer.source; message })))
+                         { layer_source = layer.source; message })
+                | Ok () -> (
+                    (* layer.rs: legacy and permissions.network in
+                       one layer must describe the same policy *)
+                    let legacy =
+                      match T.get "network_proxy" value with
+                      | Some _ as v -> v
+                      | None -> T.get "experimental_network" value
+                    in
+                    let nested =
+                      T.get_path [ "permissions"; "network" ] value
+                    in
+                    match (legacy, nested) with
+                    | Some legacy, Some nested -> (
+                        match
+                          ( decode_network_requirements legacy,
+                            decode_network_requirements nested )
+                        with
+                        | Ok legacy, Ok nested
+                          when not
+                                 (network_describes_same_policy legacy
+                                    nested) ->
+                            Error
+                              (Parse_error
+                                 {
+                                   layer_source = layer.source;
+                                   message =
+                                     "legacy and permissions.network \
+                                      requirements must describe the \
+                                      same network policy";
+                                 })
+                        | _ -> Ok ())
+                    | _ -> Ok ())))
           (Ok ()) layers
       in
       (match layer_validation with
