@@ -4312,3 +4312,28 @@ wire semantics):
   registry beyond local/environment/add; dynamic-tool
   input-schema parsing beyond singleton-null (tools
   supply); sqrequest companion beside binary.
+
+### Completeness deepening round (small-module behavioral 1:1)
+
+- 38 formerly generic-note Partial modules (4,244 upstream lines)
+  now have behavioral transcription: 15 app-server modules in
+  `codex_appserver_core_small_module_semantics.ml` (835 lines:
+  auth_mode, error_code, server_request_error, models, filters,
+  app_info, dynamic_tools, connection_cleanup, connection_rpc_gate,
+  turn_admission, model_catalog, skills_watcher, transport, main,
+  bin/exec_server) and 23 protocol/mcp/transport modules in
+  `codex_appserver_protocol_small_module_semantics.ml` (977 lines:
+  rollout, protocol/mod, mappers, thread_usage, thread_prediction,
+  serde_helpers, web_search extractor, plugin_search,
+  model_provider_error, notification, thread_sample,
+  thread_attachment, thread_list, command_exec, v1, model,
+  model_provider, user_verification_elicitation, pagination,
+  client_capabilities, transport outgoing_message, connection_auth,
+  transport/stdio).  Pure logic / validation / constants / wire
+  shapes / synchronous state machines; live core/network/watcher
+  backends behind them remain pending as before.
+- Generic-note Partial modules: 108 (69,903 upstream lines) ->
+  70 (65,659 lines).  All 300 inventory modules remain Partial;
+  3,840 tests remain fully registered (421 + 3,419).
+- Selftest: 248 checks, 0 failures (16 new deepening pins);
+  build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`.

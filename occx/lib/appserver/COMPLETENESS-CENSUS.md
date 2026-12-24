@@ -60,7 +60,11 @@ Serialization_or_wire 205, Fallback_or_compat 100.
 Registration is now complete for the six crates: 0 unregistered
 tests, 0 unregistered files, 0 unregistered non-test modules.
 What remains is behavioral depth behind already-registered
-surface, unchanged by this round:
+surface.  Deepening round (after this census): 38 generic-note
+Partial modules (4,244 upstream lines) received behavioral 1:1
+transcription in `codex_appserver_core_small_module_semantics.ml`
++ `codex_appserver_protocol_small_module_semantics.ml`; generic-note
+modules 108 (69,903 lines) -> 70 (65,659 lines).
 
 - 300 inventory modules stay Partial (deep/live backends pending
   per COVERAGE.md); the 48 module-census modules are registered

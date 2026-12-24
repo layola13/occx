@@ -3171,6 +3171,170 @@ for line in sys.stdin:
              | None -> false)
          | None -> false)
        lines);
+  (* deepening round: 38 small modules behavioral 1:1 *)
+  (let module C =
+     Codex_appserver.Codex_appserver_core_small_module_semantics
+   in
+   let module P =
+     Codex_appserver.Codex_appserver_protocol_small_module_semantics
+   in
+   check_eq "deepening modules transcribed" "38"
+     (string_of_int
+        (List.length C.transcribed_modules
+        + List.length P.transcribed_modules));
+   check_eq "deepening upstream lines transcribed" "4244"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0 C.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 P.transcribed_modules));
+   check "auth_mode identity + rejection"
+     (C.auth_mode_to_api "bedrockAccessKeys" = Some "bedrockAccessKeys"
+     && C.auth_mode_to_api "oauth" = None);
+   check "server_draining_error shape"
+     (J.string_field "message" (C.server_draining_error ())
+      = Some "Server is draining; retry after reconnecting"
+     && C.is_turn_transition_server_request_error
+          (J.Object
+             [
+               ( "data",
+                 J.Object [ ("reason", J.String "turnTransition") ] );
+             ]));
+   check "filters post-filter + subagent match"
+     (C.compute_source_filters (Some [ "subAgentReview" ])
+      = ([], Some [ "subAgentReview" ])
+     && C.compute_source_filters None
+        = (C.interactive_session_sources, None)
+     && C.source_kind_matches "subAgent:review" [ "subAgentReview" ]
+     && not (C.source_kind_matches "subAgent:review" [ "subAgentThreadSpawn" ]));
+   check "connector install url slug"
+     (C.connector_install_url ~base_url:"https://chatgpt.com/backend-api/"
+        "Google Calendar" "calendar"
+      = "https://chatgpt.com/apps/google-calendar/calendar"
+     && C.connector_name_slug "!!!" = "app");
+   check "dynamic tool remote image fallback"
+     (match
+        C.dynamic_tool_on_call_response
+          (`Ok
+             (J.Object
+                [
+                  ( "contentItems",
+                    J.Array
+                      [
+                        J.Object
+                          [
+                            ("type", J.String "inputImage");
+                            ("imageUrl", J.String "https://x/y.png");
+                          ];
+                      ] );
+                ]))
+      with
+      | C.Submit v ->
+          J.bool_field "success" v = Some false
+      | C.Submit_nothing -> false);
+   check "turn admission pause/admit/drain"
+     (let a = C.turn_admission_new () in
+      C.turn_admission_admit a = Ok ()
+      && (match C.turn_admission_pause a with Error _ -> true | Ok () -> false)
+      && (match C.turn_admission_admit a with Error _ -> true | Ok () -> false)
+      &&
+      (C.turn_admission_drop_permit a;
+       C.turn_admission_drop_pause a;
+       a.C.resumed_notifications = 1
+       && C.turn_admission_admit a = Ok ()
+       &&
+       (C.turn_admission_begin_drain a;
+        match C.turn_admission_admit a with
+        | Error e ->
+            J.string_field "message" e
+            = Some "Server is draining; retry after reconnecting"
+        | Ok () -> false)));
+   check "rpc gate close drops, inflight finishes"
+     (let g = C.connection_rpc_gate_new () in
+      C.connection_rpc_gate_try_run g = Some 1
+      &&
+      (C.connection_rpc_gate_close g;
+       C.connection_rpc_gate_try_run g = None
+       && not (C.connection_rpc_gate_shutdown_complete g)
+       &&
+       (C.connection_rpc_gate_finish g;
+        C.connection_rpc_gate_shutdown_complete g)));
+   check "outbound broadcast gating + reserved slots"
+     (let routing = C.connection_routing_new () in
+      C.outbound_select routing ~audience:C.Broadcast ~notification:None
+      = None
+      && C.outbound_select routing ~audience:C.Targeted ~notification:None
+         = Some false
+      && C.outbound_reserved_slots (Some "item/mcpToolCall/progress")
+         = Some 2
+      && C.outbound_send_decision ~reserved_slots:(Some 2) ~capacity:2
+           ~disconnect_on_full:false
+         = C.Drop_reserved_full);
+   check "mappers timeout saturation"
+     (J.find "timeoutMs"
+        (P.exec_one_off_to_command_exec_params
+           (J.Object
+              [
+                ("command", J.Array [ J.String "ls" ]);
+                ("timeoutMs", J.Number "99999999999999999999");
+              ]))
+      = Some (J.int 60_000));
+   check "model provider error display arms"
+     (P.model_provider_error_title
+        (P.Model_provider_policy_conflict
+           { model_provider = "a"; required_model_provider = "a" })
+      = "Model provider blocked by policy"
+     && String.length
+          (P.model_provider_error_display
+             (P.Model_provider_not_configured { model_provider = "x" }))
+        > 50);
+   check "pagination repeat cursor + caps"
+     (let st = P.pagination_new () in
+      P.pagination_begin_page ~method_:"tools/list" st = Ok None
+      && P.pagination_accept_page ~method_:"tools/list" ~max_items:10 st
+           [ 1; 2 ] (Some "c1")
+         = Ok false
+      && P.pagination_begin_page ~method_:"tools/list" st = Ok (Some "c1")
+      &&
+      (match
+         P.pagination_accept_page ~method_:"tools/list" ~max_items:10 st
+           [ 3 ] (Some "c1")
+       with
+       | Error msg -> msg = "tools/list returned a repeated pagination cursor"
+       | Ok _ -> false));
+   check "client extensions projection"
+     (let selected =
+        P.client_mcp_extensions
+          [
+            ("openai/elicitation", J.Object [ ("form", J.Bool true); ("userVerification", J.Bool true) ]);
+            ("evil/ext", J.Object []);
+          ]
+          ~legacy_openai_form_elicitation:true
+      in
+      List.mem_assoc "openai/form" selected
+      && not (List.mem_assoc "evil/ext" selected)
+      &&
+      (match List.assoc_opt "openai/elicitation" selected with
+       | Some (J.Object fields) -> List.map fst fields = [ "form" ]
+       | _ -> false));
+   check "multi-agent v3 collapses, daybreak other defaults"
+     (P.multi_agent_version_to_wire "v3" = Some "v2"
+     && P.daybreak_availability_of_wire "future" = "default");
+   check "stdio initialize name + watchdog once"
+     (P.stdio_initialize_client_name
+        (J.Object
+           [
+             ("method", J.String "initialize");
+             ( "params",
+               J.Object
+                 [
+                   ( "clientInfo",
+                     J.Object [ ("name", J.String "probe") ] );
+                 ] );
+           ])
+      = Some "probe"
+     &&
+     (let w = P.shutdown_watchdog_new () in
+      P.shutdown_watchdog_arm w = `Arm_thread_exit_1_after_45s
+      && P.shutdown_watchdog_arm w = `Already_armed)));
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
