@@ -1,5 +1,56 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 22 (2026-12-25, tools
+line): named/fn/non-fn/impl/module-declaration/
+re-export layers are closed, so the next type
+layer opened -- derive attributes, the trait
+surface each owning-crate type declares.  Masked
+census over the 18 owning crates (string/comment/
+char-literal masked) finds 823 derive declarations
+(813 direct #[derive(...)], 10 #[cfg_attr(test,
+derive(...))]; 276 source files; 2,492 trait slots
+over 19 distinct trait paths -- Clone 526, Debug
+523, PartialEq 368, Eq 277, Deserialize 254,
+Serialize 203, Default 148, Copy 142, Hash 16,
+serde::Serialize/thiserror::Error/Error 9 each,
+serde::Deserialize 7, PartialOrd/Ord 5 each,
+Parser 4, ProvidesStaticType/JsonSchema/TS 1
+each; owners 603 struct / 220 enum; every
+declaration single-line at line start after
+indent, so no inline remainder; nine identical
+(source, header, owner) triples for test-local
+SpawnAgentResult in multi_agents_tests.rs).  This
+round bodies all 823 semantic 1:1 as derive
+scenarios (source, attribute header verbatim, cfg
+condition, ordered trait paths, owner kind and
+owner declaration header verbatim with whitespace
+collapsed; host effects via run's check callback):
+- codex_core_derive_semantics.ml (1,317):
+  core/tools + core/unified_exec 165 (136 struct,
+  29 enum, 370 trait slots).
+- codex_mcp_derive_semantics.ml (913):
+  codex-mcp 122 (92 struct, 30 enum, 280 slots).
+- codex_rmcp_client_derive_semantics.ml (1,143):
+  rmcp-client 141 (91 struct, 50 enum, 314 slots,
+  1 cfg_attr).
+- codex_code_mode_derive_semantics.ml (804):
+  code-mode x4 97 (57 struct, 40 enum, 285 slots,
+  9 cfg_attr).
+- codex_exec_server_protocol_derive_semantics.ml
+  (715): exec-server-protocol 116 (104 struct,
+  12 enum, 627 slots).
+- codex_tools_derive_semantics.ml (1,408):
+  remaining 9 crates 182 (123 struct, 59 enum,
+  616 slots).
+Recount after this round: derive declarations
+absent 0 of 823 across all 18 owning crates.
+Private [use] imports (~10,960 line-start
+occurrences by rough grep) and sibling attributes
+(serde/cfg) remain later, larger layers and are
+not claimed.  ococ overlap: ococ has no derive
+surface; registered only, no replacement.
+Selftest +4 checks (1,506/1,506).
+
 Completeness deepening round 21 (2026-12-25, tools
 line): remaining named surface is 0 and the fn,
 non-fn item, impl-block and module-declaration

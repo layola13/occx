@@ -13372,6 +13372,92 @@ let () =
             d.source <> "" && d.header <> "" && d.leaves <> [])
           Re21_tools.all_decls)
 
+
+(* ---- round 22 derive attribute semantics ---- *)
+module De22_core = Codex_tools.Codex_core_derive_semantics
+module De22_mcp = Codex_tools.Codex_mcp_derive_semantics
+module De22_rmcp = Codex_tools.Codex_rmcp_client_derive_semantics
+module De22_cm = Codex_tools.Codex_code_mode_derive_semantics
+module De22_esp = Codex_tools.Codex_exec_server_protocol_derive_semantics
+module De22_tools = Codex_tools.Codex_tools_derive_semantics
+
+let () =
+  check "de22 bodied occurrences total 823"
+    (De22_core.bodied_occurrences + De22_mcp.bodied_occurrences
+     + De22_rmcp.bodied_occurrences + De22_cm.bodied_occurrences
+     + De22_esp.bodied_occurrences + De22_tools.bodied_occurrences = 823
+     && List.length De22_core.all_decls = 165
+     && List.length De22_mcp.all_decls = 122
+     && List.length De22_rmcp.all_decls = 141
+     && List.length De22_cm.all_decls = 97
+     && List.length De22_esp.all_decls = 116
+     && List.length De22_tools.all_decls = 182);
+  check "de22 kind trait conditional totals"
+    (De22_core.count_kind "struct" De22_core.all_decls
+     + De22_mcp.count_kind "struct" De22_mcp.all_decls
+     + De22_rmcp.count_kind "struct" De22_rmcp.all_decls
+     + De22_cm.count_kind "struct" De22_cm.all_decls
+     + De22_esp.count_kind "struct" De22_esp.all_decls
+     + De22_tools.count_kind "struct" De22_tools.all_decls = 603
+     && De22_core.count_kind "enum" De22_core.all_decls
+        + De22_mcp.count_kind "enum" De22_mcp.all_decls
+        + De22_rmcp.count_kind "enum" De22_rmcp.all_decls
+        + De22_cm.count_kind "enum" De22_cm.all_decls
+        + De22_esp.count_kind "enum" De22_esp.all_decls
+        + De22_tools.count_kind "enum" De22_tools.all_decls = 220
+     && De22_core.total_traits + De22_mcp.total_traits
+        + De22_rmcp.total_traits + De22_cm.total_traits
+        + De22_esp.total_traits + De22_tools.total_traits = 2492
+     && De22_core.count_trait "Clone" De22_core.all_decls
+        + De22_mcp.count_trait "Clone" De22_mcp.all_decls
+        + De22_rmcp.count_trait "Clone" De22_rmcp.all_decls
+        + De22_cm.count_trait "Clone" De22_cm.all_decls
+        + De22_esp.count_trait "Clone" De22_esp.all_decls
+        + De22_tools.count_trait "Clone" De22_tools.all_decls = 526
+     && List.length (De22_rmcp.conditional De22_rmcp.all_decls)
+        + List.length (De22_cm.conditional De22_cm.all_decls) = 10);
+  check "de22 cfg_attr and jsonschema ts verbatim"
+    (let line_buffer =
+       De22_rmcp.RmcpClientSrcExecutorProcessTransport
+       .derive_line_buffer ()
+     in
+     let git_info = De22_tools.GitUtilsSrcInfo.derive_git_info () in
+     line_buffer.header
+     = "#[cfg_attr(test, derive(Debug, PartialEq, Eq))]"
+     && line_buffer.condition = "test"
+     && line_buffer.traits = [ "Debug"; "PartialEq"; "Eq" ]
+     && line_buffer.owner = "struct LineBuffer {"
+     && De22_rmcp.owner_name line_buffer = "LineBuffer"
+     && git_info.header
+        = "#[derive(Serialize, Deserialize, Clone, Debug, JsonSchema, \
+           TS)]"
+     && De22_tools.has_trait "TS" git_info
+     && De22_tools.has_trait "JsonSchema" git_info
+     && De22_tools.run
+          ~check:(fun (d : De22_tools.derive_decl) ->
+            d.condition = "" && d.owner_kind = "struct")
+          git_info);
+  check "de22 thiserror dup triples and owners verbatim"
+    (let conflict =
+       De22_tools.ToolsSrcIndirectNamespacePrefixes
+       .derive_indirect_namespace_prefix_conflict ()
+     in
+     let collector =
+       De22_cm.CodeModeRuntimeSrcOutputMod.derive_output_collector_2 ()
+     in
+     conflict.traits = [ "Debug"; "thiserror::Error" ]
+     && conflict.owner = "pub struct IndirectNamespacePrefixConflict {"
+     && collector.condition = "test"
+     && collector.traits = [ "PartialEq" ]
+     && collector.owner_kind = "enum"
+     && List.length (De22_core.find_owner "SpawnAgentResult"
+                       De22_core.all_decls) = 11
+     && List.for_all
+          (fun (d : De22_esp.derive_decl) ->
+            d.source <> "" && d.header <> "" && d.traits <> []
+            && d.owner <> "")
+          De22_esp.all_decls)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

@@ -331,3 +331,19 @@ expanded leaves.  Absent after: 0 of 688.  Private
 [use] imports not claimed.  ococ overlap
 registered only, no replacement.  Selftest
 1,502/1,502 (+4).
+
+Deepening round 22 (2026-12-25): derive layer
+opened with named/fn/non-fn/impl/module-declaration/
+re-export layers at 0.  Masked census
+(string/comment/char-literal masked) finds 823
+derive declarations over the 18 owning crates
+(813 direct, 10 cfg_attr(test, ...); 276 files;
+2,492 trait slots, 19 distinct trait paths;
+owners 603 struct / 220 enum).  Round 22 bodies
+all 823 as derive scenarios in six modules, with
+attribute header verbatim, cfg condition, ordered
+trait paths and owner header verbatim.  Absent
+after: 0 of 823.  Private [use] imports and
+sibling attributes not claimed.  ococ overlap
+registered only, no replacement.  Selftest
+1,506/1,506 (+4).
