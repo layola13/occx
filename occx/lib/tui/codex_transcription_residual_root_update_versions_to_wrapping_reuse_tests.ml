@@ -15,8 +15,6 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/update_versions.rs:40"; kind = "enum"; name = "ServerVersionNoticeKind";
-    detail = "pub(crate) enum ServerVersionNoticeKind { Older, Different }" };
   { source = "src/update_versions.rs:78"; kind = "fn"; name = "search_mcp_requires_a_compatible_daemon";
     detail = "fn search_mcp_requires_a_compatible_daemon()" };
   { source = "src/update_versions.rs:98"; kind = "fn"; name = "extracts_version_from_latest_tag";
@@ -39,22 +37,10 @@ let entries = [
     detail = "fn prerelease_clients_on_other_release_lines_and_local_clients_warn_for_mismatches()" };
   { source = "src/update_versions.rs:201"; kind = "fn"; name = "unknown_or_malformed_versions_do_not_produce_notices";
     detail = "fn unknown_or_malformed_versions_do_not_produce_notices()" };
-  { source = "src/updates_cache.rs:9"; kind = "struct"; name = "VersionInfo";
-    detail = "pub(crate) struct VersionInfo { latest_version, last_checked_at, dismissed_version }" };
-  { source = "src/updates_cache.rs:17"; kind = "const"; name = "VERSION_FILENAME";
-    detail = "const VERSION_FILENAME: &str = \"version.json\"" };
   { source = "src/updates_cache_tests.rs:6"; kind = "fn"; name = "dismiss_version_creates_cache_file_when_missing";
     detail = "async fn dismiss_version_creates_cache_file_when_missing()" };
-  { source = "src/user_prompt.rs:8"; kind = "const"; name = "REQUEST_HEADING";
-    detail = "pub(crate) const REQUEST_HEADING: &str = \"## My request for Codex:\"" };
-  { source = "src/user_prompt.rs:61"; kind = "fn"; name = "prefixed_text_input";
-    detail = "fn prefixed_text_input(prefix: String, text: String, text_elements: Vec<TextElement>) -> UserInput" };
   { source = "src/user_prompt_tests.rs:5"; kind = "fn"; name = "extract_prompt_request_returns_text_after_last_delimiter";
     detail = "fn extract_prompt_request_returns_text_after_last_delimiter()" };
-  { source = "src/vim_search.rs:8"; kind = "enum"; name = "SearchDirection";
-    detail = "pub(crate) enum SearchDirection { Forward, Backward }" };
-  { source = "src/vim_search.rs:29"; kind = "fn"; name = "matching_ranges";
-    detail = "pub(crate) fn matching_ranges<'a>( text: &'a str, query: &'a str, ) -> impl Iterator<Item = Range<usize>> + 'a" };
   { source = "src/width.rs:141"; kind = "fn"; name = "display_width_matches_ratatui_halfwidth_sound_marks_without_overflow";
     detail = "fn display_width_matches_ratatui_halfwidth_sound_marks_without_overflow()" };
   { source = "src/width.rs:152"; kind = "fn"; name = "ambiguous_width_counts_the_extra_cells_and_native_history_wrap_gaps";
@@ -67,14 +53,10 @@ let entries = [
     detail = "fn usable_content_width_u16_matches_usize_variant()" };
   { source = "src/windows_sandbox_tests.rs:8"; kind = "fn"; name = "windows_sandbox_server_policy_controls_setup_choices";
     detail = "fn windows_sandbox_server_policy_controls_setup_choices()" };
-  { source = "src/workspace_messages.rs:5"; kind = "const"; name = "WORKSPACE_HEADLINE_REFRESH_INTERVAL";
-    detail = "pub(crate) const WORKSPACE_HEADLINE_REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60)" };
   { source = "src/workspace_messages_tests.rs:6"; kind = "fn"; name = "workspace_headline_from_response_uses_first_non_empty_headline";
     detail = "fn workspace_headline_from_response_uses_first_non_empty_headline()" };
   { source = "src/workspace_messages_tests.rs:49"; kind = "fn"; name = "workspace_headline_from_response_reports_feature_disabled";
     detail = "fn workspace_headline_from_response_reports_feature_disabled()" };
-  { source = "src/worktree_browser.rs:28"; kind = "struct"; name = "ThreadSummary";
-    detail = "pub(crate) struct ThreadSummary { id, title, updated_at }" };
   { source = "src/worktree_startup_tests.rs:7"; kind = "fn"; name = "recovery_message_names_checkout_and_safe_manual_action";
     detail = "fn recovery_message_names_checkout_and_safe_manual_action()" };
   { source = "src/worktree_startup_tests.rs:22"; kind = "fn"; name = "explicit_remote_worktree_rejection_is_snapshotted";

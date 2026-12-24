@@ -15,8 +15,6 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/dot/cell.rs:47"; kind = "struct"; name = "TypingIndicator";
-    detail = "pub(crate) struct TypingIndicator { label, started_at, motion, frames }" };
   { source = "src/dot/dot_tests.rs:19"; kind = "fn"; name = "incoming_cell";
     detail = "fn incoming_cell(message: Message) -> DotMessageCell" };
   { source = "src/dot/dot_tests.rs:33"; kind = "fn"; name = "typing_pulse_keeps_its_phase_across_heartbeats";
@@ -49,14 +47,6 @@ let entries = [
     detail = "fn dot_activity_uses_the_servers_active_signal()" };
   { source = "src/dot/live_tests.rs:81"; kind = "fn"; name = "dot_activity_keeps_the_latest_state_for_each_pending_subscription";
     detail = "async fn dot_activity_keeps_the_latest_state_for_each_pending_subscription()" };
-  { source = "src/dot/mod.rs:42"; kind = "struct"; name = "LoadedRoom";
-    detail = "pub(crate) struct LoadedRoom { client, profile, initial }" };
-  { source = "src/dot/mod.rs:119"; kind = "enum"; name = "ReplyFocus";
-    detail = "pub(crate) enum ReplyFocus { Messages, Composer }" };
-  { source = "src/dot/transport/automation.rs:88"; kind = "fn"; name = "label_text";
-    detail = "fn label_text(value: Option<String>) -> Option<String>" };
-  { source = "src/dot/transport/automation.rs:116"; kind = "fn"; name = "automation_labels";
-    detail = "pub(crate) async fn automation_labels( &self, profile: &super::Profile, labels: &mut Labels, ) -> Result<()>" };
   { source = "src/dot/transport_tests.rs:20"; kind = "fn"; name = "primary_room_checks_membership_and_confirms_delivery";
     detail = "async fn primary_room_checks_membership_and_confirms_delivery() -> Result<()>" };
   { source = "src/dot/transport_tests.rs:204"; kind = "fn"; name = "a_different_login_without_user_claims_cannot_reuse_a_room";
@@ -71,16 +61,10 @@ let entries = [
     detail = "async fn primary_dot_requires_the_selected_account_viewer() -> Result<()>" };
   { source = "src/dot/transport_tests.rs:451"; kind = "fn"; name = "rotated_dot_membership_matters_only_in_workspaces";
     detail = "async fn rotated_dot_membership_matters_only_in_workspaces() -> Result<()>" };
-  { source = "src/dot/typing.rs:40"; kind = "fn"; name = "from_payload";
-    detail = "pub(crate) fn from_payload(data: &Value) -> Option<Self>" };
-  { source = "src/dot/typing.rs:175"; kind = "fn"; name = "recover_user";
-    detail = "pub(crate) fn recover_user(&mut self, message: &Message, viewer: &str)" };
   { source = "src/dot/upload_tests.rs:5"; kind = "fn"; name = "a_busy_preview_decoder_does_not_delay_an_upload";
     detail = "fn a_busy_preview_decoder_does_not_delay_an_upload()" };
   { source = "src/dot/upload_tests.rs:16"; kind = "fn"; name = "room_download_credentials_are_scoped_to_backend_content";
     detail = "fn room_download_credentials_are_scoped_to_backend_content()" };
-  { source = "src/markdown_copy/block.rs:18"; kind = "enum"; name = "Kind";
-    detail = "pub(crate) enum Kind { Paragraph, Heading, Code, Quote, List, Item, Table }" };
   { source = "src/markdown_copy/table_tests.rs:8"; kind = "fn"; name = "table_layouts_preserve_cell_fragments";
     detail = "fn table_layouts_preserve_cell_fragments()" };
   { source = "src/markdown_render/file_citations_tests.rs:10"; kind = "fn"; name = "rendered_text";
@@ -119,10 +103,6 @@ let entries = [
     detail = "fn unmatched_label_backticks_render_and_copy_as_literal_text()" };
   { source = "src/markdown_render/followups_tests.rs:134"; kind = "fn"; name = "malformed_directives_leave_budget_for_followups";
     detail = "fn malformed_directives_leave_budget_for_followups()" };
-  { source = "src/markdown_render/inline_directives.rs:23"; kind = "fn"; name = "followup_labels";
-    detail = "pub(crate) fn followup_labels(input: &str) -> Cow<'_, str>" };
-  { source = "src/markdown_render/inline_directives.rs:50"; kind = "struct"; name = "InlineDirectives";
-    detail = "pub(super) struct InlineDirectives<'a> { input, markdown, directives }" };
   { source = "src/markdown_render/list_spacing_tests.rs:8"; kind = "fn"; name = "list_spacing_is_uniform_per_list_and_preserves_item_paragraphs";
     detail = "fn list_spacing_is_uniform_per_list_and_preserves_item_paragraphs()" };
   { source = "src/markdown_render/list_spacing_tests.rs:40"; kind = "fn"; name = "list_spacing_preserves_links_and_source_when_removing_separators";
@@ -137,10 +117,6 @@ let entries = [
     detail = "fn file_ranges_reject_malformed_reversed_and_overflowing_coordinates()" };
   { source = "src/markdown_render/local_links_tests.rs:131"; kind = "fn"; name = "file_ranges_inventory_skips_code_and_link_labels";
     detail = "fn file_ranges_inventory_skips_code_and_link_labels()" };
-  { source = "src/markdown_render/math.rs:17"; kind = "const"; name = "MAX_MATH_BYTES";
-    detail = "const MAX_MATH_BYTES: usize = 4096" };
-  { source = "src/markdown_render/math.rs:19"; kind = "struct"; name = "MathMarkdown";
-    detail = "pub(super) struct MathMarkdown<'a> { markdown, pending_start, display_ranges, replacements }" };
   { source = "src/markdown_render/math.rs:326"; kind = "mod"; name = "display_tests";
     detail = "mod display_tests;" };
   { source = "src/markdown_render/math_display_tests.rs:23"; kind = "fn"; name = "unicode_math_snapshot";
@@ -191,8 +167,6 @@ let entries = [
     detail = "fn unicode_math_bounds_and_unsupported_input()" };
   { source = "src/markdown_render/math_tests.rs:156"; kind = "fn"; name = "unicode_math_oversized_display_does_not_hide_following_inline_math";
     detail = "fn unicode_math_oversized_display_does_not_hide_following_inline_math()" };
-  { source = "src/markdown_render/mermaid.rs:19"; kind = "fn"; name = "has_closing_fence";
-    detail = "pub(super) fn has_closing_fence(input: &str, range: Range<usize>, content_end: usize) -> bool" };
   { source = "src/markdown_render/mermaid_tests.rs:5"; kind = "fn"; name = "markdown_text";
     detail = "fn markdown_text(source: &str, width: usize) -> String" };
   { source = "src/markdown_render/mermaid_tests.rs:20"; kind = "fn"; name = "mermaid_fences_use_native_renderer_for_every_family";
@@ -213,22 +187,10 @@ let entries = [
     detail = "fn mermaid_fallback_notices_follow_nested_indentation()" };
   { source = "src/markdown_render/mermaid_tests.rs:168"; kind = "fn"; name = "mermaid_styles_follow_the_supplied_theme";
     detail = "fn mermaid_styles_follow_the_supplied_theme()" };
-  { source = "src/markdown_render/preferences.rs:9"; kind = "static"; name = "RENDERING";
-    detail = "static RENDERING: std::sync::LazyLock<std::sync::RwLock<TuiRendering>> = std::sync::LazyLock::new(|| std::sync::RwLock::new(TuiRendering::default()))" };
   { source = "src/markdown_render/preferences.rs:14"; kind = "static"; name = "RENDERING";
     detail = "static RENDERING: std::cell::Cell<TuiRendering> = std::cell::Cell::new(TuiRendering::default())" };
-  { source = "src/markdown_render/preferences.rs:55"; kind = "fn"; name = "for_session";
-    detail = "pub(crate) fn for_session(mode: crate::ThreadParamsMode, enabled: bool) -> Self" };
-  { source = "src/markdown_render/preferences.rs:67"; kind = "static"; name = "DOCUMENT_LINKS";
-    detail = "static DOCUMENT_LINKS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(DocumentLinks::Disabled as u8)" };
   { source = "src/markdown_render/preferences.rs:71"; kind = "static"; name = "DOCUMENT_LINKS";
     detail = "static DOCUMENT_LINKS: std::cell::Cell<DocumentLinks> = const { std::cell::Cell::new(DocumentLinks::Disabled) }" };
-  { source = "src/markdown_render/preferences.rs:74"; kind = "fn"; name = "set_document_links";
-    detail = "pub(crate) fn set_document_links(mode: DocumentLinks)" };
-  { source = "src/markdown_render/preferences.rs:82"; kind = "fn"; name = "with_document_links";
-    detail = "pub(crate) fn with_document_links<T>(mode: DocumentLinks, render: impl FnOnce() -> T) -> T" };
-  { source = "src/markdown_render/preferences.rs:99"; kind = "fn"; name = "hide_transcript_destination";
-    detail = "pub(crate) fn hide_transcript_destination(destination: &str) -> bool" };
   { source = "src/markdown_render/preferences_tests.rs:15"; kind = "fn"; name = "sandbox_links_are_documents_only_in_the_cloud_reader";
     detail = "fn sandbox_links_are_documents_only_in_the_cloud_reader()" };
   { source = "src/markdown_render/preferences_tests.rs:63"; kind = "fn"; name = "disabled_renderers_preserve_source_independently";
@@ -241,8 +203,6 @@ let entries = [
     detail = "fn lists_preserve_layout()" };
   { source = "src/markdown_render/task_list_tests.rs:46"; kind = "fn"; name = "recovered_tasks_keep_copy_prefixes_and_streaming_boundary";
     detail = "fn recovered_tasks_keep_copy_prefixes_and_streaming_boundary()" };
-  { source = "src/markdown_render/web_links.rs:24"; kind = "fn"; name = "style_bare_links";
-    detail = "pub(super) fn style_bare_links( span: Span<'static>, link_style: Style, is_hidden_destination: &dyn Fn(&str) -> bool, prefix: &str, ) -> HyperlinkLine" };
   { source = "src/markdown_render/web_links_tests.rs:23"; kind = "fn"; name = "bare_urls_are_styled_without_coloring_surrounding_prose";
     detail = "fn bare_urls_are_styled_without_coloring_surrounding_prose()" };
   { source = "src/markdown_render/web_links_tests.rs:44"; kind = "fn"; name = "bare_link_styling_preserves_tabs_and_unicode";
@@ -265,8 +225,6 @@ let entries = [
     detail = "fn streaming_and_full_render_agree_with_label_only_links()" };
   { source = "src/markdown_render/web_links_tests.rs:292"; kind = "fn"; name = "label_only_and_fallback_presentations_snapshot";
     detail = "fn label_only_and_fallback_presentations_snapshot()" };
-  { source = "src/streaming/code_fence.rs:13"; kind = "struct"; name = "OpenCodeFence";
-    detail = "pub(super) struct OpenCodeFence { marker, marker_len, language, content_start, source_len, theme_revision, highlighter }" };
   { source = "src/streaming/code_fence_render_tests.rs:13"; kind = "fn"; name = "growing_code_fences_preserve_styles_unicode_links_and_blank_lines";
     detail = "fn growing_code_fences_preserve_styles_unicode_links_and_blank_lines()" };
   { source = "src/streaming/code_fence_render_tests.rs:49"; kind = "fn"; name = "long_open_fence_retains_its_rendered_prefix";
@@ -437,8 +395,6 @@ let entries = [
     detail = "fn mermaid_holdback_tracks_nested_blocks_after_normalized_markdown()" };
   { source = "src/streaming/mermaid_tests.rs:142"; kind = "fn"; name = "mermaid_controller_keeps_diagram_mutable_and_returns_original_source";
     detail = "fn mermaid_controller_keeps_diagram_mutable_and_returns_original_source()" };
-  { source = "src/streaming/mod.rs:31"; kind = "struct"; name = "QueuedLine";
-    detail = "struct QueuedLine { line, enqueued_at }" };
   { source = "src/streaming/mod.rs:116"; kind = "fn"; name = "test_cwd";
     detail = "fn test_cwd() -> PathBuf" };
   { source = "src/streaming/mod.rs:123"; kind = "fn"; name = "drain_n_clamps_to_available_lines";
@@ -501,10 +457,6 @@ let entries = [
     detail = "fn generated_layouts_preserve_cells()" };
   { source = "src/ui_tree/render/allocate_tests.rs:8"; kind = "fn"; name = "rounds_cumulative_edges_and_freezes_minima";
     detail = "fn rounds_cumulative_edges_and_freezes_minima()" };
-  { source = "src/ui_tree/render/cache.rs:16"; kind = "struct"; name = "PreparedUiTree";
-    detail = "pub(crate) struct PreparedUiTree { root, measured, retained }" };
-  { source = "src/ui_tree/render/cache.rs:72"; kind = "fn"; name = "retained_layout";
-    detail = "fn retained_layout(&self, bounds: Size) -> Ref<'_, LayoutTree>" };
   { source = "src/ui_tree/render/constraints_tests.rs:11"; kind = "static"; name = "VISITS";
     detail = "static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }" };
   { source = "src/ui_tree/render/constraints_tests.rs:14"; kind = "fn"; name = "record_visit";
@@ -527,8 +479,6 @@ let entries = [
     detail = "fn styled_runs_have_the_same_breaks_as_contiguous_text()" };
   { source = "src/ui_tree/render/text_tests.rs:19"; kind = "fn"; name = "chunks_of_a_clean_leaf_share_its_original_buffer";
     detail = "fn chunks_of_a_clean_leaf_share_its_original_buffer()" };
-  { source = "src/ui_tree/render/trace.rs:58"; kind = "fn"; name = "traced_layout";
-    detail = "pub(in crate::ui_tree) fn traced_layout( &self, bounds: Size, input: &Value, ) -> (LayoutTree, BTreeMap<String, [usize; 2]>)" };
   { source = "src/ui_tree/visual_fixture_tests.rs:34"; kind = "const"; name = "FIXTURE_DIR";
     detail = "const FIXTURE_DIR: &str = \"tests/fixtures/ui_tree\"" };
   { source = "src/ui_tree/visual_fixture_tests.rs:36"; kind = "struct"; name = "Fixture";

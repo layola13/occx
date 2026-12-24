@@ -1097,8 +1097,6 @@ let entries = [
     detail = "fn thread_event_store_rebase_preserves_mcp_startup_notifications()" };
   { source = "src/app/thread_events.rs:1690"; kind = "fn"; name = "buffered_voice_handoff_retains_only_preexisting_typed_reasoning";
     detail = "fn buffered_voice_handoff_retains_only_preexisting_typed_reasoning()" };
-  { source = "src/app/thread_goal_actions.rs:20"; kind = "const"; name = "EPHEMERAL_THREAD_GOAL_ERROR_MESSAGE";
-    detail = "const EPHEMERAL_THREAD_GOAL_ERROR_MESSAGE: &str = concat!( \"Goals need a saved session. This session is temporary.\\n\", \"Run `codex` to start a saved session, or `codex resume` / `/resume` to reopen one.\", )" };
   { source = "src/app/thread_goal_actions.rs:468"; kind = "fn"; name = "thread_goal_pause_after_replacement_suggests_retry";
     detail = "async fn thread_goal_pause_after_replacement_suggests_retry()" };
   { source = "src/app/thread_goal_actions.rs:513"; kind = "fn"; name = "thread_goal_error_message_explains_temporary_session";
@@ -1113,8 +1111,6 @@ let entries = [
     detail = "fn unfinished_goals_require_replace_confirmation()" };
   { source = "src/app/thread_goal_actions.rs:579"; kind = "fn"; name = "test_goal";
     detail = "fn test_goal(status: ThreadGoalStatus) -> ThreadGoal" };
-  { source = "src/app/thread_links.rs:134"; kind = "fn"; name = "defer_parent_input";
-    detail = "pub(super) fn defer_parent_input(views: &mut ThreadViews)" };
   { source = "src/app/thread_routing.rs:2585"; kind = "fn"; name = "config_with_workspace_profile";
     detail = "async fn config_with_workspace_profile() -> Config" };
   { source = "src/app/thread_routing.rs:2599"; kind = "fn"; name = "turn_permissions_use_active_profile_when_available";
@@ -1223,12 +1219,6 @@ let entries = [
     detail = "async fn working_tip_stays_put_through_mouse_selection() -> Result<()>" };
   { source = "src/app/turn_tips_tests.rs:591"; kind = "fn"; name = "streaming_keeps_the_working_row_and_composer_stable";
     detail = "async fn streaming_keeps_the_working_row_and_composer_stable() -> Result<()>" };
-  { source = "src/app/user_turn_submission.rs:12"; kind = "fn"; name = "try_submit_user_turn";
-    detail = "pub(super) async fn try_submit_user_turn( app: &mut App, app_server: &mut AppServerSession, thread_id: ThreadId, op: &AppCommand, ) -> Result<bool>" };
-  { source = "src/app/user_turn_submission.rs:255"; kind = "fn"; name = "turn_start_settings";
-    detail = "fn turn_start_settings( app: &App, thread_id: ThreadId, op: &AppCommand, settings_supported: bool, ) -> TurnStartSettings" };
-  { source = "src/app/user_verification_errors.rs:12"; kind = "fn"; name = "verification_failure";
-    detail = "pub(super) fn verification_failure(error: &TypedRequestError) -> UserVerificationFailure" };
   { source = "src/app/user_verification_errors_tests.rs:6"; kind = "fn"; name = "user_verification_errors_use_typed_reasons_without_raw_provider_diagnostics";
     detail = "fn user_verification_errors_use_typed_reasons_without_raw_provider_diagnostics()" };
   { source = "src/app/user_verification_errors_tests.rs:36"; kind = "fn"; name = "unavailable_reasons_use_device_and_session_neutral_copy";

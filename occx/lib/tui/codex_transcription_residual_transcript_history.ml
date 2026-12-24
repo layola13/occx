@@ -31,8 +31,6 @@ let entries = [
     detail = "fn overwritten_colors_do_not_consume_the_preview_budget()" };
   { source = "src/exec_cell/live_output_tests.rs:192"; kind = "fn"; name = "long_redraw_overwrites_columns_before_abbreviating_the_row";
     detail = "fn long_redraw_overwrites_columns_before_abbreviating_the_row()" };
-  { source = "src/exec_cell/output_line.rs:32"; kind = "fn"; name = "style_prefixes";
-    detail = "fn style_prefixes(raw: &str, offsets: impl Iterator<Item = usize>) -> Vec<Vec<&str>>" };
   { source = "src/exec_cell/render.rs:903"; kind = "fn"; name = "render_line_text";
     detail = "fn render_line_text(line: &Line<'static>) -> String" };
   { source = "src/exec_cell/render.rs:911"; kind = "fn"; name = "user_shell_output_is_limited_by_screen_lines";
@@ -67,10 +65,6 @@ let entries = [
     detail = "fn completed_read(name: &str, output: &str) -> ExecCell" };
   { source = "src/exec_cell/transcript_tests.rs:34"; kind = "fn"; name = "raw_grouped_history_retains_terminal_input_and_omits_reasoning";
     detail = "fn raw_grouped_history_retains_terminal_input_and_omits_reasoning()" };
-  { source = "src/history_cell/approvals.rs:26"; kind = "enum"; name = "ReviewDecision";
-    detail = "pub(crate) enum ReviewDecision { Approved, ApprovedExecpolicyAmendment, proposed_execpolicy_amendment, ApprovedForSession, NetworkPolicyAmendment, network_policy_amendment, Denied, TimedOut, Abort }" };
-  { source = "src/history_cell/approvals.rs:41"; kind = "enum"; name = "ApprovalDecisionSubject";
-    detail = "pub(crate) enum ApprovalDecisionSubject { Command, NetworkAccess }" };
   { source = "src/history_cell/base_tests.rs:8"; kind = "fn"; name = "prefixed_wrapping_retains_one_source_line_across_widths_and_gutters";
     detail = "fn prefixed_wrapping_retains_one_source_line_across_widths_and_gutters()" };
   { source = "src/history_cell/base_tests.rs:77"; kind = "fn"; name = "prefixed_wrapping_keeps_hard_lines_distinct_even_when_their_text_repeats";
@@ -115,8 +109,6 @@ let entries = [
     detail = "fn code_mode_transcript_preserves_long_code_and_indentation_across_wrapping()" };
   { source = "src/history_cell/mcp_tests.rs:648"; kind = "fn"; name = "mcp_result_preview_preserves_source_text_and_excludes_tree_gutters";
     detail = "fn mcp_result_preview_preserves_source_text_and_excludes_tree_gutters()" };
-  { source = "src/history_cell/messages.rs:572"; kind = "struct"; name = "PendingAgentMessageCell";
-    detail = "pub(crate) struct PendingAgentMessageCell(pub(crate) (String, String)); impl HistoryCell for PendingAgentMessageCell { display_lines, Vec, raw_lines, desired_height }" };
   { source = "src/history_cell/messages_tests.rs:7"; kind = "fn"; name = "typed_prompt_markdown_keeps_the_prompt_gutter_and_links";
     detail = "fn typed_prompt_markdown_keeps_the_prompt_gutter_and_links()" };
   { source = "src/history_cell/messages_tests.rs:51"; kind = "fn"; name = "user_prompt_urls_keep_destinations_across_widths";
@@ -149,10 +141,6 @@ let entries = [
     detail = "fn spoken_artifacts_link_only_real_workspace_files_and_preserve_existing_urls()" };
   { source = "src/history_cell/messages_tests.rs:439"; kind = "fn"; name = "spoken_windows_relative_paths_keep_original_text_and_link_the_workspace_file";
     detail = "fn spoken_windows_relative_paths_keep_original_text_and_link_the_workspace_file()" };
-  { source = "src/history_cell/mod.rs:97"; kind = "const"; name = "RAW_DIFF_SUMMARY_WIDTH";
-    detail = "const RAW_DIFF_SUMMARY_WIDTH: usize = 10_000" };
-  { source = "src/history_cell/patches.rs:372"; kind = "struct"; name = "PendingGeneratedImages";
-    detail = "pub(crate) struct PendingGeneratedImages(HashMap<String, Vec<ImageGenerationHistoryCell>>); impl PendingGeneratedImages { record, take }" };
   { source = "src/history_cell/patches_tests.rs:8"; kind = "fn"; name = "compact_patches_retain_full_changes_and_failure_details";
     detail = "fn compact_patches_retain_full_changes_and_failure_details()" };
   { source = "src/history_cell/patches_tests.rs:51"; kind = "fn"; name = "generated_images_keep_the_label_without_linking_a_different_machine";
@@ -197,14 +185,10 @@ let entries = [
     detail = "fn completion_renders_with_dim_default_colors()" };
   { source = "src/history_cell/separators_tests.rs:192"; kind = "fn"; name = "completion_rendering_uses_the_captured_display_date";
     detail = "fn completion_rendering_uses_the_captured_display_date()" };
-  { source = "src/history_cell/session.rs:108"; kind = "struct"; name = "ForkedThreadHistoryCell";
-    detail = "pub(crate) struct ForkedThreadHistoryCell(pub(crate) PlainHistoryCell); impl HistoryCell for ForkedThreadHistoryCell { display_lines, raw_lines }" };
   { source = "src/history_cell/session_transcript_tests.rs:15"; kind = "fn"; name = "wheel_at_hidden_session_header_keeps_the_loaded_message_anchor";
     detail = "fn wheel_at_hidden_session_header_keeps_the_loaded_message_anchor()" };
   { source = "src/history_cell/session_transcript_tests.rs:64"; kind = "fn"; name = "session_information_waits_for_older_pages_and_reappears_after_completion";
     detail = "fn session_information_waits_for_older_pages_and_reappears_after_completion()" };
-  { source = "src/history_cell/spoken_artifacts.rs:12"; kind = "const"; name = "MAX_ARTIFACT_CANDIDATES";
-    detail = "const MAX_ARTIFACT_CANDIDATES: usize = 16" };
   { source = "src/history_cell/tests.rs:36"; kind = "const"; name = "SMALL_PNG_BASE64";
     detail = "const SMALL_PNG_BASE64: &str = \"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==\"" };
   { source = "src/history_cell/tests.rs:39"; kind = "fn"; name = "connected_server_version_notice_snapshot";
@@ -473,10 +457,6 @@ let entries = [
     detail = "fn usage_warnings_render_in_both_transcripts_including_composites()" };
   { source = "src/history_cell/warnings_tests.rs:47"; kind = "fn"; name = "warning_count_deduplicates_messages_mcp_summaries_and_composites";
     detail = "fn warning_count_deduplicates_messages_mcp_summaries_and_composites()" };
-  { source = "src/thread_transcript/activity_pages.rs:10"; kind = "fn"; name = "is_hidden_activity_detail";
-    detail = "pub(crate) fn is_hidden_activity_detail(cell: &Arc<dyn HistoryCell>) -> bool" };
-  { source = "src/thread_transcript/activity_pages.rs:22"; kind = "fn"; name = "fold_trailing_activity_details";
-    detail = "pub(crate) fn fold_trailing_activity_details( older: &Arc<dyn HistoryCell>, details: &[Arc<dyn HistoryCell>], turns: &[codex_app_server_protocol::Turn], ) -> Option<Arc<dyn HistoryCell>>" };
   { source = "src/thread_transcript/computer_groups_tests.rs:50"; kind = "fn"; name = "every_page_split_retains_the_same_rich_computer_group";
     detail = "fn every_page_split_retains_the_same_rich_computer_group()" };
   { source = "src/thread_transcript/computer_groups_tests.rs:105"; kind = "fn"; name = "successive_single_item_pages_reunite_without_duplicating_calls";
@@ -503,8 +483,6 @@ let entries = [
     detail = "fn historical_command_fallbacks_preserve_status_output_and_group_boundaries()" };
   { source = "src/thread_transcript/tools_tests.rs:266"; kind = "fn"; name = "agent_tool_fallbacks_preserve_status_without_duplicating_v2_activity";
     detail = "fn agent_tool_fallbacks_preserve_status_without_duplicating_v2_activity()" };
-  { source = "src/transcript_view/activity.rs:25"; kind = "fn"; name = "current_tail_is_visible";
-    detail = "pub(super) fn current_tail_is_visible(&mut self, cells: &[Arc<dyn HistoryCell>]) -> bool" };
   { source = "src/transcript_view/activity_tests.rs:23"; kind = "fn"; name = "visible_updates_and_empty_tail_cells_do_not_report_activity";
     detail = "fn visible_updates_and_empty_tail_cells_do_not_report_activity()" };
   { source = "src/transcript_view/activity_tests.rs:40"; kind = "fn"; name = "unchanged_live_revisions_do_not_report_activity_but_hidden_text_does";
@@ -581,10 +559,6 @@ let entries = [
     detail = "fn annotated_diff_preserves_the_existing_hard_wrapped_visual_output()" };
   { source = "src/transcript_view/diff_source_tests.rs:63"; kind = "fn"; name = "updated_diff_copy_includes_signs_but_no_line_number_gutters";
     detail = "fn updated_diff_copy_includes_signs_but_no_line_number_gutters()" };
-  { source = "src/transcript_view/follow_control.rs:21"; kind = "fn"; name = "render_follow_control";
-    detail = "pub(crate) fn render_follow_control(&mut self, area: Option<Rect>, buf: &mut Buffer)" };
-  { source = "src/transcript_view/follow_control.rs:84"; kind = "fn"; name = "handle_follow_control_mouse";
-    detail = "pub(super) fn handle_follow_control_mouse(&mut self, event: MouseEvent) -> Option<ViewAction>" };
   { source = "src/transcript_view/follow_control_tests.rs:51"; kind = "fn"; name = "empty_click_restores_following_but_not_an_existing_pause";
     detail = "fn empty_click_restores_following_but_not_an_existing_pause()" };
   { source = "src/transcript_view/follow_control_tests.rs:84"; kind = "fn"; name = "no_op_scroll_keeps_following_and_real_scroll_pauses";
@@ -629,10 +603,6 @@ let entries = [
     detail = "fn activity_focus_keeps_controls_without_passive_hints()" };
   { source = "src/transcript_view/footer_tests.rs:571"; kind = "fn"; name = "transcript_footer_keys_remain_distinct_from_prose_and_query_text";
     detail = "fn transcript_footer_keys_remain_distinct_from_prose_and_query_text()" };
-  { source = "src/transcript_view/image_requests.rs:18"; kind = "const"; name = "CACHE_SIZE";
-    detail = "const CACHE_SIZE: usize = 32" };
-  { source = "src/transcript_view/image_requests.rs:41"; kind = "struct"; name = "Pixels";
-    detail = "struct Pixels { file, preview, fitted }" };
   { source = "src/transcript_view/input_tests.rs:11"; kind = "fn"; name = "mouse_scroll_speed_scales_rows_and_accumulates_fractional_movement";
     detail = "fn mouse_scroll_speed_scales_rows_and_accumulates_fractional_movement()" };
   { source = "src/transcript_view/input_tests.rs:60"; kind = "fn"; name = "decimal_mouse_scroll_speeds_preserve_whole_rows";
@@ -813,8 +783,6 @@ let entries = [
     detail = "fn absorbing_older_history_excludes_only_the_hydration_revision_from_new_activity()" };
   { source = "src/transcript_view/mutations_tests.rs:360"; kind = "fn"; name = "folding_a_reasoning_only_page_retains_its_find_and_copy_revision";
     detail = "fn folding_a_reasoning_only_page_retains_its_find_and_copy_revision()" };
-  { source = "src/transcript_view/prompt_header.rs:12"; kind = "struct"; name = "SuppressedHeader";
-    detail = "pub(super) struct SuppressedHeader { viewport, key, row }" };
   { source = "src/transcript_view/prompt_header_tests.rs:28"; kind = "fn"; name = "prompt_header_tracks_reading_and_yields_to_visible_prompts_and_short_screens";
     detail = "fn prompt_header_tracks_reading_and_yields_to_visible_prompts_and_short_screens()" };
   { source = "src/transcript_view/prompt_header_tests.rs:92"; kind = "fn"; name = "header_sanitizes_controls_and_truncates_by_display_width";
@@ -1117,10 +1085,6 @@ let entries = [
     detail = "fn mouse_selects_wrapped_cell_text_and_rectangles()" };
   { source = "src/transcript_view/text.rs:1480"; kind = "mod"; name = "tab_tests";
     detail = "mod tab_tests;" };
-  { source = "src/transcript_view/text_logical.rs:24"; kind = "fn"; name = "logical_lines";
-    detail = "pub(super) fn logical_lines(lines: &[HyperlinkLine]) -> Vec<LogicalLine>" };
-  { source = "src/transcript_view/text_logical.rs:89"; kind = "fn"; name = "slice_line";
-    detail = "pub(super) fn slice_line(line: &Line<'_>, range: Range<usize>) -> Line<'static>" };
   { source = "src/transcript_view/text_tabs_tests.rs:15"; kind = "fn"; name = "styled_tabs_use_row_stops_including_the_gutter";
     detail = "fn styled_tabs_use_row_stops_including_the_gutter()" };
   { source = "src/transcript_view/text_tabs_tests.rs:78"; kind = "fn"; name = "tab_stops_restart_after_wrapping_and_resize_preserves_source_and_links";
@@ -1179,8 +1143,6 @@ let entries = [
     detail = "fn rtl_transcript_preserves_command_boundaries()" };
   { source = "src/transcript_view/turn_details_tests.rs:10"; kind = "fn"; name = "tool_group_keeps_only_the_last_label_from_the_newest_cell";
     detail = "fn tool_group_keeps_only_the_last_label_from_the_newest_cell()" };
-  { source = "src/transcript_view/turn_tip.rs:8"; kind = "fn"; name = "render_with_turn_tip_space";
-    detail = "pub(crate) fn render_with_turn_tip_space( &mut self, area: Rect, buf: &mut Buffer, cells: &[Arc<dyn HistoryCell>], tip: Option<&TurnTip>, ) -> Option<Rect>" };
 ]
 
 let entry_count = List.length entries

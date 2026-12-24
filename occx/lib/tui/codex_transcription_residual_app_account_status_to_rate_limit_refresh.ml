@@ -15,10 +15,6 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/app/account_status.rs:12"; kind = "struct"; name = "AccountEmailRequestId";
-    detail = "pub(super) struct AccountEmailRequestId { id, backend_id, provider_id, provider, uses_openai_auth }" };
-  { source = "src/app/account_status.rs:21"; kind = "fn"; name = "refresh_account_email";
-    detail = "pub(super) fn refresh_account_email(&mut self, app_server: &AppServerSession)" };
   { source = "src/app/activity_groups_tests.rs:12"; kind = "enum"; name = "ActivityKind";
     detail = "enum ActivityKind { Computer, Exploration }" };
   { source = "src/app/activity_groups_tests.rs:74"; kind = "fn"; name = "older_page_hydration_keeps_pending_computer_and_exploration_completion";
@@ -91,8 +87,6 @@ let entries = [
     detail = "async fn search_sort_tab_respects_configured_list_bindings_and_rename()" };
   { source = "src/app/agent_center_tests.rs:2384"; kind = "fn"; name = "chord_cancellation_reaches_docked_rename";
     detail = "async fn chord_cancellation_reaches_docked_rename()" };
-  { source = "src/app/agent_message_consolidation.rs:26"; kind = "fn"; name = "consolidate_agent_message";
-    detail = "pub(super) fn consolidate_agent_message( &mut self, output: &mut HistoryOutput<'_>, source: history_cell::AgentMarkdownCell, emitted_cells: usize, mut scrollback_reflow: ConsolidationScrollbackReflow, deferred_history_ce" };
   { source = "src/app/agent_navigation.rs:501"; kind = "fn"; name = "populated_state";
     detail = "fn populated_state() -> (AgentNavigationState, ThreadId, ThreadId, ThreadId)" };
   { source = "src/app/agent_navigation.rs:533"; kind = "fn"; name = "upsert_preserves_first_seen_order";
@@ -161,12 +155,6 @@ let entries = [
     detail = "async fn lifecycle_removes_background_and_current_tasks_without_losing_the_dashboard() -> Result<()>" };
   { source = "src/app/agents_overview_actions_tests.rs:2004"; kind = "fn"; name = "fork_shortcut_respects_metadata_editing";
     detail = "async fn fork_shortcut_respects_metadata_editing()" };
-  { source = "src/app/agents_overview_archive.rs:11"; kind = "fn"; name = "archive_agents_overview_thread";
-    detail = "pub(super) fn archive_agents_overview_thread(&mut self, id: ThreadId)" };
-  { source = "src/app/agents_overview_archive.rs:70"; kind = "fn"; name = "unarchive_agents_overview_thread";
-    detail = "pub(super) fn unarchive_agents_overview_thread(&mut self, id: ThreadId)" };
-  { source = "src/app/agents_overview_discovery.rs:551"; kind = "type"; name = "SearchStart";
-    detail = "type SearchStart = (Vec<(Thread, bool)>, bool, HistoryCursor)" };
   { source = "src/app/agents_overview_discovery_tests.rs:39"; kind = "fn"; name = "rapid_search_edits_share_a_blocked_first_page";
     detail = "async fn rapid_search_edits_share_a_blocked_first_page() -> Result<()>" };
   { source = "src/app/agents_overview_discovery_tests.rs:136"; kind = "fn"; name = "deferred_subagent_backfill_replays_parked_request";
@@ -235,12 +223,6 @@ let entries = [
     detail = "async fn full_cloud_list_checks_which_running_turns_the_worker_kept() -> Result<()>" };
   { source = "src/app/agents_overview_discovery_tests.rs:2995"; kind = "fn"; name = "filtering_out_stalled_cloud_tasks_releases_their_open_slots";
     detail = "async fn filtering_out_stalled_cloud_tasks_releases_their_open_slots() -> Result<()>" };
-  { source = "src/app/agents_overview_grouping.rs:26"; kind = "type"; name = "WorkspaceGroup";
-    detail = "type WorkspaceGroup = (AgentsOverviewProjectGroup, PathBuf)" };
-  { source = "src/app/agents_overview_grouping.rs:28"; kind = "fn"; name = "workspace_group";
-    detail = "fn workspace_group(cwd: &Path, worktrees_enabled: bool) -> WorkspaceGroup" };
-  { source = "src/app/agents_overview_new.rs:32"; kind = "fn"; name = "agents_overview_retained_worktree_error";
-    detail = "fn agents_overview_retained_worktree_error( &mut self, checkout: &codex_worktree::ManagedWorktree, title: Option<&'static str>, reason: impl std::fmt::Display, )" };
   { source = "src/app/agents_overview_pins_tests.rs:20"; kind = "fn"; name = "cloud_device_pins_keep_order_and_scope_after_search";
     detail = "async fn cloud_device_pins_keep_order_and_scope_after_search() -> color_eyre::Result<()>" };
   { source = "src/app/agents_overview_pins_tests.rs:83"; kind = "fn"; name = "unpin_retries_only_device_cleanup_after_cloud_succeeds";
@@ -249,10 +231,6 @@ let entries = [
     detail = "async fn inventory_retries_slow_pins_and_rechecks_cached_rows()" };
   { source = "src/app/agents_overview_preload_tests.rs:14"; kind = "fn"; name = "preview_is_scoped_to_owner_and_thread_and_discarded_on_discovery_reset";
     detail = "async fn preview_is_scoped_to_owner_and_thread_and_discarded_on_discovery_reset()" };
-  { source = "src/app/agents_overview_selection.rs:11"; kind = "struct"; name = "DockedSelection";
-    detail = "pub(in crate::app) struct DockedSelection { thread_id, close_dock_id }" };
-  { source = "src/app/agents_overview_selection.rs:54"; kind = "fn"; name = "prepare_agents_overview_removal";
-    detail = "pub(in crate::app) fn prepare_agents_overview_removal(&mut self, removed: &HashSet<ThreadId>)" };
   { source = "src/app/agents_overview_tests.rs:21"; kind = "fn"; name = "make_test_app_with_chat";
     detail = "async fn make_test_app_with_chat() -> Box<App>" };
   { source = "src/app/agents_overview_tests.rs:28"; kind = "fn"; name = "overview_worktree_creation_busy_state";
@@ -447,10 +425,6 @@ let entries = [
     detail = "fn resolve_notification_returns_resolved_mcp_request()" };
   { source = "src/app/app_server_requests.rs:1175"; kind = "fn"; name = "resolve_notification_returns_resolved_user_input_request_id";
     detail = "fn resolve_notification_returns_resolved_user_input_request_id()" };
-  { source = "src/app/backend_banner_fallback.rs:15"; kind = "fn"; name = "update_luna_reserve_reasoning";
-    detail = "pub(super) async fn update_luna_reserve_reasoning( &mut self, app_server: &mut AppServerSession, thread_id: ThreadId, effort: Option<ReasoningEffort>, )" };
-  { source = "src/app/backend_preferences.rs:9"; kind = "struct"; name = "BackendPreferenceContext";
-    detail = "pub(crate) struct BackendPreferenceContext { local_cwd, cli_cloud_environment, auth, project_root_markers, test_cloud_environments }" };
   { source = "src/app/background_requests.rs:1539"; kind = "fn"; name = "fetch_thread_usage_uses_app_server_auth_after_persisted_account_changes";
     detail = "async fn fetch_thread_usage_uses_app_server_auth_after_persisted_account_changes()" };
   { source = "src/app/background_requests.rs:1625"; kind = "fn"; name = "test_absolute_path";
@@ -471,26 +445,14 @@ let entries = [
     detail = "fn build_feedback_params_includes_thread_id_and_rollout_path()" };
   { source = "src/app/background_requests.rs:1825"; kind = "fn"; name = "build_feedback_params_omits_rollout_path_without_logs";
     detail = "fn build_feedback_params_omits_rollout_path_without_logs()" };
-  { source = "src/app/clipboard.rs:11"; kind = "fn"; name = "handle_widget_key_action";
-    detail = "pub(super) fn handle_widget_key_action(&mut self, tui: &mut tui::Tui, action: KeyEventAction)" };
-  { source = "src/app/clipboard.rs:83"; kind = "fn"; name = "finish_clipboard";
-    detail = "pub(super) fn finish_clipboard(&mut self, tui: &mut tui::Tui, event: &TuiEvent)" };
-  { source = "src/app/cloud_environments.rs:9"; kind = "const"; name = "LOADING_VIEW_ID";
-    detail = "pub(super) const LOADING_VIEW_ID: &str = \"cloud_environment_loading\"" };
   { source = "src/app/cloud_environments_tests.rs:10"; kind = "fn"; name = "cloud_environment_picker_shows_default_and_saved_choice";
     detail = "async fn cloud_environment_picker_shows_default_and_saved_choice()" };
   { source = "src/app/cloud_environments_tests.rs:50"; kind = "fn"; name = "dismissing_cloud_environment_loading_keeps_the_draft";
     detail = "async fn dismissing_cloud_environment_loading_keeps_the_draft()" };
-  { source = "src/app/cloud_open.rs:30"; kind = "enum"; name = "Phase";
-    detail = "pub(super) enum Phase { Preparing, Committing, Canceled }" };
-  { source = "src/app/cloud_open.rs:123"; kind = "fn"; name = "cloud_reader";
-    detail = "pub(super) fn cloud_reader( &self, tui: &Tui, target: SessionTarget, title: String, ) -> Box<CloudOpen>" };
   { source = "src/app/cloud_open_tests.rs:22"; kind = "fn"; name = "cached_history_is_scrollable_and_back_discards_preparation";
     detail = "async fn cached_history_is_scrollable_and_back_discards_preparation() -> Result<()>" };
   { source = "src/app/cloud_open_tests.rs:95"; kind = "fn"; name = "committing_finishes_adoption_even_when_back_arrives";
     detail = "async fn committing_finishes_adoption_even_when_back_arrives() -> Result<()>" };
-  { source = "src/app/cloud_rows/selection.rs:65"; kind = "fn"; name = "accept_cloud_row";
-    detail = "fn accept_cloud_row(&mut self, key: ThreadKey)" };
   { source = "src/app/cloud_task_reads_tests.rs:19"; kind = "fn"; name = "cloud_task_reads_require_both_a_device_selection_and_a_retained_message";
     detail = "async fn cloud_task_reads_require_both_a_device_selection_and_a_retained_message() -> color_eyre::Result<()>" };
   { source = "src/app/composer_hints_tests.rs:20"; kind = "fn"; name = "usage_notice_preserves_composer_geometry_on_recovery";
@@ -563,8 +525,6 @@ let entries = [
     detail = "async fn sync_tui_pet_selection_updates_chat_widget_config_copy()" };
   { source = "src/app/config_persistence.rs:2272"; kind = "fn"; name = "sync_tui_pet_disabled_updates_chat_widget_config_copy";
     detail = "async fn sync_tui_pet_disabled_updates_chat_widget_config_copy()" };
-  { source = "src/app/config_toggles.rs:18"; kind = "type"; name = "PendingToggles";
-    detail = "pub(super) type PendingToggles = HashMap<(BackendId, Setting), Pending>" };
   { source = "src/app/connector_mentions_tests.rs:13"; kind = "enum"; name = "MockResponses";
     detail = "enum MockResponses { FirstBatchFails, Unsupported }" };
   { source = "src/app/connector_mentions_tests.rs:18"; kind = "fn"; name = "load_mock_mentions";
@@ -597,10 +557,6 @@ let entries = [
     detail = "async fn saved_task_replies_survive_reopening_without_replaying_a_send() -> Result<()>" };
   { source = "src/app/dots/automation_tests.rs:426"; kind = "fn"; name = "an_embedded_deletion_revokes_an_off_page_task_reply";
     detail = "async fn an_embedded_deletion_revokes_an_off_page_task_reply() -> Result<()>" };
-  { source = "src/app/dots/directory.rs:93"; kind = "fn"; name = "discover_dot_for_agents";
-    detail = "pub(in crate::app) fn discover_dot_for_agents(&mut self, server: &AppServerSession)" };
-  { source = "src/app/dots/directory.rs:139"; kind = "fn"; name = "install_dot_directory";
-    detail = "pub(super) async fn install_dot_directory( &mut self, tui: &mut tui::Tui, server: &mut AppServerSession, id: Uuid, result: Option<Box<(Client, Catalog)>>, ) -> Result<()>" };
   { source = "src/app/dots/directory_tests.rs:18"; kind = "fn"; name = "next_directory_event";
     detail = "pub(super) async fn next_directory_event( events: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>, matches_event: impl Fn(&Event) -> bool, ) -> Event" };
   { source = "src/app/dots/directory_tests.rs:35"; kind = "fn"; name = "toggle_dots_off_and_on";
@@ -641,10 +597,6 @@ let entries = [
     detail = "fn receipt_tracks_the_latest_outgoing_message()" };
   { source = "src/app/dots/images_tests.rs:8"; kind = "fn"; name = "a_late_download_failure_cannot_erase_a_recovered_upload";
     detail = "async fn a_late_download_failure_cannot_erase_a_recovered_upload() -> Result<()>" };
-  { source = "src/app/dots/panel.rs:9"; kind = "fn"; name = "paint_dot_replies";
-    detail = "pub(super) fn paint_dot_replies( &mut self, frame: &mut Frame<'_>, prepared: &PreparedConversation, ) -> Option<PaintedConversation>" };
-  { source = "src/app/dots/panel.rs:110"; kind = "fn"; name = "handle_dot_panel_pointer";
-    detail = "pub(in crate::app) fn handle_dot_panel_pointer( &mut self, tui: &mut tui::Tui, event: &TuiEvent, ) -> bool" };
   { source = "src/app/dots/reader_tests.rs:30"; kind = "fn"; name = "looking_up_new_dot_tasks_does_not_postpone_refreshing_known_tasks";
     detail = "async fn looking_up_new_dot_tasks_does_not_postpone_refreshing_known_tasks() -> Result<()>" };
   { source = "src/app/dots/reader_tests.rs:100"; kind = "fn"; name = "closing_dot_cancels_task_status_lookups";
@@ -717,12 +669,6 @@ let entries = [
     detail = "async fn reconnect_retains_the_publication_identity_of_a_replaced_image() -> Result<()>" };
   { source = "src/app/dots/replies_tests.rs:9"; kind = "fn"; name = "reply_refresh_reaches_a_displaced_message_after_a_gap_or_cursor_expiry";
     detail = "fn reply_refresh_reaches_a_displaced_message_after_a_gap_or_cursor_expiry() -> Result<()>" };
-  { source = "src/app/dots/reply_history.rs:99"; kind = "fn"; name = "restart_from_latest";
-    detail = "fn restart_from_latest(&mut self)" };
-  { source = "src/app/dots/reply_history.rs:147"; kind = "fn"; name = "request_older";
-    detail = "pub(super) fn request_older(&mut self)" };
-  { source = "src/app/dots/reply_history.rs:157"; kind = "fn"; name = "take_next_read";
-    detail = "fn take_next_read(&mut self) -> Option<&Read>" };
   { source = "src/app/dots/reply_tests.rs:55"; kind = "fn"; name = "conversation_only_returns_from_dot_navigation_without_typing_a_held_key";
     detail = "async fn conversation_only_returns_from_dot_navigation_without_typing_a_held_key() -> Result<()>" };
   { source = "src/app/dots/reply_tests.rs:115"; kind = "fn"; name = "a_draw_during_an_edit_keeps_copy_and_reply_on_the_focused_message";
@@ -763,14 +709,6 @@ let entries = [
     detail = "async fn submitting_a_draft_dismisses_logo_even_after_clear() -> Result<()>" };
   { source = "src/app/empty_state_animation_tests.rs:291"; kind = "fn"; name = "empty_state_animation_survives_plain_transcript_clicks";
     detail = "async fn empty_state_animation_survives_plain_transcript_clicks() -> Result<()>" };
-  { source = "src/app/empty_state_policy.rs:10"; kind = "fn"; name = "first_screen_composer";
-    detail = "pub(super) fn first_screen_composer(&self) -> Option<ComposerState>" };
-  { source = "src/app/empty_state_policy.rs:26"; kind = "fn"; name = "ordinary_composer";
-    detail = "pub(super) fn ordinary_composer(&self) -> Option<ComposerState>" };
-  { source = "src/app/experimental_features.rs:61"; kind = "fn"; name = "fetch_experimental_features";
-    detail = "pub(super) fn fetch_experimental_features( &self, app_server: &AppServerSession, thread_id: ThreadId, mut response_tx: oneshot::Sender< Result<Vec<codex_app_server_protocol::ExperimentalFeature>, String>, >, )" };
-  { source = "src/app/experimental_features.rs:82"; kind = "fn"; name = "save_experimental_features";
-    detail = "pub(super) fn save_experimental_features( &mut self, app_server: &AppServerSession, thread_id: ThreadId, updates: Vec<(String, bool)>, response_tx: oneshot::Sender<Result<FeatureWriteResult, String>>, )" };
   { source = "src/app/experimental_features_tests.rs:8"; kind = "fn"; name = "start_feature_server";
     detail = "async fn start_feature_server( home: &Path, selected: &AbsolutePathBuf, managed: &Path, ) -> Result<(AppServerSession, AppServerStartedThread)>" };
   { source = "src/app/experimental_features_tests.rs:49"; kind = "fn"; name = "experimental_features_use_selected_server_profile_and_preserve_task_settings";
@@ -781,12 +719,6 @@ let entries = [
     detail = "async fn statusline_distinguishes_managed_config_from_an_identical_user_setting() -> Result<()>" };
   { source = "src/app/experimental_features_tests.rs:232"; kind = "fn"; name = "statusline_uses_the_startup_flag_until_restart";
     detail = "async fn statusline_uses_the_startup_flag_until_restart() -> Result<()>" };
-  { source = "src/app/feedback_upload.rs:27"; kind = "const"; name = "FEEDBACK_DIR";
-    detail = "const FEEDBACK_DIR: &str = \"feedback\"" };
-  { source = "src/app/feedback_upload.rs:29"; kind = "fn"; name = "upload_feedback";
-    detail = "pub(super) async fn upload_feedback( handle: &AppServerRequestHandle, feedback: FeedbackParams, share: Option<codex_app_server_protocol::FeedbackModelRequestShare>, ) -> Result<String>" };
-  { source = "src/app/footer_selection.rs:12"; kind = "fn"; name = "handle_rendered_selection_event";
-    detail = "pub(super) fn handle_rendered_selection_event( &mut self, tui: &mut tui::Tui, event: &TuiEvent, ) -> Result<bool>" };
   { source = "src/app/history_completion_tests.rs:42"; kind = "fn"; name = "split_turn_only_completes_on_the_page_with_its_last_item";
     detail = "fn split_turn_only_completes_on_the_page_with_its_last_item()" };
   { source = "src/app/history_completion_tests.rs:59"; kind = "fn"; name = "multiple_turns_keep_item_groups_and_completion_order";
@@ -821,10 +753,6 @@ let entries = [
     detail = "mod ownership_tests; #[cfg(test)] mod tests { use super::super::test_support::make_test_app; #[tokio::test] async fn app_keymap_shortcuts_are_disabled_while_keymap_view_is_active() {" };
   { source = "src/app/input.rs:1102"; kind = "fn"; name = "app_keymap_shortcuts_are_disabled_while_keymap_view_is_active";
     detail = "async fn app_keymap_shortcuts_are_disabled_while_keymap_view_is_active()" };
-  { source = "src/app/input/select_mode.rs:7"; kind = "fn"; name = "transcript_select_exit_key";
-    detail = "pub(crate) fn transcript_select_exit_key(event: &TuiEvent) -> Option<KeyBinding>" };
-  { source = "src/app/input/select_mode.rs:18"; kind = "fn"; name = "select_mode_owns_chord";
-    detail = "pub(super) fn select_mode_owns_chord(&self, tui: &tui::Tui, key_event: KeyEvent) -> bool" };
   { source = "src/app/input_ownership_tests.rs:7"; kind = "fn"; name = "selection_copy_cancels_a_pending_find_editor_chord";
     detail = "async fn selection_copy_cancels_a_pending_find_editor_chord() -> Result<()>" };
   { source = "src/app/input_ownership_tests.rs:59"; kind = "fn"; name = "keypress_inspector_distinguishes_ctrl_alt_c_from_ctrl_c";
@@ -835,8 +763,6 @@ let entries = [
     detail = "fn thread_spawn_source( parent_thread_id: ThreadId, depth: i32, agent_nickname: &str, agent_role: &str, ) -> SessionSource" };
   { source = "src/app/loaded_threads.rs:195"; kind = "fn"; name = "finds_loaded_subagent_tree_for_primary_thread";
     detail = "fn finds_loaded_subagent_tree_for_primary_thread()" };
-  { source = "src/app/misalignment_policy.rs:15"; kind = "fn"; name = "open_misalignment_review";
-    detail = "pub(super) fn open_misalignment_review( &mut self, tui: &mut tui::Tui, review: Arc<MisalignmentReview>, )" };
   { source = "src/app/model_welcome_tests.rs:21"; kind = "fn"; name = "blossom_dots_arrive_before_the_star_stops";
     detail = "fn blossom_dots_arrive_before_the_star_stops()" };
   { source = "src/app/model_welcome_tests.rs:75"; kind = "fn"; name = "settled_welcome_keeps_a_few_lights_moving_even_with_a_draft";
@@ -1047,8 +973,6 @@ let entries = [
     detail = "async fn entering_a_key_for_a_legacy_gateway_prompts_for_its_address()" };
   { source = "src/app/provider/editor_tests.rs:147"; kind = "fn"; name = "cloud_provider_edits_preserve_credentials";
     detail = "fn cloud_provider_edits_preserve_credentials()" };
-  { source = "src/app/provider/fields.rs:37"; kind = "fn"; name = "provider_fields";
-    detail = "pub(super) fn provider_fields(provider: &ModelProviderSummary) -> Vec<(Field, Option<&str>)>" };
   { source = "src/app/provider_tests.rs:30"; kind = "fn"; name = "next_provider_event";
     detail = "async fn next_provider_event(rx: &mut UnboundedReceiver<AppEvent>) -> Event" };
   { source = "src/app/provider_tests.rs:39"; kind = "fn"; name = "loading_survives_initial_attachment_and_refreshes_under_an_overlay";
@@ -1081,8 +1005,6 @@ let entries = [
     detail = "async fn list_opened_before_first_attachment_shows_the_attached_provider() -> Result<()>" };
   { source = "src/app/provider_tests.rs:1065"; kind = "fn"; name = "adding_a_custom_provider_saves_to_the_server_and_preserves_the_default";
     detail = "async fn adding_a_custom_provider_saves_to_the_server_and_preserves_the_default() -> Result<()>" };
-  { source = "src/app/quick_dials.rs:95"; kind = "fn"; name = "restore_quick_dial_editor";
-    detail = "fn restore_quick_dial_editor(&mut self, slot: u8, dial: &Option<QuickDial>)" };
 ]
 
 let entry_count = List.length entries

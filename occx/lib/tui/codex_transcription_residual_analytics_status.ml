@@ -393,10 +393,6 @@ let entries = [
     detail = "pub(super) fn write_test_spritesheet(path: &std::path::Path)" };
   { source = "src/pets/catalog.rs:82"; kind = "static"; name = "TEST_SPRITESHEET";
     detail = "static TEST_SPRITESHEET: LazyLock<Vec<u8>> = LazyLock::new(|| { let image = image::RgbaImage::new(SPRITESHEET_WIDTH, SPRITESHEET_HEIGHT)" };
-  { source = "src/pets/frames.rs:11"; kind = "fn"; name = "prepare_png_frames";
-    detail = "pub(super) fn prepare_png_frames(pet: &Pet, frame_dir: &Path) -> Result<Vec<PathBuf>>" };
-  { source = "src/pets/frames.rs:54"; kind = "fn"; name = "glob_frame_files";
-    detail = "fn glob_frame_files(frame_dir: &Path) -> Result<Vec<PathBuf>>" };
   { source = "src/pets/frames.rs:83"; kind = "fn"; name = "prepare_png_frames_slices_spritesheet_without_external_command";
     detail = "fn prepare_png_frames_slices_spritesheet_without_external_command()" };
   { source = "src/pets/image_protocol.rs:205"; kind = "fn"; name = "kitty_png_transmission_encodes_inline_data";
@@ -571,8 +567,6 @@ let entries = [
     detail = "pub(super) fn compose(cues: [f64; 5]) -> Vec<[f32; 2]>" };
   { source = "src/recap/tools.rs:14"; kind = "fn"; name = "image_succeeded";
     detail = "pub(super) fn image_succeeded( status: &str, image: &GeneratedImageRef, saved_path: Option<&LegacyAppPathString>, ) -> bool" };
-  { source = "src/status/helpers.rs:18"; kind = "fn"; name = "compose_model_display";
-    detail = "pub(crate) fn compose_model_display( model_name: &str, entries: &[(&str, String)], ) -> (String, Vec<String>)" };
   { source = "src/status/helpers.rs:192"; kind = "fn"; name = "test_config";
     detail = "async fn test_config(codex_home: &TempDir, cwd: &TempDir) -> Config" };
   { source = "src/status/helpers.rs:202"; kind = "fn"; name = "plan_type_display_name_remaps_display_labels";
@@ -713,10 +707,6 @@ let entries = [
     detail = "fn next_tick_tracks_the_displayed_clock_through_pauses_and_phase_overrides()" };
   { source = "src/status_indicator_widget/timer_tests.rs:20"; kind = "fn"; name = "pauses_and_resumes_without_counting_wait_time";
     detail = "fn pauses_and_resumes_without_counting_wait_time()" };
-  { source = "src/statusline_provider/descriptor.rs:13"; kind = "struct"; name = "StatuslineProvider";
-    detail = "pub(crate) struct StatuslineProvider { id, title, plugin_label, uri, plugin_id }" };
-  { source = "src/statusline_provider/descriptor.rs:22"; kind = "fn"; name = "from_tool";
-    detail = "pub(super) fn from_tool( server: &McpServerName, plugin_id: Option<&PluginId>, tool: &Tool, ) -> Option<Self>" };
   { source = "src/statusline_provider/discovery_tests.rs:26"; kind = "enum"; name = "Call";
     detail = "enum Call<'a> { Page, Global }" };
   { source = "src/statusline_provider/discovery_tests.rs:116"; kind = "fn"; name = "assert_uri";

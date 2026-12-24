@@ -41,8 +41,6 @@ let entries = [
     detail = "fn decide_begin_buffer_only_triggers_for_pastey_prefixes()" };
   { source = "src/bottom_pane/paste_burst.rs:604"; kind = "fn"; name = "newline_suppression_window_outlives_buffer_flush";
     detail = "fn newline_suppression_window_outlives_buffer_flush()" };
-  { source = "src/bottom_pane/pending_input_preview.rs:280"; kind = "struct"; name = "PendingInputPreviewContent";
-    detail = "pub(super) struct PendingInputPreviewContent<'a>(pub(super) &'a PendingInputPreview); impl Renderable for PendingInputPr { render, desired_height }" };
   { source = "src/bottom_pane/pending_input_preview.rs:302"; kind = "fn"; name = "desired_height_empty";
     detail = "fn desired_height_empty()" };
   { source = "src/bottom_pane/pending_input_preview.rs:308"; kind = "fn"; name = "oversized_preview_urls_keep_complete_destinations";
@@ -69,10 +67,6 @@ let entries = [
     detail = "fn render_pending_steers_above_queued_messages()" };
   { source = "src/bottom_pane/pending_input_preview.rs:517"; kind = "fn"; name = "render_multiline_pending_steer_uses_single_prefix_and_truncates";
     detail = "fn render_multiline_pending_steer_uses_single_prefix_and_truncates()" };
-  { source = "src/bottom_pane/pending_thread_approvals.rs:12"; kind = "struct"; name = "PendingThreadApprovals";
-    detail = "pub(crate) struct PendingThreadApprovals { threads }" };
-  { source = "src/bottom_pane/pending_thread_approvals.rs:23"; kind = "fn"; name = "set_threads";
-    detail = "pub(crate) fn set_threads(&mut self, threads: Vec<String>) -> bool" };
   { source = "src/bottom_pane/pending_thread_approvals.rs:93"; kind = "fn"; name = "snapshot_rows";
     detail = "fn snapshot_rows(widget: &PendingThreadApprovals, width: u16) -> String" };
   { source = "src/bottom_pane/pending_thread_approvals.rs:109"; kind = "fn"; name = "desired_height_empty";
@@ -91,8 +85,6 @@ let entries = [
     detail = "fn selection_replaces_malformed_history()" };
   { source = "src/bottom_pane/picker_usage_tests.rs:86"; kind = "fn"; name = "contended_lock_does_not_prevent_later_selections";
     detail = "fn contended_lock_does_not_prevent_later_selections()" };
-  { source = "src/bottom_pane/popup_consts.rs:42"; kind = "fn"; name = "accept_cancel_hint_line";
-    detail = "pub(crate) fn accept_cancel_hint_line( accept: Option<ShortcutHint>, accept_label: &'static str, cancel: Option<ShortcutHint>, cancel_label: &'static str, ) -> Line<'static>" };
   { source = "src/bottom_pane/questions_tests.rs:8"; kind = "fn"; name = "preview_pane";
     detail = "fn preview_pane(questions: &[AsyncUserInputQuestion]) -> BottomPane" };
   { source = "src/bottom_pane/questions_tests.rs:16"; kind = "fn"; name = "questions_flush_buffered_typing_and_record_activity";
@@ -107,8 +99,6 @@ let entries = [
     detail = "fn question_preview_is_a_bounded_markdown_summary()" };
   { source = "src/bottom_pane/questions_tests.rs:222"; kind = "fn"; name = "short_question_panes_preserve_activity_before_spacing";
     detail = "fn short_question_panes_preserve_activity_before_spacing()" };
-  { source = "src/bottom_pane/request_user_input/mod.rs:1503"; kind = "fn"; name = "try_consume_user_input_request";
-    detail = "fn try_consume_user_input_request( &mut self, request: UserInputRequest, ) -> Option<UserInputRequest>" };
   { source = "src/bottom_pane/request_user_input/mod.rs:1544"; kind = "fn"; name = "expect_interrupt_only";
     detail = "fn expect_interrupt_only(rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>)" };
   { source = "src/bottom_pane/request_user_input/mod.rs:1556"; kind = "fn"; name = "question_with_options";
@@ -285,8 +275,6 @@ let entries = [
     detail = "fn request_user_input_unanswered_confirmation_snapshot()" };
   { source = "src/bottom_pane/request_user_input/mod.rs:3975"; kind = "fn"; name = "options_scroll_while_editing_notes";
     detail = "fn options_scroll_while_editing_notes()" };
-  { source = "src/bottom_pane/request_user_input/paging.rs:101"; kind = "fn"; name = "paging_keys";
-    detail = "fn paging_keys(keymap: &RuntimeKeymap) -> [Option<KeyBinding>; 2]" };
   { source = "src/bottom_pane/request_user_input/render_tests.rs:12"; kind = "fn"; name = "halfwidth_sound_marks_are_truncated_at_a_grapheme_boundary";
     detail = "fn halfwidth_sound_marks_are_truncated_at_a_grapheme_boundary()" };
   { source = "src/bottom_pane/request_user_input/render_tests.rs:22"; kind = "fn"; name = "halfwidth_sound_marks_are_truncated_and_rendered_at_a_grapheme_boundary";
@@ -319,10 +307,6 @@ let entries = [
     detail = "fn wrap_navigation_and_visibility()" };
   { source = "src/bottom_pane/scroll_state.rs:229"; kind = "fn"; name = "page_and_jump_navigation_clamps";
     detail = "fn page_and_jump_navigation_clamps()" };
-  { source = "src/bottom_pane/selection_picker_layout.rs:9"; kind = "struct"; name = "PickerLayoutSizes";
-    detail = "pub(super) struct PickerLayoutSizes { header, header_gap, tabs, search, rows, side }" };
-  { source = "src/bottom_pane/selection_picker_layout.rs:18"; kind = "fn"; name = "picker_areas";
-    detail = "pub(super) fn picker_areas(area: Rect, sizes: PickerLayoutSizes) -> [Rect; 10]" };
   { source = "src/bottom_pane/selection_picker_tests.rs:44"; kind = "fn"; name = "render_browser";
     detail = "fn render_browser(view: &ListSelectionView, width: u16, height: u16) -> (String, Buffer)" };
   { source = "src/bottom_pane/selection_picker_tests.rs:62"; kind = "fn"; name = "shared_menu_presentation_at_wide_and_narrow_sizes";

@@ -15,10 +15,6 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/bottom_pane/unified_exec_footer.rs:17"; kind = "struct"; name = "UnifiedExecFooter";
-    detail = "pub(crate) struct UnifiedExecFooter { processes }" };
-  { source = "src/bottom_pane/unified_exec_footer.rs:28"; kind = "fn"; name = "set_processes";
-    detail = "pub(crate) fn set_processes(&mut self, processes: Vec<String>) -> bool" };
   { source = "src/bottom_pane/unified_exec_footer.rs:91"; kind = "fn"; name = "desired_height_empty";
     detail = "fn desired_height_empty()" };
   { source = "src/bottom_pane/unified_exec_footer.rs:97"; kind = "fn"; name = "render_more_sessions";
@@ -61,12 +57,6 @@ let entries = [
     detail = "fn waveform_preserves_real_sample_order_width_and_channel_colors()" };
   { source = "src/bottom_pane/voice_strip_tests.rs:141"; kind = "fn"; name = "voice_controls_follow_configured_mute_binding_and_unbinding";
     detail = "fn voice_controls_follow_configured_mute_binding_and_unbinding()" };
-  { source = "src/bottom_pane/warnings_view.rs:68"; kind = "fn"; name = "set_keymap";
-    detail = "pub(super) fn set_keymap(&mut self, keymap: &RuntimeKeymap)" };
-  { source = "src/bottom_pane/warnings_view.rs:95"; kind = "fn"; name = "scroll_mouse";
-    detail = "pub(crate) fn scroll_mouse(&self, event: MouseEvent) -> bool" };
-  { source = "src/bottom_pane/warnings_view_render.rs:17"; kind = "const"; name = "WARNING_PANEL_CONTENT_ROWS";
-    detail = "const WARNING_PANEL_CONTENT_ROWS: u16 = 10" };
   { source = "src/bottom_pane/warnings_view_tests.rs:53"; kind = "fn"; name = "warning_pages_copy_only_the_current_diagnostic";
     detail = "fn warning_pages_copy_only_the_current_diagnostic()" };
   { source = "src/bottom_pane/warnings_view_tests.rs:76"; kind = "fn"; name = "warning_pages_wrap_and_scroll_long_diagnostics";

@@ -15,10 +15,6 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/bottom_pane/action_required_title.rs:3"; kind = "const"; name = "ACTION_REQUIRED_PREVIEW_PREFIX";
-    detail = "pub(crate) const ACTION_REQUIRED_PREVIEW_PREFIX: &str = \"[ ! ] Action Required\"" };
-  { source = "src/bottom_pane/action_required_title.rs:5"; kind = "fn"; name = "build_action_required_title_text";
-    detail = "pub(crate) fn build_action_required_title_text<I, F>( prefix: &str, items: I, excluded_items: &[TerminalTitleItem], mut value_for: F, ) -> String where I: IntoIterator<Item = TerminalTitleItem>, F: FnMut(TerminalTitleIte" };
   { source = "src/bottom_pane/app_link_view.rs:950"; kind = "fn"; name = "suggestion_target";
     detail = "fn suggestion_target() -> AppLinkElicitationTarget" };
   { source = "src/bottom_pane/app_link_view.rs:959"; kind = "fn"; name = "generic_url_target";
@@ -71,8 +67,6 @@ let entries = [
     detail = "fn generic_url_elicitation_snapshot()" };
   { source = "src/bottom_pane/app_link_view.rs:1771"; kind = "fn"; name = "generic_url_elicitation_confirmation_snapshot";
     detail = "fn generic_url_elicitation_confirmation_snapshot()" };
-  { source = "src/bottom_pane/apply_patch_header.rs:10"; kind = "fn"; name = "build_header";
-    detail = "pub(super) fn build_header(request: &ApplyPatchApprovalRequest) -> Box<dyn Renderable>" };
   { source = "src/bottom_pane/approval_overlay.rs:1193"; kind = "fn"; name = "absolute_path";
     detail = "fn absolute_path(path: &str) -> AbsolutePathBuf" };
   { source = "src/bottom_pane/approval_overlay.rs:1197"; kind = "fn"; name = "render_overlay_lines";
@@ -165,8 +159,6 @@ let entries = [
     detail = "fn enter_sets_last_selected_index_without_dismissing()" };
   { source = "src/bottom_pane/approval_overlay/clipping_tests.rs:8"; kind = "fn"; name = "clipped_exec_approval_opens_the_complete_command";
     detail = "fn clipped_exec_approval_opens_the_complete_command()" };
-  { source = "src/bottom_pane/async_questions/render.rs:199"; kind = "fn"; name = "option_tip";
-    detail = "pub(super) fn option_tip(&self) -> Span<'static>" };
   { source = "src/bottom_pane/async_questions/state_tests.rs:31"; kind = "fn"; name = "completed_requests_keep_large_pastes_and_confirmed_choices_but_drop_untouched_requests";
     detail = "fn completed_requests_keep_large_pastes_and_confirmed_choices_but_drop_untouched_requests()" };
   { source = "src/bottom_pane/async_questions/state_tests.rs:69"; kind = "fn"; name = "replay_preserves_drafts_and_does_not_reopen_handled_questions";

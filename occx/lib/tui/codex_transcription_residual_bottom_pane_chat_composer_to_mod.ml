@@ -415,8 +415,6 @@ let entries = [
     detail = "fn buffer_text(buffer: &Buffer) -> String" };
   { source = "src/bottom_pane/experimental_features_view_tests.rs:269"; kind = "fn"; name = "snapshot_view";
     detail = "fn snapshot_view(name: &str, view: &ExperimentalFeaturesView)" };
-  { source = "src/bottom_pane/feedback_note_view.rs:42"; kind = "const"; name = "FEEDBACK_POLICY_URL";
-    detail = "const FEEDBACK_POLICY_URL: &str = \"https://help.openai.com/en/articles/5722486-how-your-data-is-used-to-improve-model-performance\"" };
   { source = "src/bottom_pane/feedback_note_view_tests.rs:13"; kind = "fn"; name = "render_buffer";
     detail = "fn render_buffer(area: Rect, buf: &Buffer) -> String" };
   { source = "src/bottom_pane/feedback_note_view_tests.rs:38"; kind = "fn"; name = "make_view";
@@ -493,8 +491,6 @@ let entries = [
     detail = "fn footer_snapshots()" };
   { source = "src/bottom_pane/footer.rs:1704"; kind = "fn"; name = "footer_status_line_truncates_to_keep_mode_indicator";
     detail = "fn footer_status_line_truncates_to_keep_mode_indicator()" };
-  { source = "src/bottom_pane/hook_status.rs:13"; kind = "struct"; name = "HookStatus";
-    detail = "pub(super) struct HookStatus<'a> { message, animations_enabled }" };
   { source = "src/bottom_pane/hooks_browser_render_tests.rs:24"; kind = "fn"; name = "wide_titles_preserve_reverse_video_selection_and_dim_index";
     detail = "fn wide_titles_preserve_reverse_video_selection_and_dim_index()" };
   { source = "src/bottom_pane/hooks_browser_render_tests.rs:57"; kind = "fn"; name = "wrapped_hook_command_preserves_the_complete_url_destination";

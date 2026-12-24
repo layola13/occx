@@ -225,10 +225,6 @@ let entries = [
     detail = "async fn theme_warning_uses_final_config() -> std::io::Result<()>" };
   { source = "src/line_truncation_tests.rs:7"; kind = "fn"; name = "halfwidth_sound_marks_stay_with_their_grapheme_when_truncated";
     detail = "fn halfwidth_sound_marks_stay_with_their_grapheme_when_truncated()" };
-  { source = "src/live_call.rs:11"; kind = "const"; name = "MODEL";
-    detail = "pub(super) const MODEL: &str = \"gpt-live-1.1-codex\"" };
-  { source = "src/live_call.rs:13"; kind = "struct"; name = "LiveCall";
-    detail = "pub(crate) struct LiveCall { gateway, bootstrap }" };
   { source = "src/live_wrap.rs:201"; kind = "fn"; name = "rows_do_not_exceed_width_ascii";
     detail = "fn rows_do_not_exceed_width_ascii()" };
   { source = "src/live_wrap.rs:221"; kind = "fn"; name = "rows_do_not_exceed_width_emoji_cjk";
@@ -241,10 +237,6 @@ let entries = [
     detail = "fn newline_splits_rows()" };
   { source = "src/live_wrap.rs:283"; kind = "fn"; name = "rewrap_on_width_change";
     detail = "fn rewrap_on_width_change()" };
-  { source = "src/local_chatgpt_auth.rs:11"; kind = "struct"; name = "LocalChatgptAuth";
-    detail = "pub(crate) struct LocalChatgptAuth { access_token, chatgpt_account_id, chatgpt_plan_type }" };
-  { source = "src/local_chatgpt_auth.rs:17"; kind = "fn"; name = "load_local_chatgpt_auth";
-    detail = "pub(crate) fn load_local_chatgpt_auth( codex_home: &Path, auth_credentials_store_mode: AuthCredentialsStoreMode, forced_chatgpt_workspace_id: Option<&[String]>, ) -> Result<LocalChatgptAuth, String>" };
   { source = "src/local_chatgpt_auth.rs:77"; kind = "fn"; name = "fake_jwt";
     detail = "fn fake_jwt(email: &str, account_id: &str, plan_type: &str) -> String" };
   { source = "src/local_chatgpt_auth.rs:102"; kind = "fn"; name = "write_chatgpt_auth";
@@ -275,10 +267,6 @@ let entries = [
     detail = "async fn local_writes_preserve_selected_user_file_and_home_destinations() -> anyhow::Result<()>" };
   { source = "src/local_settings_tests.rs:598"; kind = "fn"; name = "screen_reader_default_yields_to_preferences_on_reload";
     detail = "async fn screen_reader_default_yields_to_preferences_on_reload() -> anyhow::Result<()>" };
-  { source = "src/main.rs:16"; kind = "struct"; name = "TopCli";
-    detail = "struct TopCli { config_overrides, inner }" };
-  { source = "src/managed_new_thread_defaults.rs:8"; kind = "fn"; name = "apply_managed_new_thread_defaults";
-    detail = "pub(crate) fn apply_managed_new_thread_defaults( config: &mut Config, defaults: Option<&NewThreadModelDefaults>, cli_kv_overrides: &[(String, TomlValue)], harness_overrides: &ConfigOverrides, )" };
   { source = "src/managed_new_thread_defaults_tests.rs:10"; kind = "fn"; name = "test_config";
     detail = "async fn test_config() -> (tempfile::TempDir, Config)" };
   { source = "src/managed_new_thread_defaults_tests.rs:29"; kind = "fn"; name = "applies_managed_defaults_to_a_new_thread_config";
@@ -295,8 +283,6 @@ let entries = [
     detail = "async fn managed_defaults_win_when_a_project_setting_shadows_the_selected_profile()" };
   { source = "src/managed_worktree_model_tests.rs:13"; kind = "fn"; name = "model_call";
     detail = "async fn model_call( server: &mut crate::app_server_session::AppServerSession, model: &wiremock::MockServer, thread: &str, tool: &str, arguments: Value, ) -> color_eyre::Result<(Value, Vec<responses::ResponsesRequest>, u" };
-  { source = "src/managed_worktree_tools.rs:60"; kind = "struct"; name = "StatusArguments";
-    detail = "struct StatusArguments { operation_id }" };
   { source = "src/managed_worktree_tools_tests.rs:42"; kind = "fn"; name = "start_server";
     detail = "async fn start_server( config: &Config, ) -> color_eyre::Result<crate::app_server_session::AppServerSession>" };
   { source = "src/managed_worktree_tools_tests.rs:61"; kind = "fn"; name = "creation_attaches_to_original_task_and_survives_service_restart";
@@ -827,16 +813,10 @@ let entries = [
     detail = "fn static_overlay_wraps_long_lines()" };
   { source = "src/pager_overlay.rs:606"; kind = "fn"; name = "pager_view_content_height_counts_renderables";
     detail = "fn pager_view_content_height_counts_renderables()" };
-  { source = "src/permission_discovery.rs:168"; kind = "fn"; name = "discovery_error";
-    detail = "fn discovery_error(error: TypedRequestError) -> String" };
   { source = "src/permission_discovery_tests.rs:11"; kind = "fn"; name = "discovery_preserves_config_scope_and_bounds_server_requests";
     detail = "async fn discovery_preserves_config_scope_and_bounds_server_requests()" };
   { source = "src/permission_discovery_tests.rs:187"; kind = "fn"; name = "cloud_discovery_reports_server_selected_permissions_without_sending_requests";
     detail = "async fn cloud_discovery_reports_server_selected_permissions_without_sending_requests()" };
-  { source = "src/reactive.rs:22"; kind = "const"; name = "RETAINED_READS";
-    detail = "const RETAINED_READS: usize = 8" };
-  { source = "src/reactive.rs:23"; kind = "const"; name = "FRESH_FOR";
-    detail = "const FRESH_FOR: Duration = Duration::from_secs(15)" };
   { source = "src/reactive_tests.rs:8"; kind = "fn"; name = "bindings_share_work_and_keep_the_last_value_on_refresh_failure";
     detail = "async fn bindings_share_work_and_keep_the_last_value_on_refresh_failure()" };
   { source = "src/reactive_tests.rs:27"; kind = "fn"; name = "clearing_detaches_old_results_and_changing_input_cancels_orphaned_reads";

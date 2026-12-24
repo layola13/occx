@@ -5225,3 +5225,93 @@ static 22, trait 1.  ococ overlap registered only
 (tui_input/tui_dialog/tui_message/mini shapes named in
 module headers); no replacement.  Only occx/lib/tui/
 files changed.
+
+### Body-implementation round fifteen (tui line, 2026-12-24)
+
+Completeness deepening round fourteen: 307 more registered
+declarations moved to semantic 1:1 bodies -- every remaining
+main-path true non-test declaration (the 1- and
+2-declaration files across app/bottom_pane/chatwidget/root/
+app_server_session/dot/markdown_render/streaming/render/
+terminal_capabilities/history_cell/transcript_view, plus
+terminal_probe.rs 7, custom_terminal.rs 6,
+markdown_render/preferences.rs 6 and backend_banners.rs 4;
+the decorative analytics/recap/empty-state clusters and
+inline-test declarations stay registered); registry entries
+removed, residual 8,928 -> 8,621 of 25,710 (12,060
+name-present before + 5,029 body + 8,621 residual).  New
+modules (semantic names, each <= 2000 lines, 3,313 lines
+total):
+
+- codex_pets_status_agents_dots_surface (pets frames,
+  status helpers, statusline provider descriptor, account
+  status, agent consolidation, agents overview
+  archive/grouping/selection, backend banner fallback,
+  clipboard, cloud open/rows, dots directory/panel/reply
+  history; 32).
+- codex_app_submission_sidebar_startup_surface (empty-state
+  policy, experimental features, feedback upload, footer
+  selection, select mode, misalignment review, provider
+  fields, user-turn submission, verification errors,
+  reconnect, remote control, sidebar close/documents/
+  visibility, startup bootstrap, status-line settings,
+  task agents; 37).
+- codex_bottom_chatwidget_goal_permission_surface
+  (action-required title, apply-patch header, async-question
+  tip, pending approvals/input, popup hints, request-user-
+  input paging, picker layout, unified-exec footer,
+  warnings view, completion cell, connector mentions, copy
+  picker, gateway notice, goal status, Luna reserve popup,
+  permission shortcuts, remote marketplace sections; 31).
+- codex_chatwidget_statusline_keymap_trust_surface (quick
+  dials, rate-limit thresholds, recap loading, reset
+  credits, review/session header, settings popups,
+  statusline account/usage, thread-usage delays, TUI mode
+  picker, prompt navigation, clipboard paste, config panel,
+  vim navigation/search keymaps, keymap capture, directory
+  trust; 34).
+- codex_root_approval_terminal_tools_surface (approval
+  conversions, auto-review denials, backend banners/id,
+  clock format, custom terminal accessors, delegation
+  tools, dynamic-tools truncation, exec command quoting,
+  experimental fetch, gateway notice, hooks RPC, image
+  decode, live call, local ChatGPT auth, TopCli; 35).
+- codex_root_startup_thread_usage_surface (managed
+  defaults, permission discovery error, reactive bounds,
+  Narrator/session, security setup, session logs, sidebar
+  file/image, slash settings, startup draft
+  handoff/input/layout/preflight/presentation, statusline
+  metrics, terminal title/visualization instructions; 33).
+- codex_root_selection_session_server_surface (text
+  selection, thread color FNV-1a, token usage, transcript
+  mode, daemon update args, version cache, user prompt,
+  vim search ranges, cloud fork, Daybreak compat, network
+  policy, thread discovery, web-search override, migration
+  render, IDE stream, pager scrolling, Windows session
+  lock/sleep; 33).
+- codex_dot_markdown_streaming_notify_surface (dot typing/
+  automation labels, markdown copy blocks, inline
+  directives, math/mermaid, rendering/document-links
+  preferences, bare-link styling, streaming fence/queue,
+  ui-tree cache/trace, notifications, reactive task,
+  streaming highlighter; 32).
+- codex_render_terminal_history_transcript_surface (line
+  utils, insets, model themes, chooser/file windows,
+  ambiguous-width cursor probe, terminal probe OSC parsing,
+  tmux clipboard target, event source, notification
+  preview, SGR style prefixes, history approval/message/
+  patch/session cells, activity folding, transcript
+  follow control/image cache/prompt header/logical lines/
+  turn tip; 40).
+
+Host effects are explicit state records, hooks and ordered
+effect lists; guard order, wording, constants and state
+transitions follow upstream.  selftest +9 body checks, 392
+checks ok.  Remaining residual by kind: fn 8,326, const
+128, struct 66, enum 27, mod 49, type 8, static 17, trait
+0 -- of which the true non-test remainder is the decorative
+analytics/recap/empty-state clusters; the rest is inline
+tests.  ococ overlap registered only (mini/tui_input/
+tui_dialog/tui_message/tui_notty/permission shapes named in
+module headers); no replacement.  Only occx/lib/tui/ files
+changed; not committed, not pushed.

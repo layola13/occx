@@ -15,16 +15,10 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/app_server_session/cloud_fork.rs:16"; kind = "fn"; name = "fork_cloud_thread";
-    detail = "pub(super) async fn fork_cloud_thread( &mut self, local_settings: &LocalSettings, config: Config, parent: ThreadId, last_turn_id: Option<String>, ) -> Result<AppServerStartedThread>" };
   { source = "src/app_server_session/cloud_project_tests.rs:6"; kind = "fn"; name = "cloud_starts_use_each_requests_host_project_without_caching";
     detail = "async fn cloud_starts_use_each_requests_host_project_without_caching()" };
   { source = "src/app_server_session/collaboration_catalog_tests.rs:17"; kind = "fn"; name = "collaboration_catalog_is_optional_and_refetched_on_bootstrap";
     detail = "async fn collaboration_catalog_is_optional_and_refetched_on_bootstrap() -> Result<()>" };
-  { source = "src/app_server_session/daybreak_api_key_compat.rs:20"; kind = "fn"; name = "constrain_api_key_models";
-    detail = "pub(crate) fn constrain_api_key_models( &self, config: &Config, thread_id: Option<ThreadId>, requirements: Option<&ConfigRequirements>, mut models: Vec<ModelPreset>, ) -> impl Future<Output = Vec<ModelPreset>> + Send + '" };
-  { source = "src/app_server_session/events.rs:7"; kind = "struct"; name = "AppServerSessionEvent";
-    detail = "pub(crate) struct AppServerSessionEvent { backend_id, event }" };
   { source = "src/app_server_session/external_agent_config_tests.rs:17"; kind = "fn"; name = "external_agent_config_migration_over_shared_transport";
     detail = "async fn external_agent_config_migration_over_shared_transport() -> Result<()>" };
   { source = "src/app_server_session/fs.rs:516"; kind = "mod"; name = "preview_tests";
@@ -37,8 +31,6 @@ let entries = [
     detail = "async fn remote_preview_validates_workspace_text_and_file_size() -> Result<()>" };
   { source = "src/app_server_session/fs_preview_tests.rs:272"; kind = "fn"; name = "windows_preview_pins_outlive_the_ui_timeout";
     detail = "async fn windows_preview_pins_outlive_the_ui_timeout() -> Result<()>" };
-  { source = "src/app_server_session/history.rs:43"; kind = "struct"; name = "IncompleteExport";
-    detail = "pub(crate) struct IncompleteExport; #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub(crate) enum HistoryHydrationScope<' { Initial, PreparedCloud, VisibleCloud, CloudRecovery, anchor, streamed_turns, known_items, require" };
   { source = "src/app_server_session/history_tests.rs:10"; kind = "fn"; name = "cloud_history_overlaps_initial_pages_only_during_prepared_navigation";
     detail = "async fn cloud_history_overlaps_initial_pages_only_during_prepared_navigation() -> color_eyre::Result<()>" };
   { source = "src/app_server_session/history_tests.rs:121"; kind = "fn"; name = "cloud_history_surfaces_item_error_when_scope_closes_between_polls";
@@ -63,10 +55,6 @@ let entries = [
     detail = "async fn legacy_servers_and_failed_discovery_keep_the_startup_catalog_unscoped()" };
   { source = "src/app_server_session/models_tests.rs:459"; kind = "fn"; name = "account_update_invalidates_all_providers_including_request_views";
     detail = "async fn account_update_invalidates_all_providers_including_request_views()" };
-  { source = "src/app_server_session/network_policy.rs:39"; kind = "fn"; name = "local_destinations";
-    detail = "fn local_destinations(rules: Option<&ApplicationRequirementsToml>) -> DestinationPolicy" };
-  { source = "src/app_server_session/network_policy.rs:131"; kind = "fn"; name = "update_local_network_policy";
-    detail = "pub(crate) async fn update_local_network_policy( &mut self, rules: Option<&ApplicationRequirementsToml>, )" };
   { source = "src/app_server_session/network_policy_tests.rs:13"; kind = "fn"; name = "shared_clients_observe_server_rules_and_revocation";
     detail = "async fn shared_clients_observe_server_rules_and_revocation()" };
   { source = "src/app_server_session/network_policy_tests.rs:86"; kind = "fn"; name = "missing_application_rules_do_not_grant_access";
@@ -107,14 +95,8 @@ let entries = [
     detail = "async fn rollout_maintenance_contention_disables_cached_legacy_resume_shortcut() -> Result<()>" };
   { source = "src/app_server_session/rollout_history_tests.rs:432"; kind = "fn"; name = "stale_legacy_history_mode_is_revalidated_before_resume";
     detail = "async fn stale_legacy_history_mode_is_revalidated_before_resume() -> Result<()>" };
-  { source = "src/app_server_session/thread_list.rs:9"; kind = "fn"; name = "discovery_originators";
-    detail = "pub(crate) fn discovery_originators(handle: &AppServerRequestHandle) -> Option<Vec<String>>" };
-  { source = "src/app_server_session/thread_list.rs:15"; kind = "fn"; name = "discover_threads";
-    detail = "pub(crate) async fn discover_threads( &mut self, mut params: ThreadListParams, ) -> Result<ThreadListResponse>" };
   { source = "src/app_server_session/thread_list_tests.rs:13"; kind = "fn"; name = "thread_list_preserves_filters_and_retries_only_legacy_cwd_errors";
     detail = "async fn thread_list_preserves_filters_and_retries_only_legacy_cwd_errors() -> Result<()>" };
-  { source = "src/app_server_session/web_search.rs:9"; kind = "fn"; name = "apply_launch_override";
-    detail = "pub(super) fn apply_launch_override( enabled: &codex_features::Features, thread_params_mode: ThreadParamsMode, effective: &toml::Value, origins: &HashMap<String, ConfigLayerMetadata>, overrides: &mut HashMap<String, serd" };
   { source = "src/app_server_session/web_search_tests.rs:9"; kind = "fn"; name = "request_overrides";
     detail = "fn request_overrides( config: &crate::legacy_core::config::Config, mode: ThreadParamsMode, ) -> Option<std::collections::HashMap<String, serde_json::Value>>" };
   { source = "src/app_server_session/web_search_tests.rs:23"; kind = "fn"; name = "search_overrides_respect_launch_origins";
@@ -193,8 +175,6 @@ let entries = [
     detail = "fn numeric_shortcuts_choose_actions()" };
   { source = "src/external_agent_config_migration/mod.rs:1151"; kind = "fn"; name = "summary_does_not_toggle_selection";
     detail = "fn summary_does_not_toggle_selection()" };
-  { source = "src/external_agent_config_migration/render.rs:22"; kind = "fn"; name = "render_items";
-    detail = "fn render_items(&self, area: Rect, buf: &mut Buffer)" };
   { source = "src/external_agent_config_migration/source_tests.rs:9"; kind = "fn"; name = "new_screen";
     detail = "fn new_screen() -> ExternalAgentConfigSourceScreen" };
   { source = "src/external_agent_config_migration/source_tests.rs:17"; kind = "fn"; name = "external_agent_config_source_prompt_snapshot";
@@ -203,10 +183,6 @@ let entries = [
     detail = "fn external_agent_config_source_prompt_selects_highlighted_source()" };
   { source = "src/external_agent_config_migration/source_tests.rs:39"; kind = "fn"; name = "external_agent_config_source_prompt_can_cancel";
     detail = "fn external_agent_config_source_prompt_can_cancel()" };
-  { source = "src/ide_context/ipc.rs:136"; kind = "type"; name = "IdeContextStream";
-    detail = "type IdeContextStream = UnixDeadlineStream" };
-  { source = "src/ide_context/ipc.rs:139"; kind = "type"; name = "IdeContextStream";
-    detail = "type IdeContextStream = super::windows_pipe::WindowsPipeStream" };
   { source = "src/ide_context/prompt.rs:139"; kind = "fn"; name = "async_question_reply_stays_recognizable_with_ide_context";
     detail = "fn async_question_reply_stays_recognizable_with_ide_context()" };
   { source = "src/ide_context/prompt.rs:186"; kind = "fn"; name = "render_prompt_context_matches_app_format";
@@ -223,8 +199,6 @@ let entries = [
     detail = "fn render_prompt_context_omits_excess_open_tabs()" };
   { source = "src/ide_context/windows_pipe_tests.rs:19"; kind = "fn"; name = "pipe_server_cannot_impersonate_client";
     detail = "fn pipe_server_cannot_impersonate_client()" };
-  { source = "src/pager_overlay/scrolling.rs:8"; kind = "fn"; name = "render_offset_content";
-    detail = "pub(super) fn render_offset_content( area: Rect, buf: &mut Buffer, renderable: &dyn Renderable, scroll_offset: u16, ) -> u16" };
   { source = "src/pager_overlay/scrolling_tests.rs:18"; kind = "fn"; name = "scrolled_static_renderables_match_clipped_buffer_slices";
     detail = "fn scrolled_static_renderables_match_clipped_buffer_slices()" };
   { source = "src/pager_overlay/scrolling_tests.rs:72"; kind = "fn"; name = "fallback_handles_offsets_near_maximum_height";
@@ -349,8 +323,6 @@ let entries = [
     detail = "async fn queued_partial_page_from_previous_listing_is_ignored()" };
   { source = "src/session_lock/macos_tests.rs:7"; kind = "fn"; name = "screen_saver_stops_voice_when_its_password_grace_period_expires";
     detail = "fn screen_saver_stops_voice_when_its_password_grace_period_expires()" };
-  { source = "src/session_lock/windows.rs:12"; kind = "fn"; name = "is_locked";
-    detail = "pub(super) fn is_locked() -> anyhow::Result<bool>" };
   { source = "src/session_logs/files_tests.rs:8"; kind = "fn"; name = "cleanup_uses_last_activity_for_both_files_in_each_run";
     detail = "fn cleanup_uses_last_activity_for_both_files_in_each_run() -> io::Result<()>" };
   { source = "src/session_logs/files_tests.rs:38"; kind = "fn"; name = "failed_rotation_keeps_both_files";
@@ -373,8 +345,6 @@ let entries = [
     detail = "async fn power_changes_latch_only_the_first_sleep_in_the_current_call()" };
   { source = "src/system_sleep/macos_tests.rs:30"; kind = "fn"; name = "stopped_tui_can_reconcile_sleep_before_a_queued_wakeup";
     detail = "fn stopped_tui_can_reconcile_sleep_before_a_queued_wakeup()" };
-  { source = "src/system_sleep/windows.rs:12"; kind = "struct"; name = "SystemSleepMonitor";
-    detail = "pub(crate) struct SystemSleepMonitor { registration, _sender }" };
   { source = "tests/manager_dependency_regression.rs:6"; kind = "fn"; name = "rust_sources_under";
     detail = "fn rust_sources_under(dir: &Path) -> Vec<PathBuf>" };
   { source = "tests/manager_dependency_regression.rs:23"; kind = "fn"; name = "tui_runtime_source_does_not_depend_on_manager_escape_hatches";

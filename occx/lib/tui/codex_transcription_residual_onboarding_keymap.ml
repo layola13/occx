@@ -15,8 +15,6 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/app_backtrack/prompt_navigation.rs:11"; kind = "fn"; name = "prompt_navigation_footer";
-    detail = "pub(crate) fn prompt_navigation_footer(&self, width: u16) -> Option<TranscriptFooter>" };
   { source = "src/clipboard_copy/routing_tests.rs:16"; kind = "fn"; name = "local_tmux_preserves_native_html_when_terminal_silently_rejects_copy";
     detail = "fn local_tmux_preserves_native_html_when_terminal_silently_rejects_copy()" };
   { source = "src/clipboard_copy/routing_tests.rs:47"; kind = "fn"; name = "copy_uses_osc52_when_tmux_fails_even_if_native_copy_succeeds";
@@ -71,24 +69,14 @@ let entries = [
     detail = "fn latest_primary_is_published_before_read_but_does_not_preempt_explicit_copy()" };
   { source = "src/clipboard_copy/worker_tests.rs:820"; kind = "fn"; name = "cancelling_owners_after_poll_drops_deferred_work_without_releasing_worker_early";
     detail = "fn cancelling_owners_after_poll_drops_deferred_work_without_releasing_worker_early()" };
-  { source = "src/clipboard_copy/wsl.rs:98"; kind = "fn"; name = "write_writer";
-    detail = "async fn write_writer( command: tokio::process::Command, text: &str, deadline: Instant, name: &str, ) -> Result<(), String>" };
   { source = "src/clipboard_copy/wsl_tests.rs:9"; kind = "fn"; name = "installed_adapter_receives_compatible_command_and_never_copies_expired_work";
     detail = "async fn installed_adapter_receives_compatible_command_and_never_copies_expired_work()" };
   { source = "src/clipboard_copy/wsl_tests.rs:79"; kind = "fn"; name = "stalled_input_and_stalled_exit_are_reaped_before_returning";
     detail = "async fn stalled_input_and_stalled_exit_are_reaped_before_returning()" };
-  { source = "src/clipboard_paste/image_job.rs:15"; kind = "const"; name = "TIMEOUT";
-    detail = "const TIMEOUT: Duration = Duration::from_secs(/*secs*/ 5)" };
-  { source = "src/clipboard_paste/macos.rs:20"; kind = "fn"; name = "clipboard_image";
-    detail = "pub(super) fn clipboard_image() -> Option<DynamicImage>" };
-  { source = "src/clipboard_paste/macos.rs:53"; kind = "fn"; name = "decode_representation";
-    detail = "fn decode_representation( item: &NSPasteboardItem, ty: &NSString, format: ImageFormat, ) -> Option<DynamicImage>" };
   { source = "src/clipboard_paste/macos_tests.rs:24"; kind = "fn"; name = "tiff_item_precedes_later_png";
     detail = "fn tiff_item_precedes_later_png()" };
   { source = "src/clipboard_paste/macos_tests.rs:35"; kind = "fn"; name = "jpeg_item_precedes_later_png";
     detail = "fn jpeg_item_precedes_later_png()" };
-  { source = "src/clipboard_paste/text.rs:110"; kind = "fn"; name = "start_windows_reader";
-    detail = "fn start_windows_reader( runtime: &tokio::runtime::Runtime, ) -> Result<tokio::process::Child, String>" };
   { source = "src/clipboard_paste/text_tests.rs:6"; kind = "fn"; name = "text_preserves_whitespace_and_rejects_late_or_oversized_reads";
     detail = "fn text_preserves_whitespace_and_rejects_late_or_oversized_reads()" };
   { source = "src/clipboard_paste/text_tests.rs:18"; kind = "fn"; name = "command_drains_large_output_and_bounds_waiting";
@@ -133,12 +121,6 @@ let entries = [
     detail = "fn config_panel_wraps_complete_save_error()" };
   { source = "src/config_panel/config_panel_tests.rs:565"; kind = "fn"; name = "editor_handoff_blocks_input_until_acknowledged";
     detail = "fn editor_handoff_blocks_input_until_acknowledged()" };
-  { source = "src/config_panel/mod.rs:40"; kind = "const"; name = "RIGHT_CLICK_PASTE_DESCRIPTION";
-    detail = "const RIGHT_CLICK_PASTE_DESCRIPTION: &str = \"Paste when nothing is selected, with Auto following platform defaults and On also enabling macOS\"" };
-  { source = "src/config_panel/render.rs:408"; kind = "struct"; name = "ConfigPanelHeader";
-    detail = "struct ConfigPanelHeader(Vec<Line<'static>>); impl Renderable for ConfigPanelHeader { render, Renderable, area, buf, desired_height, word_wrap_lines }" };
-  { source = "src/config_panel/toggle.rs:14"; kind = "enum"; name = "ConfigToggle";
-    detail = "pub(crate) enum ConfigToggle { Animations, AutomaticRecaps, AutoCloseCommandCenter, CollapseTurnDetails, ComposerStars, CopyOnSelectClearSelection, Notifications, PasteDetection, StartInVimMode, StatusLineColors, Tips }" };
   { source = "src/keymap/chords_tests.rs:36"; kind = "fn"; name = "conversation_only_reserves_standalone_keys_copy_and_quit_shortcuts";
     detail = "fn conversation_only_reserves_standalone_keys_copy_and_quit_shortcuts()" };
   { source = "src/keymap/chords_tests.rs:74"; kind = "fn"; name = "conversation_only_prefixes_cannot_silently_replace_existing_shortcuts";
@@ -231,8 +213,6 @@ let entries = [
     detail = "fn global_find_resolves_remaps_unbinding_and_dispatch_in_main_and_activity_contexts()" };
   { source = "src/keymap/global_find_tests.rs:58"; kind = "fn"; name = "new_find_defaults_yield_to_existing_keys_and_prefixes_but_explicit_conflicts_fail";
     detail = "fn new_find_defaults_yield_to_existing_keys_and_prefixes_but_explicit_conflicts_fail()" };
-  { source = "src/keymap/navigation.rs:6"; kind = "fn"; name = "with_vim_navigation";
-    detail = "pub(crate) fn with_vim_navigation( &self, vim: &VimNormalKeymap, reserved: &[KeyBinding], ) -> Self" };
   { source = "src/keymap/navigation_tests.rs:7"; kind = "fn"; name = "only_unreserved_right_motions_open_tasks";
     detail = "fn only_unreserved_right_motions_open_tasks()" };
   { source = "src/keymap/select_transcript_tests.rs:13"; kind = "fn"; name = "dispatch_select";
@@ -259,10 +239,6 @@ let entries = [
     detail = "fn unicode_aliases_conflict_in_chord_prefixes_and_completions()" };
   { source = "src/keymap/unicode_tests.rs:189"; kind = "fn"; name = "unicode_case_folding_preserves_scalar_and_consent_boundaries";
     detail = "fn unicode_case_folding_preserves_scalar_and_consent_boundaries()" };
-  { source = "src/keymap/vim_search.rs:7"; kind = "struct"; name = "VimSearchKeymap";
-    detail = "pub(crate) struct VimSearchKeymap { forward, backward, next, previous }" };
-  { source = "src/keymap/vim_search.rs:28"; kind = "fn"; name = "configure_transcript_and_vim_defaults";
-    detail = "pub(super) fn configure_transcript_and_vim_defaults( &mut self, config: &TuiKeymap, ) -> Result<(), String>" };
   { source = "src/keymap/voice_tests.rs:9"; kind = "fn"; name = "voice_mute_resolves_custom_bindings_unbinding_and_visible_hints";
     detail = "fn voice_mute_resolves_custom_bindings_unbinding_and_visible_hints()" };
   { source = "src/keymap/voice_tests.rs:28"; kind = "fn"; name = "voice_mute_default_yields_to_existing_shortcuts_and_chord_prefixes";
@@ -279,10 +255,6 @@ let entries = [
     detail = "fn voice_toggle_chord_dispatches_in_overview_without_an_active_voice_session()" };
   { source = "src/keymap/voice_tests.rs:215"; kind = "fn"; name = "voice_toggle_reserves_text_input";
     detail = "fn voice_toggle_reserves_text_input()" };
-  { source = "src/keymap_setup/capture.rs:35"; kind = "struct"; name = "KeymapCaptureView";
-    detail = "pub(crate) struct KeymapCaptureView { context, action, intent, capture_mode, first_stroke, label, current_binding, app_event_tx, complete, error_message }" };
-  { source = "src/keymap_setup/capture.rs:140"; kind = "fn"; name = "accepts_input_when_disconnected";
-    detail = "fn accepts_input_when_disconnected(&self) -> bool" };
   { source = "src/keymap_setup/capture_tests.rs:24"; kind = "fn"; name = "capture_view";
     detail = "fn capture_view() -> (KeymapCaptureView, UnboundedReceiver<AppEvent>)" };
   { source = "src/keymap_setup/capture_tests.rs:38"; kind = "fn"; name = "ctrl_key";
@@ -377,10 +349,6 @@ let entries = [
     detail = "fn discovery_prioritizes_profiles_and_groups_other_sign_in_methods()" };
   { source = "src/onboarding/bedrock_tests.rs:385"; kind = "fn"; name = "credential_entries_share_region_and_keep_aws_secrets_hidden";
     detail = "fn credential_entries_share_region_and_keep_aws_secrets_hidden()" };
-  { source = "src/onboarding/directory_trust.rs:31"; kind = "struct"; name = "DirectoryTrustOptions";
-    detail = "pub(crate) struct DirectoryTrustOptions<'a> { resumed_thread, cancel, defer_resume }" };
-  { source = "src/onboarding/directory_trust.rs:38"; kind = "fn"; name = "check_directory_trust";
-    detail = "pub(crate) async fn check_directory_trust( tui: &mut Tui, app_server: &AppServerSession, config: &Config, target: &AppServerTarget, cwd: &Path, options: DirectoryTrustOptions<'_>, mut startup_draft: Option<&mut StartupDr" };
   { source = "src/onboarding/gateway_tests.rs:33"; kind = "fn"; name = "select_a_saved_gateway_during_sign_in";
     detail = "async fn select_a_saved_gateway_during_sign_in() -> color_eyre::Result<()>" };
   { source = "src/onboarding/gateway_tests.rs:79"; kind = "fn"; name = "create_highlights_the_saved_gateway_until_explicitly_selected";

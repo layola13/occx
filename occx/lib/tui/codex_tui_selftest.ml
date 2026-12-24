@@ -3759,6 +3759,86 @@ let () =
      && U.windows_sandbox_host_from_environments
           (Some [ "local"; "remote1" ])
         = "Mixed");
+  check "body pets status agents dots surface"
+    (let module P = Codex_pets_status_agents_dots_surface in
+     P.compose_model_display "m"
+       [ ("reasoning effort", "High");
+         ("reasoning summaries", "off") ]
+     = ("m", [ "reasoning high"; "summaries off" ])
+     && P.loading_view_id = "cloud_environment_loading"
+     && P.take_next_read_plan ~failure:false ~requested:false
+          ~refresh:[ "r1" ]
+        = Some "r1");
+  check "body app submission sidebar startup surface"
+    (let module A =
+       Codex_app_submission_sidebar_startup_surface in
+     A.feedback_dir = "feedback"
+     && A.uses_server_owned_fresh_bootstrap
+          ~selection:"StartFresh" ~has_profile_override:false
+     && A.diff_lines_per_chunk = 128
+     && A.transcript_select_exit_key_plan ~is_key:true
+          ~press:true ~modifiers:"NONE" ~code:"Esc");
+  check "body bottom chatwidget goal permission surface"
+    (let module B =
+       Codex_bottom_chatwidget_goal_permission_surface in
+     B.action_required_preview_prefix
+     = "[ ! ] Action Required"
+     && B.build_action_required_title_text "P"
+          [ ("Spinner", false, Some "s");
+            ("Model", false, Some "m") ]
+        = "P | m"
+     && B.warning_panel_content_rows = 10
+     && List.length B.remote_marketplace_sections = 2);
+  check "body chatwidget statusline keymap trust surface"
+    (let module C =
+       Codex_chatwidget_statusline_keymap_trust_surface in
+     C.rate_limit_warning_thresholds = [ 50.0; 75.0; 90.0; 95.0 ]
+     && C.thread_usage_settlement_delays_secs = [ 15; 60; 120 ]
+     && C.keymap_capture_accepts_input_when_disconnected
+     && C.reset_credit_fallback.rco_name = "Full reset");
+  check "body root approval terminal tools surface"
+    (let module R = Codex_root_approval_terminal_tools_surface in
+     R.mcp_server_label "srv" (Some "env1")
+     = "srv (environment env1)"
+     && R.delegation_tools
+        = [ "create_thread"; "send_message_to_thread";
+            "fork_thread" ]
+     && R.dynamic_tools_max_response_bytes = 8_000
+     && R.live_call_model = "gpt-live-1.1-codex");
+  check "body root startup thread usage surface"
+    (let module R = Codex_root_startup_thread_usage_surface in
+     R.reactive_retained_reads = 8
+     && R.sidebar_image_supported_format "WebP"
+     && not (R.sidebar_image_supported_format "Bmp")
+     && R.shortcut_help_column_gap = 4);
+  check "body root selection session server surface"
+    (let module R =
+       Codex_root_selection_session_server_surface in
+     R.selection_granularity_from_clicks 2 = "Word"
+     && R.multi_click_interval_ms = 400
+     && R.daemon_update_command_args "ThisCli"
+        = [ "app-server"; "daemon"; "update"; "--from-cli";
+            "--yes" ]
+     && R.version_filename = "version.json");
+  check "body dot markdown streaming notify surface"
+    (let module D = Codex_dot_markdown_streaming_notify_surface in
+     D.max_math_bytes = 4096
+     && D.has_closing_fence_plan ~block:"```rust"
+          ~suffix:"\n```\n"
+     && D.notification_backend_for_method ~method_:"Bel"
+          ~osc9_detected:true
+        = D.Bel D.Bel_backend
+     && D.document_links_for_session ~mode:"Cloud"
+          ~enabled:true
+        = "Cloud");
+  check "body render terminal history transcript surface"
+    (let module R =
+       Codex_render_terminal_history_transcript_surface in
+     R.raw_diff_summary_width = 10_000
+     && R.max_artifact_candidates = 16
+     && R.osc_payload_end "abc\007rest" = Some (3, 1)
+     && R.find_subslice "hello" "ll" = Some 2
+     && List.length R.model_themes = 6);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

@@ -721,10 +721,6 @@ let entries = [
     detail = "async fn worktree_browser_names_archived_and_missing_owners()" };
   { source = "src/chatwidget/tests/worktree_picker_tests.rs:296"; kind = "fn"; name = "worktree_picker_custom_keys_preserve_draft_and_protect_current_checkout";
     detail = "async fn worktree_picker_custom_keys_preserve_draft_and_protect_current_checkout()" };
-  { source = "src/chatwidget/thread_usage.rs:22"; kind = "const"; name = "THREAD_USAGE_SETTLEMENT_DELAYS";
-    detail = "const THREAD_USAGE_SETTLEMENT_DELAYS: [Duration" };
-  { source = "src/chatwidget/thread_usage.rs:27"; kind = "const"; name = "THREAD_USAGE_RETRY_DELAYS";
-    detail = "const THREAD_USAGE_RETRY_DELAYS: [Duration" };
   { source = "src/chatwidget/thread_usage_tests.rs:28"; kind = "fn"; name = "thread_usage_request_id";
     detail = "fn thread_usage_request_id(events: &mut UnboundedReceiver<AppEvent>) -> Uuid" };
   { source = "src/chatwidget/thread_usage_tests.rs:49"; kind = "fn"; name = "widget_with_pending_billing_read";
@@ -773,8 +769,6 @@ let entries = [
     detail = "async fn deselecting_billing_surfaces_cancels_polling_and_preserves_status_cache()" };
   { source = "src/chatwidget/transcript.rs:193"; kind = "fn"; name = "active_cell_revision_wraps";
     detail = "fn active_cell_revision_wraps()" };
-  { source = "src/chatwidget/tui_mode_picker.rs:11"; kind = "fn"; name = "show_tui_mode_picker";
-    detail = "pub(crate) fn show_tui_mode_picker(&mut self)" };
   { source = "src/chatwidget/turn_lifecycle.rs:197"; kind = "fn"; name = "start_and_finish_update_running_state";
     detail = "fn start_and_finish_update_running_state()" };
   { source = "src/chatwidget/turn_lifecycle.rs:212"; kind = "fn"; name = "budget_limited_turn_ids_are_consumed";
@@ -805,8 +799,6 @@ let entries = [
     detail = "async fn rolling_updates_invalidate_only_reads_already_started()" };
   { source = "src/chatwidget/usage_notice_tests.rs:411"; kind = "fn"; name = "notice_follows_threads_and_clears_on_account_change";
     detail = "async fn notice_follows_threads_and_clears_on_account_change()" };
-  { source = "src/chatwidget/user_messages.rs:101"; kind = "type"; name = "DispatchReceipt";
-    detail = "pub(super) type DispatchReceipt = std::sync::Arc<std::sync::OnceLock<Option<String>>>" };
 ]
 
 let entry_count = List.length entries

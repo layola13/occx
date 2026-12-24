@@ -15,8 +15,6 @@ type entry = {
 }
 
 let entries = [
-  { source = "src/app/realtime_delivery.rs:12"; kind = "type"; name = "ReplayedVoiceTextCounts";
-    detail = "type ReplayedVoiceTextCounts = HashMap<(String, String), usize>" };
   { source = "src/app/recap_tests.rs:60"; kind = "fn"; name = "user_history_cell";
     detail = "fn user_history_cell(message: &str) -> Arc<dyn HistoryCell>" };
   { source = "src/app/recap_tests.rs:70"; kind = "fn"; name = "assistant_history_cell";
@@ -115,12 +113,6 @@ let entries = [
     detail = "async fn manual_recap_failure_does_not_schedule_retry()" };
   { source = "src/app/recap_tests.rs:1129"; kind = "fn"; name = "recap_failure_retries_once_for_the_same_turn_revision";
     detail = "async fn recap_failure_retries_once_for_the_same_turn_revision()" };
-  { source = "src/app/reconnect.rs:204"; kind = "fn"; name = "with_network_policy";
-    detail = "fn with_network_policy<F: Future<Output = Result<Reconnected>>>( session: &AppServerSession, attempt: F, ) -> impl Future<Output = Result<Reconnected>> + use<F>" };
-  { source = "src/app/remote_control.rs:18"; kind = "const"; name = "OPERATION_TIMEOUT";
-    detail = "const OPERATION_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 30)" };
-  { source = "src/app/remote_control.rs:19"; kind = "const"; name = "ADMIN_UPDATE_GUIDANCE";
-    detail = "const ADMIN_UPDATE_GUIDANCE: &str = \"Contact your administrator to update the background server for persistent remote control.\"" };
   { source = "src/app/remote_control_tests.rs:13"; kind = "fn"; name = "rc_requests_durable_changes_and_manual_pairing";
     detail = "async fn rc_requests_durable_changes_and_manual_pairing()" };
   { source = "src/app/remote_control_tests.rs:50"; kind = "fn"; name = "rc_menu_snapshot";
@@ -129,8 +121,6 @@ let entries = [
     detail = "async fn rc_from_cloud_uses_only_the_parked_local_daemon()" };
   { source = "src/app/remote_control_tests.rs:127"; kind = "fn"; name = "stalled_mutation_reports_unknown_outcome";
     detail = "async fn stalled_mutation_reports_unknown_outcome()" };
-  { source = "src/app/resize_reflow.rs:41"; kind = "struct"; name = "TerminalWidth";
-    detail = "pub(super) struct TerminalWidth(u16); impl From<ratatui::layout::Size> for TerminalWidth { from, Self }" };
   { source = "src/app/resize_reflow_tests.rs:6"; kind = "fn"; name = "plain_history_cells";
     detail = "fn plain_history_cells(count: usize) -> Vec<Arc<dyn HistoryCell>>" };
   { source = "src/app/resize_reflow_tests.rs:16"; kind = "fn"; name = "rendered_line_text";
@@ -203,30 +193,16 @@ let entries = [
     detail = "async fn discovery_updates_provisional_status_without_overwriting_newer_outcomes() -> color_eyre::Result<()>" };
   { source = "src/app/sidebar_agent_status_tests.rs:434"; kind = "fn"; name = "opens_agent_transcript_beside_parent_and_returns_to_chooser";
     detail = "async fn opens_agent_transcript_beside_parent_and_returns_to_chooser() -> color_eyre::Result<()>" };
-  { source = "src/app/sidebar_close.rs:325"; kind = "fn"; name = "side_chat_parent";
-    detail = "fn side_chat_parent(&self, target: ThreadId) -> Option<ThreadId>" };
-  { source = "src/app/sidebar_close.rs:339"; kind = "fn"; name = "observe_side_chat_notification";
-    detail = "pub(super) fn observe_side_chat_notification( &mut self, server: &AppServerSession, notification: &ServerNotification, target: ThreadId, displayed: bool, ) -> bool" };
   { source = "src/app/sidebar_document.rs:1604"; kind = "mod"; name = "windows_preview_tests";
     detail = "mod windows_preview_tests;" };
   { source = "src/app/sidebar_document/cloud_tests.rs:24"; kind = "fn"; name = "live_and_saved_cloud_replies_open_the_original_computers_file";
     detail = "async fn live_and_saved_cloud_replies_open_the_original_computers_file() -> Result<()>" };
   { source = "src/app/sidebar_document/cloud_tests.rs:202"; kind = "fn"; name = "parked_links_use_the_streaming_computer_before_completion";
     detail = "async fn parked_links_use_the_streaming_computer_before_completion() -> Result<()>" };
-  { source = "src/app/sidebar_document/desktop_request.rs:20"; kind = "enum"; name = "DesktopRequest";
-    detail = "pub(in crate::app) enum DesktopRequest { Idle, Pending, deadline, result, Finished, outcome, expires_at }" };
-  { source = "src/app/sidebar_document/diff.rs:15"; kind = "struct"; name = "DiffSource";
-    detail = "pub(super) struct DiffSource { thread, pending }" };
-  { source = "src/app/sidebar_document/diff.rs:23"; kind = "struct"; name = "DiffChunk";
-    detail = "struct DiffChunk(String); impl HistoryCell for DiffChunk { display_lines, raw_lines, is_stream_continuation }" };
-  { source = "src/app/sidebar_document/diff.rs:44"; kind = "const"; name = "LINES_PER_CHUNK";
-    detail = "const LINES_PER_CHUNK: usize = 128" };
   { source = "src/app/sidebar_document/diff_tests.rs:37"; kind = "fn"; name = "slash_diff_opens_one_reader_and_only_the_latest_result_updates_it";
     detail = "async fn slash_diff_opens_one_reader_and_only_the_latest_result_updates_it() -> Result<()>" };
   { source = "src/app/sidebar_document/diff_tests.rs:147"; kind = "fn"; name = "large_diff_keeps_its_last_hunk_visible_across_resize_and_refresh";
     detail = "async fn large_diff_keeps_its_last_hunk_visible_across_resize_and_refresh() -> Result<()>" };
-  { source = "src/app/sidebar_document/footer.rs:17"; kind = "enum"; name = "PagerHints";
-    detail = "pub(in crate::app) enum PagerHints { SingleKeys, WithChords }" };
   { source = "src/app/sidebar_document/path_actions_tests.rs:10"; kind = "fn"; name = "launch_and_copy_do_not_hide_each_others_errors";
     detail = "fn launch_and_copy_do_not_hide_each_others_errors()" };
   { source = "src/app/sidebar_document/path_actions_tests.rs:43"; kind = "fn"; name = "unconfirmed_copy_reveals_path_and_feedback_expires";
@@ -287,16 +263,10 @@ let entries = [
     detail = "fn sidebar_files_skip_local_directories_and_keep_extensionless_files() -> color_eyre::eyre::Result<()>" };
   { source = "src/app/sidebar_files_tests.rs:620"; kind = "fn"; name = "sidebar_files_respect_page_boundaries_for_typed_voice_and_review_items";
     detail = "fn sidebar_files_respect_page_boundaries_for_typed_voice_and_review_items()" };
-  { source = "src/app/sidebar_model_documents.rs:11"; kind = "fn"; name = "start_queued_model_document";
-    detail = "pub(super) fn start_queued_model_document( &mut self, tui: &tui::Tui, server: &AppServerSession, width: u16, ) -> Option<uuid::Uuid>" };
   { source = "src/app/sidebar_open_in_codex_tests.rs:27"; kind = "fn"; name = "open_in_codex_reveals_a_file_when_the_calling_thread_returns";
     detail = "async fn open_in_codex_reveals_a_file_when_the_calling_thread_returns() -> Result<()>" };
   { source = "src/app/sidebar_open_in_codex_tests.rs:32"; kind = "fn"; name = "open_in_codex_scenario";
     detail = "async fn open_in_codex_scenario() -> Result<()>" };
-  { source = "src/app/sidebar_visibility.rs:33"; kind = "fn"; name = "has_sidebar_link_history";
-    detail = "pub(super) fn has_sidebar_link_history(&self) -> bool" };
-  { source = "src/app/sidebar_visibility.rs:120"; kind = "fn"; name = "return_from_sidebar_link";
-    detail = "pub(super) async fn return_from_sidebar_link( &mut self, tui: &mut tui::Tui, server: &mut AppServerSession, closing_focus: PaneFocus, ) -> Result<bool>" };
   { source = "src/app/sidebar_windows_preview_tests.rs:16"; kind = "fn"; name = "windows_text_preview_uses_the_workspace_and_existing_reader";
     detail = "async fn windows_text_preview_uses_the_workspace_and_existing_reader() -> Result<()>" };
   { source = "src/app/sidebar_windows_preview_tests.rs:185"; kind = "fn"; name = "windows_preview_recovers_when_an_editor_releases_its_write_handle";
@@ -305,10 +275,6 @@ let entries = [
     detail = "async fn windows_tabs_preserve_the_spelling_of_each_file() -> Result<()>" };
   { source = "src/app/sidebar_windows_preview_tests.rs:247"; kind = "fn"; name = "windows_load_deadline_covers_verification_and_retry_ignores_unchanged_metadata";
     detail = "async fn windows_load_deadline_covers_verification_and_retry_ignores_unchanged_metadata() -> Result<()>" };
-  { source = "src/app/startup_bootstrap.rs:7"; kind = "fn"; name = "uses_server_owned_fresh_bootstrap";
-    detail = "pub(crate) fn uses_server_owned_fresh_bootstrap( selection: &SessionSelection, loader_overrides: &LoaderOverrides, ) -> bool" };
-  { source = "src/app/startup_bootstrap.rs:17"; kind = "fn"; name = "bootstrap_server_owned_start";
-    detail = "pub(super) async fn bootstrap_server_owned_start( app_server: &mut AppServerSession, config: &mut Config, launch_choices: &mut StartupLaunchChoices, cli_kv_overrides: &[(String, TomlValue)], harness_overrides: &ConfigOve" };
   { source = "src/app/startup_prompts.rs:440"; kind = "fn"; name = "normalize_harness_overrides_resolves_relative_add_dirs";
     detail = "fn normalize_harness_overrides_resolves_relative_add_dirs() -> Result<()>" };
   { source = "src/app/startup_prompts.rs:464"; kind = "fn"; name = "skill_error";
@@ -325,8 +291,6 @@ let entries = [
     detail = "fn skill_load_warnings_suppress_repeats_until_cleared()" };
   { source = "src/app/startup_prompts.rs:554"; kind = "fn"; name = "repeated_active_skill_load_warning_renders_once";
     detail = "fn repeated_active_skill_load_warning_renders_once()" };
-  { source = "src/app/status_line_settings.rs:14"; kind = "fn"; name = "save_status_line_provider";
-    detail = "pub(super) async fn save_status_line_provider( &mut self, provider: StatusLineSelection, provider_from_picker: Option<StatuslineProvider>, ) -> anyhow::Result<()>" };
   { source = "src/app/status_line_settings_tests.rs:14"; kind = "fn"; name = "remote_session_saves_to_the_active_local_profile";
     detail = "async fn remote_session_saves_to_the_active_local_profile() -> anyhow::Result<()>" };
   { source = "src/app/status_line_settings_tests.rs:103"; kind = "fn"; name = "failed_write_preserves_the_file_and_the_live_selection";
@@ -345,10 +309,6 @@ let entries = [
     detail = "async fn discovery_only_starts_a_reader_on_explicit_selection() -> anyhow::Result<()>" };
   { source = "src/app/statusline_picker_tests.rs:272"; kind = "fn"; name = "discovery_shows_a_bounded_warning_without_rpc_details";
     detail = "async fn discovery_shows_a_bounded_warning_without_rpc_details() -> anyhow::Result<()>" };
-  { source = "src/app/task_agents.rs:24"; kind = "fn"; name = "parked_trees";
-    detail = "pub(super) fn parked_trees<'a>( &'a mut self, key: ThreadKey, stores: &'a HashMap<ThreadKey, ParkedSubscription>, ) -> impl Iterator<Item = (ThreadKey, &'a mut AgentNavigationState)>" };
-  { source = "src/app/task_agents.rs:43"; kind = "fn"; name = "agents_mut";
-    detail = "pub(super) fn agents_mut(&mut self) -> &mut AgentNavigationState" };
   { source = "src/app/terminal_resume_tests.rs:11"; kind = "const"; name = "TOKEN";
     detail = "const TOKEN: &str = \"test-pane-token-0123456789\"" };
   { source = "src/app/terminal_resume_tests.rs:19"; kind = "fn"; name = "restore_requires_the_default_codex_home";
