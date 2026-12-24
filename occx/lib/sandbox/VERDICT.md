@@ -15,6 +15,51 @@
 - blocked-platform: 122
 - 合计: 439
 
+## 修复轮七 + 第八遍验收 (2026-12-24, T6 sandbox 线)
+
+头 02c9c30f 起改, 只动 occx/lib/sandbox/。本线 439 条逐条
+复核 (id 1-439 连续, 机器计数): 一致 285 / 版本漂移 3
+(15/34/79) / 真不同 1 (51) / blocked-live 28 /
+blocked-platform 122, 与第七遍相同 (无翻转, 无新增登记行,
+净变化 0)。selftest 233 检查全过 (隔离 build dir)。
+
+- 51 debug-sandbox dispatch 臂: 供给完备性复核 -- sandbox 侧
+  run_sandbox_arm + start_first_failure 全序 + select_backend
+  矩阵 + loader/lifetime 门决策层齐备 (轮四至六供给), ococ
+  无 debug-sandbox 重叠 (只登记)。二进制真跑仍 main stub
+  (`codex sandbox -- echo hello` exit 1 "execution not yet
+  implemented"; main.ml 注释明示 sandbox run 落 stub, cli
+  driver 无 [codex;sandbox] 臂), 本线禁改 root/cli, 51 仍
+  真不同 -- 根供给待翻转 (清单见 COVERAGE 轮七节)。
+  driver 真跑 (dispatch_arg0 + run_sandbox_arm, read-only):
+  hello/marker=1/NoNewPrivs=1/Seccomp=2/ws 写拒绝//etc 拒绝/
+  AF_INET errno1/exit 7, 与 oracle 默认逐项一致;
+  workspace-write ws 写通其余同; 信号 TERM 两边 exit 143;
+  缺失程序两边 panic 101 (行号/后缀残差 N9 既有); 空命令
+  exit 1 随树措辞 (N7 漂移)。
+- 第八遍 bwrap/seccomp 深挖真跑: seccomp 电池 oracle vs
+  driver 逐项相同 (AF_INET/AF_INET6/AF_NETLINK/AF_PACKET
+  errno1, AF_UNIX/socketpair ok, ptrace/keyctl/io_uring
+  errno1, mount errno14, bpf errno22)。105 reaper 部分证据:
+  两边 self=2/ppid=1, 孤儿后代无僵尸 (zombies=[]), 但
+  /proc 为宿主 proc (fresh proc 被拒 fallback, /proc/1 为
+  宿主 systemd), 且 managed-proxy 臂需 core context 生产,
+  105 仍 blocked-live 不冒充翻转。27/124/182/185/186/189/
+  190 复核分类不变 (core context/private fd 表、credential
+  live 绑定、spawn-helper/pidfd/pty 仅决策层)。
+- 第八遍 blocked 复核: platform 122 上游面构成与第七遍
+  逐项相同 (windows-sandbox-rs 48 / network-proxy 23 /
+  windows-sandbox-service 22 / sandboxing 15 / mxc-sandbox
+  10 / uds 2 / shell-command 1 / utils 1); network-proxy 23
+  逐条核均为 windows_* 面 (windows_tcp_attribution/
+  windows_proxy_ingress/windows_stable_ingress), uds 2/
+  utils 1/shell-command 1 亦 windows/conpty/windowsapps,
+  无 Linux 可跑误分类。live 28 id 集与第七遍逐一相同。
+- 新发现登记: N14 sandbox_stubs.c sealed_memfd_exec 原直调
+  memfd_create 无声明 (implicit-declaration 警告, glibc
+  floor 风险), 其余两处均 syscall 形; 本轮改 syscall
+  (SYS_memfd_create) 形, 重建无警告, selftest 233 全过。
+
 ## 修复轮六 + 第七遍验收 (2026-12-24, T6 sandbox 线)
 
 头 a0fd191e 起改, 只动 occx/lib/sandbox/。本线 439 条逐条
@@ -424,7 +469,7 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 48 | guardian transcript truncation + composition bytes | guardian-context/src/transcript.rs | codex_guardian_transcript | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 49 | approval requirement decision + /approve retry | core/src/exec_policy.rs | codex_approval | blocked-live | 轮三复核: approval live 需模型/会话, 仍 blocked-live |
 | 50 | sandbox summary labels + writable-roots order | utils/sandbox-summary/src/lib.rs | codex_sandbox_summary_debug_service | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 真不同 | 修复轮四: 供给补全 enforcement/env/网络标记/validate bail/spawn anyhow 形状, driver 真跑与 oracle 默认 read-only 一致(写拒绝/标记/NoNewPrivs=1/Seccomp=2/exit7); 二进制 codex sandbox 仍 main stub exit1, cli driver 无臂, integrator 接线前仍真不同(本线唯一); 轮六补 backend 矩阵/start 全序首失败/loader 与 lifetime 门决策层, selftest 233 全过, 二进制仍 stub
+| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 真不同 | 修复轮四: 供给补全 enforcement/env/网络标记/validate bail/spawn anyhow 形状, driver 真跑与 oracle 默认 read-only 一致(写拒绝/标记/NoNewPrivs=1/Seccomp=2/exit7); 二进制 codex sandbox 仍 main stub exit1, cli driver 无臂, integrator 接线前仍真不同(本线唯一); 轮六补 backend 矩阵/start 全序首失败/loader 与 lifetime 门决策层, selftest 233 全过, 二进制仍 stub; 轮七第八遍 driver 真跑与 oracle 逐项一致 (含 seccomp 电池/信号 143), 二进制仍 stub, 根供给待翻转
 | 52 | exec-server local_process start/read/write/exit | exec-server/src/local_process.rs | codex_local_process | blocked-live | 轮三复核: exec-server daemon 活进程未接线, 仍 blocked-live |
 | 53 | exec-server remote prepare gate order | exec-server/src/process_sandbox.rs | codex_daemon_remote_spawn | blocked-live | 轮三复核: remote prepare 需 exec-server daemon, 仍 blocked-live |
 | 54 | seatbelt SBPL profile bytes (base/network/defaults) | sandboxing/src/seatbelt.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
@@ -478,7 +523,7 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 102 | powershell lowering fixture 68 cases | shell-command/src/command_safety/fixtures/powershell_lowering.json | codex_policy_proxy_test_fixtures | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 103 | execpolicy basic goldens 32 tests | execpolicy/tests/basic.rs | codex_policy_proxy_test_fixtures | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
 | 104 | managed proxy skip probe decision | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | 一致 | 修复轮三: skip 决策表/常量/措辞与上游逐字对照 + selftest 决策检查 + read-only probe 真跑成功 + 轮二桥真跑; Disabled+managed 第二 probe 决策层核对 |
-| 105 | managed proxy reaper + bridges behaviour | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | blocked-live | 轮三复核: reaper 真跑命中上游 namespace-proc-unavailable skip(本 VM fresh proc 不可用), 仍 blocked-live |
+| 105 | managed proxy reaper + bridges behaviour | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | blocked-live | 轮三复核: reaper 真跑命中上游 namespace-proc-unavailable skip(本 VM fresh proc 不可用), 仍 blocked-live; 轮七部分证据: 两边 ppid=1/孤儿无僵尸, managed 臂仍缺 core context |
 | 106 | managed proxy fail-closed + egress routing | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | 一致 | 修复轮二真跑: fail-closed 三例 panic 101 verbatim(无 env/端口不在 grants/无 loopback endpoint), egress 仅桥通, 直连 refused, 外部 ENETUNREACH |
 | 107 | daemon socket isolation private tmp | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 一致 | 修复轮二真跑: daemon 目录 mask 活接线, host 可连, 沙箱内 network+tmp 写授权下 list/connect/plant 全 EACCES |
 | 108 | daemon socket alias startup rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 一致 | 修复轮三: codex_daemon_mount_alias live inspect 接入每 plan; unshare 真跑 ancestor alias 双 mask EACCES、direct alias/nested mount 启动拒绝措辞 verbatim |

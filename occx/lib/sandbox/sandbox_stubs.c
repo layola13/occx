@@ -706,10 +706,13 @@ CAMLprim value caml_codex_sealed_memfd_exec(value name, value bytes) {
 #ifndef MFD_EXEC
 #define MFD_EXEC 0x0010U
 #endif
-  int fd = memfd_create(String_val(name),
+  /* syscall form like the other memfd sites: no <sys/memfd.h>
+   * declaration dependency (implicit-decl warning, glibc floor). */
+  int fd = (int)syscall(SYS_memfd_create, String_val(name),
                         MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_EXEC);
   if (fd < 0 && errno == EINVAL) /* pre-6.3 kernel: no MFD_EXEC */
-    fd = memfd_create(String_val(name), MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    fd = (int)syscall(SYS_memfd_create, String_val(name),
+                      MFD_CLOEXEC | MFD_ALLOW_SEALING);
   if (fd < 0) uerror("memfd_create(MFD_EXEC)", name);
   const char *data = String_val(bytes);
   size_t len = caml_string_length(bytes), off = 0;

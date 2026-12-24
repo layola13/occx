@@ -3404,3 +3404,69 @@ Root supply awaiting flip (integrator, not done here):
 2. Managed-network context production (loopback_ports,
    allow_unix_sockets, attribution token env) stays
    network-proxy/core (verdicts 27/105).
+
+## Differential fix round 7 + pass 8 acceptance (2026-12-24, T6 sandbox line)
+Head 02c9c30f; only occx/lib/sandbox/ touched. Pass 8 re-scan
+of all 439 registered surfaces (ids 1-439 contiguous, machine
+counted): consistent 285, version skew 3 (15/34/79), true-diff
+1 (51), blocked-live 28, blocked-platform 122 -- unchanged
+from pass 7 (no flips, no new registry rows; new finding N14
+in VERDICT.md). Selftest 233 checks, all pass (isolated build
+dir under workspace scratch).
+
+- Dispatch supply completeness re-verified: run_sandbox_arm
+  plus the round 4-6 decision layer (validate_start bail
+  order, select_backend matrix, start_first_failure full
+  order, loader/lifetime gates, credential admission) is the
+  complete sandbox-side supply for start_command_under_
+  sandbox; ococ has no debug-sandbox equivalent (overlap
+  registered only, nothing copied). Binary real-run still
+  answers `codex sandbox -- echo hello` with the main
+  not-implemented stub exit 1 (main.ml notes sandbox run
+  falls through to the stub; cli driver has no
+  ["codex";"sandbox"] arm).
+- Real-run deep dive (driver over the sandbox library,
+  dispatch_arg0 + run_sandbox_arm): read-only profile matches
+  oracle default item for item (hello,
+  CODEX_SANDBOX_NETWORK_DISABLED=1, NoNewPrivs=1, Seccomp=2,
+  workspace and /etc write denied, AF_INET errno1, exit 7);
+  workspace-write writes through, rest identical; SIGTERM
+  exits 143 both sides; missing program panics 101 both
+  sides (N9 line/suffix residual); empty command exit 1 tree
+  wording (N7 skew). Seccomp battery identical oracle vs
+  driver (AF_INET/AF_INET6/AF_NETLINK/AF_PACKET errno1,
+  AF_UNIX/socketpair ok, ptrace/keyctl/io_uring errno1,
+  mount errno14, bpf errno22). Verdict 105 partial evidence:
+  both sides ppid=1 with orphaned descendants reaped (no
+  zombies), but /proc is the host proc (fresh-proc fallback)
+  and the managed-proxy arm still needs core context
+  production, so 105 stays blocked-live.
+- Blocked recheck: platform 122 composition identical to
+  pass 7; the network-proxy 23 are all windows_* surfaces
+  (windows_tcp_attribution, windows_proxy_ingress,
+  windows_stable_ingress tests), uds 2 / utils 1 /
+  shell-command 1 likewise windows/conpty/windowsapps -- no
+  Linux-runnable surface misclassified. Live 28 id set
+  identical to pass 7.
+- sandbox_stubs.c: sealed_memfd_exec called memfd_create
+  undeclared (implicit-declaration warning); switched to the
+  syscall(SYS_memfd_create) form used by the other two memfd
+  sites. Rebuild warning-free, selftest 233 pass (N14).
+
+Root supply awaiting flip (integrator, not done here):
+1. `codex sandbox ...` dispatch (verdict 51, flips the line's
+   last true-diff once wired): cli driver arm
+   ["codex";"sandbox"] (uninstall arm already sequenced;
+   root -c/--enable/--disable prepend, --remote and
+   strict-config rejection per cli/src/main.rs Sandbox arm),
+   resolve config in cli/core applying the decision layer in
+   start_first_failure order (state parse/rewrite, credential
+   rules + silent-exit, managed-requirements inclusion,
+   legacy read-only second pass, backend selection, managed
+   network proxy + credential admission, create_env), then
+   call Codex_sandbox.Codex_debug_sandbox_command
+   .run_sandbox_arm ~os ~sandbox_state_disable_network cmd
+   with sandbox_exe = codex exe; it never returns.
+2. Managed-network context production (loopback_ports,
+   allow_unix_sockets, attribution token env) stays
+   network-proxy/core (verdicts 27/105).
