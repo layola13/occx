@@ -918,7 +918,7 @@ let delivered_prompt_preview_of_output j =
         let is_automation =
           match kind with
           | Some "automation" -> true
-          | Some ("delegation" | "tool_result") -> false
+          | Some ("delegation" | "toolResult") -> false
           | _ ->
               (namespace = Some "agent" && name = "automation_run")
               || (namespace = Some "codex_app" && name = "automation_update")

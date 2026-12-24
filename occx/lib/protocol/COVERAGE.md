@@ -5761,3 +5761,59 @@ reused.
 
 Remaining shallow pins: 756 (rollout 185, state 267,
 app-server-protocol 304).
+
+## Completeness deepening round 12: state projection + rollout
+## reverse scan / model context (2026-12-24)
+
+Shallow pins deepened: 42 Registered_semantics cases are now
+executable semantic 1:1 pins in
+codex_state_rollout_projection_surface_semantics (1,198 lines),
+run by codex_protocol_selfcheck (899 -> 942 checks incl. pin
+count, all green, dune -j 2), and flipped to Already_pinned:
+state delivered_prompt_tests.rs 4, extract.rs tests 16,
+model/thread_metadata.rs tests 4 (state Registered_semantics
+267 -> 243); rollout reverse_jsonl_scanner_tests.rs 9,
+model_context_tests.rs 7, rollout_file_name_tests.rs 1,
+maintenance_tests.rs 1 (rollout 185 -> 167). Total
+Registered_semantics 756 -> 714. Modelled deltas pin their
+observable surface as in prior rounds: typed items fed to the
+extract fold (events render through wire JSON internally),
+delivered prompts as FunctionCallOutput wire JSON, model-context
+records compared through canonical serde wire rendering, the
+reverse scanner over an in-memory byte string, Arc guard clones
+as a drop count (only the last drop releases), and
+current-dir-relative upstream cwd fixtures as the absolute paths
+they construct.
+
+Production-body deviations the pins exposed, fixed 1:1: the
+delivered-prompt/automation kind match used the snake_case
+"tool_result" where the wire kind is camelCase "toolResult", so a
+tool-result output could fall through to the legacy automation
+sender check; decode_rollout_line degraded a present
+non-integer ordinal to None instead of rejecting the line;
+PermissionProfile::workspace_write() had no constructor (only
+read_only), now transcribed with the template entries (root
+read, project-roots/slash_tmp/tmpdir write, default read-only
+.git/.agents/.codex/.aws subpaths); the maintenance lock lived
+at <home>/rollout-maintenance.lock instead of
+<home>/.tmp/rollout-maintenance.lock and POSIX lockf alone gave
+no in-process flock semantics (separate opens now conflict via
+an in-process held registry, lockf still excludes other
+processes, explicit unlock on guard drop even with a duplicated
+handle surviving). New production bodies:
+codex_state_thread_row_projection (276 lines; ThreadRow ->
+ThreadMetadata TryFrom with legacy seconds/millis
+disambiguation, unknown-history-mode and section errors,
+custom reasoning-effort passthrough, sanitized git origin,
+prefer_existing_git_info), codex_rollout_model_context_projection
+(194 lines; ModelContextScan, project_mcp_completion fast path
+with escaped-key guard, project_for_model_context, missing
+MCP arguments rejection), codex_rollout_reverse_jsonl_scanner
+(167 lines; 64KiB chunk state machine, frozen prefix end,
+oversized-record discarding, blank-line skipping, syntax/EOF
+rejection kinds, rollout-line and model-context scan entries).
+ococ overlap registered only (ococ has no codex state/rollout
+projection surface); nothing reused.
+
+Remaining shallow pins: 714 (rollout 167, state 243,
+app-server-protocol 304).

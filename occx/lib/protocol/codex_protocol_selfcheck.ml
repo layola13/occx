@@ -3131,6 +3131,15 @@ let () =
     (Codex_protocol.Codex_app_server_mcp_wire_surface_semantics
      .check_count
      = 47);
+  List.iter
+    (fun (name, ok) ->
+      check ("state rollout projection surface: " ^ name) ok)
+    Codex_protocol.Codex_state_rollout_projection_surface_semantics
+    .checks;
+  check "state rollout projection surface pin count"
+    (Codex_protocol.Codex_state_rollout_projection_surface_semantics
+     .check_count
+     = 42);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -1940,6 +1940,38 @@ let permission_profile_read_only () =
             glob_scan_max_depth = None };
       network = Network_restricted }
 
+(* PermissionProfile::workspace_write() (models.rs +
+   permissions.rs workspace_write_template with no writable roots,
+   slash_tmp and tmpdir included): root read, project roots write,
+   slash_tmp/tmpdir write, then default read-only project-root
+   subpaths .git/.agents/.codex/.aws. Round 12: the constructor
+   was missing; only read_only existed. *)
+let permission_profile_workspace_write () =
+  let special value access = fs_entry (Fs_special value) access in
+  Permission_managed
+    { file_system =
+        Managed_restricted
+          { entries =
+              [ special Special_root Access_read;
+                special (Special_project_roots { subpath = None })
+                  Access_write;
+                special Special_slash_tmp Access_write;
+                special Special_tmpdir Access_write;
+                special
+                  (Special_project_roots { subpath = Some ".git" })
+                  Access_read;
+                special
+                  (Special_project_roots { subpath = Some ".agents" })
+                  Access_read;
+                special
+                  (Special_project_roots { subpath = Some ".codex" })
+                  Access_read;
+                special
+                  (Special_project_roots { subpath = Some ".aws" })
+                  Access_read ];
+            glob_scan_max_depth = None };
+      network = Network_restricted }
+
 let sandbox_enforcement_of_profile = function
   | Permission_managed _ -> Enforce_managed
   | Permission_disabled -> Enforce_disabled

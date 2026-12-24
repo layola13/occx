@@ -393,21 +393,31 @@ let decode_rollout_line = function
       let get k = List.assoc_opt k fields in
       match get "timestamp" with
       | None -> Error "missing field `timestamp`"
-      | Some (J.String timestamp) ->
+      | Some (J.String timestamp) -> (
+          (* ordinal: Option<u64> upstream; a present non-integer
+             rejects the line (round 12 reverse model-context
+             envelope pin), it does not degrade to None. *)
           let ordinal =
             match get "ordinal" with
-            | None | Some J.Null -> None
-            | Some v -> J.as_int64 v
+            | None | Some J.Null -> Ok None
+            | Some v -> (
+                match J.as_int64 v with
+                | Some n when n >= 0L -> Ok (Some n)
+                | _ -> Error "ordinal: expected u64")
           in
-          let images = get "images" in
-          let item_fields =
-            List.filter
-              (fun (k, _) -> k <> "timestamp" && k <> "ordinal" && k <> "images")
-              fields
-          in
-          (match rollout_item_of_json (J.Object item_fields) with
-           | Ok item -> Ok { timestamp; ordinal; images; item }
-           | Error e -> Error e)
+          match ordinal with
+          | Error e -> Error e
+          | Ok ordinal ->
+              let images = get "images" in
+              let item_fields =
+                List.filter
+                  (fun (k, _) ->
+                    k <> "timestamp" && k <> "ordinal" && k <> "images")
+                  fields
+              in
+              (match rollout_item_of_json (J.Object item_fields) with
+               | Ok item -> Ok { timestamp; ordinal; images; item }
+               | Error e -> Error e))
       | Some _ -> Error "timestamp: expected string")
   | _ -> Error "rollout line must be a JSON object"
 

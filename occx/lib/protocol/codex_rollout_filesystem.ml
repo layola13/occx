@@ -862,18 +862,38 @@ let parse_image_reference s =
   else Error "not a rollout image reference"
 
 (* ---- maintenance.rs / writer_lock.rs ---- *)
+(* maintenance.rs: <codex_home>/.tmp/rollout-maintenance.lock,
+   nonblocking exclusive file lock (flock semantics upstream:
+   separate opens conflict even within one process, a duplicated
+   handle shares the guard's lock, and dropping the guard unlocks
+   explicitly even if a duplicate survives). POSIX lockf alone
+   gives none of the in-process behaviour, so held paths are
+   registered in-process (round 12 pin); lockf still excludes
+   other processes. *)
+let rollout_maintenance_lock_file = "rollout-maintenance.lock"
+
+let held_maintenance_locks : (string * Unix.file_descr) list ref = ref []
+
 let try_acquire_rollout_maintenance_lock codex_home =
-  let lock_path = Filename.concat codex_home "rollout-maintenance.lock" in
-  R.mkdir_p codex_home;
-  let fd = Unix.openfile lock_path [ Unix.O_CREAT; Unix.O_RDWR ] 0o644 in
-  try
-    Unix.lockf fd Unix.F_TLOCK 0;
-    Some fd
-  with Unix.Unix_error _ ->
-    Unix.close fd;
-    None
+  let directory = Filename.concat codex_home ".tmp" in
+  let lock_path = Filename.concat directory rollout_maintenance_lock_file in
+  R.mkdir_p directory;
+  if List.mem_assoc lock_path !held_maintenance_locks then None
+  else begin
+    let fd = Unix.openfile lock_path [ Unix.O_CREAT; Unix.O_RDWR ] 0o644 in
+    try
+      Unix.lockf fd Unix.F_TLOCK 0;
+      held_maintenance_locks :=
+        (lock_path, fd) :: !held_maintenance_locks;
+      Some fd
+    with Unix.Unix_error _ ->
+      Unix.close fd;
+      None
+  end
 
 let release_lock fd =
+  held_maintenance_locks :=
+    List.filter (fun (_, held) -> held <> fd) !held_maintenance_locks;
   (try Unix.lockf fd Unix.F_ULOCK 0 with _ -> ());
   Unix.close fd
 

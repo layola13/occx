@@ -145,7 +145,11 @@
   codex_turn_metadata_extraction_surface_semantics
   codex_app_server_projection_surface_semantics
   codex_app_server_wire_codecs
-  codex_app_server_mcp_wire_surface_semantics))
+  codex_app_server_mcp_wire_surface_semantics
+  codex_state_thread_row_projection
+  codex_rollout_model_context_projection
+  codex_rollout_reverse_jsonl_scanner
+  codex_state_rollout_projection_surface_semantics))
 
 (executable
  (name codex_protocol_selfcheck)
