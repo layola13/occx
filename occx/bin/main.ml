@@ -1876,6 +1876,35 @@ let dispatch (m : Clap.matches) =
       run_app_server_daemon m
         Codex_integration.Appserver_daemon_lifecycle
         .Disable_remote_control
+  | [ "codex"; "app-server"; "daemon"; "pid-update-loop" ] ->
+      if Clap.get_flag m "check_package_ownership" then exit 0;
+      let module Worker = Codex_integration.Appserver_daemon_update_loop in
+      let outcome =
+        Worker.run_pid_update_loop ~codex_home:(codex_home ())
+          ~cli_version:Codex_version.occx_version
+          ~restore_release:(Clap.get_one m "restore_release")
+          {
+            Worker.http_get =
+              (fun url ->
+                match
+                  Codex_provider.Codex_transport.Sqrequest_transport.send
+                    {
+                      Codex_provider.Codex_transport.meth = "GET";
+                      url;
+                      headers = [];
+                      body = None;
+                    }
+                with
+                | Ok resp when resp.status >= 200 && resp.status < 300 ->
+                    Ok (Worker.Success resp.body)
+                | Ok resp -> Ok (Worker.Unsuccessful resp.status)
+                | Error e -> Error e);
+          }
+      in
+      print_string outcome.stdout;
+      flush stdout;
+      prerr_string outcome.stderr;
+      exit outcome.exit_code
   | [ "codex"; "sandbox" ] -> run_sandbox m
   | [ "codex"; "exec" ] | [ "codex"; "exec"; "resume" ]
   | [ "codex"; "exec"; "fork" ] | [ "codex"; "exec"; "review" ] ->
