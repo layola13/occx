@@ -1,5 +1,88 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 32 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 bodied
+round 31, 63,090 remaining); this round bodies the
+next coherent macro family inside the macro lens --
+the panic macros [panic!]/[unreachable!], 509
+occurrences, exactly the round-30 census
+panic-family sub-count (panic 463, unreachable 46;
+[todo!]/[unimplemented!] none; no path-qualified
+form; test-file 430, production-file 79; 14 of 18
+crates carry any: core/tools 168, rmcp-client 105,
+codex-mcp 89, code-mode-runtime 65, code-mode-host
+29, code-mode 12, ext/goal 12, apply-patch 11,
+core/unified_exec 9, tools 3, execpolicy 2,
+git-utils 2, exec-server-protocol 1, file-search
+1; file-system, file-watcher, code-mode-protocol
+and shell-command none).  Masked census as in
+round 30 (string/comment/char-literal masked for
+detection, original text kept for verbatim
+excerpts; 636 files), reproducing round 30's
+[matches!] 703 exactly as a census check.  Forms:
+message form (format string first) 497, empty
+[unreachable!()] 12, [panic!()] none; only 2
+occurrences carry a positional format argument,
+the rest capture named variables; 149 occurrences
+carry 156 format placeholders.  Verbatim full-text
+presence in prior body text (OCaml-escaped form):
+6 of 509 already present inside earlier bodies
+and re-bodied here so the cluster denominator
+closes.  This round bodies all 509 semantic 1:1
+(source, line, kind, invocation text verbatim
+with whitespace outside string literals
+collapsed; shared core
+codex_body_panic_macro_semantics.ml (294) derives
+arguments/message_format/format_arguments/
+placeholders, [render_message] positional/named
+capture substitution and [panic_payload] std
+payload text -- [unreachable!] prefixes "internal
+error: entered unreachable code"; host effects
+via run's check callback):
+- codex_core_body_panic_macro_semantics.ml (199):
+  core/tools + core/unified_exec 177 (panic 170,
+  unreachable 7, test-file 154).
+- codex_mcp_body_panic_macro_semantics.ml (216):
+  codex-mcp + rmcp-client 194 (panic 169,
+  unreachable 25, test-file 169).
+- codex_tools_body_panic_macro_semantics.ml (163):
+  remaining crates 138 (panic 124, unreachable 14,
+  test-file 107; code-mode-runtime 65,
+  code-mode-host 29, code-mode 12, ext/goal 12,
+  apply-patch 11, tools 3, execpolicy 2, git-utils
+  2, exec-server-protocol 1, file-search 1).
+Recount after this round: panic/unreachable
+absent 0 of 509; body primary-lens remaining
+62,581 of 64,250 registered by lens (let 21,822,
+macro 11,734, if 4,867, match 1,502, for-loop
+1,233, while 117, loop 101, return 2,197, break
+135, continue 304, [?] 5,795, [.await] 6,995,
+async block 719, closure approx 5,012, unsafe
+block 48), plus the secondary expression lenses
+and the unpartitioned expression-statement layer
+from round 30.  Note the macro remainder still
+contains the assert-family occurrences already
+bodied as test assertion steps in earlier rounds,
+not subtracted, since this census registers
+occurrences, not renamed-body equivalence.
+Production deviation found and fixed: tools
+tool_search.rs [ToolSearchEntry::tool_names]
+unreachable!("search entries contain only
+loadable tools") for ToolSearch/WebSearch specs --
+codex_tool_search entry_tool_names silently
+returned [] for those specs; now raises
+Invalid_argument with the upstream message
+verbatim, matching the sibling
+entry_to_loadable_spec branch.  Sampled panic
+decisions (spec_plan direct/deferred unreachable,
+apply-patch expected-body panic) already match
+production bodies.  ococ overlap: ococ is OCaml
+with no Rust panic macro surface; registered
+only, no replacement.  Selftest +7 checks added
+(1,561 total).
+
 Completeness deepening round 31 (2026-12-25, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769

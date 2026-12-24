@@ -14545,6 +14545,120 @@ let () =
          = Error "elicitation request router closed"
      | None -> false)
 
+module Body32 = Codex_tools.Codex_body_panic_macro_semantics
+module Body32_core =
+  Codex_tools.Codex_core_body_panic_macro_semantics
+module Body32_mcp =
+  Codex_tools.Codex_mcp_body_panic_macro_semantics
+module Body32_tools =
+  Codex_tools.Codex_tools_body_panic_macro_semantics
+
+let body32_all =
+  Body32_core.all_occurrences @ Body32_mcp.all_occurrences
+  @ Body32_tools.all_occurrences
+
+let () =
+  check "body32 panic-macro bodied occurrences total 509"
+    (Body32_core.bodied_occurrences
+     + Body32_mcp.bodied_occurrences
+     + Body32_tools.bodied_occurrences = 509
+     && List.length body32_all = 509
+     && List.length Body32_core.all_occurrences = 177
+     && List.length Body32_mcp.all_occurrences = 194
+     && List.length Body32_tools.all_occurrences = 138);
+  check "body32 kind test-file form totals"
+    (Body32.count_kind "panic" body32_all = 463
+     && Body32.count_kind "unreachable" body32_all = 46
+     && Body32.count_test_source body32_all = 430
+     && Body32.count_message_form body32_all = 497
+     && Body32.count_empty body32_all = 12
+     && Body32.count_with_placeholders body32_all = 149);
+  check "body32 unreachable message payload semantics"
+    (match
+       Body32.find ~source:"core/src/tools/spec_plan.rs" ~line:470
+         Body32_core.all_occurrences
+     with
+     | Some occ ->
+         occ.kind = "unreachable" && Body32.is_unreachable occ
+         && Body32.diverges occ
+         && not (Body32.is_test_source occ)
+         && Body32.message_format occ
+            = Some
+                "direct and deferred exposure are mutually exclusive"
+         && Body32.format_arguments occ = []
+         && Body32.panic_payload ~positional:[] ~named:[] occ
+            = "internal error: entered unreachable code: direct and \
+               deferred exposure are mutually exclusive"
+     | None -> false);
+  check "body32 panic named capture render semantics"
+    (match
+       Body32.find ~source:"apply-patch/src/invocation.rs" ~line:563
+         Body32_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.kind = "panic" && not (Body32.is_unreachable occ)
+         && Body32.placeholders occ = [ "result:?" ]
+         && Body32.render_message ~positional:[]
+              ~named:[ ("result", "Other") ] occ
+            = Some "expected MaybeApplyPatch::Body got Other"
+         && Body32.panic_payload ~positional:[]
+              ~named:[ ("result", "Other") ] occ
+            = "expected MaybeApplyPatch::Body got Other"
+     | None -> false);
+  check "body32 panic positional argument semantics"
+    (match
+       Body32.find ~source:"core/src/tools/spec_plan_tests.rs"
+         ~line:204 Body32_core.all_occurrences
+     with
+     | Some occ ->
+         Body32.is_test_source occ
+         && Body32.placeholders occ = [ "name"; ":?" ]
+         && Body32.format_arguments occ = [ "self.visible_names" ]
+         && Body32.render_message ~positional:[ "[a; b]" ]
+              ~named:[ ("name", "lookup") ] occ
+            = Some "expected visible spec `lookup` in [a; b]"
+         && Body32.run
+              ~check:(fun o -> Body32.count_kind "panic" [ o ] = 1)
+              occ
+     | None -> false);
+  check "body32 empty unreachable payload semantics"
+    (match
+       Body32.find ~source:"codex-mcp/src/resource_origin.rs"
+         ~line:380 Body32_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.text = "unreachable!()" && Body32.arguments occ = []
+         && Body32.message_format occ = None
+         && Body32.render_message ~positional:[] ~named:[] occ = None
+         && Body32.panic_payload ~positional:[] ~named:[] occ
+            = "internal error: entered unreachable code"
+     | None -> false);
+  check "body32 search-entry unreachable production branch"
+    (match
+       Body32.find ~source:"tools/src/tool_search.rs" ~line:30
+         Body32_tools.all_occurrences
+     with
+     | Some occ ->
+         Body32.message_format occ
+           = Some "search entries contain only loadable tools"
+         &&
+         let entry : Search.search_entry =
+           { Search.search_text = "";
+             spec =
+               Spec.Tool_search
+                 { execution = "sync"; description = "Search";
+                   parameters =
+                     Spec.schema_object [] None
+                       (Some (Spec.Additional_bool false)) };
+             source_name = None; source_description = None }
+         in
+         (try
+            ignore (Search.entry_tool_names entry);
+            false
+          with Invalid_argument message ->
+            message = "search entries contain only loadable tools")
+     | None -> false)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

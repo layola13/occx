@@ -184,7 +184,10 @@ let entry_tool_names entry =
           | Spec.Namespace_custom tool ->
               Spec.namespaced namespace.Spec.name tool.Spec.name)
         namespace.Spec.tools
-  | Spec.Tool_search _ | Spec.Web_search _ -> []
+  | Spec.Tool_search _ | Spec.Web_search _ ->
+      (* upstream tool_search.rs tool_names: unreachable!
+         ("search entries contain only loadable tools") *)
+      invalid_arg "search entries contain only loadable tools"
 
 let entry_to_loadable_spec entry =
   match normalize_search_spec entry.spec with
