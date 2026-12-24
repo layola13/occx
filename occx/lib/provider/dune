@@ -172,7 +172,9 @@
   codex_provider_websocket_auth_workload_execution_semantics
   codex_provider_auth_storage_execution_semantics
   codex_provider_auth_manager_execution_semantics
-  codex_provider_auth_manager_state_execution_semantics))
+  codex_provider_auth_manager_state_execution_semantics
+  codex_provider_plugin_remote_catalog_execution_semantics
+  codex_provider_plugin_remote_detail_mutation_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

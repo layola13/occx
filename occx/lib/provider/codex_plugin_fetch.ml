@@ -678,7 +678,11 @@ let fetch_plugin_skill_detail ~send ~config ~auth_headers ~plugin_id
       | Ok json -> (
           match (J.get_string "plugin_id" json, J.get_string "name" json) with
           | Some skill_plugin_id, Some name ->
-              if name <> skill_name then
+              if skill_plugin_id <> plugin_id then
+                Error
+                  (Unexpected_plugin_id
+                     { expected = plugin_id; actual = skill_plugin_id })
+              else if name <> skill_name then
                 Error
                   (Unexpected_skill_name
                      { expected = skill_name; actual = name })
@@ -708,14 +712,17 @@ type recommended_mode =
   | Recommended_endpoint of recommended_plugin list
 
 let non_empty_string = function
-  | Some s when U.trim s <> "" -> Some s
-  | _ -> None
+  | Some s ->
+      let s = U.trim s in
+      if s = "" then None else Some s
+  | None -> None
 
 (* normalize_remote_default_prompts *)
 let normalize_remote_default_prompt prompt =
   let prompt = U.trim prompt in
-  if prompt = "" then None
-  else Some (U.utf8_take_chars max_remote_default_prompt_len prompt)
+  if prompt = "" || U.utf8_char_count prompt > max_remote_default_prompt_len
+  then None
+  else Some prompt
 
 let normalize_remote_default_prompts prompts =
   let normalized =
@@ -730,33 +737,54 @@ let normalize_remote_default_prompts prompts =
    config id keeping the first; cap 50. PluginId validity is
    approximated by a nonempty name without '@' (the config-id
    separator) -- full PluginId rules live in the plugin track. *)
+let valid_plugin_name_segment name =
+  name <> "" && name <> "." && name <> ".."
+  && not (U.starts_with ~prefix:"." name)
+  && name.[String.length name - 1] <> '.'
+  && (let rec contains i =
+        i + 1 < String.length name
+        && ((name.[i] = '.' && name.[i + 1] = '.') || contains (i + 1))
+      in
+      not (contains 0))
+  && String.for_all
+       (fun c ->
+         (c >= 'a' && c <= 'z')
+         || (c >= 'A' && c <= 'Z')
+         || (c >= '0' && c <= '9')
+         || c = '-' || c = '_' || c = '.')
+       name
+
 let recommended_plugins_mode ~enabled plugins =
   if not enabled then Recommended_legacy
   else
-    let seen = ref [] in
-    let kept = ref [] in
-    List.iter
-      (fun (id, name, display_name) ->
-        if
-          is_valid_remote_plugin_id id
-          && U.utf8_char_count name <= max_recommended_plugin_name_len
-          && name <> "" && not (String.contains name '@')
-        then begin
-          let config_id = name ^ "@" ^ remote_global_marketplace_name in
-          if not (List.mem config_id !seen) then begin
-            seen := config_id :: !seen;
-            let display_name =
-              U.utf8_take_chars max_recommended_plugin_display_name_len
-                (Option.value (non_empty_string (Some display_name))
-                   ~default:name)
-            in
-            kept :=
-              { config_id; remote_plugin_id = id; display_name } :: !kept
-          end
-        end)
-      plugins;
+    (* BTreeMap by config_id: first insert wins, into_values is
+       ascending config_id order, then take 50 *)
+    let by_config_id =
+      List.fold_left
+        (fun acc (id, name, display_name) ->
+          if
+            (not (is_valid_remote_plugin_id id))
+            || U.utf8_char_count name > max_recommended_plugin_name_len
+            || not (valid_plugin_name_segment name)
+          then acc
+          else
+            let config_id = name ^ "@" ^ remote_global_marketplace_name in
+            if List.mem_assoc config_id acc then acc
+            else
+              let display_name =
+                U.utf8_take_chars max_recommended_plugin_display_name_len
+                  (Option.value (non_empty_string (Some display_name))
+                     ~default:name)
+              in
+              ( config_id,
+                { config_id; remote_plugin_id = id; display_name } )
+              :: acc)
+        [] plugins
+    in
     Recommended_endpoint
-      (List.rev !kept |> List.filteri (fun i _ -> i < max_recommended_plugins))
+      (List.sort (fun (a, _) (b, _) -> String.compare a b) by_config_id
+       |> List.map snd
+       |> List.filteri (fun i _ -> i < max_recommended_plugins))
 
 let fetch_recommended_plugins ~send ~config ~auth_headers =
   match valid_base_url config with

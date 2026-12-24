@@ -6186,3 +6186,79 @@ hydration/bearer command from Codex_auth_modes, keyring and
 encrypted-file mechanics from Codex_keyring/
 Codex_secrets_local; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 27: plugin remote catalog/detail/mutation execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-];
+every provider .ml is in the dune module list (selftest is the
+executable module).  Semantic deepening: two new modules
+(semantic names, each <=2000 lines:
+codex_provider_plugin_remote_catalog_execution_semantics 1,990,
+codex_provider_plugin_remote_detail_mutation_execution_
+semantics 969) transcribe the executing layer rounds 4/14/15
+left as root supply over supplied state — core-plugins/src/
+remote.rs whole catalog/detail half (fetch_remote_marketplaces
+over Global / GlobalInventory{include_directory} /
+CreatedByMeRemote / WorkspaceDirectory / SharedWithMe with the
+private/unlisted split and workspace-installed prefetch,
+build_remote_marketplace with BTreeMap installed join,
+fetch_openai_curated_remote_collection_marketplace,
+fetch_remote_installed_plugins(+display assets) sorted,
+fetch_cloud_installed_plugin_marketplaces filter,
+group_remote_installed_plugins_by_marketplaces display order +
+display-name sort, build_remote_plugin_summary,
+remote_discoverable_plugin_from_directory_item,
+remote_plugin_share_context, installed metadata projection,
+interface/skill-interface info with default-prompt
+normalization, fetch_directory_plugins_for_scope_with_cache /
+for_scope / with_optional_collection, shared/installed page
+ladders, fetch_and_cache(_global), invalidate scopes,
+has_fresh / cached discoverable, recommended fetch/mode with
+BTreeMap config-id order + install-metadata 404 arm, detail /
+detail-with-download-urls / build_remote_plugin_detail with
+disabled-skill projection, share-context fetch, skill-detail
+UnknownMarketplace + plugin-id/skill-name ladders,
+effective apps/mcp over app_mcp_routing policy and
+plugin_app_declarations_from_value, install/with-attempt-id/
+inner, resolve uninstall target with prompt-safe description,
+uninstall + remove_remote_plugin_cache over the real store
+layout incl. legacy root), remote/catalog_cache.rs whole
+(owner-gated cache key, FNV-1a path, PreferCache /
+PreferFreshCache / ForceRefetch, 256-byte stale-prefix header
+scan, schema eviction, atomic write, 3h freshness),
+remote/search.rs whole (queryless error URL, installed:false
+summaries), npm_source.rs whole (staging tempdir, real npm
+pack child, archive find/read size gate, metadata validation),
+and PluginId segment rules.  46+42 registry entries.
+Production deviations fixed in codex_plugin_fetch:
+non_empty_string returns the trimmed value,
+normalize_remote_default_prompt rejects >128 chars instead of
+truncating, recommended_plugins_mode emits BTreeMap
+config-id order with real PluginId name-segment validity
+(dots allowed) instead of insertion order / no-'@' heuristic,
+fetch_plugin_skill_detail checks the response plugin_id, and
+directory_item_of_json rejects unknown discoverability /
+installation_policy enum values at decode.  Missing remains
+0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider-r27
+(provider selftest target) passes; codex_provider_selftest
+614 ok lines, all self-checks passed (2 new: catalog disk
+cache fresh/stale/owner-gate + search queryless error URL +
+recommended BTreeMap order/trim + summary; routing policy
+app/mcp split + prompt-safe/trim/prompt-length production
+fixes + skill UnknownMarketplace gate + cache removal incl.
+legacy root + npm archive ladder).  Remaining shallow
+surface: 0 registered functions run through the generic
+engine; struct/enum field types remain Codex_json.t at the
+JSON boundary; HTTP sends ride the registered sqrequest seam
+with the send injectable, auth is the ensure_chatgpt_auth
+outcome plus cache-key identity fields, manager-level
+remote_mutations/startup_sync orchestration stays with the
+manager layer, and the npm unpack rides the round-14 archive
+module.  Overlap registered only: transport/error taxonomy
+from Codex_plugin_fetch, root supply from
+Codex_provider_plugin_root_semantics, tar.gz unpack from the
+archive-reconcile module; nothing replaced.  ococ overlap
+unchanged.

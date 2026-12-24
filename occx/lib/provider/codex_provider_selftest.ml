@@ -13050,6 +13050,221 @@ let () =
      cached_ok && reload_ok && recovery_ok && external_ok && logout_ok
      && AMS.registry_count = 28);
 
+
+  check "r27 plugin catalog cache/marketplaces/search本体"
+    (let module C =
+       P.Codex_provider_plugin_remote_catalog_execution_semantics
+     in
+     let module F = P.Codex_plugin_fetch in
+     let home =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-r27-%d" (Unix.getpid ()))
+     in
+     C.mkdir_p home;
+     let config =
+       F.service_config_create ~chatgpt_base_url:"https://example.test/"
+         ~product_sku:None ~default_headers:[] ~runtime_auth_configured:false
+     in
+     let auth =
+       { C.auth_context_default with account_id = Some "acct-1" }
+     in
+     let item id name scope extra =
+       J.obj
+         ([
+            ("id", J.str id);
+            ("name", J.str name);
+            ("scope", J.str scope);
+            ("installation_policy", J.str "AVAILABLE");
+            ("authentication_policy", J.str "ON_INSTALL");
+            ( "release",
+              J.obj
+                [
+                  ("version", J.str "1.0.0");
+                  ("display_name", J.str ("  " ^ name ^ "  "));
+                  ("description", J.str "desc");
+                  ("interface", J.obj []);
+                  ("skills", J.arr []);
+                  ("app_ids", J.arr []);
+                  ("keywords", J.arr []);
+                ] );
+          ]
+         @ extra)
+     in
+     let global_item = item "p1" "alpha" "GLOBAL" [] in
+     let now_epoch = 1_700_000_000 in
+     C.write_cached_directory_plugins ~now_epoch home config auth
+       F.Global_scope None [ global_item ];
+     let cache_ok =
+       match
+         C.load_cached_directory_plugins ~now_epoch:(now_epoch + 60) home
+           config auth F.Global_scope None C.Prefer_fresh_cache
+       with
+       | Some cached ->
+           cached.C.freshness = `Fresh && List.length cached.C.plugins = 1
+       | None -> false
+     in
+     let stale_ok =
+       C.load_cached_directory_plugins
+         ~now_epoch:(now_epoch + C.remote_plugin_catalog_disk_cache_ttl_secs + 1)
+         home config auth F.Global_scope None C.Prefer_fresh_cache
+       = None
+       && (match
+             C.load_cached_directory_plugins
+               ~now_epoch:
+                 (now_epoch + C.remote_plugin_catalog_disk_cache_ttl_secs + 1)
+               home config auth F.Global_scope None C.Prefer_cache
+           with
+           | Some cached -> cached.C.freshness = `Stale
+           | None -> false)
+     in
+     let owner_gate_ok =
+       C.cache_key_new config C.auth_context_default F.Workspace_scope None
+       = None
+       && C.cache_key_new config C.auth_context_default F.Global_scope None
+          <> None
+     in
+     let send (req : P.Codex_transport.http_request) =
+       if String.length req.url >= 19
+          && String.sub req.url (String.length req.url - 19) 19
+             = "/ps/plugins/search"
+          || (let rec contains i =
+                i + 18 <= String.length req.url
+                && (String.sub req.url i 18 = "/ps/plugins/search"
+                    || contains (i + 1))
+              in
+              contains 0)
+       then
+         F.Responded
+           {
+             status = 500;
+             body = "boom";
+           }
+       else
+         F.Responded
+           {
+             status = 200;
+             body =
+               J.to_string
+                 (J.obj
+                    [
+                      ("plugins", J.arr [ global_item ]);
+                      ("pagination", J.obj [ ("next_page_token", J.null) ]);
+                    ]);
+           }
+     in
+     let search_err_ok =
+       match
+         C.search_remote_plugins ~send ~config ~auth ~auth_headers:[]
+           { C.query = "secret query"; scope = None; limit = 5; page_token = Some "tok" }
+       with
+       | Error (F.Unexpected_status { url; status = 500; _ }) ->
+           url = "https://example.test/ps/plugins/search"
+       | _ -> false
+     in
+     let recommended_ok =
+       match
+         C.recommended_plugins_mode ~enabled:true
+           [
+             ("id2", "zeta", "  Zeta  ");
+             ("id1", "alpha", "");
+             ("id3", "alpha", "dup");
+             ("bad id!", "beta", "Beta");
+           ]
+       with
+       | `Endpoint [ first; second ] ->
+           J.get_string "config_id" first
+           = Some "alpha@openai-curated-remote"
+           && J.get_string "display_name" first = Some "alpha"
+           && J.get_string "display_name" second = Some "Zeta"
+       | _ -> false
+     in
+     let summary_ok =
+       match C.build_remote_plugin_summary global_item None with
+       | Ok summary ->
+           J.get_string "id" summary
+           = Some "alpha@openai-curated-remote"
+           && J.get_bool "installed" summary = Some false
+       | Error _ -> false
+     in
+     cache_ok && stale_ok && owner_gate_ok && search_err_ok
+     && recommended_ok && summary_ok && C.registry_count = 46);
+  check "r27 plugin detail/mutation/npm本体"
+    (let module D =
+       P.Codex_provider_plugin_remote_detail_mutation_execution_semantics
+     in
+     let module C =
+       P.Codex_provider_plugin_remote_catalog_execution_semantics
+     in
+     let module F = P.Codex_plugin_fetch in
+     let config =
+       F.service_config_create ~chatgpt_base_url:"https://example.test"
+         ~product_sku:None ~default_headers:[] ~runtime_auth_configured:false
+     in
+     let auth = C.auth_context_default in
+     let release =
+       J.obj
+         [
+           ("version", J.str "2.0.0");
+           ("display_name", J.str "Alpha");
+           ("description", J.str "  hello   world  ");
+           ("interface", J.obj []);
+           ("skills", J.arr []);
+           ("app_ids", J.arr [ J.str "app1"; J.str "app1" ]);
+           ( "mcp_servers",
+             J.arr [ J.obj [ ("key", J.str "app1") ]; J.obj [ ("key", J.str "srv") ] ] );
+           ("keywords", J.arr []);
+         ]
+     in
+     let routing_ok =
+       D.effective_remote_plugin_apps_and_mcp_servers release
+         ~api_auth_mode:(Some "Chatgpt")
+       = ([ "app1" ], [ "srv" ])
+       && D.effective_remote_plugin_apps_and_mcp_servers release
+            ~api_auth_mode:(Some "ApiKey")
+          = ([], [ "app1"; "srv" ])
+     in
+     let prompt_ok =
+       D.prompt_safe_plugin_description (Some "  a\n b\t c ") = Some "a b c"
+       && F.non_empty_string (Some "  x  ") = Some "x"
+       && F.normalize_remote_default_prompt (String.make 129 'a') = None
+     in
+     let skill_gate_ok =
+       match
+         D.fetch_remote_plugin_skill_detail
+           ~send:(fun _ -> F.Responded { status = 200; body = "{}" })
+           ~config ~auth ~auth_headers:[] "nope-marketplace" "p1" "s1"
+       with
+       | Error (F.Unknown_marketplace "nope-marketplace") -> true
+       | _ -> false
+     in
+     let home =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-r27-home-%d" (Unix.getpid ()))
+     in
+     let cache_root =
+       Filename.concat home "plugins/cache/openai-curated-remote/alpha"
+     in
+     C.mkdir_p cache_root;
+     let legacy_root =
+       Filename.concat home "plugins/cache/openai-curated-remote/p1"
+     in
+     C.mkdir_p legacy_root;
+     let remove_ok =
+       D.remove_remote_plugin_cache home "openai-curated-remote" "alpha"
+         "p1"
+       = Ok ()
+       && not (Sys.file_exists cache_root)
+       && not (Sys.file_exists legacy_root)
+     in
+     let npm_ok =
+       D.find_npm_package_archive home
+       = Error
+           "npm pack completed with 0 package archives; expected exactly one"
+       && D.npm_command = "npm"
+     in
+     routing_ok && prompt_ok && skill_gate_ok && remove_ok && npm_ok
+     && D.registry_count = 42);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
