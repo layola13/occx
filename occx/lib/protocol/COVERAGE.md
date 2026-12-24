@@ -7483,3 +7483,102 @@ occx/lib/protocol/codex_protocol_selfcheck.exe` clean; full
 protocol selfcheck run (not a subset): 1,876 ok, 0 FAIL, "all
 self-checks passed" (+15 over round 30's 1,861; the waiting-type
 cases made the run slow, no compress flake this run).
+
+## Round 32 — field-type layer (2026-12-25)
+
+Census layer: per-struct field-type tables, the first next layer
+registered in round 31 (derive sets and cfg-arm body differences,
+77 platform cfgs, remain registered).  Method: upstream codex
+52baeae, owned crates protocol / history / rollout / state /
+app-server-protocol / prompts + the named utils subcrates;
+non-test .rs (not tests/, *_tests.rs, tests.rs; #[cfg(test)]
+items stripped).  A field is a named struct field or enum
+struct-variant field, as in round 31.  Brace-accurate recount:
+6,116 fields (5,184 struct, 932 variant; 4,550 pub), 1,266
+unique type texts, 452 distinct head constructors, 947 unique
+named type components.  The recount is +138 over round 31's
+5,978 (app-server-protocol +136, state +2; every other crate,
+the 932 variant count and the pub reconciliation agree), so
+round 31 missed 138 struct fields; 6,116 is the denominator
+here and the delta is registered in the census, not hidden.
+Shape table: Option-headed 2,569 (option depth 1: 2,541,
+depth 2: 38), String 1,310, Vec-headed 402 (contains Vec 554),
+bool 349, i64 123, ref 72, contains map 98, set 12, Arc 45,
+Box 28, dyn 3, path-qualified 176, generic depth 0/1/2/3 =
+2,937/2,863/301/15.  A named component (capitalized identifier
+in the type text, path segments included) is absent when
+neither its exact name nor its snake_case form occurs as an
+identifier in occx/lib/protocol code at round start (15033a94),
+excluding primitives and the modelled wrapper vocabulary
+(Option/Vec/Box/Arc/HashMap/String/PathBuf/JsonValue/...).
+Absent: 60 components, 104 occurrences, 103 affected fields
+(protocol 31, app-server-protocol 25, state 19, rollout 18,
+history 9, utils/path-uri 1; one field, RolloutWriterState.
+image_db, carries two: OnceCell + RolloutImageDb).
+Classification: 38 owned types, 5 import aliases
+(ReasoningEffortConfig, ReasoningSummaryConfig, McpTool,
+McpResourceTemplate, McpResourceContent), 14 external-crate
+types (sqlx SqlitePool/SqliteConnection, time OffsetDateTime,
+OnceCell, http StatusCode, AtomicI64, HttpError, IgnoredAny,
+MetricsClient, BufReader, OwnedHandle, Regex,
+NetworkDecisionSource, ThreadContextIds), 3 traits
+(CyberFallbackProgressSink, LogWriteFailureReporter,
+SessionModelIdStore).  Absent is an upper bound: most bodies
+already existed under another name or as opaque JSON in the
+generic app-server envelope.  Every absent component now has
+an exact-name home:
+
+- `codex_field_type_surface.ml` (985 lines, 14 pins): type-shape
+  engine over upstream type text (head constructor with path
+  segments, option/generic depth, ref/dyn/vec/map flags,
+  component extraction), one submodule per absent component
+  (60) with its descriptor (kind, origin, occurrences), and
+  typed production bodies: reasoning_effort_config /
+  reasoning_summary_config alias types with default medium,
+  sanitized_git_url over the existing sanitize body (optional
+  form degrades malformed legacy origins to None),
+  serde_redacted_string (transparent decode, "[redacted]"
+  encode), registered_environment_id, network_decision_source
+  snake_case codec, jsonrpc_error_error codec (data skipped
+  when none), rollout_event_metadata default, window_id_wire
+  untagged codec (id or legacy number), environment_status_kind
+  / environment_shell_info, bedrock_aws_profile /
+  bedrock_environment_credential (explicit "type" rename,
+  region null emitted, no skip upstream), the three
+  user_verification_*_reason codecs, and modelled external
+  forms (status_code ranges, offset_date_time, once_cell with
+  set-fails-if-initialized, atomic_i64 fetch-add, ignored_any,
+  sqlite pool/connection handles).
+- `codex_field_type_census.ml` (362 lines, 5 pins): per-crate
+  census, layer totals with the round-31 recount delta, shape
+  and head tables, 60-entry absent registry, 103-entry
+  affected-field registry with crate/file/owner/variant/name/
+  type/absent components, registry/descriptor/shape agreement.
+
+Production deviation found and fixed while writing the new
+codecs: the first bedrock profile/credential codec draft
+dropped a None region (the J.obj skip convention); upstream
+has no skip_serializing_if on region, so None must emit an
+explicit null.  Fixed in place before the selftest run.  No
+other production deviation: the wire-facing absent types
+(SanitizedGitUrl, SerdeRedactedString, WindowIdWire legacy
+number, NetworkDecisionSource decider arm) already had exact
+bodies under other names, now typed and pinned.
+
+ococ overlap registered only; nothing reused.
+
+Remaining: absent field-type component surface 0 (60/60 homed,
+103/103 affected fields registered); absent pub/private/
+variant/field name 0; shallow pins 0.  Next layers not yet
+censused: per-type derive sets and cfg-arm body differences
+(77 platform cfgs).
+
+Selftest round 32: `TMPDIR=~/workspace/.tmp-cache/protocol32/run
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/protocol32/build
+occx/lib/protocol/codex_protocol_selfcheck.exe` clean; full
+protocol selfcheck run (not a subset): 1,897 ok, 0 FAIL,
+"all self-checks passed" (+21 over round 31's 1,876).  The
+first run died on a full /tmp tmpfs (stale round-29 tools
+build dir, removed; it is ephemeral cache) with
+Sys_error("No space left on device") before printing; the
+rerun above is the full green run.

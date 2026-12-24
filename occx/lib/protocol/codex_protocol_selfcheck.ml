@@ -3412,6 +3412,16 @@ let () =
     Codex_protocol.Codex_field_name_census.checks;
   check "field name census pin count"
     (Codex_protocol.Codex_field_name_census.check_count = 3);
+  List.iter
+    (fun (name, ok) -> check ("field type surface: " ^ name) ok)
+    Codex_protocol.Codex_field_type_surface.checks;
+  check "field type surface pin count"
+    (Codex_protocol.Codex_field_type_surface.check_count = 14);
+  List.iter
+    (fun (name, ok) -> check ("field type census: " ^ name) ok)
+    Codex_protocol.Codex_field_type_census.checks;
+  check "field type census pin count"
+    (Codex_protocol.Codex_field_type_census.check_count = 5);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

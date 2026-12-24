@@ -204,7 +204,9 @@
   codex_field_name_surface
   codex_field_name_app_server_config_surface
   codex_field_name_app_server_wire_surface
-  codex_field_name_census))
+  codex_field_name_census
+  codex_field_type_surface
+  codex_field_type_census))
 
 (executable
  (name codex_protocol_selfcheck)
