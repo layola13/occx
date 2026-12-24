@@ -1,0 +1,317 @@
+(* Session entry point (split from
+   codex_interactive_session for the line cap):
+   onboarding sub-loop, supply-fallback option
+   derivation, session construction, main event loop,
+   panic restore + Session ID exit line. Input and
+   turn execution are injected by the session loop. *)
+
+open Codex_session_state
+
+(* Onboarding sub-loop; false = quit before start. *)
+let run_onboarding session spec =
+  let count =
+    match spec.onboarding_kind with `Sign_in -> 3 | `Trust _ -> 2
+  in
+  let selected = ref 0 in
+  let rec loop () =
+    let lines =
+      match spec.onboarding_kind with
+      | `Sign_in -> sign_in_lines !selected
+      | `Trust path -> trust_lines ~path !selected
+    in
+    let screen =
+      Codex_render.screen_of_styled ~height:session.height
+        ~cursor_row:0 ~cursor_col:0
+        (Codex_render.style_onboarding_lines lines)
+    in
+    write session (Codex_render.paint_screen screen);
+    match
+      Codex_terminal.read_event_timeout session.reader ~timeout_ms:250
+    with
+    | None -> loop ()
+    | Some Codex_terminal.Resize ->
+        refresh_size session;
+        loop ()
+    | Some (Codex_terminal.Key ev) ->
+        let open Codex_key in
+        if ev.code = Down || ev = plain (Char 'j') then (
+          selected := min (!selected + 1) (count - 1);
+          loop ())
+        else if ev.code = Up || ev = plain (Char 'k') then (
+          selected := max 0 (!selected - 1);
+          loop ())
+        else if
+          ev.code = Esc || ev = plain (Char 'q')
+          || ev = with_ctrl (Char 'c')
+          || ev = with_ctrl (Char 'd')
+        then false
+        else if ev.code = Enter then
+          let choice =
+            match (spec.onboarding_kind, !selected) with
+            | `Sign_in, 0 -> Sign_in_chatgpt
+            | `Sign_in, 1 -> Sign_in_device_code
+            | `Sign_in, _ -> Provide_api_key
+            | `Trust _, 0 -> Trust_directory
+            | `Trust _, _ -> Quit_onboarding
+          in
+          (match spec.onboarding_on_choice choice with
+           | `Continue -> true
+           | `Quit -> false
+           | `Notice _ -> loop ())
+        else loop ()
+    | Some _ -> loop ()
+  in
+  loop ()
+
+(* Entry point for bin/main; returns exit code and prints
+   the Session ID line after restoring the terminal. *)
+
+let scan_file_candidates cwd =
+  let rec walk depth prefix dir acc =
+    if depth < 0 || List.length acc >= 500 then acc
+    else
+      match Sys.readdir dir with
+      | exception _ -> acc
+      | names ->
+          Array.fold_left
+            (fun acc name ->
+              if name = ".git" || List.length acc >= 500 then acc
+              else
+                let rel =
+                  if prefix = "" then name else prefix ^ "/" ^ name
+                in
+                let full = Filename.concat dir name in
+                if Sys.is_directory full then
+                  walk (depth - 1) rel full (rel :: acc)
+                else rel :: acc)
+            acc names
+  in
+  List.sort compare (walk 2 "" cwd [])
+
+let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
+    ?(fd_out = Unix.stdout) options callbacks =
+  let options =
+    { options with
+      cwd_display = abbrev_home options.cwd_display;
+      model_label =
+        (if options.model_label = ""
+            || String.contains options.model_label ' '
+         then options.model_label
+         else options.model_label ^ " default");
+      file_candidates =
+        (if options.file_candidates = [] then
+           scan_file_candidates options.cwd
+         else options.file_candidates);
+      (* supply fallback: integrator values win, empty
+         options derive from CODEX_HOME like upstream *)
+      warnings =
+        (if options.warnings = [] then
+           Codex_session_supply.startup_warnings ()
+         else options.warnings);
+      resume_sessions =
+        (if options.resume_sessions = [] then
+           Codex_session_supply.resume_entries ~cwd:options.cwd
+         else options.resume_sessions);
+      current_theme =
+        (match options.current_theme with
+         | Some _ -> options.current_theme
+         | None -> Codex_session_supply.current_theme ());
+      skill_candidates =
+        (if options.skill_candidates = [] then
+           Codex_session_supply.skill_candidates ()
+         else options.skill_candidates);
+      slash_visible_commands =
+        Option.map
+          (List.filter (fun name ->
+               not
+                 (List.mem name
+                    Codex_dispatch_surfaces.gated_unrecognized)
+               && name <> "daybreak"))
+          options.slash_visible_commands;
+      first_run =
+        options.first_run
+        || (options.onboarding = None
+            && Codex_session_supply.first_run ()) }
+  in
+  let width, height = Codex_terminal.terminal_size fd_in in
+  let app = Codex_app.create ~width ~height in
+  let chat = app.chat in
+  let app =
+    { app with
+      chat =
+        { chat with
+          model =
+            (if options.model_label = "" then None
+             else Some options.model_label);
+          thread_id = options.session_id;
+          composer =
+            { chat.composer with
+              file_candidates = options.file_candidates;
+              skill_candidates = options.skill_candidates;
+              slash_visible = options.slash_visible_commands } } }
+  in
+  let session =
+    { options;
+      callbacks;
+      fd_in;
+      fd_out;
+      reader = Codex_terminal.create_reader fd_in;
+      app;
+      width;
+      height;
+      picker = None;
+      interrupt_requested = false;
+      spinner_frame = 0;
+      last_title = "";
+      terminal_focused = true;
+      vim_enabled = false;
+      vim_insert = false;
+      surface = None;
+      warnings = options.warnings;
+      warnings_dismissed = false;
+      dismissed_warnings = [];
+      model_warning_added = false;
+      selection = Codex_selection_surface.empty;
+      last_plain_lines = [];
+      goal = None;
+      exit_arm_until = 0.0;
+      elicitation_active = false;
+      pending_review = None;
+      browsing = false;
+      side_mode = false;
+      saved_main_chat = None;
+      saved_warnings = [];
+      suppress_interrupt_cell = false;
+      copy_toast_until = 0.0;
+      current_theme =
+        Option.value options.current_theme
+          ~default:"catppuccin-mocha";
+      blossom_eligible = options.initial_prompt = None;
+      blossom_replay_start = None;
+      dispatch =
+        { Codex_dispatch_surfaces.default_state with
+          current_theme =
+            Option.value options.current_theme
+              ~default:"Automatic" };
+      test_notification_at = None;
+      turn_started = None;
+      queued_messages = [];
+      model_override = None;
+      cwd_override = None;
+      return_to_config = false;
+      exit_label = "Session ID";
+      copy_mode = false;
+      approval_active = false;
+      tty_state = None }
+  in
+  List.iter
+    (fun entry ->
+      commit_cell session
+        (Codex_history_cell.Warning
+           { text = entry.Codex_picker_surfaces.warning_text }))
+    options.warnings;
+  if options.first_run then
+    commit_cell session
+      (Codex_history_cell.Session_info
+         { text =
+             "  To get started, describe a task or try one of these commands:\n\n  /init - create an AGENTS.md file with instructions for Codex\n  /status - show current session configuration\n  /permissions - choose what Codex is allowed to do\n  /model - choose what model and reasoning effort to use\n  /review - review any changes and find issues" });
+  (match options.tooltip with
+   | Some tip ->
+       commit_cell session
+         (Codex_history_cell.Session_info
+            { text = "  Tip: " ^ tip })
+   | None -> ());
+  Codex_terminal.install_resize_handler ();
+  let tty = Codex_terminal.enter fd_in fd_out in
+  session.tty_state <- Some tty;
+  let exit_code = ref 0 in
+  let restored = ref false in
+  let restore_once () =
+    if not !restored then (
+      restored := true;
+      match session.tty_state with
+      | Some tty -> Codex_terminal.restore tty
+      | None -> Codex_terminal.restore tty)
+  in
+  (try
+     set_title session false;
+     set_program_status session Codex_terminal_title_status.Idle;
+     let proceed =
+       match options.onboarding with
+       | None -> true
+       | Some spec -> run_onboarding session spec
+     in
+     if proceed then (
+       paint session;
+       let initial =
+         match options.initial_prompt with
+         | None -> `Continue
+         | Some prompt ->
+             let chat = session.app.chat in
+             session.app <-
+               { session.app with
+                 chat =
+                   { chat with
+                     turn = Codex_chatwidget.Running;
+                     transcript =
+                       Codex_history_cell.commit chat.transcript
+                         (Codex_history_cell.User
+                            { message = prompt; image_count = 0 }) } };
+             run_turn session prompt
+       in
+       let rec loop state =
+         match state with
+         | `Quit -> ()
+         | `Continue -> (
+             match
+               Codex_terminal.read_event_timeout session.reader
+                 ~timeout_ms:250
+             with
+             | None ->
+                 (match session.test_notification_at with
+                  | Some at when Unix.gettimeofday () >= at ->
+                      session.test_notification_at <- None;
+                      session.dispatch <-
+                        { session.dispatch with
+                          config_notice =
+                            Some
+                              "Test sent \xc2\xb7 check terminal/system settings" };
+                      write session
+                        (Codex_terminal.notify_sequence
+                           Codex_terminal.Osc9 ~title:"Codex"
+                           "Test notification");
+                      paint session
+                  | _ -> ());
+                 (if
+                    session.copy_toast_until > 0.0
+                    && Unix.gettimeofday ()
+                       >= session.copy_toast_until
+                  then (
+                    session.copy_toast_until <- 0.0;
+                    paint session));
+                 (match session.blossom_replay_start with
+                  | Some started
+                    when Unix.gettimeofday () -. started < 7.6 ->
+                      paint session
+                  | Some _ ->
+                      session.blossom_replay_start <- None;
+                      paint session
+                  | None -> ());
+                 loop `Continue
+             | Some event -> loop (handle_input session event))
+       in
+       loop initial)
+   with exn ->
+     (* panic restore path (entry 46): restore the terminal
+        before reporting, then exit nonzero *)
+     exit_code := 1;
+     restore_once ();
+     Printf.eprintf "codex tui: %s\n" (Printexc.to_string exn));
+  restore_once ();
+  (match options.session_id with
+   | Some id ->
+       Codex_terminal.write_all fd_out
+         (session.exit_label ^ ": " ^ id ^ "\n")
+   | None -> ());
+  !exit_code
+

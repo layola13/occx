@@ -99,6 +99,9 @@ type popup = {
   popup_start : int; (* byte offset of trigger char *)
   popup_entries : (string * string option) list;
   popup_selected : int;
+  popup_window_start : int;
+    (* stateful list window: scrolls only when the
+       selection leaves the visible rows *)
 }
 
 (* Ctrl+R reverse history search session
@@ -436,13 +439,24 @@ let sync_popup t =
           let entries = popup_entries_for t trig in
           if entries = [] then { t with popup = None }
           else
-            let selected =
+            let selected, window_start =
               match t.popup with
               | Some p
                 when p.popup_kind = trig.kind
                      && p.popup_start = trig.start ->
-                  min p.popup_selected (List.length entries - 1)
-              | _ -> 0
+                  let selected =
+                    min p.popup_selected (List.length entries - 1)
+                  in
+                  let start =
+                    if selected < p.popup_window_start then selected
+                    else if
+                      selected
+                      >= p.popup_window_start + max_popup_rows
+                    then selected - max_popup_rows + 1
+                    else p.popup_window_start
+                  in
+                  (selected, start)
+              | _ -> (0, 0)
             in
             { t with
               popup =
@@ -451,7 +465,8 @@ let sync_popup t =
                     popup_query = trig.query;
                     popup_start = trig.start;
                     popup_entries = entries;
-                    popup_selected = selected } }
+                    popup_selected = selected;
+                    popup_window_start = window_start } }
 
 let popup_move t delta =
   match t.popup with
@@ -459,7 +474,18 @@ let popup_move t delta =
   | Some p ->
       let n = List.length p.popup_entries in
       let selected = max 0 (min (n - 1) (p.popup_selected + delta)) in
-      { t with popup = Some { p with popup_selected = selected } }
+      let window_start =
+        if selected < p.popup_window_start then selected
+        else if selected >= p.popup_window_start + max_popup_rows
+        then selected - max_popup_rows + 1
+        else p.popup_window_start
+      in
+      { t with
+        popup =
+          Some
+            { p with
+              popup_selected = selected;
+              popup_window_start = window_start } }
 
 let popup_dismiss t =
   match t.popup with
@@ -536,8 +562,7 @@ let popup_lines ?(width = 80) t =
         if n <= max_popup_rows then 0
         else
           max 0
-            (min (p.popup_selected - max_popup_rows / 2)
-               (n - max_popup_rows))
+            (min p.popup_window_start (n - max_popup_rows))
       in
       let visible =
         p.popup_entries

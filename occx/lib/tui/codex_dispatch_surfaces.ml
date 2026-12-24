@@ -37,6 +37,7 @@ type state = {
   raw_mode : bool;
   config_notice : string option;
   skills : (string * bool) list;
+  current_theme : string;
     (* config panel subtitle override (test timer) *)
 }
 
@@ -124,7 +125,8 @@ let default_state =
     skills =
       [ ("Image Gen", true); ("OpenAI Docs", true);
         ("Review Agent", true); ("Skill Creator", true);
-        ("Skill Installer", true) ] }
+        ("Skill Installer", true) ];
+    current_theme = "Automatic" }
 
 let toggle_of state key =
   List.assoc_opt key state.toggles |> Option.value ~default:false
@@ -471,7 +473,7 @@ let config_rows =
       value = Editor "right-click-paste" } ]
 
 let editor_value_label state = function
-  | "theme" -> "Automatic \xe2\x80\xba"
+  | "theme" -> state.current_theme ^ " \xe2\x80\xba"
   | "effects" | "keymap" | "statusline" | "title" ->
       "Configure \xe2\x80\xba"
   | "notify-when" -> choice_of state "notify-when" ^ " \xe2\x80\xba"

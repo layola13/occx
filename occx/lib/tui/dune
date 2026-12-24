@@ -182,8 +182,13 @@
   codex_keymap_catalog
   codex_blossom_render
   codex_picker_surfaces
+  codex_session_supply
+  codex_elicitation_surface
+  codex_selection_surface
   codex_dispatch_surfaces
   codex_local_dispatch
+  codex_session_state
+  codex_session_entry
   codex_interactive_session))
 
 (executable

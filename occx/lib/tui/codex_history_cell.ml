@@ -133,6 +133,12 @@ let finalize_stream tr =
   match tr.streaming with
   | None -> tr
   | Some (Agent_streaming_tail { text }) ->
+      let rec trim_end i =
+        if i > 0 && (text.[i - 1] = '\n' || text.[i - 1] = '\r')
+        then trim_end (i - 1)
+        else i
+      in
+      let text = String.sub text 0 (trim_end (String.length text)) in
       { committed = tr.committed @ [ Agent_message { text } ];
         streaming = None }
   | Some cell -> { committed = tr.committed @ [ cell ]; streaming = None }

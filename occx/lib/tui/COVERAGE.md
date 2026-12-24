@@ -3721,3 +3721,67 @@ registered for picker surfaces); queue-during-turn
 worker/poll shape <-> lib/mini_live.ml. No
 replacement performed; differential convergence
 first per standing instruction.
+
+## Differential fix round seven (2026-12-24, T7)
+
+Only `occx/lib/tui/` touched; no commit/push/relay.
+PTY pass eight vs oracle (evidence
+~/workspace/occx-scan-home/tui7/): consistent
+71 -> 84, version-drift 1 -> 2, true-diff 60 -> 46,
+blocked-live 137 (flips 16,17,20,27,37,72,151,154,
+180,239,248,255,268; drift 179; full record in
+DIFFERENTIAL_SCAN_VERDICTS.md fix round seven).
+Selftest 191 checks ok; dune build
+occx/lib/tui/codex_tui_selftest.exe and
+occx/bin/main.exe pass.
+
+New modules (semantic names, each <= 2000 lines):
+- codex_session_supply (705): CODEX_HOME supply
+  fallback (config deprecation + model-metadata
+  warnings, resume rows/transcript from rollouts,
+  theme/skills/first-run, /mcp + /debug-config
+  surfaces, config.toml persistence for dispatch
+  reports, archive/delete/rename file effects).
+- codex_elicitation_surface (260): request_user_input
+  question form state/lines/keys + answered cell.
+- codex_selection_surface (111): rendered mouse-drag
+  selection, highlight, selected-text extraction.
+- codex_session_state (581) + codex_session_entry
+  (317): session record/paint and entry loop split
+  out of codex_interactive_session (1834) for the
+  line cap; integrator types re-exported.
+Changed: codex_interactive_session (elicitation
+sub-loop + turn_context.request_user_input, goal
+pursuit, review turn, side/browsing modes, selection
+keys/toast, mcp/debug/logout/goal/rename intercepts,
+warnings dismiss semantics), codex_render (raw mode,
+hide-header/status-cwd for side, review lead blank,
+status label truncation, header-only top anchor with
+hidden warnings), codex_composer (stateful popup
+window), codex_picker_surfaces (structured warnings,
+panel geometry, resume truncation),
+codex_dispatch_surfaces (current theme in config
+panel), codex_local_dispatch (experimental initial
+state from config, permission notice, search-row
+picker spacing), codex_history_cell (agent trailing
+newline trim), dune (5 modules), selftest (+7 checks).
+
+Root supply checklist (integrator): wire
+request_user_input/MCP elicitation to
+turn_context.request_user_input (flips 7); explicit
+options supply still wins over tui derivation
+(warnings/resume/theme/skills/first_run/tooltip);
+adopt or replace tui config.toml persistence writes
+(serialize queue/overridden/lock notices); slash_
+visible gated set; session registry/thread switch +
+exit token-usage line + goal tokens; goal/review/
+side thread semantics. Until then those frames
+differ by supply, not by tui surface.
+
+### ococ overlap candidates (registered only)
+
+Unchanged from round six, plus: session supply scan
+<-> lib session-file listing in mini loop; selection
+drag shape <-> tui_input mouse handling. No
+replacement performed; differential convergence
+first per standing instruction.

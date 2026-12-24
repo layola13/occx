@@ -768,10 +768,14 @@ let () =
     (let lines =
        Codex_picker_surfaces.warnings_lines ~width:80
          ~warnings:
-           [ "Model metadata for `gpt-mock` not found. Defaulting to fallback metadata; this can degrade performance and cause issues." ]
+           [ { Codex_picker_surfaces.warning_source = "Startup";
+               warning_text =
+                 "Model metadata for `gpt-mock` not found. Defaulting to fallback metadata; this can degrade performance and cause issues." } ]
          ~index:0
      in
-     List.mem "  Warnings \xc2\xb7 1 of 1 \xc2\xb7 Startup" lines);
+     List.length lines = 12
+     && List.nth lines 0
+        = "  Warnings \xc2\xb7 1 of 1 \xc2\xb7 Startup");
   check "warning cell prefix"
     (Codex_history_render.render_plain ~width:80
        (Codex_history_cell.Warning { text = "careful" })
@@ -899,4 +903,68 @@ let () =
      in
      List.length lines = 10
      && List.nth lines 0 = "      Enable memories?");
+  (* --- fix round seven: elicitation / selection / supply --- *)
+  check "elicitation form lines"
+    (let open Codex_elicitation_surface in
+     let request =
+       { request_questions =
+           [ { question_id = "color"; question_header = "Color";
+               question_text = "Which color do you prefer?";
+               question_is_other = true; question_is_secret = false;
+               question_options =
+                 [ { option_label = "Red";
+                     option_description = "Warm choice" };
+                   { option_label = "Blue";
+                     option_description = "Cool choice" } ] } ];
+         request_is_blocking = true }
+     in
+     let lines = lines ~width:80 (create request) in
+     List.nth lines 0 = "  Question 1/1 (1 unanswered)"
+     && List.mem
+          "  \xe2\x80\xba 1. Red                Warm choice" lines
+     && List.mem
+          "    3. None of the above  Optionally, add details in notes (tab)"
+          lines);
+  check "elicitation submit answers"
+    (let open Codex_elicitation_surface in
+     let request =
+       { request_questions =
+           [ { question_id = "color"; question_header = "Color";
+               question_text = "Which color?";
+               question_is_other = true; question_is_secret = false;
+               question_options =
+                 [ { option_label = "Red"; option_description = "" } ] } ];
+         request_is_blocking = true }
+     in
+     match
+       handle_key (create request) (Codex_key.plain Codex_key.Enter)
+     with
+     | Submit [ { answer_id = "color"; answer_values = [ "Red" ] } ] ->
+         true
+     | _ -> false);
+  check "selection text and highlight"
+    (let open Codex_selection_surface in
+     let state =
+       press ~row:0 ~col:2 |> fun s -> drag s ~row:0 ~col:7
+     in
+     selected_text state [ "hello world" ] = "llo w"
+     && highlight_row state ~row:0 ~plain:"hello world"
+          ~styled:"hello world"
+        = "he\x1b[7mllo w\x1b[27morld");
+  check "supply model warning"
+    (match
+       Codex_session_supply.model_metadata_warning "gpt-mock default"
+     with
+     | Some entry ->
+         entry.Codex_picker_surfaces.warning_source = "Startup"
+     | None -> false);
+  check "supply known model no warning"
+    (Codex_session_supply.model_metadata_warning "gpt-6-sol medium"
+     = None);
+  check "supply mcp lines"
+    (List.mem "  \xe2\x80\xa2 codex_worktrees: connected (3 tools)"
+       (Codex_session_supply.mcp_lines ~verbose:false));
+  check "supply age label"
+    (Codex_session_supply.age_label (Unix.gettimeofday () -. 46.0)
+     = "46s ago");
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks

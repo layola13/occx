@@ -988,3 +988,190 @@ update (31), bidi (37), blossom/tooltip (43,53,55,
 (151,152,154,179,180,238-242), file-change approval
 (157), internal routing (248,252,253,254,255,256,
 257,258,260,264,266,268).
+
+## Fix round seven (2026-12-24, T7) PTY pass eight
+
+Only `occx/lib/tui/` touched; no commit/push/relay.
+PTY acceptance vs oracle 0.164.0-alpha.9, isolated
+homes ~/workspace/occx-scan-home/tui7/ (mock Responses
+127.0.0.1:18715, fake env key, no real login; evidence/
+oracle7*/occx7* text+esc frames, ~45 scenarios:
+warnings panel/k/esc, resume rows+enter, raw on/turn/
+off, mcp/debug-config/logout, goal pursuit+card,
+review presets/branch/uncommitted, theme+config+
+experimental persistence with reopen, archive/rename
+effects, mouse drag selection (SGR injection), editor
+handoff (fake $EDITOR, empty $VISUAL), esc browsing,
+side enter/esc/close, ctrl-c arm, diff/usage/ps,
+slash popup window, mention panel, fresh-home startup,
+plan-mode elicitation). Session id/clock/age and
+Worked-for duration normalised when diffing. Homes'
+config.toml synced (memory_tool deprecation, theme)
+so warning/config frames compare like for like.
+
+Verdict changes: consistent 71 -> 84, version-drift
+1 -> 2, true-diff 60 -> 46, blocked-live 137
+(total 269; net -14 true-diff).
+Flipped to consistent (13): 16 selection/copy (mouse
+drag reverse highlight, "^c copy / enter copy & follow
+/ esc clear" hint, release OSC52 + "Copy sent to
+terminal" toast, Ctrl-O), 17 external editor (real
+$EDITOR handoff edits draft, no-editor and empty-
+editor error cells), 20 picker (theme/skills/model/
+permissions frames plus resume rows now supplied
+tui-side from rollout files, cwd-filtered, titled,
+age-labelled; resume enter replays transcript),
+27 warnings (deprecation warning derived from config,
+model-metadata warning retained at first turn, hint
+count, F2//warnings panel geometry+category, k keep,
+esc dismiss removes from hint), 37 bidi (mixed
+Hebrew/Arabic turn frame identical), 72 diff
+warnings/headings (/diff pager frame identical incl.
+untracked new-file diff), 151 config toggle serialize
+(toggle persists to config.toml, reopen frame +
+file match oracle), 154 experimental save (initial
+state from [features], space toggle + enter save
+persists, reopen identical), 180 config preference
+save/adopt (theme/config/experimental writes adopted
+on reopen, config panel shows current theme),
+239 permission select pending (picker select commits
+"Permission selection requested: ..." notice),
+248 exit arm (ctrl-c clears draft, second ctrl-c
+exits with Session ID), 255 side backtrack esc
+reject (side esc commits "Editing previous prompts
+is unavailable in side conversations."), 268 side
+discard cleanup (ctrl-c closes side, main transcript
+restored visible, warning count back to startup set).
+Flipped to version-drift (1): 179 reasoning summary
+save. Save now persists model_reasoning_summary
+tui-side; the only frame diff is the row itself,
+present in upstream 52baeae, absent in oracle
+(keymap/config-catalog precedent, CONTRACT section 7).
+No regressions in re-run main/status/turn/model/help/
+pickers/slash/mention scenarios (frames identical
+modulo clock/session id).
+
+Measured same but entry kept true-diff (partial /
+root-supply, not flipped): 7 elicitation (oracle
+plan-mode form captured; occx form surface +
+turn_context.request_user_input callback implemented
+and selftested, but root tools runtime still returns
+unsupported for request_user_input, so the binary
+frame does not show the form -- root supply below),
+22 notifications (OSC9 test/turn-complete measured;
+condition/method matrix unmeasured), 23 motion
+(Working spinner/elapsed; shimmer/reduced
+unmeasured), 26/71/87-90/94 hyperlink/image/vis
+residuals, 31 update, 43/53/55 blossom/tooltip
+(fresh-home startup identical; tooltip pool and
+replay click timing unmeasured), 46 panic (restore
+path exercised by an accidental List.nth panic,
+fixed; oracle panic frame unmeasured), 47 mouse
+(drag selection + blossom click measured; wheel
+scroll of transcript still paint-only), 58/59/77-80
+markdown copy (copy picker + whole-response measured;
+block-level selection routing unmeasured), 74-76/
+98/100 blossom phases (settled only), 146/147
+activity (/ps frame identical; background group
+join/complete unmeasured), 148 archived freeze
+(archive confirm+exit label+archived_sessions file
+measured; archived resume freeze unmeasured),
+150 usage hint (/usage notice identical; composer
+usage gate unmeasured), 152/238/240/241 config
+overridden/rebuild/adopt/guardian (persist+adopt
+measured; override/lock notices unmeasured),
+157 file-change approval, 242 memory/reasoning/
+theme/pet (theme+memories persist measured;
+reasoning row drift + pet unmeasured), 252/253/254
+same-thread resume / turn permissions / overlay
+chord (resume switch, permission notice, browsing+
+selection routing measured; full matrices
+unmeasured), 256/257/258/260/264/266 startup/
+modal/thread-read/adjacent/replay/own-thread.
+
+New findings registered this round:
+- Elicitation wire shape: tool name is plain
+  request_user_input (no namespace; namespaced call
+  returns "unsupported call: message_userrequest_
+  user_input"); form appends "None of the above" even
+  when isOther=false; description column at 26;
+  answered cell "Questions n/n answered" with
+  per-question answer rows.
+- Warnings: startup hint counts config deprecations
+  only; fallback model-metadata warning is retained
+  at first turn (hint 1 -> 2); esc dismiss removes
+  that warning from the hint, k keep does not; panel
+  is 12 rows with source category in the title;
+  warning hint is suppressed while the slash popup
+  is open.
+- Resume: default Cwd/Active/Updated filter excludes
+  empty startup sessions; title is thread_name or
+  first user message; resume replays user/assistant
+  cells plus Worked separator from task_complete.
+- Raw mode: plain header (model:/directory:), user
+  and agent text bare, notices keep bullet; review
+  markers are ">> Code review started: <label> <<"
+  and "<< Code review finished >>" committed before
+  the agent message, no lead blank after finished.
+- Goal: /goal <objective> commits "Goal active
+  Objective: ..." and pursues repeated turns with
+  right-aligned "Pursuing goal (Ns)" status (cwd
+  centre-truncated); esc pauses pursuit without an
+  interruption cell; /goal card shows Status/
+  Objective/Time/Tokens/Commands (tokens root data).
+- Side: header hidden, placeholder "Ask a follow-up
+  question", status suffix "· Agent", hint "Side
+  from main thread · ^/ to switch · ^c to close",
+  warning set resets to startup warnings.
+- Selection: release copies immediately (copy-on-
+  select Auto) and toasts; hint replaces shortcuts
+  line while a selection is active.
+- Slash popup window is stateful (scrolls only when
+  selection leaves the 8-row window), not centred.
+- Archive exit also prints "Token usage: total=...
+  input=... output=..." before Session archived
+  (root usage data, not yet supplied tui-side).
+- /rename <name> applies directly (no panel);
+  /permissions select notice is "Permission
+  selection requested: X"; empty $VISUAL errors
+  "Failed to open editor: editor command is empty"
+  even when $EDITOR is set.
+
+Root supply pending flips (integrator, outside tui;
+tui supply side done and registered):
+1. Wire tools-runtime request_user_input handler to
+   turn_context.request_user_input (plan mode) and
+   MCP elicitation to the same form; flips 7.
+2. options.warnings/resume_sessions/current_theme/
+   skill_candidates/first_run/tooltip explicit supply
+   (tui derives from CODEX_HOME when empty; explicit
+   supply still wins and would flip first-run/tooltip
+   parts of 43/55).
+3. run_slash persistence reports now also written
+   tui-side to config.toml (config/theme/keymap/
+   title/statusline/tui/memories/experimental);
+   root should adopt the same writes or supply its
+   own so config serialize queue/overridden/lock
+   notices (152/154-lock/238/240/241) can flip.
+4. slash_visible gated set now filtered tui-side;
+   root list should still hide apps/rc/dot/
+   persistent/voice/setup-default-sandbox/rollout/
+   test-approval/debug-m-* and daybreak.
+5. Session effects: archive/delete/rename/resume
+   now applied to rollout files tui-side; root
+   session registry/thread-id switch + exit token
+   usage line + goal tokens remain root data
+   (148/252/goal card).
+6. /goal pursuit turns, /review turn, /mcp,
+   /debug-config, /logout exit, /side are driven
+   tui-side; root goal/review/side thread semantics
+   (separate thread ids, token accounting) pending.
+Remaining true clusters: elicitation root wiring
+(7), notifications/motion (22,23), hyperlink/image/
+vis (26,71,87-90,94), update (31), blossom/tooltip
+(43,53,55,74-76,98,100), mouse/panic (46,47),
+markdown copy blocks (58,59,77-80), activity/
+archive/usage (146-148,150), config internal
+residuals (152,238,240-242), file-change approval
+(157), internal routing (252-254,256-258,260,264,
+266).

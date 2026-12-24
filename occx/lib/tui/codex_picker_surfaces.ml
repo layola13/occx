@@ -326,9 +326,11 @@ let resume_lines ~width ~height ~filter ~selected entries =
            let marker =
              if i = selected then "  \xe2\x80\xba " else "    "
            in
-           marker
-           ^ Codex_text.pad_to_width e.resume_age 12
-           ^ e.resume_title)
+           Codex_text.truncate_to_width
+             (marker
+              ^ Codex_text.pad_to_width e.resume_age 12
+              ^ e.resume_title)
+             width)
   in
   let visible =
     if visible = [] then [ "    No sessions found" ] else visible
@@ -364,15 +366,22 @@ let resume_lines ~width ~height ~filter ~selected entries =
 
 (* ---- f2 warnings panel ---- *)
 
+type warning_entry = {
+  warning_source : string;
+  warning_text : string;
+}
+
 (* Bottom block: blank, title, blank, wrapped warning,
    filler to a fixed panel height, hint. *)
 let warnings_lines ~width ~warnings ~index =
   let count = List.length warnings in
   let index = max 0 (min index (max 0 (count - 1))) in
-  let text =
+  let source, text =
     match List.nth_opt warnings index with
-    | Some t -> t
-    | None -> ""
+    | Some entry ->
+        ( entry.warning_source,
+          entry.warning_text )
+    | None -> ("Startup", "")
   in
   let wrapped =
     Codex_text.wrap_text
@@ -381,11 +390,10 @@ let warnings_lines ~width ~warnings ~index =
         subsequent_indent = "  " }
       text
   in
-  let panel_rows = 10 in
+  let panel_rows = 11 in
   let head =
-    [ "";
-      Printf.sprintf "  Warnings \xc2\xb7 %d of %d \xc2\xb7 Startup"
-        (index + 1) count;
+    [ Printf.sprintf "  Warnings \xc2\xb7 %d of %d \xc2\xb7 %s"
+        (index + 1) count source;
       "" ]
     @ wrapped
   in

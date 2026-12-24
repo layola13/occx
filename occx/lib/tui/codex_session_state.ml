@@ -1,0 +1,590 @@
+(* Interactive session state + frame painting (split
+   from codex_interactive_session for the line cap):
+   options/callbacks contract, session record, bottom
+   override surfaces, blossom overlay, paint. The
+   session loop re-exports these types for the
+   integrator. *)
+
+
+type picker_entry = Codex_local_dispatch.picker_entry = {
+  picker_value : string;
+  picker_label : string;
+  picker_description : string option;
+}
+
+type picker_spec = Codex_local_dispatch.picker_spec = {
+  picker_title : string;
+  picker_entries : picker_entry list;
+  picker_selected : int;
+  picker_numbered : bool;
+  picker_hint : string;
+  picker_footer_blank : bool;
+  picker_on_select : string -> slash_outcome;
+}
+
+and slash_outcome = Codex_local_dispatch.slash_outcome =
+  | Slash_done of string list
+  | Slash_notice of string list
+  | Slash_quit
+  | Slash_clear
+  | Slash_picker of picker_spec
+  | Slash_skills_list
+  | Slash_skills_toggle
+  | Slash_unhandled
+
+(* Turn context for the integrator's run_turn: emit_delta
+   streams, emit_cell commits, request_approval runs the
+   overlay, poll_input drains keys (Esc/Ctrl-C interrupt). *)
+type turn_context = {
+  emit_delta : string -> unit;
+  emit_cell : Codex_history_cell.cell -> unit;
+  request_approval :
+    Codex_approval.request -> Codex_approval.decision;
+  request_user_input :
+    Codex_elicitation_surface.request ->
+    Codex_elicitation_surface.answer list option;
+    (* elicitation form; None = esc interrupt. The
+       integrator wires the tools runtime handler to
+       this instead of a raw terminal prompt. *)
+  poll_input : unit -> unit;
+  interrupted : unit -> bool;
+}
+
+type callbacks = {
+  run_turn : string -> turn_context -> (unit, string) result;
+  run_shell : string -> string * int;
+    (* command -> (combined output, exit code) *)
+  run_slash :
+    Codex_slash.command -> string -> slash_outcome;
+}
+
+(* Onboarding gate (auth/trust); choice callback persists
+   and answers whether the session may continue. *)
+type onboarding_choice =
+  | Sign_in_chatgpt
+  | Sign_in_device_code
+  | Provide_api_key
+  | Trust_directory
+  | Quit_onboarding
+
+type onboarding_spec = {
+  onboarding_kind : [ `Sign_in | `Trust of string ];
+  onboarding_on_choice :
+    onboarding_choice -> [ `Continue | `Quit | `Notice of string ];
+}
+
+type options = {
+  version : string; (* without leading v *)
+  cwd : string;
+  cwd_display : string; (* ~-abbreviated, as painted *)
+  model_label : string; (* e.g. "gpt-mock default" *)
+  session_id : string option;
+  initial_prompt : string option;
+  onboarding : onboarding_spec option;
+  file_candidates : string list;
+  skill_candidates : (string * string option) list;
+  slash_visible_commands : string list option;
+  status_lines : string list;
+    (* /status card body; empty = minimal card *)
+  warnings : Codex_picker_surfaces.warning_entry list;
+    (* retained startup warnings; integrator supply,
+       config deprecations derived tui-side when empty *)
+  resume_sessions : Codex_picker_surfaces.resume_entry list;
+    (* /resume rows; selection via run_slash "resume" *)
+  current_theme : string option;
+    (* current theme; selection via run_slash "theme" *)
+  first_run : bool;
+    (* first-run getting-started guidance cell *)
+  tooltip : string option;
+    (* startup tooltip text supplied by the integrator *)
+}
+let default_options =
+  {
+    version = "0.0.0";
+    cwd = ".";
+    cwd_display = ".";
+    model_label = "";
+    session_id = None;
+    initial_prompt = None;
+    onboarding = None;
+    file_candidates = [];
+    skill_candidates = [];
+    slash_visible_commands = None;
+    status_lines = [];
+    warnings = [];
+    resume_sessions = [];
+    current_theme = None;
+    first_run = false;
+    tooltip = None;
+  }
+
+(* Local slash handling (dispatch module); unhandled
+   commands commit an explicit notice, never silence. *)
+let local_slash_outcome (options : options) cmd args =
+  Codex_local_dispatch.local_slash_outcome
+    { Codex_local_dispatch.version = options.version;
+      cwd = options.cwd;
+      cwd_display = options.cwd_display;
+      model_label = options.model_label;
+      session_id = options.session_id;
+      status_lines = options.status_lines;
+      skill_candidates = options.skill_candidates }
+    cmd args
+let default_callbacks options =
+  {
+    run_turn =
+      (fun _prompt _ctx ->
+        Error "no model provider is wired into this session");
+    run_shell =
+      (fun _cmd -> ("shell execution is not wired", 1));
+    run_slash = local_slash_outcome options;
+  }
+let picker_lines = Codex_local_dispatch.picker_lines
+let sign_in_lines = Codex_local_dispatch.sign_in_lines
+let trust_lines = Codex_local_dispatch.trust_lines
+
+(* Dedicated surfaces: theme/warnings/panels replace the
+   bottom block; keymap/resume paint full-screen. *)
+type surface =
+  | Theme_surface of {
+      filter : string;
+      selected : int;
+      start : int;
+    }
+  | Keymap_surface of {
+      tab : int;
+      filter : string;
+      selected : int;
+    }
+  | Keymap_menu of {
+      row : Codex_keymap_catalog.action_row;
+      selected : int;
+      tab : int;
+      filter : string;
+      list_selected : int;
+    }
+  | Keymap_capture of {
+      row : Codex_keymap_catalog.action_row;
+      tab : int;
+      filter : string;
+      list_selected : int;
+    }
+  | Resume_surface of { filter : string; selected : int }
+  | Warnings_surface of { index : int }
+  | Panel_surface of Codex_dispatch_surfaces.panel
+
+type session = {
+  options : options;
+  callbacks : callbacks;
+  fd_in : Unix.file_descr;
+  fd_out : Unix.file_descr;
+  reader : Codex_terminal.reader;
+  mutable app : Codex_app.t;
+  mutable width : int;
+  mutable height : int;
+  mutable picker : (picker_spec * int) option;
+  mutable interrupt_requested : bool;
+  mutable spinner_frame : int;
+  mutable last_title : string;
+  mutable terminal_focused : bool;
+  mutable vim_enabled : bool;
+  mutable vim_insert : bool;
+  mutable surface : surface option;
+  mutable warnings : Codex_picker_surfaces.warning_entry list;
+  mutable warnings_dismissed : bool;
+  mutable dismissed_warnings : string list;
+  mutable model_warning_added : bool;
+  mutable selection : Codex_selection_surface.state;
+  mutable last_plain_lines : string list;
+  mutable goal : (string * float) option;
+  mutable exit_arm_until : float;
+  mutable elicitation_active : bool;
+  mutable pending_review : string option;
+  mutable browsing : bool;
+  mutable side_mode : bool;
+  mutable saved_main_chat : Codex_chatwidget.t option;
+  mutable saved_warnings :
+    Codex_picker_surfaces.warning_entry list;
+  mutable suppress_interrupt_cell : bool;
+  mutable copy_toast_until : float;
+  mutable current_theme : string;
+  mutable blossom_eligible : bool;
+  mutable blossom_replay_start : float option;
+  mutable dispatch : Codex_dispatch_surfaces.state;
+  mutable test_notification_at : float option;
+  mutable turn_started : float option;
+  mutable queued_messages : string list;
+  mutable model_override : string option;
+  mutable cwd_override : string option;
+  mutable return_to_config : bool;
+  mutable exit_label : string;
+  mutable copy_mode : bool;
+  mutable approval_active : bool;
+  mutable tty_state : Codex_terminal.tty option;
+}
+let write session s = Codex_terminal.write_all session.fd_out s
+let title_base session =
+  let cwd = session.options.cwd in
+  let base = Filename.basename cwd in
+  if base = "" || base = "/" then cwd else base
+let spinner_frames =
+  [| "\xe2\xa0\x99"; "\xe2\xa0\xb9"; "\xe2\xa0\xb8"; "\xe2\xa0\xbc";
+     "\xe2\xa0\xb4"; "\xe2\xa0\xa6"; "\xe2\xa0\xa7"; "\xe2\xa0\x87";
+     "\xe2\xa0\x8f"; "\xe2\xa0\x8b" |]
+(* braille spinner, oracle title frames ⠙ ⠹ ... *)
+let set_title session working =
+  let title =
+    if working then
+      spinner_frames.(session.spinner_frame mod Array.length spinner_frames)
+      ^ " " ^ title_base session
+    else title_base session
+  in
+  if title <> session.last_title then (
+    session.last_title <- title;
+    write session (Codex_terminal.title_sequence title))
+let set_program_status session status =
+  write session
+    (Codex_terminal_title_status.set_program_status_ansi ~id:None
+       ~status ~iterm_detail:"" ~emit_iterm_status:false)
+let visible_warnings session =
+  List.filter
+    (fun entry ->
+      not
+        (List.mem entry.Codex_picker_surfaces.warning_text
+           session.dismissed_warnings))
+    session.warnings
+let bottom_override session =
+  match session.surface with
+  | Some (Theme_surface { filter; selected; start }) ->
+      Some
+        (Codex_picker_surfaces.theme_lines ~start ~filter
+           ~selected ~current:session.current_theme ())
+  | Some (Warnings_surface { index }) ->
+      Some
+        (if visible_warnings session = [] then
+           [ "  Warnings"; ""; "  No warnings"; ""; ""; "";
+             ""; ""; ""; ""; "";
+             "  k keep & next \xc2\xb7 esc dismiss & close \xc2\xb7 ^o copy \xc2\xb7 \xe2\x86\x90/\xe2\x86\x92 warning \xc2\xb7 \xe2\x86\x93 scroll" ]
+         else
+           Codex_picker_surfaces.warnings_lines
+             ~width:session.width
+             ~warnings:(visible_warnings session) ~index)
+  | Some (Panel_surface panel)
+    when not (Codex_dispatch_surfaces.is_above panel) ->
+      Some
+        (Codex_dispatch_surfaces.lines session.dispatch
+           ~width:session.width
+           ~model_label:session.options.model_label
+           ~cwd_display:session.options.cwd_display
+           ~session_id:session.options.session_id panel)
+  | Some (Keymap_menu { row; selected; _ }) ->
+      let items =
+        if row.bindings = "unbound" then
+          [ ("Set key", "Capture a key for this unbound action") ]
+        else
+          [ ( "Replace binding",
+              "Capture a replacement key for `" ^ row.bindings
+              ^ "`" );
+            ( "Add alternate binding",
+              "Keep `" ^ row.bindings ^ "` and add another key" ) ]
+      in
+      let items =
+        items
+        @ [ ("Use leader...", "Bind a leader chord for this action");
+            ( "Remove custom binding",
+              "No custom root override to remove" ) ]
+      in
+      Some
+        (picker_lines ~width:session.width
+           { picker_title =
+               "Edit Shortcut\n  " ^ row.label ^ " \xc2\xb7 "
+               ^ row.context_label ^ "\n  Current "
+               ^ row.bindings
+               ^ " \xc2\xb7 Default keymap\n  Config `tui.keymap."
+               ^ row.context ^ "." ^ row.action ^ "`\n  "
+               ^ row.description;
+             picker_entries =
+               List.map
+                 (fun (label, desc) ->
+                   { picker_value = label;
+                     picker_label = label;
+                     picker_description = Some desc })
+                 items;
+             picker_selected = selected;
+             picker_numbered = false;
+             picker_hint = "enter select \xc2\xb7 esc back";
+             picker_footer_blank = false;
+             picker_on_select = (fun _ -> Slash_unhandled) }
+           selected)
+  | Some (Keymap_capture { row; _ }) ->
+      Some
+        [ ""; "  Edit Shortcut";
+          "  " ^ row.label ^ " \xc2\xb7 " ^ row.context_label;
+          ""; "  Press a key to bind (esc cancel)"; "";
+          "  enter select \xc2\xb7 esc back" ]
+  | _ -> (
+      match session.picker with
+      | Some (spec, selected) ->
+          Some (picker_lines ~width:session.width spec selected)
+      | None -> None)
+let warning_label session =
+  let visible = visible_warnings session in
+  if visible = [] then None
+  else
+    Some
+      (Printf.sprintf "\xe2\x9a\xa0 %d warning%s \xc2\xb7 f2 to view"
+         (List.length visible)
+         (if List.length visible = 1 then "" else "s"))
+
+(* Blossom overlay: settled pose above the composer on
+   the startup transcript; replay phase after a click. *)
+let blossom_overlay session =
+  if
+    (not session.blossom_eligible)
+    || session.surface <> None || session.picker <> None
+    || session.app.overlay <> Codex_app.No_overlay
+    || Codex_chatwidget.is_task_running session.app.chat
+    || session.app.chat.composer.popup <> None
+  then None
+  else
+    let available_bottom = session.height - 4 in
+    match
+      Codex_blossom_render.stage
+        ~screen_width:session.width
+        ~screen_height:session.height ~available_bottom
+    with
+    | None -> None
+    | Some (x, y, w, h) ->
+        let phase =
+          match session.blossom_replay_start with
+          | None -> Codex_blossom_render.settled_phase
+          | Some started ->
+              let elapsed = Unix.gettimeofday () -. started in
+              (3.6 +. elapsed)
+              /. Codex_blossom_render.loop_seconds
+        in
+        Some
+          ( x,
+            y,
+            Codex_blossom_render.stage_lines ~columns:w ~rows:h
+              ~phase )
+let paint_screen session screen =
+  session.last_plain_lines <- screen.Codex_render.screen_lines;
+  let screen =
+    if Codex_selection_surface.is_empty session.selection then screen
+    else
+      { screen with
+        Codex_render.screen_styled_lines =
+          List.mapi
+            (fun row styled ->
+              Codex_selection_surface.highlight_row
+                session.selection ~row
+                ~plain:
+                  (Option.value
+                     (List.nth_opt screen.screen_lines row)
+                     ~default:"")
+                ~styled)
+            screen.screen_styled_lines }
+  in
+  write session (Codex_render.paint_screen screen)
+let paint session =
+  match session.surface with
+  | Some (Keymap_surface { tab; filter; selected }) ->
+      let lines =
+        Codex_picker_surfaces.keymap_lines ~width:session.width
+          ~height:session.height ~tab ~filter ~selected
+      in
+      paint_screen session
+        (Codex_render.screen_of_styled
+           ~height:session.height ~cursor_row:0 ~cursor_col:0
+           (Codex_render.style_override_lines lines))
+  | Some (Resume_surface { filter; selected }) ->
+      let lines =
+        Codex_picker_surfaces.resume_lines ~width:session.width
+          ~height:session.height ~filter ~selected
+          session.options.resume_sessions
+      in
+      paint_screen session
+        (Codex_render.screen_of_styled
+           ~height:session.height ~cursor_row:0 ~cursor_col:0
+           (Codex_render.style_override_lines lines))
+  | _ ->
+      let above_composer, hint_blank =
+        match session.surface with
+        | Some (Panel_surface panel)
+          when Codex_dispatch_surfaces.is_above panel ->
+            ( Codex_dispatch_surfaces.lines session.dispatch
+                ~width:session.width
+                ~model_label:session.options.model_label
+                ~cwd_display:session.options.cwd_display
+                ~session_id:session.options.session_id panel
+              @ List.init
+                  (Codex_dispatch_surfaces.above_gap panel)
+                  (fun _ -> ""),
+              panel.kind = Codex_dispatch_surfaces.Presets )
+        | _ ->
+            (match session.turn_started with
+             | None ->
+                 if Unix.gettimeofday () < session.copy_toast_until
+                 then
+                   let toast =
+                     "Copy sent to terminal \xc2\xb7 paste to verify"
+                   in
+                   ( [ String.make
+                         (max 0
+                            (session.width - 1
+                             - Codex_text.display_width toast))
+                         ' '
+                       ^ toast;
+                       "" ],
+                     false )
+                 else ([], false)
+             | Some started ->
+                 let elapsed =
+                   int_of_float (Unix.gettimeofday () -. started)
+                 in
+                 let glyph =
+                   if session.spinner_frame mod 2 = 0 then
+                     "\xe2\x97\xa6"
+                   else "\xe2\x80\xa2"
+                 in
+                 let working =
+                   Printf.sprintf
+                     "%s Working (%ds \xe2\x80\xa2 esc to interrupt)"
+                     glyph elapsed
+                 in
+                 let queued =
+                   match session.queued_messages with
+                   | [] -> []
+                   | msgs ->
+                       "" :: "\xe2\x80\xa2 Queued follow-up inputs"
+                       :: List.map
+                            (fun m -> "  \xe2\x86\xb3 " ^ m) msgs
+                       @ [ "    shift+\xe2\x86\x90 edit last queued message" ]
+                 in
+                 (working :: queued @ [ ""; "" ], false))
+      in
+      let model_label =
+        if session.dispatch.plan_mode then
+          let m =
+            Option.value session.model_override
+              ~default:session.options.model_label
+          in
+          if String.length m > 8
+             && String.sub m (String.length m - 8) 8 = " default"
+          then String.sub m 0 (String.length m - 8) ^ " medium"
+          else m
+        else
+          Option.value session.model_override
+            ~default:session.options.model_label
+      in
+      let cwd_display =
+        Option.value session.cwd_override
+          ~default:session.options.cwd_display
+      in
+      let screen =
+        Codex_render.screen_of_app ~width:session.width
+          ~height:session.height
+          ~version:session.options.version
+          ~cwd_display
+          ~status_cwd_display:
+            (cwd_display
+             ^ if session.side_mode then " \xc2\xb7 Agent" else "")
+          ~hide_header:session.side_mode
+          ~model_label
+          ~vim_label:
+            (match session.goal with
+             | Some (_, started) ->
+                 Printf.sprintf "Pursuing goal (%ds)"
+                   (int_of_float (Unix.gettimeofday () -. started))
+             | None ->
+                 if session.dispatch.plan_mode then "Plan mode"
+                 else if session.vim_enabled then
+                   if session.vim_insert then "Vim: Insert"
+                   else "Vim: Normal"
+                 else "")
+          ~raw_mode:session.dispatch.raw_mode
+          ~raw_model:
+            (Codex_session_supply.model_of_label model_label)
+          ?bottom_override:(bottom_override session)
+          ?warning_label:
+            (if session.app.chat.composer.popup <> None then None
+             else warning_label session)
+          ~hide_warnings:true ?blossom:(blossom_overlay session)
+          ~above_composer ~hint_blank
+          ~footer_override:
+            (if
+               not
+                 (Codex_selection_surface.is_empty
+                    session.selection)
+             then
+               [ "  ^c copy \xc2\xb7 enter copy & follow \xc2\xb7 esc clear" ]
+             else if session.copy_mode then
+               [ "  Copy whole response";
+                 "  \xe2\x86\x91/\xe2\x86\x93/j/k select \xc2\xb7 g/G ends \xc2\xb7 enter copy \xc2\xb7 esc close" ]
+             else if session.browsing then
+               [ "  Browsing \xc2\xb7 \xe2\x86\x91\xe2\x86\x93/jk scroll \xc2\xb7 \xe2\x86\x90\xe2\x86\x92/hl prompts \xc2\xb7 ^t details \xc2\xb7 \xe2\x86\xb5 rewind \xc2\xb7 esc back" ]
+             else if session.side_mode then
+               [ (let base =
+                    " Side from main thread \xc2\xb7 ^/ to switch \xc2\xb7 ^c to close"
+                  in
+                  match warning_label session with
+                  | None -> base
+                  | Some label ->
+                      base
+                                            ^ String.make
+                          (max 4
+                             (session.width - 1
+                              - Codex_text.display_width base
+                              - Codex_text.display_width label))
+                          ' ' 
+                      ^ label) ]
+             else [])
+          session.app
+      in
+      paint_screen session screen
+let commit_cell session cell =
+  (* non-startup content dismisses the blossom *)
+  (match cell with
+   | Codex_history_cell.Warning _
+   | Codex_history_cell.Session_info _ -> ()
+   | _ -> session.blossom_eligible <- false);
+  let chat = session.app.chat in
+  session.app <-
+    { session.app with
+      chat =
+        { chat with
+          transcript =
+            Codex_history_cell.commit chat.transcript cell } }
+let commit_notice session text =
+  commit_cell session (Codex_history_cell.Notice { text })
+
+(* oracle separator: "  Worked for <1s \xe2\x80\xa2 7:03 PM" *)
+let worked_line elapsed =
+  let tm = Unix.localtime (Unix.gettimeofday ()) in
+  let hour12 = let h = tm.Unix.tm_hour mod 12 in if h = 0 then 12 else h in
+  Printf.sprintf "  Worked for %s \xe2\x80\xa2 %d:%02d %s"
+    (if elapsed < 1.0 then "<1s" else Printf.sprintf "%.0fs" elapsed)
+    hour12 tm.Unix.tm_min
+    (if tm.Unix.tm_hour < 12 then "AM" else "PM")
+let commit_worked session elapsed =
+  commit_cell session
+    (Codex_history_cell.Session_info { text = worked_line elapsed })
+let refresh_size session =
+  let width, height = Codex_terminal.terminal_size session.fd_in in
+  let app, _effects =
+    Codex_app.handle_resize session.app ~width ~height
+  in
+  session.app <- app;
+  session.width <- width;
+  session.height <- height
+let abbrev_home path =
+  match Sys.getenv_opt "HOME" with
+  | Some home
+    when path = home
+         || (String.length path > String.length home
+             && String.sub path 0 (String.length home + 1)
+                = home ^ "/") ->
+      "~" ^ String.sub path (String.length home)
+              (String.length path - String.length home)
+  | _ -> path

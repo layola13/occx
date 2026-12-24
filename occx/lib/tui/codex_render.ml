@@ -1061,6 +1061,20 @@ let bottom_styled_lines ~width ~model_label ~cwd_display
             in
             if vim_label <> "" then
               let plain, spans = base in
+              let budget =
+                max 0
+                  (width - 2
+                   - Codex_text.display_width vim_label - 1)
+              in
+              let plain, spans =
+                if Codex_text.display_width plain <= budget then
+                  (plain, spans)
+                else
+                  let clipped =
+                    Codex_text.truncate_to_width plain budget
+                  in
+                  (clipped, [ span ~style:dim_style clipped ])
+              in
               let pad =
                 max 1
                   (width - 2 - Codex_text.display_width plain
@@ -1120,24 +1134,62 @@ let transcript_screen_lines ~width ~version ~cwd_display
   header @ cells @ streaming
 
 let transcript_styled_lines ~width ~version ~cwd_display
-    ?(hide_warnings = false) (app : Codex_app.t)
-    : styled_line list =
+    ?(hide_warnings = false) ?(raw_mode = false)
+    ?(raw_model = "") ?(hide_header = false) (app : Codex_app.t) :
+    styled_line list =
   let cwd =
     Codex_text.center_truncate_path cwd_display (max 1 (width - 5))
   in
   let header =
-    [ pair_of_plain "";
-      pair_of_spans
-        [ span "  "; span ~style:accent_style ">_ ";
-          span ~style:bold_style "OpenAI Codex";
-          span ~style:dim_style (" (v" ^ version ^ ")") ];
-      pair_of_spans
-        [ span "     "; span ~style:dim_style cwd ];
-      pair_of_plain "" ]
+    if hide_header then []
+    else if raw_mode then
+      (* /raw: plain header for clean terminal selection *)
+      [ pair_of_plain ("OpenAI Codex (v" ^ version ^ ")");
+        pair_of_plain ("model: " ^ raw_model);
+        pair_of_plain ("directory: " ^ cwd_display);
+        pair_of_plain "" ]
+    else
+      [ pair_of_plain "";
+        pair_of_spans
+          [ span "  "; span ~style:accent_style ">_ ";
+            span ~style:bold_style "OpenAI Codex";
+            span ~style:dim_style (" (v" ^ version ^ ")") ];
+        pair_of_spans
+          [ span "     "; span ~style:dim_style cwd ];
+        pair_of_plain "" ]
   in
   let cell_lines cell =
-    Codex_history_render.render_cell ~width cell
-    |> List.map pair_of_spans
+    if raw_mode then
+      Codex_history_render.render_plain ~width cell
+      |> List.map (fun line ->
+             let line =
+               match cell with
+               | Codex_history_cell.User _
+               | Codex_history_cell.Agent_message _ ->
+                   let rec strip i =
+                     if i < String.length line && line.[i] = ' '
+                     then strip (i + 1)
+                     else i
+                   in
+                   let start = strip 0 in
+                   let rest =
+                     String.sub line start
+                       (String.length line - start)
+                   in
+                   if
+                     String.length rest >= 4
+                     && (String.sub rest 0 3 = "\xe2\x80\xa2"
+                         || String.sub rest 0 3 = "\xe2\x80\xba")
+                     && rest.[3] = ' '
+                   then
+                     String.sub rest 4 (String.length rest - 4)
+                   else line
+               | _ -> line
+             in
+             pair_of_plain line)
+    else
+      Codex_history_render.render_cell ~width cell
+      |> List.map pair_of_spans
   in
   let lead cell =
     match cell with
@@ -1145,7 +1197,7 @@ let transcript_styled_lines ~width ~version ~cwd_display
         [ pair_of_plain "" ]
     | _ -> []
   in
-  let cells =
+  let visible_cells =
     app.chat.transcript.committed
     |> List.filter (fun cell ->
            not
@@ -1153,8 +1205,25 @@ let transcript_styled_lines ~width ~version ~cwd_display
               && match cell with
                  | Codex_history_cell.Warning _ -> true
                  | _ -> false))
-    |> List.concat_map (fun cell ->
-           lead cell @ cell_lines cell @ [ pair_of_plain "" ])
+  in
+  let lead_after prev cell =
+    match (prev, cell) with
+    | Some (Codex_history_cell.Session_info { text }),
+      Codex_history_cell.Agent_message _
+      when String.length text >= 26
+           && String.sub text 0 26 = "<< Code review finished >>" ->
+        []
+    | _ -> lead cell
+  in
+  let cells =
+    visible_cells
+    |> List.mapi (fun i cell -> (i, cell))
+    |> List.concat_map (fun (i, cell) ->
+           lead_after
+             (if i = 0 then None
+              else List.nth_opt visible_cells (i - 1))
+             cell
+           @ cell_lines cell @ [ pair_of_plain "" ])
   in
   let streaming =
     match app.chat.transcript.streaming with
@@ -1166,10 +1235,14 @@ let transcript_styled_lines ~width ~version ~cwd_display
 let screen_of_app ~width ~height ~version ~cwd_display ~model_label
     ?bottom_override ?vim_label ?warning_label
     ?(hide_warnings = false) ?blossom ?above_composer
-    ?hint_blank ?footer_override (app : Codex_app.t) =
+    ?hint_blank ?footer_override ?(raw_mode = false)
+    ?(raw_model = "") ?(hide_header = false)
+    ?status_cwd_display (app : Codex_app.t) =
   let width = max 10 width and height = max 5 height in
   let bottom, cursor_in_bottom, cursor_col =
-    bottom_styled_lines ~width ~model_label ~cwd_display
+    bottom_styled_lines ~width ~model_label
+      ~cwd_display:
+        (Option.value status_cwd_display ~default:cwd_display)
       ?bottom_override ?vim_label ?warning_label
       ?above_composer ?hint_blank ?footer_override app
   in
@@ -1182,12 +1255,18 @@ let screen_of_app ~width ~height ~version ~cwd_display ~model_label
     transcript_styled_lines ~width ~version ~cwd_display
       ~hide_warnings:(hide_warnings
                       && app.overlay <> Codex_app.Transcript)
-      app
+      ~raw_mode ~raw_model ~hide_header app
   in
   let transcript =
     let lines = List.map (pair_truncate ~width) transcript in
     if
-      app.chat.transcript.committed = []
+      List.for_all
+        (fun cell ->
+          hide_warnings
+          && match cell with
+             | Codex_history_cell.Warning _ -> true
+             | _ -> false)
+        app.chat.transcript.committed
       && app.chat.transcript.streaming = None
       && app.overlay <> Codex_app.Transcript
       && bottom_override = None

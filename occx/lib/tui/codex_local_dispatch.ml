@@ -124,7 +124,18 @@ let local_slash_outcome (options : local_options)
                    { picker_value = label; picker_label = label;
                      picker_description = Some desc });
           picker_on_select =
-            (fun v -> Slash_done [ "  Permissions: " ^ v ]) }
+            (fun v ->
+              let v =
+                if
+                  String.length v > 10
+                  && String.sub v (String.length v - 10) 10
+                     = " (current)"
+                then String.sub v 0 (String.length v - 10)
+                else v
+              in
+              Slash_notice
+                [ "\xe2\x80\xa2 Permission selection requested: "
+                  ^ v ]) }
   | "experimental" ->
       Slash_picker
         { picker_title =
@@ -134,14 +145,21 @@ let local_slash_outcome (options : local_options)
           picker_hint = "space toggle \xc2\xb7 enter save \xc2\xb7 esc save/close";
           picker_footer_blank = true;
           picker_entries =
-            [ ("[ ] Analytics plan history",
+            [ ("Analytics plan history", "analytics_plan_history",
                "Preview five-hour and weekly allowance history for consumer accounts in /analytics.");
-              ("[ ] Bundled tools in login shells",
+              ("Bundled tools in login shells",
+               "login_shell_package_path",
                "Keep bundled tools such as ripgrep available when login shell startup resets PATH.");
-              ("[ ] Network proxy",
+              ("Network proxy", "network_proxy",
                "Apply network proxy restrictions to sandboxed sessions that already have network access.");
-              ("[ ] Prevent sleep while running",
+              ("Prevent sleep while running", "prevent_idle_sleep",
                "Keep your computer awake while Codex is running a thread.") ]
+            |> List.map (fun (label, feature, desc) ->
+                   ( (if Codex_session_supply.feature_enabled feature
+                      then "[x] "
+                      else "[ ] ")
+                     ^ label,
+                     desc ))
             |> List.map (fun (label, desc) ->
                    { picker_value = label; picker_label = label;
                      picker_description = Some desc });
@@ -246,9 +264,21 @@ let picker_lines ~width spec selected =
                  desc)
     |> List.concat
   in
-  (String.split_on_char '\n' spec.picker_title
-   |> List.map (fun l -> if String.length l > 2 && String.sub l 0 2 = "  " then l else "  " ^ l))
-  @ [ ""; "" ] @ rows
+  let title_lines =
+    String.split_on_char '\n' spec.picker_title
+    |> List.map (fun l ->
+           if String.length l > 2 && String.sub l 0 2 = "  " then l
+           else if l = "" then l
+           else "  " ^ l)
+  in
+  title_lines
+  @ (match List.rev title_lines with
+     | last :: _
+       when String.length last > 15
+            && String.sub last 2 14 = "Type to search" ->
+         [ "" ]
+     | _ -> [ ""; "" ])
+  @ rows
   @ (if spec.picker_footer_blank then [ ""; "" ] else [ "" ])
   @ [ "  " ^ spec.picker_hint ]
 
