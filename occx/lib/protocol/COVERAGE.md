@@ -5371,3 +5371,66 @@ Codex_permissions_root_projection is the protected
 composition to rewire them to. Remaining protocol shallow
 pins: 117 (sanitized_git_url 22, executed_tool_calls 16,
 permissions target/local_aliases/approved 17, rest small).
+
+## Completeness deepening round 4: sanitized URL, executed
+## tool calls, executor target (2026-12-24)
+
+Shallow pins deepened: all 22 sanitized_git_url_tests.rs and
+16 models/executed_tool_calls_tests.rs cases are now
+executable semantic 1:1 pins in
+codex_sanitized_url_executed_call_semantics (1,344 lines),
+and all 10 permissions/target_tests.rs, 4
+permissions/target_approved_materialization_tests.rs and 3
+permissions/local_aliases_tests.rs cases in
+codex_permissions_target_local_alias_semantics (937 lines),
+run by codex_protocol_selfcheck (414 -> 471 checks incl.
+pin counts, all green, dune -j 2), and flipped to
+Already_pinned in codex_protocol_crate_unit_test_registry
+(protocol Registered_semantics 117 -> 62; total
+Already_pinned 333 -> 388, Registered_semantics
+1,231 -> 1,176). The macOS-only local_aliases cases pin the
+same production semantics through the explicit macOS arm
+with host probes injected (system-alias normalization over
+a symlinked scratch root; filesystem case sensitivity from
+the real scratch filesystem plus a forced-insensitive arm);
+the Linux root-metadata case runs natively.
+
+Production-body deviations the pins exposed, fixed 1:1:
+SanitizedGitUrl SCP bracketed-IPv6 opaque paths keep spaces
+and raw percent bytes (blanket space rejection removed),
+unclosed bracket hosts and non-numeric ports are malformed,
+empty file:// authority is credential-free, scheme matching
+is case-insensitive, and the auxiliary-types duplicate
+sanitizer now delegates to the canonical body failing
+closed; executed-tool-call bounding transcribed in upstream
+order (generic metadata largest-first with resource
+retention, tiny-value whole-field removal, sources,
+argument truncation carrying savings across outputs,
+remaining metadata with markers first, marker clearing,
+per-item budget distribution with UTF-8 name truncation),
+retain_tool_resource_access clears non-resource values and
+retain-or-omit acts per call, append of no calls is a
+no-op, mark-complete materializes the empty call list,
+clear_executed_tool_calls clears cell/completion and drops
+a default passthrough, has_same_tool_result_metadata and
+host-only decode added, Models inventory honours
+omitted-calls/name-truncation fields, and the auxiliary
+source-field bound is 128; new
+codex_permissions_executor_target (719 lines) transcribes
+target.rs + deny_read_validator.rs + local_aliases.rs URI
+compositions (strict context matcher, approved-command
+materialization declining root/unresolvable denials,
+workspace_write_with_path_uris, unreadable roots/globs,
+managed-denial validation, project-roots materialization,
+local matching with metadata case-alias second view) over
+the round-3 URI matcher; deny-read globs fail closed on
+metacharacters in executor home/cwd facts; a bare Windows
+drive root renders C:\ in inferred native strings; native
+entry resolution converts file:// entry spellings to
+inferred native paths; Linux-mounts writable roots absorb
+direct-child protected-metadata entries under a writable
+filesystem root (inherits_root_metadata).
+
+Remaining protocol shallow pins: 62 (config_types 8,
+items 5, agent_path 5, account 5, item_metadata 4, rest
+small); remaining across the partition registries: 1,176.

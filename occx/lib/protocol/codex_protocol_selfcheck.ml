@@ -3055,6 +3055,21 @@ let () =
   check "permissions byte surface pin count"
     (Codex_protocol.Codex_permissions_byte_surface_semantics.check_count
      = 55);
+  List.iter
+    (fun (name, ok) ->
+      check ("sanitized url executed call: " ^ name) ok)
+    Codex_protocol.Codex_sanitized_url_executed_call_semantics.checks;
+  check "sanitized url executed call pin count"
+    (Codex_protocol.Codex_sanitized_url_executed_call_semantics.check_count
+     = 38);
+  List.iter
+    (fun (name, ok) ->
+      check ("permissions target local alias: " ^ name) ok)
+    Codex_protocol.Codex_permissions_target_local_alias_semantics.checks;
+  check "permissions target local alias pin count"
+    (Codex_protocol.Codex_permissions_target_local_alias_semantics
+     .check_count
+     = 17);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

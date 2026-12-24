@@ -344,7 +344,13 @@ let deny_read_glob_patterns_uri ctx (policy : Models.file_system_sandbox_policy)
                 Some (String.sub pattern 2 (String.length pattern - 2))
               else None
             in
-            let resolved =
+            (* A relative pattern inserts the root directory
+               literally into the glob: metacharacters in the
+               executor home/cwd facts must fail closed rather
+               than widen or narrow the denial
+               (validate_glob_directory upstream). Absolute
+               patterns carry their own literal text. *)
+            let root_and_pattern =
               match home_suffix with
               | Some suffix -> (
                   match ctx.uc_user_home_dir with
@@ -363,22 +369,45 @@ let deny_read_glob_patterns_uri ctx (policy : Models.file_system_sandbox_policy)
                         then trim (i + 1)
                         else String.sub suffix i (String.length suffix - i)
                       in
-                      (match Uri.join home (trim 0) with
-                       | Ok joined ->
-                           Ok (Uri.inferred_native_path_string joined)
-                       | Error _ ->
-                           Error
-                             (Printf.sprintf
-                                "unable to resolve deny-read glob pattern `%s`"
-                                pattern)))
-              | None -> (
-                  match Uri.join ctx.uc_cwd pattern with
-                  | Ok joined -> Ok (Uri.inferred_native_path_string joined)
-                  | Error _ ->
-                      Error
-                        (Printf.sprintf
-                           "unable to resolve deny-read glob pattern `%s`"
-                           pattern))
+                      Ok (home, trim 0))
+              | None -> Ok (ctx.uc_cwd, pattern)
+            in
+            let resolved =
+              match root_and_pattern with
+              | Error e -> Error e
+              | Ok (root, relative_pattern) ->
+                  let pattern_is_absolute =
+                    starts_with ~prefix:"/" relative_pattern
+                    || (is_windows
+                       && (starts_with ~prefix:"\\" relative_pattern
+                          || (String.length relative_pattern >= 3
+                             && relative_pattern.[1] = ':'
+                             && (relative_pattern.[2] = '/'
+                                || relative_pattern.[2] = '\\'))))
+                  in
+                  let root_native = Uri.inferred_native_path_string root in
+                  let root_has_metacharacters =
+                    String.exists
+                      (fun c ->
+                        c = '*' || c = '?' || c = '[' || c = ']' || c = '{'
+                        || c = '}')
+                      root_native
+                    || ((not is_windows) && String.contains root_native '\\')
+                  in
+                  if (not pattern_is_absolute) && root_has_metacharacters
+                  then
+                    Error
+                      (Printf.sprintf
+                         "unable to resolve deny-read glob pattern `%s`"
+                         pattern)
+                  else
+                    match Uri.join root relative_pattern with
+                    | Ok joined -> Ok (Uri.inferred_native_path_string joined)
+                    | Error _ ->
+                        Error
+                          (Printf.sprintf
+                             "unable to resolve deny-read glob pattern `%s`"
+                             pattern)
             in
             Some resolved
         | _ -> None)

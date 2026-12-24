@@ -394,6 +394,45 @@ let executed_tool_call_to_json call =
         if metadata_is_none call.etc_tool_result_metadata then None
         else Some (metadata_to_json call.etc_tool_result_metadata) ) ]
 
+let set_truncation call original_bytes max_bytes omitted_calls =
+  set_truncation_with_name call original_bytes max_bytes omitted_calls None
+
+(* Host-only decode (skip_deserializing upstream): recorded
+   sources, metadata, result id and result body in input JSON
+   are never trusted; arguments decode as Raw even when they
+   carry the truncation key (the Truncated variant is
+   skip_deserializing, and only ExecutedToolCall::new wraps
+   model arguments). *)
+let executed_tool_call_of_json j =
+  { etc_name = Option.value (J.opt_string j "name") ~default:"";
+    etc_arguments =
+      Arguments_raw
+        (match J.find "arguments" j with Some v -> v | None -> J.Null);
+    etc_tool_result_sources = None;
+    etc_tool_result_metadata = tool_result_metadata_default }
+
+(* Derived Debug shape with the redacted metadata/body
+   renderings verbatim; raw metadata never reaches logs. *)
+let executed_tool_call_debug call =
+  Printf.sprintf
+    "ExecutedToolCall { name: %S, arguments: %s, tool_result_sources: %s, \
+     tool_result_metadata: %s }"
+    call.etc_name
+    (match call.etc_arguments with
+     | Arguments_raw v -> "Raw(" ^ J.to_string v ^ ")"
+     | Arguments_truncated truncation ->
+         "Truncated { truncation: "
+         ^ J.to_string (truncation_to_json truncation)
+         ^ " }")
+    (match call.etc_tool_result_sources with
+     | None -> "None"
+     | Some sources ->
+         "Some("
+         ^ J.to_string
+             (J.Array (List.map tool_result_source_to_json sources))
+         ^ ")")
+    tool_result_metadata_debug
+
 (* ============================================================
    6. Passthrough inventory / completeness / byte accounting *)
 
@@ -525,17 +564,36 @@ let normalize_executed_tool_call_completeness items =
     items
 
 (* ResponseItem mutators over the passthrough carrier. *)
+
+let passthrough_is_default passthrough =
+  passthrough.pt_cell_id = None
+  && passthrough.pt_tool_calls_complete = None
+  && passthrough.pt_turn_id = None
+  && passthrough.pt_create_time = None
+  && (not passthrough.pt_content_item_kinds_present)
+  && (not passthrough.pt_content_item_metadata_present)
+  && passthrough.pt_executed_tool_calls = None
+
 let set_tool_call_cell_id passthrough cell_id =
   { passthrough with pt_cell_id = Some cell_id }
 
+(* Attaches calls without replacing existing metadata; an
+   empty append is a no-op and does not create the call list. *)
 let append_executed_tool_calls passthrough calls =
-  let existing =
-    Option.value passthrough.pt_executed_tool_calls ~default:[]
-  in
-  { passthrough with pt_executed_tool_calls = Some (existing @ calls) }
+  if calls = [] then passthrough
+  else
+    let existing =
+      Option.value passthrough.pt_executed_tool_calls ~default:[]
+    in
+    { passthrough with pt_executed_tool_calls = Some (existing @ calls) }
 
+(* Always includes the call list, which can be an empty delta
+   for a terminal wait. *)
 let mark_tool_calls_complete passthrough =
-  { passthrough with pt_tool_calls_complete = Some true }
+  { passthrough with
+    pt_executed_tool_calls =
+      Some (Option.value passthrough.pt_executed_tool_calls ~default:[]);
+    pt_tool_calls_complete = Some true }
 
 let clear_tool_calls_complete passthrough =
   { passthrough with pt_tool_calls_complete = None }
@@ -561,129 +619,78 @@ let clear_tool_result_metadata passthrough =
                      metadata_clear_value call.etc_tool_result_metadata })
                calls) }
 
+(* Removes untrusted warehouse-only records without changing
+   the turn id; a passthrough left at its default disappears. *)
 let clear_executed_tool_calls passthrough =
-  { passthrough with pt_executed_tool_calls = None }
+  let passthrough =
+    { passthrough with
+      pt_cell_id = None; pt_executed_tool_calls = None;
+      pt_tool_calls_complete = None }
+  in
+  if passthrough_is_default passthrough then None else Some passthrough
 
-(* bound_executed_tool_calls_for_message shedding order:
-   generic result metadata (largest first, resource evidence
-   retained), then sources, then argument truncation, then
-   remaining metadata, then omission markers, then per-item
-   budget distribution. Ordinary output and unrelated item
-   metadata are never changed. *)
-let bound_executed_tool_calls_for_message items max_metadata_bytes =
-  if metadata_bytes items <= max_metadata_bytes then items
-  else
-    let shed_sources items =
-      let overage = ref (metadata_bytes items - max_metadata_bytes) in
-      List.map
-        (fun item ->
-          match item with
-          | Some passthrough when !overage > 0 -> (
-              match passthrough.pt_executed_tool_calls with
-              | None -> item
-              | Some calls ->
-                  let calls =
-                    List.map
-                      (fun call ->
-                        if !overage <= 0 then call
-                        else
-                          match call.etc_tool_result_sources with
-                          | None -> call
-                          | Some sources ->
-                              let bytes =
-                                serialized_json_bytes
-                                  (J.Array
-                                     (List.map tool_result_source_to_json
-                                        sources))
-                                + String.length ",\"tool_result_sources\":"
-                              in
-                              overage := max 0 (!overage - bytes);
-                              { call with etc_tool_result_sources = None })
-                      calls
-                  in
-                  Some { passthrough with pt_executed_tool_calls = Some calls })
-          | other -> other)
-        items
-    in
-    let truncate_arguments items =
-      let overage = ref (metadata_bytes items - max_metadata_bytes) in
-      List.map
-        (fun item ->
-          match item with
-          | Some passthrough when !overage > 0 -> (
-              match passthrough.pt_executed_tool_calls with
-              | None -> item
-              | Some calls ->
-                  let calls =
-                    List.map
-                      (fun call ->
-                        if !overage <= 0 || call_truncation call <> None
-                        then call
-                        else
-                          let original_bytes =
-                            serialized_json_bytes
-                              (arguments_to_json call.etc_arguments)
-                          in
-                          let truncated =
-                            set_truncation_with_name call original_bytes
-                              (max 0 (original_bytes - !overage))
-                              None None
-                          in
-                          let truncated_bytes =
-                            serialized_json_bytes
-                              (arguments_to_json truncated.etc_arguments)
-                          in
-                          if truncated_bytes < original_bytes then begin
-                            overage :=
-                              max 0
-                                (!overage
-                                 - (original_bytes - truncated_bytes));
-                            truncated
-                          end
-                          else call)
-                      calls
-                  in
-                  Some { passthrough with pt_executed_tool_calls = Some calls })
-          | other -> other)
-        items
-    in
-    let items = shed_sources items in
-    let items =
-      if metadata_bytes items > max_metadata_bytes then
-        truncate_arguments items
-      else items
-    in
-    let items =
-      if metadata_bytes items > max_metadata_bytes then
-        List.map
-          (Option.map clear_tool_result_metadata)
-          items
-      else items
-    in
-    if metadata_bytes items <= max_metadata_bytes then items
-    else
-      (* Distribute the remaining budget evenly across items
-         carrying metadata; too-small shares clear completion. *)
-      let remaining_items =
-        List.length
-          (List.filter
-             (fun item -> executed_tool_call_metadata_bytes item > 0)
-             items)
-      in
-      if remaining_items = 0 then items
-      else
-        let budget = max_metadata_bytes / remaining_items in
-        List.map
-          (fun item ->
-            match item with
-            | Some passthrough
-              when executed_tool_call_metadata_bytes item > budget ->
-                let passthrough = clear_executed_tool_calls passthrough in
-                Some { passthrough with pt_tool_calls_complete = None }
-            | other -> other)
-          items
+(* Compares raw result metadata and its call bindings,
+   ignoring other internal metadata: (index, name, arguments,
+   metadata) for calls carrying an observation, in order.
+   JSON values compare as serde_json::Value equality. *)
+let json_value_equal left right =
+  left = right
+  || Codex_output_truncation_utils.json_equivalent (J.to_string left)
+       (J.to_string right)
 
-(* omit / retain resource-access variants (ResponseItem). *)
+let arguments_equal left right =
+  match (left, right) with
+  | Arguments_raw a, Arguments_raw b -> json_value_equal a b
+  | Arguments_truncated a, Arguments_truncated b -> a = b
+  | _ -> false
+
+let metadata_equal left right =
+  result_id left = result_id right
+  &&
+  match (metadata_value left, metadata_value right) with
+  | None, None -> true
+  | Some a, Some b -> json_value_equal a b
+  | _ -> false
+
+let has_same_tool_result_metadata left right =
+  let result_metadata item =
+    match item with
+    | None -> []
+    | Some passthrough -> (
+        match passthrough.pt_executed_tool_calls with
+        | None -> []
+        | Some calls ->
+            calls
+            |> List.mapi (fun index call -> (index, call))
+            |> List.filter (fun (_, call) ->
+                   has_observation call.etc_tool_result_metadata))
+  in
+  let left = result_metadata left and right = result_metadata right in
+  List.length left = List.length right
+  && List.for_all2
+       (fun (left_index, left_call) (right_index, right_call) ->
+         left_index = right_index
+         && left_call.etc_name = right_call.etc_name
+         && arguments_equal left_call.etc_arguments right_call.etc_arguments
+         && metadata_equal left_call.etc_tool_result_metadata
+              right_call.etc_tool_result_metadata)
+       left right
+
+(* Whether an output carries raw result metadata or a harness
+   omission marker (value presence, not mere observation). *)
+let passthrough_has_tool_result_metadata item =
+  match item with
+  | None -> false
+  | Some passthrough -> (
+      match passthrough.pt_executed_tool_calls with
+      | None -> false
+      | Some calls ->
+          List.exists
+            (fun call -> metadata_is_some call.etc_tool_result_metadata)
+            calls)
+
+(* Marks larger raw results with the full request's overage,
+   preserving existing markers. *)
 let omit_tool_result_metadata passthrough overage_bytes =
   match passthrough.pt_executed_tool_calls with
   | None -> passthrough
@@ -703,6 +710,9 @@ let omit_tool_result_metadata passthrough overage_bytes =
                  { call with etc_tool_result_metadata = metadata })
                calls) }
 
+(* Reduces optional results to resource evidence: calls
+   without a resource-access field have their value cleared
+   (the host binding survives). *)
 let retain_tool_resource_access passthrough =
   match passthrough.pt_executed_tool_calls with
   | None -> passthrough
@@ -712,18 +722,471 @@ let retain_tool_resource_access passthrough =
           Some
             (List.map
                (fun call ->
-                 let metadata, _ =
+                 let metadata, retained =
                    metadata_retain_resource_access
                      call.etc_tool_result_metadata
+                 in
+                 let metadata =
+                   if retained then metadata
+                   else metadata_clear_value call.etc_tool_result_metadata
                  in
                  { call with etc_tool_result_metadata = metadata })
                calls) }
 
+(* Preserves complete resource evidence per call, marking
+   other large results with the request overage. *)
 let retain_tool_resource_access_or_omit_metadata passthrough overage_bytes =
-  let retained = retain_tool_resource_access passthrough in
-  if retained = passthrough then
-    omit_tool_result_metadata passthrough overage_bytes
-  else retained
+  match passthrough.pt_executed_tool_calls with
+  | None -> passthrough
+  | Some calls ->
+      { passthrough with
+        pt_executed_tool_calls =
+          Some
+            (List.map
+               (fun call ->
+                 let metadata, retained =
+                   metadata_retain_resource_access
+                     call.etc_tool_result_metadata
+                 in
+                 let metadata =
+                   if retained then metadata
+                   else
+                     fst
+                       (metadata_omit_if_smaller
+                          call.etc_tool_result_metadata
+                          (serialized_json_bytes
+                             (metadata_to_json
+                                call.etc_tool_result_metadata))
+                          overage_bytes)
+                 in
+                 { call with etc_tool_result_metadata = metadata })
+               calls) }
+
+(* bound_executed_tool_calls_for_message (executed_tool_calls.rs
+   verbatim order): shed generic result metadata largest-first
+   (resource evidence retained, then tiny values/markers
+   removed whole), then sources, then argument truncation,
+   then remaining metadata (markers first), then omission
+   markers, then distribute the remaining budget across items
+   with per-item omission markers. Ordinary output and
+   unrelated item metadata are never changed. *)
+let bound_executed_tool_calls_for_message items max_metadata_bytes =
+  let items = Array.of_list items in
+  let total_bytes () = metadata_bytes (Array.to_list items) in
+  let update_call item_index call_index f =
+    match items.(item_index) with
+    | Some passthrough -> (
+        match passthrough.pt_executed_tool_calls with
+        | Some calls ->
+            items.(item_index) <-
+              Some
+                { passthrough with
+                  pt_executed_tool_calls =
+                    Some
+                      (List.mapi
+                         (fun index call ->
+                           if index = call_index then f call else call)
+                         calls) }
+        | None -> ())
+    | None -> ()
+  in
+  let call_at item_index call_index =
+    match items.(item_index) with
+    | Some passthrough -> (
+        match passthrough.pt_executed_tool_calls with
+        | Some calls -> List.nth_opt calls call_index
+        | None -> None)
+    | None -> None
+  in
+  (* (bytes, item, call) for metadata carrying a value,
+     largest first, ties by item then call order. *)
+  let result_metadata_by_size () =
+    let entries = ref [] in
+    Array.iteri
+      (fun item_index item ->
+        match item with
+        | Some passthrough -> (
+            match passthrough.pt_executed_tool_calls with
+            | Some calls ->
+                List.iteri
+                  (fun call_index call ->
+                    if metadata_is_some call.etc_tool_result_metadata then
+                      entries :=
+                        ( serialized_json_bytes
+                            (metadata_to_json
+                               call.etc_tool_result_metadata),
+                          item_index, call_index )
+                        :: !entries)
+                  calls
+            | None -> ())
+        | None -> ())
+      items;
+    List.sort
+      (fun (bytes_a, item_a, call_a) (bytes_b, item_b, call_b) ->
+        compare (-bytes_a, item_a, call_a) (-bytes_b, item_b, call_b))
+      !entries
+  in
+  let shed_generic_result_metadata total_metadata_bytes =
+    let total = ref total_metadata_bytes in
+    let entries =
+      List.map
+        (fun (bytes, item_index, call_index) ->
+          (ref bytes, item_index, call_index))
+        (result_metadata_by_size ())
+    in
+    List.iter
+      (fun (bytes, item_index, call_index) ->
+        if !total > max_metadata_bytes then
+          match call_at item_index call_index with
+          | None -> ()
+          | Some call ->
+              let metadata, retained =
+                metadata_retain_resource_access
+                  call.etc_tool_result_metadata
+              in
+              if retained then begin
+                update_call item_index call_index (fun call ->
+                    { call with etc_tool_result_metadata = metadata });
+                let retained_bytes =
+                  serialized_json_bytes (metadata_to_json metadata)
+                in
+                total := max 0 (!total - max 0 (!bytes - retained_bytes));
+                bytes := retained_bytes
+              end
+              else begin
+                let metadata, retained_bytes =
+                  metadata_omit_if_smaller call.etc_tool_result_metadata
+                    !bytes (!total - max_metadata_bytes)
+                in
+                update_call item_index call_index (fun call ->
+                    { call with etc_tool_result_metadata = metadata });
+                total := max 0 (!total - (!bytes - retained_bytes));
+                bytes := retained_bytes
+              end)
+      entries;
+    (* Tiny generic values and markers can be cheaper than a
+       new marker; remove their complete fields before
+       sacrificing resource evidence. *)
+    List.iter
+      (fun (bytes, item_index, call_index) ->
+        if !total > max_metadata_bytes then
+          match call_at item_index call_index with
+          | None -> ()
+          | Some call ->
+              let _, retained =
+                metadata_retain_resource_access
+                  call.etc_tool_result_metadata
+              in
+              if not retained then begin
+                update_call item_index call_index (fun call ->
+                    { call with
+                      etc_tool_result_metadata =
+                        metadata_clear_value call.etc_tool_result_metadata });
+                total :=
+                  max 0
+                    (!total
+                    - (!bytes + String.length ",\"tool_result_metadata\":"));
+                bytes := 0
+              end)
+      entries;
+    !total
+  in
+  let shed_remaining_result_metadata total_metadata_bytes =
+    let total = ref total_metadata_bytes in
+    let entries =
+      List.map
+        (fun (bytes, item_index, call_index) ->
+          (ref bytes, item_index, call_index))
+        (result_metadata_by_size ())
+    in
+    List.iter
+      (fun (bytes, item_index, call_index) ->
+        if !total > max_metadata_bytes then
+          match call_at item_index call_index with
+          | None -> ()
+          | Some call ->
+              let metadata, retained_bytes =
+                metadata_omit_if_smaller call.etc_tool_result_metadata
+                  !bytes (!total - max_metadata_bytes)
+              in
+              update_call item_index call_index (fun call ->
+                  { call with etc_tool_result_metadata = metadata });
+              total := max 0 (!total - (!bytes - retained_bytes));
+              bytes := retained_bytes)
+      entries;
+    (* Markers are removed before smaller provider metadata. *)
+    let entries =
+      List.sort
+        (fun (bytes_a, item_a, call_a) (bytes_b, item_b, call_b) ->
+          let marker item_index call_index =
+            match call_at item_index call_index with
+            | Some call ->
+                is_omitted_due_to_size_limit call.etc_tool_result_metadata
+            | None -> false
+          in
+          compare
+            (not (marker item_a call_a), - !bytes_a, item_a, call_a)
+            (not (marker item_b call_b), - !bytes_b, item_b, call_b))
+        entries
+    in
+    List.iter
+      (fun (bytes, item_index, call_index) ->
+        if !total > max_metadata_bytes then
+          match call_at item_index call_index with
+          | Some call
+            when metadata_is_some call.etc_tool_result_metadata ->
+              update_call item_index call_index (fun call ->
+                  { call with
+                    etc_tool_result_metadata =
+                      metadata_clear_value call.etc_tool_result_metadata });
+              total :=
+                max 0
+                  (!total
+                  - (!bytes + String.length ",\"tool_result_metadata\":"))
+          | _ -> ())
+      entries
+  in
+  let shed_result_sources () =
+    let overage = ref (max 0 (total_bytes () - max_metadata_bytes)) in
+    Array.iteri
+      (fun item_index item ->
+        match item with
+        | Some passthrough -> (
+            match passthrough.pt_executed_tool_calls with
+            | Some calls ->
+                List.iteri
+                  (fun call_index call ->
+                    if !overage > 0 then
+                      match call.etc_tool_result_sources with
+                      | Some sources ->
+                          let bytes =
+                            serialized_json_bytes
+                              (J.Array
+                                 (List.map tool_result_source_to_json
+                                    sources))
+                          in
+                          overage :=
+                            max 0
+                              (!overage
+                              - (bytes
+                                + String.length
+                                    ",\"tool_result_sources\":"));
+                          update_call item_index call_index (fun call ->
+                              { call with etc_tool_result_sources = None })
+                      | None -> ())
+                  calls
+            | None -> ())
+        | None -> ())
+      items;
+    !overage
+  in
+  let truncate_call_arguments_to_fit overage_bytes =
+    let overage = ref overage_bytes in
+    Array.iteri
+      (fun item_index item ->
+        match item with
+        | Some passthrough -> (
+            match passthrough.pt_executed_tool_calls with
+            | Some calls ->
+                List.iteri
+                  (fun call_index call ->
+                    if !overage > 0 && call_truncation call = None then begin
+                      let original_bytes =
+                        serialized_json_bytes
+                          (arguments_to_json call.etc_arguments)
+                      in
+                      let truncated =
+                        set_truncation call original_bytes
+                          (max 0 (original_bytes - !overage))
+                          None
+                      in
+                      let truncated_bytes =
+                        serialized_json_bytes
+                          (arguments_to_json truncated.etc_arguments)
+                      in
+                      if truncated_bytes < original_bytes then begin
+                        update_call item_index call_index (fun _ ->
+                            truncated);
+                        overage :=
+                          max 0
+                            (!overage - (original_bytes - truncated_bytes))
+                      end
+                    end)
+                  calls
+            | None -> ())
+        | None -> ())
+      items
+  in
+  (* Replaces an over-budget output's calls with its own
+     omission marker, truncating the retained name on a UTF-8
+     boundary when the marker alone cannot fit. *)
+  let bound_with_budget item_index budget =
+    match items.(item_index) with
+    | None -> ()
+    | Some passthrough -> (
+        let max_call_bytes =
+          max 0
+            (budget - executed_tool_call_metadata_field_bytes passthrough)
+        in
+        match passthrough.pt_executed_tool_calls with
+        | None | Some [] ->
+            items.(item_index) <- clear_executed_tool_calls passthrough
+        | Some (first :: _ as calls) ->
+            let represented_calls =
+              List.fold_left
+                (fun count call ->
+                  count + 1
+                  + Option.value
+                      (Option.bind (call_truncation call) (fun truncation ->
+                           truncation.ect_omitted_calls))
+                      ~default:0)
+                0 calls
+            in
+            let original_bytes =
+              match call_truncation first with
+              | Some truncation -> truncation.ect_original_bytes
+              | None ->
+                  serialized_json_bytes (arguments_to_json first.etc_arguments)
+            in
+            let original_name_bytes =
+              Option.bind (call_truncation first) (fun truncation ->
+                  truncation.ect_original_name_bytes)
+            in
+            let omitted_calls =
+              if represented_calls > 1 then Some (represented_calls - 1)
+              else None
+            in
+            let call =
+              set_truncation_with_name first original_bytes max_call_bytes
+                omitted_calls original_name_bytes
+            in
+            let serialized_calls call =
+              serialized_json_bytes (J.Array [ executed_tool_call_to_json call ])
+            in
+            let call =
+              if serialized_calls call > max_call_bytes then begin
+                let call =
+                  set_truncation_with_name call original_bytes max_call_bytes
+                    omitted_calls
+                    (Some
+                       (Option.value original_name_bytes
+                          ~default:(String.length call.etc_name)))
+                in
+                let excess = max 0 (serialized_calls call - max_call_bytes) in
+                let keep = max 0 (String.length call.etc_name - excess) in
+                let rec floor_boundary index =
+                  if index <= 0 then 0
+                  else if
+                    index < String.length call.etc_name
+                    && Char.code call.etc_name.[index] >= 0x80
+                    && Char.code call.etc_name.[index] < 0xc0
+                  then floor_boundary (index - 1)
+                  else index
+                in
+                { call with
+                  etc_name =
+                    String.sub call.etc_name 0 (floor_boundary keep) }
+              end
+              else call
+            in
+            if serialized_calls call > max_call_bytes then
+              items.(item_index) <- clear_executed_tool_calls passthrough
+            else
+              items.(item_index) <-
+                Some { passthrough with pt_executed_tool_calls = Some [ call ] })
+  in
+  let clear_damaged_cell_completeness damaged_cells =
+    Array.iteri
+      (fun item_index item ->
+        match item with
+        | Some passthrough
+          when (match passthrough.pt_cell_id with
+                | Some cell -> List.mem cell damaged_cells
+                | None -> false) ->
+            items.(item_index) <-
+              Some (clear_tool_calls_complete passthrough)
+        | _ -> ())
+      items
+  in
+  let distribute_remaining_budget () =
+    let damaged_cells = ref [] in
+    let remaining_items =
+      ref
+        (Array.fold_left
+           (fun count item ->
+             if executed_tool_call_metadata_bytes item > 0 then count + 1
+             else count)
+           0 items)
+    in
+    let remaining_bytes = ref max_metadata_bytes in
+    Array.iteri
+      (fun item_index item ->
+        let item_bytes = executed_tool_call_metadata_bytes item in
+        if item_bytes > 0 then begin
+          let item_budget = !remaining_bytes / !remaining_items in
+          if item_bytes > item_budget then begin
+            let cell_id =
+              match item with
+              | Some passthrough -> passthrough.pt_cell_id
+              | None -> None
+            in
+            bound_with_budget item_index item_budget;
+            let inventory_lost =
+              match items.(item_index) with
+              | None -> true
+              | Some passthrough -> (
+                  match passthrough.pt_executed_tool_calls with
+                  | None -> true
+                  | Some calls ->
+                      not (List.for_all has_complete_inventory calls))
+            in
+            if inventory_lost then begin
+              (match items.(item_index) with
+               | Some passthrough ->
+                   items.(item_index) <-
+                     Some (clear_tool_calls_complete passthrough)
+               | None -> ());
+              match cell_id with
+              | Some cell -> damaged_cells := cell :: !damaged_cells
+              | None -> ()
+            end
+          end;
+          remaining_bytes :=
+            max 0
+              (!remaining_bytes
+              - executed_tool_call_metadata_bytes items.(item_index));
+          remaining_items := !remaining_items - 1
+        end)
+      items;
+    clear_damaged_cell_completeness !damaged_cells
+  in
+  let total_metadata_bytes = total_bytes () in
+  if total_metadata_bytes > max_metadata_bytes then begin
+    let remaining_bytes = shed_generic_result_metadata total_metadata_bytes in
+    let remaining_bytes =
+      if total_bytes () > max_metadata_bytes then begin
+        let overage_bytes = shed_result_sources () in
+        if overage_bytes > 0 then truncate_call_arguments_to_fit overage_bytes;
+        total_bytes ()
+      end
+      else remaining_bytes
+    in
+    shed_remaining_result_metadata remaining_bytes;
+    if total_bytes () > max_metadata_bytes then begin
+      (* Omission markers are optional too; keep the original
+         call budget if they cannot fit. *)
+      Array.iteri
+        (fun item_index item ->
+          match item with
+          | Some passthrough ->
+              items.(item_index) <-
+                Some (clear_tool_result_metadata passthrough)
+          | None -> ())
+        items;
+      if total_bytes () > max_metadata_bytes then distribute_remaining_budget ()
+    end
+  end;
+  Array.to_list items
 
 (* ============================================================
    7. MCP content projection (mcp_content.rs) *)

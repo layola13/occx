@@ -14,7 +14,15 @@
    selfcheck, all 64 protocol.rs cases in
    Codex_protocol_event_byte_surface_semantics, and
    (round 3) all 55 permissions_tests.rs cases in
-   Codex_permissions_byte_surface_semantics; Registered_semantics = assertion
+   Codex_permissions_byte_surface_semantics, and (round 4)
+   all 22 sanitized_git_url_tests.rs + 16
+   models/executed_tool_calls_tests.rs cases in
+   Codex_sanitized_url_executed_call_semantics and all 10
+   permissions/target_tests.rs + 4
+   permissions/target_approved_materialization_tests.rs + 3
+   permissions/local_aliases_tests.rs cases in
+   Codex_permissions_target_local_alias_semantics;
+   Registered_semantics = assertion
    semantics registered against the transcribed
    production body, correctness verdict deferred per
    redirect. Registry re-verified 2026-12-24 against
@@ -164,22 +172,22 @@ let codex_protocol_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "protocol" "codex-rs/protocol/src/models.rs" "local_image_open_tag_preserves_path" "local image open tag preserves path" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/models/configuration_update_tests.rs" "configuration_update_round_trips_without_message_fields" "configuration update round trips without message fields" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/models/configuration_update_tests.rs" "configuration_update_preserves_model_defined_effort" "configuration update preserves model defined effort" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "result_metadata_comparison_tracks_raw_values_and_call_bindings" "result metadata comparison tracks raw values and call bindings" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "metadata_byte_count_matches_serialized_fields" "metadata byte count matches serialized fields" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "model_arguments_cannot_forge_executed_tool_call_truncation" "model arguments cannot forge executed tool call truncation" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "tool_call_completeness_is_host_only_and_fail_closed" "tool call completeness is host only and fail closed" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "tool_result_source_snapshots_replace_atomically" "tool result source snapshots replace atomically" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "tool_result_metadata_is_host_only_and_redacted_without_a_per_result_limit" "tool result metadata is host only and redacted without a per result limit" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "projected_tool_result_preserves_only_eligible_fields_within_receiver_limits" "projected tool result preserves only eligible fields within receiver limits" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "projected_tool_result_rejects_ineligible_results" "projected tool result rejects ineligible results" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "wire_budget_helpers_preserve_resource_evidence_markers_and_small_values" "wire budget helpers preserve resource evidence markers and small values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "message_budget_keeps_smaller_resource_evidence_when_larger_evidence_must_be_shed" "message budget keeps smaller resource evidence when larger evidence must be shed" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "message_budget_drops_only_the_sources_needed_to_fit" "message budget drops only the sources needed to fit" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "message_budget_removes_generic_fields_before_resources_in_the_same_output" "message budget removes generic fields before resources in the same output" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "message_budget_preserves_call_inventory_when_arguments_are_truncated" "message budget preserves call inventory when arguments are truncated" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "message_budget_carries_argument_savings_across_outputs" "message budget carries argument savings across outputs" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "inventory_loss_still_clears_completeness" "inventory loss still clears completeness" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "result_metadata_shedding_keeps_smaller_results_within_one_output" "result metadata shedding keeps smaller results within one output" Registered_semantics;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "result_metadata_comparison_tracks_raw_values_and_call_bindings" "result metadata comparison tracks raw values and call bindings" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "metadata_byte_count_matches_serialized_fields" "metadata byte count matches serialized fields" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "model_arguments_cannot_forge_executed_tool_call_truncation" "model arguments cannot forge executed tool call truncation" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "tool_call_completeness_is_host_only_and_fail_closed" "tool call completeness is host only and fail closed" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "tool_result_source_snapshots_replace_atomically" "tool result source snapshots replace atomically" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "tool_result_metadata_is_host_only_and_redacted_without_a_per_result_limit" "tool result metadata is host only and redacted without a per result limit" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "projected_tool_result_preserves_only_eligible_fields_within_receiver_limits" "projected tool result preserves only eligible fields within receiver limits" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "projected_tool_result_rejects_ineligible_results" "projected tool result rejects ineligible results" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "wire_budget_helpers_preserve_resource_evidence_markers_and_small_values" "wire budget helpers preserve resource evidence markers and small values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "message_budget_keeps_smaller_resource_evidence_when_larger_evidence_must_be_shed" "message budget keeps smaller resource evidence when larger evidence must be shed" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "message_budget_drops_only_the_sources_needed_to_fit" "message budget drops only the sources needed to fit" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "message_budget_removes_generic_fields_before_resources_in_the_same_output" "message budget removes generic fields before resources in the same output" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "message_budget_preserves_call_inventory_when_arguments_are_truncated" "message budget preserves call inventory when arguments are truncated" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "message_budget_carries_argument_savings_across_outputs" "message budget carries argument savings across outputs" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "inventory_loss_still_clears_completeness" "inventory loss still clears completeness" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "result_metadata_shedding_keeps_smaller_results_within_one_output" "result metadata shedding keeps smaller results within one output" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/models/item_metadata_tests.rs" "content_kinds_round_trip_without_restricting_future_values" "content kinds round trip without restricting future values" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/models/item_metadata_tests.rs" "malformed_content_kinds_do_not_prevent_loading_response_item" "malformed content kinds do not prevent loading response item" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/models/item_metadata_tests.rs" "malformed_content_token_counts_do_not_prevent_loading_response_item" "malformed content token counts do not prevent loading response item" Registered_semantics;
@@ -248,23 +256,23 @@ let codex_protocol_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "protocol" "codex-rs/protocol/src/permission_profile_intersection_tests.rs" "shared_slash_tmp_compares_physical_grants_and_keeps_temp_provenance" "shared slash tmp compares physical grants and keeps temp provenance" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/permission_profile_intersection_tests.rs" "macos_system_path_aliases_share_the_same_physical_permissions" "macos system path aliases share the same physical permissions" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/permission_profile_snapshot_tests.rs" "executor_profile_root_case_changes_update_snapshot" "executor profile root case changes update snapshot" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/local_aliases_tests.rs" "local_aliases_keep_read_only_and_deny_overrides" "local aliases keep read only and deny overrides" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/local_aliases_tests.rs" "equivalent_alias_entries_keep_restrictive_precedence" "equivalent alias entries keep restrictive precedence" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/local_aliases_tests.rs" "local_metadata_case_aliases_respect_filesystem_and_explicit_grants" "local metadata case aliases respect filesystem and explicit grants" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/target_approved_materialization_tests.rs" "approved_command_grants_root_metadata_unless_explicitly_denied" "approved command grants root metadata unless explicitly denied" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/target_approved_materialization_tests.rs" "linux_root_metadata_writes_inherit_the_root_without_reopening_other_paths" "linux root metadata writes inherit the root without reopening other paths" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/target_approved_materialization_tests.rs" "approved_command_discards_other_volume_grants_before_materialization" "approved command discards other volume grants before materialization" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/target_approved_materialization_tests.rs" "approved_command_declines_root_or_unresolvable_denials" "approved command declines root or unresolvable denials" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "read_denials_use_target_paths_and_native_glob_semantics" "read denials use target paths and native glob semantics" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "managed_denials_reject_concrete_read_and_write_grants" "managed denials reject concrete read and write grants" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "managed_denials_preserve_native_metadata_read_rejections" "managed denials preserve native metadata read rejections" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "malformed_or_unresolvable_denials_fail_closed" "malformed or unresolvable denials fail closed" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "slash_tmp_denials_follow_the_executor_convention" "slash tmp denials follow the executor convention" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "full_disk_read_policy_uses_the_executor_convention" "full disk read policy uses the executor convention" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "remote_workspace_write_keeps_metadata_protected" "remote workspace write keeps metadata protected" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "read_globs_reject_metacharacters_in_home_and_cwd_facts" "read globs reject metacharacters in home and cwd facts" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "workspace_globs_fail_closed_on_literal_root_metacharacters_on_every_host" "workspace globs fail closed on literal root metacharacters on every host" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "materializing_legacy_home_relative_workspace_denials_removes_all_grants" "materializing legacy home relative workspace denials removes all grants" Registered_semantics;
+    full_case "protocol" "codex-rs/protocol/src/permissions/local_aliases_tests.rs" "local_aliases_keep_read_only_and_deny_overrides" "local aliases keep read only and deny overrides" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/local_aliases_tests.rs" "equivalent_alias_entries_keep_restrictive_precedence" "equivalent alias entries keep restrictive precedence" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/local_aliases_tests.rs" "local_metadata_case_aliases_respect_filesystem_and_explicit_grants" "local metadata case aliases respect filesystem and explicit grants" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/target_approved_materialization_tests.rs" "approved_command_grants_root_metadata_unless_explicitly_denied" "approved command grants root metadata unless explicitly denied" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/target_approved_materialization_tests.rs" "linux_root_metadata_writes_inherit_the_root_without_reopening_other_paths" "linux root metadata writes inherit the root without reopening other paths" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/target_approved_materialization_tests.rs" "approved_command_discards_other_volume_grants_before_materialization" "approved command discards other volume grants before materialization" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/target_approved_materialization_tests.rs" "approved_command_declines_root_or_unresolvable_denials" "approved command declines root or unresolvable denials" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "read_denials_use_target_paths_and_native_glob_semantics" "read denials use target paths and native glob semantics" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "managed_denials_reject_concrete_read_and_write_grants" "managed denials reject concrete read and write grants" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "managed_denials_preserve_native_metadata_read_rejections" "managed denials preserve native metadata read rejections" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "malformed_or_unresolvable_denials_fail_closed" "malformed or unresolvable denials fail closed" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "slash_tmp_denials_follow_the_executor_convention" "slash tmp denials follow the executor convention" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "full_disk_read_policy_uses_the_executor_convention" "full disk read policy uses the executor convention" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "remote_workspace_write_keeps_metadata_protected" "remote workspace write keeps metadata protected" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "read_globs_reject_metacharacters_in_home_and_cwd_facts" "read globs reject metacharacters in home and cwd facts" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "workspace_globs_fail_closed_on_literal_root_metacharacters_on_every_host" "workspace globs fail closed on literal root metacharacters on every host" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/permissions/target_tests.rs" "materializing_legacy_home_relative_workspace_denials_removes_all_grants" "materializing legacy home relative workspace denials removes all grants" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_roots_protect_gitdir_target_outside_alias_root" "writable roots protect gitdir target outside alias root" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "permission_paths_preserve_native_strings_across_path_conventions" "permission paths preserve native strings across path conventions" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/permissions_tests.rs" "writable_root_presence_matches_materialized_roots" "writable root presence matches materialized roots" Already_pinned;
@@ -394,28 +402,28 @@ let codex_protocol_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "protocol" "codex-rs/protocol/src/response_item_id_tests.rs" "deserializes_arbitrary_ids_as_strings" "deserializes arbitrary ids as strings" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/response_item_id_tests.rs" "structured_ids_round_trip_but_raw_items_only_accept_strings" "structured ids round trip but raw items only accept strings" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/response_item_id_tests.rs" "recognizes_non_empty_prefix_and_suffix" "recognizes non empty prefix and suffix" Already_pinned;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "removes_https_username_and_password" "removes https username and password" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "http_query_and_fragment_are_outside_the_authority" "http query and fragment are outside the authority" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "non_http_credentials_can_contain_query_and_fragment_delimiters" "non http credentials can contain query and fragment delimiters" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "removes_https_username_without_password" "removes https username without password" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "removes_percent_encoded_credentials" "removes percent encoded credentials" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "removes_file_url_credentials" "removes file url credentials" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "sanitizes_remote_helper_urls" "sanitizes remote helper urls" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "sanitizes_deeply_nested_remote_helpers_without_recursion" "sanitizes deeply nested remote helpers without recursion" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "rejects_remote_helper_command_payloads" "rejects remote helper command payloads" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "preserves_percent_encoded_path_delimiters" "preserves percent encoded path delimiters" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "preserves_git_ssh_username" "preserves git ssh username" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "removes_ssh_password_for_git_username" "removes ssh password for git username" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "removes_other_ssh_usernames" "removes other ssh usernames" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "sanitizes_scp_style_ipv6_remotes_with_usernames" "sanitizes scp style ipv6 remotes with usernames" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "preserves_opaque_scp_style_ipv6_paths" "preserves opaque scp style ipv6 paths" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "rejects_malformed_urls_without_exposing_input" "rejects malformed urls without exposing input" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "deserialization_sanitizes_credentials" "deserialization sanitizes credentials" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "preserves_https_remote_without_credentials" "preserves https remote without credentials" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "git_info_deserialization_sanitizes_legacy_remote_credentials" "git info deserialization sanitizes legacy remote credentials" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "git_info_deserialization_discards_malformed_legacy_remote" "git info deserialization discards malformed legacy remote" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "git_info_deserialization_accepts_missing_repository_url" "git info deserialization accepts missing repository url" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "git_info_deserialization_accepts_null_repository_url" "git info deserialization accepts null repository url" Registered_semantics;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "removes_https_username_and_password" "removes https username and password" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "http_query_and_fragment_are_outside_the_authority" "http query and fragment are outside the authority" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "non_http_credentials_can_contain_query_and_fragment_delimiters" "non http credentials can contain query and fragment delimiters" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "removes_https_username_without_password" "removes https username without password" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "removes_percent_encoded_credentials" "removes percent encoded credentials" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "removes_file_url_credentials" "removes file url credentials" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "sanitizes_remote_helper_urls" "sanitizes remote helper urls" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "sanitizes_deeply_nested_remote_helpers_without_recursion" "sanitizes deeply nested remote helpers without recursion" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "rejects_remote_helper_command_payloads" "rejects remote helper command payloads" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "preserves_percent_encoded_path_delimiters" "preserves percent encoded path delimiters" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "preserves_git_ssh_username" "preserves git ssh username" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "removes_ssh_password_for_git_username" "removes ssh password for git username" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "removes_other_ssh_usernames" "removes other ssh usernames" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "sanitizes_scp_style_ipv6_remotes_with_usernames" "sanitizes scp style ipv6 remotes with usernames" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "preserves_opaque_scp_style_ipv6_paths" "preserves opaque scp style ipv6 paths" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "rejects_malformed_urls_without_exposing_input" "rejects malformed urls without exposing input" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "deserialization_sanitizes_credentials" "deserialization sanitizes credentials" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "preserves_https_remote_without_credentials" "preserves https remote without credentials" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "git_info_deserialization_sanitizes_legacy_remote_credentials" "git info deserialization sanitizes legacy remote credentials" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "git_info_deserialization_discards_malformed_legacy_remote" "git info deserialization discards malformed legacy remote" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "git_info_deserialization_accepts_missing_repository_url" "git info deserialization accepts missing repository url" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "git_info_deserialization_accepts_null_repository_url" "git info deserialization accepts null repository url" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/session_id.rs" "test_session_id_default_is_not_zeroes" "test session id default is not zeroes" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/session_id.rs" "converts_to_and_from_thread_id" "converts to and from thread id" Registered_semantics;
     full_case "protocol" "codex-rs/protocol/src/shell_environment.rs" "core_inherit_preserves_windows_startup_vars_case_insensitively" "core inherit preserves windows startup vars case insensitively" Registered_semantics;

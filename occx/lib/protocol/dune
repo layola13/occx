@@ -98,6 +98,7 @@
   codex_scan_registry_thread_workers
   codex_permissions_filesystem_facts
   codex_permissions_root_projection
+  codex_permissions_executor_target
   codex_model_catalog_precision
   codex_owning_crate_census
   codex_scan_registry_census_precision
@@ -132,7 +133,9 @@
   codex_pubfn_residual_registry
   codex_model_byte_surface_semantics
   codex_protocol_event_byte_surface_semantics
-  codex_permissions_byte_surface_semantics))
+  codex_permissions_byte_surface_semantics
+  codex_sanitized_url_executed_call_semantics
+  codex_permissions_target_local_alias_semantics))
 
 (executable
  (name codex_protocol_selfcheck)

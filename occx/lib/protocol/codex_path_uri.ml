@@ -983,7 +983,16 @@ let inferred_native_path_string u =
           let body = String.concat "\\" segments in
           (match u.pu_host with
            | Some host -> "\\\\" ^ host ^ "\\" ^ body
-           | None -> body))
+           | None ->
+               (* A bare drive root renders with its separator:
+                  file:///C:/ is C:\\, not the drive-relative
+                  C:. *)
+               if
+                 String.length body = 2
+                 && is_ascii_alpha body.[0]
+                 && body.[1] = ':'
+               then body ^ "\\"
+               else body))
 
 let to_path_buf_string = inferred_native_path_string
 

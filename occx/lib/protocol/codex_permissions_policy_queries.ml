@@ -323,7 +323,9 @@ let remove_skip_missing_path_entries (p : policy) : policy =
 
 let resolve_entry_path ctx (path : Models.file_system_path) =
   match path with
-  | Models.Fs_path p -> if is_absolute p then Some (Aux.normalize_path p) else None
+  | Models.Fs_path p ->
+      let p = Aux.entry_path_native_string p in
+      if is_absolute p then Some (Aux.normalize_path p) else None
   | Models.Fs_glob_pattern _ -> None
   | Models.Fs_special Models.Special_root ->
       Some (absolute_root_path_for_cwd ctx.Aux.ctx_cwd)
@@ -960,7 +962,7 @@ let resolved_entries_context (p : policy) ctx =
     (fun (e : entry) ->
       let paths =
         match e.Models.entry_path with
-        | Models.Fs_path path -> [ path ]
+        | Models.Fs_path path -> [ Aux.entry_path_native_string path ]
         | Models.Fs_glob_pattern _ -> []
         | Models.Fs_special value -> (
             match value with

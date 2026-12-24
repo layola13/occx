@@ -999,8 +999,14 @@ let executed_tool_call_of_json j =
     tool_result_sources = None;
     tool_result_metadata = None }
 
+(* has_complete_inventory: argument truncation alone keeps the
+   inventory; omitted calls or a truncated name lose it. *)
 let executed_call_has_complete_inventory c =
-  match c.call_arguments with Args_raw _ -> true | Args_truncated _ -> false
+  match c.call_arguments with
+  | Args_raw _ -> true
+  | Args_truncated { truncation } ->
+      Option.value (J.opt_int64 truncation "omitted_calls") ~default:0L = 0L
+      && J.find "original_name_bytes" truncation = None
 
 type internal_chat_message_metadata_passthrough = {
   pt_turn_id : string option;

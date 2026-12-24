@@ -697,11 +697,29 @@ let resolve_roots ctx (policy : Models.file_system_sandbox_policy) resolution =
             else []
           in
           let prepared = prepared @ gitdir_entries in
+          (* inherits_root_metadata (permissions.rs): under
+             Linux mounts a writable filesystem root absorbs
+             direct-child protected-metadata write entries;
+             they inherit the root instead of reopening as
+             separate mounts. *)
+          let inherits_root_metadata =
+            projection = Projection_linux_mounts
+            && List.exists
+                 (fun (raw, _, access) ->
+                   Models.access_can_write access
+                   && Extra.path_parent raw = None)
+                 prepared
+          in
           let writable_projected =
             dedup_absolute_paths ~normalize_effective:false
               (prepared
-               |> List.filter (fun (_, _, access) ->
-                      Models.access_can_write access)
+               |> List.filter (fun (raw, _, access) ->
+                      Models.access_can_write access
+                      && not
+                           (inherits_root_metadata
+                           && Extra.path_parent raw = Some "/"
+                           && List.mem (Extra.path_basename raw)
+                                Extra.protected_metadata_path_names_full))
                |> List.map (fun (_, effective, _) -> effective))
           in
           let roots =
@@ -866,7 +884,9 @@ let has_context_read_denials ctx (policy : Models.file_system_sandbox_policy) =
        policy.fs_entries
 
 let entry_concrete_path (entry : Models.file_system_sandbox_entry) =
-  match entry.entry_path with Models.Fs_path path -> Some path | _ -> None
+  match entry.entry_path with
+  | Models.Fs_path path -> Some (Extra.entry_path_native_string path)
+  | _ -> None
 
 (* validate_context_paths: every concrete path must share the
    cwd convention and have a lexical depth; tmpdir denials

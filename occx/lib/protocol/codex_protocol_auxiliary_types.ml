@@ -697,20 +697,14 @@ let render_review_output_text findings =
   if findings = [] then review_fallback_message
   else String.concat "\n" findings
 
-(* sanitized_git_url.rs: strip credentials from https urls *)
+(* sanitized_git_url.rs: the canonical body is
+   Codex_protocol_types.sanitize_git_url (round 4: this module
+   previously carried a divergent https-only strip that kept
+   ssh/file/helper credentials). This string form fails closed
+   to the empty string on a malformed remote rather than
+   exposing its embedded credentials. *)
 let sanitize_git_url url =
-  match String.index_opt url '@' with
-  | None -> url
-  | Some at -> (
-      match String.index_opt url ':' with
-      | Some colon when colon < at ->
-          (* scheme://user:pass@host -> scheme://host *)
-          let scheme_end = colon + 3 in
-          if scheme_end <= at then
-            String.sub url 0 scheme_end
-            ^ String.sub url (at + 1) (String.length url - at - 1)
-          else url
-      | _ -> url)
+  match Proto.sanitize_git_url url with Ok sanitized -> sanitized | Error _ -> ""
 
 (* turn_input.rs ItemRetention (camelCase serde; Unspecified is
    serde(skip) raw-item form) + CyberFallbackMode/Outcome/Progress *)
@@ -773,7 +767,7 @@ let prompt_cache_ttl_of_string = function
   | _ -> None
 
 (* models/executed_tool_calls.rs bound *)
-let max_tool_result_source_field_bytes = 4096
+let max_tool_result_source_field_bytes = 128 (* MAX_TOOL_RESULT_SOURCE_FIELD_BYTES *)
 
 (* models/item_metadata.rs *)
 type content_item_kind = Kind_text | Kind_image | Kind_audio | Kind_file
@@ -1239,11 +1233,26 @@ let resolve_special_path ctx = function
   | Models.Special_inherited_metadata { source } -> [ source ]
   | Models.Special_unknown _ -> [] (* warn-and-ignore forward compat *)
 
+(* An Fs_path string is a PathUri spelling or a legacy
+   absolute native spelling; native resolution converts the
+   URI form to its inferred native path (file:/// is /,
+   file:///C:/work is C:\\work) instead of treating the
+   scheme as a relative path component. *)
+let entry_path_native_string path =
+  if
+    String.length path >= 7 && String.sub path 0 7 = "file://"
+  then
+    match Codex_path_uri.path_uri_parse path with
+    | Ok uri -> Codex_path_uri.inferred_native_path_string uri
+    | Error _ -> path
+  else path
+
 let resolved_entries ctx (policy : Models.file_system_sandbox_policy) =
   List.concat_map
     (fun (e : Models.file_system_sandbox_entry) ->
       match e.entry_path with
-      | Models.Fs_path path -> [ (normalize_path path, e.entry_access) ]
+      | Models.Fs_path path ->
+          [ (normalize_path (entry_path_native_string path), e.entry_access) ]
       | Models.Fs_special sp ->
           List.map (fun root -> (root, e.entry_access))
             (resolve_special_path ctx sp)

@@ -694,12 +694,20 @@ let multi_agent_uses_v2_runtime = function Multi_v2 | Multi_v3 -> true | _ -> fa
 
 
 (* SanitizedGitUrl (sanitized_git_url.rs): strip credentials; ssh `git`
-   user preserved; remote-helper `transport::` prefixes peeled (nested
-   whitespace in helper payload rejected); malformed -> Error
-   "invalid git remote URL". gix-url parse approximated by authority
-   inspection, preserving original text when nothing is removed. *)
+   user preserved; remote-helper `transport::` prefixes peeled without
+   recursion (whitespace anywhere in the first helper payload rejected:
+   helpers can receive executable command lines); malformed -> Error
+   "invalid git remote URL" without exposing the input. gix-url parse
+   approximated by authority inspection, preserving the original text
+   whenever no credential needs removal (escaped paths stay escaped).
+   SCP-style bracketed-IPv6 remotes take the upstream fallback: the
+   path after `]:` is opaque and may contain spaces or raw percent
+   bytes URL parsing would reject. *)
 let sanitize_git_url value =
   let invalid = Error "invalid git remote URL" in
+  let is_whitespace c =
+    c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\x0b' || c = '\x0c'
+  in
   let is_helper_transport t =
     t <> ""
     && String.for_all
@@ -708,15 +716,18 @@ let sanitize_git_url value =
            || (c >= '0' && c <= '9') || c = '+' || c = '-' || c = '.')
          t
   in
-  let find_sub s sub =
+  let find_sub_from s sub start =
     let ls = String.length s and ln = String.length sub in
     let rec go i =
       if i + ln > ls then None
       else if String.sub s i ln = sub then Some i
       else go (i + 1)
     in
-    go 0
+    go start
   in
+  let find_sub s sub = find_sub_from s sub 0 in
+  (* Tail-recursive peel: deeply nested helpers (4096 prefixes
+     upstream) must not overflow the stack. *)
   let rec peel address first =
     match find_sub address "::" with
     | Some i ->
@@ -725,11 +736,43 @@ let sanitize_git_url value =
           String.sub address (i + 2) (String.length address - i - 2)
         in
         if is_helper_transport transport then
-          if first && String.exists (fun c -> c = ' ' || c = '\t' || c = '\n') nested
-          then Error "invalid git remote URL"
+          if first && String.exists is_whitespace nested then invalid
           else peel nested false
         else Ok address
     | None -> Ok address
+  in
+  (* Host validation approximating the gix parse: a bracketed
+     IPv6 host must close and carry only an optional numeric
+     port; an unbracketed host carries no brackets and only an
+     optional numeric port. *)
+  let host_is_valid host =
+    let port_is_valid port =
+      port <> ""
+      && String.for_all (fun c -> c >= '0' && c <= '9') port
+    in
+    if host = "" then false
+    else if host.[0] = '[' then
+      match String.index_opt host ']' with
+      | None -> false
+      | Some close ->
+          close > 1
+          &&
+          let rest =
+            String.sub host (close + 1) (String.length host - close - 1)
+          in
+          rest = ""
+          || (String.length rest > 1 && rest.[0] = ':'
+              && port_is_valid
+                   (String.sub rest 1 (String.length rest - 1)))
+    else if String.contains host '[' || String.contains host ']' then false
+    else
+      match String.rindex_opt host ':' with
+      | None -> true
+      | Some colon ->
+          colon > 0
+          && port_is_valid
+               (String.sub host (colon + 1)
+                  (String.length host - colon - 1))
   in
   match peel value true with
   | Error e -> Error e
@@ -737,79 +780,146 @@ let sanitize_git_url value =
       let helper_prefix =
         String.sub value 0 (String.length value - String.length address)
       in
-      if address = "" || String.contains address ' ' then invalid
+      if address = "" then invalid
       else
         (match find_sub address "://" with
          | Some si ->
              let scheme = String.sub address 0 si in
+             let scheme_lower = String.lowercase_ascii scheme in
              let rest =
                String.sub address (si + 3) (String.length address - si - 3)
              in
-             let authority_end =
-               let stops =
-                 if scheme = "http" || scheme = "https" then [ '/'; '?'; '#' ]
-                 else [ '/' ]
-               in
-               let rec go i =
-                 if i >= String.length rest then String.length rest
-                 else if List.mem rest.[i] stops then i
-                 else go (i + 1)
-               in
-               go 0
-             in
-             let authority = String.sub rest 0 authority_end in
-             let path =
-               String.sub rest authority_end (String.length rest - authority_end)
-             in
-             if authority = "" then invalid
+             if
+               (not (is_helper_transport scheme))
+               || String.exists is_whitespace address
+             then invalid
              else
-               (match String.rindex_opt authority '@' with
-                | None -> Ok value
-                | Some at ->
-                    let userinfo = String.sub authority 0 at in
-                    let host =
-                      String.sub authority (at + 1)
-                        (String.length authority - at - 1)
-                    in
-                    if host = "" then invalid
-                    else
-                      let preserve_git =
-                        scheme = "ssh" && userinfo = "git"
+               let authority_end =
+                 (* Git treats '?' and '#' as authority text on
+                    non-HTTP transports, so credentials there may
+                    contain those delimiters. *)
+                 let stops =
+                   if scheme_lower = "http" || scheme_lower = "https"
+                   then [ '/'; '?'; '#' ]
+                   else [ '/' ]
+                 in
+                 let rec go i =
+                   if i >= String.length rest then String.length rest
+                   else if List.mem rest.[i] stops then i
+                   else go (i + 1)
+                 in
+                 go 0
+               in
+               let authority = String.sub rest 0 authority_end in
+               let path =
+                 String.sub rest authority_end
+                   (String.length rest - authority_end)
+               in
+               if authority = "" then
+                 (* file:///path has an empty authority and no
+                    credentials to strip. *)
+                 if scheme_lower = "file" then Ok value else invalid
+               else
+                 (match String.rindex_opt authority '@' with
+                  | None ->
+                      if host_is_valid authority then Ok value else invalid
+                  | Some at ->
+                      let userinfo = String.sub authority 0 at in
+                      let host =
+                        String.sub authority (at + 1)
+                          (String.length authority - at - 1)
                       in
-                      if preserve_git then Ok value
+                      if not (host_is_valid host) then invalid
                       else
-                        let user =
-                          if scheme = "ssh"
-                             && (userinfo = "git"
-                                 || (String.length userinfo > 4
-                                     && String.sub userinfo 0 4 = "git:"))
-                          then "git@"
-                          else ""
+                        let preserve_git =
+                          scheme_lower = "ssh" && userinfo = "git"
                         in
-                        Ok (helper_prefix ^ scheme ^ "://" ^ user ^ host ^ path))
-         | None ->
-             (* SCP-style [user@]host:path, incl. bracketed IPv6 host *)
-             (match String.index_opt address ':' with
-              | None -> invalid
-              | Some colon ->
-                  let authority = String.sub address 0 colon in
-                  let path =
-                    String.sub address (colon + 1)
-                      (String.length address - colon - 1)
-                  in
-                  if path = "" || authority = "" then invalid
-                  else
-                    (match String.rindex_opt authority '@' with
-                     | None -> Ok value
-                     | Some at ->
-                         let user = String.sub authority 0 at in
-                         if user = "" then invalid
-                         else if user = "git" then Ok value
-                         else
-                           Ok
-                             (helper_prefix
-                              ^ String.sub address (at + 1)
-                                  (String.length address - at - 1)))))
+                        if preserve_git then Ok value
+                        else
+                          let user =
+                            if
+                              scheme_lower = "ssh"
+                              && (userinfo = "git"
+                                  || (String.length userinfo > 4
+                                      && String.sub userinfo 0 4 = "git:"))
+                            then "git@"
+                            else ""
+                          in
+                          Ok
+                            (helper_prefix ^ scheme ^ "://" ^ user ^ host
+                           ^ path))
+         | None -> (
+             (* SCP-style [user@]host:path. A bracketed IPv6 host
+                takes the upstream fallback (gix mistakes its
+                first colon for the separator): validate the
+                ssh authority, keep the opaque path verbatim. *)
+             let bracket_form =
+               match String.index_opt address '[' with
+               | Some open_bracket -> (
+                   match find_sub_from address "]:" open_bracket with
+                   | Some close ->
+                       let user_part =
+                         String.sub address 0 open_bracket
+                       in
+                       let host =
+                         String.sub address open_bracket
+                           (close - open_bracket + 1)
+                       in
+                       let path =
+                         String.sub address (close + 2)
+                           (String.length address - close - 2)
+                       in
+                       Some (user_part, host, path)
+                   | None -> None)
+               | None -> None
+             in
+             match bracket_form with
+             | Some (user_part, host, path) ->
+                 if path = "" || not (host_is_valid host) then invalid
+                 else if user_part = "" then Ok value
+                 else if
+                   String.length user_part > 1
+                   && user_part.[String.length user_part - 1] = '@'
+                 then
+                   let user =
+                     String.sub user_part 0 (String.length user_part - 1)
+                   in
+                   if user = "" || String.exists is_whitespace user then
+                     invalid
+                   else if user = "git" then Ok value
+                   else Ok (helper_prefix ^ host ^ ":" ^ path)
+                 else invalid
+             | None -> (
+                 if String.exists is_whitespace address then invalid
+                 else
+                   match String.index_opt address ':' with
+                   | None -> invalid
+                   | Some colon ->
+                       let authority = String.sub address 0 colon in
+                       let path =
+                         String.sub address (colon + 1)
+                           (String.length address - colon - 1)
+                       in
+                       if path = "" || authority = "" then invalid
+                       else
+                         (match String.rindex_opt authority '@' with
+                          | None ->
+                              if host_is_valid authority then Ok value
+                              else invalid
+                          | Some at ->
+                              let user = String.sub authority 0 at in
+                              let host =
+                                String.sub authority (at + 1)
+                                  (String.length authority - at - 1)
+                              in
+                              if user = "" || not (host_is_valid host)
+                              then invalid
+                              else if user = "git" then Ok value
+                              else
+                                Ok
+                                  (helper_prefix
+                                  ^ String.sub address (at + 1)
+                                      (String.length address - at - 1))))))
 
 (* deserialize_optional_sanitized_git_url: malformed legacy origins
    degrade to None, never fail the rollout load. *)
