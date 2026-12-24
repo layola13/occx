@@ -136,7 +136,10 @@ let enable_full_access_form_input router =
 let register_pending router ~server_name ~request_id
     ~has_abandonment_events =
   if router.phase <> Router_open then
-    Error "elicitation request router unavailable"
+    (* Upstream ensure!(phase == Open, "... router
+       closed"); "router unavailable" is the separate
+       lock-poison anyhow! above it. *)
+    Error "elicitation request router closed"
   else begin
     router.next_token <- router.next_token + 1;
     router.pending <-

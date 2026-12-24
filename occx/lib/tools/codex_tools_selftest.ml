@@ -14418,6 +14418,133 @@ let () =
            range is 250-30000 ms."
      && not Exec.default_exec_command_options.cfg_windows)
 
+module Body31 = Codex_tools.Codex_body_error_macro_semantics
+module Body31_mcp =
+  Codex_tools.Codex_mcp_body_error_macro_semantics
+module Body31_rmcp =
+  Codex_tools.Codex_rmcp_client_body_error_macro_semantics
+module Body31_tools =
+  Codex_tools.Codex_tools_body_error_macro_semantics
+module Guardian31 = Codex_tools.Codex_guardian_elicitation
+
+let body31_all =
+  Body31_mcp.all_occurrences @ Body31_rmcp.all_occurrences
+  @ Body31_tools.all_occurrences
+
+let () =
+  check "body31 error-macro bodied occurrences total 391"
+    (Body31_mcp.bodied_occurrences
+     + Body31_rmcp.bodied_occurrences
+     + Body31_tools.bodied_occurrences = 391
+     && List.length body31_all = 391
+     && List.length Body31_mcp.all_occurrences = 121
+     && List.length Body31_rmcp.all_occurrences = 216
+     && List.length Body31_tools.all_occurrences = 54);
+  check "body31 kind qualified test-file form totals"
+    (Body31.count_kind "bail" body31_all = 161
+     && Body31.count_kind "anyhow" body31_all = 203
+     && Body31.count_kind "ensure" body31_all = 27
+     && Body31.count_qualified body31_all = 172
+     && Body31.count_test_source body31_all = 126
+     && Body31.count_message_form body31_all = 354
+     && Body31.count_error_expression body31_all = 37
+     && Body31.count_with_placeholders body31_all = 94);
+  check "body31 bail message render and control transfer"
+    (match
+       Body31.find ~source:"codex-mcp/src/connection_manager.rs"
+         ~line:1636 Body31_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.kind = "bail" && not occ.qualified
+         && Body31.transfers_control occ
+         && Body31.condition occ = None
+         && Body31.message_format occ
+            = Some "tool '{tool}' is disabled for MCP server '{server}'"
+         && Body31.placeholders occ = [ "tool"; "server" ]
+         && Body31.render_message ~positional:[]
+              ~named:[ ("tool", "search"); ("server", "docs") ] occ
+            = Some "tool 'search' is disabled for MCP server 'docs'"
+         && Body31.error_expression occ = None
+     | None -> false);
+  check "body31 anyhow value and error-expression forms"
+    (match
+       ( Body31.find ~source:"codex-mcp/src/binding_clients.rs"
+           ~line:68 Body31_mcp.all_occurrences,
+         Body31.find ~source:"codex-mcp/src/rmcp_client.rs"
+           ~line:1799 Body31_mcp.all_occurrences )
+     with
+     | Some message, Some wrapped ->
+         message.kind = "anyhow"
+         && not (Body31.transfers_control message)
+         && Body31.render_message ~positional:[]
+              ~named:[ ("server", "docs") ] message
+            = Some "MCP server 'docs' was not ready for this step"
+         && wrapped.text = "anyhow!(error)"
+         && Body31.error_expression wrapped = Some "error"
+         && Body31.message_format wrapped = None
+         && Body31.render_message ~positional:[] ~named:[] wrapped
+            = None
+     | _ -> false);
+  check "body31 ensure condition outcome semantics"
+    (match
+       Body31.find ~source:"codex-mcp/src/elicitation.rs" ~line:388
+         Body31_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.kind = "ensure" && occ.qualified
+         && Body31.transfers_control occ
+         && Body31.condition occ
+            = Some "state.phase == RouterPhase::Open"
+         && Body31.message_format occ
+            = Some "elicitation request router closed"
+         && Body31.ensure_outcome ~condition_value:true occ
+            = Some `Pass
+         && Body31.ensure_outcome ~condition_value:false occ
+            = Some `Bail
+     | None -> false);
+  check "body31 ensure positional format argument semantics"
+    (match
+       Body31.find ~source:"rmcp-client/src/http_headers.rs"
+         ~line:59 Body31_rmcp.all_occurrences
+     with
+     | Some occ ->
+         Body31.condition occ
+            = Some "is_absolute_helper_executable(&helper.command)"
+         && Body31.placeholders occ = [ "" ]
+         && Body31.format_arguments occ
+            = [ "if cfg!(windows) { \"an absolute .exe path on \
+                 Windows\" } else { \"an absolute executable \
+                 path\" }" ]
+         && Body31.render_message
+              ~positional:[ "an absolute .exe path on Windows" ]
+              ~named:[] occ
+            = Some
+                "MCP HTTP headers helper with \
+                 http_headers_helper_env_vars requires an \
+                 absolute .exe path on Windows"
+         && Body31.run
+              ~check:(fun o -> Body31.count_kind "ensure" [ o ] = 1)
+              occ
+     | None -> false);
+  check "body31 qualified test anyhow and router-closed production"
+    (match
+       Body31.find
+         ~source:"ext/goal/tests/goal_extension_backend.rs"
+         ~line:329 Body31_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.kind = "anyhow" && occ.qualified
+         && Body31.is_test_source occ
+         && Body31.message_format occ = Some "goal should exist"
+         &&
+         let router = Guardian31.create_router () in
+         ignore (Guardian31.close_router router);
+         Guardian31.register_pending router ~server_name:"docs"
+           ~request_id:(Codex_tools.Codex_mcp_rmcp.Id_number 1)
+           ~has_abandonment_events:false
+         = Error "elicitation request router closed"
+     | None -> false)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

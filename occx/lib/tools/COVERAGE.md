@@ -1,5 +1,73 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 31 (2026-12-25, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied, 63,481 remaining); this round bodies the
+next coherent macro family inside the macro lens --
+the anyhow error-construction macros [bail!]/
+[anyhow!]/[ensure!], 391 occurrences, exactly the
+round-30 census sub-count (bail 161, anyhow 203,
+ensure 27; path-qualified [anyhow::...] 172, bare
+219; test-file 126; only 8 of 18 crates carry any:
+rmcp-client 216, codex-mcp 121, code-mode-host 24,
+ext/goal 22, core/tools 4, git-utils 2, apply-patch
+1, file-search 1; the other 10 none).  Masked census
+as in round 30 (string/comment/char-literal masked
+for detection, original text kept for verbatim
+excerpts; 636 files), reproducing round 30's
+[matches!] 703 exactly as a census check.  Forms:
+message form (format string first, second for
+[ensure!]) 354, error-expression form wrapping an
+existing error 37, [ensure!] with message 27 of 27;
+94 occurrences carry 109 format placeholders.
+Verbatim full-text presence in prior body text: 4 of
+391 already present inside earlier bodies and
+re-bodied here so the cluster denominator closes.
+This round bodies all 391 semantic 1:1 (source,
+line, kind, qualified flag, invocation text verbatim
+with whitespace outside string literals collapsed;
+shared core codex_body_error_macro_semantics.ml
+(325) derives arguments/condition/message_format/
+error_expression/format_arguments/placeholders,
+[render_message] positional/named capture
+substitution and [ensure_outcome] pass/bail; host
+effects via run's check callback):
+- codex_mcp_body_error_macro_semantics.ml (144):
+  codex-mcp 121 (bail 29, anyhow 86, ensure 6,
+  qualified 38, test-file 26).
+- codex_rmcp_client_body_error_macro_semantics.ml
+  (239): rmcp-client 216 (bail 109, anyhow 90,
+  ensure 17, qualified 80, test-file 52).
+- codex_tools_body_error_macro_semantics.ml (77):
+  remaining crates 54 (bail 23, anyhow 27, ensure 4,
+  all qualified, test-file 48; code-mode-host 24,
+  ext/goal 22, core/tools 4, git-utils 2,
+  apply-patch 1, file-search 1).
+Recount after this round: bail/anyhow/ensure absent
+0 of 391; body primary-lens remaining 63,090 of
+64,250 registered by lens (let 21,822, macro
+12,243, if 4,867, match 1,502, for-loop 1,233,
+while 117, loop 101, return 2,197, break 135,
+continue 304, [?] 5,795, [.await] 6,995, async
+block 719, closure approx 5,012, unsafe block 48),
+plus the secondary expression lenses and the
+unpartitioned expression-statement layer from round
+30.  Production deviation found and fixed:
+elicitation.rs ensure!(phase == Open, "elicitation
+request router closed") -- codex_guardian_elicitation
+register_pending returned the lock-poison message
+"elicitation request router unavailable" for a
+non-open phase; now returns "elicitation request
+router closed" verbatim.  Sampled error decisions
+(validate_tool_call unknown/disabled messages,
+http_headers helper ensure with cfg!(windows)
+wording, catalog-changed rejection, request_hook
+protected-header/parameters ensures) already match
+production bodies.  ococ overlap: ococ is OCaml with
+no Rust anyhow macro surface; registered only, no
+replacement.  Selftest +7 checks added (1,554 total).
+
 Completeness deepening round 30 (2026-12-25, tools
 line): declaration surface closed in round 29, so
 this round opens the body-level surface and defines
