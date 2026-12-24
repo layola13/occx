@@ -13458,6 +13458,91 @@ let () =
             && d.owner <> "")
           De22_esp.all_decls)
 
+(* ---- round 23 serde attribute semantics ---- *)
+module Se23_core = Codex_tools.Codex_core_serde_semantics
+module Se23_mcp = Codex_tools.Codex_mcp_serde_semantics
+module Se23_rmcp = Codex_tools.Codex_rmcp_client_serde_semantics
+module Se23_cm = Codex_tools.Codex_code_mode_serde_semantics
+module Se23_esp = Codex_tools.Codex_exec_server_protocol_serde_semantics
+module Se23_tools = Codex_tools.Codex_tools_serde_semantics
+
+let () =
+  check "se23 bodied occurrences total 467"
+    (Se23_core.bodied_occurrences + Se23_mcp.bodied_occurrences
+     + Se23_rmcp.bodied_occurrences + Se23_cm.bodied_occurrences
+     + Se23_esp.bodied_occurrences + Se23_tools.bodied_occurrences = 467
+     && List.length Se23_core.all_attrs = 73
+     && List.length Se23_mcp.all_attrs = 40
+     && List.length Se23_rmcp.all_attrs = 36
+     && List.length Se23_cm.all_attrs = 18
+     && List.length Se23_esp.all_attrs = 197
+     && List.length Se23_tools.all_attrs = 103);
+  check "se23 kind key totals"
+    (Se23_core.count_kind "container" Se23_core.all_attrs
+     + Se23_mcp.count_kind "container" Se23_mcp.all_attrs
+     + Se23_rmcp.count_kind "container" Se23_rmcp.all_attrs
+     + Se23_cm.count_kind "container" Se23_cm.all_attrs
+     + Se23_esp.count_kind "container" Se23_esp.all_attrs
+     + Se23_tools.count_kind "container" Se23_tools.all_attrs = 180
+     && Se23_core.count_kind "field" Se23_core.all_attrs
+        + Se23_mcp.count_kind "field" Se23_mcp.all_attrs
+        + Se23_rmcp.count_kind "field" Se23_rmcp.all_attrs
+        + Se23_cm.count_kind "field" Se23_cm.all_attrs
+        + Se23_esp.count_kind "field" Se23_esp.all_attrs
+        + Se23_tools.count_kind "field" Se23_tools.all_attrs = 274
+     && Se23_mcp.count_kind "variant" Se23_mcp.all_attrs
+        + Se23_rmcp.count_kind "variant" Se23_rmcp.all_attrs
+        + Se23_tools.count_kind "variant" Se23_tools.all_attrs = 13
+     && Se23_core.total_keys + Se23_mcp.total_keys + Se23_rmcp.total_keys
+        + Se23_cm.total_keys + Se23_esp.total_keys + Se23_tools.total_keys
+        = 567
+     && Se23_core.count_key "default" Se23_core.all_attrs
+        + Se23_mcp.count_key "default" Se23_mcp.all_attrs
+        + Se23_rmcp.count_key "default" Se23_rmcp.all_attrs
+        + Se23_cm.count_key "default" Se23_cm.all_attrs
+        + Se23_esp.count_key "default" Se23_esp.all_attrs
+        + Se23_tools.count_key "default" Se23_tools.all_attrs = 172
+     && Se23_esp.count_key "rename_all" Se23_esp.all_attrs
+        + Se23_tools.count_key "rename_all" Se23_tools.all_attrs
+        + Se23_core.count_key "rename_all" Se23_core.all_attrs
+        + Se23_mcp.count_key "rename_all" Se23_mcp.all_attrs
+        + Se23_rmcp.count_key "rename_all" Se23_rmcp.all_attrs
+        + Se23_cm.count_key "rename_all" Se23_cm.all_attrs = 147);
+  check "se23 inline bytechunk and multiline verbatim"
+    (let inline =
+       Se23_esp.ExecServerProtocolSrcProtocol.serde_byte_chunk_2 ()
+     in
+     let multi =
+       Se23_tools.ToolsSrcJsonSchemaTypes.serde_additional_properties ()
+     in
+     inline.header = "#[serde(with = \"base64_bytes\")]"
+     && inline.keys = [ "with" ] && inline.owner_kind = "field"
+     && inline.owner
+        = "pub struct ByteChunk(#[serde(with = \"base64_bytes\")] pub \
+           Arc<Vec<u8>>);"
+     && multi.header
+        = "#[serde( rename = \"additionalProperties\", skip_serializing_if \
+           = \"Option::is_none\" )]"
+     && multi.keys = [ "rename"; "skip_serializing_if" ]
+     && Se23_tools.owner_name multi = "additional_properties"
+     && Se23_tools.run
+          ~check:(fun (a : Se23_tools.serde_attr) ->
+            Se23_tools.has_key "rename" a && a.owner_kind = "field")
+          multi);
+  check "se23 raw ident owner and all nonempty"
+    (let ty = Se23_tools.ToolsSrcToolSpec.serde_type () in
+     ty.header = "#[serde(rename = \"type\")]"
+     && ty.owner = "pub r#type: WebSearchUserLocationType,"
+     && Se23_tools.owner_name ty = "type"
+     && List.for_all
+          (fun (a : Se23_esp.serde_attr) ->
+            a.source <> "" && a.header <> "" && a.keys <> []
+            && a.owner <> "")
+          Se23_esp.all_attrs
+     && List.for_all
+          (fun (a : Se23_core.serde_attr) -> a.keys <> [])
+          Se23_core.all_attrs)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

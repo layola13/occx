@@ -236,7 +236,13 @@
   codex_rmcp_client_derive_semantics
   codex_code_mode_derive_semantics
   codex_exec_server_protocol_derive_semantics
-  codex_tools_derive_semantics)
+  codex_tools_derive_semantics
+  codex_core_serde_semantics
+  codex_mcp_serde_semantics
+  codex_rmcp_client_serde_semantics
+  codex_code_mode_serde_semantics
+  codex_exec_server_protocol_serde_semantics
+  codex_tools_serde_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

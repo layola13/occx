@@ -1,5 +1,67 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 23 (2026-12-25, tools
+line): named/fn/non-fn/impl/module-declaration/
+re-export/derive layers are closed, so the next
+sibling-attribute layer opened -- #[serde(...)]
+attributes, the wire-format surface each owning-crate
+type, variant and field declares.  Masked census over
+the 18 owning crates (string/comment/char-literal
+masked) finds 467 serde attributes (68 source files;
+567 key slots over 16 distinct keys -- default 172,
+rename_all 147, skip_serializing_if 133, rename 41,
+deny_unknown_fields 20, tag 12, untagged 9,
+skip_serializing 7, skip/flatten 6 each, alias 5,
+deserialize_with 3, transparent/with 2 each,
+borrow/from 1 each; owners 180 container / 274 field
+/ 13 variant; one multiline attribute in
+tools json_schema/types.rs, one inline tuple-field
+attribute in exec-server-protocol ByteChunk, the rest
+single-line at line start after indent; 371 headers
+absent verbatim from prior body text, 96 already
+present in production bodies and re-bodied here so
+the layer denominator closes; 24 duplicate
+(source, header, owner) triples bodied as separate
+bindings).  This round bodies all 467 semantic 1:1
+as serde scenarios (source, attribute header verbatim
+with whitespace outside string literals collapsed,
+ordered serde keys, owner kind and owner declaration
+line verbatim with whitespace collapsed; host effects
+via run's check callback):
+- codex_core_serde_semantics.ml (606):
+  core/tools 73 (core/unified_exec none; 19 container,
+  54 field, 77 keys).
+- codex_mcp_serde_semantics.ml (352):
+  codex-mcp 40 (13 container, 24 field, 3 variant,
+  47 keys).
+- codex_rmcp_client_serde_semantics.ml (341):
+  rmcp-client 36 (11 container, 24 field, 1 variant,
+  44 keys).
+- codex_code_mode_serde_semantics.ml (201):
+  code-mode x4 18 (protocol 17, runtime 1, code-mode
+  and host none; 3 container, 15 field, 25 keys).
+- codex_exec_server_protocol_serde_semantics.ml
+  (1,199): exec-server-protocol 197 (107 container,
+  90 field, 243 keys).
+- codex_tools_serde_semantics.ml (706):
+  remaining crates 103 (tools 56, file-system 35,
+  execpolicy/git-utils/ext-goal 3 each, file-search 2,
+  shell-command 1; apply-patch/file-watcher none;
+  27 container, 67 field, 9 variant, 131 keys).
+Recount after this round: serde attributes absent
+0 of 467 across all 18 owning crates.  Remaining
+attribute layers by the same census: cfg 514 (+29
+inner), path 220 (already bodied with module
+declarations in round 20), test/tokio::test/
+test_case (test layer, closed in earlier rounds),
+allow 70 + inner 11, expect 45, error/from/source
+(thiserror) 97, instrument 58, cfg_attr 15 (10 derive
+ones bodied in round 22); private [use] imports
+(~10,960 rough grep) remain the largest later layer
+and are not claimed.  ococ overlap: ococ has no
+serde-attribute surface; registered only, no
+replacement.  Selftest +4 checks (1,510/1,510).
+
 Completeness deepening round 22 (2026-12-25, tools
 line): named/fn/non-fn/impl/module-declaration/
 re-export layers are closed, so the next type

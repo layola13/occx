@@ -347,3 +347,22 @@ after: 0 of 823.  Private [use] imports and
 sibling attributes not claimed.  ococ overlap
 registered only, no replacement.  Selftest
 1,506/1,506 (+4).
+
+Deepening round 23 (2026-12-25): serde-attribute
+layer opened with named/fn/non-fn/impl/module-
+declaration/re-export/derive layers at 0.  Masked
+census (string/comment/char-literal masked) finds
+467 #[serde(...)] attributes over the 18 owning
+crates (68 files; 567 key slots, 16 distinct keys;
+owners 180 container / 274 field / 13 variant; 371
+headers absent verbatim from prior body text, 96
+already present and re-bodied to close the
+denominator).  Round 23 bodies all 467 as serde
+scenarios in six modules, with attribute header
+verbatim, ordered keys, owner kind and owner
+declaration line verbatim.  Absent after: 0 of 467.
+Remaining attribute layers: cfg 514 (+29 inner),
+allow/expect 126, thiserror error/from/source 97,
+instrument 58, cfg_attr 15; private [use] imports
+not claimed.  ococ overlap registered only, no
+replacement.  Selftest 1,510/1,510 (+4).
