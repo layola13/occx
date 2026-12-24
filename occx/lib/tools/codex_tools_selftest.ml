@@ -9084,6 +9084,26 @@ let () =
      | Ok output -> contains output.Registry.text "running"
      | Error _ -> false)
 
+(* ---- named-surface completeness registry ---- *)
+let () =
+  let module Named = Codex_tools.Codex_tools_named_surface_registry in
+  check "named surface registry consistent" Named.registry_consistent;
+  check "named surface remaining zero" (Named.remaining_named = 0);
+  check "named surface registered superset of 482"
+    (Named.registered_total = 641
+     && Named.registered_total >= Named.previously_remaining_named);
+  check "named surface live total matches"
+    (Named.live_registered_total = Named.registered_total);
+  check "named surface per-crate counts sum"
+    (List.fold_left (fun acc (_, n) -> acc + n) 0
+       Named.registered_by_crate
+     = Named.registered_total);
+  check "named surface names non-empty"
+    (List.for_all (fun name -> String.length name > 0) Named.all_names);
+  check "named surface distinct names counted"
+    (Named.distinct_name_count > 0
+     && Named.distinct_name_count <= Named.registered_total)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

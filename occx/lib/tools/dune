@@ -147,7 +147,13 @@
   codex_starlark_runtime
   codex_starlark_builtins
   codex_starlark_policy_evaluator
-  codex_host_supply)
+  codex_host_supply
+  codex_mcp_remaining_named_surface
+  codex_rmcp_client_remaining_named_surface
+  codex_core_tools_remaining_named_surface
+  codex_goal_extension_remaining_named_surface
+  codex_tools_misc_remaining_named_surface
+  codex_tools_named_surface_registry)
  (libraries unix threads)
  (foreign_stubs
   (language c)

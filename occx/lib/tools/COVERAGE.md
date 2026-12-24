@@ -1,5 +1,13 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness closing round (2026-12-24): the 482 named
+remaining pub fns are closed by a superset registration
+of 641 pub fn occurrences (all 18 owning crates, test
+files included, name absent from occx/lib/tools) in
+codex_{mcp,rmcp_client,core_tools,goal_extension,tools_misc}_remaining_named_surface
++ codex_tools_named_surface_registry; remaining named
+= 0.  See UPSTREAM_SURFACE_REGISTRY.md.
+
 Completeness round (2026-12-24, user redirect: transcribe
 the remaining upstream surface first, no acceptance):
 registered 2,295 upstream test fns + 1,337 pub fns across

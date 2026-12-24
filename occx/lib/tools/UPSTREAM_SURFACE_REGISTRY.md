@@ -47,12 +47,31 @@ round report and remain registered here by count.
 | git-utils | 59 | 11 | 46 | 0 |
 | ext/goal | 36 | 3 | 80 | 63 |
 
-Remaining total: 482 named pub fns, concentrated in
+Remaining total was 482 named pub fns, concentrated in
 codex-mcp (220), rmcp-client (103), core/tools (81),
 ext/goal (63), core/unified_exec (12), apply-patch (3:
 apply_patch_with_options, derive_new_contents_from_chunks —
 async filesystem entry points bodied in codex_apply_patch —
 and test-only new_add_for_test).
+
+Closed 2026-12-24 (completeness, superset scan): every
+pub fn occurrence across all 18 owning crates whose name
+was absent from occx/lib/tools text, test files included,
+is now registered with crate, source location, impl
+owner, visibility, async flag, semantic role and upstream
+signature in codex_mcp_remaining_named_surface (254),
+codex_rmcp_client_remaining_named_surface (129),
+codex_core_tools_remaining_named_surface (104),
+codex_goal_extension_remaining_named_surface (63) and
+codex_tools_misc_remaining_named_surface (91:
+core/unified_exec 27, code-mode 21, code-mode-host 22,
+code-mode-runtime 15, apply-patch 4, shell-command 1,
+tools 1); summary in codex_tools_named_surface_registry.
+Registered 641 occurrences, a superset of the 482 above;
+remaining named pub fns: 0.  Registry presence is the
+named 1:1 surface transcription and does not by itself
+claim a verified body; decision bodies live under the
+renamed modules in COVERAGE.md.
 All 2,295 test fns are registered by crate/file count in
 the round report; test assertion semantics for the
 previously uncopied pure surfaces are now transcribed as
