@@ -20,6 +20,12 @@ type picker_spec = {
   picker_hint : string;
   picker_footer_blank : bool;
     (* extra blank row before the hint (experimental) *)
+  picker_selected_hints : string list;
+    (* per-row hint override (reasoning pickers);
+       empty = picker_hint for every row *)
+  picker_indent : int;
+  picker_keep_composer : bool;
+    (* extra left inset (full-access confirmation) *)
   (* returns the follow-up outcome once the user picks *)
   picker_on_select : string -> slash_outcome;
 }
@@ -35,6 +41,17 @@ and slash_outcome =
     (* clear transcript, fresh chat (header repaints) *)
   | Slash_picker of picker_spec
   | Slash_skills_list
+  | Slash_model_change of {
+      model_id : string;
+      model_label : string;
+      effort : string;
+      session_only : bool;
+    }
+    (* reasoning picker result: session label/notice
+       plus config persistence unless session-only *)
+  | Slash_permission_requested of string
+    (* preset label: session permission state for
+       /status + picker current marker *)
   | Slash_skills_toggle
     (* open the $ skill popup (List skills action) *)
   | Slash_unhandled
@@ -49,6 +66,224 @@ type local_options = {
   status_lines : string list;
   skill_candidates : (string * string option) list;
 }
+
+
+(* Model / reasoning pickers (oracle PTY pass fourteen):
+   /model -> Select Model and Effort -> Select Reasoning
+   Level for <model> (enter default persists config,
+   s = session only, esc back) -> More reasoning...
+   opens Advanced Reasoning (Max enter default, Ultra
+   enter apply). Current markers come from config
+   model/model_reasoning_effort. *)
+let model_catalog =
+  [ ("gpt-6.1-sol", "GPT-6.1-Sol",
+     "Latest workhorse model for coding and everyday work.");
+    ("gpt-6-astra", "GPT-6-Astra",
+     "Frontier intelligence for the most demanding work.");
+    ("gpt-6-sol", "GPT-6-Sol",
+     "Previous generation workhorse model.");
+    ("gpt-6-luna", "GPT-6-Luna",
+     "Fast and affordable model for easier tasks.");
+    ("gpt-5.6-sol", "GPT-5.6-Sol",
+     "Older generation workhorse model.");
+    ("gpt-5.6-terra", "GPT-5.6-Terra",
+     "Older balanced model for straightforward work.");
+    ("gpt-5.6-luna", "GPT-5.6-Luna",
+     "Older fast and efficient model.");
+    ("gpt-5.5", "GPT-5.5", "Legacy coding model.") ]
+
+let reasoning_picker model_id model_label =
+  let current_effort =
+    Codex_session_supply.config_string ""
+      "model_reasoning_effort"
+  in
+  let current_model =
+    Codex_session_supply.config_string "" "model"
+  in
+  let effort_label effort label =
+    label
+    ^ (if effort = "low" then " (default)" else "")
+    ^ (if current_model = Some model_id
+          && current_effort = Some effort
+       then " (current)"
+       else "")
+  in
+  let advanced =
+    { picker_title =
+        "Advanced Reasoning\n  \xe2\x9a\xa0 Consumes usage limits faster";
+      picker_selected = 0;
+      picker_numbered = true;
+      picker_hint = "enter default \xc2\xb7 s session \xc2\xb7 esc back";
+      picker_footer_blank = false;
+      picker_selected_hints =
+        [ "enter default \xc2\xb7 s session \xc2\xb7 esc back";
+          "enter apply \xc2\xb7 s session \xc2\xb7 esc back" ];
+      picker_indent = 0;
+          picker_keep_composer = false;
+      picker_entries =
+        [ ("max", "Max",
+           "For difficult problems when quality matters more than speed \xc2\xb7 higher usage");
+          ("ultra", "Ultra",
+           "For demanding work using multiple agents \xc2\xb7 highest usage") ]
+        |> List.map (fun (effort, label, desc) ->
+               { picker_value =
+                   "default\t" ^ model_id ^ "\t" ^ model_label
+                   ^ "\t" ^ effort;
+                 picker_label = effort_label effort label;
+                 picker_description = Some desc });
+      picker_on_select =
+        (fun v ->
+          match String.split_on_char '\t' v with
+          | [ mode; id; label; effort ] ->
+              Slash_model_change
+                { model_id = id; model_label = label; effort;
+                  session_only = mode = "session" }
+          | _ -> Slash_notice []) }
+  in
+  { picker_title = "Select Reasoning Level for " ^ model_label;
+    picker_selected = 0;
+    picker_numbered = true;
+    picker_hint = "enter default \xc2\xb7 s session \xc2\xb7 esc back";
+    picker_footer_blank = false;
+    picker_selected_hints =
+      [ "enter default \xc2\xb7 s session \xc2\xb7 esc back";
+        "enter default \xc2\xb7 s session \xc2\xb7 esc back";
+        "enter default \xc2\xb7 s session \xc2\xb7 esc back";
+        "enter default \xc2\xb7 s session \xc2\xb7 esc back";
+        "enter select \xc2\xb7 esc back" ];
+    picker_indent = 0;
+          picker_keep_composer = false;
+    picker_entries =
+      ([ ("low", "Low",
+          "Fast responses with lighter reasoning");
+         ("medium", "Medium",
+          "Balances speed and reasoning depth for everyday tasks");
+         ("high", "High",
+          "Greater reasoning depth for complex problems");
+         ("xhigh", "Extra high",
+          "Extra high reasoning depth for complex problems") ]
+       |> List.map (fun (effort, label, desc) ->
+              { picker_value =
+                  "default\t" ^ model_id ^ "\t" ^ model_label
+                  ^ "\t" ^ effort;
+                picker_label = effort_label effort label;
+                picker_description = Some desc }))
+      @ [ { picker_value = "more";
+            picker_label = "More reasoning\xe2\x80\xa6";
+            picker_description =
+              Some "Max and Ultra consume usage limits faster" } ];
+    picker_on_select =
+      (fun v ->
+        if v = "more" then Slash_picker advanced
+        else
+          match String.split_on_char '\t' v with
+          | [ mode; id; label; effort ] ->
+              Slash_model_change
+                { model_id = id; model_label = label; effort;
+                  session_only = mode = "session" }
+          | _ -> Slash_notice []) }
+
+let model_picker () =
+  let current_model =
+    Codex_session_supply.config_string "" "model"
+  in
+  { picker_title = "Select Model and Effort";
+    picker_selected = 0;
+    picker_numbered = true;
+    picker_hint = "enter select \xc2\xb7 esc back";
+    picker_footer_blank = false;
+    picker_selected_hints = [];
+    picker_indent = 0;
+          picker_keep_composer = false;
+    picker_entries =
+      model_catalog
+      |> List.map (fun (id, label, desc) ->
+             { picker_value = id ^ "\t" ^ label;
+               picker_label =
+                 label
+                 ^ (if current_model = Some id then " (current)"
+                    else "");
+               picker_description = Some desc });
+    picker_on_select =
+      (fun v ->
+        match String.split_on_char '\t' v with
+        | [ id; label ] -> Slash_picker (reasoning_picker id label)
+        | _ -> Slash_notice []) }
+
+(* Permissions picker; Full Access first opens the
+   indented confirmation (oracle perm14full frame),
+   Cancel returns to the preset list. *)
+let rec permissions_picker () =
+  let perm = Codex_session_supply.permission_state () in
+  let presets =
+    [ ("Ask for approval",
+       "Read and edit workspace files and run commands, with approval required for internet access or edits outside the workspace");
+      ("Approve for me",
+       "Only ask for actions detected as potentially unsafe");
+      ("Full Access",
+       "Use with caution: Codex can edit files outside this workspace and access the internet without approval");
+      ("Read Only",
+       "Read workspace files, with approval required for edits or internet access") ]
+    |> List.filter (fun (label, _) ->
+           label <> "Approve for me"
+           || perm.permission_guardian_enabled)
+  in
+  let selected =
+    match perm.permission_current with
+    | None -> 0
+    | Some current ->
+        let rec find i = function
+          | [] -> 0
+          | (label, _) :: _ when label = current -> i
+          | _ :: rest -> find (i + 1) rest
+        in
+        find 0 presets
+  in
+  { picker_title = "Update Model Permissions";
+    picker_selected = selected;
+    picker_numbered = true;
+    picker_hint = "enter select \xc2\xb7 esc back";
+    picker_footer_blank = false;
+    picker_selected_hints = [];
+    picker_indent = 0;
+          picker_keep_composer = false;
+    picker_entries =
+      presets
+      |> List.map (fun (label, desc) ->
+             { picker_value = label;
+               picker_label =
+                 (if perm.permission_current = Some label
+                  then label ^ " (current)"
+                  else label);
+               picker_description = Some desc });
+    picker_on_select =
+      (fun v ->
+        if v = "Full Access" then
+          Slash_picker
+            { picker_title =
+                "Enable full access?\nWhen Codex runs with full access, it can edit any file on your\ncomputer and run commands with network, without your approval.\nExercise caution when enabling full access. This significantly\nincreases the risk of data loss, leaks, or unexpected behavior.";
+              picker_selected = 0;
+              picker_numbered = true;
+              picker_hint = "enter select \xc2\xb7 esc back";
+              picker_footer_blank = false;
+              picker_selected_hints = [];
+              picker_indent = 4;
+              picker_keep_composer = true;
+              picker_entries =
+                [ { picker_value = "yes";
+                    picker_label = "Yes, continue anyway";
+                    picker_description =
+                      Some "Apply full access for this session" };
+                  { picker_value = "cancel";
+                    picker_label = "Cancel";
+                    picker_description =
+                      Some "Go back without enabling full access" } ];
+              picker_on_select =
+                (fun choice ->
+                  if choice = "yes" then
+                    Slash_permission_requested "Full Access"
+                  else Slash_picker (permissions_picker ())) }
+        else Slash_permission_requested v) }
 
 let local_slash_outcome (options : local_options)
     (cmd : Codex_slash.command) _args =
@@ -86,83 +321,8 @@ let local_slash_outcome (options : local_options)
             "  Limits:              data not available yet" ]
       in
       Slash_done lines
-  | "model" ->
-      Slash_picker
-        { picker_title = "Select Model and Effort";
-          picker_selected = 0;
-          picker_numbered = true;
-          picker_hint = "enter select \xc2\xb7 esc back";
-          picker_footer_blank = false;
-          picker_entries =
-            [ ("GPT-6.1-Sol", "Latest workhorse model for coding and everyday work.");
-              ("GPT-6-Astra", "Frontier intelligence for the most demanding work.");
-              ("GPT-6-Sol", "Previous generation workhorse model.");
-              ("GPT-6-Luna", "Fast and affordable model for easier tasks.");
-              ("GPT-5.6-Sol", "Older generation workhorse model.");
-              ("GPT-5.6-Terra", "Older balanced model for straightforward work.");
-              ("GPT-5.6-Luna", "Older fast and efficient model.");
-              ("GPT-5.5", "Legacy coding model.") ]
-            |> List.map (fun (label, desc) ->
-                   { picker_value = label; picker_label = label;
-                     picker_description = Some desc });
-          picker_on_select =
-            (fun v -> Slash_done [ "  Model set to " ^ v ]) }
-  | "permissions" ->
-      let perm = Codex_session_supply.permission_state () in
-      let presets =
-        [ ("Ask for approval",
-           "Read and edit workspace files and run commands, with approval required for internet access or edits outside the workspace");
-          ("Approve for me",
-           "Only ask for actions detected as potentially unsafe");
-          ("Full Access",
-           "Use with caution: Codex can edit files outside this workspace and access the internet without approval");
-          ("Read Only",
-           "Read workspace files, with approval required for edits or internet access") ]
-        |> List.filter (fun (label, _) ->
-               label <> "Approve for me"
-               || perm.permission_guardian_enabled)
-      in
-      let selected =
-        match perm.permission_current with
-        | None -> 0
-        | Some current ->
-            let rec find i = function
-              | [] -> 0
-              | (label, _) :: _
-                when label = current -> i
-              | _ :: rest -> find (i + 1) rest
-            in
-            find 0 presets
-      in
-      Slash_picker
-        { picker_title = "Update Model Permissions";
-          picker_selected = selected;
-          picker_numbered = true;
-          picker_hint = "enter select \xc2\xb7 esc back";
-          picker_footer_blank = false;
-          picker_entries =
-            presets
-            |> List.map (fun (label, desc) ->
-                   ( (if perm.permission_current = Some label
-                      then label ^ " (current)"
-                      else label),
-                     desc ))
-            |> List.map (fun (label, desc) ->
-                   { picker_value = label; picker_label = label;
-                     picker_description = Some desc });
-          picker_on_select =
-            (fun v ->
-              let v =
-                if
-                  String.length v > 10
-                  && String.sub v (String.length v - 10) 10
-                     = " (current)"
-                then String.sub v 0 (String.length v - 10)
-                else v
-              in
-              Slash_notice
-                [ "\xe2\x80\xa2 Permission selection requested: "
-                  ^ v ]) }
+  | "model" -> Slash_picker (model_picker ())
+  | "permissions" -> Slash_picker (permissions_picker ())
   | "experimental" ->
       Slash_picker
         { picker_title =
@@ -171,6 +331,9 @@ let local_slash_outcome (options : local_options)
           picker_numbered = false;
           picker_hint = "space toggle \xc2\xb7 enter save \xc2\xb7 esc save/close";
           picker_footer_blank = true;
+          picker_selected_hints = [];
+          picker_indent = 0;
+          picker_keep_composer = false;
           picker_entries =
             [ ("Analytics plan history", "analytics_plan_history",
                "Preview five-hour and weekly allowance history for consumer accounts in /analytics.");
@@ -204,6 +367,9 @@ let local_slash_outcome (options : local_options)
           picker_numbered = true;
           picker_hint = "enter select \xc2\xb7 esc back";
           picker_footer_blank = false;
+          picker_selected_hints = [];
+          picker_indent = 0;
+          picker_keep_composer = false;
           picker_entries =
             [ ("bug",
                "Crash, error message, hang, or broken UI/behavior");
@@ -229,6 +395,9 @@ let local_slash_outcome (options : local_options)
           picker_numbered = true;
           picker_hint = "enter select \xc2\xb7 esc back";
           picker_footer_blank = false;
+          picker_selected_hints = [];
+          picker_indent = 0;
+          picker_keep_composer = false;
           picker_entries =
             [ { picker_value = "list";
                 picker_label = "List skills";
@@ -291,12 +460,18 @@ let picker_lines ~width spec selected =
                  desc)
     |> List.concat
   in
+  let inset = String.make spec.picker_indent ' ' in
+  let rows =
+    if spec.picker_indent = 0 then rows
+    else List.map (fun l -> inset ^ l) rows
+  in
   let title_lines =
     String.split_on_char '\n' spec.picker_title
     |> List.map (fun l ->
-           if String.length l > 2 && String.sub l 0 2 = "  " then l
-           else if l = "" then l
-           else "  " ^ l)
+           if l = "" then l
+           else if String.length l > 2 && String.sub l 0 2 = "  "
+           then inset ^ l
+           else inset ^ "  " ^ l)
   in
   title_lines
   @ (match List.rev title_lines with
@@ -307,7 +482,10 @@ let picker_lines ~width spec selected =
      | _ -> [ ""; "" ])
   @ rows
   @ (if spec.picker_footer_blank then [ ""; "" ] else [ "" ])
-  @ [ "  " ^ spec.picker_hint ]
+  @ [ inset ^ "  "
+      ^ (match List.nth_opt spec.picker_selected_hints selected with
+         | Some hint -> hint
+         | None -> spec.picker_hint) ]
 
 let sign_in_lines selected =
   let options =

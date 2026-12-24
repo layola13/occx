@@ -4052,3 +4052,25 @@ standing instruction.
   Exited title parse.
 - codex_picker_surfaces: theme no-match text.
 - codex_tui_selftest: +2 checks (212 total).
+
+### Fix round thirteen (pass fourteen)
+
+- codex_local_dispatch: model/reasoning/advanced
+  picker chain (per-row hints, current markers),
+  permissions picker + indented full-access
+  confirmation, picker_selected_hints/picker_indent,
+  Slash_model_change/Slash_permission_requested.
+- codex_interactive_session: nested picker back stack,
+  s = session-only reasoning, experimental esc save,
+  session model/permission state in /status + picker
+  current marker, config persistence on default.
+- codex_elicitation_surface: wrap navigation, h/l +
+  ctrl-p/n question move with draft restore, space
+  commit, backspace clear selection/answer, digit
+  select-and-advance, cleared-selection hint.
+- codex_session_state: blossom dismiss on non-startup
+  transcript content, wheel-up clamp when transcript
+  fits (no follow pill).
+- codex_picker_surfaces: resume footer archive/esc
+  clear conditionals.
+- codex_tui_selftest: +4 checks.

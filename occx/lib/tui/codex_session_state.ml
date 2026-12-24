@@ -19,6 +19,9 @@ type picker_spec = Codex_local_dispatch.picker_spec = {
   picker_numbered : bool;
   picker_hint : string;
   picker_footer_blank : bool;
+  picker_selected_hints : string list;
+  picker_indent : int;
+  picker_keep_composer : bool;
   picker_on_select : string -> slash_outcome;
 }
 
@@ -29,6 +32,17 @@ and slash_outcome = Codex_local_dispatch.slash_outcome =
   | Slash_clear
   | Slash_picker of picker_spec
   | Slash_skills_list
+  | Slash_model_change of {
+      model_id : string;
+      model_label : string;
+      effort : string;
+      session_only : bool;
+    }
+    (* reasoning picker result: session label/notice
+       plus config persistence unless session-only *)
+  | Slash_permission_requested of string
+    (* preset label: session permission state for
+       /status + picker current marker *)
   | Slash_skills_toggle
   | Slash_unhandled
 
@@ -200,6 +214,12 @@ type session = {
   mutable width : int;
   mutable height : int;
   mutable picker : (picker_spec * int) option;
+  mutable picker_back : (picker_spec * int) list;
+    (* nested picker stack: esc returns to the parent
+       picker (model -> reasoning -> advanced) *)
+  mutable permission_override : string option;
+    (* preset chosen in /permissions this session;
+       drives /status Permissions + current marker *)
   mutable interrupt_requested : bool;
   mutable spinner_frame : int;
   mutable last_title : string;
@@ -353,6 +373,9 @@ let bottom_override session =
              picker_numbered = false;
              picker_hint = "enter select \xc2\xb7 esc back";
              picker_footer_blank = false;
+          picker_selected_hints = [];
+          picker_indent = 0;
+          picker_keep_composer = false;
              picker_on_select = (fun _ -> Slash_unhandled) }
            selected)
   | Some (Keymap_capture { row; _ }) ->
@@ -363,9 +386,9 @@ let bottom_override session =
           "  enter select \xc2\xb7 esc back" ]
   | _ -> (
       match session.picker with
-      | Some (spec, selected) ->
+      | Some (spec, selected) when not spec.picker_keep_composer ->
           Some (picker_lines ~width:session.width spec selected)
-      | None -> None)
+      | _ -> None)
 let warning_label session =
   let visible = visible_warnings session in
   if visible = [] then None
@@ -381,6 +404,18 @@ let warning_label session =
    the stage entirely (render_first_screen). Returns
    (x, y, stage_width, lines, opacity). *)
 let blossom_overlay session =
+  (* empty_state_policy.rs: non-startup content dismisses
+     the blossom until a new thread; evaluate every paint
+     because turn cells bypass commit_cell *)
+  (if
+     session.app.chat.transcript.streaming <> None
+     || List.exists
+          (function
+            | Codex_history_cell.Warning _
+            | Codex_history_cell.Session_info _ -> false
+            | _ -> true)
+          session.app.chat.transcript.committed
+   then session.blossom_eligible <- false);
   if
     (not session.blossom_eligible)
     || not
@@ -511,12 +546,35 @@ let paint session =
            ~height:session.height ~cursor_row:0 ~cursor_col:0
            (Codex_render.style_override_lines lines))
   | _ ->
+      (* wheel-up on a transcript that fits must not enter
+         the scrolled state (oracle tip14 wheelup: no
+         follow pill); clamp before computing scrolled *)
+      (if session.scroll_back > 0 then
+         let lines, _ =
+           Codex_render.transcript_styled_lines_with_spans
+             ~width:session.width
+             ~version:session.options.version
+             ~cwd_display:session.options.cwd_display
+             ~hide_warnings:true
+             ~raw_mode:session.dispatch.raw_mode
+             ~hide_header:session.side_mode session.app
+         in
+         if List.length lines <= session.height - 5 then
+           session.scroll_back <- 0);
       let scrolled =
         session.scroll_back > 0 && session.surface = None
         && session.picker = None && session.copy_mode = None
         && session.turn_started = None
       in
       let above_composer, hint_blank =
+        match session.picker with
+        | Some (spec, selected) when spec.picker_keep_composer ->
+            (* full-access confirmation sits above the
+               composer (oracle perm14full frame) *)
+            ( picker_lines ~width:session.width spec selected
+              @ [ ""; "" ],
+              false )
+        | _ ->
         if scrolled then
           let follow =
             "\xe2\x86\x93 Back to bottom \xc2\xb7 esc"

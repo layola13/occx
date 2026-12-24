@@ -11,7 +11,59 @@ let check name cond =
     Printf.eprintf "FAIL: %s\n" name;
     exit 1)
 
+(* PTY harness mode (fix round thirteen): drives the
+   interactive session with local callbacks so picker /
+   blossom / tooltip frames can be captured against the
+   oracle without the root binary link. *)
+let pty_harness () =
+  let cwd = Sys.getcwd () in
+  let home = Sys.getenv_opt "HOME" |> Option.value ~default:"" in
+  let cwd_display =
+    if home <> "" && String.length cwd >= String.length home
+       && String.sub cwd 0 (String.length home) = home
+    then
+      "~"
+      ^ String.sub cwd (String.length home)
+          (String.length cwd - String.length home)
+    else cwd
+  in
+  let options =
+    { Codex_interactive_session.default_options with
+      version = "0.164.0-alpha.9";
+      cwd;
+      cwd_display;
+      model_label = "gpt-mock default";
+      file_candidates = [ "README.md" ];
+      warnings = [] }
+  in
+  let callbacks =
+    { (Codex_interactive_session.default_callbacks options) with
+      run_turn =
+        (fun _prompt ctx ->
+          ctx.emit_delta "Hello from mock. Second line here.";
+          Ok ());
+      run_shell =
+        (fun cmd ->
+          let tmp = Filename.temp_file "occx-shell" ".out" in
+          let code =
+            Sys.command
+              ("sh -c " ^ Filename.quote cmd ^ " >"
+               ^ Filename.quote tmp ^ " 2>&1")
+          in
+          let ic = open_in_bin tmp in
+          let output =
+            really_input_string ic (in_channel_length ic)
+          in
+          close_in ic;
+          Sys.remove tmp;
+          (output, code)) }
+  in
+  ignore (Codex_interactive_session.run options callbacks)
+
 let () =
+  if Array.exists (fun arg -> arg = "--pty-harness") Sys.argv
+  then pty_harness ()
+  else (
   (* --- textarea editing sequence --- *)
   let open Codex_textarea in
   let t = of_text "hello world" in
@@ -1352,4 +1404,112 @@ let () =
                  | _ -> false)
          | _ -> false)
      | _ -> false);
-  Printf.printf "codex_tui selftest: %d checks ok\n" !checks
+  (* --- fix round thirteen: picker/elicitation/blossom --- *)
+  check "elicitation wrap space clear digit nav"
+    (let open Codex_elicitation_surface in
+     let q id text options =
+       { question_id = id; question_header = id;
+         question_text = text; question_is_other = true;
+         question_is_secret = false;
+         question_options =
+           List.map
+             (fun label ->
+               { option_label = label; option_description = "" })
+             options }
+     in
+     let request =
+       { request_questions =
+           [ q "color" "Which color?" [ "Red"; "Blue" ];
+             q "size" "What size?" [ "Small"; "Large" ] ];
+         request_is_blocking = true }
+     in
+     let key state code = handle_key state (Codex_key.plain code) in
+     let cont = function Continue state -> Some state | _ -> None in
+     let ( >>= ) state f =
+       match state with Some state -> f state | None -> None
+     in
+     let final =
+       Some (create request)
+       >>= fun st -> cont (key st (Codex_key.Char 'k'))
+       >>= fun st ->
+       if st.selected <> Some 2 then None
+       else cont (key st (Codex_key.Char 'j'))
+       >>= fun st ->
+       if st.selected <> Some 0 then None
+       else cont (key st (Codex_key.Char ' '))
+       >>= fun st ->
+       if unanswered st <> 1 then None
+       else cont (key st Codex_key.Backspace)
+       >>= fun st ->
+       if st.selected <> None || unanswered st <> 2 then None
+       else if
+         not
+           (List.mem
+              "  enter to submit answer | \xe2\x86\x90/\xe2\x86\x92 to navigate questions | esc to interrupt"
+              (lines ~width:80 st))
+       then None
+       else cont (key st (Codex_key.Char 'h'))
+       >>= fun st ->
+       if st.index <> 1 then None
+       else cont (key st (Codex_key.Char 'l'))
+       >>= fun st ->
+       if st.index <> 0 || st.selected <> None then None
+       else cont (key st (Codex_key.Char '2'))
+     in
+     match final with
+     | Some st -> st.index = 1 && unanswered st = 1
+     | None -> false);
+  check "resume footer archive and esc clear"
+    (let open Codex_picker_surfaces in
+     let empty =
+       resume_lines ~width:80 ~height:24 ~filter:"zzz"
+         ~selected:0 []
+     in
+     List.mem
+       " enter resume   esc clear   ^c exit   tab focus   \xe2\x86\x90/\xe2\x86\x92 option"
+       empty
+     && List.mem "  No results for your search" empty);
+  check "model reasoning advanced picker lines"
+    (let spec = Codex_local_dispatch.model_picker () in
+     let lines =
+       Codex_local_dispatch.picker_lines ~width:80 spec 0
+     in
+     List.mem "  Select Model and Effort" lines
+     &&
+     match spec.picker_on_select "gpt-6.1-sol\tGPT-6.1-Sol" with
+     | Codex_local_dispatch.Slash_picker reasoning ->
+         let rlines =
+           Codex_local_dispatch.picker_lines ~width:80 reasoning 4
+         in
+         List.mem "  Select Reasoning Level for GPT-6.1-Sol" rlines
+         && List.mem "  enter select \xc2\xb7 esc back" rlines
+         &&
+         (match reasoning.picker_on_select "more" with
+          | Codex_local_dispatch.Slash_picker advanced ->
+              let alines =
+                Codex_local_dispatch.picker_lines ~width:80
+                  advanced 1
+              in
+              List.mem "  Advanced Reasoning" alines
+              && List.mem
+                   "  enter apply \xc2\xb7 s session \xc2\xb7 esc back"
+                   alines
+          | _ -> false)
+     | _ -> false);
+  check "full access confirmation picker lines"
+    (let spec = Codex_local_dispatch.permissions_picker () in
+     match spec.picker_on_select "Full Access" with
+     | Codex_local_dispatch.Slash_picker confirm ->
+         let lines =
+           Codex_local_dispatch.picker_lines ~width:80 confirm 0
+         in
+         List.mem "      Enable full access?" lines
+         && List.exists
+              (fun line ->
+                let prefix = "    \xe2\x80\xba 1. Yes" in
+                String.length line > String.length prefix
+                && String.sub line 0 (String.length prefix)
+                   = prefix)
+              lines
+     | _ -> false);
+  Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

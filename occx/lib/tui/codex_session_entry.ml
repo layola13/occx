@@ -246,6 +246,8 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
       width;
       height;
       picker = None;
+      picker_back = [];
+      permission_override = None;
       interrupt_requested = false;
       spinner_frame = 0;
       last_title = "";

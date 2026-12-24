@@ -75,11 +75,16 @@ let request_of_elicitation req =
 type state = {
   questions : question list;
   index : int;
-  selected : int;
+  selected : int option;
+    (* None after backspace clears the selection
+       (oracle ask14b: marker + tab hint disappear) *)
   answers : (string * string list) list;
   notes : string;
   notes_active : bool;
   free_text : string;
+  drafts : (string * (int option * string * string)) list;
+    (* per-question draft restore on h/l/left/right
+       navigation (move_question save/restore draft) *)
 }
 
 type outcome =
@@ -93,11 +98,12 @@ let none_description = "Optionally, add details in notes (tab)"
 let create request =
   { questions = request.request_questions;
     index = 0;
-    selected = 0;
+    selected = Some 0;
     answers = [];
     notes = "";
     notes_active = false;
-    free_text = "" }
+    free_text = "";
+    drafts = [] }
 
 let current state = List.nth_opt state.questions state.index
 
@@ -147,7 +153,8 @@ let lines ~width state =
           List.mapi
             (fun i row ->
               let marker =
-                if i = state.selected then "  \xe2\x80\xba " else "    "
+                if state.selected = Some i then "  \xe2\x80\xba "
+                else "    "
               in
               let numbered =
                 Printf.sprintf "%d. %s" (i + 1) row.option_label
@@ -175,6 +182,15 @@ let lines ~width state =
             "  tab or esc to clear notes | " ^ submit_hint ]
         |> List.map (fun line ->
                Codex_text.truncate_to_width line width)
+      else if state.selected = None
+              && question.question_options <> []
+      then
+        [ header; "  " ^ question.question_text; "" ]
+        @ body
+        @ [ "";
+            "  " ^ submit_hint
+            ^ " | \xe2\x86\x90/\xe2\x86\x92 to navigate questions | esc to interrupt" ]
+        |> List.map (fun line -> Codex_text.truncate_to_width line width)
       else
         [ header; "  " ^ question.question_text; "" ]
         @ body
@@ -191,8 +207,41 @@ let record_answer state values =
           :: List.remove_assoc question.question_id state.answers;
         notes = "";
         notes_active = false;
-        free_text = "";
-        selected = 0 }
+        free_text = "" }
+
+let save_draft state =
+  match current state with
+  | None -> state
+  | Some question ->
+      { state with
+        drafts =
+          ( question.question_id,
+            (state.selected, state.notes, state.free_text) )
+          :: List.remove_assoc question.question_id state.drafts }
+
+let restore_draft state =
+  match current state with
+  | None -> state
+  | Some question -> (
+      match List.assoc_opt question.question_id state.drafts with
+      | Some (selected, notes, free_text) ->
+          { state with
+            selected; notes; free_text; notes_active = false }
+      | None ->
+          { state with
+            selected = Some 0; notes = ""; free_text = "";
+            notes_active = false })
+
+let move_question state next =
+  let total = List.length state.questions in
+  if total = 0 then state
+  else
+    let state = save_draft state in
+    let index =
+      if next then (state.index + 1) mod total
+      else (state.index - 1 + total) mod total
+    in
+    restore_draft { state with index }
 
 let submit_all state =
   Submit
@@ -206,10 +255,12 @@ let submit_all state =
        state.questions)
 
 let advance state values =
-  let state = record_answer state values in
+  let state = record_answer (save_draft state) values in
   if state.index + 1 >= List.length state.questions then
     submit_all state
-  else Continue { state with index = state.index + 1 }
+  else
+    Continue
+      (restore_draft { state with index = state.index + 1 })
 
 let backspace text =
   if text = "" then text
@@ -224,11 +275,35 @@ let handle_key state (ev : Codex_key.event) : outcome =
       let count =
         if question.question_options = [] then 1 else List.length rows
       in
+      let values_for row =
+        (* notes encode as "user_note: <text>" entries
+           (request_user_input/mod.rs answer_list) *)
+        if row.option_label = none_label then
+          if state.notes = "" then []
+          else [ "user_note: " ^ state.notes ]
+        else if state.notes = "" then [ row.option_label ]
+        else [ row.option_label; "user_note: " ^ state.notes ]
+      in
+      let submit_selected () =
+        match state.selected with
+        | None -> Continue state
+        | Some selected ->
+            let row = List.nth rows selected in
+            if row.option_label = none_label
+               && not state.notes_active
+            then Continue { state with notes_active = true }
+            else advance state (values_for row)
+      in
       (* Notes editor keys (alpha oracle): esc/tab clear
          notes instead of interrupting; Enter on the
          "None of the above" row opens the editor rather
          than submitting; printable keys (incl. j/k) type
-         into notes / free text. *)
+         into notes / free text. Option navigation wraps
+         (move_up/down_wrap), h/l + left/right +
+         ctrl-p/n + page keys move between questions
+         with wrap (move_question), space commits the
+         answer in place, backspace clears selection +
+         answer, digits select and advance (ask14b). *)
       if ev.code = Esc then
         if state.notes_active then
           Continue { state with notes = ""; notes_active = false }
@@ -243,50 +318,68 @@ let handle_key state (ev : Codex_key.event) : outcome =
             if state.free_text = "" then [] else [ state.free_text ]
           in
           advance state values
-        else
-          let row = List.nth rows state.selected in
-          if row.option_label = none_label
-             && not state.notes_active
-          then Continue { state with notes_active = true }
-          else
-            (* notes encode as "user_note: <text>" entries
-               (request_user_input/mod.rs answer_list) *)
-            let values =
-              if row.option_label = none_label then
-                if state.notes = "" then []
-                else [ "user_note: " ^ state.notes ]
-              else if state.notes = "" then [ row.option_label ]
-              else
-                [ row.option_label; "user_note: " ^ state.notes ]
-            in
-            advance state values
-      else if ev.code = Down
-              || (ev = plain (Char 'j')
-                  && not state.notes_active
-                  && question.question_options <> [])
+        else submit_selected ()
+      else if
+        (ev.code = Down
+         || (ev = plain (Char 'j') && not state.notes_active))
+        && question.question_options <> []
       then
-        Continue
-          { state with selected = min (state.selected + 1) (count - 1) }
-      else if ev.code = Up
-              || (ev = plain (Char 'k')
-                  && not state.notes_active
-                  && question.question_options <> [])
-      then
-        Continue { state with selected = max 0 (state.selected - 1) }
-      else if ev.code = Right then
         Continue
           { state with
-            index =
-              min (state.index + 1)
-                (List.length state.questions - 1);
-            selected = 0 }
-      else if ev.code = Left then
+            selected =
+              Some
+                (match state.selected with
+                 | None -> 0
+                 | Some selected -> (selected + 1) mod count) }
+      else if
+        (ev.code = Up
+         || (ev = plain (Char 'k') && not state.notes_active))
+        && question.question_options <> []
+      then
         Continue
-          { state with index = max 0 (state.index - 1); selected = 0 }
-      else if ev.code = Backspace then
+          { state with
+            selected =
+              Some
+                (match state.selected with
+                 | None -> count - 1
+                 | Some selected ->
+                     (selected - 1 + count) mod count) }
+      else if
+        (ev.code = Right || ev.code = Page_down
+         || ev = with_ctrl (Char 'n')
+         || (ev = plain (Char 'l') && not state.notes_active
+             && question.question_options <> []))
+        && not state.notes_active
+      then Continue (move_question state true)
+      else if
+        (ev.code = Left || ev.code = Page_up
+         || ev = with_ctrl (Char 'p')
+         || (ev = plain (Char 'h') && not state.notes_active
+             && question.question_options <> []))
+        && not state.notes_active
+      then Continue (move_question state false)
+      else if
+        ev = plain (Char ' ') && not state.notes_active
+        && question.question_options <> []
+      then
+        (match state.selected with
+         | None -> Continue state
+         | Some selected ->
+             let row = List.nth rows selected in
+             Continue (record_answer state (values_for row)))
+      else if ev.code = Backspace || ev.code = Delete then
         if state.notes_active then
           Continue { state with notes = backspace state.notes }
-        else Continue { state with free_text = backspace state.free_text }
+        else if question.question_options <> [] then
+          Continue
+            { state with
+              selected = None;
+              answers =
+                List.remove_assoc question.question_id
+                  state.answers }
+        else
+          Continue
+            { state with free_text = backspace state.free_text }
       else
         match ev.code with
         | Char c
@@ -298,7 +391,15 @@ let handle_key state (ev : Codex_key.event) : outcome =
                 { state with free_text = state.free_text ^ String.make 1 c }
             else if c >= '1' && c <= '9' then
               let i = Char.code c - Char.code '1' in
-              if i < count then Continue { state with selected = i }
+              if i < count then
+                let row = List.nth rows i in
+                if row.option_label = none_label then
+                  Continue
+                    { state with
+                      selected = Some i; notes_active = true }
+                else
+                  advance { state with selected = Some i }
+                    (values_for row)
               else Continue state
             else Continue state
         | Text text when ev.modifiers = no_mods ->

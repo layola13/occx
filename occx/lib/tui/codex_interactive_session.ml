@@ -20,6 +20,9 @@ type picker_spec = Codex_session_state.picker_spec = {
   picker_numbered : bool;
   picker_hint : string;
   picker_footer_blank : bool;
+  picker_selected_hints : string list;
+  picker_indent : int;
+  picker_keep_composer : bool;
   picker_on_select : string -> slash_outcome;
 }
 
@@ -30,6 +33,17 @@ and slash_outcome = Codex_session_state.slash_outcome =
   | Slash_clear
   | Slash_picker of picker_spec
   | Slash_skills_list
+  | Slash_model_change of {
+      model_id : string;
+      model_label : string;
+      effort : string;
+      session_only : bool;
+    }
+    (* reasoning picker result: session label/notice
+       plus config persistence unless session-only *)
+  | Slash_permission_requested of string
+    (* preset label: session permission state for
+       /status + picker current marker *)
   | Slash_skills_toggle
   | Slash_unhandled
 
@@ -586,13 +600,110 @@ and apply_slash_outcome session (cmd : Codex_slash.command) outcome =
       paint session;
       `Continue
   | Slash_done lines | Slash_notice lines ->
+      (* /status card reflects session model/permission
+         choices even when root supplied status_lines *)
+      let lines =
+        List.map
+          (fun line ->
+            let starts prefix =
+              String.length line >= String.length prefix
+              && String.sub line 0 (String.length prefix)
+                 = prefix
+            in
+            if starts "  Model:" then
+              match session.model_override with
+              | Some label -> (
+                  match
+                    List.rev (String.split_on_char ' ' label)
+                  with
+                  | effort :: rest ->
+                      "  Model:               "
+                      ^ String.concat " " (List.rev rest)
+                      ^ " (reasoning " ^ effort
+                      ^ ", summaries auto)"
+                  | [] -> line)
+              | None -> line
+            else if starts "  Permissions:" then
+              match session.permission_override with
+              | Some preset ->
+                  "  Permissions:         "
+                  ^ (match preset with
+                     | "Approve for me" ->
+                         "Workspace (Approve for me)"
+                     | "Read Only" ->
+                         "Read Only (Ask for approval)"
+                     | "Full Access" -> "Full Access"
+                     | _ -> "Workspace (Ask for approval)")
+              | None -> line
+            else line)
+          lines
+      in
       if lines <> [] then
         commit_cell session
           (Codex_history_cell.Session_info
              { text = String.concat "\n" lines });
       paint session;
       `Continue
+  | Slash_model_change { model_id; model_label; effort; session_only } ->
+      session.model_override <-
+        Some (model_label ^ " " ^ effort);
+      if not session_only then (
+        ignore
+          (Codex_session_supply.set_config_value "" "model"
+             (Codex_session_supply.toml_string model_id));
+        ignore
+          (Codex_session_supply.set_config_value ""
+             "model_reasoning_effort"
+             (Codex_session_supply.toml_string effort)));
+      commit_cell session
+        (Codex_history_cell.Notice
+           { text =
+               "Model changed to " ^ model_id ^ " " ^ effort
+               ^ (if session_only then " for this session only"
+                  else "") });
+      paint session;
+      `Continue
+  | Slash_permission_requested preset ->
+      session.permission_override <- Some preset;
+      commit_cell session
+        (Codex_history_cell.Notice
+           { text =
+               "Permission selection requested: " ^ preset });
+      paint session;
+      `Continue
   | Slash_picker spec ->
+      (* session choices win over config-derived current
+         markers in the model/permissions pickers *)
+      let spec =
+        if spec.picker_title = "Update Model Permissions" then
+          match session.permission_override with
+          | None -> spec
+          | Some preset ->
+              let entries =
+                List.map
+                  (fun entry ->
+                    let label = entry.picker_value in
+                    { entry with
+                      picker_label =
+                        label
+                        ^ (if label = preset then " (current)"
+                           else "") })
+                  spec.picker_entries
+              in
+              let selected =
+                let rec find i = function
+                  | [] -> spec.picker_selected
+                  | entry :: _
+                    when entry.picker_value = preset -> i
+                  | _ :: rest -> find (i + 1) rest
+                in
+                find 0 entries
+              in
+              { spec with
+                picker_entries = entries;
+                picker_selected = selected }
+        else spec
+      in
       session.picker <-
         Some
           ( spec,
@@ -891,11 +1002,51 @@ and handle_effects session effects =
                   `Continue)))
     `Continue effects
 
+let save_experimental_picker spec =
+  if
+    String.length spec.picker_title >= 12
+    && String.sub spec.picker_title 0 12 = "Experimental"
+  then
+    List.iter
+      (fun entry ->
+        let label = entry.picker_label in
+        if String.length label > 4 then
+          let enabled = String.sub label 0 4 = "[x] " in
+          let name =
+            String.sub label 4 (String.length label - 4)
+          in
+          let feature =
+            match name with
+            | "Analytics plan history" ->
+                Some "analytics_plan_history"
+            | "Bundled tools in login shells" ->
+                Some "login_shell_package_path"
+            | "Network proxy" -> Some "network_proxy"
+            | "Prevent sleep while running" ->
+                Some "prevent_idle_sleep"
+            | _ -> None
+          in
+          match feature with
+          | Some feature ->
+              ignore
+                (Codex_session_supply.set_config_value "features"
+                   feature (string_of_bool enabled))
+          | None -> ())
+      spec.picker_entries
+
 let handle_picker_key session (spec, selected) ev =
   let open Codex_key in
   let count = List.length spec.picker_entries in
   if ev.code = Esc then (
-    session.picker <- None;
+    (* experimental esc is save/close (oracle exp14:
+       toggled feature persisted on esc); nested pickers
+       esc back to the parent picker *)
+    save_experimental_picker spec;
+    (match session.picker_back with
+     | parent :: rest ->
+         session.picker_back <- rest;
+         session.picker <- Some parent
+     | [] -> session.picker <- None);
     paint session;
     `Continue)
   else if ev.code = Down || ev = plain (Char 'j') then (
@@ -936,11 +1087,42 @@ let handle_picker_key session (spec, selected) ev =
         paint session;
         `Continue
     | _ -> `Continue)
-  else if ev.code = Enter then (
+  else if
+    ev.code = Enter
+    || (ev = plain (Char 's')
+        &&
+        match List.nth_opt spec.picker_entries selected with
+        | Some entry ->
+            String.length entry.picker_value >= 8
+            && String.sub entry.picker_value 0 8 = "default\t"
+        | None -> false)
+  then (
     session.picker <- None;
     match List.nth_opt spec.picker_entries selected with
     | None -> `Continue
     | Some entry ->
+        (* reasoning picker: enter = default (persist),
+           s = session only *)
+        let value =
+          if ev = plain (Char 's') then
+            "session"
+            ^ String.sub entry.picker_value 7
+                (String.length entry.picker_value - 7)
+          else entry.picker_value
+        in
+        let outcome = spec.picker_on_select value in
+        (match outcome with
+         | Slash_picker new_spec -> (
+             match session.picker_back with
+             | (parent_spec, _) :: rest
+               when parent_spec.picker_title
+                    = new_spec.picker_title ->
+                 (* Cancel returns to the parent list *)
+                 session.picker_back <- rest
+             | _ ->
+                 session.picker_back <-
+                   (spec, selected) :: session.picker_back)
+         | _ -> session.picker_back <- []);
         let result =
           apply_slash_outcome session
           (* outcome application does not need the command
@@ -957,7 +1139,7 @@ let handle_picker_key session (spec, selected) ev =
             available_when_thread_unavailable = false;
             during_task = Codex_slash.Run;
             visibility = Codex_slash.Always }
-          (spec.picker_on_select entry.picker_value)
+          outcome
         in
         (match (result, session.pending_review) with
          | `Continue, Some pending
@@ -981,42 +1163,7 @@ let handle_picker_key session (spec, selected) ev =
              run_review_turn session label
                ("Review the changes in " ^ target ^ ".")
          | _ ->
-             (* experimental picker save: persist feature
-                toggles tui-side *)
-             if
-               String.length spec.picker_title >= 12
-               && String.sub spec.picker_title 0 12 = "Experimental"
-             then
-               List.iter
-                 (fun entry ->
-                   let label = entry.picker_label in
-                   if String.length label > 4 then
-                     let enabled =
-                       String.sub label 0 4 = "[x] "
-                     in
-                     let name =
-                       String.sub label 4
-                         (String.length label - 4)
-                     in
-                     let feature =
-                       match name with
-                       | "Analytics plan history" ->
-                           Some "analytics_plan_history"
-                       | "Bundled tools in login shells" ->
-                           Some "login_shell_package_path"
-                       | "Network proxy" -> Some "network_proxy"
-                       | "Prevent sleep while running" ->
-                           Some "prevent_idle_sleep"
-                       | _ -> None
-                     in
-                     match feature with
-                     | Some feature ->
-                         ignore
-                           (Codex_session_supply.set_config_value
-                              "features" feature
-                              (string_of_bool enabled))
-                     | None -> ())
-                 spec.picker_entries;
+             save_experimental_picker spec;
              result))
   else `Continue
 
@@ -1461,6 +1608,9 @@ let handle_surface_key session ev =
                      picker_numbered = false;
                      picker_hint = "enter select \xc2\xb7 esc back";
                      picker_footer_blank = false;
+          picker_selected_hints = [];
+          picker_indent = 0;
+          picker_keep_composer = false;
                      picker_on_select =
                        (fun value ->
                          session.pending_review <-

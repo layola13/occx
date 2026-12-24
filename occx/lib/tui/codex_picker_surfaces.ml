@@ -401,12 +401,18 @@ let resume_lines ~width ~height ~filter ~selected
     "" ]
   @ body
   @ [ rule;
+      (* oracle resume14: ^a archive only with a selected
+         row; esc clears a non-empty search first *)
       (if state.resume_show_archived then
          " enter restore   esc "
          ^ (if filter = "" then "exit" else "clear")
          ^ "   ^c exit   tab focus   \xe2\x86\x90/\xe2\x86\x92 option"
        else
-         " enter resume   ^a archive   esc exit   ^c exit   tab focus   \xe2\x86\x90/\xe2\x86\x92 option");
+         " enter resume   "
+         ^ (if count > 0 then "^a archive   " else "")
+         ^ "esc "
+         ^ (if filter = "" then "exit" else "clear")
+         ^ "   ^c exit   tab focus   \xe2\x86\x90/\xe2\x86\x92 option");
       " ^o comfy   ^t preview   ^e exp   \xe2\x86\x91/\xe2\x86\x93 browse";
       "" ]
 

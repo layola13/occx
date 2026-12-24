@@ -1835,3 +1835,140 @@ Remaining true clusters unchanged: elicitation root
 wiring (7), activity/usage (146,147,150), file-change
 approval (157), config internal residuals
 (238,240,241), internal routing (256,257,258,264,266).
+
+## Fix round thirteen — PTY pass fourteen (2026-12-24)
+
+Method: fresh scan home ~/workspace/occx-scan-home/tui13
+(mock Responses on 127.0.0.1:18723, fake env key only;
+oracle /opt/hatch-image/bin/codex --no-daemon
+0.164.0-alpha.9 vs occx main.exe, build dir tui13/build,
+TMPDIR pointed at the scan home because /tmp was full
+and the oracle sandbox died registering /tmp/.git).
+Evidence tui13/evidence/{oracle,occx}13-* (+ .esc.txt),
+normalised only for clock/Worked/session id/duration.
+Scenarios: pick14/perm14/theme14/exp14/keymap14/
+resume14/ask14/ask14b/exec14/shell14/blossom14/tip14
+plus model14/model14s/model14more2/perm14full/
+perm14full2/perm14ro. Selftest full run + consistent
+regression recheck below (user rule: no silent
+consistent -> true-diff regression).
+
+Counts: consistent 117, version-drift 2, true-diff 13,
+blocked-live 137 (total 269). No flips: every remaining
+true entry is still root consumption. Regressions
+(consistent -> true-diff): 0. Supply density down on
+7 (elicitation keys), 241 (permission session state),
+picker/blossom/tooltip residuals.
+
+Picker fixes (new findings, fixed tui-side):
+- /model select previously closed with "Model set to X";
+  oracle opens Select Reasoning Level for <model>
+  (Low (default)/Medium/High/Extra high/More
+  reasoning...), enter = default (persists config model
+  + model_reasoning_effort, notice "Model changed to
+  <id> <effort>", footer/status updated), s = session
+  only ("... for this session only", no config write),
+  esc back to the model list. More reasoning... opens
+  Advanced Reasoning (warning subtitle; Max hint
+  "enter default", Ultra hint "enter apply"); the More
+  row hint is "enter select". (current) markers from
+  config model/effort. Nested picker back stack added.
+- /permissions Full Access opens the indented
+  "Enable full access?" confirmation (Yes, continue
+  anyway / Cancel; Cancel/esc return to presets).
+  Preset choice is session state: /status Permissions
+  becomes Workspace (Approve for me) / Read Only (Ask
+  for approval) / Full Access, and the picker current
+  marker follows the session choice. Config unchanged,
+  matching oracle.
+- /experimental esc is save/close: toggled features now
+  persist on esc as well as enter (oracle exp14 wrote
+  login_shell_package_path on esc).
+- /resume footer: "^a archive" only when a row exists;
+  esc label is "clear" with a non-empty search, else
+  "exit" (oracle resume14 0/0 frames).
+- /model picker typing is ignored (no filter), keymap
+  counts stay 165/8 vs oracle alpha 154/6 (registered
+  version drift, unchanged, not a regression).
+
+Elicitation supply (7, kept true-diff root wiring):
+- Option navigation wraps (k from Red -> None of the
+  above, j wraps back); h/l and left/right and
+  ctrl-p/n/page keys move between questions with wrap
+  (Left on Q1 -> Q2); per-question drafts (selection,
+  notes, free text) restore on return.
+- Space commits the answer in place (unanswered count
+  drops, form stays); backspace clears selection +
+  answer (marker gone, hint collapses to "enter to
+  submit answer | left/right to navigate questions |
+  esc to interrupt"); digit keys select and advance.
+- Root wiring still missing (run_turn discards tool
+  calls); supply now matches ask14/ask14b oracle frames
+  at the state-machine level (selftest).
+
+Exec cells / shell (146/147/157 kept true-diff):
+- shell14 user-shell cells identical for seq/false;
+  stderr line dropped by occx ("echo out; echo err >&2"
+  shows only out) — run_shell callback is root-supplied,
+  registered for root: merge stderr into output.
+- exec14 oracle transcript (ctrl-t) shows raw output
+  tail + check + duration; esc from detailed transcript
+  lands in Browsing footer, not the composer. Live
+  cells still need root emit_* + function_call_output;
+  transcript browsing after esc registered residual.
+- Scroll-anchor extra header line on shell14 enter3
+  remains the registered tooltip/scroll residual.
+
+Blossom / tooltip:
+- Blossom was still eligible after a turn (occx showed
+  the stage at 120x40 after "say hi", oracle blank);
+  non-startup transcript content now dismisses it on
+  every paint (empty_state_policy.rs), covering turn
+  cells that bypass commit_cell.
+- Wheel-up on a transcript that fits no longer enters
+  the scrolled state (no Back-to-bottom pill / enter-esc
+  latest footer; oracle tip14 wheelup identical target).
+  PageUp/PageDown/wheel-down frames were identical.
+
+New findings registered:
+- Reasoning picker hint is per-row (default/apply/
+  select); Advanced Reasoning is a third picker level.
+- Full Access confirmation is an indented modal picker;
+  permission preset choice is session-only state that
+  /status and the picker marker reflect.
+- Elicitation space/backspace/digit/h-l semantics and
+  cleared-selection hint shape (above).
+- User-shell stderr merge is root run_shell supply;
+  detailed-transcript esc -> Browsing residual.
+
+Root supply pending flips (unchanged): elicitation
+callback wiring (7), emit_exec/emit_patch/
+emit_mcp_tool_call + function_call_output (157, live
+146/147), usage_notice snapshot (150), run_shell
+stderr merge, session registry/thread switch, exit
+token usage, goal tokens, cyber specialty
+(238/240/256/257/258/264/266 root surfaces; 241
+status Permissions now tui-side session state, entry
+kept for the remaining config-internal residual).
+Remaining true clusters unchanged: elicitation root
+wiring (7), activity/usage (146,147,150), file-change
+approval (157), config internal residuals
+(238,240,241), internal routing (256,257,258,264,266).
+
+Pass-fourteen verification addendum: selftest full run
+216 checks ok (212 + 4 new). PTY recheck used the
+selftest --pty-harness mode (local callbacks) because
+the root main.exe link OOM-killed repeatedly under
+parallel-track memory pressure; harness frames:
+pick14/model14/model14s/model14more2/perm14/
+perm14full2/perm14ro/theme14/exp14/resume14/
+blossom14/tip14/shell14 identical to oracle except
+harness supply rows (status provider/session) and
+config-state footer labels. exp14 esc persisted
+login_shell_package_path=true; model14 enter persisted
+model=gpt-6.1-sol + effort=medium, model14s s wrote
+nothing. Consistent regression recheck vs pass-thirteen
+oracle frames: pick13 13/13, mention13 6/6, blossom13
+6/6 frames identical; slash13 diffs are the registered
+oracle loading.../C-u timing residual, not a
+regression. Regressions consistent -> true-diff: 0.
