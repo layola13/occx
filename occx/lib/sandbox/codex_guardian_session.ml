@@ -491,12 +491,40 @@ let guardian_sender_exchanges entries =
 
 let guardian_transcript_start = ">>> TRANSCRIPT START\n"
 
-(* guardian_truncate_text: token cap with truncation flag; the
-   byte bound is cap*4 upstream (approx token width). *)
+(* guardian_truncate_text (prompt.rs over guardian-context
+   truncate_text): byte budget cap*4 (approx token width); over
+   budget keeps a prefix and suffix around the omitted-tokens
+   marker, split at UTF-8 char boundaries; a budget no larger
+   than the marker returns the marker whole.  Flag is
+   len > approx_bytes_for_tokens(cap).  Round 23 replaced the
+   prefix-only approximation with this upstream shape. *)
 let guardian_truncate_text content ~token_cap =
-  let byte_cap = token_cap * 4 in
-  if String.length content <= byte_cap then (content, false)
-  else (String.sub content 0 byte_cap, true)
+  let max_bytes = token_cap * 4 in
+  let len = String.length content in
+  if len <= max_bytes then (content, false)
+  else
+    let omitted_tokens = (len - max_bytes + 3) / 4 in
+    let marker =
+      Printf.sprintf "<truncated omitted_approx_tokens=\"%d\" />"
+        omitted_tokens
+    in
+    if max_bytes <= String.length marker then (marker, true)
+    else
+      let is_boundary i =
+        i <= 0 || i >= len
+        || Char.code content.[i] land 0xC0 <> 0x80
+      in
+      let available = max_bytes - String.length marker in
+      let prefix_bytes = available / 2 in
+      let suffix_bytes = available - prefix_bytes in
+      let rec prefix_end i = if is_boundary i then i else prefix_end (i - 1) in
+      let rec suffix_start i =
+        if is_boundary i then i else suffix_start (i + 1)
+      in
+      let pe = prefix_end prefix_bytes in
+      let ss = suffix_start (len - suffix_bytes) in
+      (String.sub content 0 pe ^ marker ^ String.sub content ss (len - ss),
+       true)
 
 let guardian_conversation_history_prompt_heading =
   "## Conversation history retrieval"

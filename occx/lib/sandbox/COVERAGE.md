@@ -5351,3 +5351,77 @@ registered only: no ococ guardian composition/budget/metrics/
 elicitation.  Build: TMPDIR=~/workspace/.tmp-cache dune build
 -j2 --build-dir ~/workspace/.build-sandbox selftest exe green;
 selftest 363 checks, all pass (360 + 3 new).
+
+## Completeness deepening round 23: guardian reviewer execution/state + request/evidence (2026-12-25)
+
+Census at 2eede08c vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified); a non-test function-name sweep over the
+sandbox-adjacent crates (separate *_tests.rs files excluded)
+found ext/guardian-reviewer/src/execution.rs (209),
+conversation.rs (103), review_state.rs (213),
+approval_request.rs (310), settings.rs (131) and
+node_repl_review_evidence.rs (317) production bodies named by
+no sandbox module.  Deepened 51 bodies semantic 1:1 in two
+semantic-named modules each <= 2,000 lines:
+codex_guardian_reviewer_execution_state_semantics.ml (565;
+execution 9: ReviewerRuntime submit_turn/next_event/
+admit_context/interrupt/retry_at as host thunks,
+start_review_turn Started-only + not-started wording,
+wait_for_guardian_review timeout/cancel interrupt-drain
+dispositions, matching-event admission, TurnComplete TTFT
+clamp + last-error SessionFailed/retry_at, Completed response
+with deny threshold, TurnAborted rollback, read-error discard,
+event_matches_turn id + inner turn_id rules,
+interrupt_and_drain_turn ignore-interrupt + skip-non-matching
++ admit + terminal drain + 5s timeout wording;
+conversation 11: history, default, from checkpoint,
+cursor/completed_review_count, reset_transcript fork
+independence, admit_transcript without completion,
+complete_review saturating count, checkpoint_with,
+commit_snapshot, snapshot, take_history progress-preserving;
+review_state 7: transcript_mode reset-on-compaction +
+Full/Delta, record_transcript completed/admitted arms,
+for_session reuse/fresh filter + compacted-fork default +
+ephemeral take vs trunk clone + fresh_parent_checkpoint +
+parent-compaction Forked seed, commit_snapshot
+version-mismatch cursor reset, fork_snapshot, fork_history,
+admit_node_repl_evidence marker/role/turn gate + sequence
+max), codex_guardian_reviewer_request_evidence_semantics.ml
+(822; approval_request 8: credential-safe Debug kind,
+target_environment_id, guardian_scope incl. MCP connector,
+command_assessment_action shlex_join,
+guardian_assessment_action native-none + per-kind mapping,
+guardian_reviewed_action incl. analytics additional-permissions
+conversion dropping file_system keeping network.enabled,
+guardian_request_target_item_id network-none,
+guardian_request_turn_id network/permissions own turn;
+settings 5: guardian_cyber_access_program Daybreak->Blue,
+reviewer_tool_policy exact tool list + flags,
+reviewer_permission_profile intersect-or-external-restricted,
+restrict_reviewer_environment Ready-only legacy snapshot,
+into_request restrict-all-environments + Never approval +
+default collaboration + parent_response_id metadata +
+guardian output schema on_start; node_repl evidence 11:
+retained_bytes accounting, discard_images reclaim,
+enable/image_capture_enabled, images code-mode dedup,
+record text-join/bounding 6000-token tail reservation +
+closing-tag escape, record_direct_images, record_response
+sequence + oversized discard + image-first eviction +
+pop-front, snapshot_since omitted arithmetic,
+bounded_provenance 128-byte sanitize, text_input, snapshot
+context Fixed budgeting).  Production deviation fixed:
+Codex_guardian_session.guardian_truncate_text was prefix-only;
+now upstream guardian-context truncate_text shape (prefix +
+omitted-tokens marker + suffix at UTF-8 boundaries, marker
+whole under tiny budgets).  Host effects (runtime submit/event
+stream/interrupt, deadline/cancel/drain futures, analytics,
+history capture, shlex/scope/intersect/schema transcriptions
+reused) enter as injected inputs; no platform arms,
+platform_verified = false.  Approximations in module headers
+(Event/InitialHistory/PathUri/permission projections,
+size_of constants, select-race flag modelling).  ococ overlap
+registered only: no ococ guardian reviewer execution, approval
+request, settings or node-repl evidence.  Build: TMPDIR=
+~/workspace/.tmp-cache dune build -j2 --build-dir
+~/workspace/.build-sandbox selftest exe green; selftest 366
+checks, all pass (363 + 3 new).  No push (integrator).

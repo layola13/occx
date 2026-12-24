@@ -9388,6 +9388,261 @@ let () =
                  ("approvals_reviewer", M.Json_string "auto_review") ])
      && M.deepened_count = 23);
 
+  check "round23 guardian reviewer execution conversation review state"
+    (let module M = Codex_guardian_reviewer_execution_state_semantics in
+     let module E = M.Execution in
+     let admitted = ref [] in
+     let events =
+       ref
+         [ { M.id = "other"; msg = M.Item_completed };
+           { M.id = "t1"; msg = M.Item_completed };
+           { M.id = "t1";
+             msg =
+               M.Error_msg
+                 { message = "boom"; codex_error_info = Some "server" } };
+           { M.id = "t1";
+             msg =
+               M.Turn_complete
+                 { turn_id = "t1"; last_agent_message = None;
+                   time_to_first_token_ms = Some (-5) } } ]
+     in
+     let runtime : E.reviewer_runtime =
+       { submit_turn =
+           (fun _ ->
+             Ok
+               (M.Started
+                  { turn_id = "t1"; root_turn_id = "r1";
+                    user_item_uuid = None }));
+         next_event =
+           (fun () ->
+             match !events with
+             | [] -> Error "eof"
+             | event :: rest ->
+                 events := rest;
+                 Ok event);
+         admit_context = (fun event -> admitted := event.id :: !admitted);
+         interrupt = (fun () -> Ok ());
+         retry_at = (fun _ -> Some 42) }
+     in
+     E.start_review_turn runtime ~request:"req" ~deadline_elapsed:false
+       ~cancelled:false
+     = Ok "t1"
+     && (match
+           E.start_review_turn
+             { runtime with submit_turn = (fun _ -> Ok M.Accepted) }
+             ~request:"req" ~deadline_elapsed:false ~cancelled:false
+         with
+         | Error
+             (M.Session_failed
+                { error =
+                    "guardian review input was not started: Accepted";
+                  error_info = None; retry_at = None }) ->
+             true
+         | _ -> false)
+     && E.start_review_turn runtime ~request:"req" ~deadline_elapsed:true
+          ~cancelled:true
+        = Error M.Timed_out
+     && (let analytics = { M.time_to_first_token_ms = Some 7 } in
+         let result =
+           E.wait_for_guardian_review runtime ~expected_turn_id:"t1"
+             ~timeout_fired:(fun () -> false) ~cancel_fired:(fun () -> false)
+             ~drain_timed_out:(fun () -> false) ~analytics_result:analytics
+             ~deny_threshold_basis_points:(Some 5000)
+         in
+         result.E.disposition = M.Reusable && result.E.turn_completed
+         && analytics.M.time_to_first_token_ms = None
+         && !admitted = [ "t1" ]
+         && (match result.E.outcome with
+             | M.Session_failed
+                 { error = "boom"; error_info = Some "server";
+                   retry_at = Some 42 } ->
+                 true
+             | _ -> false))
+     && E.event_matches_turn
+          { M.id = "t1"; msg = M.Turn_aborted (Some "t2") } "t1"
+        = false
+     && (let state = M.Conversation.default () in
+         let cursor =
+           { M.parent_history_version = 3; transcript_entry_count = 9 }
+         in
+         M.Conversation.complete_review state cursor;
+         M.Conversation.commit_snapshot state "hist";
+         M.Conversation.reset_transcript state;
+         M.Conversation.cursor state = None
+         && M.Conversation.completed_review_count state = 1
+         && M.Conversation.take_history state = Some "hist"
+         && M.Conversation.snapshot state = None
+         && M.Conversation.completed_review_count state = 1)
+     && (let snapshot_state, initial =
+           M.Review_state.for_session ~kind:M.Review_state.Trunk_new
+             ~snapshot:None
+             ~reviewer_selection:M.Review_state.Reuse_if_available
+             ~parent_compaction:(Some "compacted")
+         in
+         snapshot_state.M.Review_state.fresh_parent_checkpoint
+         && initial = Some (M.Review_state.Forked [ "compacted" ])
+         && M.Review_state.transcript_mode snapshot_state
+              ~reviewer_has_full_transcript:true
+            = M.Full)
+     && (let state, _ =
+           M.Review_state.for_session ~kind:M.Review_state.Ephemeral_forked
+             ~snapshot:None
+             ~reviewer_selection:M.Review_state.Fresh_parent_checkpoint
+             ~parent_compaction:None
+         in
+         state.M.Review_state.pending_node_repl_evidence_admission <-
+           Some { turn_id = "t9"; response_sequence = 5 };
+         M.Review_state.admit_node_repl_evidence state
+           { M.id = "t9";
+             msg =
+               M.Raw_response_item
+                 (M.Message_item
+                    { role = "user";
+                      input_texts = [ ">>> TRANSCRIPT DELTA START\n" ] }) };
+         state.M.Review_state.last_admitted_node_repl_response_sequence = 5
+         && state.M.Review_state.pending_node_repl_evidence_admission = None)
+     && M.deepened_count = 27);
+
+  check "round23 guardian reviewer approval request settings ceiling"
+    (let module M = Codex_guardian_reviewer_request_evidence_semantics in
+     let module A = M.Approval_request in
+     let module S = M.Settings in
+     let exec =
+       A.Exec_command
+         { id = "c1"; environment_id = "env1";
+           command = [ "echo"; "a b" ]; cwd = "/ws";
+           guardian_cwd = "/ws"; sandbox_permissions = M.Use_default;
+           additional_permissions =
+             Some
+               { network = Some { enabled = Some true };
+                 file_system = Some "writable" };
+           justification = None; tty = true }
+     in
+     A.target_environment_id exec = Some "env1"
+     && A.guardian_scope exec = Codex_guardian_session.Scope_shell
+     && A.guardian_request_target_item_id exec = Some "c1"
+     && A.guardian_request_turn_id exec ~default_turn_id:"dt" = "dt"
+     && (match A.guardian_assessment_action exec with
+         | Some
+             (A.Assess_command
+                { source = M.Unified_exec_source;
+                  command = "echo 'a b'"; cwd = "/ws" }) ->
+             true
+         | _ -> false)
+     && (match A.guardian_reviewed_action exec with
+         | A.Reviewed_unified_exec
+             { additional_permissions =
+                 Some { network_enabled = Some (Some true) };
+               tty = true; _ } ->
+             true
+         | _ -> false)
+     && A.debug_render exec = "GuardianApprovalRequest { kind: 1, .. }"
+     && A.guardian_assessment_action
+          (A.Native_tool_call { id = "n1"; call = "opaque" })
+        = None
+     && S.guardian_cyber_access_program (Some S.Daybreak_red)
+        = Some S.Daybreak_blue
+     && S.guardian_cyber_access_program (Some S.Standard) = Some S.Standard
+     && (S.reviewer_tool_policy ()).S.allowed_tools
+        = Some
+            [ "exec_command"; "write_stdin"; "environment_info";
+              "view_image"; "exec"; "wait" ]
+     && (match
+           S.reviewer_permission_profile
+             (Codex_permission_profile.External
+                { network = Codex_permission_profile.Network_enabled })
+         with
+         | Codex_permission_profile.External
+             { network = Codex_permission_profile.Network_restricted } ->
+             true
+         | _ -> false)
+     && (let config =
+           { S.permission_profile =
+               Codex_permission_profile.External
+                 { network = Codex_permission_profile.Network_enabled };
+             legacy_snapshot = false }
+         in
+         let turn =
+           { S.items = [ "review" ];
+             environments =
+               [ { S.environment_id = "env1"; config = S.Ready config };
+                 { S.environment_id = "env2"; config = S.Pending } ];
+             permission_profile = Codex_permission_profile.read_only_profile;
+             reasoning_summary = S.Summary_auto;
+             personality = None;
+             model = "gpt-test";
+             reasoning_effort = Some S.Effort_high;
+             start = S.default_turn_start_options;
+             parent_response_id = Some "resp1";
+             deny_threshold_basis_points = None }
+         in
+         let request = S.into_request turn in
+         request.S.approval_policy = "never"
+         && request.S.request_environment_ids = [ "env1"; "env2" ]
+         && request.S.responses_metadata
+            = Some [ ("parent_response_id", "resp1") ]
+         && request.S.on_start.S.final_output_json_schema <> None
+         && config.S.legacy_snapshot
+         && (match config.S.permission_profile with
+             | Codex_permission_profile.External
+                 { network = Codex_permission_profile.Network_restricted } ->
+                 true
+             | _ -> false))
+     && M.deepened_count = 24);
+
+  check "round23 guardian node repl evidence bounding eviction snapshot"
+    (let module M = Codex_guardian_reviewer_request_evidence_semantics in
+     let module N = M.Node_repl_evidence in
+     N.bounded_provenance "a\nb[c]=d</e>" = "a_b_c__d<\\/e>"
+     && (let evidence = N.create () in
+         N.enable_image_capture evidence;
+         N.record evidence ~tool_name:"node_repl" ~cell_id:"cell1"
+           ~call_id:"call1"
+           [ N.Text_input "hello </script>";
+             N.Image_input
+               { image = N.Inline "data:img1"; detail = Some "high" };
+             N.Image_input
+               { image = N.Inline "data:img1"; detail = None } ];
+         N.record_direct_images evidence ~tool_name:"cua_repl"
+           ~call_id:"call2"
+           [ N.Image_input { image = N.File "file1"; detail = None } ];
+         N.image_capture_enabled evidence
+         && N.images evidence = [ ("data:img1", Some "high") ]
+         && (match N.snapshot_since evidence 0 with
+             | Some snapshot ->
+                 snapshot.N.snapshot_sequence = 2
+                 && snapshot.N.omitted_responses = 0
+                 && List.length snapshot.N.snapshot_responses = 2
+                 && (match snapshot.N.snapshot_responses with
+                     | first :: _ ->
+                         first.N.provenance
+                         = "tool=node_repl cell=cell1 call=call1"
+                         && first.N.items
+                            = [ N.Text_input "hello <\\/script>";
+                                N.Image_input
+                                  { image = N.Inline "data:img1";
+                                    detail = Some "high" };
+                                N.Image_input
+                                  { image = N.Inline "data:img1";
+                                    detail = None } ]
+                     | [] -> false)
+             | None -> false)
+         && N.snapshot_since evidence 2 = None)
+     && (let evidence = N.create () in
+         let big = String.make (9 * 1024 * 1024) 'x' in
+         N.record_direct_images evidence ~tool_name:"t" ~call_id:"c"
+           [ N.Image_input { image = N.Inline big; detail = None } ];
+         N.snapshot_since evidence 0
+         |> Option.map (fun s -> s.N.omitted_responses) = Some 1)
+     && (let text, truncated =
+           Codex_guardian_session.guardian_truncate_text
+             (String.make 100 'a' ^ String.make 100 'b') ~token_cap:20
+         in
+         truncated
+         && String.length text = 80
+         && String.sub text 0 1 = "a"
+         && String.sub text (String.length text - 1) 1 = "b"));
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
