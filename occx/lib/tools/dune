@@ -201,7 +201,10 @@
   codex_tools_test_semantics
   codex_shell_command_parse_test_semantics
   codex_shell_command_test_semantics
-  codex_code_mode_runtime_test_semantics)
+  codex_code_mode_runtime_test_semantics
+  codex_mcp_connection_manager_test_semantics
+  codex_mcp_catalog_plugin_test_semantics
+  codex_mcp_elicitation_runtime_test_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

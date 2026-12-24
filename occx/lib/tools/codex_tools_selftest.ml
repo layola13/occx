@@ -12971,6 +12971,53 @@ let () =
           (fun (s : Test15_shell.scenario) -> s.is_test)
           Test15_shell.all_scenarios)
 
+(* ---- round 16 test-layer semantics ---- *)
+module Test16_conn =
+  Codex_tools.Codex_mcp_connection_manager_test_semantics
+module Test16_catalog =
+  Codex_tools.Codex_mcp_catalog_plugin_test_semantics
+module Test16_elicit =
+  Codex_tools.Codex_mcp_elicitation_runtime_test_semantics
+
+let () =
+  check "test16 bodied occurrences total 360"
+    (Test16_conn.bodied_occurrences
+     + Test16_catalog.bodied_occurrences
+     + Test16_elicit.bodied_occurrences
+     = 360
+     && List.length Test16_conn.all_scenarios = 160
+     && List.length Test16_catalog.all_scenarios = 105
+     && List.length Test16_elicit.all_scenarios = 95);
+  check "test16 assertion steps total 1441"
+    (Test16_conn.total_steps + Test16_catalog.total_steps
+     + Test16_elicit.total_steps
+     = 1441);
+  check "test16 catalog should_panic scenario verbatim"
+    (let s =
+       Test16_catalog.CodexMcpSrcCatalogTests
+       .materialized_server_requires_catalog_registration ()
+     in
+     s.is_test && (not s.is_async) && s.should_panic
+     && s.steps
+        = [ (Test16_catalog.Expect, "valid MCP server config") ]
+     && Test16_catalog.run ~check:(fun _ _ -> true) s
+     && Test16_catalog.count_kind Test16_catalog.Expect s = 1);
+  check "test16 every scenario named with source"
+    (List.for_all
+       (fun (s : Test16_conn.scenario) ->
+         s.name <> "" && s.source <> "")
+       Test16_conn.all_scenarios
+     && List.for_all
+          (fun (s : Test16_elicit.scenario) ->
+            s.name <> "" && s.source <> "")
+          Test16_elicit.all_scenarios
+     && List.exists
+          (fun (s : Test16_conn.scenario) -> s.is_async)
+          Test16_conn.all_scenarios
+     && List.exists
+          (fun (s : Test16_elicit.scenario) -> s.is_test)
+          Test16_elicit.all_scenarios)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

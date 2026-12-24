@@ -1,5 +1,41 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 16 (2026-12-25, tools
+line): test layer continued.  Independent masked fn
+census (registry/selftest/named-surface text
+excluded, string/comment-masked) reproduces the
+round-15 ledger exactly for codex-mcp: 360 absent
+occurrences of 443 test-context fns.  This round
+bodies all 360, semantic 1:1 as assertion-semantics
+scenarios (each upstream test/helper fn a real
+binding returning source, test/async/should_panic
+flags, subject calls in first-use order capped at
+20, and ordered assertion steps --
+assert/assert_eq/assert_ne/assert_matches/
+assert_snapshot/panic/expect plus assert_* helper
+calls as Assert steps -- with upstream argument
+text verbatim, whitespace outside string literals
+collapsed; host effects via run's check callback;
+309 tests, 51 helpers, 177 async, 1 should_panic):
+- codex_mcp_connection_manager_test_semantics.ml
+  (1,602): connection_manager_tests 144 +
+  connection_manager network_policy/startup_wait 7 +
+  connection_pool_tests 9 = 160, 740 steps.
+- codex_mcp_catalog_plugin_test_semantics.ml (964):
+  catalog/plugin_config/binding/client/server/
+  trusted_access/pagination and small test files
+  = 105, 358 steps.
+- codex_mcp_elicitation_runtime_test_semantics.ml
+  (901): elicitation/auth/mcp/rmcp_client/runtime
+  = 95, 343 steps.
+Total 360 occurrences, 1,441 assertion steps.
+Recount after this round: codex-mcp is 0; absent fn
+remaining 1,255 by the round-15 ledger
+(rmcp-client 664, core/tools 591).  ococ overlap:
+ococ has no test-scenario surface; registered
+only, no replacement.  Selftest +4 checks
+(1,482/1,482).
+
 Completeness deepening round 15 (2026-12-25, tools
 line): test layer continued.  Independent masked fn
 census over the 18 owning crates (registry/selftest/

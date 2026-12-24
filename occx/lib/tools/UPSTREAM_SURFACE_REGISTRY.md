@@ -244,3 +244,18 @@ core/tools 591, codex-mcp 360); masked regex
 recount 1,612 (rmcp-client 661, same 3 fn forms
 missed, registered).  ococ overlap registered
 only, no replacement.  Selftest 1,478/1,478 (+4).
+
+Deepening round 16 (2026-12-25): test layer
+continued.  Masked fn census reproduces the
+round-15 ledger exactly for codex-mcp (360 absent
+of 443 test-context fns); round 16 bodies all 360
+as assertion-semantics scenarios, 1,441 ordered
+steps with upstream argument text verbatim (three
+modules: connection-manager/pool 160,
+catalog/plugin/binding/client/server 105,
+elicitation/auth/mcp/rmcp-client/runtime 95;
+309 tests, 51 helpers, 177 async, 1 should_panic).
+Absent after: 1,255 by ledger (rmcp-client 664,
+core/tools 591); codex-mcp recount 0.  ococ
+overlap registered only, no replacement.
+Selftest 1,482/1,482 (+4).
