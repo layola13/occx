@@ -5958,3 +5958,73 @@ async transport / OAuth session manager / production-loader
 timing stay with their owning tracks (decision semantics pinned
 through injected surfaces); root consumption of some surfaces
 stays cli/root.
+
+## Completeness deepening round 16 (2026-12-25)
+
+Registry re-verified mechanically: 640/640 (upstream 147,
+requirements 160, loader 92, misc 135, cloud 59, model-provider
+47), every check name registered exactly once, no duplicates, no
+unregistered checks; all 105 config .ml files are in the dune
+module list.  Remaining unregistered 0, blocked 0.  No new file.
+
+~95 shallow pins deepened from contains/is_ok/is_error/<>None/>=
+to exact upstream assertion semantics across all six suites plus
+config_test: the err_contains helpers became err_exact in the
+upstream and requirements suites (provider auth/aws/bedrock
+overrides, mouse_scroll_speed, shell filter mixing and ASCII +
+unicode duplicate filters, empty MITM reference/definition,
+oauth secret requirements, stdio header/oauth rejections,
+bearer_token, diagnostic and memory-preference messages;
+workspace announcements, reserved filesystem/network tables,
+hostname_patterns type error, mixed legacy/canonical network,
+layered-mirror replacement vs disagreement errors, socket-table
+spelling, daemon-updates/OTel-helper locality, layer-named parse
+errors, remote gateway rerouting, the eight gateway enrollment
+rejections, config_server locality), exact debug renderings
+(MCP oauth/upstream_url redaction, header injection,
+credential_export, provider catalog URL, browser request
+headers), loader exactness (disabled/enabled shell-policy
+validation, four with_user_config filter errors, identical
+executor/canonical requirements errors with file path, both
+disabled_reason wordings, project MITM validation, MDM raw TOML,
+constrained Invalid_value field/candidate/allowed, legacy
+speed-denial fast_mode values, strict cloud upstream_url error),
+misc exactness (workload_grants value, browser/computer decode
+identity and origin-policy variant error, catalog_layout
+variants, EMA credential-name hashes, seven EMA transport
+rejections, confidential EMA resolve errors, helper-grant
+errors, merged-requirements provider errors, filesystem
+deny_read convention/missing-base/missing-home/glob-fact errors,
+plugin write-back serialization), and config_test exactness
+(legacy profile and strict unknown-field errors incl. snippet,
+schema head, surface counts 149/94/917/351, gateway/config_server
+OAuth expecting messages, crate-golden pass/pending counts,
+ECMA set-notation match span, zstd dict_id/window size,
+timing-registry/crate-pin counts, leap-day datetime rendering,
+filename-norm violations, project-trust warning, MCP list/get
+text tables).  The upstream, requirements, loader and
+model-provider suites no longer need a contains helper.
+
+Production fix from the deepened pins:
+- MCP env_vars unknown-source error dropped the expected-values
+  suffix; it now reads "unsupported env_vars source `x`; expected
+  `local` or `remote`", matching upstream mcp_types.rs and the
+  typed decoder's existing wording.
+
+ococ overlap registration (registration only, no linking): the
+deepened surfaces (error-message exactness, debug redaction,
+EMA/helper grants, deny_read facts, MCP text rendering) have no
+verified ococ counterpart beyond topic-only overlaps registered
+in earlier rounds; no reuse was available this round.
+
+Build + tests green (TMPDIR in workspace, dune build -j 2,
+separate build dir): config_test 241, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160, loader
+92/92, misc 135/135, cloud 59/59, model-provider 47/47.
+Remaining: 0 unregistered, 0 blocked.  Long tail, honestly:
+valid/decode_ok boolean helpers remain where the exact value is
+a unit/record already pinned by sibling assertions; a few
+negative redaction contains remain beside exact hashes/debug
+strings; one CODEX_HOME check is environment-dependent by
+construction; async transport / OAuth session manager /
+production-loader timing stay with their owning tracks.

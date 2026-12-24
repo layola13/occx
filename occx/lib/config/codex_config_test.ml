@@ -343,14 +343,11 @@ code_mode = { enabled = true }
     (write (Filename.concat tmp "config.toml") "profile = \"work\"\n";
      match L.load { options with profile = None; cwd = None } with
      | Error msg ->
-         String.length msg > 0
-         && (let needle = "legacy `profile = \"work\"`" in
-             let rec contains i =
-               i + String.length needle <= String.length msg
-               && (String.sub msg i (String.length needle) = needle
-                   || contains (i + 1))
-             in
-             contains 0)
+         msg
+         = "Error: failed to load configuration\n\nCaused by:\n    \
+            legacy `profile = \"work\"` config is no longer \
+            supported; use `--profile work` with `work.config.toml` \
+            instead"
      | Ok _ -> false);
   check "strict unknown field"
     (write (Filename.concat tmp "config.toml") "modle = \"typo\"\n";
@@ -359,13 +356,11 @@ code_mode = { enabled = true }
          { options with profile = None; cwd = None; strict_config = true }
      with
      | Error msg ->
-         let needle = "unknown configuration field `modle`" in
-         let rec contains i =
-           i + String.length needle <= String.length msg
-           && (String.sub msg i (String.length needle) = needle
-               || contains (i + 1))
-         in
-         contains 0
+         msg
+         = Printf.sprintf
+             "%s/config.toml:1:1: unknown configuration field `modle`\n\
+              \  |\n1 | modle = \"typo\"\n  | ^^^^^"
+             tmp
      | Ok _ -> false);
 
   (* ---- OCCX-023: schema skeleton ---- *)
@@ -373,15 +368,8 @@ code_mode = { enabled = true }
   check "feature keys" (List.length F.feature_keys = 265);
   let schema = S.config_schema_json () in
   check "schema mentions model + features + draft-07"
-    (let contains needle =
-       let rec go i =
-         i + String.length needle <= String.length schema
-         && (String.sub schema i (String.length needle) = needle
-             || go (i + 1))
-       in
-       go 0
-     in
-     contains "\"draft-07" || contains "draft-07/schema");
+    (String.sub schema 0 58
+     = "{\n  \"$schema\": \"http://json-schema.org/draft-07/schema#\",\n");
   check "schema canonical (definitions before properties)"
     (let idx needle =
        let rec go i =
@@ -395,15 +383,15 @@ code_mode = { enabled = true }
 
   (* ---- second pass: surface inventory ---- *)
   check "surface covers config+cloud+schema+provider files"
-    (List.length Surf.modules >= 140);
-  check "surface non-test modules" (List.length Surf.non_test_modules >= 90);
-  check "surface items" (Surf.total_items >= 900);
+    (List.length Surf.modules = 149);
+  check "surface non-test modules" (List.length Surf.non_test_modules = 94);
+  check "surface items" (Surf.total_items = 917);
   check "ConfigToml fields in surface"
     (List.length (Surf.struct_field_names "ConfigToml") = 109);
   check "ModelProviderInfo full fields"
     (List.length (Surf.struct_field_names "ModelProviderInfo") = 26);
   check "schema nested definitions generated"
-    (List.length S.nested_definitions >= 100);
+    (List.length S.nested_definitions = 351);
   check "schema has Tui properties"
     (let schema = S.config_schema_json () in
      let needle = "\"Tui\"" in
@@ -935,8 +923,10 @@ code_mode = { enabled = true }
           ]
       with
      | Error (Req.Parse_error { message; _ }) ->
-         String.length message > 12
-         && String.sub message 0 12 = "gateway.auth"
+         message
+         = "gateway.auth: OAuth settings with both authorization_url \
+            and token_url (and client_id), or neither endpoint for \
+            discovery"
      | _ -> false)
      && (match
            Req.compose_requirements ~hostname:None
@@ -948,7 +938,10 @@ code_mode = { enabled = true }
              ]
          with
         | Error (Req.Parse_error { message; _ }) ->
-            message = Req.config_server_oauth_expecting
+            message
+            = "OAuth settings with both authorization_url and \
+               token_url (and client_id), or neither endpoint for \
+               discovery"
         | _ -> false));
   check "discovery error kinds"
     (match
@@ -1510,8 +1503,8 @@ code_mode = { enabled = true }
   check "crate goldens offline verify"
     (let report = Eff.crate_goldens_verify () in
      report.Eff.gr_computed_fail = []
-     && report.Eff.gr_computed_pass >= 15
-     && report.Eff.gr_pending <> []);
+     && report.Eff.gr_computed_pass = 17
+     && List.length report.Eff.gr_pending = 8);
 
   check "pac interpreter本体 helpers + decision"
     (let facts =
@@ -1580,7 +1573,9 @@ code_mode = { enabled = true }
              "[[a-z]&&[^aeiou]]+"
          with
          | Ok regex ->
-             Interp.ecma2_search regex "bcdf" <> None
+             (match Interp.ecma2_search regex "bcdf" with
+            | Some m -> m.Interp.e2_start = 0 && m.Interp.e2_end = 4
+            | None -> false)
              && Interp.ecma2_search regex "aeiou" = None
          | Error _ -> false)
      && (match
@@ -1831,7 +1826,7 @@ code_mode = { enabled = true }
        ZstdDictionary.dictionary_of_raw_content
          "the quick brown fox jumps over the lazy dog. "
      in
-     dictionary.ZstdDictionary.dict_id <> 0L
+     dictionary.ZstdDictionary.dict_id = 1962481335L
      && ZstdDictionary.dictionary_accepts_frame dictionary
           ~frame_dict_id:dictionary.ZstdDictionary.dict_id
      && not
@@ -1840,7 +1835,7 @@ code_mode = { enabled = true }
      && ZstdDictionary.ldm_validate ZstdDictionary.ldm_params_default = Ok ()
      && ZstdDictionary.window_size_of_descriptor
           (ZstdDictionary.window_descriptor_for_size (1 lsl 27))
-        >= 1 lsl 27
+        = 1 lsl 27
      && (match
            ZstdDictionary.parse_dictionary
              (ZstdDictionary.dictionary_magic ^ "\x01\000\000\000")
@@ -1853,7 +1848,7 @@ code_mode = { enabled = true }
      && ConstantTime.ct_leq_be "\x01\x00" "\x01\x00"
      && not (ConstantTime.ct_leq_be "\x02\x00" "\x01\xff")
      && ConstantTime.ct_is_zero_bytes (String.make 32 '\000')
-     && List.length ConstantTime.timing_registry >= 15);
+     && List.length ConstantTime.timing_registry = 18);
   check "r15 goldens registry"
     (let report = CrateGoldenPins.precomputed_verify_r15 () in
      report.Codex_config.Codex_config_pac_javascript_interpreter.pr_mismatch = []
@@ -1861,7 +1856,7 @@ code_mode = { enabled = true }
           report.Codex_config.Codex_config_pac_javascript_interpreter.pr_pending
         = 10
      && List.length CrateGoldenPins.pending_differentials = 10
-     && List.length CrateGoldenPins.crate_pins >= 10);
+     && List.length CrateGoldenPins.crate_pins = 11);
 
 
   check "r16 ed448 variants + exact L shape"
@@ -1947,7 +1942,9 @@ code_mode = { enabled = true }
     (TomlDatetime.normalize_token "1979-05-27t07:32:00.120z"
      = TomlDatetime.Normalized_to "1979-05-27T07:32:00.12Z"
      && TomlDatetime.parse_datetime_opt "2023-02-29" = None
-     && TomlDatetime.parse_datetime_opt "2024-02-29" <> None);
+     && Option.map TomlDatetime.datetime_to_string
+          (TomlDatetime.parse_datetime_opt "2024-02-29")
+        = Some "2024-02-29");
   check "r19 custom CA + native roots shape"
     (CustomCaNativeRoots.der_item_length "\x30\x03\x02\x01\x05" = Some 5
      && CustomCaNativeRoots.der_item_length "\x30\x80\x02\x01\x05" = None
@@ -2027,7 +2024,7 @@ code_mode = { enabled = true }
     (List.length ApprovalPresets.builtin_approval_presets = 3
      && ScanHomeJson.filename_norm_violations
           [ "codex_config_r14_crypto.ml"; "codex_config_live.ml" ]
-        <> []
+        = [ "codex_config_r14_crypto.ml"; "codex_config_live.ml" ]
      && ScanHomeJson.filename_norm_violations
           [ "codex_config_home_directory.ml" ]
         = []
@@ -2318,16 +2315,15 @@ code_mode = { enabled = true }
      (match load_with "trusted" with
       | Ok result ->
           result.project_trust = Some Ty.Trusted
-          && List.exists
-               (fun w ->
-                 let needle = "unknown_project_field" in
-                 let rec contains i =
-                   i + String.length needle <= String.length w
-                   && (String.sub w i (String.length needle) = needle
-                       || contains (i + 1))
-                 in
-                 contains 0)
-               result.warnings
+          && result.warnings
+             = [
+                 Printf.sprintf
+                   "Codex is ignoring 1 unrecognized configuration \
+                    setting. Check for typos or deprecated settings.\n\
+                    \  project (%s/.codex/config.toml): \
+                    `unknown_project_field` is ignored."
+                   work;
+               ]
       | Error _ -> false)
      && (match load_with "untrusted" with
          | Ok result ->
@@ -3558,14 +3554,6 @@ code_mode = { enabled = true }
      | Error _ -> false
      | Ok config ->
          let servers = config.Ty.mcp_servers in
-         let contains text needle =
-           let n = String.length needle in
-           let rec go i =
-             i + n <= String.length text
-             && (String.sub text i n = needle || go (i + 1))
-           in
-           go 0
-         in
          McpText.mcp_list_json_of_servers servers
          = "[\n  {\n    \"name\": \"h1\",\n    \"enabled\": true,\n\
             \    \"disabled_reason\": null,\n    \"transport\": {\n\
@@ -3588,22 +3576,23 @@ code_mode = { enabled = true }
             \    \"startup_timeout_sec\": null,\n\
             \    \"tool_timeout_sec\": null,\n\
             \    \"auth_status\": \"unsupported\"\n  }\n]"
-         && contains
-           (McpText.mcp_list_json_of_servers servers)
-           "\"http_headers_helper\": \"<redacted>\""
-         && contains
-              (McpText.mcp_list_json_of_servers servers)
-              "\"startup_timeout_sec\": 5.0"
-         && contains
-              (McpText.mcp_list_json_of_servers servers)
-              "\"auth_status\": \"unknown\""
-         && contains (McpText.mcp_list_text_of_servers servers)
-              "Unsupported"
-         && (match McpText.mcp_get_text_of_servers ~name:"h1" servers with
-            | Ok text ->
-                contains text "http_headers_helper: <redacted>"
-                && contains text "remove: codex mcp remove h1"
-            | Error _ -> false)
+         && McpText.mcp_list_text_of_servers servers
+            = "Name  Command  Args  Env  Cwd  Status    Auth       \n\
+               s1    echo     -     -    -    disabled  Unsupported\n\n\
+               Name  Url                      Bearer Token Env Var  \
+               Status   Auth   \n\
+               h1    https://example.com/mcp  -                     \
+               enabled  Unknown"
+         && McpText.mcp_get_text_of_servers ~name:"h1" servers
+            = Ok
+                "h1\n  enabled: true\n  transport: streamable_http\n\
+                 \  url: https://example.com/mcp\n\
+                 \  bearer_token_env_var: -\n  http_headers: -\n\
+                 \  env_http_headers: -\n\
+                 \  http_headers_helper: <redacted>\n\
+                 \  http_headers_helper_env_vars: -\n\
+                 \  startup_timeout_sec: 5\n\
+                 \  remove: codex mcp remove h1"
          && McpText.mcp_get_text_of_servers ~name:"s1" servers
             = Ok "s1 (disabled)"
          && McpText.mcp_login_gate_of_servers ~store_disabled:false
@@ -3691,8 +3680,17 @@ code_mode = { enabled = true }
               "\"startup_timeout_sec\": 2.5"
          && contains (McpText.mcp_list_json_of_servers servers)
               "\"source\": \"remote\""
-         && contains (McpText.mcp_list_text_of_servers servers)
-              "BAR=*****"
+                  && McpText.mcp_list_text_of_servers servers
+            = "Name  Command  Args  Env                   Cwd  Status   \
+               Auth       \n\
+               s1    echo     -     FOO=*****, BAR=*****  -    enabled  \
+               Unsupported\n\n\
+               Name  Url                      Bearer Token Env Var  \
+               Status    Auth       \n\
+               h1    https://example.com/mcp  -                     \
+               enabled   Unknown    \n\
+               h3    https://example.com/mcp  -                     \
+               disabled  Unsupported"
          && McpText.mcp_get_text_of_servers ~name:"h3" servers
             = Ok "h3 (disabled)"
          && contains (McpText.mcp_list_json_of_config config)

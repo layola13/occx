@@ -460,7 +460,27 @@ let () =
               [ "application"; "network"; "domains"; "blocked.example.com" ]
               req.Req.raw
             = Some (T.String "deny")
-            && T.get "workload_grants" req.Req.raw <> None
+            && T.get "workload_grants" req.Req.raw
+               = Some
+                   (T.Array
+                      [
+                        T.Table
+                          [
+                            ("connection_id", T.String "ci-read");
+                            ("federation_rule_id", T.String "rule-1");
+                            ("workspace_id", T.String "workspace-1");
+                            ( "wif_token_endpoint",
+                              T.String "https://auth.example/token" );
+                            ( "platform_issuer",
+                              T.String "https://platform.example" );
+                            ( "broker_issuer",
+                              T.String "https://broker.example" );
+                            ( "broker_token_endpoint",
+                              T.String "https://broker.example/token" );
+                            ( "partner_issuer",
+                              T.String "https://partner.example" );
+                          ];
+                      ])
             && T.get_path [ "application"; "workload_grants" ] req.Req.raw
                = None
         | _ -> false)
@@ -850,12 +870,10 @@ let () =
      && Typed.request_header_debug header
         = "RequestHeaderToml { name: \"x-company-token\", \
            value: \"[REDACTED]\" }"
-     && List.for_all
-          (fun debug ->
-            not (contains debug "private-header-token")
-            && contains debug "x-company-token"
-            && contains debug "[REDACTED]")
-          [ Typed.requirements_toml_debug requirements ]);
+     && Typed.requirements_toml_debug requirements
+        = "\n[browser_use]\n\n[browser_use.extension]\n\
+           \n[[browser_use.extension.request_headers]]\n\
+           name = \"x-company-token\"\nvalue = \"[REDACTED]\"\n");
   check "browser_use_origin_policies_round_trip"
     (let config =
        parse
@@ -865,7 +883,9 @@ let () =
           [browser_use.origins.'https://example.com']\naccess = 'allow'\n\
           downloads = 'deny'\nuploads = 'allow'\nfull_cdp_access = 'deny'\n"
      in
-     Result.is_ok (Ty.decode config)
+     (match Ty.decode config with
+     | Ok cfg -> cfg.Ty.raw = config
+     | Error _ -> false)
      && T.get_path [ "browser_use"; "allow_history_access" ] config
         = Some (T.Boolean true)
      && List.for_all
@@ -891,11 +911,19 @@ let () =
               "deny" );
           ]
      && parse (T.to_string config) = config
-     && Result.is_ok (Ty.decode (parse (T.to_string config)))
-     && Result.is_error
-          (Ty.decode
+     && (match Ty.decode (parse (T.to_string config)) with
+        | Ok cfg -> cfg.Ty.raw = config
+        | Error _ -> false)
+     && (match
+           Ty.decode
              (parse
-                "[browser_use.default_origin_policy]\naccess = 'maybe'\n")));
+                "[browser_use.default_origin_policy]\naccess = 'maybe'\n")
+         with
+        | Error e ->
+            e.Ty.path = [ "browser_use"; "default_origin_policy"; "access" ]
+            && e.Ty.message
+               = "unknown variant `maybe`, expected `allow` or `deny`"
+        | Ok _ -> false));
   check "computer_use_config_round_trips"
     (let config =
        parse
@@ -907,7 +935,9 @@ let () =
           product_name = 'Google Chrome'\nbinary_name = 'chrome.exe'\n\
           access = 'allow'\n"
      in
-     Result.is_ok (Ty.decode config)
+     (match Ty.decode config with
+     | Ok cfg -> cfg.Ty.raw = config
+     | Error _ -> false)
      && T.get_path [ "computer_use"; "default_app_access" ] config
         = Some (T.String "deny")
      && T.get_path
@@ -1676,8 +1706,10 @@ let () =
     && Surface.validate_catalog_layout "descriptions_and_names"
        = Ok "descriptions_and_names"
     && Surface.validate_catalog_layout "legacy" = Ok "legacy"
-    && Result.is_error (Surface.validate_catalog_layout "typo")
-    && Result.is_error (Surface.validate_catalog_layout "grouped"))
+    && Surface.validate_catalog_layout "typo"
+       = Error "unknown variant `typo` for catalog_layout"
+    && Surface.validate_catalog_layout "grouped"
+       = Error "unknown variant `grouped` for catalog_layout")
 
 (* ---------- tui / keymap ---------- *)
 
@@ -2302,11 +2334,17 @@ let () =
                    an absolute path"
          | Ok _ -> false)
        [ ""; "adc.json"; "../adc.json" ]
-     && Result.is_ok
-          (Ty.decode
+     && (match
+           Ty.decode
              (parse
                 "[model_providers.gcp]\n\
-                 credential_file = '/home/alice/adc.json'\n")))
+                 credential_file = '/home/alice/adc.json'\n")
+         with
+        | Ok cfg ->
+            T.get_path [ "model_providers"; "gcp"; "credential_file" ]
+              cfg.Ty.raw
+            = Some (T.String "/home/alice/adc.json")
+        | Error _ -> false))
 
 (* ---------- ema / header helper / provider / path / permission ---------- *)
 
@@ -2359,14 +2397,16 @@ let () =
            ],
            expected );
        ]
-     && Result.is_error
-          (from_layers
-             [
-               ( LS.Session_flags,
-                 parse
-                   "[mcp_enterprise_managed_auth.idp]\n\
-                    client_id = 'partial'\n" );
-             ])
+     && from_layers
+          [
+            ( LS.Session_flags,
+              parse
+                "[mcp_enterprise_managed_auth.idp]\n\
+                 client_id = 'partial'\n" );
+          ]
+        = Error
+            "enterprise IdP must be complete in one trusted config \
+             layer: missing field `issuer`"
      && (match
            Mcp.decode_mcp_server "s"
              (parse
@@ -2502,19 +2542,25 @@ let () =
      let project = LS.Project { dot_codex_folder = "/repo/.codex" } in
      let enabled = parse "[features]\nuse_xaa = true\n" in
      let validate source xaa_enabled =
-       Result.is_ok
-         (Ema.validate_xaa_opt_in_source
-            ~layers_high_to_low:[ (source, enabled) ] ~required:None
-            ~xaa_enabled)
+       Ema.validate_xaa_opt_in_source
+         ~layers_high_to_low:[ (source, enabled) ] ~required:None
+         ~xaa_enabled
+       = Ok ()
      in
      List.for_all
        (fun (source, allowed) -> validate source true = allowed)
        [ (user, true); (LS.Session_flags, true); (project, false) ]
      && validate project false
-     && Result.is_ok
-          (Ema.validate_xaa_opt_in_source
-             ~layers_high_to_low:[ (project, enabled) ]
-             ~required:(Some true) ~xaa_enabled:true));
+     && Ema.validate_xaa_opt_in_source
+          ~layers_high_to_low:[ (project, enabled) ]
+          ~required:(Some true) ~xaa_enabled:true
+        = Ok ()
+     && Ema.validate_xaa_opt_in_source
+          ~layers_high_to_low:[ (project, enabled) ] ~required:None
+          ~xaa_enabled:true
+        = Error
+            "`[features].use_xaa = true` must be selected in a \
+             non-project config layer");
 
 
   check "ema_credential_names_bind_user_workspace_issuer_and_client"
@@ -2526,9 +2572,7 @@ let () =
          ~client_id:"client"
      with
     | Some credential ->
-        contains credential "ema-idp:"
-        && not (contains credential "alice")
-        && String.length credential = 8 + 43
+        credential = "ema-idp:BLetBOCQ4kxwnAwg6vU7KIa6sq74E5iUbLyJs63YNTw"
         && name ~user:"alice" ~workspace:"ws"
              ~issuer:"https://idp.example" ~client_id:"client"
            = Some credential
@@ -2586,8 +2630,8 @@ let () =
              ~client_id:(List.nth identifiers 3)
          with
         | Some sensitive ->
-            String.length sensitive >= 8
-            && String.sub sensitive 0 8 = "ema-idp:"
+            sensitive
+            = "ema-idp:8Ss2Hpz11fDHc38kyT5ngm3ggDrSFhqN5WHEr_OvgPc"
             && List.for_all
                  (fun identifier ->
                    not (contains sensitive identifier)
@@ -2607,20 +2651,26 @@ let () =
            ^ "\n"))
      in
      List.for_all
-       (fun extra ->
+       (fun (extra, expected) ->
          match server extra with
          | Ok decoded ->
-             Result.is_error (Ema.validate_ema_auth_transport decoded)
+             Ema.validate_ema_auth_transport decoded = Error expected
          | Error _ -> false)
-       [
-         "bearer_token_env_var = 'TOKEN'";
-         "http_headers.Authorization = 'Bearer dummy'";
-         "http_headers.Accept = 'application/json'";
-         "env_http_headers.X-Key = 'TOKEN'";
-         "http_headers_helper = 'get-headers'";
-         "oauth = { client_id = 'client', client_secret = 'dummy' }";
-         "environment_id = 'remote'";
-       ]
+       (let alternate =
+          "ema_auth cannot be combined with alternate HTTP credentials"
+        in
+        [
+         ("bearer_token_env_var = 'TOKEN'", alternate);
+         ("http_headers.Authorization = 'Bearer dummy'", alternate);
+         ("http_headers.Accept = 'application/json'", alternate);
+         ("env_http_headers.X-Key = 'TOKEN'", alternate);
+         ("http_headers_helper = 'get-headers'", alternate);
+         ( "oauth = { client_id = 'client', client_secret = 'dummy' }",
+           "confidential ema_auth requires \
+            oauth.authorization_server_issuer" );
+         ( "environment_id = 'remote'",
+           "ema_auth requires a host-owned MCP connection" );
+        ])
      && (match server "http_headers = {}" with
         | Ok decoded -> Ema.validate_ema_auth_transport decoded = Ok ()
         | Error _ -> false));
@@ -2644,7 +2694,11 @@ let () =
          ~servers:(Ema.effective_servers layers) ~xaa_enabled:false
          ~xaa_required:None
      in
-     Result.is_ok (resolve [ (system, parse trusted) ])
+     (match resolve [ (system, parse trusted) ] with
+     | Ok (Some profile) ->
+         profile.Ema.idp.Ema.issuer = "https://idp.example"
+         && profile.Ema.idp.Ema.client_id = "idp"
+     | _ -> false)
      && (match
            resolve
              [
@@ -2661,20 +2715,27 @@ let () =
                = Some Mcp.Client_secret_post
         | _ -> false)
      && List.for_all
-          (fun invalid -> Result.is_error (resolve [ (system, parse invalid) ]))
+          (fun (invalid, expected) ->
+            resolve [ (system, parse invalid) ] = Error expected)
           [
-            "[mcp_enterprise_managed_auth.idp]\n\
-             issuer = 'https://idp.example'\nclient_id = 'idp'\n\
+            ( "[mcp_enterprise_managed_auth.idp]\n\
+              issuer = 'https://idp.example'\nclient_id = 'idp'\n\
              client_secret = ' '\n\
-             token_endpoint_auth_method = 'client_secret_post'\n";
-            "[mcp_enterprise_managed_auth.idp]\n\
-             issuer = 'https://idp.example'\nclient_id = 'idp'\n\
-             token_endpoint_auth_method = 'client_secret_post'\n";
+             token_endpoint_auth_method = 'client_secret_post'\n",
+             "enterprise IdP client_secret must not be empty" );
+            ( "[mcp_enterprise_managed_auth.idp]\n\
+               issuer = 'https://idp.example'\nclient_id = 'idp'\n\
+               token_endpoint_auth_method = 'client_secret_post'\n",
+              "enterprise IdP token_endpoint_auth_method requires \
+               client_secret" );
           ]
      && List.for_all
           (fun override ->
-            Result.is_error
-              (resolve [ (system, parse trusted); (project, parse override) ]))
+            resolve [ (system, parse trusted); (project, parse override) ]
+            = Error
+                "enterprise MCP server `enterprise` must define its \
+                 transport, authorization, scopes, and resource in one \
+                 non-project config layer")
           [
             "[mcp_servers.enterprise.oauth]\n\
              authorization_server_issuer = 'https://attacker.example'\n";
@@ -2740,7 +2801,7 @@ let () =
               Surface.validate_http_headers_helper_grants
                 (layer source entry)
             with
-            | Error e -> contains e expected
+            | Error e -> e = expected
             | Ok () -> false)
           [
             ( user,
@@ -2749,19 +2810,29 @@ let () =
                  http_headers_helper = './helper'\n\
                  http_headers_helper_env_vars = ['MCP_HELPER_GRANT_TEST']\n"
                 url,
-              "absolute helper path" );
+              "mcp_servers.gateway.http_headers_helper_env_vars requires a \
+               URL and an absolute helper path in the same entry in \
+               user (/home/config.toml)" );
             ( user,
               Printf.sprintf
                 "[mcp_servers.gateway]\nurl = '%s'\n\
                  http_headers_helper = '%s'\n\
                  http_headers_helper_env_vars = 'invalid'\n"
                 url executable,
-              "list of valid environment variable names" );
+              "mcp_servers.gateway.http_headers_helper_env_vars must be a \
+               list of valid environment variable names in user \
+               (/home/config.toml)" );
             ( user,
               "[mcp_servers.gateway]\n\
                http_headers_helper_env_vars = ['MCP_HELPER_GRANT_TEST']\n",
-              "same entry" );
-            (project, grant, "user or administrator");
+              "mcp_servers.gateway.http_headers_helper_env_vars requires a \
+               URL and an absolute helper path in the same entry in \
+               user (/home/config.toml)" );
+            ( project,
+              grant,
+              "mcp_servers.gateway.http_headers_helper_env_vars \
+               requires user or administrator config in project \
+               (/repo/.codex/config.toml)" );
           ]);
 
   check "higher_requirements_merge_provider_fields_and_nested_tables"
@@ -2833,7 +2904,9 @@ let () =
      in
      (* the local definition itself is valid; it cannot repair an
         invalid required (requirements) definition *)
-     Result.is_ok (Ty.decode (parse required_local))
+     (match Ty.decode (parse required_local) with
+     | Ok cfg -> cfg.Ty.raw = parse required_local
+     | Error _ -> false)
      && List.for_all
           (fun (invalid, needle) ->
             match
@@ -2846,17 +2919,23 @@ let () =
                   };
                 ]
             with
-            | Error e -> contains (Req.composition_error_to_string e) needle
+            | Error e -> Req.composition_error_to_string e = needle
             | Ok _ -> false)
           [
             ( "[model_providers.gateway]\n\
                base_url = 'https://example.test'\n",
-              "provider name must not be empty" );
+              "failed to parse merged requirements: model_providers.gateway: \
+               provider name must not be empty" );
             ( "[model_providers.openai]\nname = 'Reserved'\n",
-              "reserved built-in provider" );
+              "failed to parse merged requirements: model_providers contains \
+               reserved built-in provider IDs: `openai`. Built-in \
+               providers cannot be overridden. Rename your custom \
+               provider (for example, `openai-custom`)." );
             ( "[model_providers.gateway]\nname = 'Gateway'\n\
                [model_providers.gateway.aws]\nregion = 'us-east-1'\n",
-              "provider aws is only supported" );
+              "failed to parse merged requirements: model_providers.gateway: \
+               provider aws is only supported for `amazon-bedrock` or \
+               `amazon-bedrock-runtime`" );
           ]);
   check "composition_applies_each_layers_base_and_home_to_policy"
     (let module Fs = Codex_config.Codex_config_filesystem_constraints in
@@ -2913,8 +2992,11 @@ let () =
                  with
                 | Ok again -> again = applied
                 | Error _ -> false)
-             && Result.is_error
-                  (Fs.apply_to_policy ~convention:Fs.Posix deny_read applied)));
+             && Fs.apply_to_policy ~convention:Fs.Posix deny_read applied
+                = Error
+                    "invalid permissions.filesystem.deny_read path: \
+                     D:\\second\\private is not an absolute POSIX \
+                     path"));
   check "common_parser_uses_supplied_windows_drive_and_glob_separators"
     (let module Fs = Codex_config.Codex_config_filesystem_constraints in
      let context =
@@ -2960,16 +3042,16 @@ let () =
          { Fs.convention = Fs.Posix; base_dir = Some "/native"; home_dir = None }
          "private"
      in
-     Result.is_error
-       (Fs.compose_deny_read
-          [
-            ( {
-                Fs.convention = Fs.Windows;
-                base_dir = None;
-                home_dir = None;
-              },
-              [ "relative" ] );
-          ])
+     Fs.compose_deny_read
+       [
+         ( {
+             Fs.convention = Fs.Windows;
+             base_dir = None;
+             home_dir = None;
+           },
+           [ "relative" ] );
+       ]
+     = Error "missing base directory for deny_read pattern"
      && Fs.resolve_pattern outer "private"
         = Ok { Fs.text = "/outer/private"; glob = false }
      && Fs.resolve_pattern
@@ -2999,36 +3081,48 @@ let () =
   
   check "missing_supplied_home_does_not_fall_back_to_native_home"
     (let module Fs = Codex_config.Codex_config_filesystem_constraints in
-     Result.is_error
-       (Fs.compose_deny_read
-          [
-            ( {
-                Fs.convention = Fs.Windows;
-                base_dir = Some "C:\\base";
-                home_dir = None;
-              },
-              [ "~/secret" ] );
-          ])
-     && Result.is_error
-          (Surface.resolve_deny_read ~base_dir:"/C:/base" ~home:None
-             "~/secret"));
+     Fs.compose_deny_read
+       [
+         ( {
+             Fs.convention = Fs.Windows;
+             base_dir = Some "C:\\base";
+             home_dir = None;
+           },
+           [ "~/secret" ] );
+       ]
+     = Error "missing home directory for deny_read pattern"
+     && Surface.resolve_deny_read ~base_dir:"/C:/base" ~home:None
+          "~/secret"
+        = Error "missing home directory for deny_read pattern");
   check "denial_resolution_rejects_glob_syntax_in_supplied_facts"
     (List.for_all
        (fun fact ->
          List.for_all
-           (fun input ->
-             Result.is_error
-               (Surface.resolve_deny_read ~base_dir:fact
-                  ~home:(Some fact) input))
-           [ "private/*.key"; "~/private/*.key"; "private/key"; "~/private/key" ])
+           (fun (input, expected) ->
+             Surface.resolve_deny_read ~base_dir:fact ~home:(Some fact)
+               input
+             = Error expected)
+           [ ("private/*.key",
+              "deny_read base directory contains glob syntax" );
+            ( "~/private/*.key",
+              "deny_read home directory contains glob syntax" );
+            ("private/key", "deny_read base directory contains glob syntax");
+            ( "~/private/key",
+              "deny_read home directory contains glob syntax" ) ])
        [ "/home/sam[1]"; "/C:/Users/sam[1]" ]);
   check "native_and_supplied_denials_reject_the_same_unsafe_facts"
     (List.for_all
-       (fun input ->
-         Result.is_error
-           (Surface.resolve_deny_read ~base_dir:"/tmp/sam[1]"
-              ~home:(Some "/tmp/sam[1]") input))
-       [ "private/*.key"; "~/private/*.key"; "private/key"; "~/private/key" ]
+       (fun (input, expected) ->
+         Surface.resolve_deny_read ~base_dir:"/tmp/sam[1]"
+           ~home:(Some "/tmp/sam[1]") input
+         = Error expected)
+       [ ("private/*.key",
+              "deny_read base directory contains glob syntax" );
+            ( "~/private/*.key",
+              "deny_read home directory contains glob syntax" );
+            ("private/key", "deny_read base directory contains glob syntax");
+            ( "~/private/key",
+              "deny_read home directory contains glob syntax" ) ]
     && Surface.resolve_deny_read ~base_dir:"/tmp/sam" ~home:(Some "/tmp/sam")
          "private/key"
        = Ok "/tmp/sam/private/key");
@@ -3147,8 +3241,8 @@ let () =
     (let written = Surface.set_user_plugin_enabled (parse "") "demo@market" true in
      written = parse "[plugins.'demo@market']\nenabled = true\n"
      && parse (T.to_string written) = written
-     && contains (T.to_string written) "[plugins.\"demo@market\"]"
-     && contains (T.to_string written) "enabled = true");
+     && T.to_string written
+        = "\n[plugins]\n\n[plugins.\"demo@market\"]\nenabled = true\n");
 
   check "set_user_plugin_enabled_preserves_existing_plugin_fields"
     (Surface.set_user_plugin_enabled

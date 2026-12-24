@@ -13,11 +13,6 @@ let check name ok =
   Hashtbl.replace results name ok;
   if not ok then Printf.printf "FAIL %s\n%!" name
 
-let contains hay needle =
-  let n = String.length hay and m = String.length needle in
-  let rec go i = i + m <= n && (String.sub hay i m = needle || go (i + 1)) in
-  m = 0 || go 0
-
 (* ---------- model-provider-info gateway_oauth_tests (8) ---------- *)
 
 let decode_provider src =
@@ -950,12 +945,14 @@ let () =
          P.validate provider = expected
          && (match provider.P.aws with
             | Some { P.credential_export = Some export; _ } ->
-                not (contains (P.credential_export_debug export)
-                       "--secret-argument")
-                && contains (P.credential_export_debug export) "<redacted>"
+                P.credential_export_debug export
+                = Printf.sprintf
+                    "CredentialExportConfig { command: %S, args: \
+                     [<redacted>], timeout_ms: 30000 }"
+                    command
             | _ -> false)
          &&
-         if Result.is_ok expected then
+         if (match expected with Ok () -> true | Error _ -> false) then
            match provider.P.aws with
            | Some aws ->
                P.validate
@@ -1006,10 +1003,19 @@ let () =
           \"https://gateway.example/codex/catalog?token=catalog-secret\""
      in
      (* upstream: format!("{provider:?}") must not contain the secret *)
-     not (contains (P.provider_debug p) "catalog-secret")
-     && contains (P.provider_debug p) "model_catalog_url: Some(<redacted>)"
-     && contains (P.provider_debug p)
-          "base_url: Some(\"https://gateway.example/v1\")"
+     P.provider_debug p
+     = "ModelProviderInfo { name: \"Gateway\", base_url: \
+        Some(\"https://gateway.example/v1\"), model_catalog_url: \
+        Some(<redacted>), usage_url: None, env_key: None, \
+        env_key_instructions: None, experimental_bearer_token: None, \
+        auth: None, gateway_oauth: None, aws: None, project_id: None, \
+        location: None, credential_file: None, wire_api: Responses, \
+        capabilities: None, query_params: None, http_headers: None, \
+        env_http_headers: None, request_max_retries: None, \
+        stream_max_retries: None, stream_idle_timeout_ms: None, \
+        websocket_connect_timeout_ms: None, requires_openai_auth: \
+        false, supports_websockets: false, \
+        supports_standalone_web_search: false }"
      && same_provider p
           {
             P.default_provider with

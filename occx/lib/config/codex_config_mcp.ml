@@ -250,7 +250,7 @@ let decode_env_vars raw =
                 | Some (T.String source) ->
                     Error
                       (Printf.sprintf
-                         "unsupported env_vars source `%s`" source)
+                         "unsupported env_vars source `%s`; expected `local` or `remote`" source)
                 | _ -> go (Env_config { name; source = None } :: acc) rest)
             | _ -> Error "missing field `name`")
         | v :: _ ->

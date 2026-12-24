@@ -36,11 +36,6 @@ let check name ok =
   Hashtbl.replace results name ok;
   if not ok then Printf.printf "FAIL %s\n%!" name
 
-let contains hay needle =
-  let n = String.length hay and m = String.length needle in
-  let rec go i = i + m <= n && (String.sub hay i m = needle || go (i + 1)) in
-  m = 0 || go 0
-
 let parse src = match T.parse src with Ok v -> v | Error e -> failwith e.message
 
 let rec canon = function
@@ -69,8 +64,8 @@ let decode_result src =
 
 let decode_ok src = Result.is_ok (decode_result src)
 
-let decode_err_contains src needle =
-  match decode_result src with Error e -> contains e needle | Ok _ -> false
+let decode_err_exact src expected =
+  match decode_result src with Error e -> e = expected | Ok _ -> false
 
 let raw_get path src =
   match decode_result src with
@@ -84,8 +79,8 @@ let mcp_result src =
 
 let mcp_ok src = Result.is_ok (mcp_result src)
 
-let mcp_err_contains src needle =
-  match mcp_result src with Error e -> contains e needle | Ok _ -> false
+let mcp_err_exact src expected =
+  match mcp_result src with Error e -> e = expected | Ok _ -> false
 
 (* ---------- config_toml_tests ---------- *)
 
@@ -208,17 +203,18 @@ let () =
      serialized = "\n[agents]\nmax_concurrent_threads_per_session = 7\n");
 
   check "rejects_provider_auth_with_env_key"
-    (decode_err_contains
+    (decode_err_exact
        "[model_providers.corp]\nname = \"Corp\"\nenv_key = \"CORP_TOKEN\"\n\
         [model_providers.corp.auth]\ncommand = \"print-token\"\n"
-       "model_providers.corp: provider auth cannot be combined with env_key");
+       "model_providers: model_providers.corp: provider auth cannot be \
+        combined with env_key");
 
   check "rejects_provider_aws_for_custom_provider"
-    (decode_err_contains
+    (decode_err_exact
        "[model_providers.custom]\nname = \"Custom Provider\"\n\
         [model_providers.custom.aws]\nprofile = \"codex-bedrock\"\n"
-       "model_providers.custom: provider aws is only supported for \
-        `amazon-bedrock`");
+       "model_providers: model_providers.custom: provider aws is only \
+        supported for `amazon-bedrock` or `amazon-bedrock-runtime`");
   check "accepts_amazon_bedrock_aws_profile_override"
     (let src =
        "[model_providers.amazon-bedrock.aws]\nprofile = \"codex-bedrock\"\n\
@@ -230,11 +226,12 @@ let () =
      && raw_get [ "model_providers"; "amazon-bedrock"; "aws"; "region" ] src
         = Some (T.String "us-west-2"));
   check "config_toml_rejects_unsupported_amazon_bedrock_overrides"
-    (decode_err_contains
+    (decode_err_exact
        "model_provider = \"amazon-bedrock\"\n\
         [model_providers.amazon-bedrock]\nname = \"Custom Bedrock\"\n\
         requires_openai_auth = true\nsupports_websockets = true\n"
-       "model_providers.amazon-bedrock only supports changing \
+       "model_providers: model_providers.amazon-bedrock only supports \
+        changing \
         `base_url`, `auth`, `http_headers`, `aws.profile`, \
         `aws.region`, `aws.credential_export`, and `aws.auth_refresh`; \
         other non-default provider fields are not supported");
@@ -932,9 +929,10 @@ let () =
   check "mouse_scroll_speed_rejects_nonpositive_and_nonfinite_values"
     (List.for_all
        (fun src ->
-         decode_err_contains
+         decode_err_exact
            ("[tui]\nmouse_scroll_speed = " ^ src ^ "\n")
-           "tui.mouse_scroll_speed must be a finite positive number")
+           "tui.mouse_scroll_speed: tui.mouse_scroll_speed must be a finite \
+           positive number")
        [ "0"; "-0.5"; "nan"; "inf"; "-inf" ]);
   check "deserialize_skill_config_with_name_selector"
     (let skills =
@@ -1061,20 +1059,23 @@ let () =
      | None -> false);
 
   check "shell_environment_policy_rejects_mixed_legacy_lists_and_filters"
-    (decode_err_contains
+    (decode_err_exact
        "[shell_environment_policy]\nexclude = [\"LEGACY_*\"]\n\
         [shell_environment_policy.filters]\n\"CANONICAL_*\" = \"include\"\n"
-       "cannot mix `filters` with legacy `exclude` or `include_only`");
+       "shell_environment_policy: cannot mix `filters` with legacy \
+        `exclude` or `include_only`");
   check "shell_environment_policy_rejects_case_variant_filters_within_layer"
-    (decode_err_contains
+    (decode_err_exact
        "[shell_environment_policy.filters]\n\"AWS_*\" = \"exclude\"\n\
         \"aws_*\" = \"include\"\n"
-       "duplicate shell environment filter");
+       "shell_environment_policy.filters: duplicate shell environment \
+        filter `aws_*` ignoring case");
   check "shell_environment_policy_rejects_unicode_case_variant_filters_within_layer"
-    (not
-       (decode_ok
-          "[shell_environment_policy.filters]\n\"СЕКРЕТ_*\" = \"exclude\"\n\
-           \"секрет_*\" = \"include\"\n"))
+    (decode_err_exact
+       "[shell_environment_policy.filters]\n\"СЕКРЕТ_*\" = \"exclude\"\n\
+        \"секрет_*\" = \"include\"\n"
+       "shell_environment_policy.filters: duplicate shell environment \
+        filter `секрет_*` ignoring case")
 
 (* ---------- permissions_toml_tests ---------- *)
 
@@ -1174,15 +1175,18 @@ let () =
             (String.length signing - String.length "version = 2\n"));
   check "profile_and_managed_requirements_reject_misspelled_mitm_matchers"
     (decode_ok (mitm_config signing)
-     && Result.is_ok
-          (Req.compose_requirements ~hostname:None
+     && (match
+           Req.compose_requirements ~hostname:None
              [
                {
                  Req.source = Req.Unknown;
                  contents = mitm_config signing;
                  base_dir = None;
                };
-             ])
+             ]
+         with
+        | Ok (Some req) -> req.Req.source = Req.Unknown
+        | _ -> false)
      && List.for_all
           (fun (key, value) ->
             let input = mitm_config signing ^ key ^ " = " ^ value ^ "\n" in
@@ -1347,23 +1351,24 @@ let () =
      | None -> false);
 
   check "config_toml_rejects_empty_mitm_action_reference_list"
-    (decode_err_contains
+    (decode_err_exact
        "default_permissions = \"workspace\"\n\
         [permissions.workspace.network.mitm.hooks.github_write]\n\
         host = \"api.github.com\"\nmethods = [\"POST\"]\n\
         path_prefixes = [\"/repos/openai/\"]\naction = []\n\
         [permissions.workspace.network.mitm.actions.strip_auth]\n\
         strip_request_headers = [\"authorization\"]\n"
-       "network.mitm.hooks.github_write.action must not be empty");
+       "permissions: network.mitm.hooks.github_write.action must not be \
+        empty");
   check "config_toml_rejects_empty_mitm_action_definition"
-    (decode_err_contains
+    (decode_err_exact
        "default_permissions = \"workspace\"\n\
         [permissions.workspace.network.mitm.hooks.github_write]\n\
         host = \"api.github.com\"\nmethods = [\"POST\"]\n\
         path_prefixes = [\"/repos/openai/\"]\naction = [\"strip_auth\"]\n\
         [permissions.workspace.network.mitm.actions.strip_auth]\n"
-       "network.mitm.actions.strip_auth must define at least one \
-        operation")
+       "permissions: network.mitm.actions.strip_auth must define at \
+        least one operation")
 
 (* ---------- fingerprint_tests ---------- *)
 
@@ -1498,10 +1503,11 @@ let () =
          | None -> false)
      | Error _ -> false);
   check "deserialize_stdio_command_server_config_rejects_unknown_env_var_source"
-    (mcp_err_contains
+    (mcp_err_exact
        "command = \"echo\"\nenv_vars = [{ name = \"TOKEN\", source = \
         \"elsewhere\" }]\n"
-       "unsupported env_vars source `elsewhere`");
+       "unsupported env_vars source `elsewhere`; expected `local` or \
+        `remote`");
   check "deserialize_stdio_command_server_config_with_cwd"
     (match mcp_result "command = \"echo\"\ncwd = \"/tmp\"\n" with
      | Ok cfg ->
@@ -1645,13 +1651,18 @@ let () =
                 Mcp.oauth_client_secret round_tripped
                 = Some "test-client-secret"
             | Error _ -> false)
-         && not (contains (Mcp.mcp_server_debug cfg) "test-client-secret")
-         && contains (Mcp.mcp_server_debug cfg) "client_secret: Some(<redacted>)"
+         && Mcp.mcp_server_debug cfg
+            = "McpServerConfig { transport: StreamableHttp { url: \
+               \"https://example.com/mcp\" }, enabled: true, required: \
+               false, supports_parallel_tool_calls: false, oauth: \
+               Some(McpServerOAuthConfig { client_id: \
+               Some(\"confidential-client\"), client_secret: \
+               Some(<redacted>) }), upstream_url: None }"
      | Error _ -> false);
   check "oauth_client_secret_requires_nonempty_secret_and_client_id"
     (List.for_all
        (fun (oauth, expected) ->
-         mcp_err_contains
+         mcp_err_exact
            ("url = \"https://example.com/mcp\"\n[oauth]\n" ^ oauth)
            expected)
        [
@@ -1832,22 +1843,22 @@ let () =
     (mcp_result "url = \"https://example.com\"\nenv = { \"FOO\" = \"BAR\" }\n"
      = Error "env is not supported for streamable_http");
   check "deserialize_rejects_headers_for_stdio"
-    (not
-       (mcp_ok
-          "command = \"echo\"\nhttp_headers = { \"X-Foo\" = \"bar\" }\n")
-    && not
-         (mcp_ok
-            "command = \"echo\"\nenv_http_headers = { \"X-Foo\" = \"BAR_ENV\" }\n")
-    && mcp_err_contains
+    (mcp_result
+       "command = \"echo\"\nhttp_headers = { \"X-Foo\" = \"bar\" }\n"
+     = Error "http_headers is not supported for stdio"
+    && mcp_result
+         "command = \"echo\"\nenv_http_headers = { \"X-Foo\" = \"BAR_ENV\" }\n"
+       = Error "env_http_headers is not supported for stdio"
+    && mcp_err_exact
          "command = \"echo\"\noauth = { client_id = \"eci-prd-pub-codex-123\" }\n"
          "oauth is not supported for stdio"
-    && mcp_err_contains
+    && mcp_err_exact
          "command = \"echo\"\noauth_resource = \"https://api.example.com\"\n"
          "oauth_resource is not supported for stdio");
   check "deserialize_rejects_inline_bearer_token_field"
-    (mcp_err_contains
+    (mcp_err_exact
        "url = \"https://example.com\"\nbearer_token = \"x\"\n"
-       "bearer_token is not supported");
+       "bearer_token is not supported for streamable_http");
   check "mcp_servers_toml_parses_per_tool_approval_overrides"
     (match
        decode_result
@@ -2398,7 +2409,7 @@ let () =
        "model = \"gpt-main\"\n[profiles.dev]\nmodel = \"gpt-dev\"\n";
      write_file (home ^ "/work.config.toml") "model = \"gpt-work-v2\"\n";
      let result = load_in home ~profile:"work" () in
-     Result.is_ok result
+     (match result with Ok _ -> true | Error _ -> false)
      && effective_get result [ "model" ] = Some (T.String "gpt-work-v2"));
   check "returns_config_error_for_invalid_user_config_toml"
     (let home = make_tmp () in
@@ -2586,11 +2597,19 @@ let () =
          requirements.Req.allowed_sandbox_modes = Some [ Req.Req_read_only ]
          &&
          match Req.constrained_requirements_of requirements with
-         | Ok constrained ->
-             Result.is_error
-               (Req.constrained_can_set
-                  constrained.Req.sandbox_mode.Req.constrained
-                  Ty.Danger_full_access)
+         | Ok constrained -> (
+             match
+               Req.constrained_can_set
+                 constrained.Req.sandbox_mode.Req.constrained
+                 Ty.Danger_full_access
+             with
+             | Error
+                 (Req.Invalid_value
+                    { field_name; candidate; allowed; requirement_source }) ->
+                 field_name = "sandbox_mode"
+                 && candidate = "DangerFullAccess" && allowed = "[ReadOnly]"
+                 && requirement_source = Req.Unknown
+             | _ -> false)
          | Error _ -> false)
      | _ -> false);
   check "managed_network_unknown_fields_are_reported_for_each_spelling"
@@ -2628,7 +2647,7 @@ let () =
      match B.first_layer_config_error_from_entries [ layer ] with
      | Some error ->
          error.D.path = path && error.range.start.line = 4
-         && contains error.message "43"
+         && error.message = "invalid type: integer `43`, expected a boolean"
      | None -> false);
   check "includes_thread_config_layers_in_stack"
     (let home = make_tmp () in
@@ -2856,7 +2875,9 @@ let () =
               (stack_with "[memories]\nuse_memories=true\n")
               false
           with
-         | Error message -> contains message "--no-read-memories"
+         | Error message -> message
+              = "managed configuration requires memory reads and \
+                 prevents --no-read-memories"
          | Ok _ -> false));
   check "ignore_rules_marks_config_stack_for_exec_policy_rule_skip"
     (let stack =

@@ -21,19 +21,14 @@ let check name ok =
   Hashtbl.replace results name ok;
   if not ok then Printf.printf "FAIL %s\n%!" name
 
-let contains hay needle =
-  let n = String.length hay and m = String.length needle in
-  let rec go i = i + m <= n && (String.sub hay i m = needle || go (i + 1)) in
-  m = 0 || go 0
-
 let parse src =
   match T.parse src with Ok v -> v | Error e -> failwith e.message
 
 let valid src = Result.is_ok (Typed.validate_requirements_toml (parse src))
 
-let invalid_contains src needle =
+let invalid_exact src expected =
   match Typed.validate_requirements_toml (parse src) with
-  | Error e -> contains e needle
+  | Error e -> e = expected
   | Ok () -> false
 
 let empty src = Typed.requirements_toml_is_empty (parse src)
@@ -115,9 +110,9 @@ let named_layer id name contents : Req.requirements_layer_entry =
     base_dir = None;
   }
 
-let composed_err_contains layers needle =
+let composed_err_exact layers expected =
   match compose layers with
-  | Error e -> contains (Req.composition_error_to_string e) needle
+  | Error e -> Req.composition_error_to_string e = expected
   | Ok _ -> false
 
 let into_get path sourced = T.get_path path (Typed.into_toml sourced)
@@ -146,17 +141,17 @@ let () =
         in
         (* upstream MAX_MESSAGE_CHARS=500 / MAX_LABEL_CHARS=100, counted
            in chars (\xc3\xa9 is one char, two bytes) *)
-        invalid_contains
+        invalid_exact
           ("workspace_announcements = [{ id = 'a', message = '"
           ^ repeat 501 ^ "' }]")
           "workspace_announcements[0].message must be nonblank and at \
            most 500 characters"
-        && invalid_contains
+        && invalid_exact
              ("workspace_announcements = [{ id = 'a', message = 'Notice', \
                title = '" ^ repeat 101 ^ "' }]")
              "workspace_announcements[0].title must be nonblank and at \
               most 100 characters"
-        && invalid_contains
+        && invalid_exact
              ("workspace_announcements = [{ id = 'a', message = 'Notice', \
                button_label = '" ^ repeat 101 ^ "' }]")
              "workspace_announcements[0].button_label must be nonblank \
@@ -225,7 +220,7 @@ let () =
      && T.get_path [ "otel"; "tracestate"; "managed"; "region" ] applied
         = Some (T.String "us")
      && Typed.otel_exact_requirement_for_path requirements [ "otel" ]
-        <> None
+        = Some "otel.tool_result"
      && Typed.otel_exact_requirement_for_path requirements
           [ "otel"; "span_attributes"; "other" ]
         = None
@@ -280,7 +275,7 @@ let () =
   check "filesystem_requirements_table_cannot_define_a_permission_profile"
     (List.for_all
        (fun field ->
-         invalid_contains
+         invalid_exact
            ("[permissions.filesystem]\n" ^ field ^ "\n")
            "`permissions.filesystem` is reserved for requirements-level \
             filesystem constraints and cannot define a profile")
@@ -289,7 +284,7 @@ let () =
   check "network_requirements_table_cannot_define_a_permission_profile"
     (List.for_all
        (fun field ->
-         invalid_contains
+         invalid_exact
            ("[permissions.network]\n" ^ field ^ "\n")
            "`permissions.network` in requirements.toml is reserved for \
             shared network constraints; rename the managed profile (for \
@@ -675,10 +670,10 @@ let () =
                      );
                    ];
                ])
-     && invalid_contains
+     && invalid_exact
           "[[remote_sandbox_config]]\nhostname_patterns = '*.org'\n\
            allowed_sandbox_modes = ['read-only']\n"
-          "invalid type: string");
+          "invalid type: string, expected a sequence for `hostname_patterns`");
 
   check "remote_sandbox_config_first_match_overrides_top_level"
     (let source = Req.Legacy_managed_config_toml_from_mdm in
@@ -1001,13 +996,11 @@ let () =
                  && injection.Req.path_prefixes = [ "/console/v1" ]
                  && injection.Req.headers
                     = [ ("x-statsig-change-source", "codex") ]
-                 && contains
-                      (Req.network_header_injection_debug injection)
-                      "x-statsig-change-source"
-                 && not
-                      (contains
-                         (Req.network_header_injection_debug injection)
-                         "codex")
+                 && Req.network_header_injection_debug injection
+                    = "NetworkHeaderInjectionToml { host: \
+                       \"api.example.com\", methods: [\"POST\"], \
+                       path_prefixes: [\"/console/v1\"], header_names: \
+                       [\"x-statsig-change-source\"] }"
              | _ -> false)
          | _ -> false)
      | _ -> false);
@@ -1055,20 +1048,26 @@ let () =
          | _ -> false)
      | _ -> false);
   check "mixed_legacy_and_canonical_network_requirements_are_rejected"
-    (composed_err_contains
+    (composed_err_exact
        [
          layer "a"
            "[experimental_network]\nallowed_domains = ['api.example.com']\n\
             [experimental_network.domains]\n'*.openai.com' = 'allow'\n";
        ]
-       "`domains` cannot be combined"
-    && composed_err_contains
+       "failed to parse requirements layer enterprise-managed \
+        requirements Layer a (a): `domains` cannot be combined with \
+        legacy `allowed_domains` or `denied_domains` in managed \
+        network requirements"
+    && composed_err_exact
          [
            layer "a"
              "[experimental_network]\nallow_unix_sockets = ['/tmp/example.sock']\n\
               [experimental_network.unix_sockets]\n'/tmp/another.sock' = 'allow'\n";
          ]
-         "`unix_sockets` cannot be combined");
+         "failed to parse requirements layer enterprise-managed \
+         requirements Layer a (a): `unix_sockets` cannot be combined \
+         with legacy `allow_unix_sockets` in managed network \
+         requirements");
   
   check "network_permission_containers_project_allowed_and_denied_entries"
     (Req.network_allowed_domains
@@ -1100,7 +1099,7 @@ let () =
           [mcp_servers.docs.identity]\ncommand = 'codex-mcp'\n\
           [mcp_servers.remote.identity]\nurl = 'https://example.com/mcp'\n"
      in
-     Result.is_ok (Typed.validate_mcp_requirements ~source:Req.Unknown raw)
+     Typed.validate_mcp_requirements ~source:Req.Unknown raw = Ok ()
      && Typed.decode_mcp_identity "docs"
           (Option.get (T.get_path [ "mcp_servers"; "docs" ] raw))
         = Ok (Typed.Legacy_command "codex-mcp")
@@ -1118,7 +1117,7 @@ let () =
           { match = 'regex', expression = \
           '^https://[A-Za-z0-9-]+\\.mcp\\.internal\\.example\\.com(?::443)?(?:/.*)?$' }] }\n"
      in
-     Result.is_ok (Typed.validate_mcp_requirements ~source:Req.Unknown raw)
+     Typed.validate_mcp_requirements ~source:Req.Unknown raw = Ok ()
      &&
      match
        Typed.decode_mcp_identity "internal_mcp_proxy"
@@ -1159,7 +1158,7 @@ let () =
         url = 'https://example.com/mcp'\n"
      in
      let raw = parse contents in
-     Result.is_ok (Typed.validate_mcp_requirements ~source:Req.Unknown raw)
+     Typed.validate_mcp_requirements ~source:Req.Unknown raw = Ok ()
      && Typed.decode_mcp_identity "sample"
           (Option.get
              (T.get_path
@@ -1186,7 +1185,7 @@ let () =
           { match = 'exact', value = 'mcp' },\
           { match = 'regex', expression = '^https://[a-z]+\\.example\\.com$' }] }\n"
      in
-     Result.is_ok (Typed.validate_mcp_requirements ~source:Req.Unknown raw)
+     Typed.validate_mcp_requirements ~source:Req.Unknown raw = Ok ()
      && Typed.decode_mcp_identity "internal_proxy"
           (Option.get
              (T.get_path
@@ -1791,7 +1790,11 @@ let () =
          && not (Mcp.matches_requirement hosted (identity proxy))
          && Mcp.mcp_server_to_toml_value hosted
             = Mcp.mcp_server_to_toml_value server
-         && not (contains (Mcp.mcp_server_debug hosted) upstream));
+         && Mcp.mcp_server_debug hosted
+            = "McpServerConfig { transport: StreamableHttp { url: \
+               \"https://proxy.example.com/mcp\" }, enabled: true, \
+               required: false, supports_parallel_tool_calls: false, \
+               oauth: None, upstream_url: Some(<redacted>) }");
   check "command_matcher_matches_exact_positional_arguments"
     (match
        identity
@@ -2244,33 +2247,45 @@ let () =
           denied_domains = ['b.test']\n"
      in
      List.for_all
-       (fun (legacy, nested) ->
-         composed_err_contains
+       (fun (legacy, nested, expected) ->
+         composed_err_exact
            [
              cloud;
              layer "device"
                ("[network_proxy]\n" ^ legacy
               ^ "\n[permissions.network]\n" ^ nested ^ "\n");
            ]
-           "device")
-       [
-         ("", "allowed_domains = []");
-         ("", "denied_domains = []");
-         ("allowed_domains = ['c.test']", "domains.'c.test' = 'allow'");
-         ("denied_domains = ['a.test']", "denied_domains = ['A.TEST.']");
-       ]);
+           expected)
+       (let same_list =
+          "failed to parse requirements layer enterprise-managed \
+           requirements Layer device (device): mirrored network domain \
+           rules must use the same list replacements or per-host \
+           updates when composed with another domain source"
+        in
+        [
+          ("", "allowed_domains = []", same_list);
+          ("", "denied_domains = []", same_list);
+          ( "allowed_domains = ['c.test']",
+            "domains.'c.test' = 'allow'",
+            same_list );
+          ( "denied_domains = ['a.test']",
+            "denied_domains = ['A.TEST.']",
+            "failed to parse requirements layer requirements layers: \
+             enterprise-managed requirements Layer device (device), \
+             enterprise-managed requirements Layer cloud (cloud): \
+             mirrored network domain rules disagree after layer \
+             composition" );
+        ]));
   check "mixed_network_tables_reject_socket_path_rules"
     (List.for_all
        (fun device ->
-         let err_ok =
-           composed_err_contains
-             [ layer "cloud" "[network_proxy]\n"; layer "device" device ]
-             "Unix socket path rules"
-         in
-         err_ok
-         && composed_err_contains
-              [ layer "cloud" "[network_proxy]\n"; layer "device" device ]
-              "device")
+         composed_err_exact
+           [ layer "cloud" "[network_proxy]\n"; layer "device" device ]
+           "failed to parse requirements layer requirements layers: \
+            enterprise-managed requirements Layer device (device), \
+            enterprise-managed requirements Layer cloud (cloud): Unix \
+            socket path rules across sources require a single network \
+            table spelling")
        [
          "[permissions.network.unix_sockets]\n'/tmp/managed.sock' = 'deny'\n";
          "[experimental_network]\n[permissions.network]\n\
@@ -2349,7 +2364,7 @@ let () =
                 denied_domains = ['one.test']\n",
                "denied_domains = ['one.test']\n" );
            ]
-         && composed_err_contains
+         && composed_err_exact
               [
                 layer "dual"
                   (dual
@@ -2357,10 +2372,16 @@ let () =
                       denied_domains = ['host.test']\n"
                      "allowed_domains = []\ndenied_domains = ['host.test']\n");
               ]
-              "different allowed_domains replacements"
-         && composed_err_contains
+              "failed to parse requirements layer enterprise-managed \
+               requirements Layer dual (dual): legacy and \
+               permissions.network requirements specify different \
+               allowed_domains replacements"
+         && composed_err_exact
               [ layer "invalid" ("[" ^ table ^ "]\n[permissions.network]\nenabled = false\n") ]
-              "same network policy"
+              "failed to parse requirements layer enterprise-managed \
+               requirements Layer invalid (invalid): legacy and \
+               permissions.network requirements must describe the same \
+               network policy"
          (* equivalent copies compose to the legacy spelling *)
          && composed_get
               [ "permissions"; "network"; "domains"; "MANAGED.TEST." ]
@@ -2894,7 +2915,7 @@ let () =
      = Error "invalid type for `allow_local`, expected a boolean"
     && Typed.validate_requirements_toml (parse "allow_local = 1\n")
        = Error "invalid type for `allow_local`, expected a boolean"
-    && composed_err_contains
+    && composed_err_exact
          [ named_layer "invalid" "Invalid" "allow_local = \"false\"\n" ]
          "failed to parse requirements layer enterprise-managed \
           requirements Invalid (invalid): allow_local: invalid type: \
@@ -3205,16 +3226,21 @@ let () =
   check "cloud_requirements_cannot_configure_daemon_updates"
     (List.for_all
        (fun table ->
-         composed_err_contains
+         composed_err_exact
            [ layer "cloud" ("[" ^ table ^ "]\ndaemon_updates = false\n") ]
-           "local managed requirements")
+           "failed to parse requirements layer enterprise-managed \
+            requirements Layer cloud (cloud): \
+            features.daemon_updates may only be configured in local \
+            managed requirements")
        [ "features"; "feature_requirements" ]);
   check "otel_cloud_requirements_cannot_install_or_reschedule_a_helper"
     (List.for_all
        (fun setting ->
-         composed_err_contains
+         composed_err_exact
            [ layer "cloud" ("[otel]\n" ^ setting ^ "\n") ]
-           "local managed requirements")
+           "failed to parse requirements layer enterprise-managed \
+            requirements Layer cloud (cloud): OTel headers helpers may \
+            only be configured in local managed requirements")
        [
          "headers_helper = 'headers'";
          "headers_helper_refresh_interval_ms = 1";
@@ -3504,12 +3530,11 @@ let () =
        ]
        "[windows]\nallowed_sandbox_implementations = ['elevated']\n");
   check "parse_error_names_layer"
-    (composed_err_contains
+    (composed_err_exact
        [ named_layer "req_bad" "Bad layer" "allowed_approval_policies = [1]\n" ]
-       "Bad layer (req_bad)"
-    && composed_err_contains
-         [ named_layer "req_bad" "Bad layer" "allowed_approval_policies = [1]\n" ]
-         "allowed_approval_policies");
+       "failed to parse requirements layer enterprise-managed \
+        requirements Bad layer (req_bad): invalid type in \
+        allowed_approval_policies");
 
   check "marketplace_allowed_sources_use_default_toml_merge"
     (let low =
@@ -3559,10 +3584,7 @@ let () =
      in
      Typed.validate_requirements_toml (parse bad)
      = Error "unknown field `reff` in marketplaces.allowed_sources"
-     && composed_err_contains
-          [ named_layer "req_bad" "Bad marketplace layer" bad ]
-          "Bad marketplace layer (req_bad)"
-     && composed_err_contains
+     && composed_err_exact
           [ named_layer "req_bad" "Bad marketplace layer" bad ]
           "failed to parse requirements layer enterprise-managed \
            requirements Bad marketplace layer (req_bad): unknown field \
@@ -3821,16 +3843,28 @@ let () =
   check "remote_requirements_cannot_enroll_or_reroute_gateway"
     (List.for_all
        (fun (contents, field) ->
-         composed_err_contains
+         composed_err_exact
            [ mdm_gateway; layer "remote" contents ]
            field)
        [
-         ("[gateway]\nbase_url = 'https://other.example'\n",
-          "local managed requirements");
-         ("model_provider = 'other'\n", "model_provider");
+         ( "[gateway]\nbase_url = 'https://other.example'\n",
+           "failed to parse requirements layer enterprise-managed \
+            requirements Layer remote (remote): gateway may only be \
+            configured in local managed requirements" );
+         ( "model_provider = 'other'\n",
+           "failed to compose requirements field `model_provider` \
+            between MDM com.openai.codex:requirements_toml_base64 and \
+            enterprise-managed requirements Layer remote (remote): \
+            model_provider must be gateway or listed in \
+            allowed_model_providers" );
          ( "[model_providers.gateway]\n\
             base_url = 'https://other.example/v1'\n",
-           "model_providers.gateway" );
+           "failed to compose requirements field \
+            `model_providers.gateway` between MDM \
+            com.openai.codex:requirements_toml_base64 and \
+            enterprise-managed requirements Layer remote (remote): \
+            [gateway] supplies model_providers.gateway; remove the \
+            separate requirement" );
        ]);
   check "gateway_accepts_loopback_http"
     (let entry =
@@ -3848,28 +3882,47 @@ let () =
      in
      List.for_all
        (fun (contents, error) ->
-         composed_err_contains [ mdm_layer contents ] error)
+         composed_err_exact [ mdm_layer contents ] error)
        [
-         (named_gateway " ", "gateway.name");
+         (named_gateway " ",
+          "failed to parse requirements layer MDM com.openai.codex:requirements_toml_base64: gateway.name must be a non-empty, \
+           non-reserved provider name");
          ( "[gateway]\nbase_url = 'https://gateway.example'\n\
             [gateway.auth]\n\
             authorization_url = 'https://login.example/authorize'\n",
-           "token_url" );
+           "failed to parse requirements layer MDM com.openai.codex:requirements_toml_base64: gateway.auth: OAuth settings with both \
+            authorization_url and token_url (and client_id), or \
+            neither endpoint for discovery" );
          ( "[gateway]\nbase_url = 'https://gateway.example'\n\
             [gateway.auth]\nclient_di = 'typo'\n",
-           "gateway" );
+           "failed to parse requirements layer MDM com.openai.codex:requirements_toml_base64: gateway.auth: OAuth settings with both \
+            authorization_url and token_url (and client_id), or \
+            neither endpoint for discovery" );
          ( "[gateway]\nbase_url = 'https://gateway.example'\n\
             requires_openai_auth = true\n[gateway.auth]\n" ^ gateway_auth,
-           "Header conflict" );
-         (named_gateway "OpenAI", "gateway.name");
-         (named_gateway "Azure", "gateway.name");
+           "failed to parse requirements layer MDM com.openai.codex:requirements_toml_base64: Header conflict. Codex is configured to send both \
+            the model provider credential and the gateway token in \
+            the Authorization header. Set gateway_oauth.delivery to \
+            a different header or cookie that your gateway accepts \
+            for its token." );
+         (named_gateway "OpenAI",
+          "failed to parse requirements layer MDM com.openai.codex:requirements_toml_base64: gateway.name must be a non-empty, \
+           non-reserved provider name");
+         (named_gateway "Azure",
+          "failed to parse requirements layer MDM com.openai.codex:requirements_toml_base64: gateway.name must be a non-empty, \
+           non-reserved provider name");
          ( "[gateway]\nbase_url = 'http://gateway.example'\n\
             [gateway.auth]\n" ^ gateway_auth,
-           "HTTPS" );
+           "failed to parse requirements layer MDM com.openai.codex:requirements_toml_base64: gateway must use HTTPS (or loopback HTTP), \
+            without userinfo or a fragment" );
          ( "[config_server]\nbase_url = 'https://other.example'\n\
             [gateway]\nbase_url = 'https://gateway.example'\n\
             [gateway.auth]\n" ^ gateway_auth,
-           "config_server" );
+           "failed to compose requirements field `config_server` \
+            between MDM com.openai.codex:requirements_toml_base64 \
+            and MDM com.openai.codex:requirements_toml_base64: \
+            [gateway] supplies config_server; remove the separate \
+            requirement" );
        ]);
   check "higher_priority_config_server_replaces_previous_oauth_settings"
     (let layers =
@@ -3905,12 +3958,14 @@ let () =
          = Req.Legacy_managed_config_toml_from_mdm
      | _ -> false);
   check "fetched_policy_cannot_change_config_server"
-    (composed_err_contains
+    (composed_err_exact
        [
          layer "remote"
            "[config_server]\nbase_url = 'https://replacement.example/settings'\n";
        ]
-       "only be configured in local managed requirements")
+       "failed to parse requirements layer enterprise-managed \
+        requirements Layer remote (remote): config_server may only \
+        be configured in local managed requirements")
 
 (* ---------- loader/requirements_tests ---------- *)
 
@@ -4155,7 +4210,9 @@ let () =
          && LS.effective_config applied.Guardian.layers = before
          && T.get "allow_login_shell" applied.Guardian.requirements
             = Some (T.Boolean false)
-         && Result.is_error (Guardian.guardian_config applied)
+         && Guardian.guardian_config applied
+            = Error
+                "invalid type for auto_review: expected a table"
          &&
          (let local =
             Guardian.with_session_config applied

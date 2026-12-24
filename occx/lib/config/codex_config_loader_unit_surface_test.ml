@@ -29,16 +29,18 @@ let approval_of_composed result =
       | Error _ -> None)
   | _ -> None
 
+let invalid_value field candidate allowed = function
+  | Error
+      (Req.Invalid_value
+         { field_name; candidate = actual; allowed = actual_allowed; _ }) ->
+      field_name = field && actual = candidate && actual_allowed = allowed
+  | _ -> false
+
 let results : (string, bool) Hashtbl.t = Hashtbl.create 128
 
 let check name ok =
   Hashtbl.replace results name ok;
   if not ok then Printf.printf "FAIL %s\n%!" name
-
-let contains hay needle =
-  let n = String.length hay and m = String.length needle in
-  let rec go i = i + m <= n && (String.sub hay i m = needle || go (i + 1)) in
-  m = 0 || go 0
 
 let parse src =
   match T.parse src with Ok v -> v | Error e -> failwith e.message
@@ -239,27 +241,29 @@ let () =
        "[shell_environment_policy]\nexclude = ['LEGACY_*']\n\
         [shell_environment_policy.filters]\n'CANONICAL_*' = 'include'\n"
      in
-     Result.is_ok
-       (Surface.validate_layers_shell_policy
+     Surface.validate_layers_shell_policy
+       [
+         State.layer_entry_disabled
+           (LS.Project { dot_codex_folder = "/untrusted/.codex" })
+           (parse contents) "project is untrusted";
+       ]
+     = Ok ()
+     && Surface.validate_layers_shell_policy
           [
-            State.layer_entry_disabled
+            entry
               (LS.Project { dot_codex_folder = "/untrusted/.codex" })
-              (parse contents) "project is untrusted";
-          ])
-     && Result.is_error
-          (Surface.validate_layers_shell_policy
-             [
-               entry
-                 (LS.Project { dot_codex_folder = "/untrusted/.codex" })
-                 contents;
-             ]));
+              contents;
+          ]
+        = Error
+            "cannot mix `filters` with legacy `exclude` or \
+             `include_only`");
 
   check "enabled_layers_only_validate_representation_sensitive_shell_policy_fields"
     (List.for_all
        (fun contents ->
-         Result.is_ok
-           (Surface.validate_layers_shell_policy
-              [ entry LS.Session_flags contents ]))
+         Surface.validate_layers_shell_policy
+           [ entry LS.Session_flags contents ]
+         = Ok ())
        [
          "shell_environment_policy = 17\n";
          "[shell_environment_policy]\ninherit = 'invalid'\nset = ['invalid']\n";
@@ -267,20 +271,27 @@ let () =
 
   check "with_user_config_rejects_malformed_shell_policy_filter_fields"
     (List.for_all
-       (fun contents ->
+       (fun (contents, expected) ->
          let stack =
            stack_of [ entry (user "/home/config.toml" None) "model = 'a'\n" ]
          in
-         Result.is_error
-           (Surface.with_user_config stack ~file:"/home/config.toml"
-              (parse contents)))
+         Surface.with_user_config stack ~file:"/home/config.toml"
+           (parse contents)
+         = Error expected)
        [
-         "[shell_environment_policy]\nexclude = ['SECRET_*', 17]\n";
-         "[shell_environment_policy.filters]\n'SECRET_*' = 'keep'\n";
-         "[shell_environment_policy]\nexclude = ['SECRET_*']\n\
-          [shell_environment_policy.filters]\nPATH = 'include'\n";
-         "[shell_environment_policy.filters]\n'SECRET_*' = 'exclude'\n\
-          'secret_*' = 'include'\n";
+         ( "[shell_environment_policy]\nexclude = ['SECRET_*', 17]\n",
+           "invalid type: sequence element, expected a string at \
+            shell_environment_policy.exclude" );
+         ( "[shell_environment_policy.filters]\n'SECRET_*' = 'keep'\n",
+           "unknown variant `keep`, expected `include` or `exclude`" );
+         ( "[shell_environment_policy]\nexclude = ['SECRET_*']\n\
+            [shell_environment_policy.filters]\nPATH = 'include'\n",
+           "cannot mix `filters` with legacy `exclude` or \
+            `include_only`" );
+         ( "[shell_environment_policy.filters]\n'SECRET_*' = 'exclude'\n\
+            'secret_*' = 'include'\n",
+           "duplicate shell environment filter `secret_*` ignoring \
+            case" );
        ]);
   check "active_user_layer_is_highest_precedence_user_layer"
     (let stack =
@@ -1271,15 +1282,23 @@ let () =
                  load_in home ~cwd:repo () )
              with
              | Error local, Error canonical ->
-                 local = canonical && contains local message
+                 local = canonical
+                 && local
+                    = Printf.sprintf
+                        "failed to parse requirements layer \
+                         %s/requirements.toml: %s"
+                        home message
              | _ -> false)
            [
-             ("http_port = 8090", "same network policy");
-             ("enabled = false", "same network policy");
-             ("review_domains = []", "same network policy");
-             ("", "rename the managed profile");
+             ("http_port = 8090",
+              "legacy and permissions.network requirements must describe the same network policy");
+             ("enabled = false", "legacy and permissions.network requirements must describe the same network policy");
+             ("review_domains = []",
+              "legacy and permissions.network requirements must describe the same network policy");
+             ("",
+              "`permissions.network` in requirements.toml is reserved for shared network constraints; rename the managed profile (for example, to `network-access`) and update `default_permissions`, `allowed_permission_profiles`, and `extends`; check saved session profile references. Profiles named `network` in config.toml remain valid");
              ("extends = ':workspace'\nenabled = true",
-              "rename the managed profile");
+              "`permissions.network` in requirements.toml is reserved for shared network constraints; rename the managed profile (for example, to `network-access`) and update `default_permissions`, `allowed_permission_profiles`, and `extends`; check saved session profile references. Profiles named `network` in config.toml remain valid");
            ])
        [ "network_proxy"; "experimental_network" ]);
   check "managed_project_discovery_uses_file_markers_without_changing_precedence"
@@ -1345,7 +1364,7 @@ let () =
          = Some (repo ^ "/project/cwd")));
   check "managed_project_discovery_uses_managed_project_trust"
     (List.for_all
-       (fun (user_level, managed_level, enabled) ->
+       (fun (user_level, managed_level, enabled, reason_kind) ->
          let home = make_tmp () in
          let repo = make_tmp () in
          mkdir_p (repo ^ "/cwd/.codex");
@@ -1366,16 +1385,28 @@ let () =
          | [ layer ] ->
              if enabled then layer.LS.disabled_reason = None
              else
-               (match layer.LS.disabled_reason with
-               | Some reason ->
-                   contains reason repo
-                   && contains reason "project-local config"
-               | None -> false)
+               (layer.LS.disabled_reason
+               = Some
+                   (match reason_kind with
+                   | `Untrusted ->
+                       Printf.sprintf
+                         "%s is marked as untrusted in the effective \
+                          configuration. To load project-local config, \
+                          hooks, and exec policies, update its trust \
+                          setting. If that setting is managed by your \
+                          organization, contact your administrator."
+                         repo
+                   | `Unknown ->
+                       Printf.sprintf
+                         "To load project-local config, hooks, and exec \
+                          policies, add %s as a trusted project in \
+                          %s/config.toml."
+                         repo home))
          | _ -> false))
        [
-         (Some "trusted", Some "untrusted", false);
-         (Some "untrusted", Some "trusted", true);
-         (None, None, false);
+         (Some "trusted", Some "untrusted", false, `Untrusted);
+         (Some "untrusted", Some "trusted", true, `Unknown);
+         (None, None, false, `Unknown);
        ]);
 
   check "project_cannot_define_or_rebind_credentials_via_permission_profiles"
@@ -1428,12 +1459,12 @@ let () =
            "project configuration cannot change inheritance of MITM \
             profile network" );
        ]
-     && Result.is_ok
-          (validate
-             "[permissions.project]\nextends = 'vault'\n\
-              [permissions.project.network.domains]\n\
-              'other.example' = 'deny'\n"
-             managed)
+     && validate
+          "[permissions.project]\nextends = 'vault'\n\
+           [permissions.project.network.domains]\n\
+           'other.example' = 'deny'\n"
+          managed
+        = Ok ()
      && (match
            validate "[permissions.bridge]\nextends = 'vault'\n"
 [ ("credentials", Some "network", true) ]
@@ -1458,20 +1489,20 @@ let () =
      let validate layers managed =
        Shallow.validate_project_mitm_profiles ~layers ~managed
      in
-     Result.is_ok
-       (validate
+     validate
+       [
+         (user, parse "[features.network_proxy]\nenabled = true\n");
+         (project, parse "[permissions.project.network.mitm]\n");
+       ]
+       []
+     = Ok ()
+     && validate
           [
             (user, parse "[features.network_proxy]\nenabled = true\n");
-            (project, parse "[permissions.project.network.mitm]\n");
+            (project, parse strip);
           ]
-          [])
-     && Result.is_ok
-          (validate
-             [
-               (user, parse "[features.network_proxy]\nenabled = true\n");
-               (project, parse strip);
-             ]
-             [])
+          []
+        = Ok ()
      && (match
            validate
              [
@@ -1873,7 +1904,6 @@ let () =
               = Printf.sprintf
                   "Managed preference com.openai.codex:%s must be a string"
                   key
-              && not (contains message "private preference contents")
           | Ok _ -> false)
          &&
          match
@@ -1908,11 +1938,10 @@ let () =
            = Some (T.Boolean false)
         && applied.Managed.highest_source
            = Some LS.Legacy_managed_config_toml_from_mdm
-        && (match applied.Managed.mdm_raw_toml with
-           | Some raw ->
-               contains raw "# managed profile"
-               && contains raw "value = \"managed\""
-           | None -> false)
+        && applied.Managed.mdm_raw_toml
+           = Some
+               "# managed profile\n[nested]\nvalue = \"managed\"\n\
+                flag = false\n"
     | Error _ -> false);
   check "managed_preferences_requirements_are_applied"
     (let home = make_tmp () in
@@ -1931,14 +1960,14 @@ let () =
              Req.constrained_get
                constrained.Req.approval_policy.Req.constrained
              = Ty.Never
-             && Result.is_error
+             && invalid_value "approval_policy" "OnRequest" "[Never]"
                   (Req.constrained_can_set
                      constrained.Req.approval_policy.Req.constrained
                      Ty.On_request)
              && Req.constrained_get
                   constrained.Req.sandbox_mode.Req.constrained
                 = Ty.Read_only
-             && Result.is_error
+             && invalid_value "sandbox_mode" "WorkspaceWrite" "[ReadOnly]"
                   (Req.constrained_can_set
                      constrained.Req.sandbox_mode.Req.constrained
                      Ty.Workspace_write)
@@ -1986,7 +2015,9 @@ let () =
               (Some (b64 "allowed_approval_policies = ['never']\n")))
      with
      | Some (value, can_set) ->
-         value = Ty.Never && Result.is_error (can_set Ty.On_request)
+         value = Ty.Never
+         && invalid_value "approval_policy" "OnRequest" "[Never]"
+              (can_set Ty.On_request)
      | None -> false);
   check "mdm_requirements_take_precedence_over_cloud_config_bundle"
     (let home = make_tmp () in
@@ -2029,7 +2060,7 @@ let () =
 
   check "legacy_speed_denial_is_normalized_without_changing_other_fragments"
     (List.for_all
-       (fun (id, contents, expected_ultrafast) ->
+       (fun (id, contents, expected_ultrafast, expected_fast) ->
          let layers =
            Cloud.requirements_fragments_to_layers
              [ { Cloud.id; name = id; contents } ]
@@ -2039,12 +2070,13 @@ let () =
              List.assoc_opt "ultrafast_mode" req.Req.feature_requirements
              = expected_ultrafast
              && List.assoc_opt "fast_mode" req.Req.feature_requirements
-                <> None
+                = Some expected_fast
          | _ -> false)
        [
-         ("rbac-fast-mode", "[features]\nfast_mode = false\n", Some false);
-         ("rbac-fast-mode", "[features]\nfast_mode = true\n", None);
-         ("admin-layer", "[features]\nfast_mode = false\n", None);
+         ("rbac-fast-mode", "[features]\nfast_mode = false\n", Some false,
+          false);
+         ("rbac-fast-mode", "[features]\nfast_mode = true\n", None, true);
+         ("admin-layer", "[features]\nfast_mode = false\n", None, false);
        ]
      && (let normalized =
            Surface.normalize_legacy_speed_denial ~fragment_id:"rbac-fast-mode"
@@ -2169,9 +2201,11 @@ let () =
          fragment = "Cloud config (cfg)"
          && message = "unknown configuration field `unknown_key`"
      | _ -> false)
-     && Result.is_error
-          (Surface.strict_cloud_layer_check
-             (parse "[mcp_servers.s]\nupstream_url = 'https://evil'\n")));
+     && Surface.strict_cloud_layer_check
+          (parse "[mcp_servers.s]\nupstream_url = 'https://evil'\n")
+        = Error
+            "mcp_servers.s.upstream_url cannot be set by a \
+             configuration layer");
   check "bundle_layers_resolve_paths_and_requirements_for_the_execution_host"
     (let executor_home = "/executor-home" in
      let executor_codex_home = executor_home ^ "/.codex" in
@@ -2446,7 +2480,9 @@ let () =
           (Req.compose_requirements ~hostname:None [ system_req; cloud_req ])
       with
      | Some (value, can_set) ->
-         value = Ty.Never && Result.is_error (can_set Ty.On_request)
+         value = Ty.Never
+         && invalid_value "approval_policy" "OnRequest" "[Never]"
+              (can_set Ty.On_request)
      | None -> false)
      &&
      match Req.compose_requirements ~hostname:None [ system_req; cloud_req ] with
