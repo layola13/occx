@@ -4026,6 +4026,42 @@ let () =
      List.length R.all_scenarios = 44
      && List.length R.tiny_png_bytes = 68
      && List.hd R.tiny_png_bytes = 137);
+  check "body chatwidget goal statusline checks"
+    (let module G = Codex_chatwidget_goal_statusline_checks in
+     List.length G.all_scenarios = 60
+     && (G.make_reader ~collector:"c" ~metrics:"m" ~chat:"chat"
+           ~owner:"o" ~events:"e" ~requests:"r").G.chat
+        = "chat"
+     && G.contract_tests_module
+        = "#[path = \"statusline_contract_tests.rs\"] mod contract_tests;");
+  check "body chatwidget realtime controls checks"
+    (let module R = Codex_chatwidget_realtime_controls_checks in
+     List.length R.all_scenarios = 39
+     && (R.make_plain_transcript_cell "hi").R.plain_text = "hi"
+     && R.plain_transcript_cell_display_prefix = "› ");
+  check "body chatwidget realtime lifecycle checks"
+    (let module R = Codex_chatwidget_realtime_lifecycle_checks in
+     List.length R.all_scenarios = 72);
+  check "body chatwidget realtime transcript checks"
+    (let module R = Codex_chatwidget_realtime_transcript_checks in
+     List.length R.all_scenarios = 46);
+  check "body chatwidget rendering approval checks"
+    (let module R = Codex_chatwidget_rendering_approval_checks in
+     List.length R.all_scenarios = 41
+     && List.length R.chatwidget_test_modules = 62
+     && (R.make_counting_history_cell ~desired_height_calls:(ref 1)
+           ~display_lines_calls:(ref 2) ~desired_height:3 ~line_count:4
+           ~stable_height:true).R.line_count
+        = 4
+     && R.presentation_cell_line "compact" "x" = "compact x");
+  check "body chatwidget app server checks"
+    (let module A = Codex_chatwidget_app_server_checks in
+     List.length A.all_scenarios = 58
+     && A.safety_buffering_header_text
+        = "Giving this request a little extra thought");
+  check "body chatwidget compaction completion checks"
+    (let module C = Codex_chatwidget_compaction_completion_checks in
+     List.length C.all_scenarios = 29 && C.completed_at = 1_700_000_000);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

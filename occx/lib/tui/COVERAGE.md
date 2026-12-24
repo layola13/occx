@@ -5580,3 +5580,58 @@ checks ok.  Remaining residual by kind: fn 6,478, const
 registered only (mini/tui_input/tui_dialog shapes named in
 module headers); no replacement.  Only occx/lib/tui/
 files changed.
+
+### Body-implementation round twenty-two (tui line, 2026-12-25)
+
+Completeness deepening round twenty-one: 356 more registered
+declarations moved to semantic 1:1 bodies -- the whole
+chatwidget clipboard..composer_submission registry cluster,
+transcribed as ordered setup/act/check/snapshot step
+scenarios over the already-transcribed chatwidget/realtime/
+statusline bodies (inputs, keys, widths, snapshot names and
+asserted text/styles follow upstream); registry entries
+removed, residual 6,724 -> 6,368 of 25,710 (12,060
+name-present before + 7,282 body + 6,368 residual), still
+entirely inline-test declarations.  New modules (semantic
+names, each <= 2000 lines, 5,942 lines total):
+
+- codex_chatwidget_goal_statusline_checks (clipboard_tests
+  1, goal_status 9, input_queue 2, interrupts 5, pets_tests
+  6, read_only 1, reasoning_shortcuts 6, skills 4,
+  slash_command_args_tests 2, status_state 2,
+  statusline_contract_tests 2, statusline_reader_tests 21
+  incl. struct Reader, statusline_state mod contract_tests;
+  62).
+- codex_chatwidget_realtime_controls_checks
+  (realtime/recording_controls_tests 13,
+  realtime/session_metrics_tests 9, realtime_settings_tests
+  6 incl. type OpenMenu, realtime_split_flap_tests 13 incl.
+  struct PlainTranscriptCell; 41).
+- codex_chatwidget_realtime_lifecycle_checks
+  (realtime_tests 9, realtime_tests/caption_replay 8,
+  handoff_privacy 13, handoffs 9, lifecycle 33; 72).
+- codex_chatwidget_realtime_transcript_checks
+  (realtime_tests/speech_recovery 16, transcripts 30; 46).
+- codex_chatwidget_rendering_approval_checks
+  (rendering_tests 18 incl. struct CountingHistoryCell/
+  PresentationCell, tests.rs 5 incl. mod
+  completion_styling/config_errors/subagent_activity and
+  the full 62-module test tree, approval_requests 10,
+  backend_banners_tests 13; 46).
+- codex_chatwidget_app_server_checks (tests/app_server 59:
+  fn 58, const SAFETY_BUFFERING_HEADER_TEXT).
+- codex_chatwidget_compaction_completion_checks
+  (bedrock_catalog_tests 3, cloud_skill_tests 5,
+  collaboration_catalog_tests 2, compaction_tests 9,
+  completion_styling_tests 11 incl. const COMPLETED_AT; 30).
+
+The clipboard..composer_submission residual registry module
+is emptied (0 entries).  Host effects are explicit ordered
+steps; guard order, wording, constants and asserted
+outcomes follow upstream.  selftest +7 body checks, 430
+checks ok.  Remaining residual by kind: fn 6,133, const
+92, struct 50, enum 26, mod 44, type 7, static 16, trait
+0 -- all inline-test declarations.  ococ overlap
+registered only (mini/tui_input/tui_dialog shapes named in
+module headers); no replacement.  Only occx/lib/tui/
+files changed; not committed, not pushed.

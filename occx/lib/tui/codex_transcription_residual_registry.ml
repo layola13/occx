@@ -463,23 +463,60 @@
    codex_chatwidget_questions_checks,
    codex_chatwidget_review_mode_checks.  Residual is
    6,724.
+   Body round twenty-two (completeness deepening round
+   twenty-one, 2026-12-25): 356 more registered declarations
+   moved to semantic 1:1 bodies -- the whole chatwidget
+   clipboard..composer_submission registry cluster:
+   clipboard_tests 1, goal_status 9, input_queue 2,
+   interrupts 5, pets_tests 6, read_only 1,
+   realtime/recording_controls_tests 13,
+   realtime/session_metrics_tests 9, realtime_settings_tests
+   6 (fn 5, type OpenMenu), realtime_split_flap_tests 13
+   (fn 12, struct PlainTranscriptCell), realtime_tests 9,
+   realtime_tests/caption_replay 8, handoff_privacy 13,
+   handoffs 9, lifecycle 33, speech_recovery 16,
+   transcripts 30, reasoning_shortcuts 6, rendering_tests 18
+   (fn 16, struct CountingHistoryCell/PresentationCell),
+   skills 4, slash_command_args_tests 2, status_state 2,
+   statusline_contract_tests 2, statusline_reader_tests 21
+   (fn 20, struct Reader), statusline_state 1 (mod
+   contract_tests), tests.rs 5 (fn 2, mod
+   completion_styling/config_errors/subagent_activity),
+   tests/app_server 59 (fn 58, const
+   SAFETY_BUFFERING_HEADER_TEXT), approval_requests 10,
+   backend_banners_tests 13, bedrock_catalog_tests 3,
+   cloud_skill_tests 5, collaboration_catalog_tests 2,
+   compaction_tests 9 and completion_styling_tests 11
+   (fn 10, const COMPLETED_AT), as ordered
+   setup/act/check/snapshot step scenarios; the
+   clipboard..composer_submission registry is emptied,
+   registry entries removed, residual 6,724 -> 6,368, still
+   entirely inline-test declarations.  Modules
+   codex_chatwidget_goal_statusline_checks,
+   codex_chatwidget_realtime_controls_checks,
+   codex_chatwidget_realtime_lifecycle_checks,
+   codex_chatwidget_realtime_transcript_checks,
+   codex_chatwidget_rendering_approval_checks,
+   codex_chatwidget_app_server_checks,
+   codex_chatwidget_compaction_completion_checks.  Residual
+   is 6,368.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 6926
-let declarations_registered_residual = 6724
+let declarations_body_implemented_after_registry = 7282
+let declarations_registered_residual = 6368
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (6926 implemented:
-   fn 5480, const 579, struct 564, enum 225, type 37, mod 7,
-   static 27, trait 7): fn 6478, const 94, struct 54,
-   enum 26, mod 48, type 8, static 16, trait 0. *)
+(* Residual by kind after body rounds (7282 implemented:
+   fn 5825, const 581, struct 568, enum 225, type 38, mod 11,
+   static 27, trait 7): fn 6133, const 92, struct 50,
+   enum 26, mod 44, type 7, static 16, trait 0. *)
 let residual_kinds =
-  [ ("fn", 6478); ("const", 94); ("struct", 54);
-    ("enum", 26); ("mod", 48); ("type", 8);
+  [ ("fn", 6133); ("const", 92); ("struct", 50);
+    ("enum", 26); ("mod", 44); ("type", 7);
     ("static", 16); ("trait", 0) ]
 
 let residual_modules =
@@ -494,7 +531,7 @@ let residual_modules =
     ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 495);
     ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 698);
     ("codex_transcription_residual_app_new_session_tests_to_warnings_tests", 624);
-    ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 356);
+    ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 0);
     ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 249);
     ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 0);
     ("codex_transcription_residual_transcript_history", 233);
