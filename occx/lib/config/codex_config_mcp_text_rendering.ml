@@ -435,12 +435,132 @@ let sorted_servers servers =
     (fun (a : Cfg.mcp_server_config) b -> String.compare a.name b.name)
     servers
 
-let auth_status_of_server server =
-  default_auth_status ~enabled:server.Cfg.enabled
-    ~is_http:(server.Cfg.url <> None)
-    ~bearer_token_env_var:server.Cfg.bearer_token_env_var
+(* EMA effective enabled (codex-mcp catalog build): an ema_auth
+   server stays enabled only when it came from config and the
+   enterprise IdP registration resolves (validate_ema_auth_
+   transport: local environment, streamable HTTP, no alternate
+   HTTP credentials, confidential secret needs an issuer).
+   Oracle fix round 14: auth="ema_auth" with no
+   mcp_enterprise_managed_auth lists disabled / enabled=false /
+   get "(disabled)" despite enabled defaulting true.  The
+   *_of_servers adapters below take [ema_idp_present] from the
+   decoded config via the *_of_config variants; the plain
+   adapters assume no IdP (the oracle-probed arm) so existing
+   root calls flip that arm without rewiring. *)
+let ema_idp_present_of_config (config : Cfg.config_toml) =
+  match Toml.get "mcp_enterprise_managed_auth" config.Cfg.raw with
+  | Some (Toml.Table section) -> (
+      match List.assoc_opt "idp" section with
+      | Some (Toml.Table idp) ->
+          List.mem_assoc "issuer" idp
+          && List.mem_assoc "client_id" idp
+      | _ -> false)
+  | _ -> false
 
-let mcp_list_text_of_servers servers =
+let ema_transport_valid server =
+  server.Cfg.environment_id
+  = Cfg.default_mcp_server_environment_id
+  && server.Cfg.url <> None
+  && server.Cfg.bearer_token_env_var = None
+  && server.Cfg.http_headers = []
+  && server.Cfg.env_http_headers = []
+  && raw_string server "http_headers_helper" = None
+  &&
+  match Toml.get "oauth" server.Cfg.raw with
+  | Some (Toml.Table oauth) -> (
+      match List.assoc_opt "client_secret" oauth with
+      | Some (Toml.String secret) ->
+          String.trim secret <> ""
+          &&
+          (match List.assoc_opt "authorization_server_issuer" oauth with
+          | Some (Toml.String issuer) -> String.trim issuer <> ""
+          | _ -> false)
+      | _ -> true)
+  | _ -> true
+
+let effective_enabled ~ema_idp_present server =
+  server.Cfg.enabled
+  &&
+  match mcp_server_auth_kind_of server with
+  | Auth_ema -> ema_idp_present && ema_transport_valid server
+  | Auth_oauth | Auth_chatgpt -> true
+
+(* Auth-status decision before OAuth discovery (codex-mcp
+   compute_auth_status + rmcp-client auth_status_before_
+   discovery, fix round 14 oracle arms): disabled/stdio
+   Unsupported, bearer env var or Authorization header
+   Bearer <redacted>, helper present Unknown (credentials-only
+   arm, no helper execution), EMA without registration
+   Unsupported, EMA without an account scope Not logged in,
+   chatgpt auth with backend auth Bearer <redacted>, disabled
+   store Unsupported; otherwise discovery decides (Ok Some =
+   Not logged in, Ok None = Unsupported, Err = Unknown --
+   oracle: example.com plain http Unsupported, unreachable
+   127.0.0.1 Unknown, helper Unknown).  Root/provider runs
+   discovery and stored-credential reads; this is the pure
+   decision it feeds. *)
+type mcp_auth_discovery =
+  | Discovery_oauth_supported
+  | Discovery_no_oauth
+  | Discovery_failed
+
+let mcp_auth_status_of_discovery = function
+  | Discovery_oauth_supported -> "not_logged_in"
+  | Discovery_no_oauth -> "unsupported"
+  | Discovery_failed -> "unknown"
+
+type mcp_auth_decision =
+  | Auth_complete of string
+  | Auth_needs_discovery
+
+let mcp_auth_status_decision ~ema_idp_present ~store_disabled
+    ~has_backend_auth ~ema_scope_present ~stored_status server =
+  let enabled = effective_enabled ~ema_idp_present server in
+  if not enabled then Auth_complete "unsupported"
+  else
+    match mcp_server_auth_kind_of server with
+    | Auth_ema ->
+        if not ema_idp_present then Auth_complete "unsupported"
+        else if not ema_scope_present then
+          Auth_complete "not_logged_in"
+        else (
+          match stored_status with
+          | Some status -> Auth_complete status
+          | None -> Auth_complete "not_logged_in")
+    | Auth_chatgpt | Auth_oauth ->
+        if server.Cfg.url = None then Auth_complete "unsupported"
+        else if
+          mcp_server_auth_kind_of server = Auth_chatgpt
+          && has_backend_auth
+          && server.Cfg.bearer_token_env_var = None
+        then Auth_complete "bearer_token"
+        else if server.Cfg.bearer_token_env_var <> None then
+          Auth_complete "bearer_token"
+        else if
+          List.exists
+            (fun (key, _) ->
+              String.lowercase_ascii key = "authorization")
+            (server.Cfg.http_headers @ server.Cfg.env_http_headers)
+        then Auth_complete "bearer_token"
+        else if store_disabled then Auth_complete "unsupported"
+        else (
+          match stored_status with
+          | Some status -> Auth_complete status
+          | None ->
+              if raw_string server "http_headers_helper" <> None
+              then Auth_complete "unknown"
+              else Auth_needs_discovery)
+
+let auth_status_of_server server =
+  match
+    mcp_auth_status_decision ~ema_idp_present:false
+      ~store_disabled:false ~has_backend_auth:false
+      ~ema_scope_present:false ~stored_status:None server
+  with
+  | Auth_complete status -> status
+  | Auth_needs_discovery -> "unknown"
+
+let mcp_list_text_of_servers_gen ~ema_idp_present servers =
   let servers = sorted_servers servers in
   let stdio, http =
     List.partition
@@ -458,7 +578,7 @@ let mcp_list_text_of_servers servers =
              stdio_env = (if s.env = [] then None else Some s.env);
              stdio_env_vars = s.env_vars;
              stdio_cwd = s.cwd;
-             stdio_enabled = s.enabled;
+             stdio_enabled = effective_enabled ~ema_idp_present s;
              stdio_disabled_reason = None;
              stdio_auth_status = auth_status_of_server s;
            })
@@ -470,16 +590,25 @@ let mcp_list_text_of_servers servers =
              http_name = s.name;
              http_url = Option.value s.url ~default:"-";
              http_bearer_token_env_var = s.bearer_token_env_var;
-             http_enabled = s.enabled;
+             http_enabled = effective_enabled ~ema_idp_present s;
              http_disabled_reason = None;
              http_auth_status = auth_status_of_server s;
            })
          http)
 
-let get_server_of_decoded (s : Cfg.mcp_server_config) =
+let mcp_list_text_of_servers servers =
+  mcp_list_text_of_servers_gen ~ema_idp_present:false servers
+
+let mcp_list_text_of_config (config : Cfg.config_toml) =
+  mcp_list_text_of_servers_gen
+    ~ema_idp_present:(ema_idp_present_of_config config)
+    config.Cfg.mcp_servers
+
+let get_server_of_decoded_gen ~ema_idp_present
+    (s : Cfg.mcp_server_config) =
   {
     get_name = s.name;
-    get_enabled = s.enabled;
+    get_enabled = effective_enabled ~ema_idp_present s;
     get_disabled_reason = None;
     get_enabled_tools = s.enabled_tools;
     get_disabled_tools = s.disabled_tools;
@@ -517,7 +646,10 @@ let get_server_of_decoded (s : Cfg.mcp_server_config) =
     get_profile_settings_file = None;
   }
 
-let mcp_get_text_of_servers ~name servers =
+let get_server_of_decoded s =
+  get_server_of_decoded_gen ~ema_idp_present:false s
+
+let mcp_get_text_of_servers_gen ~ema_idp_present ~name servers =
   match
     List.find_opt
       (fun (s : Cfg.mcp_server_config) -> s.name = name)
@@ -525,7 +657,18 @@ let mcp_get_text_of_servers ~name servers =
   with
   | None ->
       Error (Printf.sprintf "No MCP server named '%s' found." name)
-  | Some server -> Ok (render_mcp_get (get_server_of_decoded server))
+  | Some server ->
+      Ok
+        (render_mcp_get
+           (get_server_of_decoded_gen ~ema_idp_present server))
+
+let mcp_get_text_of_servers ~name servers =
+  mcp_get_text_of_servers_gen ~ema_idp_present:false ~name servers
+
+let mcp_get_text_of_config (config : Cfg.config_toml) ~name =
+  mcp_get_text_of_servers_gen
+    ~ema_idp_present:(ema_idp_present_of_config config)
+    ~name config.Cfg.mcp_servers
 
 (* --json forms (mcp_cmd.rs McpServerListEntry / get entry serde
    shapes): transport is externally tagged by "type", empty
@@ -565,6 +708,15 @@ let mcp_transport_json_of_server (s : Cfg.mcp_server_config) =
           ("bearer_token_env_var", json_string_opt s.bearer_token_env_var);
           ("http_headers", json_pairs_opt s.http_headers);
           ("env_http_headers", json_pairs_opt s.env_http_headers);
+          ( "http_headers_helper_env_vars",
+            match raw_string s "http_headers_helper" with
+            | Some _ ->
+                Json.Json_array
+                  (List.map
+                     (fun v -> Json.Json_string v)
+                     (raw_string_list s
+                        "http_headers_helper_env_vars"))
+            | None -> Json.Json_null );
           ( "http_headers_helper",
             match raw_string s "http_headers_helper" with
             | Some _ -> Json.Json_string "<redacted>"
@@ -581,12 +733,43 @@ let mcp_transport_json_of_server (s : Cfg.mcp_server_config) =
               (List.map (fun a -> Json.Json_string a) s.args) );
           ("env", json_pairs_opt s.env);
           ( "env_vars",
+            (* McpServerEnvVar untagged: string entries stay
+               strings, {name, source} entries stay objects
+               (source omitted when absent); oracle fix
+               round 14.  Read from raw: the decoded list
+               keeps names only for text rendering. *)
             Json.Json_array
-              (List.map (fun v -> Json.Json_string v) s.env_vars) );
+              (match Toml.get "env_vars" s.raw with
+              | Some (Toml.Array items) ->
+                  List.map
+                    (function
+                      | Toml.String name -> Json.Json_string name
+                      | Toml.Table entry ->
+                          Json.Json_object
+                            (( "name",
+                               Json.Json_string
+                                 (match
+                                    List.assoc_opt "name" entry
+                                  with
+                                 | Some (Toml.String name) -> name
+                                 | _ -> "") )
+                            ::
+                            (match
+                               List.assoc_opt "source" entry
+                             with
+                            | Some (Toml.String source) ->
+                                [ ("source", Json.Json_string source) ]
+                            | _ -> []))
+                      | _ -> Json.Json_null)
+                    items
+              | _ ->
+                  List.map
+                    (fun v -> Json.Json_string v)
+                    s.env_vars) );
           ("cwd", json_string_opt s.cwd);
         ]
 
-let mcp_list_json_of_servers servers =
+let mcp_list_json_of_servers_gen ~ema_idp_present servers =
   Json.json_to_string_pretty
     (Json.Json_array
        (List.map
@@ -594,7 +777,9 @@ let mcp_list_json_of_servers servers =
             Json.Json_object
               [
                 ("name", Json.Json_string s.name);
-                ("enabled", Json.Json_bool s.enabled);
+                ( "enabled",
+                  Json.Json_bool
+                    (effective_enabled ~ema_idp_present s) );
                 ("disabled_reason", Json.Json_null);
                 ("transport", mcp_transport_json_of_server s);
                 ( "startup_timeout_sec",
@@ -605,7 +790,15 @@ let mcp_list_json_of_servers servers =
               ])
           (sorted_servers servers)))
 
-let mcp_get_json_of_servers ~name servers =
+let mcp_list_json_of_servers servers =
+  mcp_list_json_of_servers_gen ~ema_idp_present:false servers
+
+let mcp_list_json_of_config (config : Cfg.config_toml) =
+  mcp_list_json_of_servers_gen
+    ~ema_idp_present:(ema_idp_present_of_config config)
+    config.Cfg.mcp_servers
+
+let mcp_get_json_of_servers_gen ~ema_idp_present ~name servers =
   match
     List.find_opt
       (fun (s : Cfg.mcp_server_config) -> s.name = name)
@@ -619,7 +812,9 @@ let mcp_get_json_of_servers ~name servers =
            (Json.Json_object
               [
                 ("name", Json.Json_string s.name);
-                ("enabled", Json.Json_bool s.enabled);
+                ( "enabled",
+                  Json.Json_bool
+                    (effective_enabled ~ema_idp_present s) );
                 ("disabled_reason", Json.Json_null);
                 ("transport", mcp_transport_json_of_server s);
                 ("enabled_tools", json_string_list_opt s.enabled_tools);
@@ -653,3 +848,54 @@ let mcp_store_disabled_of_config (config : Cfg.config_toml) =
   match config.mcp_oauth_credentials_store with
   | Some Cfg.Oauth_disabled -> true
   | _ -> false
+
+let mcp_get_json_of_servers ~name servers =
+  mcp_get_json_of_servers_gen ~ema_idp_present:false ~name servers
+
+let mcp_get_json_of_config (config : Cfg.config_toml) ~name =
+  mcp_get_json_of_servers_gen
+    ~ema_idp_present:(ema_idp_present_of_config config)
+    ~name config.Cfg.mcp_servers
+
+(* Enterprise logout needs a signed-in account before the
+   shared authorization can be removed (oracle fix round 14:
+   ema_auth server, no sign-in -> rc1 this line, not the
+   removed/none-stored lines).  Root supplies [signed_in]
+   from stored auth and [stored] from the credential store;
+   the line/exit decision is here. *)
+let mcp_enterprise_logout_sign_in_error =
+  "Error: Sign in to your Codex account before removing \
+   enterprise authorization"
+
+let mcp_logout_outcome_line ~name ~action ~signed_in ~stored =
+  match action with
+  | Logout_skip_disabled -> Ok (mcp_logout_skip_line name)
+  | Logout_enterprise ->
+      if not signed_in then
+        Error mcp_enterprise_logout_sign_in_error
+      else if stored then
+        Ok (mcp_logout_enterprise_removed_line name)
+      else Ok mcp_logout_enterprise_none_line
+  | Logout_delete_tokens ->
+      if stored then Ok (mcp_logout_removed_line name)
+      else Ok (mcp_logout_none_stored_line name)
+
+(* One-call logout for root: gate over the decoded config
+   (store_disabled derived), then the outcome line.  The
+   credential deletion itself stays with provider/root;
+   [stored] is its result. *)
+let mcp_logout_decision_of_config (config : Cfg.config_toml)
+    ~name ~signed_in ~stored =
+  match
+    mcp_logout_gate_of_servers
+      ~store_disabled:(mcp_store_disabled_of_config config)
+      ~name config.Cfg.mcp_servers
+  with
+  | Error _ as err -> err
+  | Ok action ->
+      mcp_logout_outcome_line ~name ~action ~signed_in ~stored
+
+let mcp_login_gate_of_config (config : Cfg.config_toml) ~name =
+  mcp_login_gate_of_servers
+    ~store_disabled:(mcp_store_disabled_of_config config)
+    ~name config.Cfg.mcp_servers

@@ -4338,3 +4338,120 @@ used TMPDIR + build dir under ~/workspace/occx-scan-home/.
   reuses the in-library serde_json pretty printer + ryu f64
   spelling (copy-style from ococ lib/json.ml shape, as already
   registered); no replacement this round.
+
+## Fix round 14 / fifteenth-pass acceptance (2026-12-24, HEAD 4011ee14)
+
+Root fix13 wired the round-13 mcp list/get adapters, so the
+remaining 13 true-diff narrow to: mcp login/logout gates
+(cfg-263), login status forced arms (cfg-26), CODEX_HOME arms
+(cfg-146/147), config/read (cfg-259/266), marketplace add
+(cfg-63), doctor (cfg-181), mcp add discovery/store/callback
+(cfg-13), provider/crate-golden (cfg-10/14), hybrid approval
+(cfg-15/165).  Frozen fix list this round (lion scan
+technique: pin failing case first, one root at a time,
+consumers listed before shared-layer edits); new findings
+past the freeze are registered for pass 15, not expanded.
+
+Fresh oracle scans (mcp list/get text+JSON with env_vars
+object form, EMA/chatgpt auth, helper, unreachable vs
+discoverable http; login status forced/workspace/store arms
+with dummy auth; CODEX_HOME missing/file/relative/empty per
+command arm; marketplace local add success/missing/no-
+manifest; doctor --json config/mcp sections; app-server
+config/read includeLayers) found, fixed in library
+(cfg-286 consistent):
+
+- startup_timeout_ms was decoded but dropped: oracle
+  2500 -> startup_timeout_sec 2.5.  Decode now folds ms when
+  sec is absent (sec wins, TryFrom order).  Consumers: every
+  loader decode; flip on rebuild.
+- env_vars {name, source="remote"} entries lost their object
+  form in list/get --json (decoded names only).  Transport
+  JSON now reads the untagged form from raw.  Consumers:
+  root mcp_list_output/mcp_get_output (already wired).
+- auth="ema_auth" with no mcp_enterprise_managed_auth listed
+  enabled=true; oracle lists disabled / enabled=false / get
+  "(disabled)" (catalog EMA denial).  effective_enabled +
+  ema_idp_present_of_config + *_of_config adapters; plain
+  *_of_servers adapters assume no IdP so existing root calls
+  flip the no-IdP arm, root switches to *_of_config for the
+  IdP-present arm.
+- Auth status: plain http is discovery-decided (example.com
+  Unsupported, unreachable Unknown, helper Unknown, bearer/
+  Authorization Bearer <redacted>, EMA no-registration
+  Unsupported, EMA no-scope Not logged in).
+  mcp_auth_status_decision + mcp_auth_status_of_discovery
+  supply the pure decision; provider/root runs discovery
+  and stored-credential reads.
+- mcp logout on an EMA server without sign-in is rc1
+  "Sign in to your Codex account before removing enterprise
+  authorization", not the removed/none lines.
+  mcp_logout_decision_of_config / mcp_login_gate_of_config
+  one-call gates over the decoded config.
+- Doctor assembly supply (new
+  codex_config_doctor_assembly.ml): config_check_parts
+  (detail order, feature-flag enabled/overrides/legacy rows
+  from registry state -- oracle apps=false+connectors=true
+  keeps apps enabled, overrides memories=true only,
+  legacy connectors -> apps), config_load_failure_parts
+  (typed metadata only), mcp_check_parts (invalid/missing-
+  env/reachability buckets, required failure, env_vars
+  remote-source invalid on local, summaries/remediation),
+  startup_warning_count_details.  Effects are callbacks
+  (env_present/cwd_exists/command_resolves/http_probe).
+- Marketplace local add supply in codex_toml_edit:
+  resolve_local_marketplace_source (canonicalize, oracle
+  missing-path wording, manifest search over the four
+  supported relative paths, manifest name) and
+  add_local_marketplace (resolve + record + oracle added
+  lines).
+- CODEX_HOME live resolution in
+  codex_config_home_directory: live_home_facts +
+  resolve_codex_home_for_command argv (Ok home / Error full
+  stderr per arm; empty CODEX_HOME = unset).
+
+Source-newer vs oracle registered cfg-287 version-drift
+(oracle predates source, not copied-old): transport JSON
+http_headers_helper_env_vars field + get-text helper env
+line, doctor mcp remediation hint joining, config/read
+otel exporter header redaction (oracle shows the header
+value; source masks "[redacted]").
+
+Self-check 238 checks, 0 failures (+1 composite).
+Verdict counts: 223 consistent / 20 drift / 13 true /
+31 blocked = 287 (was 222/19/13/31 = 285).  True-diff
+unchanged at 13: every remaining arm is root/cli/appserver
+consumption or registered deviation; decode/adapter arms
+above flip on rebuild through already-wired root calls.
+
+### Root consumption supply list, round 14 (pending flips)
+
+- cfg-263: mcp_login effect -> mcp_login_gate_of_config
+  config ~name, then provider OAuth flow; mcp_logout ->
+  mcp_logout_decision_of_config config ~name ~signed_in
+  ~stored (stored from credential deletion result).
+  mcp list/get switch to mcp_list_text_of_config /
+  mcp_list_json_of_config / mcp_get_text_of_config /
+  mcp_get_json_of_config for the EMA-IdP arm; auth column
+  from mcp_auth_status_decision + discovery outcome.
+- cfg-26: login status via login_status_decision_of_config
+  (round 13, unchanged).
+- cfg-146/147: codex_home resolution ->
+  Codex_config_home_directory.resolve_codex_home_for_command
+  argv on every arm; print Error text, exit 1.
+- cfg-259/266: appserver config/read from config_read_parts
+  (round 13, unchanged).
+- cfg-63: marketplace add local arm ->
+  Codex_toml_edit.add_local_marketplace ~codex_home ~cwd
+  ~source; print lines / Error wording.  Git arm stays cli.
+- cfg-181: doctor config/mcp checks ->
+  Codex_config_doctor_assembly.config_check_parts /
+  mcp_check_parts / config_load_failure_parts feeding cli
+  assembly inputs (feature rows via
+  feature_flag_rows_of_config).
+- cfg-13: pass real discovery support, store_disabled from
+  config, callback_url into add_mcp_server_url_oauth
+  (unchanged).
+- ococ overlap (round 14, registered only): doctor feature
+  rows reuse the in-library registry state (copy-style, as
+  registered); no replacement this round.

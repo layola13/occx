@@ -1753,6 +1753,126 @@ let remove_user_marketplace ~codex_home ~marketplace_name =
   | Ok outcome -> Ok (outcome = Removed)
   | Error e -> Error e
 
+(* Local marketplace add resolution supply (cli plugin_cmd +
+   core-plugins marketplace.rs, fix round 14 cfg-63): root
+   currently stubs marketplace add; the pure steps are here
+   -- canonicalize the source (oracle error wording on a
+   missing path), locate a supported manifest, read its
+   name, record the config entry, and render the added
+   lines.  Git sources stay with root/cli. *)
+let marketplace_manifest_relative_paths =
+  [
+    ".agents/plugins/marketplace.json";
+    ".agents/plugins/api_marketplace.json";
+    ".claude-plugin/marketplace.json";
+    ".cursor-plugin/marketplace.json";
+  ]
+
+let find_marketplace_manifest_path root =
+  List.find_map
+    (fun relative ->
+      let path = Filename.concat root relative in
+      if Sys.file_exists path && not (Sys.is_directory path) then
+        Some path
+      else None)
+    marketplace_manifest_relative_paths
+
+type local_marketplace_resolution = {
+  marketplace_root : string;
+  marketplace_manifest_path : string;
+  resolved_marketplace_name : string;
+}
+
+let resolve_local_marketplace_source ~cwd ~source =
+  let joined =
+    if Filename.is_relative source then
+      Filename.concat cwd source
+    else source
+  in
+  match Unix.realpath joined with
+  | exception Unix.Unix_error (err, _, _) ->
+      Error
+        (Printf.sprintf
+           "failed to resolve local marketplace source path: %s \
+            (os error %d)"
+           (Unix.error_message err)
+           (match err with
+           | Unix.ENOENT -> 2
+           | Unix.ENOTDIR -> 20
+           | Unix.EACCES -> 13
+           | _ -> 1))
+  | root -> (
+      match find_marketplace_manifest_path root with
+      | None ->
+          Error
+            (Printf.sprintf
+               "invalid marketplace file `%s`: marketplace root \
+                does not contain a supported manifest"
+               root)
+      | Some manifest_path -> (
+          let contents =
+            let ic = open_in_bin manifest_path in
+            let len = in_channel_length ic in
+            let buf = Bytes.create len in
+            really_input ic buf 0 len;
+            close_in ic;
+            Bytes.to_string buf
+          in
+          match
+            Codex_config_cloud_bundle_delivery.json_parse contents
+          with
+          | Ok json -> (
+              match
+                Codex_config_cloud_bundle_delivery.json_get "name"
+                  json
+              with
+              | Some
+                  (Codex_config_cloud_bundle_delivery.Json_string
+                     name)
+                when String.trim name <> "" ->
+                  Ok
+                    {
+                      marketplace_root = root;
+                      marketplace_manifest_path = manifest_path;
+                      resolved_marketplace_name = name;
+                    }
+              | _ ->
+                  Error
+                    (Printf.sprintf
+                       "invalid marketplace file `%s`: marketplace \
+                        manifest is missing a name"
+                       manifest_path))
+          | Error message ->
+              Error
+                (Printf.sprintf "invalid marketplace file `%s`: %s"
+                   manifest_path message)))
+
+(* One-call local add: resolve, record, render.  Lines are
+   oracle byte shape (fix round 14 probe). *)
+let add_local_marketplace ~codex_home ~cwd ~source =
+  match resolve_local_marketplace_source ~cwd ~source with
+  | Error _ as err -> err
+  | Ok resolution -> (
+      match
+        record_user_marketplace ~codex_home
+          ~marketplace_name:resolution.resolved_marketplace_name
+          {
+            source_type = "local";
+            source = resolution.marketplace_root;
+            ref_name = None;
+            sparse_paths = [];
+          }
+      with
+      | Error _ as err -> err
+      | Ok () ->
+          Ok
+            (Printf.sprintf
+               "Added marketplace `%s` from %s.\n\
+                Installed marketplace root: %s"
+               resolution.resolved_marketplace_name
+               resolution.marketplace_root
+               resolution.marketplace_root))
+
 (* ---------- project trust (core/src/config/edit.rs) ---------- *)
 
 (* ---------- mcp_edit.rs ---------- *)

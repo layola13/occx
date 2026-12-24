@@ -87,7 +87,8 @@
   codex_config_scan_plugin_sandbox_discovery
   codex_config_scan_census_ownership
   codex_config_mcp_text_rendering
-  codex_config_origins_read_write)
+  codex_config_origins_read_write
+  codex_config_doctor_assembly)
  (libraries unix str))
 
 (test

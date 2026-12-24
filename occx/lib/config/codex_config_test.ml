@@ -80,6 +80,8 @@ module ScanCensusOwnership =
 module Origins = Codex_config.Codex_config_origins_read_write
 module LayerSource = Codex_config.Codex_config_layer_source
 module McpText = Codex_config.Codex_config_mcp_text_rendering
+module DoctorAsm = Codex_config.Codex_config_doctor_assembly
+module HomeDir = Codex_config.Codex_config_home_directory
 
 let failures = ref 0
 let checks = ref 0
@@ -3566,6 +3568,7 @@ code_mode = { enabled = true }
             \      \"bearer_token_env_var\": null,\n\
             \      \"http_headers\": null,\n\
             \      \"env_http_headers\": null,\n\
+            \      \"http_headers_helper_env_vars\": [],\n\
             \      \"http_headers_helper\": \"<redacted>\"\n    },\n\
             \    \"startup_timeout_sec\": 5.0,\n\
             \    \"tool_timeout_sec\": null,\n\
@@ -3637,6 +3640,133 @@ code_mode = { enabled = true }
          parts.Origins.read_layers = None
          && T.get "allow_login_shell" parts.Origins.read_effective
             = Some (T.Boolean true));
+
+
+  (* Fix round 14: mcp env_vars object form + startup_timeout_ms
+     fold + EMA effective enabled + auth-status decision +
+     enterprise logout sign-in gate + doctor assembly supply +
+     marketplace local resolution + CODEX_HOME live resolution
+     (cfg-286; oracle-probed arms in COVERAGE). *)
+  check "mcp/doctor/marketplace supply (fix round 14)"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Ty.decode v
+       | Error e -> Error { Ty.path = []; message = e.message }
+     in
+     let contains text needle =
+       let n = String.length needle in
+       let rec go i =
+         i + n <= String.length text
+         && (String.sub text i n = needle || go (i + 1))
+       in
+       go 0
+     in
+     match
+       decode
+         "[mcp_servers.s1]\n\
+          command = \"echo\"\n\
+          env_vars = [\"FOO\", { name = \"BAR\", source = \"remote\" }]\n\
+          [mcp_servers.h1]\n\
+          url = \"https://example.com/mcp\"\n\
+          startup_timeout_ms = 2500\n\
+          [mcp_servers.h3]\n\
+          url = \"https://example.com/mcp\"\n\
+          auth = \"ema_auth\"\n"
+     with
+     | Error _ -> false
+     | Ok config ->
+         let servers = config.Ty.mcp_servers in
+         let h1 =
+           List.find (fun (s : Ty.mcp_server_config) -> s.name = "h1")
+             servers
+         in
+         h1.Ty.startup_timeout_sec = Some 2.5
+         && contains (McpText.mcp_list_json_of_servers servers)
+              "\"startup_timeout_sec\": 2.5"
+         && contains (McpText.mcp_list_json_of_servers servers)
+              "\"source\": \"remote\""
+         && contains (McpText.mcp_list_text_of_servers servers)
+              "BAR=*****"
+         && McpText.mcp_get_text_of_servers ~name:"h3" servers
+            = Ok "h3 (disabled)"
+         && contains (McpText.mcp_list_json_of_config config)
+              "\"enabled\": false"
+         && McpText.mcp_auth_status_of_discovery
+              McpText.Discovery_no_oauth
+            = "unsupported"
+         && McpText.mcp_auth_status_of_discovery
+              McpText.Discovery_failed
+            = "unknown"
+         && (match
+               McpText.mcp_auth_status_decision
+                 ~ema_idp_present:false ~store_disabled:false
+                 ~has_backend_auth:false ~ema_scope_present:false
+                 ~stored_status:None h1
+             with
+            | McpText.Auth_needs_discovery -> true
+            | McpText.Auth_complete _ -> false)
+         && McpText.mcp_logout_decision_of_config config
+              ~name:"h3" ~signed_in:false ~stored:false
+            = Error McpText.mcp_enterprise_logout_sign_in_error
+         && (let parts =
+               DoctorAsm.mcp_check_parts ~config
+                 ~env_present:(fun _ -> false)
+                 ~cwd_exists:(fun _ -> true)
+                 ~command_resolves:(fun ~command:_ ~cwd:_ ~env:_ ->
+                   Ok ())
+                 ~http_probe:(fun _ ->
+                   Error "HEAD connect failed; GET connect failed")
+             in
+             parts.DoctorAsm.check_status = DoctorAsm.Doctor_warning
+             && contains
+                  (String.concat "\n" parts.DoctorAsm.check_details)
+                  "env_vars entry `BAR` uses source `remote`"
+             && contains
+                  (String.concat "\n" parts.DoctorAsm.check_details)
+                  "optional reachability failed: h1:")
+         && (let parts =
+               DoctorAsm.config_check_parts ~codex_home:"/home-x"
+                 ~cwd:"/work" ~config ~startup_warnings:[]
+                 ~config_toml_state:DoctorAsm.Config_toml_parse_ok
+                 ~load_ms:7
+             in
+             parts.DoctorAsm.check_status = DoctorAsm.Doctor_ok
+             && List.mem "mcp servers: 3"
+                  parts.DoctorAsm.check_details
+             && List.mem "configuration load ms: 7"
+                  parts.DoctorAsm.check_details)
+         && (match
+               decode
+                 "[features]\n\
+                  apps = false\n\
+                  memories = true\n\
+                  connectors = true\n"
+             with
+            | Ok cfg ->
+                let rows =
+                  DoctorAsm.feature_flag_rows_of_config cfg
+                in
+                List.mem "apps" rows.DoctorAsm.enabled_feature_flags
+                && rows.DoctorAsm.feature_flag_overrides
+                   = [ "memories=true" ]
+                && rows.DoctorAsm.legacy_feature_usages
+                   = [ ("connectors", "apps") ]
+            | Error _ -> false)
+         && (match
+               Edit.resolve_local_marketplace_source ~cwd:"/tmp"
+                 ~source:"/nonexistent-xyz-14"
+             with
+            | Error message ->
+                message
+                = "failed to resolve local marketplace source \
+                   path: No such file or directory (os error 2)"
+            | Ok _ -> false)
+         && (match
+               HomeDir.resolve_codex_home_for_command
+                 [ "mcp"; "list" ]
+             with
+            | Ok _ -> true
+            | Error text -> contains text "WARNING: proceeding"));
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

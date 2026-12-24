@@ -759,7 +759,19 @@ let decode_mcp_server name raw =
       let* () =
         enum_at "startup_readiness" [ "connection"; "catalog" ]
       in
-      let* _ = opt_int_at ~expected:"u64" path raw "startup_timeout_ms" in
+      let* startup_timeout_ms =
+        opt_int_at ~expected:"u64" path raw "startup_timeout_ms"
+      in
+      (* TryFrom<RawMcpServerConfig>: startup_timeout_sec wins;
+         startup_timeout_ms alone folds to Duration::from_millis
+         (oracle: 2500 -> startup_timeout_sec 2.5 in mcp list/get
+         --json; fix round 14, cfg-286). *)
+      let startup_timeout_sec =
+        match (startup_timeout_sec, startup_timeout_ms) with
+        | Some _, _ -> startup_timeout_sec
+        | None, Some ms -> Some (Int64.to_float ms /. 1000.0)
+        | None, None -> None
+      in
       let* _ = opt_bool_at path raw "supports_parallel_tool_calls" in
       let* _ = opt_string_list_at path raw "scopes" in
       let* _ = opt_string_at path raw "oauth_resource" in

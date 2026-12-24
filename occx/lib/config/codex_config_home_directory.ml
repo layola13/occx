@@ -254,3 +254,47 @@ let home_directory_remaining_long_tail =
      values is a crate golden";
     "dunce::canonicalize Windows verbatim-prefix stripping is \
      platform capture" ]
+
+(* Live facts + one-call resolution for root (fix round 14,
+   cfg-146/147): every command arm resolves CODEX_HOME the
+   same way; only the error rendering differs per arm
+   (Codex_config_diagnostics.codex_home_error_arm_of_command).
+   Root replaces its bare-message codex_home with
+   [resolve_codex_home_for_command argv]: Ok home, or Error
+   with the full stderr text (alias WARNING + arm shape) to
+   print before exiting 1.  Empty CODEX_HOME reads as unset
+   (oracle: features list falls back to ~/.codex rc0). *)
+let live_home_facts =
+  {
+    metadata =
+      (fun path ->
+        match Unix.stat path with
+        | st -> Ok (st.Unix.st_kind = Unix.S_DIR)
+        | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+            Error (io_error Kind_not_found "No such file or directory")
+        | exception Unix.Unix_error (err, _, _) ->
+            Error
+              (io_error Kind_other (Unix.error_message err)));
+    canonicalize =
+      (fun path ->
+        match Unix.realpath path with
+        | canonical -> Ok canonical
+        | exception Unix.Unix_error (err, _, _) ->
+            Error
+              (io_error Kind_other (Unix.error_message err)));
+    home_dir = (fun () -> Sys.getenv_opt "HOME");
+    from_absolute_path = default_from_absolute_path;
+  }
+
+let resolve_codex_home () =
+  find_codex_home live_home_facts Sys.getenv_opt
+
+let resolve_codex_home_for_command argv =
+  match resolve_codex_home () with
+  | Ok home -> Ok home
+  | Error err ->
+      Error
+        (Codex_config_diagnostics.render_codex_home_error_for
+           (Codex_config_diagnostics
+            .codex_home_error_arm_of_command argv)
+           err.message)
