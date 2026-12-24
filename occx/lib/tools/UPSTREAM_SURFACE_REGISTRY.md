@@ -315,3 +315,19 @@ targets resolved, and 1,065 ordered inline direct
 members.  Absent after: 0 of 637.  ococ overlap
 registered only, no replacement.  Selftest
 1,498/1,498 (+4).
+
+Deepening round 21 (2026-12-25): re-export layer
+opened with named/fn/non-fn/impl/module-declaration
+layers at 0.  Masked census (string/comment/
+char-literal masked) finds 688 [pub use] /
+[pub(crate) use] / [pub(super) use] declarations
+over the 18 owning crates (590/94/4; 53 files;
+9 glob, 21 aliased, 688 single leaves, no grouped
+trees), every header absent verbatim from body
+text; anywhere recount also 688.  Round 21 bodies
+all 688 as re-export scenarios in five modules,
+with attributes/header verbatim, root segment and
+expanded leaves.  Absent after: 0 of 688.  Private
+[use] imports not claimed.  ococ overlap
+registered only, no replacement.  Selftest
+1,502/1,502 (+4).

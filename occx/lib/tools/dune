@@ -225,7 +225,12 @@
   codex_mcp_module_decl_semantics
   codex_rmcp_client_module_decl_semantics
   codex_code_mode_module_decl_semantics
-  codex_tools_module_decl_semantics)
+  codex_tools_module_decl_semantics
+  codex_core_reexport_semantics
+  codex_mcp_reexport_semantics
+  codex_rmcp_client_reexport_semantics
+  codex_code_mode_reexport_semantics
+  codex_tools_reexport_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

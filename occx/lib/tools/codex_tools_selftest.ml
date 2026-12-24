@@ -13286,6 +13286,92 @@ let () =
             d.source <> "" && d.header <> "" && d.name <> "")
           Mod20_cm.all_decls)
 
+(* ---- round 21 re-export (pub use) semantics ---- *)
+module Re21_core = Codex_tools.Codex_core_reexport_semantics
+module Re21_mcp = Codex_tools.Codex_mcp_reexport_semantics
+module Re21_rmcp = Codex_tools.Codex_rmcp_client_reexport_semantics
+module Re21_cm = Codex_tools.Codex_code_mode_reexport_semantics
+module Re21_tools = Codex_tools.Codex_tools_reexport_semantics
+
+let () =
+  check "re21 bodied occurrences total 688"
+    (Re21_core.bodied_occurrences + Re21_mcp.bodied_occurrences
+     + Re21_rmcp.bodied_occurrences + Re21_cm.bodied_occurrences
+     + Re21_tools.bodied_occurrences = 688
+     && List.length Re21_core.all_decls = 81
+     && List.length Re21_mcp.all_decls = 140
+     && List.length Re21_rmcp.all_decls = 111
+     && List.length Re21_cm.all_decls = 105
+     && List.length Re21_tools.all_decls = 251);
+  check "re21 visibility leaves glob alias totals"
+    (Re21_core.count_visibility "pub" Re21_core.all_decls
+     + Re21_mcp.count_visibility "pub" Re21_mcp.all_decls
+     + Re21_rmcp.count_visibility "pub" Re21_rmcp.all_decls
+     + Re21_cm.count_visibility "pub" Re21_cm.all_decls
+     + Re21_tools.count_visibility "pub" Re21_tools.all_decls = 590
+     && Re21_core.count_visibility "pub(crate)" Re21_core.all_decls
+        + Re21_mcp.count_visibility "pub(crate)" Re21_mcp.all_decls
+        + Re21_rmcp.count_visibility "pub(crate)" Re21_rmcp.all_decls
+        + Re21_cm.count_visibility "pub(crate)" Re21_cm.all_decls
+        + Re21_tools.count_visibility "pub(crate)" Re21_tools.all_decls
+        = 94
+     && Re21_cm.count_visibility "pub(super)" Re21_cm.all_decls = 4
+     && Re21_core.total_leaves + Re21_mcp.total_leaves
+        + Re21_rmcp.total_leaves + Re21_cm.total_leaves
+        + Re21_tools.total_leaves = 688
+     && List.length (List.filter Re21_core.is_glob Re21_core.all_decls)
+        + List.length (List.filter Re21_cm.is_glob Re21_cm.all_decls)
+        + List.length (List.filter Re21_tools.is_glob Re21_tools.all_decls)
+        = 9
+     && List.length (List.filter Re21_core.is_alias Re21_core.all_decls)
+        + List.length (List.filter Re21_mcp.is_alias Re21_mcp.all_decls)
+        + List.length (List.filter Re21_cm.is_alias Re21_cm.all_decls)
+        + List.length (List.filter Re21_tools.is_alias Re21_tools.all_decls)
+        = 21);
+  check "re21 doc alias and cfg glob verbatim"
+    (let cache_key =
+       Re21_mcp.CodexMcpSrcLib.use_codex_apps_tools_cache_key ()
+     in
+     let glob = Re21_cm.CodeModeProtocolSrcGrpcMod.use_glob_v1 () in
+     cache_key.header
+     = "pub use codex_connectors::connector_runtime_context_key as \
+        codex_apps_tools_cache_key;"
+     && cache_key.attributes
+        = [ "/// Backward-compatible name for the Codex Apps runtime \
+             context key builder." ]
+     && Re21_mcp.is_alias cache_key
+     && Re21_mcp.exported_name cache_key = "codex_apps_tools_cache_key"
+     && glob.attributes = [ "#[cfg(codex_bazel)]" ]
+     && glob.header = "pub use code_mode_proto::codex::code_mode::v1::*;"
+     && Re21_cm.is_glob glob && glob.root = "code_mode_proto"
+     && Re21_mcp.run
+          ~check:(fun (d : Re21_mcp.reexport_decl) ->
+            d.visibility = "pub")
+          cache_key);
+  check "re21 crate glob super alias and roots verbatim"
+    (let handlers =
+       Re21_core.CoreSrcToolsHandlersMultiAgents
+       .use_glob_multi_agents_common ()
+     in
+     let max_bytes =
+       Re21_cm.CodeModeRuntimeSrcOutputOutputCollection
+       .use_max_output_bytes ()
+     in
+     handlers.visibility = "pub(crate)"
+     && handlers.header
+        = "pub(crate) use crate::tools::handlers::multi_agents_common::*;"
+     && Re21_core.is_glob handlers && handlers.root = "crate"
+     && max_bytes.visibility = "pub(super)"
+     && Re21_cm.exported_name max_bytes = "MAX_OUTPUT_BYTES"
+     && List.length (Re21_rmcp.find_root "self" Re21_rmcp.all_decls) = 17
+     && List.length
+          (Re21_tools.find_export "Hunk" Re21_tools.all_decls)
+        = 1
+     && List.for_all
+          (fun (d : Re21_tools.reexport_decl) ->
+            d.source <> "" && d.header <> "" && d.leaves <> [])
+          Re21_tools.all_decls)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

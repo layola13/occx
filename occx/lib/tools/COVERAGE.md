@@ -1,5 +1,49 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 21 (2026-12-25, tools
+line): remaining named surface is 0 and the fn,
+non-fn item, impl-block and module-declaration
+layers are closed, so the next shallow/type layer
+opened -- re-exports ([pub use] / [pub(crate) use]
+/ [pub(super) use]), the public name/type surface
+each owning crate presents.  Masked census over
+the 18 owning crates (registry/selftest/
+named-surface text excluded; string/comment/
+char-literal masked) finds 688 re-export
+declarations, every header absent verbatim from
+body text (590 pub, 94 pub(crate), 4 pub(super);
+53 source files; 9 glob, 21 aliased, no grouped
+use trees -- rustfmt split every group into
+single-leaf declarations, 688 leaves; 3 with an
+immediately preceding attribute/doc line; an
+anywhere, not only line-start, recount also finds
+688, so no inline remainder).  This round bodies
+all 688 semantic 1:1 as re-export scenarios
+(source, visibility, attributes and header verbatim
+with whitespace collapsed, use-tree root segment,
+expanded leaf paths with alias/glob kept; host
+effects via run's check callback):
+- codex_core_reexport_semantics.ml (654):
+  core/tools + core/unified_exec 81 (34 pub,
+  47 pub(crate), 1 glob, 13 aliased).
+- codex_mcp_reexport_semantics.ml (972):
+  codex-mcp 140 (137 pub, 3 pub(crate)).
+- codex_rmcp_client_reexport_semantics.ml (786):
+  rmcp-client 111 (94 pub, 17 pub(crate),
+  17 self-rooted).
+- codex_code_mode_reexport_semantics.ml (798):
+  code-mode x4 105 (76 pub, 25 pub(crate),
+  4 pub(super), 3 glob).
+- codex_tools_reexport_semantics.ml (1,686):
+  remaining 10 crates 251 (249 pub, 2 pub(crate),
+  5 glob).
+Recount after this round: re-export header absent
+0 of 688 across all 18 owning crates.  Private
+[use] imports remain the next, much larger layer
+and are not claimed.  ococ overlap: ococ has no
+re-export surface; registered only, no
+replacement.  Selftest +4 checks (1,502/1,502).
+
 Completeness deepening round 20 (2026-12-25, tools
 line): remaining named surface is 0 and the fn,
 non-fn item and impl-block layers are closed, so the
