@@ -567,7 +567,7 @@ let parse_bare_value p start tok =
                 let body_offset = start + (String.length tok - String.length body) in
                 if is_prefixed then
                   try Integer (Int64.of_string clean)
-                  with _ -> span_fail "invalid integer"
+                  with _ -> span_fail "u64 value was too large"
                 else if body = "" || not (is_digit body.[0]) then
                   fail_at p start
                     "string values must be quoted, expected literal string"
@@ -588,10 +588,16 @@ let parse_bare_value p start tok =
                 else
                   try Integer (Int64.of_string clean)
                   with _ ->
+                    (* toml crate: a positive literal past i64::MAX
+                       reports the u64 conversion, a negative one
+                       past i64::MIN the i128 Unexpected form *)
                     span_fail
-                      (Printf.sprintf
-                         "invalid type: integer `%s` as i128, expected any                           valid TOML value"
-                         tok)))
+                      (if clean <> "" && clean.[0] = '-' then
+                         Printf.sprintf
+                           "invalid type: integer `%s` as i128, expected \
+                            any valid TOML value"
+                           tok
+                       else "u64 value was too large")))
 
 let rec parse_value p =
   skip_ws p;

@@ -158,7 +158,32 @@
    fixed in decode (cfg-274) and loader semantics (cfg-275),
    source-newer guardianv3/send_message structuring and
    rollout-budget wording registered cfg-276 version-drift.
-   Self-check 232/232.  Counts now: 217 / 15 / 13 / 31 = 276. *)
+   Self-check 232/232.  Counts now: 217 / 15 / 13 / 31 = 276.
+   Fix round 9 / tenth-pass acceptance (2026-12-24, HEAD
+   30d23212): binary re-probes of the 13 true-diff unchanged
+   (cfg-13 mcp add drops --env/rejects --url, cfg-263 stdio
+   login hint + lowercase unpadded Auth + get helper/remove
+   lines, cfg-26 forced_login_method, cfg-63 marketplace
+   add/remove stub, cfg-146/147 CODEX_HOME, cfg-181 doctor,
+   cfg-259/266 config/read, cfg-10/14 provider/crate-golden,
+   cfg-15/165 registered hybrid deviation; all root/cli/
+   appserver consumption of ready library supply).  Fresh
+   47-case scan (features list stderr+rc, mcp/login/marketplace
+   arms vs oracle) found the next load-semantics tail, fixed
+   in library (cfg-277 consistent): responses_api_metadata
+   validate_extra_metadata, windows.allow_mxc gate,
+   model_instructions_file / experimental_compact_prompt_file
+   read+empty, model_catalog_json read/parse/models/slug,
+   per-layer shell-environment filter validation with located
+   file:line:col error (validate_enabled_config_layers), and
+   TOML integer overflow wording (u64 too large / i128).
+   Source-newer guardianv2 elastic-budgeting resolve and
+   http_headers_helper_env_vars grant validation registered
+   cfg-278 version-drift (oracle predates both fields).
+   Self-check 233/233; all 47 scan cases byte-same stderr+rc
+   after fix except the 13 registered true-diff arms and the
+   cfg-278 drift cases.  Counts now: 218 / 16 / 13 / 31
+   = 278. *)
 
 type verdict = Consistent | Version_drift | True_diff | Blocked_live
 
@@ -447,6 +472,8 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-274", "structured features table validation", Consistent, "new+fixed round 8: 51+45-case scan found [features.*] config tables validated only for the enabled toggle -- unknown fields, wrong types, bad enum spellings, NonZero/u8 bounds and missing required fields accepted rc0 vs oracle untagged FeatureToml bootstrap error (code_mode/code_mode_host/non_prefixed_mcp_tool_names/guardianv2/multi_agent_v2/token_budget/async_compaction/context_management/rollout_budget/current_time_reminder/sleep_tool/runtime_agent_instances/apps_mcp_path_override/network_proxy), tool_registry unknown/wrong-type, guardianv2 custom-deserializer bounds (review_threshold, transcript token ranges, entry<=total). Decode now validates every structured table against the feature_configs field tables (deny_unknown_fields, nested structs/maps, adjacently-tagged batch_limit, ReasoningEffort custom strings) with untagged wording at features.<key> and guardian custom wording; self-check 232/232, binary flip on rebuild");
     ("cfg-275", "config load semantic validation", Consistent, "new+fixed round 8: Config::load_config_with_layer_stack checks missing at binary -- multi_agent_v2 threads>=1, wait timeouts 0..=3600000 + min<=default<=max ordering with defaults, tool_namespace empty/whitespace/charset/64/reserved (incl. mcp/mcp__/image_gen), agents.max_threads/max_concurrent_threads_per_session=0, model_provider existence (built-ins + configured; ollama-chat removed wording), token_budget validate when enabled (threshold/template/guidance/fallback), async-compaction percent 1..=100, model_post_turn_compact_threshold_percent <=100, rollout_budget resolve. Loader validate_config_load_semantics transcribes them in upstream order under failed-to-load-configuration rendering; oracle-probed on features/mcp/plugin list + login status; binary flip on rebuild");
     ("cfg-276", "source-newer structured features + rollout wording", Version_drift, "round 8 follows source 52baeae where oracle 0.164.0-alpha.9 differs: guardianv3 and send_message_to_user_async are structured FeatureToml tables in source (oracle flatten-bool: invalid type map expected boolean in features), guardianv3 shadow_variant_split sum check, rollout_budget limit_budget/both-set/allowance wording (oracle limit_tokens-only: untagged bootstrap error / limit_tokens required / below limit_tokens)");
+    ("cfg-277", "load semantics tail + per-layer shell filters + TOML overflow", Consistent, "new+fixed round 9: 47-case scan vs oracle found responses_api_metadata unvalidated (>16 entries, bad/long key, reserved session_id, >128-byte value all rc0 vs oracle failed-to-load-configuration), windows.allow_mxc=false+sandbox=mxc accepted, model_instructions_file/experimental_compact_prompt_file missing-or-empty accepted, model_catalog_json missing/invalid/missing-models accepted, shell_environment_policy filter errors rendered path-form instead of per-layer located file:line:col (validate_enabled_config_layers + first_layer_shell_environment_filter_error; session-flags form invalid shell environment policy in session-flags), and TOML integer overflow wording (positive past i64 = u64 value was too large, negative = i128 Unexpected single-spaced). Loader validate_config_load_semantics gains metadata/windows/file/catalog checks, validate_enabled_layers transcribes per-layer filter validation with toml table-span location, codex_toml overflow wording fixed; byte-same stderr+rc on all scan cases after fix, self-check 233/233");
+    ("cfg-278", "source-newer guardian elastic + helper grants vs oracle", Version_drift, "round 9 follows source 52baeae where oracle 0.164.0-alpha.9 predates the fields: features.guardianv2 sync_elastic_budgeting/sync_elastic_sections resolve (nonempty sections required, section-name/nested_tool_names/limit/duplicate checks; oracle untagged FeatureToml bootstrap error) and mcp_servers.*.http_headers_helper_env_vars grant validation per layer (user/admin layer, URL + absolute helper in same entry, valid env names; oracle ignores the unknown field rc0)");
   ]
 
 let count v =

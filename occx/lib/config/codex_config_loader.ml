@@ -530,7 +530,7 @@ let validate_client_config (cfg : Codex_config_toml_types.config_toml) =
    multi_agent_v2 timeouts/namespace and agents thread cap.
    Wording verbatim; errors render under "failed to load
    configuration" like validate_client_config failures. *)
-let validate_config_load_semantics
+let validate_config_load_semantics ~codex_home
     (cfg : Codex_config_toml_types.config_toml) =
   let raw = cfg.raw in
   let table_at path =
@@ -595,6 +595,93 @@ let validate_config_load_semantics
             Some
               "model_async_compact_threshold_percent must be between \
                1 and 100"
+        | _ -> None);
+      (* validate_extra_metadata (core/src/responses_metadata.rs):
+         BTreeMap order, count/key/reserved/value checks in
+         entry order; backward-compatible reserved keys pass *)
+      (fun () ->
+        match T.get "responses_api_metadata" raw with
+        | Some (T.Table entries) ->
+            let reserved =
+              [
+                "x-codex-cyber-fallback";
+                "guardian_credits_requested";
+                "installation_id";
+                "x-codex-installation-id";
+                "session_id";
+                "thread_id";
+                "agent_name";
+                "turn_id";
+                "window_id";
+                "context_window_id";
+                "x-codex-window-id";
+                "x-codex-turn-metadata";
+                "x-codex-parent-thread-id";
+                "x-openai-subagent";
+                "request_kind";
+                "compaction";
+                "code_mode_tool_names";
+                "tool_namespaces_info";
+                "turn_started_at_unix_ms";
+                "history_ingest_requested";
+                "history_initialization";
+                "forked_from_thread_id";
+                "parent_thread_id";
+                "parent_turn_id";
+                "root_turn_id";
+                "subagent_kind";
+                "thread_source";
+                "turn_trigger";
+                "sandbox";
+                "sandbox_mode";
+                "auto_review_enabled";
+                "node_repl_auto_review_required";
+                "node_repl_disabled";
+                "workspaces";
+              ]
+            in
+            let valid_key key =
+              let n = String.length key in
+              n > 0
+              && (let c = key.[0] in
+                  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
+              && String.for_all
+                   (fun c ->
+                     (c >= 'a' && c <= 'z')
+                     || (c >= 'A' && c <= 'Z')
+                     || (c >= '0' && c <= '9')
+                     || c = '_' || c = '.' || c = '-')
+                   key
+            in
+            let sorted =
+              List.sort (fun (a, _) (b, _) -> String.compare a b) entries
+            in
+            let rec go count = function
+              | [] -> None
+              | (key, value) :: rest ->
+                  let count = count + 1 in
+                  if count > 16 then
+                    Some
+                      "responses_api_metadata may contain at most 16 \
+                       entries"
+                  else if String.length key > 64 || not (valid_key key)
+                  then
+                    Some
+                      "responses_api_metadata keys must be short ASCII \
+                       identifiers"
+                  else if List.mem key reserved then
+                    Some "responses_api_metadata contains a reserved key"
+                  else if
+                    match value with
+                    | T.String v -> String.length v > 128
+                    | _ -> false
+                  then
+                    Some
+                      "responses_api_metadata values may contain at most \
+                       128 bytes"
+                  else go count rest
+            in
+            go 0 sorted
         | _ -> None);
       (* resolve_token_budget_config + TokenBudgetConfig::validate,
          only when features.token_budget is enabled *)
@@ -899,6 +986,330 @@ let validate_config_load_semantics
             "agents.max_concurrent_threads_per_session must be at \
              least 1"
         else None);
+      (* windows.allow_mxc gate (core/src/config/mod.rs) *)
+      (fun () ->
+        let windows = table_at [ "windows" ] in
+        if
+          List.assoc_opt "allow_mxc" windows = Some (T.Boolean false)
+          && string_in windows "sandbox" = Some "mxc"
+        then
+          Some
+            "windows.sandbox = \"mxc\" is not allowed when \
+             windows.allow_mxc = false"
+        else None);
+      (* guardianv2 elastic budgeting resolve
+         (core/src/config/mod.rs + guardian-context budget.rs;
+         the oracle predates these fields, so its untagged-enum
+         rejection is version drift) *)
+      (fun () ->
+        let guardian = feature_table "guardianv2" in
+        let bool_in name =
+          match List.assoc_opt name guardian with
+          | Some (T.Boolean b) -> Some b
+          | _ -> None
+        in
+        let sections =
+          match List.assoc_opt "sync_elastic_sections" guardian with
+          | Some (T.Table entries) -> Some entries
+          | _ -> None
+        in
+        let custom =
+          match (bool_in "sync_elastic_budgeting", sections) with
+          | Some true, _ -> true
+          | Some false, Some _ -> true
+          | _ -> false
+        in
+        if not custom then None
+        else
+          match sections with
+          | None | Some [] ->
+              Some
+                "custom elastic budgeting requires a nonempty \
+                 sync_elastic_sections table"
+          | Some entries ->
+              let known =
+                [
+                  "transcript_messages";
+                  "transcript_tools";
+                  "transcript_selected_exec_results";
+                  "transcript_audio";
+                  "root_conversation_messages";
+                  "root_messages";
+                  "retained_user_instructions";
+                  "retained_instructions";
+                  "trusted_user_answers";
+                  "user_answers";
+                  "sender_user_messages";
+                  "sender_messages";
+                  "planned_action";
+                  "tool_descriptions";
+                  "planned_action_tool_descriptions";
+                  "previous_reviews";
+                  "trusted_tools";
+                  "trusted_skills";
+                  "transcript_images";
+                  "images";
+                  "node_repl_evidence";
+                  "repl_evidence";
+                  "permission_context";
+                ]
+              in
+              let canonical = function
+                | "root_messages" -> "root_conversation_messages"
+                | "retained_instructions" -> "retained_user_instructions"
+                | "user_answers" -> "trusted_user_answers"
+                | "sender_messages" -> "sender_user_messages"
+                | "tool_descriptions" | "planned_action_tool_descriptions" ->
+                    "planned_action"
+                | "images" -> "transcript_images"
+                | "repl_evidence" -> "node_repl_evidence"
+                | other -> other
+              in
+              let sorted =
+                List.sort (fun (a, _) (b, _) -> String.compare a b) entries
+              in
+              let rec go seen = function
+                | [] -> None
+                | (name, limits) :: rest ->
+                    if not (List.mem name known) then
+                      Some
+                        (Printf.sprintf
+                           "unknown variant `%s`, expected one of \
+                            `transcript_messages`, `transcript_tools`, \
+                            `transcript_selected_exec_results`, \
+                            `transcript_audio`, \
+                            `root_conversation_messages`, \
+                            `retained_user_instructions`, \
+                            `trusted_user_answers`, \
+                            `sender_user_messages`, `planned_action`, \
+                            `previous_reviews`, `trusted_tools`, \
+                            `trusted_skills`, `transcript_images`, \
+                            `node_repl_evidence`, `permission_context`"
+                           name)
+                    else
+                      let fields =
+                        match limits with
+                        | T.Table entries -> entries
+                        | _ -> []
+                      in
+                      let nested =
+                        match List.assoc_opt "nested_tool_names" fields with
+                        | Some (T.Array xs) ->
+                            List.filter_map
+                              (function T.String x -> Some x | _ -> None)
+                              xs
+                        | _ -> []
+                      in
+                      if
+                        canonical name
+                        = "transcript_selected_exec_results"
+                        && (nested = []
+                           || List.exists (fun x -> trim x = "") nested)
+                      then
+                        Some
+                          "transcript_selected_exec_results requires \
+                           nonempty nested_tool_names"
+                      else if
+                        canonical name
+                        <> "transcript_selected_exec_results"
+                        && nested <> []
+                      then
+                        Some
+                          (Printf.sprintf
+                             "nested_tool_names is only supported for \
+                              transcript_selected_exec_results, found in %s"
+                             name)
+                      else
+                        let min_total =
+                          int_in fields "min_total_section_tokens"
+                        in
+                        let max_entry =
+                          int_in fields "max_section_entry_tokens"
+                        in
+                        let max_total =
+                          int_in fields "max_total_section_tokens"
+                        in
+                        if
+                          (match min_total with
+                           | Some v -> v = 0L
+                           | None -> false)
+                          || match max_entry with
+                             | Some v -> v = 0L
+                             | None -> false
+                        then
+                          Some
+                            "elastic section token limits must be greater \
+                             than zero"
+                        else if
+                          match (min_total, max_entry) with
+                          | Some a, Some b -> a < b
+                          | _ -> false
+                        then
+                          Some
+                            "min_total_section_tokens must be at least \
+                             max_section_entry_tokens"
+                        else if
+                          match (max_total, min_total) with
+                          | Some a, Some b -> a < b
+                          | _ -> false
+                        then
+                          Some
+                            "max_total_section_tokens must be at least \
+                             min_total_section_tokens"
+                        else if List.mem (canonical name) seen then
+                          Some
+                            (Printf.sprintf
+                               "duplicate sync_elastic_sections section: %s"
+                               name)
+                        else go (canonical name :: seen) rest
+              in
+              go [] sorted);
+      (* try_read_non_empty_file for model_instructions_file and
+         experimental_compact_prompt_file, then load_model_catalog
+         (core/src/config/mod.rs, in that order).  Relative paths
+         resolve against CODEX_HOME (AbsolutePathBufGuard base);
+         ~ expands to HOME. *)
+      (fun () ->
+        let resolve path =
+          if path <> "" && path.[0] = '/' then path
+          else if String.starts_with ~prefix:"~/" path then
+            Filename.concat
+              (try Sys.getenv "HOME" with Not_found -> "~")
+              (String.sub path 2 (String.length path - 2))
+          else Filename.concat codex_home path
+        in
+        let os_error path =
+          if Sys.file_exists path then
+            if Sys.is_directory path then "Is a directory (os error 21)"
+            else "Permission denied (os error 13)"
+          else "No such file or directory (os error 2)"
+        in
+        let read_non_empty field context =
+          match T.get field raw with
+          | Some (T.String path) -> (
+              let resolved = resolve path in
+              match read_file resolved with
+              | Ok (Some contents) ->
+                  if trim contents = "" then
+                    Some
+                      (Printf.sprintf "%s is empty: %s" context resolved)
+                  else None
+              | _ ->
+                  Some
+                    (Printf.sprintf "failed to read %s %s: %s" context
+                       resolved (os_error resolved)))
+          | _ -> None
+        in
+        match
+          read_non_empty "model_instructions_file"
+            "model instructions file"
+        with
+        | Some _ as e -> e
+        | None -> (
+            match
+              read_non_empty "experimental_compact_prompt_file"
+                "experimental compact prompt file"
+            with
+            | Some _ as e -> e
+            | None -> (
+                match T.get "model_catalog_json" raw with
+                | Some (T.String path) -> (
+                    let resolved = resolve path in
+                    match read_file resolved with
+                    | Ok (Some contents) -> (
+                        let parse_error message =
+                          Some
+                            (Printf.sprintf
+                               "failed to parse model_catalog_json path \
+                                `%s` as JSON: %s"
+                               resolved message)
+                        in
+                        let end_position =
+                          let lines =
+                            String.split_on_char '\n' contents
+                          in
+                          let line = List.length lines in
+                          let last =
+                            match List.rev lines with
+                            | [] -> ""
+                            | x :: _ -> x
+                          in
+                          (line, String.length last)
+                        in
+                        match
+                          Codex_config_cloud_bundle_delivery.json_parse
+                            contents
+                        with
+                        | Error _ ->
+                            (* serde_json wording for the common
+                               bare-token shape; other syntax errors
+                               keep the expected-ident form *)
+                            let trimmed = trim contents in
+                            if trimmed = "" then
+                              parse_error
+                                "EOF while parsing a value at line 1 \
+                                 column 0"
+                            else
+                              let line, column = end_position in
+                              parse_error
+                                (Printf.sprintf
+                                   "expected ident at line %d column %d"
+                                   line
+                                   (max 1 (min column 2)))
+                        | Ok
+                            (Codex_config_cloud_bundle_delivery.Json_object
+                               entries) -> (
+                            match List.assoc_opt "models" entries with
+                            | None ->
+                                let line, column = end_position in
+                                parse_error
+                                  (Printf.sprintf
+                                     "missing field `models` at line %d \
+                                      column %d"
+                                     line column)
+                            | Some
+                                (Codex_config_cloud_bundle_delivery
+                                 .Json_array []) ->
+                                Some
+                                  (Printf.sprintf
+                                     "model_catalog_json path `%s` must \
+                                      contain at least one model"
+                                     resolved)
+                            | Some
+                                (Codex_config_cloud_bundle_delivery
+                                 .Json_array models) ->
+                                if
+                                  List.exists
+                                    (function
+                                      | Codex_config_cloud_bundle_delivery
+                                        .Json_object fields ->
+                                          not (List.mem_assoc "slug" fields)
+                                      | _ -> true)
+                                    models
+                                then
+                                  let line, column = end_position in
+                                  parse_error
+                                    (Printf.sprintf
+                                       "missing field `slug` at line %d \
+                                        column %d"
+                                       line column)
+                                else None
+                            | Some _ ->
+                                let line, column = end_position in
+                                parse_error
+                                  (Printf.sprintf
+                                     "invalid type: expected a sequence \
+                                      at line %d column %d"
+                                     line column))
+                        | Ok _ ->
+                            let line, column = end_position in
+                            parse_error
+                              (Printf.sprintf
+                                 "invalid type: expected struct \
+                                  ModelsResponse at line %d column %d"
+                                 line column))
+                    | _ -> Some (os_error resolved))
+                | _ -> None)));
     ]
   in
   let rec go = function
@@ -909,6 +1320,252 @@ let validate_config_load_semantics
         | None -> go rest)
   in
   go checks
+
+
+(* validate_enabled_config_layers (config/src/state.rs), run per
+   enabled layer before the merged decode: http_headers_helper
+   env-var grants (mcp_header_helper.rs; the oracle predates
+   http_headers_helper_env_vars, so this arm is version drift)
+   and shell-environment filter representation
+   (shell_environment_policy.rs validate_shell_environment_
+   policy_filter_config).  A failure in a file layer is
+   re-located to that file (diagnostics.rs
+   first_layer_shell_environment_filter_error: single located
+   bootstrap cause); a session-flags failure keeps the
+   "invalid shell environment policy in session-flags: ..."
+   form with the shell_environment_policy path. *)
+
+(* Span of the shell_environment_policy value in a layer's raw
+   TOML (toml crate table span): an exact [shell_environment_
+   policy] header starts at the bracket, an implicit parent
+   ([shell_environment_policy.filters]) at the key, a dotted
+   key at the key, and an inline assignment at the value. *)
+let shell_environment_policy_range contents =
+  let lines = String.split_on_char '\n' contents in
+  let starts_with_at line i prefix =
+    let n = String.length line and m = String.length prefix in
+    i + m <= n && String.sub line i m = prefix
+  in
+  let rec scan line_no = function
+    | [] -> D.default_range
+    | line :: rest ->
+        let n = String.length line in
+        let i = ref 0 in
+        while !i < n && (line.[!i] = ' ' || line.[!i] = '\t') do
+          incr i
+        done;
+        let key = "shell_environment_policy" in
+        if !i < n && line.[!i] = '[' then
+          if starts_with_at line (!i + 1) (key ^ "]") then
+            let pos = { D.line = line_no; column = !i + 1 } in
+            { D.start = pos; end_ = pos }
+          else if starts_with_at line (!i + 1) (key ^ ".") then
+            let pos = { D.line = line_no; column = !i + 2 } in
+            { D.start = pos; end_ = pos }
+          else scan (line_no + 1) rest
+        else if starts_with_at line !i (key ^ ".") then
+          let pos = { D.line = line_no; column = !i + 1 } in
+          { D.start = pos; end_ = pos }
+        else if starts_with_at line !i key then
+          let j = ref (!i + String.length key) in
+          while !j < n && (line.[!j] = ' ' || line.[!j] = '\t') do
+            incr j
+          done;
+          if !j < n && line.[!j] = '=' then begin
+            incr j;
+            while !j < n && (line.[!j] = ' ' || line.[!j] = '\t') do
+              incr j
+            done;
+            let pos = { D.line = line_no; column = !j + 1 } in
+            { D.start = pos; end_ = pos }
+          end
+          else scan (line_no + 1) rest
+        else scan (line_no + 1) rest
+  in
+  scan 1 lines
+
+let validate_enabled_layers layers =
+  let unexpected = Codex_config_toml_types.unexpected in
+  let shell_filter_error config =
+    match T.get "shell_environment_policy" config with
+    | Some (T.Table policy) ->
+        let string_list field =
+          match List.assoc_opt field policy with
+          | None -> Ok None
+          | Some (T.Array xs) ->
+              if
+                List.for_all
+                  (function T.String _ -> true | _ -> false)
+                  xs
+              then Ok (Some xs)
+              else
+                let bad =
+                  List.find
+                    (function T.String _ -> false | _ -> true)
+                    xs
+                in
+                Error
+                  (Printf.sprintf "invalid type: %s, expected a string"
+                     (unexpected bad))
+          | Some value ->
+              Error
+                (Printf.sprintf "invalid type: %s, expected a sequence"
+                   (unexpected value))
+        in
+        let ( let* ) = Result.bind in
+        let* exclude = string_list "exclude" in
+        let* include_only = string_list "include_only" in
+        let* filters =
+          match List.assoc_opt "filters" policy with
+          | None -> Ok None
+          | Some (T.Table entries) ->
+              let sorted =
+                List.sort (fun (a, _) (b, _) -> String.compare a b) entries
+              in
+              let rec go = function
+                | [] -> Ok (Some sorted)
+                | (_, T.String ("include" | "exclude")) :: rest -> go rest
+                | (_, T.String value) :: _ ->
+                    Error
+                      (Printf.sprintf
+                         "unknown variant `%s`, expected `include` or \
+                          `exclude`"
+                         value)
+                | (_, _) :: _ ->
+                    Error
+                      "invalid type: unit variant, expected string only"
+              in
+              go sorted
+          | Some value ->
+              Error
+                (Printf.sprintf "invalid type: %s, expected a map"
+                   (unexpected value))
+        in
+        (match filters with
+        | None -> Ok ()
+        | Some filters ->
+            if exclude <> None || include_only <> None then
+              Error
+                "cannot mix `filters` with legacy `exclude` or \
+                 `include_only`"
+            else
+              let rec go seen = function
+                | [] -> Ok ()
+                | (pattern, _) :: rest ->
+                    let folded = String.lowercase_ascii pattern in
+                    if List.mem folded seen then
+                      Error
+                        (Printf.sprintf
+                           "duplicate shell environment filter `%s` \
+                            ignoring case"
+                           pattern)
+                    else go (folded :: seen) rest
+              in
+              go [] filters)
+    | _ -> Ok ()
+  in
+  let helper_grant_error (layer : L.config_layer) =
+    match T.get "mcp_servers" layer.config with
+    | Some (T.Table servers) ->
+        let accepts =
+          match layer.name with
+          | L.User _ | L.System _ | L.Enterprise_managed _ | L.Mdm _
+          | L.Legacy_managed_config_toml_from_file _
+          | L.Legacy_managed_config_toml_from_mdm ->
+              true
+          | L.Packaged_defaults _ | L.Project _ | L.Session_flags -> false
+        in
+        let rec go = function
+          | [] -> None
+          | (name, entry) :: rest -> (
+              let names =
+                match T.get "http_headers_helper_env_vars" entry with
+                | Some (T.Array []) -> None
+                | other -> other
+              in
+              match names with
+              | None -> go rest
+              | Some names ->
+                  let error reason =
+                    Some
+                      (Printf.sprintf
+                         "mcp_servers.%s.http_headers_helper_env_vars %s \
+                          in %s"
+                         name reason
+                         (L.format_config_layer_source layer.name
+                            L.config_toml_file))
+                  in
+                  if not accepts then
+                    error "requires user or administrator config"
+                  else if
+                    (match T.get "url" entry with
+                     | Some (T.String _) -> false
+                     | _ -> true)
+                    || (match T.get "http_headers_helper" entry with
+                        | Some (T.String path) ->
+                            not (String.starts_with ~prefix:"/" path)
+                        | _ -> true)
+                  then
+                    error
+                      "requires a URL and an absolute helper path in the \
+                       same entry"
+                  else if
+                    match names with
+                    | T.Array xs ->
+                        not
+                          (List.for_all
+                             (function
+                               | T.String name ->
+                                   name <> ""
+                                   && not (String.contains name '=')
+                                   && not (String.contains name '\x00')
+                               | _ -> false)
+                             xs)
+                    | _ -> true
+                  then
+                    error
+                      "must be a list of valid environment variable names"
+                  else go rest)
+        in
+        go servers
+    | _ -> None
+  in
+  let rec go = function
+    | [] -> Ok ()
+    | (layer : L.config_layer) :: rest ->
+        if L.is_disabled layer then go rest
+        else
+          match helper_grant_error layer with
+          | Some message ->
+              Error
+                (record_load_error
+                   (D.load_error_of_message message))
+          | None -> (
+              match shell_filter_error layer.config with
+              | Ok () -> go rest
+              | Error message -> (
+                  match (layer.raw_toml, config_path_for_layer layer) with
+                  | Some contents, Some path ->
+                      Error
+                        (record_load_error
+                           (D.load_error_of_located ~path ~contents
+                              ~range:
+                                (shell_environment_policy_range contents)
+                              ~message))
+                  | _ ->
+                      Error
+                        (record_load_error
+                           (D.load_error_of_decode
+                              ~path:[ "shell_environment_policy" ]
+                              ~message:
+                                (Printf.sprintf
+                                   "invalid shell environment policy in \
+                                    %s: %s"
+                                   (L.format_config_layer_source layer.name
+                                      L.config_toml_file)
+                                   message)))))
+  in
+  go (L.sort_layers layers)
 
 let ( let* ) = Result.bind
 
@@ -1297,6 +1954,7 @@ let load options =
             Ok (effective, Some constrained, warnings)
         | Error e -> Error (Req.constraint_error_to_string e))
   in
+  let* () = validate_enabled_layers layers in
   (* strict-config unknown-field check, per file layer *)
   let* () =
     if not options.strict_config then Ok ()
@@ -1345,7 +2003,7 @@ let load options =
       match
         match validate_client_config config with
         | Error _ as e -> e
-        | Ok () -> validate_config_load_semantics config
+        | Ok () -> validate_config_load_semantics ~codex_home:options.codex_home config
       with
       | Error e -> Error (D.render_load_configuration_error e)
       | Ok () ->

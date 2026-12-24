@@ -3095,7 +3095,7 @@ code_mode = { enabled = true }
      let ok src = match decode src with Ok _ -> true | Error _ -> false in
      let semantic src =
        match decode src with
-       | Ok cfg -> L.validate_config_load_semantics cfg
+       | Ok cfg -> L.validate_config_load_semantics ~codex_home:"/nonexistent-cfg9" cfg
        | Error e -> Error e.Ty.message
      in
      let untagged key =
@@ -3159,6 +3159,58 @@ code_mode = { enabled = true }
         = Error
             "model_post_turn_compact_threshold_percent must be \
              between 0 and 100");
+
+  check "load semantics + layer validation (fix round 9)"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Ty.decode v
+       | Error e -> Error { Ty.path = []; message = e.message }
+     in
+     let semantic src =
+       match decode src with
+       | Ok cfg ->
+           L.validate_config_load_semantics
+             ~codex_home:"/nonexistent-cfg9" cfg
+       | Error e -> Error e.Ty.message
+     in
+     semantic "[responses_api_metadata]\nsession_id = \"v\"\n"
+     = Error "responses_api_metadata contains a reserved key"
+     && semantic "[responses_api_metadata]\nsampling_request_id = \"v\"\n"
+        = Ok ()
+     && semantic "[responses_api_metadata]\n\"1bad\" = \"v\"\n"
+        = Error
+            "responses_api_metadata keys must be short ASCII identifiers"
+     && semantic
+          ("[responses_api_metadata]\n"
+          ^ String.concat ""
+              (List.init 17 (fun i -> Printf.sprintf "k%d = \"v\"\n" i)))
+        = Error "responses_api_metadata may contain at most 16 entries"
+     && semantic "[windows]\nallow_mxc = false\nsandbox = \"mxc\"\n"
+        = Error
+            "windows.sandbox = \"mxc\" is not allowed when \
+             windows.allow_mxc = false"
+     && semantic
+          "[features.guardianv2]\nsync_elastic_budgeting = true\n"
+        = Error
+            "custom elastic budgeting requires a nonempty \
+             sync_elastic_sections table"
+     && semantic
+          "model_instructions_file = \"/nonexistent-cfg9/inst.md\"\n"
+        = Error
+            "failed to read model instructions file \
+             /nonexistent-cfg9/inst.md: No such file or directory (os \
+             error 2)"
+     && semantic "model_catalog_json = \"/nonexistent-cfg9/cat.json\"\n"
+        = Error "No such file or directory (os error 2)"
+     && (match T.parse "x = 9223372036854775808\n" with
+         | Error e -> e.T.message = "u64 value was too large"
+         | Ok _ -> false)
+     && (match T.parse "x = -9223372036854775809\n" with
+         | Error e ->
+             e.T.message
+             = "invalid type: integer `-9223372036854775809` as i128, \
+                expected any valid TOML value"
+         | Ok _ -> false));
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

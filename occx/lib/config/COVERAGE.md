@@ -3926,3 +3926,62 @@ login-hint decision, mcp text renderer, stored_auth_visible
 + forced_login_method_violation, marketplace_edit
 upsert/remove, render_codex_home_error,
 config_read_layers/origins.
+
+## Fix round 9 / tenth-pass acceptance (2026-12-24, HEAD 30d23212)
+
+Binary re-probes of the 13 true-diff: unchanged, all root/cli/
+appserver consumption of ready library supply (cfg-13 mcp add
+drops --env, rejects --url; cfg-263 stdio login hint, lowercase
+unpadded Auth, mcp get helper/remove lines; cfg-26
+forced_login_method not applied; cfg-63 marketplace add/remove
+stub; cfg-146/147 CODEX_HOME bare/ignored; cfg-181 doctor
+short; cfg-259/266 config/read defaults/layers; cfg-10/14
+provider/crate-golden surfaces; cfg-15/165 registered hybrid
+deviation).
+
+Fresh scan (47 cases, `features list` stderr+rc vs oracle plus
+mcp add/list/get, login status, marketplace add/remove, doctor
+arms) found the next Config-load tail, fixed in library
+(cfg-277 consistent):
+
+- validate_extra_metadata (responses_api_metadata): >16
+  entries, key >64 bytes or non-ASCII-identifier, reserved keys
+  (session_id etc.; backward-compatible sampling_request_id /
+  analytics_enabled pass), value >128 bytes.
+- windows.allow_mxc=false + sandbox="mxc" rejection.
+- model_instructions_file / experimental_compact_prompt_file:
+  read failure ("failed to read <context> <path>: <os error>")
+  and empty-after-trim, relative paths resolved against
+  CODEX_HOME; model_catalog_json: missing file bare os error,
+  parse failure / missing `models` / empty models / missing
+  `slug` with serde_json-style wording.
+- Per-layer shell-environment filter validation
+  (validate_enabled_config_layers): filter variant/type,
+  filters-vs-legacy mix, duplicate pattern ignoring case,
+  exclude/include_only element types now surface as the
+  located `path:line:col: message` bootstrap cause (toml
+  table span: exact header at bracket, implicit parent at
+  key, dotted key at key, inline at value); session-flags
+  keeps "invalid shell environment policy in session-flags".
+- TOML integer overflow wording: positive past i64::MAX is
+  "u64 value was too large" (incl. hex), negative past
+  i64::MIN is the i128 Unexpected form (single-spaced).
+
+Source-newer vs oracle registered cfg-278 version-drift:
+guardianv2 elastic-budgeting resolve (sync_elastic_budgeting
+requires nonempty sync_elastic_sections; section names,
+nested_tool_names, token limits, duplicates) and
+http_headers_helper_env_vars grant validation per layer
+(oracle predates both fields).
+
+Self-check: 233 checks, 0 failures (+1 fix-round check).
+After fix all 47 scan cases byte-same stderr+rc vs oracle
+except the registered true-diff arms and cfg-278 drift.
+Verdict counts: 218 consistent / 16 drift / 13 true / 31
+blocked = 278 (was 217/15/13/31 = 276). Remaining true-diff
+is entirely root/cli/appserver wiring or registered
+deviation; library supply ready: add_mcp_server_full/url +
+login-hint decision, mcp text renderer, stored_auth_visible
++ forced_login_method_violation, marketplace_edit
+upsert/remove, render_codex_home_error,
+config_read_layers/origins.
