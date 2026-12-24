@@ -5355,3 +5355,55 @@ declaration remains registered.  ococ overlap registered
 only (mini/tui_input/tui_dialog/tui_message/tui_notty/
 permission shapes named in module headers); no replacement.
 Only occx/lib/tui/ files changed.
+
+### Body-implementation round seventeen (tui line, 2026-12-25)
+
+Completeness deepening round sixteen: 371 more registered
+declarations moved to semantic 1:1 bodies -- whole
+inline-test files, transcribed as ordered step scenarios /
+input-size-expected cases over the already-transcribed
+bodies (inputs, key/byte sequences, widths, offsets,
+snapshot names and asserted text/styles follow upstream);
+registry entries removed, residual 8,564 -> 8,193 of
+25,710 (12,060 name-present before + 5,457 body + 8,193
+residual), still entirely inline-test declarations.  New
+modules (semantic names, each <= 2000 lines, 3,416 lines
+total):
+
+- codex_ui_tree_render_checks (ui_tree_tests.rs 120:
+  parse/tree/text_item/painted_rows/linked_columns/
+  paint_semantic_samples helpers, element/code/preserved/
+  clamp/box limits, colors, chords of layout: row/col/
+  between/center/end, spacer, badge, list, icon and
+  positional-array rejection, bounded-work depths).
+- codex_markdown_render_checks (markdown_render_tests.rs
+  118: helpers, reply_colors submodule, links/file-links,
+  blockquote/list/heading/code/table rendering and
+  fallbacks, narrow-table link columns).
+- codex_keymap_chords_checks (keymap/chords_tests.rs 32:
+  binding/bindings/key_event, reserved/duplicate/alias
+  rejection, vim gg, matcher cancel/timeout, activity/
+  warning/cloud contexts; cfg unix/windows included).
+- codex_status_surface_preview_checks
+  (status_surface_previews.rs 29: preview helpers, live/
+  hardcoded/mixed/rate-limit/thread-usage snapshots,
+  hostname, truncation).
+- codex_live_palette_checks (live_palette_tests.rs 26:
+  9 byte consts, idle_escape submodule, PTY harness
+  helpers, Orca/refocus/editor-handoff/timeout scenarios).
+- codex_vim_register_checks (vim_register_tests.rs 23:
+  rich_composer plus yank/paste/delete/count/dot/undo
+  rich-payload scenarios).
+- codex_transcript_text_checks (transcript_view/
+  text_tests.rs 23: copy/selection/hit-testing, hyperlink
+  and RTL reflow, markdown/exec copy).
+
+Host effects are explicit ordered steps; guard order,
+wording, constants and asserted outcomes follow upstream.
+selftest +7 body checks.  Remaining residual by kind:
+fn 7,933, const 101, struct 59, enum 27, mod 48, type 8,
+static 17, trait 0 -- all inline-test declarations.
+ococ overlap registered only (mini/tui_input/tui_dialog/
+tui_message/tui_notty/permission shapes named in module
+headers); no replacement.  Only occx/lib/tui/ files
+changed; not committed, not pushed.

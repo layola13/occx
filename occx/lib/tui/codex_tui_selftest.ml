@@ -3900,6 +3900,44 @@ let () =
           (R.bezier
              [ (0.0, 0.0); (1.0, 1.0); (2.0, 1.0); (3.0, 0.0) ])
         = 11);
+  check "body ui tree render checks"
+    (let module U = Codex_ui_tree_render_checks in
+     List.length U.all_cases = 116
+     && (U.exactly_fitting_halfwidth_voiced_katakana_is_visible ()).U.expect
+        = [ "ｶﾞ" ]
+     && (U.between_rounds_each_fractional_position_to_the_nearest_cell ())
+          .U.expect
+        = [ "A  B C  D E  F" ]);
+  check "body markdown render checks"
+    (let module M = Codex_markdown_render_checks in
+     List.length M.all_cases = 123
+     && (M.paragraph_multiple ()).M.expect
+        = [ "Paragraph 1"; ""; "Paragraph 2" ]
+     && (M.horizontal_rule_renders_em_dashes ()).M.expect
+        = [ "Before"; ""; "———"; ""; "After" ]);
+  check "body keymap chords checks"
+    (let module K = Codex_keymap_chords_checks in
+     List.length K.all_scenarios = 32
+     && K.binding "ctrl-x" = "One(ctrl-x)"
+     && K.bindings [ "a"; "b" ] = "Many[a; b]");
+  check "body status surface preview checks"
+    (let module S = Codex_status_surface_preview_checks in
+     List.length S.all_scenarios = 23
+     && List.length (S.cache_rate_limit_snapshot ()).S.steps = 1);
+  check "body live palette checks"
+    (let module L = Codex_live_palette_checks in
+     List.length L.all_scenarios = 11
+     && L.status = "\x1b[?2031$p"
+     && L.draft_color [ ("x", "red"); ("λ", "blue") ]
+        = Some "blue"
+     && L.draft_color [ ("x", "red") ] = None);
+  check "body vim register checks"
+    (let module V = Codex_vim_register_checks in
+     List.length V.all_scenarios = 22
+     && V.skill_path = "/original/skill/SKILL.md");
+  check "body transcript text checks"
+    (let module T = Codex_transcript_text_checks in
+     List.length T.all_scenarios = 23);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

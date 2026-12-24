@@ -356,6 +356,13 @@
   codex_analytics_dashboard_plot_surface
   codex_analytics_dashboard_summary_surface
   codex_recap_empty_state_animation_surface
+  codex_ui_tree_render_checks
+  codex_markdown_render_checks
+  codex_keymap_chords_checks
+  codex_status_surface_preview_checks
+  codex_live_palette_checks
+  codex_vim_register_checks
+  codex_transcript_text_checks
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests
