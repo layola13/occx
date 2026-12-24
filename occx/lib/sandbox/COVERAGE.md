@@ -3604,3 +3604,82 @@ Root supply awaiting flip (integrator, not done here):
    legacy-landlock (verdicts 440/441/443/444).
 2. Managed-network context production (verdicts 27/105)
    stays network-proxy/core.
+
+## Differential fix round 10 + pass 11 acceptance (2026-12-24, T6 sandbox line)
+Baseline fc540bd5 (integrator root 4eb5cbd9 consumed the round-9
+supply); only occx/lib/sandbox/ touched. Pass 11 re-scan: 447
+registered surfaces (ids 1-447 contiguous, machine counted):
+consistent 289, version skew 4 (15/34/79/442), true-diff 4
+(443/444/446/447), blocked-live 28, blocked-platform 122.
+Verdicts 440/441/445 flipped consistent; deep scan registered
+446/447. Selftest 236 checks, all pass (full main.exe build timed
+out under concurrent tracks; 445 rests on the selftest
+shape check plus the four oracle shapes, pending root
+build re-verification).
+
+- Flip evidence (binary real-run vs oracle 0.164.0-alpha.9,
+  isolated CODEX_HOME): -P :workspace writes through with
+  marker 1, :danger-full-access marker empty, :read-only
+  denied, -P beats a conflicting -c sandbox_mode both ways;
+  --sandbox-state-json 19-case serde battery byte-identical
+  (wording + columns), disabled state writes with empty
+  marker, state cwd applies, disabled + disable-network
+  bails, sequence form accepted, managed network-enabled +
+  deny entry gives Permission denied with empty marker,
+  disable-network rewrite sets marker 1, external runs
+  read-only, readable-root under a minimal profile gives the
+  same bwrap execvp helper-invisible shape both sides.
+- 445 fixed in this partition: anyhow_io_error now renders
+  the io::Error Display shape "No such file or directory
+  (os error 2)" / "Not a directory (os error 20)" instead of
+  the Os Debug shape; oracle uses that shape for -C
+  nonexistent, -C <file>, missing program under a disabled
+  profile, and nonexistent state cwd.
+- Remaining true-diffs, all root/config consumption: 443
+  default_permissions effect missing for -c and config-file
+  sources, builtin and defined profiles (extends :workspace,
+  network enabled, -P defined with a default present), and
+  extends :danger-full-access passes occx load where the
+  oracle rejects it; 444 defined profile without
+  default_permissions still fails occx config load under -P
+  (empty [permissions] table now consistent both ways); 446
+  ambient config-file sandbox_mode is honored by occx where
+  upstream forces read-only unless sandbox_mode arrives as a
+  -c override or permission profiles are active; 447 sandbox
+  arm config semantic errors carry an extra "failed to load
+  configuration / Caused by:" wrapper in occx where the
+  oracle prints the bare Error line. Precedence probed:
+  -c default_permissions beats -c sandbox_mode in either
+  order, -c sandbox_mode beats config-file
+  default_permissions, config default_permissions beats
+  ambient sandbox_mode, -P beats -c default_permissions.
+- New sandbox-side supply in codex_debug_sandbox_command for
+  the root arm: select_sandbox_launch_source (state > -P >
+  -c default_permissions > -c sandbox_mode > config
+  default_permissions > forced read-only),
+  permissions_profiles_gate_error over the effective
+  selection (empty table and legacy selection do not trip
+  it), and permission_profile_launch over
+  defined_permission_profile records extracted by root from
+  the [permissions] table (extends chain with cycle /
+  undefined-parent / unsupported-built-in wording verbatim,
+  builtin parent entries, filesystem special/glob/scoped
+  entries, none -> deny, workspace_roots materialized as
+  cwd + roots, network enabled -> managed profile JSON the
+  helper accepts). ococ has no debug-sandbox equivalent;
+  overlap registered only.
+- Blocked recheck: platform 122 composition identical to
+  pass 10 (windows-sandbox-rs 48, network-proxy 23,
+  windows-sandbox-service 22, sandboxing 15, mxc-sandbox
+  10, uds 2, shell-command 1, utils 1), seatbelt/windows
+  OCCX-057/058 kept honest; live 28 id set identical.
+
+Root supply awaiting flip (integrator, not done here):
+1. Inject -P as a default_permissions cli override before
+   config load, then select the launch via
+   select_sandbox_launch_source and resolve the named
+   profile via permission_profile_launch with the extracted
+   [permissions] table (verdicts 443/444/446); render sandbox
+   arm config semantic errors bare (447).
+2. Managed-network context production (verdicts 27/105)
+   stays network-proxy/core.

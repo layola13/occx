@@ -236,7 +236,11 @@ let linux_helper_argv cmd =
       | _ -> Error "missing Linux sandbox executable")
 
 (* anyhow main Termination shape for a propagated io::Error
-   (spawn failure): Error: Os { code: N, kind: K, message: "..." } *)
+   (spawn failure): anyhow renders the io::Error Display, not
+   its Debug -- Error: No such file or directory (os error 2).
+   Pass 11 real-run vs oracle: -C nonexistent / -C <file> /
+   missing program under a disabled profile / nonexistent
+   state cwd all render this shape (verdict 445). *)
 let io_error_kind = function
   | Unix.ENOENT -> "NotFound"
   | Unix.EACCES | Unix.EPERM -> "PermissionDenied"
@@ -286,9 +290,8 @@ let unix_error_of_errno = function
   | _ -> Unix.EIO
 
 let anyhow_io_error (error : Unix.error) =
-  Printf.sprintf "Os { code: %d, kind: %s, message: %S }"
-    (errno_of_unix_error error) (io_error_kind error)
-    (Unix.error_message error)
+  Printf.sprintf "%s (os error %d)" (Unix.error_message error)
+    (errno_of_unix_error error)
 
 (* spawn_debug_sandbox_child + wait_and_exit: fork, chdir to the
    command cwd, exec with the resolved environment; a spawn
@@ -1635,3 +1638,315 @@ let apply_sandbox_state_rewrite launch ~readable_roots
           launch_profile_json = profile_json;
           launch_network_enabled =
             profile.launch_network_enabled && not disable_network } }
+
+(* ---- pass 11 supply: defined profiles + launch selection ----
+   Root consumed the pass 10 supply (4eb5cbd9): builtin -P and
+   --sandbox-state-json effects flipped (verdicts 440/441 pass
+   11 acceptance). Remaining true-diffs are the config-driven
+   paths root does not consume yet: 443 default_permissions
+   from -c / config file (builtin or defined) has no effect,
+   444 a defined [permissions.<name>] without
+   default_permissions fails occx config load before -P can
+   supply it, and new 446 an ambient sandbox_mode in the
+   config file is honored where upstream forces read-only
+   unless sandbox_mode arrives as a -c override or permission
+   profiles are active (debug_sandbox.rs
+   load_debug_sandbox_config: -P is pushed as a
+   default_permissions cli override before config load, then
+   config_uses_permission_profiles / legacy-override decide
+   the forced-read-only second pass). The pure layer below is
+   the sandbox-side supply for that consumption: launch-source
+   selection in upstream precedence, the profiles-without-
+   default gate over the effective selection (-P already
+   injected), and defined-profile resolution (extends chain,
+   builtin parents, filesystem entries, network, workspace
+   roots) into the managed profile JSON the helper accepts.
+   Root extracts the [permissions] table from effective config
+   into defined_permission_profile records; scoped filesystem
+   tables flatten to "<key>/<subpath>" keys. ococ has no
+   debug-sandbox equivalent (overlap registered only). *)
+
+type defined_permission_profile = {
+  profile_extends : string option;
+  (* (path-or-special, access) in config order; access is the
+     TOML spelling read/write/none (deny accepted). Special
+     keys: :root :minimal :workspace_roots :project_roots
+     :tmpdir :slash_tmp, optionally scoped ":workspace_roots/
+     <subpath>"; glob keys keep their pattern spelling. *)
+  profile_filesystem : (string * string) list;
+  profile_network_enabled : bool option;
+  (* Enabled workspace_roots entries only. *)
+  profile_workspace_roots : string list;
+}
+
+let empty_defined_permission_profile =
+  { profile_extends = None; profile_filesystem = [];
+    profile_network_enabled = None; profile_workspace_roots = [] }
+
+(* Launch-source precedence (debug_sandbox.rs): a sandbox
+   state wins outright; -P is injected as the
+   default_permissions override so it beats a config
+   default_permissions and any sandbox_mode; a -c
+   default_permissions beats a -c sandbox_mode override in
+   either order (pass 11 real-run), but a -c sandbox_mode
+   override beats a config-file default_permissions (config
+   :workspace + -c sandbox_mode='read-only' is denied, config
+   :read-only + -c sandbox_mode='workspace-write' writes);
+   a config-file default_permissions beats an ambient
+   config-file sandbox_mode; otherwise the forced
+   read-only default applies and an ambient config-file
+   sandbox_mode is ignored (verdict 446). *)
+type sandbox_launch_source =
+  | Launch_from_state
+  | Launch_from_profile_name of string
+  | Launch_from_default_permissions of string
+  | Launch_from_legacy_sandbox_mode_override
+  | Launch_forced_read_only
+
+let select_sandbox_launch_source ~state_present ~profile_name
+    ~cli_default_permissions ~config_default_permissions
+    ~cli_sandbox_mode_override =
+  if state_present then Launch_from_state
+  else
+    match profile_name with
+    | Some name -> Launch_from_profile_name name
+    | None -> (
+        match cli_default_permissions with
+        | Some name -> Launch_from_default_permissions name
+        | None ->
+            if cli_sandbox_mode_override then
+              Launch_from_legacy_sandbox_mode_override
+            else
+              match config_default_permissions with
+              | Some name -> Launch_from_default_permissions name
+              | None -> Launch_forced_read_only)
+
+(* The [permissions]-without-default gate (core config
+   mod.rs), evaluated over the effective selection: -P has
+   already been injected as default_permissions, so a defined
+   profile selected by -P does not trip it (verdict 444); an
+   empty [permissions] table defines no profiles and does not
+   trip it either (pass 11: empty table + -P nosuch is the
+   undefined-profile error, empty table alone runs); a legacy
+   sandbox_mode selection suppresses it. *)
+let permissions_profiles_gate_error ~defined_profile_count
+    ~effective_default_permissions ~legacy_sandbox_mode_selected =
+  if
+    defined_profile_count > 0
+    && effective_default_permissions = None
+    && not legacy_sandbox_mode_selected
+  then
+    Some
+      "config defines `[permissions]` profiles but does not set \
+       `default_permissions`"
+  else None
+
+(* Builtin parent filesystem entries (extensible_builtin_
+   parent_profile: :read-only and :workspace only;
+   :danger-full-access is not extensible). *)
+let builtin_parent_filesystem = function
+  | ":read-only" -> Some [ (":root", "read") ]
+  | ":workspace" ->
+      Some
+        [ (":root", "read"); (":workspace_roots", "write");
+          (":tmpdir", "write"); (":slash_tmp", "write") ]
+  | _ -> None
+
+let profile_entry_json ~cwd ~workspace_roots (key, access) =
+  let access = if access = "none" then "deny" else access in
+  let special kind =
+    Printf.sprintf
+      "{\"path\":{\"type\":\"special\",\"value\":{\"kind\":%S}},\
+       \"access\":%S}"
+      kind access
+  in
+  let path_entry path =
+    Printf.sprintf
+      "{\"path\":{\"type\":\"path\",\"path\":%S},\"access\":%S}" path
+      access
+  in
+  let scoped prefix =
+    if
+      String.length key > String.length prefix
+      && String.sub key 0 (String.length prefix) = prefix
+      && key.[String.length prefix] = '/'
+    then
+      Some
+        (String.sub key (String.length prefix + 1)
+           (String.length key - String.length prefix - 1))
+    else None
+  in
+  match key with
+  | ":root" -> [ special "root" ]
+  | ":minimal" -> [ special "minimal" ]
+  | ":tmpdir" -> [ special "tmpdir" ]
+  | ":slash_tmp" -> [ special "slash_tmp" ]
+  | ":workspace_roots" | ":project_roots" ->
+      (* Materialize project roots: cwd plus configured roots,
+         the with_materialized_project_roots step. *)
+      List.map path_entry (cwd :: workspace_roots)
+  | _ -> (
+      match scoped ":workspace_roots" with
+      | Some subpath ->
+          List.map
+            (fun root -> path_entry (root ^ "/" ^ subpath))
+            (cwd :: workspace_roots)
+      | None -> (
+          match scoped ":project_roots" with
+          | Some subpath ->
+              List.map
+                (fun root -> path_entry (root ^ "/" ^ subpath))
+                (cwd :: workspace_roots)
+          | None ->
+              if
+                String.contains key '*' || String.contains key '?'
+                || String.contains key '['
+              then
+                [ Printf.sprintf
+                    "{\"path\":{\"type\":\"glob_pattern\",\
+                     \"pattern\":%S},\"access\":%S}"
+                    key access ]
+              else
+                let path =
+                  if String.length key > 0 && key.[0] = '/' then key
+                  else cwd ^ "/" ^ key
+                in
+                [ path_entry path ]))
+
+(* Resolve a builtin or defined profile name to a launch.
+   [defined_profiles] is None when the effective config has
+   no [permissions] table, Some entries otherwise (possibly
+   empty). Errors are the upstream wordings verbatim
+   (permissions.rs / permissions_toml.rs resolution errors).
+   Child filesystem entries override parent entries with the
+   same key; child network/workspace-roots override when
+   present. A defined profile with no filesystem entries
+   compiles to a restricted profile with no entries (upstream
+   warns; the launch itself is that empty restricted set). *)
+let permission_profile_launch ~cwd ~defined_profiles name =
+  match builtin_permission_profile_launch ~cwd name with
+  | Some launch -> Ok launch
+  | None ->
+      if String.length name > 0 && name.[0] = ':' then
+        Error
+          (Printf.sprintf
+             "default_permissions refers to unknown built-in \
+              profile `%s`"
+             name)
+      else
+        match defined_profiles with
+        | None ->
+            Error "default_permissions requires a `[permissions]` table"
+        | Some profiles -> (
+            let rec resolve visited name =
+              if List.mem name visited then
+                let rec from_cycle = function
+                  | x :: xs when x = name -> x :: xs
+                  | _ :: xs -> from_cycle xs
+                  | [] -> []
+                in
+                Error
+                  (Printf.sprintf
+                     "permissions profile inheritance cycle \
+                      detected: %s"
+                     (String.concat " -> "
+                        (from_cycle visited @ [ name ])))
+              else
+                match List.assoc_opt name profiles with
+                | None ->
+                    if visited = [] then
+                      Error
+                        (Printf.sprintf
+                           "default_permissions refers to undefined \
+                            profile `%s`"
+                           name)
+                    else
+                      Error
+                        (Printf.sprintf
+                           "permissions profile `%s` extends \
+                            undefined profile `%s`"
+                           (List.hd (List.rev visited)) name)
+                | Some profile -> (
+                    match profile.profile_extends with
+                    | None -> Ok profile
+                    | Some parent -> (
+                        match builtin_parent_filesystem parent with
+                        | Some entries ->
+                            Ok
+                              { profile with
+                                profile_filesystem =
+                                  List.filter
+                                    (fun (key, _) ->
+                                      not
+                                        (List.mem_assoc key
+                                           profile.profile_filesystem))
+                                    entries
+                                  @ profile.profile_filesystem }
+                        | None ->
+                            if
+                              String.length parent > 0
+                              && parent.[0] = ':'
+                            then
+                              Error
+                                (Printf.sprintf
+                                   "permissions profile `%s` cannot \
+                                    extend unsupported built-in \
+                                    profile `%s`"
+                                   name parent)
+                            else
+                              match resolve (visited @ [ name ]) parent with
+                              | Error _ as e -> e
+                              | Ok parent_profile ->
+                                  let filesystem =
+                                    List.filter
+                                      (fun (key, _) ->
+                                        not
+                                          (List.mem_assoc key
+                                             profile.profile_filesystem))
+                                      parent_profile.profile_filesystem
+                                    @ profile.profile_filesystem
+                                  in
+                                  Ok
+                                    { profile_extends = None;
+                                      profile_filesystem = filesystem;
+                                      profile_network_enabled =
+                                        (match
+                                           profile.profile_network_enabled
+                                         with
+                                        | Some _ as v -> v
+                                        | None ->
+                                            parent_profile
+                                              .profile_network_enabled);
+                                      profile_workspace_roots =
+                                        (if
+                                           profile.profile_workspace_roots
+                                           <> []
+                                         then
+                                           profile.profile_workspace_roots
+                                         else
+                                           parent_profile
+                                             .profile_workspace_roots) }))
+            in
+            match resolve [] name with
+            | Error _ as e -> e
+            | Ok profile ->
+                let entries =
+                  List.concat_map
+                    (profile_entry_json ~cwd
+                       ~workspace_roots:profile.profile_workspace_roots)
+                    profile.profile_filesystem
+                in
+                let network_enabled =
+                  profile.profile_network_enabled = Some true
+                in
+                Ok
+                  { launch_enforcement = Managed;
+                    launch_profile_json =
+                      Printf.sprintf
+                        "{\"type\":\"managed\",\"file_system\":\
+                         {\"type\":\"restricted\",\"entries\":[%s]},\
+                         \"network\":%S}"
+                        (String.concat "," entries)
+                        (if network_enabled then "enabled"
+                         else "restricted");
+                    launch_network_enabled = network_enabled })

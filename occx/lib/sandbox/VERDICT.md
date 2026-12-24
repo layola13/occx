@@ -15,6 +15,59 @@
 - blocked-platform: 122
 - 合计: 445
 
+## 修复轮十 + 第十一遍验收 (2026-12-24, T6 sandbox 线)
+
+基线 fc540bd5 (root 4eb5cbd9 已消费轮九供给), 只动
+occx/lib/sandbox/。本线 447 条 (id 1-447 连续, 机器计数):
+一致 289 / 版本漂移 4 (15/34/79/442) / 真不同 4
+(443/444/446/447) / blocked-live 28 / blocked-platform 122。
+440/441/445 翻转一致, 深扫新增登记 446/447。selftest 236
+检查全过 (235+1 新增供给检查; main.exe 全量构建因八线
+并发超时未完成, 445 以 selftest 形状检查 + oracle 四形
+对照为据, 待 root 构建复验)。隔离 CODEX_HOME 真跑
+oracle 0.164.0-alpha.9 对照 (bwrap/seccomp 默认面同轮九)。
+
+- 440 -P 翻转: :workspace 写通 marker=1, :danger-full-access
+  marker 空写通, :read-only 写拒绝; -P :read-only + -c
+  sandbox_mode=workspace-write 两边拒绝, -P :workspace +
+  -c read-only 两边写通 (注入 override 胜 legacy)。
+- 441 state-json 翻转: 19 例 serde 错误电池逐字相同;
+  disabled/managed-deny/external/readable-root (minimal 面
+  两边同 bwrap execvp helper 不可见形)/disable-network
+  改写/state cwd/序列形均与 oracle 一致。
+- 445 本线修复翻转: anyhow_io_error 由 Os Debug 形改
+  Display 形 (os error N), -C 不存在/文件、disabled 缺失
+  程序、state cwd 不存在四形与 oracle 同。
+- 443 扩围未翻转: default_permissions 无论 -c 还是
+  config-file、builtin 还是 defined (extends :workspace、
+  network enabled、-P defined) occx 均无果; extends
+  :danger-full-access occx 放行 oracle 拒绝。优先级对拍:
+  -c default_permissions 胜 -c sandbox_mode (两序皆然),
+  -c sandbox_mode 胜 config-file default_permissions,
+  config default_permissions 胜 ambient sandbox_mode。
+- 444 部分: 空表已一致; defined 无 default + -P 仍 load
+  门拦截 (root 未把 -P 注入为 default_permissions override
+  再 load)。446 ambient sandbox_mode 被 occx 照用,
+  oracle 强制 read-only。447 config 语义错误 occx 多
+  failed-to-load/Caused-by 包裹层。
+- 本线供给 (codex_debug_sandbox_command 新增, 供 root):
+  select_sandbox_launch_source (state > -P > -c
+  default_permissions > -c sandbox_mode > config
+  default_permissions > forced read-only),
+  permissions_profiles_gate_error (effective 选择判定,
+  空表/legacy 不触发), permission_profile_launch +
+  defined_permission_profile (extends 链/cycle/undefined
+  parent/unsupported builtin 措辞逐字, builtin 父条目,
+  filesystem special/glob/scoped 条目, none->deny,
+  workspace_roots 物化 cwd+roots, network enabled ->
+  managed JSON)。ococ 无 debug-sandbox 重叠, 只登记。
+- 第十一遍 blocked 复核: platform 122 构成与第十遍逐项
+  相同 (windows-sandbox-rs 48 / network-proxy 23 /
+  windows-sandbox-service 22 / sandboxing 15 /
+  mxc-sandbox 10 / uds 2 / shell-command 1 / utils 1),
+  机器计数复核, seatbelt/windows OCCX-057/058 保留不冒充;
+  live 28 id 集不变。
+
 ## 修复轮九 + 第十遍验收 (2026-12-24, T6 sandbox 线)
 
 基线 30d23212 (root 84f42475 已落地 -P/state-json 验证消费),
@@ -986,9 +1039,11 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 437 | bwrap warning wsl1 probe failure markers | sandboxing/src/bwrap.rs | codex_windows_setup_diagnostics | 一致 | 源码 planner 对照 + 系统 bwrap 0.9.0 真跑(ro-bind 写拒绝/bind 写通)；proc fallback 与上游一致 |
 | 438 | execpolicy migration marker strip banned allow | execpolicy/src/sandbox_migration.rs | codex_windows_setup_diagnostics | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 439 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_windows_setup_diagnostics | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
-| 440 | debug-sandbox -P permission-profile consumption | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十遍翻转验收部分通过: 名称验证翻转 (nonexistent/:bogus/''/别名两边同措辞 exit 1), 效应未翻转 (-P :workspace/:danger-full-access occx 仍 read-only 写拒绝 marker=1, oracle 写通/marker 空); root 84f42475 只验证, sandbox 供给 builtin_permission_profile_launch 待 root 消费 |
-| 441 | debug-sandbox sandbox-state-json consumption | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十遍翻转验收部分通过: {} 同措辞 exit 1, not-json/[]/"x"/123 措辞列号不同, 缺 sandboxCwd/bogus profile/类型错误/duplicate occx 放行直跑, 有效 disabled/managed state 效应未应用 (仍 read-only, cwd 不变, deny 不生效); sandbox 供给 parse_sandbox_state_json + apply_sandbox_state_rewrite 待 root 消费 |
+| 440 | debug-sandbox -P permission-profile consumption | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 一致 | 第十一遍翻转: root 4eb5cbd9 消费供给后 -P :workspace 写通 marker=1、:danger-full-access marker 空写通、:read-only 写拒绝、-P 与 -c sandbox_mode 冲突时 -P 胜, 与 oracle 逐项一致; defined profile 的 -P 效应归 443/444 |
+| 441 | debug-sandbox sandbox-state-json consumption | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 一致 | 第十一遍翻转: 19 例 serde 电池 (not-json/{}/[]/"x"/123/null/未知字段/duplicate/缺 cwd/bogus type/类型错误列号) 两边逐字相同 exit 1; disabled 写通 marker 空、state cwd=/tmp、disabled+disable-network bail、序列形接受、managed network=enabled+deny secret Permission denied marker 空、+disable-network marker=1、external read-only, 与 oracle 一致 |
 | 442 | debug-sandbox transparent-tcp flag presence | cli/src/lib.rs LinuxSandboxCommand | codex_debug_sandbox_command | 版本漂移 | 树 52baeae 有 --transparent-tcp (occx 接受并 bail requires managed network proxy exit 1), oracle 0.164.0-alpha.9 clap unexpected argument exit 2; occx 随树 |
-| 443 | debug-sandbox -c default_permissions profile effect | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十遍深扫: occx sandbox -c default_permissions=':workspace' 仍 read-only 写拒绝, oracle 写通 exit 0; config override 路径 profile 效应未消费 |
-| 444 | debug-sandbox defined profile config load gate | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十遍深扫: [permissions.myro] 无 default_permissions 时 occx -P myro config load 失败 exit 1 (does not set default_permissions), oracle -P 供给后正常运行; 空 [permissions] 表 occx requires-table vs oracle undefined profile |
-| 445 | debug-sandbox -C nonexistent cwd error wording | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十遍深扫: -C /nonexistent -P :read-only 两边 exit 1, oracle "No such file or directory (os error 2)" vs occx "Os { code: 2, kind: NotFound, ... }" anyhow Display/Debug 渲染差 |
+| 443 | debug-sandbox default_permissions/defined profile effect | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十一遍扩围: -c 与 config-file default_permissions (:workspace/:danger-full-access/defined myws extends :workspace/network enabled) occx 均忽略仍 read-only marker=1, oracle 写通/marker 按 profile; -P defined (有 default 时) occx 忽略; extends :danger-full-access occx 直跑 hello, oracle exit 1 unsupported built-in; sandbox 供给 permission_profile_launch + select_sandbox_launch_source 待 root 消费 |
+| 444 | debug-sandbox defined profile config load gate | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十一遍: 空 [permissions] 表已一致 (-P nosuch 两边 undefined profile, 无 -P 两边 hello); [permissions.myro/myws] 无 default 时 -P occx 仍 config load 失败 does-not-set exit 1, oracle -P 注入 default_permissions 后运行 (myws 写通; myro minimal-read 时 bwrap execvp helper 不可见 exit 1); sandbox 供给 permissions_profiles_gate_error (effective 选择上判定) 待 root 注入 -P 后消费 |
+| 445 | debug-sandbox spawn io error wording | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 一致 | 第十一遍本线修复: anyhow_io_error 改 io::Error Display 形 "No such file or directory (os error 2)"/"Not a directory (os error 20)"; -C 不存在/-C 文件/disabled 缺失程序/state cwd 不存在 oracle 均为此形 exit 1, occx 修复后同形 (selftest 期望同步) |
+| 446 | debug-sandbox ambient sandbox_mode ignored | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十一遍深扫新发现: config-file sandbox_mode=workspace-write/danger-full-access occx 照用 (写通/marker 空), oracle 强制 read-only (写拒绝/marker=1), 仅 -c sandbox_mode override 或 permission profiles 生效时才用 legacy; ambient+default_permissions=:read-only oracle 仍 read-only, occx 写通; 供给 select_sandbox_launch_source (forced read-only 臂) 待 root 消费 |
+| 447 | debug-sandbox config load error wrapping | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十一遍深扫新发现: sandbox 臂 config 语义错误 (default_permissions requires-table/unknown-builtin/defined 无 default/extends cycle/undefined parent) oracle 裸 "Error: <msg>" exit 1, occx "Error: failed to load configuration\n\nCaused by:\n    <msg>"; root/config 渲染消费待翻转 |

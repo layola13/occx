@@ -1644,8 +1644,8 @@ let () =
           (legacy_readonly_second_pass
              ~config_uses_permission_profiles:true ~cli_override_keys:[])
      && anyhow_io_error Unix.ENOENT
-        = "Os { code: 2, kind: NotFound, message: \"No such file or \
-           directory\" }");
+        = "No such file or directory (os error 2)"
+     && anyhow_io_error Unix.ENOTDIR = "Not a directory (os error 20)");
   check "debug sandbox disabled direct spawn exit + signal"
     (let open Codex_debug_sandbox_command in
      let base =
@@ -2012,6 +2012,121 @@ let () =
              && rewritten.state_profile.launch_profile_json
                 = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"path\",\"path\":\"/ws/secret\"},\"access\":\"read\"}]},\"network\":\"restricted\"}"
          | Error _ -> false));
+  check "pass11 defined profile + launch selection supply"
+    (let open Codex_debug_sandbox_command in
+     select_sandbox_launch_source ~state_present:true
+       ~profile_name:(Some ":workspace")
+       ~cli_default_permissions:None
+       ~config_default_permissions:(Some ":read-only")
+       ~cli_sandbox_mode_override:true
+     = Launch_from_state
+     && select_sandbox_launch_source ~state_present:false
+          ~profile_name:(Some "myws")
+          ~cli_default_permissions:None
+       ~config_default_permissions:(Some ":read-only")
+          ~cli_sandbox_mode_override:true
+        = Launch_from_profile_name "myws"
+     && select_sandbox_launch_source ~state_present:false
+          ~profile_name:None
+          ~cli_default_permissions:(Some ":workspace")
+          ~config_default_permissions:None
+          ~cli_sandbox_mode_override:true
+        = Launch_from_default_permissions ":workspace"
+     && select_sandbox_launch_source ~state_present:false
+          ~profile_name:None ~cli_default_permissions:None
+          ~config_default_permissions:(Some ":workspace")
+          ~cli_sandbox_mode_override:true
+        = Launch_from_legacy_sandbox_mode_override
+     && select_sandbox_launch_source ~state_present:false
+          ~profile_name:None ~cli_default_permissions:None
+          ~config_default_permissions:(Some ":workspace")
+          ~cli_sandbox_mode_override:false
+        = Launch_from_default_permissions ":workspace"
+     && select_sandbox_launch_source ~state_present:false
+          ~profile_name:None ~cli_default_permissions:None
+          ~config_default_permissions:None
+          ~cli_sandbox_mode_override:true
+        = Launch_from_legacy_sandbox_mode_override
+     && select_sandbox_launch_source ~state_present:false
+          ~profile_name:None ~cli_default_permissions:None
+          ~config_default_permissions:None
+          ~cli_sandbox_mode_override:false
+        = Launch_forced_read_only
+     && permissions_profiles_gate_error ~defined_profile_count:1
+          ~effective_default_permissions:(Some "myws")
+          ~legacy_sandbox_mode_selected:false
+        = None
+     && permissions_profiles_gate_error ~defined_profile_count:1
+          ~effective_default_permissions:None
+          ~legacy_sandbox_mode_selected:false
+        = Some
+            "config defines `[permissions]` profiles but does not \
+             set `default_permissions`"
+     && permissions_profiles_gate_error ~defined_profile_count:0
+          ~effective_default_permissions:None
+          ~legacy_sandbox_mode_selected:false
+        = None
+     && (match
+           permission_profile_launch ~cwd:"/ws"
+             ~defined_profiles:
+               (Some
+                  [ ( "myws",
+                      { empty_defined_permission_profile with
+                        profile_extends = Some ":workspace" } );
+                    ( "myro",
+                      { empty_defined_permission_profile with
+                        profile_filesystem = [ (":minimal", "read") ] } );
+                    ( "net",
+                      { empty_defined_permission_profile with
+                        profile_extends = Some "myws";
+                        profile_filesystem =
+                          [ ("/ws/secret.txt", "none") ];
+                        profile_network_enabled = Some true } ) ])
+             "myws"
+         with
+         | Ok launch ->
+             launch.launch_enforcement = Managed
+             && not launch.launch_network_enabled
+             && launch.launch_profile_json
+                = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"path\",\"path\":\"/ws\"},\"access\":\"write\"},{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"tmpdir\"}},\"access\":\"write\"},{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"slash_tmp\"}},\"access\":\"write\"}]},\"network\":\"restricted\"}"
+         | Error _ -> false)
+     && (match
+           permission_profile_launch ~cwd:"/ws"
+             ~defined_profiles:
+               (Some
+                  [ ( "net",
+                      { empty_defined_permission_profile with
+                        profile_filesystem =
+                          [ (":root", "read");
+                            ("/ws/secret.txt", "none") ];
+                        profile_network_enabled = Some true } ) ])
+             "net"
+         with
+         | Ok launch ->
+             launch.launch_network_enabled
+             && launch.launch_profile_json
+                = "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\"access\":\"read\"},{\"path\":{\"type\":\"path\",\"path\":\"/ws/secret.txt\"},\"access\":\"deny\"}]},\"network\":\"enabled\"}"
+         | Error _ -> false)
+     && permission_profile_launch ~cwd:"/ws" ~defined_profiles:None
+          "nosuch"
+        = Error "default_permissions requires a `[permissions]` table"
+     && permission_profile_launch ~cwd:"/ws"
+          ~defined_profiles:(Some []) "nosuch"
+        = Error
+            "default_permissions refers to undefined profile `nosuch`"
+     && permission_profile_launch ~cwd:"/ws"
+          ~defined_profiles:
+            (Some
+               [ ( "a",
+                   { empty_defined_permission_profile with
+                     profile_extends = Some "b" } );
+                 ( "b",
+                   { empty_defined_permission_profile with
+                     profile_extends = Some "a" } ) ])
+          "a"
+        = Error
+            "permissions profile inheritance cycle detected: a -> b \
+             -> a");
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
