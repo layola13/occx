@@ -1865,112 +1865,132 @@ let run_login (m : Clap.matches) =
 
 let run_sandbox (m : Clap.matches) =
   run_driver m;
-  (* Root consumption of the sandbox decision supply (pass 9
-     new differences 440/441): -P profile resolution and
-     --sandbox-state-json validation error before launch,
-     upstream debug_sandbox.rs order. *)
-  (match Clap.get_one m "sandbox_state_json" with
-  | None -> ()
-  | Some raw -> (
-      match J.of_string raw with
-      | Error err ->
-          prerr_endline
-            ("Error: invalid --sandbox-state-json value: " ^ err);
-          exit 1
-      | Ok (J.Obj fields) ->
-          if not (List.mem_assoc "permissionProfile" fields) then begin
-            prerr_endline
-              "Error: invalid --sandbox-state-json value: missing \
-               field `permissionProfile` at line 1 column 2";
-            exit 1
-          end
-      | Ok _ ->
-          prerr_endline
-            "Error: invalid --sandbox-state-json value: invalid \
-             type: expected struct SandboxState";
-          exit 1));
+  let module Debug = Codex_integration.Sandbox_debug_command in
+  (* Root consumption of the sandbox launch supply (pass 10
+     verdicts 440/441/443): state parse first (serde-shaped
+     errors, state cwd wins), then config load, then base
+     profile from state / -P builtin / config sandbox_mode,
+     readable-root + disable-network rewrite, disabled +
+     disable-network bail -- upstream debug_sandbox.rs order. *)
+  let state =
+    match Clap.get_one m "sandbox_state_json" with
+    | None -> None
+    | Some raw -> (
+        match Debug.parse_sandbox_state_json raw with
+        | Ok state -> Some state
+        | Error err ->
+            prerr_endline ("Error: " ^ err);
+            exit 1)
+  in
   let loaded = load_config m in
-  (match Clap.get_one m "permissions_profile" with
+  let profile_name = Clap.get_one m "permissions_profile" in
+  (match profile_name with
   | None -> ()
   | Some name ->
-      let builtins =
-        [ ":read-only"; ":workspace"; ":danger-full-access" ]
+      let defined_profiles =
+        match Toml.get "permissions" loaded.result.Loader.effective with
+        | Some (Toml.Table entries) ->
+            Some (List.map fst entries)
+        | _ -> None
       in
-      if List.mem name builtins then ()
-      else if String.length name > 0 && name.[0] = ':' then begin
-        prerr_endline
-          (Printf.sprintf
-             "Error: default_permissions refers to unknown \
-              built-in profile `%s`"
-             name);
-        exit 1
-      end
-      else
-        let profiles =
-          match Toml.get "permissions" loaded.result.Loader.effective with
-          | Some (Toml.Table entries) -> entries
-          | _ -> []
-        in
-        if profiles = [] then begin
-          prerr_endline
-            "Error: default_permissions requires a `[permissions]` \
-             table";
-          exit 1
-        end
-        else if not (List.mem_assoc name profiles) then begin
-          prerr_endline
-            (Printf.sprintf
-               "Error: default_permissions refers to undefined \
-                profile `%s`"
-               name);
-          exit 1
-        end);
+      match
+        Debug.permission_profile_name_error ~defined_profiles name
+      with
+      | None -> ()
+      | Some err ->
+          prerr_endline ("Error: " ^ err);
+          exit 1);
   let config = config_of loaded in
-  let cwd = cwd_of m in
-  let command = Clap.get_positionals m "command" in
-  let mode =
-    Option.value config.sandbox_mode ~default:Cfg.Read_only
+  let cwd =
+    match state with
+    | Some state -> state.Debug.state_cwd
+    | None -> cwd_of m
   in
-  let module Debug = Codex_integration.Sandbox_debug_command in
+  let command = Clap.get_positionals m "command" in
+  let disable_network =
+    Clap.get_flag m "sandbox_state_disable_network"
+  in
+  let readable_roots =
+    Clap.get_all m "sandbox_state_readable_root"
+  in
   let ws =
     Option.value config.sandbox_workspace_write
       ~default:Cfg.default_sandbox_workspace_write
   in
-  let enforcement, profile_json, network_enabled =
-    match mode with
+  let config_launch =
+    match
+      Option.value config.sandbox_mode ~default:Cfg.Read_only
+    with
     | Cfg.Read_only ->
-        ( Debug.Managed,
-          "{\"type\":\"read-only\",\"network_access\":false}",
-          false )
+        { Debug.launch_enforcement = Debug.Managed;
+          launch_profile_json =
+            "{\"type\":\"read-only\",\"network_access\":false}";
+          launch_network_enabled = false }
     | Cfg.Workspace_write ->
         let roots =
           String.concat ","
             (List.map (Printf.sprintf "%S") (cwd :: ws.writable_roots))
         in
-        ( Debug.Managed,
-          Printf.sprintf
-            "{\"type\":\"workspace-write\",\"writable_roots\":[%s],\
-             \"network_access\":%b,\"exclude_tmpdir_env_var\":%b,\
-             \"exclude_slash_tmp\":%b}"
-            roots ws.network_access ws.exclude_tmpdir_env_var
-            ws.exclude_slash_tmp,
-          ws.network_access )
+        { Debug.launch_enforcement = Debug.Managed;
+          launch_profile_json =
+            Printf.sprintf
+              "{\"type\":\"workspace-write\",\"writable_roots\":[%s],\
+               \"network_access\":%b,\"exclude_tmpdir_env_var\":%b,\
+               \"exclude_slash_tmp\":%b}"
+              roots ws.network_access ws.exclude_tmpdir_env_var
+              ws.exclude_slash_tmp;
+          launch_network_enabled = ws.network_access }
     | Cfg.Danger_full_access ->
-        (Debug.Disabled, "{\"type\":\"danger-full-access\"}", true)
+        { Debug.launch_enforcement = Debug.Disabled;
+          launch_profile_json = "{\"type\":\"danger-full-access\"}";
+          launch_network_enabled = true }
   in
+  let launch =
+    match state with
+    | Some state ->
+        let state =
+          Debug.apply_sandbox_state_rewrite state ~readable_roots
+            ~disable_network
+        in
+        state.Debug.state_profile
+    | None -> (
+        match profile_name with
+        | Some name -> (
+            match Debug.builtin_permission_profile_launch ~cwd name with
+            | Some launch -> launch
+            | None -> config_launch)
+        | None -> config_launch)
+  in
+  if
+    launch.Debug.launch_enforcement = Debug.Disabled
+    && disable_network
+  then begin
+    prerr_endline
+      "Error: --sandbox-state-disable-network cannot be applied \
+       to a disabled permission profile";
+    exit 1
+  end;
   Debug.run_sandbox_arm ~os:"linux"
-    ~sandbox_state_disable_network:
-      (Clap.get_flag m "sandbox_state_disable_network")
+    ~sandbox_state_disable_network:disable_network
     {
-      Debug.sandbox_exe = Some Sys.executable_name;
+      Debug.sandbox_exe =
+        (match state with
+        | Some state -> (
+            match state.Debug.state_codex_linux_sandbox_exe with
+            | Some exe -> Some exe
+            | None -> Some Sys.executable_name)
+        | None -> Some Sys.executable_name);
       sandbox_policy_cwd = cwd;
       command_cwd = cwd;
-      permission_profile_json = profile_json;
-      enforcement;
-      network_enabled;
+      permission_profile_json = launch.Debug.launch_profile_json;
+      enforcement = launch.Debug.launch_enforcement;
+      network_enabled = launch.Debug.launch_network_enabled;
       env = [];
       transparent_tcp = Clap.get_flag m "transparent_tcp";
-      use_legacy_landlock = false;
+      use_legacy_landlock =
+        (match state with
+        | Some state -> state.Debug.state_use_legacy_landlock
+        | None -> false);
       managed_network_json = None;
       expected_cwd_identity = None;
       inherit_pid_namespace = false;
