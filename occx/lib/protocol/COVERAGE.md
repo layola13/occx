@@ -5916,3 +5916,65 @@ thread-history surface); nothing reused.
 
 Remaining shallow pins: 594 (rollout 167, state 243,
 app-server-protocol 184).
+
+## Completeness deepening round 15: app-server v2 wire surface
+## (2026-12-25)
+
+Shallow pins deepened: the first 50 Registered_semantics cases
+of app-server-protocol protocol/v2/tests.rs
+(managed_hooks_requirements through
+command_exec_params_round_trips_env_overrides_and_unsets) are
+now executable semantic 1:1 pins in
+codex_app_server_v2_surface_semantics (896 lines), run by
+codex_protocol_selfcheck (1064 -> 1115 checks incl. pin count,
+all green, dune -j 2, independent build dir under the round
+TMPDIR), and flipped to Already_pinned in
+codex_app_server_protocol_unit_test_registry
+(app-server-protocol Registered_semantics 184 -> 134; total
+Registered_semantics 594 -> 544). Modelled deltas pin their
+observable surface as in prior rounds: typed values as
+normalized camelCase wire JSON, core permission values as
+typed records over Codex_path_uri.path_uri, absolute-path
+fixtures as the native paths they construct, canonical JSON
+equality, absent-vs-null asserted where upstream serde skips
+or double-options distinguish (sectionId, section appearance,
+process-spawn limits, serviceTier).
+
+New production body: codex_app_server_v2_wire_codecs (1,547
+lines) transcribes the v2 wire shapes the tests exercise --
+managed-hooks requirements (Interrupt/PreModelRequest/
+PostModelRequest/SessionEnd defaults), older-server defaults
+(MCP oauth loginId, detect connectors, Turn itemsView=full,
+turns-list/resume itemsRevision, legacy Thread section/
+environments/originator), background-terminal foreign-path
+cwd rendering through LegacyAppPathString, ThreadSource scalar
+labels with core conversion, ApprovalsReviewer auto_review
+plus guardian_subagent alias, turns/items list params and
+pages (untagged opaque/anchor cursor with invalid-shape
+rejection, entry timestamps), thread resume params/response,
+thread-list cwd untagged filter and sectionId double-option,
+thread sections, collab agent state from core AgentStatus,
+external-agent-config migration items (MigrationDetails
+defaults, memory skip-empty), command/permissions approval
+params and responses (RequestPermissionProfile
+deny_unknown_fields rejects macos, GrantedPermissionProfile
+skip-none, scope default turn, strictAutoReview), the
+AdditionalFileSystemPermissions <-> core
+FileSystemPermissions conversions (legacy read/write roots
+branch, foreign drive/UNC legacy-compatible branch, canonical
+special/glob entries with globScanMaxDepth, NonZeroUsize zero
+rejection, current_working_directory alias to project_roots,
+relative-path localization InvalidInput, \\\\localhost\\share
+accepted), permission-profile id strings on thread
+start/resume/fork, turn/start and command/exec
+(BUILT_IN_PERMISSION_PROFILE_WORKSPACE = ":workspace"),
+empty-path-as-none on resume/fork, fs metadata/read/write/
+copy/create-directory params and responses, thread shell
+command, fs/changed, and command/exec + process/spawn params
+(streaming-flag skip-false, disableTimeout/disableOutputCap,
+env overrides/unsets, double-option limits). ococ overlap
+registered only (ococ has no codex app-server v2 wire
+surface); nothing reused.
+
+Remaining shallow pins: 544 (rollout 167, state 243,
+app-server-protocol 134, of which v2/tests.rs 117).
