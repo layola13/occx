@@ -160,7 +160,11 @@
   codex_code_mode_host_grpc_semantics
   codex_mcp_binding_catalog_auth_semantics
   codex_mcp_agent_plugin_trusted_semantics
-  codex_rmcp_client_surface_semantics)
+  codex_rmcp_client_surface_semantics
+  codex_core_tools_executed_calls_semantics
+  codex_core_tools_handler_lifecycle_semantics
+  codex_core_tools_sandbox_runtime_semantics
+  codex_unified_exec_process_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

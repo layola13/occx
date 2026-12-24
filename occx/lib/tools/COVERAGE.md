@@ -1,5 +1,40 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 4 (2026-12-24, tools line):
+core/tools + unified_exec + apply-patch/shell/tools tail
+registry-only shallow pins deepened to semantic 1:1
+bodies, 106 occurrences, remaining registry-only in
+scope 327 (433 - 106):
+- codex_core_tools_executed_calls_semantics.ml (719):
+  context 6, executed_tool_calls 12 (begin_turn provider
+  gates, exec_output_matches, invalidate_wire_inventory_loss,
+  record_accepted_result/record_tool_call,
+  finish_cell_recording, input_call_id/
+  is_matching_tool_output), request_metadata 5, seen_ids 5
+  (SipHash-1-3 bloom filter, history budgets),
+  connector_result_turn fixture, capture_delivery.
+- codex_core_tools_handler_lifecycle_semantics.ml (706):
+  into_guardian_request, code_mode 3, handlers apply_patch
+  intercept/prepare 3, dynamic 1, mcp 3, handlers/mod
+  permissions 4, tool_search get_or_build, lifecycle 4,
+  spec_plan 3, test_invocation fixture.
+- codex_core_tools_sandbox_runtime_semantics.ml (1,126):
+  network_approval 5 (handle_inline_policy_request full
+  decision sequence), committed_delta, runtimes/mod 5
+  (brokered snapshot env + maybe_wrap_shell_lc_with_snapshot
+  with override/proxy export builders), launch failure
+  events, sandboxing 8, broker proxy fixture.
+- codex_unified_exec_process_semantics.ml (717):
+  async_watcher 4, errors 2, publish_process, process 9
+  (sandbox-denial classification, from_spawned/
+  from_exec_server_started), process_manager 5 (env policy,
+  open_session x3, collect_one_shot_output), process
+  fixtures 2, stdin_approval 2, apply-patch 4,
+  parse_with_powershell_ast, for_each_schema_child_mut.
+Root-owned async/host effects are parameters; decision
+sequence and error wording are upstream-verbatim.
+Selftest +7 checks (1,394/1,394).
+
 Completeness deepening round 3 (2026-12-24, tools line):
 codex-mcp binding/catalog/auth + rmcp-client registry-only
 shallow pins deepened to semantic 1:1 bodies, 95 occurrences,

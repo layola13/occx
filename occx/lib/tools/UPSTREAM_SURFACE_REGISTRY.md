@@ -88,3 +88,9 @@ occurrences now have semantic bodies (codex-mcp
 binding/catalog/auth/agent-plugin/trusted-access 64,
 rmcp-client small modules 31); registry-only remaining:
 433 of the original 641 (113 round 2 + 95 round 3 deepened).
+
+Deepening round 4 (2026-12-24): 106 further registry-only
+occurrences now have semantic bodies (core/tools 75,
+core/unified_exec 25, apply-patch 4, shell-command 1,
+tools 1); registry-only remaining: 327 of the original
+641 (113 round 2 + 95 round 3 + 106 round 4 deepened).

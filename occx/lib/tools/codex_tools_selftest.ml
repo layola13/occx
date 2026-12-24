@@ -9928,6 +9928,270 @@ let () =
          | _ -> false))
 
 
+
+let () =
+  let module E =
+    Codex_tools.Codex_core_tools_executed_calls_semantics
+  in
+  let module H =
+    Codex_tools.Codex_core_tools_handler_lifecycle_semantics
+  in
+  let module S =
+    Codex_tools.Codex_core_tools_sandbox_runtime_semantics
+  in
+  let module U =
+    Codex_tools.Codex_unified_exec_process_semantics
+  in
+  check "r4 context single_id/hook_ids/from_text"
+    (let env id = { E.Context.environment_id = id } in
+     E.Context.single_id
+       (E.Context.Arguments [ ("a", env "e1"); ("b", env "e1") ])
+     = Some "e1"
+     && E.Context.single_id
+          (E.Context.Arguments [ ("a", env "e1"); ("b", env "e2") ])
+        = None
+     && E.Context.hook_ids
+          (E.Context.Arguments [ ("a", env "e1"); ("b", env "e2") ])
+        = [ "e1"; "e2" ]
+     && E.Context.hook_ids E.Context.All = []
+     && (E.Context.Function_tool_output.from_text "hi" (Some true))
+          .E.Context.Function_tool_output.body
+        = [ E.Context.Input_text "hi" ]
+     && (E.Context.Apply_patch_tool_output.from_text "x").text = "x");
+  check "r4 seen_ids bloom + history budgets"
+    (let tracker = E.Seen_ids.default () in
+     E.Seen_ids.observe_call_id tracker "call-1"
+     && not (E.Seen_ids.observe_call_id tracker "call-1")
+     && E.Seen_ids.observe_runtime_cell_id tracker "call-1"
+     && not
+          (E.Seen_ids.observe_call_id tracker
+             (String.make 1025 'x'))
+     && E.Seen_ids.history_ids_indexed tracker
+     && not
+          (E.Seen_ids.history_ids_indexed
+             (E.Seen_ids.unobserved_history ()))
+     && (let history =
+           E.Seen_ids.from_history
+             [
+               E.Seen_ids.Response_item
+                 {
+                   E.Seen_ids.call_id = Some "h1";
+                   exec_origin = Some "exec1";
+                 };
+               E.Seen_ids.Compacted
+                 (Some
+                    [
+                      {
+                        E.Seen_ids.call_id = Some "h2";
+                        exec_origin = None;
+                      };
+                    ]);
+             ]
+         in
+         E.Seen_ids.history_ids_indexed history
+         && not (E.Seen_ids.observe_call_id history "h2")));
+  check "r4 executed begin_turn gates + matching"
+    (let state : E.Executed_tool_calls.state =
+       {
+         body_turn = None;
+         seen_ids = E.Seen_ids.default ();
+         pending_wrapper_origins = [];
+         retained_calls = [];
+         cells = [];
+         invalidated_origins = [];
+       }
+     in
+     let self : E.Executed_tool_calls.t =
+       { captures_result_bodies_flag = true; state = Some state }
+     in
+     let input : E.Executed_tool_calls.begin_turn_input =
+       {
+         connector_tool_result_passthrough = true;
+         auth_manager_present = true;
+         include_internal_metadata = true;
+         is_amazon_bedrock = false;
+         is_gcp = false;
+         provider_uses_first_party_auth_path = true;
+         gateway_oauth_present = false;
+         provider_auth_manager_same = true;
+         query_params_nonempty = false;
+         headers = [ ("Version", Some "1"); ("openai-project", None) ];
+         owner = "o";
+         owner_is_current = true;
+         auth_mode = Some "Chatgpt";
+         base_url = None;
+         is_local_connector_result_gateway = (fun _ -> false);
+         turn_id = "t1";
+       }
+     in
+     E.Executed_tool_calls.is_result_body_provider_header
+       "X-OpenAI-Originator"
+     && E.Executed_tool_calls.captures_result_bodies self
+     && (match E.Executed_tool_calls.begin_turn self input with
+        | Some capture -> capture.turn_id = "t1"
+        | None -> false)
+     && E.Executed_tool_calls.result_body_turn self "t1" <> None
+     && E.Executed_tool_calls.begin_turn self
+          { input with headers = [ ("x-custom", Some "v") ] }
+        = None
+     && E.Executed_tool_calls.is_matching_tool_output
+          (E.Executed_tool_calls.Function_call { call_id = "c" })
+          (E.Executed_tool_calls.Function_call_output
+             { call_id = "c"; metadata = None })
+     && not
+          (E.Executed_tool_calls.is_matching_tool_output
+             (E.Executed_tool_calls.Custom_tool_call
+                { call_id = "c" })
+             (E.Executed_tool_calls.Function_call_output
+                { call_id = "c"; metadata = None })));
+  check "r4 guardian request + handler permissions"
+    ((match
+       H.Approvals.into_guardian_request
+         ~from_path_uri:(fun cwd _ -> Ok ("legacy:" ^ cwd))
+         (H.Approvals.Exec_command
+            {
+              id = "1";
+              environment_id = "e";
+              command = [ "ls" ];
+              cwd = "/tmp";
+              sandbox_permissions = "UseDefault";
+              additional_permissions = None;
+              justification = None;
+              tty = false;
+            })
+         None
+     with
+    | Error "missing exec command cwd convention" -> true
+    | _ -> false)
+    && (match
+          H.Handler_permissions
+          .normalize_and_validate_additional_permissions
+            ~additional_permissions_allowed:false
+            ~approval_policy:H.Handler_permissions.On_request
+            ~sandbox_permissions:
+              H.Handler_permissions.With_additional_permissions
+            ~additional_permissions:(Some "p")
+            ~permissions_preapproved:false
+            ~normalize_with_context:(fun p -> Ok p)
+            ~is_empty:(fun _ -> false)
+        with
+       | Error message -> contains message "disabled"
+       | Ok _ -> false)
+    && (let effective =
+          H.Handler_permissions.apply_granted_turn_permissions
+            ~sandbox_permissions:H.Handler_permissions.Use_default
+            ~additional_permissions:None
+            ~granted_permissions:(Some "grant")
+            ~merge_permission_profiles:(fun _ g -> g)
+            ~preapproved_permission_profile:(fun _ _ -> None)
+        in
+        effective.permissions_preapproved
+        && effective.sandbox_permissions
+           = H.Handler_permissions.With_additional_permissions));
+  check "r4 network approval + sandboxing gates"
+    (S.Sandboxing.sandbox_permissions_preserving_denied_reads
+       S.Runtimes.Require_escalated true
+     = S.Runtimes.Use_default
+     && S.Sandboxing.managed_network_for_sandbox_permissions
+          (Some "proxy") S.Runtimes.Require_escalated
+        = None
+     && S.Sandboxing.executor_windows_sandbox_selection
+          S.Sandboxing.Sandbox_windows_restricted_token
+          S.Sandboxing.Level_disabled ~cwd_is_windows:true
+        = S.Sandboxing.Selection_restricted_token
+     && S.Sandboxing.configured_windows_sandbox_selection
+          S.Sandboxing.Sandbox_windows_mxc
+          S.Sandboxing.Level_disabled ~cwd_is_windows:false
+        = S.Sandboxing.Selection_disabled
+     && (match
+           S.Sandboxing
+           .ensure_executor_can_escalate_with_denied_reads
+             ~is_remote:true
+             ~info:(fun () -> Ok (Some "linux", false))
+         with
+        | Error message -> contains message "cannot safely escalate"
+        | Ok () -> false));
+  check "r4 snapshot wrap + brokered env"
+    (let wrapped =
+       S.Runtimes.maybe_wrap_shell_lc_with_snapshot ~windows:false
+         ~snapshot_exists:(fun _ -> true)
+         ~detect_shell_type:(fun _ -> Some S.Runtimes.Bash)
+         ~proxy_env_keys:[] ~brokered_credential_env_keys:(fun _ -> [])
+         ~custom_ca_env_keys:[]
+         ~shell_exports_after_snapshot:(fun _ -> "")
+         [ "/bin/bash"; "-lc"; "echo hi" ]
+         ~session_shell_type:S.Runtimes.Bash
+         ~session_shell_path:"/bin/bash"
+         (Some "/tmp/snap.sh") ~explicit_env_overrides:[] []
+     in
+     List.length wrapped = 3
+     && List.nth wrapped 1 = "-c"
+     && contains (List.nth wrapped 2) "if . '/tmp/snap.sh'"
+     && contains (List.nth wrapped 2) "echo hi"
+     && S.Runtimes.maybe_wrap_shell_lc_with_snapshot ~windows:true
+          ~snapshot_exists:(fun _ -> true)
+          ~detect_shell_type:(fun _ -> None) ~proxy_env_keys:[]
+          ~brokered_credential_env_keys:(fun _ -> [])
+          ~custom_ca_env_keys:[]
+          ~shell_exports_after_snapshot:(fun _ -> "")
+          [ "/bin/bash"; "-lc"; "echo hi" ]
+          ~session_shell_type:S.Runtimes.Bash
+          ~session_shell_path:"/bin/bash" (Some "/tmp/snap.sh")
+          ~explicit_env_overrides:[] []
+        = [ "/bin/bash"; "-lc"; "echo hi" ]);
+  check "r4 unified exec errors + env policy + traversal"
+    (U.Errors.with_output_collection_metadata
+       (U.Errors.Sandbox_denied
+          {
+            message = "m";
+            output = "o";
+            original_token_count = None;
+            output_omitted_bytes = None;
+          })
+       42 (Some 7)
+     = U.Errors.Sandbox_denied
+         {
+           message = "m";
+           output = "o";
+           original_token_count = Some 42;
+           output_omitted_bytes = Some 7;
+         }
+     && (let policy =
+           U.Process_manager.exec_env_policy_from_shell_policy
+             {
+               inherit_ = "all";
+               ignore_default_excludes = false;
+               exclude = [ "FOO" ];
+               set =
+                 [
+                   ("codex_version", "1");
+                   ("KEEP", "2");
+                 ];
+               include_only = [];
+             }
+         in
+         policy.set = [ ("KEEP", "2") ]
+         && List.mem "CODEX_VERSION" policy.exclude)
+     && (let visited = ref [] in
+         U.Json_schema_traversal.for_each_schema_child_mut
+           [
+             ( "properties",
+               Json.Object [ ("a", Json.Int 1) ] );
+             ("items", Json.Int 2);
+             ("additionalProperties", Json.Bool false);
+             ("$defs", Json.Object [ ("d", Json.Int 3) ]);
+           ]
+           U.Json_schema_traversal.Include
+           (fun value -> visited := value :: !visited);
+         List.rev !visited = [ Json.Int 1; Json.Int 2; Json.Int 3 ])
+     && U.Apply_patch.into_contents
+          [
+            { U.Apply_patch.text = "a"; ending = Some "\n" };
+            { U.Apply_patch.text = "b"; ending = None };
+          ]
+        = "a\nb")
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
