@@ -807,16 +807,6 @@ let entries = [
     detail = "async fn notice_follows_threads_and_clears_on_account_change()" };
   { source = "src/chatwidget/user_messages.rs:101"; kind = "type"; name = "DispatchReceipt";
     detail = "pub(super) type DispatchReceipt = std::sync::Arc<std::sync::OnceLock<Option<String>>>" };
-  { source = "src/chatwidget/working_directory.rs:6"; kind = "const"; name = "CD_REQUIRES_IDLE";
-    detail = "const CD_REQUIRES_IDLE: &str = \"Changing directories requires an idle primary session without queued input.\"" };
-  { source = "src/chatwidget/working_directory.rs:9"; kind = "fn"; name = "background_terminal_message";
-    detail = "pub(crate) fn background_terminal_message(thread_id: ThreadId, process_id: Option<&str>) -> String" };
-  { source = "src/chatwidget/working_directory.rs:19"; kind = "fn"; name = "can_change_working_directory";
-    detail = "pub(crate) fn can_change_working_directory(&self, thread_id: ThreadId) -> bool" };
-  { source = "src/chatwidget/working_directory.rs:24"; kind = "fn"; name = "working_directory_blocker";
-    detail = "pub(crate) fn working_directory_blocker( &self, thread_id: ThreadId, idle_message: &str, ) -> Option<String>" };
-  { source = "src/chatwidget/working_directory.rs:50"; kind = "fn"; name = "request_working_directory_change";
-    detail = "pub(super) fn request_working_directory_change(&mut self, path: &str)" };
 ]
 
 let entry_count = List.length entries

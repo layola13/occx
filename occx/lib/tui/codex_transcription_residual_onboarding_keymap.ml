@@ -363,16 +363,6 @@ let entries = [
     detail = "fn mark_url_hyperlink_sanitizes_control_chars()" };
   { source = "src/onboarding/auth/activation_key_tests.rs:9"; kind = "fn"; name = "held_enter_requires_a_fresh_confirmation_to_save_a_prefilled_api_key";
     detail = "async fn held_enter_requires_a_fresh_confirmation_to_save_a_prefilled_api_key()" };
-  { source = "src/onboarding/auth/headless_chatgpt_login.rs:23"; kind = "fn"; name = "start_headless_chatgpt_login";
-    detail = "pub(super) fn start_headless_chatgpt_login(widget: &mut AuthModeWidget)" };
-  { source = "src/onboarding/auth/headless_chatgpt_login.rs:85"; kind = "fn"; name = "render_device_code_login";
-    detail = "pub(super) fn render_device_code_login( widget: &AuthModeWidget, area: Rect, buf: &mut Buffer, state: &ContinueWithDeviceCodeState, )" };
-  { source = "src/onboarding/auth/headless_chatgpt_login.rs:123"; kind = "fn"; name = "render_device_code_prompt";
-    detail = "pub(crate) fn render_device_code_prompt<'a>( area: Rect, buf: &mut Buffer, heading: Line<'a>, prompt: Option<(&'a str, &'a str)>, [open_link, enter_code]: [&str; 2], cancel: crate::key_hint::KeyBinding, )" };
-  { source = "src/onboarding/auth/headless_chatgpt_login.rs:178"; kind = "fn"; name = "set_device_code_state_for_active_attempt";
-    detail = "fn set_device_code_state_for_active_attempt( sign_in_state: &std::sync::Arc<std::sync::RwLock<SignInState>>, request_frame: &crate::tui::FrameRequester, request_id: &str, next_state: ContinueWithDeviceCodeState, ) -> boo" };
-  { source = "src/onboarding/auth/headless_chatgpt_login.rs:195"; kind = "fn"; name = "set_device_code_error_for_active_attempt";
-    detail = "fn set_device_code_error_for_active_attempt( sign_in_state: &std::sync::Arc<std::sync::RwLock<SignInState>>, request_frame: &crate::tui::FrameRequester, error: &std::sync::Arc<std::sync::RwLock<Option<String>>>, request_" };
   { source = "src/onboarding/auth/headless_chatgpt_login.rs:221"; kind = "fn"; name = "pending_device_code_state";
     detail = "fn pending_device_code_state(request_id: &str) -> Arc<RwLock<SignInState>>" };
   { source = "src/onboarding/auth/headless_chatgpt_login.rs:228"; kind = "fn"; name = "device_code_attempt_matches_only_for_matching_request_id";

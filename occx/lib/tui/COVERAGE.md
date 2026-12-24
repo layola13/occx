@@ -4998,3 +4998,155 @@ static 27, trait 2.  ococ overlap registered only
 (tui_input/tui_dialog/tui_message/mini shapes named in
 module headers); no replacement.  Only occx/lib/tui/
 files changed; not committed, not pushed.
+
+### Body-implementation round thirteen (tui line, 2026-12-24)
+
+Completeness deepening round twelve: 351 more registered
+declarations moved to semantic 1:1 bodies -- whole
+non-test bodies of the largest remaining main-path
+clusters (the 6/5/4-declaration files; chat_composer /
+resume_picker / textarea residual is inline tests only,
+and the frame_requester cfg(test) test_dummy stays
+registered); registry entries removed, residual
+9,611 -> 9,260 of 25,710 (12,060 name-present before +
+4,390 body + 9,260 residual).  New modules (semantic
+names, each <= 2000 lines, 4,272 lines total):
+
+- codex_gitdiff_npm_renderable_screenreader_inventory_sleep_surface
+  (get_git_diff.rs 6: 30s timeout, hooks/probe/untracked
+  argv, filter pattern, DiffCommands env/root splice;
+  npm_registry.rs 6: package URL, dist-tag/root-dist
+  readiness; render/renderable.rs 6: render_scrolled
+  default/forward/inset, RenderableItem, FlexChild,
+  RenderableExt; screen_reader.rs 6: 450ms detection,
+  animation default, probe plan, read_config, windows
+  module; statusline inventory 6: try_from tools errors,
+  page/global cursor guard, local_server stdio gate;
+  system_sleep/linux.rs 6: cleanup/retry bounds,
+  start_voice, suspend/resume, 3s bus_call, monitor).
+- codex_resize_history_preview_tile_job_analytics_surface
+  (resize_reflow_cap.rs 6: 1000/9001/3500/10000 caps,
+  auto/disabled/limit; thread_transcript/tools.rs 6:
+  historical fallback labels, shlex replay gate,
+  Command/McpHistory into_cell; tool_output.rs 6: 16KiB
+  preview bound, 3-line preview, omitted summary;
+  transcript_image/composer.rs 6: 6x3 tile, style/size/
+  make_tile; tui/job_control.rs 6: cursor/resume
+  pending, Resume/Prepared actions, JOB_RESUMED;
+  analytics/data.rs 5: groupings/labels, timeout
+  wording, compact/credit amounts).
+- codex_center_pins_usage_plugins_provider_ratelimit_surface
+  (agent_center/input.rs 5: rename accept/cancel/editor
+  ownership, hint policy, Shift-Tab sort cycle;
+  agents_overview_pins.rs 5: SharedPins, device file/
+  read, 60s recheck/10s retry; agents_overview_usage.rs
+  5: 60s refresh guards, backend-switch reset, finish
+  matching; plugin_mentions.rs 5: fetch plan,
+  eligibility, cloud/local mention summary, display
+  name; provider/editor.rs 5: form/layout, active
+  input, visible scroll; rate_limit_refresh.rs 5:
+  state/recovery/status, poll deadline, invalidate).
+- codex_picker_sidebar_buffer_threadopen_appinfo_account_surface
+  (session_picker.rs 5: reconcile, ready gate, backend
+  open, archive-parked resume, picker error;
+  sidebar_loading.rs 5: Flight/Openings, cycle gate/
+  footer, saved release; thread_event_buffer.rs 5:
+  4KiB coalesce/256KiB buffer caps, push/evict;
+  thread_open.rs 5: history error, restriction,
+  from_error/read/prepare; app_info.rs 5: orphan-rule
+  conversions; account.rs 5: SessionAccount, thread
+  account, local identity, auth/rate-limit reads).
+- codex_approval_options_mentions_picker_links_title_surface
+  (approval_events.rs 5: exec/patch events, effective
+  id/decisions incl. network/additional branches;
+  async_questions/options.rs 5: viewport paging, page
+  content, fully-seen, render plan; mentions candidate
+  5: tag width/type/filesystem, search result;
+  picker_option.rs 5: numbered row/list; selection row
+  links 5: hyperlink span, column/two-column/standard
+  wrap; title_setup.rs 5: preview item/separator/line,
+  all-or-nothing parse, picker setup).
+- codex_empty_goal_realtime_recourse_status_cd_surface
+  (empty_state_policy.rs 5: welcome models, dismiss
+  paths; goal_menu.rs 5: summary/edit/resume prompts,
+  cleared, edited status; realtime_settings.rs 5: back
+  item, audio settings, settings/voices/device picker;
+  safety_recourse/metadata.rs 5: wire structs, valid
+  text, lead/concern tables, suggestion gates;
+  status_surface_commands.rs 5: command struct, title/
+  status handlers, restore overrides, parse_item
+  ambiguity; working_directory.rs 5: idle message,
+  background terminal, blocker, change request).
+- codex_clipboard_dot_catalog_jpeg_copy_math_surface
+  (clipboard_paste.rs 5: 1GiB cap, register, format
+  labels, WSL script/path; dot/live.rs 5: topic,
+  activity from thread, AddedMessage payload, listen
+  commands; dot catalog 5: automation gate, personal
+  room, primary/page cursor, latest message; jpeg.rs 5:
+  scaled decode plan, Decoder/Plane, scan skip, pixel
+  YCbCr; markdown_copy.rs 5: SourceBlock, push_prose,
+  MarkdownImage, block/literal selection; math
+  structured.rs 5: annotation position/layout, compact
+  argument, display operator limits, structured
+  commands).
+- codex_stream_devicecode_lock_portal_header_shimmer_surface
+  (markdown_stream.rs 5: collector commit/committed/
+  pending/finalize; headless_chatgpt_login.rs 5: start,
+  banners/prompt, active-attempt state/error;
+  session_lock/linux.rs 5: login1 service/session,
+  unique graphical session, proxy, local X display;
+  sidebar_file/linux.rs 5: 120s chooser, monitoring/
+  portal/object/OpenURI constants; header.rs 5: status
+  header/reasoning line, from_summary, is_reasoning,
+  heading_text; summary_shimmer.rs 5: 600ms start,
+  sweep/interval/reveal/soft-edge constants).
+- codex_macos_replay_tmux_gap_frame_painting_surface
+  (system_sleep/macos.rs 5: SCDynamicStore FFI, Timebase,
+  notify_cancel/mach_timebase_info, monitor;
+  windows_replay.rs 5: 1024-byte OSC cap, paste markers,
+  response ranges, default colors; tmux.rs 5: 1s probe,
+  in-flight flag, sample_mouse preservation, options
+  format/read; composer_gap.rs 5: rendered hint, gap
+  content/fitting hint, copy feedback, render plan;
+  frame_requester.rs 4: frame_now, schedule_frame_in,
+  FrameScheduler, one-year deadline; plot/painting.rs
+  4: row_y, partial glyph, bar geometry, axis).
+- codex_summary_task_hints_preload_archived_cloudswitch_surface
+  (analytics/summary.rs 4: views, select/load/action;
+  task_panel.rs 4: metrics, task metric/rows/lines;
+  agent_center/hints.rs 4: list/filter/help/footer
+  hints; agents_overview_preload.rs 4: PreviewKey,
+  preload/bind/open preview; archived_thread.rs 4:
+  show/update/resume/cached read-only; cloud_switch_
+  wait.rs 4: clipboard handoff, progress, hint show/
+  clear).
+- codex_reactions_loaded_realtime_reconnect_safety_path_surface
+  (dots/reactions.rs 4: latest target, key handling,
+  start/finish; loaded_threads.rs 4: LoadedSubagent
+  Thread, spawn-tree walk, agent path/parent;
+  realtime_settings.rs 4: 15s voice timeout, request,
+  audio/voice persist; reconnect/replacement.rs 4:
+  clear overview, recover fork, install/register;
+  safety_buffering.rs 4: retry record/turn, branch
+  failure, fork point; path_actions.rs 4: file action,
+  desktop actions/key, scroll path).
+- codex_sidebar_verify_import_preview_provider_readstate_surface
+  (sidebar_input.rs 4: SidebarPress, PointerResult,
+  SidebarAction, handle input; user_verification_
+  requests.rs 4: pending/attempt, note/cancel;
+  external_agent_config.rs 4: detect/import/in-progress/
+  consume completion; windows_preview.rs 4: PreviewError
+  wording, WindowsPreview, can_start, read_pinned;
+  provider_selection.rs 4: explicit/client-override/
+  explicit-model/history provider; read_state.rs 4:
+  remember/freeze/viewed/acknowledge).
+
+Host effects are explicit state records, hooks and
+ordered effect lists; guard order, wording, constants
+and state transitions follow upstream.  selftest +12
+body checks.  Remaining residual by kind: fn 8,700,
+const 211, struct 188, enum 64, mod 51, type 21,
+static 24, trait 1.  ococ overlap registered only
+(tui_input/tui_dialog/tui_message/mini shapes named in
+module headers); no replacement.  Only occx/lib/tui/
+files changed; not committed, not pushed.

@@ -3493,6 +3493,137 @@ let () =
      && S.session_start_verb S.Fork_action = "fork"
      && S.reveal_duration_ms = 240
      && S.is_loading_history "LoadingOlder");
+  check "body gitdiff npm renderable screenreader inventory sleep surface"
+    (let module G =
+       Codex_gitdiff_npm_renderable_screenreader_inventory_sleep_surface
+     in
+     G.diff_command_timeout_secs = 30
+     && G.disable_hooks_config ~windows:true
+        = "core.hooksPath=NUL"
+     && G.package_url
+        = "https://registry.npmjs.org/@openai%2fcodex"
+     && G.detection_timeout_ms = 450
+     && G.local_server_eligible (Some `Null)
+     && G.linux_sleep_backoff 20 = 30);
+  check "body resize history preview tile job analytics surface"
+    (let module R =
+       Codex_resize_history_preview_tile_job_analytics_surface in
+     R.vscode_resize_reflow_max_rows = 1_000
+     && R.windows_terminal_resize_reflow_max_rows = 9_001
+     && R.max_preview_line_bytes = 16_384
+     && R.tile_width_cells = 6 && R.tile_height_cells = 3
+     && R.compact_amount 1_500.0 = "1.5K"
+     && R.credit_amount 2.5 = "2.50");
+  check "body center pins usage plugins provider ratelimit surface"
+    (let module C =
+       Codex_center_pins_usage_plugins_provider_ratelimit_surface
+     in
+     C.pin_recheck_secs = 60 && C.pin_retry_secs = 10
+     && C.overview_usage_refresh_interval_secs = 60
+     && C.plugin_is_eligible_for_mentions ~installed:true
+          ~enabled:true ~availability:"Available"
+     && not
+          (C.plugin_is_eligible_for_mentions ~installed:true
+             ~enabled:true ~availability:"DisabledByAdmin"));
+  check "body picker sidebar buffer threadopen appinfo account surface"
+    (let module P =
+       Codex_picker_sidebar_buffer_threadopen_appinfo_account_surface
+     in
+     P.max_coalesced_agent_message_delta_bytes = 4_096
+     && P.max_buffered_agent_message_delta_bytes = 262_144
+     && P.history_read_error "boom"
+        = "Failed to load chat history: boom"
+     && P.local_chatgpt_identity ~user:" u " ~workspace:"w"
+        = Some (" u ", "w"));
+  check "body approval options mentions picker links title surface"
+    (let module A =
+       Codex_approval_options_mentions_picker_links_title_surface
+     in
+     A.tag_width = 6
+     && A.mention_is_filesystem A.Mention_file
+     && A.default_available_decisions ~network_context:None
+          ~execpolicy_amendment:None ~network_amendments:None
+          ~additional_permissions:(Some "x")
+        = [ "Accept"; "Cancel" ]
+     && A.separator_from_previous "Status" (Some "Spinner")
+        = " "
+     && A.preview_item "Spinner" = None);
+  check "body empty goal realtime recourse status cd surface"
+    (let module E =
+       Codex_empty_goal_realtime_recourse_status_cd_surface in
+     E.edited_goal_status "BudgetLimited" = "Active"
+     && E.edited_goal_status "Paused" = "Paused"
+     && E.valid_text " x " ~max_chars:80
+     && not (E.valid_text "  " ~max_chars:80)
+     && E.cd_requires_idle
+        = "Changing directories requires an idle primary \
+           session without queued input.");
+  check "body clipboard dot catalog jpeg copy math surface"
+    (let module C = Codex_clipboard_dot_catalog_jpeg_copy_math_surface in
+     C.max_pasted_image_bytes = 1_073_741_824
+     && C.encoded_image_format_label C.Format_jpeg = "JPEG"
+     && C.dot_live_topic = "calpico-chatgpt-messaging"
+     && C.jpeg_get_pixel ~direct_rgb:true [ 1; 2; 3 ]
+        = (1, 2, 3)
+     && C.push_prose ~output:"PlainText" ~plain:"p"
+          ~markdown:(fun () -> "m")
+        = "p");
+  check "body stream devicecode lock portal header shimmer surface"
+    (let module S =
+       Codex_stream_devicecode_lock_portal_header_shimmer_surface
+     in
+     S.chooser_timeout_secs = 120
+     && S.portal_service = "org.freedesktop.portal.Desktop"
+     && S.local_x_display ":0.1" = Some 0
+     && S.local_x_display "unix/:2" = Some 2
+     && S.heading_text "**Working**" = Some "Working"
+     && S.shimmer_start_delay_ms = 600);
+  check "body macos replay tmux gap frame painting surface"
+    (let module M =
+       Codex_macos_replay_tmux_gap_frame_painting_surface in
+     M.max_terminal_color_response_bytes = 1_024
+     && M.paste_start = "\x1b[200~"
+     && M.tmux_probe_timeout_secs = 1
+     && M.mouse_capture_parse "off" = Some "Disabled"
+     && M.frame_scheduler_one_year_secs = 31_536_000
+     && M.plot_row_y ~direction:"Positive" ~baseline:5 ~row:0
+        = 4);
+  check "body summary task hints preload archived cloudswitch surface"
+    (let module S =
+       Codex_summary_task_hints_preload_archived_cloudswitch_surface
+     in
+     S.token_activity_views
+     = [ "Daily"; "Weekly"; "Cumulative" ]
+     && S.task_metrics
+        = [ "Weekly %"; "5-hour %"; "Balance credits" ]
+     && S.task_lines_geometry 200 = (111, 110)
+     && S.show_cached_read_only_thread_reason ~has_channel:true
+          ~archived:true ~external_writer:true
+        = Some "Archived");
+  check "body reactions loaded realtime reconnect safety path surface"
+    (let module R =
+       Codex_reactions_loaded_realtime_reconnect_safety_path_surface
+     in
+     R.voice_settings_timeout_secs = 15
+     && R.find_loaded_subagent_threads ~root:"root"
+          [ ("a", Some "root"); ("b", Some "a");
+            ("root", Some "a") ]
+        = [ "a"; "b" ]
+     && (match R.safety_retry_fork_point [ ("t", "Completed") ] "t" with
+         | Ok 0 -> true
+         | _ -> false));
+  check "body sidebar verify import preview provider readstate surface"
+    (let module S =
+       Codex_sidebar_verify_import_preview_provider_readstate_surface
+     in
+     S.preview_error_message S.Preview_too_large
+     = "File exceeds the 8 MiB preview limit"
+     && S.explicit_provider ~highest_layer:(Some "SessionFlags")
+          ~provider_id:"openai"
+        = Some "openai"
+     && S.consume_external_agent_config_import_completion
+          (Some "i1") "i1"
+        = (None, true));
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

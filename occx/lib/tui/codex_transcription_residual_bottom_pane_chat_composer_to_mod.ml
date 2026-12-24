@@ -689,16 +689,6 @@ let entries = [
     detail = "fn text_fields_cannot_accept_through_ambiguous_control_bindings()" };
   { source = "src/bottom_pane/memories_settings_view_tests.rs:6"; kind = "fn"; name = "reset_confirmation_keeps_both_choices_at_wrap_boundary";
     detail = "fn reset_confirmation_keeps_both_choices_at_wrap_boundary()" };
-  { source = "src/bottom_pane/mentions_v2/candidate.rs:9"; kind = "const"; name = "TAG_WIDTH";
-    detail = "const TAG_WIDTH: usize = \"Plugin\".len()" };
-  { source = "src/bottom_pane/mentions_v2/candidate.rs:24"; kind = "enum"; name = "MentionType";
-    detail = "pub(super) enum MentionType { Plugin, Skill, Task, File, Directory }" };
-  { source = "src/bottom_pane/mentions_v2/candidate.rs:33"; kind = "fn"; name = "is_filesystem";
-    detail = "pub(super) fn is_filesystem(self) -> bool" };
-  { source = "src/bottom_pane/mentions_v2/candidate.rs:70"; kind = "struct"; name = "SearchResult";
-    detail = "pub(super) struct SearchResult { display_name, description, mention_type, label_style, selection, match_indices, score }" };
-  { source = "src/bottom_pane/mentions_v2/candidate.rs:81"; kind = "fn"; name = "to_result";
-    detail = "pub(super) fn to_result(&self, match_indices: Option<Vec<usize>>, score: i32) -> SearchResult" };
   { source = "src/bottom_pane/mentions_v2/filter.rs:13"; kind = "fn"; name = "filtered_candidates";
     detail = "pub(super) fn filtered_candidates( candidates: &[Candidate], file_matches: &[FileMatch], query: &str, search_mode: SearchMode, show_file_matches: bool, ) -> Vec<SearchResult>" };
   { source = "src/bottom_pane/mentions_v2/filter.rs:50"; kind = "fn"; name = "best_tool_match";

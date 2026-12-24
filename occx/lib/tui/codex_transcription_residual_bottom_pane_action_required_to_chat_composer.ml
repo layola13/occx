@@ -165,16 +165,6 @@ let entries = [
     detail = "fn enter_sets_last_selected_index_without_dismissing()" };
   { source = "src/bottom_pane/approval_overlay/clipping_tests.rs:8"; kind = "fn"; name = "clipped_exec_approval_opens_the_complete_command";
     detail = "fn clipped_exec_approval_opens_the_complete_command()" };
-  { source = "src/bottom_pane/async_questions/options.rs:11"; kind = "struct"; name = "OptionViewport";
-    detail = "pub(super) struct OptionViewport { area, offset, total, visible, selected, selected_start, seen_end, selected_height, horizontally_clipped }" };
-  { source = "src/bottom_pane/async_questions/options.rs:24"; kind = "fn"; name = "selected_page";
-    detail = "pub(super) fn selected_page(&self, down: bool) -> Option<isize>" };
-  { source = "src/bottom_pane/async_questions/options.rs:49"; kind = "fn"; name = "page_content";
-    detail = "pub(super) fn page_content(&mut self, key: super::KeyEvent) -> bool" };
-  { source = "src/bottom_pane/async_questions/options.rs:71"; kind = "fn"; name = "option_fully_seen";
-    detail = "pub(super) fn option_fully_seen(&self, index: usize) -> bool" };
-  { source = "src/bottom_pane/async_questions/options.rs:81"; kind = "fn"; name = "render_scrollable_options";
-    detail = "pub(super) fn render_scrollable_options( &self, area: Rect, buf: &mut Buffer, lines: &[Vec<HyperlinkLine>], )" };
   { source = "src/bottom_pane/async_questions/render.rs:199"; kind = "fn"; name = "option_tip";
     detail = "pub(super) fn option_tip(&self) -> Span<'static>" };
   { source = "src/bottom_pane/async_questions/state_tests.rs:31"; kind = "fn"; name = "completed_requests_keep_large_pastes_and_confirmed_choices_but_drop_untouched_requests";
