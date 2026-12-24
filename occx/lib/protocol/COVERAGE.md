@@ -7286,3 +7286,93 @@ by a /nonexistent-xyz directory earlier pins create; 1 pin
 using a non-experimental type name; 1 real deviation, the
 validate_agent_name charset arm above) — fixed and rerun
 green in full.
+
+## Round 30 — variant name / variant wire-name layer (2026-12-25)
+
+Census layer: enum variant names and their serde wire names,
+the first next layer registered in rounds 28-29.  Method:
+upstream codex 52baeae, owned crates protocol / history /
+rollout / state / app-server-protocol / prompts + the named
+utils subcrates; non-test .rs (not tests/, *_tests.rs,
+tests.rs; #[cfg(test)] stripped).  Totals: 529 enums, 2,069
+variants (1,311 unit, 336 tuple, 422 struct; protocol 1,103,
+app-server-protocol 731, state 90, rollout 61, history 52,
+utils/path-uri 26, prompts 4, utils/model-facing-id 2).
+Absent at round start (b518119a; serde snake_case spelling --
+underscore before every non-initial uppercase, so OAuth ->
+o_auth -- nowhere as an identifier in occx/lib/protocol):
+258 occurrences, 226 unique spellings, 122 enums (protocol
+96, app-server-protocol 119, state 17, rollout 6, history 2,
+utils/path-uri 16, utils/model-facing-id 2).  Absent is an
+upper bound: most bodies already existed under prefixed
+constructors (Plan_prolite, Mcp_auth_oauth) or Capitalized
+constructors (Prefer_structured, Keep_all, No_card).  Every
+absent occurrence now has an exact-name home:
+
+- `codex_variant_name_surface.ml` (1,363 lines, 10 pins):
+  serde rename_all engine transcribed 1:1 (snake/kebab insert
+  before every non-initial uppercase; camelCase lowercases
+  only the first character, OAuth -> oAuth, VSCode -> vSCode;
+  lowercase/UPPERCASE/PascalCase/SCREAMING forms), one
+  submodule per owning enum (122) with each absent variant
+  bound under its exact snake spelling to a descriptor
+  (upstream variant, wire name, rename rule or explicit
+  rename, payload kind, ordinal, serde/untagged flags); pins
+  check all 258 descriptors against the rename engine.
+  Production bodies for the wire gaps below:
+  AwsCredentialType and TurnSettingsUpdateStatus camelCase
+  codecs (+ core-outcome projection, Rejected has no v2
+  status), InitialHistory externally-tagged JSON (unit
+  variants bare strings, Resumed/Forked single-key objects,
+  history_revision serde(skip), rollout_path null), and
+  RetainedContextOrder externally-tagged u64 shapes.
+- `codex_variant_wire_census.ml` (1,133 lines, 3 pins):
+  per-crate census, layer totals, 258-entry absent registry
+  with home module, registry/descriptor agreement.
+
+Wire audit: of 1,455 serde-derived non-untagged variants, 34
+wire names occurred nowhere as a quoted string in occx.
+Triage: ThreadSource (10) and ContentItemNamespace (5) are
+serde from/into String -- plain-string bodies already exact;
+CodexErrorDetails::APISpendLimitExceeded is a strum
+discriminant (serde form a_p_i_spend_limit_exceeded, strum
+analytics form api_spend_limit_exceeded already bodied).
+The remaining 18 were real gaps/deviations, fixed in
+production bodies:
+
+- McpAuthStatus::OAuth core wire was "oauth"; serde
+  snake_case gives "o_auth" (v2 camelCase "oAuth" was already
+  right).  Fixed in codex_event_payloads, with
+  mcp_auth_status_of_string and serde unknown-variant wording.
+- SandboxType had only metric tags; camelCase wire codec
+  added.  SandboxOverride had no type at all (is_no_override
+  compared against the invented string "no_override"); typed
+  with default, is_no_override and camelCase codec.  Both in
+  codex_items.
+- AsyncClassifierMode was an opaque J.t field in
+  GuardianV2ModelConfig; now typed (snapshot/conversation,
+  default conversation) in codex_openai_models.
+- RolloutImageMode wire codec (inline/blob_references,
+  default inline) in codex_rollout_recorder.
+- AwsCredentialType accessKeys, TurnSettingsUpdateStatus
+  targetUnavailable, InitialHistory and RetainedContextOrder
+  shapes as above.
+
+ococ overlap registered only; nothing reused.
+
+Remaining: absent variant-name surface 0 (258/258 homed);
+absent pub-name 0; absent private decl/fn 0; shallow pins 0.
+Next layers not yet censused: per-struct field-type tables,
+per-type derive sets, cfg-arm body differences (77 platform
+cfgs), and the field-name layer sized in round 29 (245
+absent occurrences / 193 unique, still containing
+fn-parameter false positives).
+
+Selftest round 30: `TMPDIR=~/workspace/.tmp-cache dune build
+-j 2 --build-dir ~/workspace/.tmp-cache/build-protocol30
+occx/lib/protocol/codex_protocol_selfcheck.exe` clean (separate
+build dir: the shared _build was locked by another track;
+default /tmp tmpfs was full, so the run used
+TMPDIR=~/workspace/.tmp-cache/run-protocol30).  Full protocol
+selfcheck run (not a subset): 1,861 ok, 0 FAIL, "all
+self-checks passed" (+15 over round 29's 1,846).

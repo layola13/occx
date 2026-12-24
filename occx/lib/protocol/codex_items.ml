@@ -548,6 +548,62 @@ let sandbox_type_metric_tag = function
   | Sandbox_windows_restricted_token -> "windows_sandbox"
   | Sandbox_windows_mxc -> "windows_mxc"
 
+(* SandboxType serde rename_all = "camelCase" (sandbox.rs; round 30
+   variant wire census: only the metric tags were bodied). *)
+let sandbox_type_to_wire = function
+  | Sandbox_none -> "none"
+  | Sandbox_macos_seatbelt -> "macosSeatbelt"
+  | Sandbox_linux_seccomp -> "linuxSeccomp"
+  | Sandbox_windows_restricted_token -> "windowsRestrictedToken"
+  | Sandbox_windows_mxc -> "windowsMxc"
+
+let sandbox_type_of_wire = function
+  | "none" -> Ok Sandbox_none
+  | "macosSeatbelt" -> Ok Sandbox_macos_seatbelt
+  | "linuxSeccomp" -> Ok Sandbox_linux_seccomp
+  | "windowsRestrictedToken" -> Ok Sandbox_windows_restricted_token
+  | "windowsMxc" -> Ok Sandbox_windows_mxc
+  | other ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected one of `none`, \
+            `macosSeatbelt`, `linuxSeccomp`, \
+            `windowsRestrictedToken`, `windowsMxc`"
+           other)
+
+(* SandboxOverride (sandbox.rs, camelCase, default NoOverride):
+   controller decision overriding normal sandbox selection. *)
+type sandbox_override =
+  | Override_none
+  | Override_escalated_with_restrictions
+  | Override_bypass_first_attempt
+
+let sandbox_override_default = Override_none
+
+let sandbox_override_is_no_override = function
+  | Override_none -> true
+  | Override_escalated_with_restrictions | Override_bypass_first_attempt ->
+      false
+
+let sandbox_override_to_wire = function
+  | Override_none -> "noOverride"
+  | Override_escalated_with_restrictions ->
+      "escalatedSandboxWithRestrictions"
+  | Override_bypass_first_attempt -> "bypassSandboxFirstAttempt"
+
+let sandbox_override_of_wire = function
+  | "noOverride" -> Ok Override_none
+  | "escalatedSandboxWithRestrictions" ->
+      Ok Override_escalated_with_restrictions
+  | "bypassSandboxFirstAttempt" -> Ok Override_bypass_first_attempt
+  | other ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected one of `noOverride`, \
+            `escalatedSandboxWithRestrictions`, \
+            `bypassSandboxFirstAttempt`"
+           other)
+
 (* ---------- item structs ---------------------------------------------- *)
 
 type user_message_item = {

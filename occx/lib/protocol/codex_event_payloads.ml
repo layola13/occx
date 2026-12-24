@@ -1634,12 +1634,28 @@ type mcp_auth_status =
   | Mcp_auth_bearer_token
   | Mcp_auth_oauth
 
+(* serde rename_all = "snake_case" inserts '_' before every
+   non-initial uppercase, so OAuth -> "o_auth" (round 30 variant
+   wire census; was "oauth").  The v2 camelCase form is "oAuth". *)
 let mcp_auth_status_to_string = function
   | Mcp_auth_unknown -> "unknown"
   | Mcp_auth_unsupported -> "unsupported"
   | Mcp_auth_not_logged_in -> "not_logged_in"
   | Mcp_auth_bearer_token -> "bearer_token"
-  | Mcp_auth_oauth -> "oauth"
+  | Mcp_auth_oauth -> "o_auth"
+
+let mcp_auth_status_of_string = function
+  | "unknown" -> Ok Mcp_auth_unknown
+  | "unsupported" -> Ok Mcp_auth_unsupported
+  | "not_logged_in" -> Ok Mcp_auth_not_logged_in
+  | "bearer_token" -> Ok Mcp_auth_bearer_token
+  | "o_auth" -> Ok Mcp_auth_oauth
+  | other ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected one of `unknown`, \
+            `unsupported`, `not_logged_in`, `bearer_token`, `o_auth`"
+           other)
 
 let mcp_auth_status_display = function
   | Mcp_auth_unknown -> "Unknown"

@@ -289,6 +289,24 @@ type rollout_image_mode = Image_inline | Image_blob_references
 let image_mode_is_inline = function
   | Image_inline -> true
   | Image_blob_references -> false
+
+(* RolloutImageMode serde rename_all = "snake_case", default
+   Inline (recorder.rs; round 30 variant wire census). *)
+let rollout_image_mode_default = Image_inline
+
+let rollout_image_mode_to_wire = function
+  | Image_inline -> "inline"
+  | Image_blob_references -> "blob_references"
+
+let rollout_image_mode_of_wire = function
+  | "inline" -> Ok Image_inline
+  | "blob_references" -> Ok Image_blob_references
+  | other ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected `inline` or \
+            `blob_references`"
+           other)
 type rollout_git_info =
   | Git_collect_on_write
   | Git_captured of Proto.git_info option

@@ -3378,6 +3378,16 @@ let () =
     Codex_protocol.Codex_private_fn_census.checks;
   check "private fn census pin count"
     (Codex_protocol.Codex_private_fn_census.check_count = 3);
+  List.iter
+    (fun (name, ok) -> check ("variant name surface: " ^ name) ok)
+    Codex_protocol.Codex_variant_name_surface.checks;
+  check "variant name surface pin count"
+    (Codex_protocol.Codex_variant_name_surface.check_count = 10);
+  List.iter
+    (fun (name, ok) -> check ("variant wire census: " ^ name) ok)
+    Codex_protocol.Codex_variant_wire_census.checks;
+  check "variant wire census pin count"
+    (Codex_protocol.Codex_variant_wire_census.check_count = 3);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

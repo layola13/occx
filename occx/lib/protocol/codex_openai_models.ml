@@ -986,9 +986,31 @@ let guardian_v2_transcript_model_config_of_json j : guardian_v2_transcript_model
     extra = Proto.extra_fields j [ "sources"; "include_images"; "max_message_entry_tokens"; "max_tool_entry_tokens"; "max_message_transcript_tokens"; "max_tool_transcript_tokens"; "max_recent_non_user_entries" ];
   }
 
+(* AsyncClassifierMode (guardian_v2.rs, snake_case, default
+   Conversation; legacy modes retained for config/catalog compat.
+   Round 30: was an opaque J.t field). *)
+type async_classifier_mode =
+  | Classifier_snapshot
+  | Classifier_conversation
+
+let async_classifier_mode_default = Classifier_conversation
+
+let async_classifier_mode_to_string = function
+  | Classifier_snapshot -> "snapshot"
+  | Classifier_conversation -> "conversation"
+
+let async_classifier_mode_of_string = function
+  | "snapshot" -> Ok Classifier_snapshot
+  | "conversation" -> Ok Classifier_conversation
+  | other ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected `snapshot` or `conversation`"
+           other)
+
 (* GuardianV2ModelConfig (guardian_v2.rs) *)
 type guardian_v2_model_config = {
-  async_classifier_mode : J.t option;
+  async_classifier_mode : async_classifier_mode option;
   async_classifier_conversation_token_limit : int64 option;
   classifier_instructions : string option;
   review_threshold_basis_points : int64 option;
@@ -1004,7 +1026,7 @@ type guardian_v2_model_config = {
 let guardian_v2_model_config_to_json (e : guardian_v2_model_config) =
   J.obj
     ([
-       ("async_classifier_mode", J.opt (fun v -> v) e.async_classifier_mode);
+       ("async_classifier_mode", J.opt (fun v -> J.String (async_classifier_mode_to_string v)) e.async_classifier_mode);
        ("async_classifier_conversation_token_limit", J.opt (fun v -> J.int64 v) e.async_classifier_conversation_token_limit);
        ("classifier_instructions", J.opt (fun v -> J.String v) e.classifier_instructions);
        ("review_threshold_basis_points", J.opt (fun v -> J.int64 v) e.review_threshold_basis_points);
@@ -1018,7 +1040,7 @@ let guardian_v2_model_config_to_json (e : guardian_v2_model_config) =
      ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra)
 let guardian_v2_model_config_of_json j : guardian_v2_model_config =
   {
-    async_classifier_mode = (match J.find "async_classifier_mode" j with None | Some J.Null -> None | Some v -> Some (v));
+    async_classifier_mode = (match J.find "async_classifier_mode" j with Some (J.String s) -> (match async_classifier_mode_of_string s with Ok v -> Some v | Error _ -> None) | _ -> None);
     async_classifier_conversation_token_limit = (match J.find "async_classifier_conversation_token_limit" j with None | Some J.Null -> None | Some v -> Some ((match J.as_int64 v with Some i -> i | None -> 0L)));
     classifier_instructions = (match J.find "classifier_instructions" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     review_threshold_basis_points = (match J.find "review_threshold_basis_points" j with None | Some J.Null -> None | Some v -> Some ((match J.as_int64 v with Some i -> i | None -> 0L)));

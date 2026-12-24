@@ -198,7 +198,9 @@
   codex_private_fn_rollout_surface
   codex_private_fn_state_surface
   codex_private_fn_app_prompts_utils_surface
-  codex_private_fn_census))
+  codex_private_fn_census
+  codex_variant_name_surface
+  codex_variant_wire_census))
 
 (executable
  (name codex_protocol_selfcheck)
