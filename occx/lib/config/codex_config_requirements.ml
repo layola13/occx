@@ -347,11 +347,10 @@ let string_list_of = function
 let decode_requirements ~source raw =
   match raw with
   | T.Table entries ->
-      let unknown =
-        List.find_opt
-          (fun (k, _) -> not (List.mem k config_requirements_toml_fields))
-          entries
-      in
+      (* ConfigRequirementsToml has no deny_unknown_fields: unknown
+         top-level keys are ignored by older clients upstream. *)
+      let unknown = None in
+      let _ = entries in
       let provider_auth_error =
         match T.get "model_providers" raw with
         | Some (T.Table providers) ->

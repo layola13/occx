@@ -6107,3 +6107,77 @@ redaction contains remain beside exact hashes; one CODEX_HOME
 check is environment-dependent by construction; async transport
 / OAuth session manager / production-loader timing stay with
 their owning tracks.
+
+## Completeness deepening round 18 (2026-12-25)
+
+Registry unchanged: 640/640 (upstream 147, requirements 160,
+loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  No new file needed.
+
+Typed requirements validation (`validate_requirements_toml`)
+audited field-by-field against upstream serde derives on
+ConfigRequirementsToml and its nested tables; ~120 shallow /
+missing pins deepened to exact accept/reject semantics inside
+existing checks across requirements, misc, upstream, cloud and
+config_test suites (otel matrix, enum fields, granular approval
+policies, marketplace source entries, scalar-table matrix,
+unknown-field matrix, web_search context_size/location exact
+tables, built-in provider id list, field/feature table
+head+tail, surface inventory first/last paths, cloud configured
+server exact record).
+
+Production fixes from the deepened pins:
+- Unknown top-level requirements keys were rejected;
+  ConfigRequirementsToml has no deny_unknown_fields (older
+  clients ignore unknown top-level keys), in both the typed
+  validator and decode_requirements/compose.
+- Unknown nested keys were over-rejected for tables without
+  deny_unknown_fields (computer_use, browser origin policies,
+  apps/app tools, windows, models/new_thread, auto_review,
+  feedback, in_app_browser); deny stays where upstream has it
+  (application, marketplaces + allowed_sources,
+  analytics_result_source, request_headers entries, otel).
+- Enum-typed fields accepted any string: cli_auth_credentials_
+  store (file/keyring/auto/ephemeral), enforce_residency (us),
+  allowed_login_methods entries (chatgpt/api), marketplace
+  allowed_sources source (git/host_pattern/local) plus its
+  url/ref/host_pattern/path string types, and
+  analytics_result_source.format (detailed_message_search_v1).
+- Table-typed fields accepted scalars as empty tables
+  (application, browser_use + extension/origins/origin policy,
+  computer_use + macos/windows/bundle_ids/aumids, apps + app/
+  tools/tool, windows, models + new_thread, marketplaces,
+  auto_review, feedback, in_app_browser, features,
+  allowed_permission_profiles, otel + sub-tables); all now
+  error exactly.  computer_use.windows.exes binary_name is
+  type-checked when present.
+- allowed_approval_policies accepted the plain string
+  "granular" and any granular table; AskForApproval requires
+  the table variant with sandbox_approval/rules/
+  mcp_elicitations booleans (skill_approval/
+  request_permissions optional booleans).
+- otel requirements were unvalidated: now deny_unknown_fields
+  plus headers_helper/environment strings, nonzero-u64 refresh
+  interval, log_* booleans, tool_result.max_bytes, exporter
+  kinds (none/gateway/statsig/otlp-http/otlp-grpc with
+  endpoint/protocol/headers/tls), span/resource attribute and
+  tracestate string maps.  marketplaces.allowed_sources is a
+  map upstream, not an array.
+
+ococ overlap registration (registration only, no linking): the
+deepened surfaces (typed requirements serde validation, otel
+requirements, granular approval config) have no verified ococ
+counterpart beyond topic-only overlaps registered in earlier
+rounds; no reuse was available this round.
+
+Build + tests green (TMPDIR in workspace, dune test -j 2,
+separate build dir): config_test 241, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160, loader
+92/92, misc 135/135, cloud 59/59, model-provider 47/47.
+Remaining: 0 unregistered, 0 blocked.  Long tail, honestly:
+compose_requirements still drops some invalid layers to empty
+instead of erroring (pre-existing, outside this round's typed
+validator surface); valid/decode_ok boolean helpers remain
+where the exact value is already pinned by sibling assertions;
+async transport / OAuth session manager / production-loader
+timing stay with their owning tracks.

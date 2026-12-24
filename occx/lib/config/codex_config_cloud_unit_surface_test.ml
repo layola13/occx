@@ -592,7 +592,10 @@ let () =
      let other : C.config_server =
        { base_url = "https://gateway.example/other"; oauth = None }
      in
-     other <> C.bundle_config_server_configured frozen
+     C.bundle_config_server_configured frozen
+     = { base_url = "https://gateway.example/team/"; oauth = None }
+     && other
+        = { base_url = "https://gateway.example/other"; oauth = None }
      &&
      match
        C.resolve_config_server_with_discovery ~config:other

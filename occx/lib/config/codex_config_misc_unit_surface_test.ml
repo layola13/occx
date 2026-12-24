@@ -827,7 +827,29 @@ let () =
          | Ok () -> false)
        [ "\"true\""; "1"; "[]" ]
      && valid "[browser_use]\nallow_webmcp = true\n"
-     && valid "[browser_use]\nallow_webmcp = false\n");
+     && valid "[browser_use]\nallow_webmcp = false\n"
+     && invalid_exact "browser_use = true\n"
+          "invalid type for `browser_use`, expected a table"
+     && List.for_all
+          (fun key ->
+            invalid_exact
+              ("[browser_use]\n" ^ key ^ " = 'yes'\n")
+              ("invalid type for `browser_use." ^ key
+             ^ "`, expected a boolean"))
+          [
+            "bypass_network_sandbox_policy";
+            "allow_history_access";
+            "disable_auto_review";
+            "allow_global_persistent_approval";
+          ]
+     && List.for_all valid
+          [
+            "[browser_use]\nbypass_network_sandbox_policy = true\n";
+            "[browser_use]\nallow_history_access = false\n";
+            "[browser_use]\ndisable_auto_review = true\n";
+            "[browser_use]\nallow_global_persistent_approval = false\n";
+            "[browser_use.future_subtable]\nx = 1\n";
+          ]);
 
   check "extension_headers_preserve_templates_and_explicit_disablement"
     (let empty_src = "[browser_use.extension]\nrequest_headers = []\n" in
@@ -961,7 +983,27 @@ let () =
             e.Ty.path = [ "browser_use"; "default_origin_policy"; "access" ]
             && e.Ty.message
                = "unknown variant `maybe`, expected `allow` or `deny`"
-        | Ok _ -> false));
+        | Ok _ -> false)
+     && List.for_all
+          (fun (src, expected) -> invalid_exact src expected)
+          [
+            ( "[browser_use.origins.'https://example.com']\n\
+               access = 'maybe'\n",
+              "unknown variant `maybe` for \
+               `browser_use.origins.https://example.com.access`, \
+               expected `allow` or `deny`" );
+            ( "[browser_use.default_origin_policy]\ndownloads = 1\n",
+              "invalid type for \
+               `browser_use.default_origin_policy.downloads`, expected \
+               a string" );
+            ( "[browser_use.default_origin_policy]\n\
+               access_approval_lifetime = 1\n",
+              "invalid type for \
+               `browser_use.default_origin_policy.\
+               access_approval_lifetime`, expected a string" );
+          ]
+     && valid
+          "[browser_use.default_origin_policy]\nfuture_key = 'x'\n");
   check "computer_use_config_round_trips"
     (let config =
        parse

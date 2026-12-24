@@ -364,8 +364,29 @@ code_mode = { enabled = true }
      | Ok _ -> false);
 
   (* ---- OCCX-023: schema skeleton ---- *)
-  check "field table size" (List.length F.config_toml_fields = 109);
-  check "feature keys" (List.length F.feature_keys = 265);
+  check "field table size"
+    (List.length F.config_toml_fields = 109
+    && List.map (fun f -> f.F.name) (List.filteri (fun i _ -> i < 5) F.config_toml_fields)
+       = [ "model"; "daybreak"; "review_model"; "model_provider";
+           "model_context_window" ]
+    && List.map (fun f -> f.F.name)
+         (List.filteri
+            (fun i _ -> i >= List.length F.config_toml_fields - 5)
+            F.config_toml_fields)
+       = [ "windows"; "notice"; "experimental_compact_prompt_file";
+           "experimental_use_unified_exec_tool"; "oss_provider" ]);
+  check "feature keys"
+    (List.length F.feature_keys = 265
+    && List.filteri (fun i _ -> i < 5) F.feature_keys
+       = [ "analytics_plan_history"; "cli_resume_account_check";
+           "backend_first_thread_delete"; "statsig_gates";
+           "daemon_auto_start" ]
+    && List.filteri
+         (fun i _ -> i >= List.length F.feature_keys - 5)
+         F.feature_keys
+       = [ "retain_client_developer_messages";
+           "retain_client_tool_outputs"; "use_agent_identity";
+           "runtime_agent_instances"; "workspace_dependencies" ]);
   let schema = S.config_schema_json () in
   check "schema mentions model + features + draft-07"
     (String.sub schema 0 58
@@ -383,7 +404,11 @@ code_mode = { enabled = true }
 
   (* ---- second pass: surface inventory ---- *)
   check "surface covers config+cloud+schema+provider files"
-    (List.length Surf.modules = 149);
+    (List.length Surf.modules = 149
+    && (List.hd Surf.modules).Surf.path
+       = "config/examples/generate-proto.rs"
+    && (List.nth Surf.modules 148).Surf.path
+       = "model-provider-info/src/oauth_session.rs");
   check "surface non-test modules" (List.length Surf.non_test_modules = 94);
   check "surface items" (Surf.total_items = 917);
   check "ConfigToml fields in surface"
@@ -485,7 +510,10 @@ code_mode = { enabled = true }
         | Ok () -> false)
     | Error _ -> false);
   let builtins = Prov.built_in_model_providers ~version:"0.0.0" None in
-  check "built-in providers" (List.length builtins = 6);
+  check "built-in providers"
+    (List.map fst builtins
+     = [ "openai"; "amazon-bedrock"; "gcp"; "amazon-bedrock-runtime";
+         "ollama"; "lmstudio" ]);
   check "oss provider default url"
     ((Prov.create_oss_provider_with_base_url "http://localhost:11434/v1").base_url
      = Some "http://localhost:11434/v1");

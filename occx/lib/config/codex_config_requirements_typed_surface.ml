@@ -60,14 +60,12 @@ let bool_fields =
 
 let string_fields =
   [
-    "cli_auth_credentials_store";
     "chatgpt_base_url";
     "sqlite_home";
     "log_dir";
     "model_catalog_json";
     "model_provider";
     "default_permissions";
-    "enforce_residency";
     "additional_developer_instructions";
     "guardian_policy_config";
     "guardian_extra_policy";
@@ -75,13 +73,9 @@ let string_fields =
 
 let string_list_fields =
   [
-    "allowed_login_methods";
     "allowed_chatgpt_workspaces";
     "allowed_model_providers";
   ]
-
-let approval_policies =
-  [ "untrusted"; "on-failure"; "on-request"; "never"; "granular" ]
 
 let approvals_reviewers = [ "user"; "auto_review"; "guardian_subagent" ]
 let sandbox_modes =
@@ -137,6 +131,19 @@ let validate_unknown_fields ~context allowed value =
   | None -> Ok ()
 
 let ( let* ) = Result.bind
+
+(* Serde struct fields typed as tables reject scalars; entries_of
+   alone would silently treat them as empty tables. *)
+let require_table context = function
+  | T.Table _ -> Ok ()
+  | _ -> err "invalid type for `%s`, expected a table" context
+
+let validate_enum_field context allowed = function
+  | T.String v when List.mem v allowed -> Ok ()
+  | v ->
+      unknown_variant context
+        (String.concat ", " (List.map (fun a -> "`" ^ a ^ "`") allowed))
+        v
 
 let validate_workspace_announcements value =
   match value with
@@ -236,6 +243,7 @@ let validate_remote_sandbox_config value =
   | _ -> err "invalid type for `remote_sandbox_config`, expected a list"
 
 let validate_application_network value =
+  let* () = require_table "application.network" value in
   let* () =
     validate_unknown_fields ~context:"application.network"
       [ "enabled"; "domains" ] value
@@ -293,6 +301,7 @@ let validate_application_network value =
         (Ok ()) (entries_of domains)
 
 let validate_application value =
+  let* () = require_table "application" value in
   let* () =
     validate_unknown_fields ~context:"application" [ "network"; "storage" ]
       value
@@ -332,11 +341,14 @@ let validate_origin_policy context value =
       "access_approval_lifetime";
     ]
   in
-  let* () = validate_unknown_fields ~context fields value in
+  let _ = fields in
+  (* BrowserUseOriginPolicyToml has no deny_unknown_fields *)
+  let* () = require_table context value in
   List.fold_left
     (fun acc (key, v) ->
       let* () = acc in
       match key with
+      | k when not (List.mem k fields) -> Ok ()
       | "persistent_approval" -> (
           match v with
           | T.Boolean _ -> Ok ()
@@ -356,6 +368,7 @@ let validate_origin_policy context value =
     (Ok ()) (entries_of value)
 
 let validate_browser_use value =
+  let* () = require_table "browser_use" value in
   let fields =
     [
       "extension";
@@ -397,6 +410,7 @@ let validate_browser_use value =
     match get "origins" value with
     | None -> Ok ()
     | Some origins ->
+        let* () = require_table "browser_use.origins" origins in
         List.fold_left
           (fun acc (origin, policy) ->
             let* () = acc in
@@ -406,6 +420,7 @@ let validate_browser_use value =
   match get "extension" value with
   | None -> Ok ()
   | Some extension ->
+      let* () = require_table "browser_use.extension" extension in
       (* extension headers: list of {name, value} string pairs *)
       let headers = get "request_headers" extension in
       (match headers with
@@ -430,17 +445,8 @@ let validate_browser_use value =
           err "invalid type for `browser_use.extension.request_headers`")
 
 let validate_computer_use value =
-  let* () =
-    validate_unknown_fields ~context:"computer_use"
-      [
-        "allow_locked_computer_use";
-        "allow_persistent_approval";
-        "default_app_access";
-        "macos";
-        "windows";
-      ]
-      value
-  in
+  (* ComputerUseRequirementsToml has no deny_unknown_fields *)
+  let* () = require_table "computer_use" value in
   let* () = validate_bool_field "computer_use" value "allow_locked_computer_use" in
   let* () = validate_bool_field "computer_use" value "allow_persistent_approval" in
   let* () =
@@ -451,6 +457,7 @@ let validate_computer_use value =
           "`allow` or `deny`" v
   in
   let check_map context table =
+    let* () = require_table context table in
     List.fold_left
       (fun acc (key, v) ->
         let* () = acc in
@@ -461,7 +468,9 @@ let validate_computer_use value =
   in
   let* () =
     match get "macos" value with
-    | Some macos -> (
+    | Some macos ->
+        let* () = require_table "computer_use.macos" macos in
+        (
         match get "bundle_ids" macos with
         | Some ids -> check_map "computer_use.macos.bundle_ids" ids
         | None -> Ok ())
@@ -470,6 +479,7 @@ let validate_computer_use value =
   match get "windows" value with
   | None -> Ok ()
   | Some windows ->
+      let* () = require_table "computer_use.windows" windows in
       let* () =
         match get "aumids" windows with
         | Some ids -> check_map "computer_use.windows.aumids" ids
@@ -484,9 +494,13 @@ let validate_computer_use value =
               match
                 ( get "publisher_name" item,
                   get "product_name" item,
-                  get "access" item )
+                  get "access" item,
+                  get "binary_name" item )
               with
-              | Some (T.String _), Some (T.String _), Some (T.String ("allow" | "deny")) ->
+              | ( Some (T.String _),
+                  Some (T.String _),
+                  Some (T.String ("allow" | "deny")),
+                  (None | Some (T.String _)) ) ->
                   Ok ()
               | _ ->
                   err
@@ -496,14 +510,12 @@ let validate_computer_use value =
       | Some _ -> err "invalid type for `computer_use.windows.exes`")
 
 let validate_apps value =
+  let* () = require_table "apps" value in
   List.fold_left
     (fun acc (app_id, app) ->
       let* () = acc in
-      let* () =
-        validate_unknown_fields
-          ~context:("apps." ^ app_id)
-          [ "enabled"; "tools" ] app
-      in
+      (* AppRequirementToml has no deny_unknown_fields *)
+      let* () = require_table ("apps." ^ app_id) app in
       let* () =
         match get "enabled" app with
         | None | Some (T.Boolean _) -> Ok ()
@@ -514,13 +526,15 @@ let validate_apps value =
       match get "tools" app with
       | None -> Ok ()
       | Some tools ->
+          let* () = require_table ("apps." ^ app_id ^ ".tools") tools in
           List.fold_left
             (fun acc (tool_name, tool) ->
               let* () = acc in
+              (* AppToolRequirementToml has no deny_unknown_fields *)
               let* () =
-                validate_unknown_fields
-                  ~context:("apps." ^ app_id ^ ".tools." ^ tool_name)
-                  [ "approval_mode"; "analytics_result_source" ] tool
+                require_table
+                  ("apps." ^ app_id ^ ".tools." ^ tool_name)
+                  tool
               in
               let* () =
                 (* AppToolApproval (mcp_types.rs) *)
@@ -550,7 +564,12 @@ let validate_apps value =
                       [ "format"; "type" ] source
                   in
                   (match (get "format" source, get "type" source) with
-                  | Some (T.String _), Some (T.String _) -> Ok ()
+                  | Some (T.String "detailed_message_search_v1"), Some (T.String _) ->
+                      Ok ()
+                  | Some (T.String format), Some (T.String _) ->
+                      err
+                        "unknown variant `%s` for `analytics_result_source.format`, expected `detailed_message_search_v1`"
+                        format
                   | _ ->
                       err
                         "analytics_result_source requires format and type"))
@@ -558,6 +577,7 @@ let validate_apps value =
     (Ok ()) (entries_of value)
 
 let validate_feature_requirements value =
+  let* () = require_table "features" value in
   List.fold_left
     (fun acc (key, v) ->
       let* () = acc in
@@ -569,11 +589,8 @@ let validate_feature_requirements value =
     (Ok ()) (entries_of value)
 
 let validate_windows value =
-  let* () =
-    validate_unknown_fields ~context:"windows"
-      [ "allowed_sandbox_implementations"; "allow_mxc"; "require_mxc" ]
-      value
-  in
+  (* WindowsRequirementsToml has no deny_unknown_fields *)
+  let* () = require_table "windows" value in
   let* () = validate_bool_field "windows" value "allow_mxc" in
   let* () = validate_bool_field "windows" value "require_mxc" in
   match get "allowed_sandbox_implementations" value with
@@ -583,16 +600,12 @@ let validate_windows value =
         windows_implementations implementations
 
 let validate_models value =
-  let* () =
-    validate_unknown_fields ~context:"models" [ "new_thread" ] value
-  in
+  (* ModelsRequirementsToml has no deny_unknown_fields *)
+  let* () = require_table "models" value in
   match get "new_thread" value with
   | None -> Ok ()
   | Some new_thread ->
-      let* () =
-        validate_unknown_fields ~context:"models.new_thread"
-          [ "model"; "model_reasoning_effort"; "service_tier" ] new_thread
-      in
+      let* () = require_table "models.new_thread" new_thread in
       let* () = validate_string_field "models.new_thread" new_thread "model" in
       let* () =
         validate_string_field "models.new_thread" new_thread "service_tier"
@@ -610,6 +623,7 @@ let validate_models value =
              expected a string")
 
 let validate_marketplaces value =
+  let* () = require_table "marketplaces" value in
   let* () =
     validate_unknown_fields ~context:"marketplaces"
       [ "restrict_to_allowed_sources"; "allowed_sources" ] value
@@ -619,35 +633,199 @@ let validate_marketplaces value =
   in
   match get "allowed_sources" value with
   | None -> Ok ()
-  | Some (T.Array items) ->
-      List.fold_left
-        (fun acc item ->
-          let* () = acc in
-          validate_unknown_fields ~context:"marketplaces.allowed_sources"
-            [ "source"; "url"; "ref"; "host_pattern"; "path" ] item)
-        (Ok ()) items
   | Some (T.Table sources) ->
       List.fold_left
-        (fun acc (_, item) ->
+        (fun acc (name, item) ->
           let* () = acc in
-          validate_unknown_fields ~context:"marketplaces.allowed_sources"
-            [ "source"; "url"; "ref"; "host_pattern"; "path" ] item)
+          let context = "marketplaces.allowed_sources." ^ name in
+          let* () = require_table context item in
+          let* () =
+            validate_unknown_fields ~context:"marketplaces.allowed_sources"
+              [ "source"; "url"; "ref"; "host_pattern"; "path" ] item
+          in
+          let* () =
+            match get "source" item with
+            | None -> Ok ()
+            | Some v ->
+                validate_enum_field (context ^ ".source")
+                  [ "git"; "host_pattern"; "local" ] v
+          in
+          List.fold_left
+            (fun acc key ->
+              let* () = acc in
+              validate_string_field context item key)
+            (Ok ()) [ "url"; "ref"; "host_pattern"; "path" ])
         (Ok ()) sources
   | Some _ -> err "invalid type for `marketplaces.allowed_sources`"
+
+(* OtelRequirementsToml: deny_unknown_fields, unlike most
+   requirements tables. *)
+let validate_otel_exporter context = function
+  | T.String ("none" | "gateway" | "statsig") -> Ok ()
+  | T.String v ->
+      unknown_variant context
+        "`none`, `gateway`, `statsig`, `otlp-http` or `otlp-grpc`"
+        (T.String v)
+  | T.Table [ (kind, body) ] when kind = "otlp-http" || kind = "otlp-grpc" ->
+      let* () = require_table (context ^ "." ^ kind) body in
+      let* () =
+        match get "endpoint" body with
+        | Some (T.String _) -> Ok ()
+        | Some _ ->
+            err "invalid type for `%s.%s.endpoint`, expected a string"
+              context kind
+        | None ->
+            err "missing field `endpoint` in `%s.%s`" context kind
+      in
+      let* () =
+        match get "headers" body with
+        | None -> Ok ()
+        | Some headers ->
+            let* () =
+              require_table (context ^ "." ^ kind ^ ".headers") headers
+            in
+            List.fold_left
+              (fun acc (name, v) ->
+                let* () = acc in
+                match v with
+                | T.String _ -> Ok ()
+                | _ ->
+                    err
+                      "invalid type for `%s.%s.headers.%s`, expected a string"
+                      context kind name)
+              (Ok ()) (entries_of headers)
+      in
+      let* () =
+        if kind = "otlp-http" then
+          match get "protocol" body with
+          | Some v ->
+              validate_enum_field (context ^ ".otlp-http.protocol")
+                [ "binary"; "json" ] v
+          | None -> err "missing field `protocol` in `%s.otlp-http`" context
+        else Ok ()
+      in
+      (match get "tls" body with
+      | None -> Ok ()
+      | Some tls ->
+          let* () = require_table (context ^ "." ^ kind ^ ".tls") tls in
+          List.fold_left
+            (fun acc key ->
+              let* () = acc in
+              validate_string_field (context ^ "." ^ kind ^ ".tls") tls key)
+            (Ok ())
+            [ "ca-certificate"; "client-certificate"; "client-private-key" ])
+  | T.Table [ (kind, _) ] ->
+      unknown_variant context
+        "`none`, `gateway`, `statsig`, `otlp-http` or `otlp-grpc`"
+        (T.String kind)
+  | _ -> err "invalid type for `%s`, expected an OTEL exporter" context
+
+let validate_otel value =
+  let* () = require_table "otel" value in
+  let* () =
+    validate_unknown_fields ~context:"otel"
+      [
+        "headers_helper";
+        "headers_helper_refresh_interval_ms";
+        "tool_result";
+        "log_sse_deltas";
+        "log_user_prompt";
+        "log_agent_responses";
+        "log_guardian_assessments";
+        "environment";
+        "exporter";
+        "trace_exporter";
+        "metrics_exporter";
+        "span_attributes";
+        "resource_attributes";
+        "tracestate";
+      ]
+      value
+  in
+  let* () = validate_string_field "otel" value "headers_helper" in
+  let* () = validate_string_field "otel" value "environment" in
+  let* () =
+    match get "headers_helper_refresh_interval_ms" value with
+    | None -> Ok ()
+    | Some (T.Integer n) when n > 0L -> Ok ()
+    | Some (T.Integer n) ->
+        err
+          "invalid value: integer `%Ld`, expected a nonzero u64 for `otel.headers_helper_refresh_interval_ms`"
+          n
+    | Some _ ->
+        err
+          "invalid type for `otel.headers_helper_refresh_interval_ms`, expected a nonzero u64"
+  in
+  let* () =
+    List.fold_left
+      (fun acc key ->
+        let* () = acc in
+        validate_bool_field "otel" value key)
+      (Ok ())
+      [
+        "log_sse_deltas";
+        "log_user_prompt";
+        "log_agent_responses";
+        "log_guardian_assessments";
+      ]
+  in
+  let* () =
+    match get "tool_result" value with
+    | None -> Ok ()
+    | Some tool_result ->
+        let* () = require_table "otel.tool_result" tool_result in
+        (match get "max_bytes" tool_result with
+        | None -> Ok ()
+        | Some (T.Integer n) when n >= 0L -> Ok ()
+        | Some _ ->
+            err
+              "invalid type for `otel.tool_result.max_bytes`, expected a nonnegative integer")
+  in
+  let* () =
+    List.fold_left
+      (fun acc key ->
+        let* () = acc in
+        match get key value with
+        | None -> Ok ()
+        | Some exporter -> validate_otel_exporter ("otel." ^ key) exporter)
+      (Ok ()) [ "exporter"; "trace_exporter"; "metrics_exporter" ]
+  in
+  let string_map context = function
+    | None -> Ok ()
+    | Some table ->
+        let* () = require_table context table in
+        List.fold_left
+          (fun acc (name, v) ->
+            let* () = acc in
+            match v with
+            | T.String _ -> Ok ()
+            | _ ->
+                err "invalid type for `%s.%s`, expected a string" context
+                  name)
+          (Ok ()) (entries_of table)
+  in
+  let* () = string_map "otel.span_attributes" (get "span_attributes" value) in
+  let* () =
+    string_map "otel.resource_attributes" (get "resource_attributes" value)
+  in
+  match get "tracestate" value with
+  | None -> Ok ()
+  | Some tracestate ->
+      let* () = require_table "otel.tracestate" tracestate in
+      List.fold_left
+        (fun acc (member, fields) ->
+          let* () = acc in
+          string_map ("otel.tracestate." ^ member) (Some fields))
+        (Ok ()) (entries_of tracestate)
 
 (* Full typed decode validation of one requirements table. *)
 let validate_requirements_toml raw =
   match raw with
   | T.Table entries ->
-      let* () =
-        match
-          List.find_opt
-            (fun (k, _) -> not (List.mem k requirements_fields))
-            entries
-        with
-        | Some (k, _) -> err "unknown field `%s` in requirements.toml" k
-        | None -> Ok ()
-      in
+      (* ConfigRequirementsToml has no deny_unknown_fields: older
+         clients ignore unknown top-level keys (upstream comment on
+         workload_grants). *)
+      let _ = requirements_fields in
       let* () =
         if
           List.mem_assoc "network_proxy" entries
@@ -683,16 +861,66 @@ let validate_requirements_toml raw =
               | Some _ -> Ok ()
               | None ->
                   err "invalid type for `%s`, expected a list of strings" k)
+          | "cli_auth_credentials_store" ->
+              validate_enum_field key
+                [ "file"; "keyring"; "auto"; "ephemeral" ] value
+          | "enforce_residency" -> validate_enum_field key [ "us" ] value
+          | "allowed_login_methods" ->
+              validate_enum_list key [ "chatgpt"; "api" ] value
           | "allowed_approval_policies" ->
-              (* granular table form also accepted upstream *)
+              (* AskForApproval: plain strings plus the granular
+                 table variant; "granular" alone is not a unit
+                 variant upstream. *)
               (match value with
               | T.Array items ->
                   List.fold_left
                     (fun acc item ->
                       let* () = acc in
                       match item with
-                      | T.String s when List.mem s approval_policies -> Ok ()
-                      | T.Table _ -> Ok ()
+                      | T.String
+                          ("untrusted" | "on-failure" | "on-request"
+                          | "never") ->
+                          Ok ()
+                      | T.Table [ ("granular", config) ] ->
+                          let* () =
+                            require_table
+                              "allowed_approval_policies.granular" config
+                          in
+                          List.fold_left
+                            (fun acc field ->
+                              let* () = acc in
+                              let required =
+                                List.mem field
+                                  [
+                                    "sandbox_approval";
+                                    "rules";
+                                    "mcp_elicitations";
+                                  ]
+                              in
+                              match get field config with
+                              | Some (T.Boolean _) -> Ok ()
+                              | None when not required -> Ok ()
+                              | None ->
+                                  err
+                                    "missing field `%s` in granular approval config"
+                                    field
+                              | Some _ ->
+                                  err
+                                    "invalid type for `granular.%s`, expected a boolean"
+                                    field)
+                            (Ok ())
+                            [
+                              "sandbox_approval";
+                              "rules";
+                              "skill_approval";
+                              "request_permissions";
+                              "mcp_elicitations";
+                            ]
+                      | T.Table [ (other, _) ] ->
+                          unknown_variant "allowed_approval_policies"
+                            "one of `untrusted`, `on-failure`, \
+                             `on-request`, `granular`, `never`"
+                            (T.String other)
                       | v ->
                           unknown_variant "allowed_approval_policies"
                             "one of `untrusted`, `on-failure`, \
@@ -707,6 +935,7 @@ let validate_requirements_toml raw =
           | "allowed_web_search_modes" ->
               validate_enum_list key web_search_modes value
           | "allowed_permission_profiles" ->
+              let* () = require_table key value in
               List.fold_left
                 (fun acc (name, v) ->
                   let* () = acc in
@@ -726,10 +955,8 @@ let validate_requirements_toml raw =
           | "browser_use" -> validate_browser_use value
           | "computer_use" -> validate_computer_use value
           | "in_app_browser" ->
-              let* () =
-                validate_unknown_fields ~context:"in_app_browser"
-                  [ "allow_external_browser_settings_import" ] value
-              in
+              (* no deny_unknown_fields upstream *)
+              let* () = require_table "in_app_browser" value in
               (match
                  get "allow_external_browser_settings_import" value
                with
@@ -745,21 +972,17 @@ let validate_requirements_toml raw =
           | "models" -> validate_models value
           | "marketplaces" -> validate_marketplaces value
           | "auto_review" ->
-              let* () =
-                validate_unknown_fields ~context:"auto_review"
-                  [ "required_on_models"; "ignore_rules" ] value
-              in
+              let* () = require_table "auto_review" value in
               let* () =
                 validate_string_list_field "auto_review" value
                   "required_on_models"
               in
               validate_string_list_field "auto_review" value "ignore_rules"
           | "feedback" ->
-              let* () =
-                validate_unknown_fields ~context:"feedback" [ "enabled" ]
-                  value
-              in
+              (* schemars deny only; serde ignores unknown fields *)
+              let* () = require_table "feedback" value in
               validate_bool_field "feedback" value "enabled"
+          | "otel" -> validate_otel value
           | _ -> Ok ())
         (Ok ()) entries
   | v ->

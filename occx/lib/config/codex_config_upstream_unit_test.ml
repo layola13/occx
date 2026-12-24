@@ -139,7 +139,37 @@ let () =
            "[tools.web_search]\ncontext_size = 'huge'\n";
            "[tools.web_search]\nallowed_domains = [1]\n";
            "[tools.web_search.location]\ncountry = 1\n";
-         ]);
+           "[tools.web_search.location]\nregion = 1\n";
+           "[tools.web_search.location]\ncity = 1\n";
+           "[tools.web_search.location]\ntimezone = 1\n";
+           "[tools.web_search]\ncontext_size = 1\n";
+           "[tools.web_search]\nallowed_domains = 'example.com'\n";
+         ]
+    && List.for_all
+         (fun size ->
+           Ty.tools_web_search_config
+             (parse ("[tools.web_search]\ncontext_size = '" ^ size ^ "'\n"))
+           = Ok (Some (T.Table [ ("context_size", T.String size) ]))
+           && decode_ok
+                ("[tools.web_search]\ncontext_size = '" ^ size ^ "'\n"))
+         [ "low"; "medium"; "high" ]
+    && Ty.tools_web_search_config
+         (parse
+            "[tools.web_search.location]\ncountry = 'US'\nregion = 'CA'\n\
+             city = 'SF'\ntimezone = 'America/Los_Angeles'\n")
+       = Ok
+           (Some
+              (T.Table
+                 [
+                   ( "location",
+                     T.Table
+                       [
+                         ("country", T.String "US");
+                         ("region", T.String "CA");
+                         ("city", T.String "SF");
+                         ("timezone", T.String "America/Los_Angeles");
+                       ] );
+                 ])));
   check "tools_web_search_false_deserializes_to_none"
     (decode_ok "[tools]\nweb_search = false\n"
      && Ty.tools_toml_of_raw (parse "[tools]\nweb_search = false\n")

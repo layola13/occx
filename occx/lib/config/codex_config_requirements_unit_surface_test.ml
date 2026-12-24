@@ -244,7 +244,86 @@ let () =
         = None
      && empty "[otel]\n"
      && empty "[otel.span_attributes]\n"
-     && empty "[otel.tracestate.empty]\n");
+     && empty "[otel.tracestate.empty]\n"
+     (* OtelRequirementsToml deny_unknown_fields + field types *)
+     && List.for_all
+          (fun (src, expected) -> invalid_exact src expected)
+          [
+            ( "[otel]\ntypo = true\n", "unknown field `typo` in otel" );
+            ( "otel = 1\n",
+              "invalid type for `otel`, expected a table" );
+            ( "[otel]\nheaders_helper = 1\n",
+              "invalid type for `otel.headers_helper`, expected a string" );
+            ( "[otel]\nenvironment = 1\n",
+              "invalid type for `otel.environment`, expected a string" );
+            ( "[otel]\nheaders_helper_refresh_interval_ms = 0\n",
+              "invalid value: integer `0`, expected a nonzero u64 for \
+               `otel.headers_helper_refresh_interval_ms`" );
+            ( "[otel]\nheaders_helper_refresh_interval_ms = -5\n",
+              "invalid value: integer `-5`, expected a nonzero u64 for \
+               `otel.headers_helper_refresh_interval_ms`" );
+            ( "[otel]\nheaders_helper_refresh_interval_ms = 'x'\n",
+              "invalid type for \
+               `otel.headers_helper_refresh_interval_ms`, expected a \
+               nonzero u64" );
+            ( "[otel]\nlog_sse_deltas = 'yes'\n",
+              "invalid type for `otel.log_sse_deltas`, expected a boolean" );
+            ( "[otel]\nlog_user_prompt = 1\n",
+              "invalid type for `otel.log_user_prompt`, expected a boolean" );
+            ( "[otel]\nlog_agent_responses = 'yes'\n",
+              "invalid type for `otel.log_agent_responses`, expected a \
+               boolean" );
+            ( "[otel]\nlog_guardian_assessments = 1\n",
+              "invalid type for `otel.log_guardian_assessments`, expected \
+               a boolean" );
+            ( "[otel]\nexporter = 'bogus'\n",
+              "unknown variant `bogus` for `otel.exporter`, expected \
+               `none`, `gateway`, `statsig`, `otlp-http` or `otlp-grpc`" );
+            ( "[otel]\ntrace_exporter = 1\n",
+              "invalid type for `otel.trace_exporter`, expected an OTEL \
+               exporter" );
+            ( "[otel.exporter.otlp-http]\nprotocol = 'binary'\n",
+              "missing field `endpoint` in `otel.exporter.otlp-http`" );
+            ( "[otel.exporter.otlp-http]\nendpoint = 'https://x'\n",
+              "missing field `protocol` in `otel.exporter.otlp-http`" );
+            ( "[otel.exporter.otlp-http]\nendpoint = 'https://x'\n\
+               protocol = 'xml'\n",
+              "unknown variant `xml` for \
+               `otel.exporter.otlp-http.protocol`, expected `binary`, \
+               `json`" );
+            ( "[otel.exporter.otlp-grpc]\nendpoint = 1\n",
+              "invalid type for `otel.exporter.otlp-grpc.endpoint`, \
+               expected a string" );
+            ( "[otel.metrics_exporter.otlp-http]\nendpoint = 'https://x'\n\
+               protocol = 'json'\nheaders = { auth = 1 }\n",
+              "invalid type for \
+               `otel.metrics_exporter.otlp-http.headers.auth`, expected a \
+               string" );
+            ( "[otel]\nspan_attributes = { k = 1 }\n",
+              "invalid type for `otel.span_attributes.k`, expected a \
+               string" );
+            ( "[otel]\nresource_attributes = 'x'\n",
+              "invalid type for `otel.resource_attributes`, expected a \
+               table" );
+            ( "[otel.tracestate.managed]\ntenant = 1\n",
+              "invalid type for `otel.tracestate.managed.tenant`, \
+               expected a string" );
+            ( "[otel]\ntool_result = 1\n",
+              "invalid type for `otel.tool_result`, expected a table" );
+            ( "[otel.tool_result]\nmax_bytes = -1\n",
+              "invalid type for `otel.tool_result.max_bytes`, expected a \
+               nonnegative integer" );
+          ]
+     && List.for_all valid
+          [
+            "[otel]\nexporter = 'gateway'\n";
+            "[otel]\nheaders_helper_refresh_interval_ms = 1\n";
+            "[otel.exporter.otlp-http]\nendpoint = 'https://x'\n\
+             protocol = 'binary'\nheaders = { auth = 'v' }\n";
+            "[otel.trace_exporter.otlp-grpc]\nendpoint = 'https://x'\n";
+            "[otel]\nspan_attributes = { k = 'v' }\n\
+             tracestate = { m = { t = 'v' } }\n";
+          ]);
   check "deserialize_allow_managed_hooks_only"
     (match
        Req.decode_requirements ~source:Req.Unknown
@@ -254,6 +333,43 @@ let () =
         req.Req.allow_managed_hooks_only = Some true
         && not (empty "allow_managed_hooks_only = true\n")
         && empty ""
+        (* no deny_unknown_fields on ConfigRequirementsToml *)
+        && valid "future_managed_key = 1\n"
+        && valid "[future_managed_table]\nx = 'y'\n"
+        && List.for_all valid
+             [
+               "cli_auth_credentials_store = 'file'\n";
+               "cli_auth_credentials_store = 'keyring'\n";
+               "cli_auth_credentials_store = 'auto'\n";
+               "cli_auth_credentials_store = 'ephemeral'\n";
+               "enforce_residency = 'us'\n";
+               "allowed_login_methods = ['chatgpt', 'api']\n";
+               "allowed_login_methods = []\n";
+             ]
+        && List.for_all
+             (fun (src, expected) -> invalid_exact src expected)
+             [
+               ( "cli_auth_credentials_store = 'vault'\n",
+                 "unknown variant `vault` for \
+                  `cli_auth_credentials_store`, expected `file`, \
+                  `keyring`, `auto`, `ephemeral`" );
+               ( "cli_auth_credentials_store = 1\n",
+                 "invalid type for `cli_auth_credentials_store`, expected \
+                  a string" );
+               ( "enforce_residency = 'eu'\n",
+                 "unknown variant `eu` for `enforce_residency`, expected \
+                  `us`" );
+               ( "enforce_residency = 1\n",
+                 "invalid type for `enforce_residency`, expected a string" );
+               ( "allowed_login_methods = ['sso']\n",
+                 "unknown variant `sso` for `allowed_login_methods`" );
+               ( "allowed_login_methods = [1]\n",
+                 "invalid type for `allowed_login_methods`, expected a \
+                  list of strings" );
+               ( "allowed_login_methods = 'chatgpt'\n",
+                 "invalid type for `allowed_login_methods`, expected a \
+                  list of strings" );
+             ]
     | Error _ -> false);
   check "allow_managed_hooks_only_false_is_still_configured"
     (get [ "allow_managed_hooks_only" ] "allow_managed_hooks_only = false\n"
@@ -390,7 +506,47 @@ let () =
            persistent_approval = 'yes'\n"
           "invalid type for \
            `browser_use.default_origin_policy.persistent_approval`, \
-           expected a boolean");
+           expected a boolean"
+     (* no deny_unknown_fields on these requirement tables *)
+     && List.for_all valid
+          [
+            "[computer_use]\nfuture_key = true\n";
+            "[browser_use.default_origin_policy]\nfuture_key = 'x'\n";
+            "[browser_use.extension]\nfuture_key = true\n";
+            "[computer_use.windows]\nfuture_key = true\n";
+            "[[computer_use.windows.exes]]\npublisher_name = 'P'\n\
+             product_name = 'Q'\naccess = 'allow'\nfuture_key = 1\n";
+          ]
+     && List.for_all
+          (fun (src, expected) -> invalid_exact src expected)
+          [
+            ( "browser_use = 1\n",
+              "invalid type for `browser_use`, expected a table" );
+            ( "computer_use = 'x'\n",
+              "invalid type for `computer_use`, expected a table" );
+            ( "[browser_use]\nextension = 1\n",
+              "invalid type for `browser_use.extension`, expected a \
+               table" );
+            ( "[browser_use]\norigins = 1\n",
+              "invalid type for `browser_use.origins`, expected a table" );
+            ( "[browser_use]\ndefault_origin_policy = 1\n",
+              "invalid type for `browser_use.default_origin_policy`, \
+               expected a table" );
+            ( "[computer_use]\nmacos = 1\n",
+              "invalid type for `computer_use.macos`, expected a table" );
+            ( "[computer_use]\nwindows = 1\n",
+              "invalid type for `computer_use.windows`, expected a table" );
+            ( "[computer_use.macos]\nbundle_ids = 'x'\n",
+              "invalid type for `computer_use.macos.bundle_ids`, \
+               expected a table" );
+            ( "[computer_use.windows]\naumids = []\n",
+              "invalid type for `computer_use.windows.aumids`, expected \
+               a table" );
+            ( "[[computer_use.windows.exes]]\npublisher_name = 'P'\n\
+               product_name = 'Q'\nbinary_name = 1\naccess = 'allow'\n",
+              "computer_use.windows.exes entries require \
+               publisher_name, product_name and access" );
+          ]);
 
   check "browser_and_computer_use_leaf_requirements_are_not_empty"
     (List.for_all
@@ -480,7 +636,44 @@ let () =
               "invalid type for \
                `marketplaces.restrict_to_allowed_sources`, expected a \
                boolean" );
-          ]);
+            ( "models = 1\n",
+              "invalid type for `models`, expected a table" );
+            ( "[models]\nnew_thread = 1\n",
+              "invalid type for `models.new_thread`, expected a table" );
+            ( "windows = 1\n",
+              "invalid type for `windows`, expected a table" );
+            ( "feedback = 1\n",
+              "invalid type for `feedback`, expected a table" );
+            ( "auto_review = 1\n",
+              "invalid type for `auto_review`, expected a table" );
+            ( "in_app_browser = 1\n",
+              "invalid type for `in_app_browser`, expected a table" );
+            ( "application = 1\n",
+              "invalid type for `application`, expected a table" );
+            ( "features = 1\n",
+              "invalid type for `features`, expected a table" );
+            ( "allowed_permission_profiles = 1\n",
+              "invalid type for `allowed_permission_profiles`, expected \
+               a table" );
+            ( "apps = 1\n", "invalid type for `apps`, expected a table" );
+            ( "marketplaces = 1\n",
+              "invalid type for `marketplaces`, expected a table" );
+          ]
+     (* no deny_unknown_fields on these tables upstream *)
+     && List.for_all valid
+          [
+            "[models]\nfuture_key = true\n";
+            "[models.new_thread]\nfuture_key = true\n";
+            "[windows]\nfuture_key = true\n";
+            "[feedback]\nfuture_key = true\n";
+            "[auto_review]\nfuture_key = true\n";
+            "[in_app_browser]\nfuture_key = true\n";
+          ]
+     (* but application/marketplaces keep deny_unknown_fields *)
+     && invalid_exact "[application]\nfuture_key = true\n"
+          "unknown field `future_key` in application"
+     && invalid_exact "[marketplaces]\nfuture_key = true\n"
+          "unknown field `future_key` in marketplaces");
   check "auto_review_required_for_model_matches_exact_provider_aliases"
     (let req =
        match
@@ -606,6 +799,44 @@ let () =
      | Some v ->
          v.Typed.reviewer_default = "auto_review"
          && v.Typed.reviewer_allowed = Some [ "auto_review"; "user" ]
+         && List.for_all valid
+              [
+                "allowed_approval_policies = ['untrusted', 'on-failure', \
+                 'on-request', 'never']\n";
+                "allowed_approval_policies = [{ granular = { \
+                 sandbox_approval = true, rules = false, \
+                 mcp_elicitations = true } }]\n";
+                "allowed_approval_policies = [{ granular = { \
+                 sandbox_approval = true, rules = false, \
+                 skill_approval = true, request_permissions = true, \
+                 mcp_elicitations = true } }]\n";
+              ]
+         && List.for_all
+              (fun (src, expected) -> invalid_exact src expected)
+              [
+                ( "allowed_approval_policies = ['granular']\n",
+                  "unknown variant `granular` for \
+                   `allowed_approval_policies`, expected one of \
+                   `untrusted`, `on-failure`, `on-request`, `never`, \
+                   `granular`" );
+                ( "allowed_approval_policies = [{ granular = { \
+                   rules = true, mcp_elicitations = true } }]\n",
+                  "missing field `sandbox_approval` in granular \
+                   approval config" );
+                ( "allowed_approval_policies = [{ granular = { \
+                   sandbox_approval = 'yes', rules = true, \
+                   mcp_elicitations = true } }]\n",
+                  "invalid type for `granular.sandbox_approval`, \
+                   expected a boolean" );
+                ( "allowed_approval_policies = [{ bogus = {} }]\n",
+                  "unknown variant `bogus` for \
+                   `allowed_approval_policies`, expected one of \
+                   `untrusted`, `on-failure`, `on-request`, `granular`, \
+                   `never`" );
+                ( "allowed_approval_policies = [1]\n",
+                  "invalid type for `allowed_approval_policies`, \
+                   expected a string" );
+              ]
      | None -> false);
   check "deserialize_allowed_windows_sandbox_implementations"
     (let matrix allow_mxc =
@@ -1536,7 +1767,28 @@ let () =
                ])
      && get [ "apps"; "connector_123123"; "tools" ] src = None
      && invalid_exact "[apps.gmail]\nenabled = 'no'\n"
-          "invalid type for `apps.gmail.enabled`, expected a boolean");
+          "invalid type for `apps.gmail.enabled`, expected a boolean"
+     && List.for_all valid
+          [
+            "[apps.gmail]\nfuture_key = true\n";
+            "[apps.gmail.tools.search]\nfuture_key = true\n";
+          ]
+     && List.for_all
+          (fun (src, expected) -> invalid_exact src expected)
+          [
+            ( "[apps]\ngmail = 1\n",
+              "invalid type for `apps.gmail`, expected a table" );
+            ( "[apps.gmail]\ntools = 1\n",
+              "invalid type for `apps.gmail.tools`, expected a table" );
+            ( "[apps.gmail.tools]\nsearch = 1\n",
+              "invalid type for `apps.gmail.tools.search`, expected a \
+               table" );
+            ( "[apps.gmail.tools.search.analytics_result_source]\n\
+               format = 'bogus'\ntype = 'message_room'\n",
+              "unknown variant `bogus` for \
+               `analytics_result_source.format`, expected \
+               `detailed_message_search_v1`" );
+          ]);
   check "deserialize_apps_tool_requirements"
     (let src =
        "[apps.connector_123123.tools.'calendar/list_events']\n\
@@ -3691,7 +3943,40 @@ let () =
      && valid
           "[marketplaces]\nrestrict_to_allowed_sources = true\n\
            [marketplaces.allowed_sources.ok]\nsource = 'git'\n\
-           url = 'https://github.com/example/plugins.git'\nref = 'main'\n");
+           url = 'https://github.com/example/plugins.git'\nref = 'main'\n"
+     && List.for_all valid
+          [
+            "[marketplaces.allowed_sources.a]\nsource = 'host_pattern'\n\
+             host_pattern = '^x$'\n";
+            "[marketplaces.allowed_sources.a]\nsource = 'local'\n\
+             path = '/srv/plugins'\n";
+          ]
+     && List.for_all
+          (fun (src, expected) -> invalid_exact src expected)
+          [
+            ( "[marketplaces.allowed_sources.a]\nsource = 'svn'\n",
+              "unknown variant `svn` for \
+               `marketplaces.allowed_sources.a.source`, expected `git`, \
+               `host_pattern`, `local`" );
+            ( "[marketplaces.allowed_sources.a]\nurl = 1\n",
+              "invalid type for `marketplaces.allowed_sources.a.url`, \
+               expected a string" );
+            ( "[marketplaces.allowed_sources.a]\nref = 1\n",
+              "invalid type for `marketplaces.allowed_sources.a.ref`, \
+               expected a string" );
+            ( "[marketplaces.allowed_sources.a]\nhost_pattern = 1\n",
+              "invalid type for \
+               `marketplaces.allowed_sources.a.host_pattern`, expected \
+               a string" );
+            ( "[marketplaces.allowed_sources.a]\npath = 1\n",
+              "invalid type for `marketplaces.allowed_sources.a.path`, \
+               expected a string" );
+            ( "[marketplaces]\nallowed_sources = []\n",
+              "invalid type for `marketplaces.allowed_sources`" );
+            ( "[marketplaces.allowed_sources]\na = 1\n",
+              "invalid type for `marketplaces.allowed_sources.a`, \
+               expected a table" );
+          ]);
   check "provider_auth_fragments_merge_without_losing_source_paths_or_explicit_values"
     (List.for_all
        (fun (cwd_override, expected_cwd) ->
