@@ -5586,3 +5586,85 @@ round 18, queue record / runtime metadata / repo-hash probe
 from round 17, wire spellings from
 Codex_analytics_events_traces; nothing replaced.  ococ
 overlap unchanged.
+
+## Completeness deepening round 20: root/TLS/login execution本体 (2026-12-25)
+
+Semantic deepening: one new module (semantic name, 2,000 lines
+<=2000: codex_provider_root_tls_login_execution_semantics)
+transcribes the executing layer rounds 2/5/6/8/9/13 left as
+decision plans over supplied state — the OAuthSessionManager
+本体 (oauth_session.rs invalidate_owner / set_cached_token
+owner invalidation, resolve_credentials_with_browser ladder
+with terminal-status reload, login-required short circuit,
+WhenExpired usable fast path and publish dedupe, refresh
+two-round reconcile/reuse/rotate under the real credential
+lock file, persist_pending / reconcile_stored_token pending
+retention, load_token_async / save_token, logout,
+validate_oauth_url / validate_config, try_start_login
+reservation, automatic_login device gate, and
+authorize_with_browser over a real loopback callback listener
+with PKCE/state, scope joining, exchange and persist);
+the login callback server本体 (server.rs process_request
+route ladder incl. life-sciences state suffix, state-mismatch
+400 keep-alive, provider/missing-code error pages, workspace
+gate, best-effort API key, persist, local-vs-hosted success
+redirect, add-account /success 409, /cancel Interrupted,
+404; send_response_with_disconnect raw socket response with
+Connection: close + Content-Length; send_code_exchange_request
+and the connect-only system-proxy retry; build_authorize_url
+workspace arms; run/block loop over a real listening socket
+with add-account /cancel port reclaim); device-code本体
+(deserialize_interval string-u64, request_user_code 404
+wording, device_code_prompt / print_device_code_prompt
+verbatim ANSI, poll_for_token 403/404 15-minute ladder);
+revoke本体 (resolved_auth_mode, managed_chatgpt_tokens,
+revocable_token, collect_logout_grant dedupe,
+derive_revoke_token_endpoint, revoke_oauth_token JSON shape
+and failure wording, env endpoint precedence); storage
+serde/record本体 (deserialize_optional_non_empty_string,
+serialize_optional_string_as_empty, id-token serde,
+read_record invalid-JSON context, remove_record grant
+collection around delete, inactive_grants_for_logout,
+compare_and_save_locked preserve-sessions gate +
+pending-source refresh hand-off, record_secure_failure
+telemetry classification); and TLS root execution本体
+(custom_ca maybe/build_rustls_client_config_with_env over real
+CA files with native-root baseline and indexed registration,
+custom_ca_probe run_probe / build_probe_client /
+post_probe_request env + wording, transport
+bounded_response_stream / bounded_response_bytes budget
+ladder, route-pool rustls_client_for_route and send_authorized
+per-hop permit/route/draft-header/proxy-authorization/
+private-body/same-origin redirect loop with deadline,
+default_client create_client_for_route_async_with_builder
+permit cell).  53 registry entries.  Missing remains 0: no
+registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider-r20
+(provider selftest target) passes; codex_provider_selftest
+595 ok lines, all self-checks passed (2 new: TLS maybe-config
+error + no-bundle None, probe ok/mismatch, bounded stream
+budget, send_authorized redirect with proxy-authorization
+strip, revoke endpoint derivation, interval + user-code 404,
+storage serde; and manager refresh-rotate-persist + usable
+fast path + logout over the real credential lock,
+authorize_with_browser through a forked loopback callback
+GET, process_request 404/409/state-mismatch ladder,
+send_response_with_disconnect wire shape on a socketpair).
+Remaining shallow surface: 0 registered functions run through
+the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; HTTP sends ride the
+registered sqrequest seam with the send function injectable
+where upstream injects the HttpClient (manager, probe,
+device, revoke, code exchange), the rustls registration
+decision and native-root count are the wiring layer's, and
+spawn_blocking/async task-failure wordings have no synchronous
+counterpart.  Overlap registered only: credential store /
+cache / callback decision / endpoint diagnostics from
+Codex_oauth_session_store, callback validation / PKCE / JWT
+claims from Codex_auth, success-url composition / error page
+/ bind ladder from Codex_login_flow, CA bundle parsing from
+Codex_provider_root_tls_semantics, authorization URL pair
+order from Codex_provider_login_root_supply_semantics;
+nothing replaced.  ococ overlap unchanged.

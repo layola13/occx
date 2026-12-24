@@ -158,7 +158,8 @@
   codex_provider_voice_helper_process_root_semantics
   codex_provider_analytics_queue_delivery_root_semantics
   codex_provider_analytics_reducer_root_semantics
-  codex_provider_analytics_reducer_notification_root_semantics))
+  codex_provider_analytics_reducer_notification_root_semantics
+  codex_provider_root_tls_login_execution_semantics))
 
 (executable
  (name codex_provider_selftest)

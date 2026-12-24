@@ -10019,6 +10019,287 @@ let () =
           completed_events
      && R.flush_thread r "th" = []);
 
+  (* --- round 20: root/TLS/login execution本体 --- *)
+  check "provider round20 tls probe bounded route revoke device storage"
+    (let module E = P.Codex_provider_root_tls_login_execution_semantics in
+     let module T = P.Codex_transport in
+     let getenv = function
+       | "CODEX_CA_CERTIFICATE" -> Some "/nonexistent/ca.pem"
+       | _ -> None
+     in
+     let maybe_error =
+       match E.maybe_build_rustls_client_config_with_env ~getenv () with
+       | Error error ->
+           P.Codex_provider_root_tls_semantics
+           .build_custom_ca_transport_error_to_string error
+       | Ok _ -> ""
+     in
+     let no_bundle =
+       E.maybe_build_rustls_client_config_with_env
+         ~getenv:(fun _ -> None) ()
+       = Ok None
+     in
+     let probe_ok =
+       E.run_probe
+         ~getenv:(function
+           | "CODEX_CUSTOM_CA_PROBE_URL" -> Some "https://example.test/probe"
+           | _ -> None)
+         ~send:(fun req ->
+           if req.T.body = Some "grant_type=authorization_code&code=test"
+           then Ok { T.status = 200; headers = []; body = "ok" }
+           else Ok { T.status = 500; headers = []; body = "bad" })
+         ()
+       = Ok ()
+     in
+     let probe_mismatch =
+       match
+         E.post_probe_request
+           ~send:(fun _ -> Ok { T.status = 200; headers = []; body = "no" })
+           { E.proxy_url = None; min_tls13 = false;
+             timeout_seconds = Some 5.0; no_proxy = true; tls_config = None }
+           "https://example.test/probe"
+       with
+       | Error message -> message = "probe response body mismatch: no"
+       | Ok () -> false
+     in
+     let chunks = ref [ Ok (Some "abcd"); Ok (Some "ef"); Ok None ] in
+     let bounded =
+       E.bounded_response_bytes ~content_length:(Some 6) ~max_bytes:6
+         (fun () ->
+           match !chunks with
+           | [] -> Ok None
+           | head :: rest -> chunks := rest; head)
+     in
+     let too_large =
+       E.bounded_response_stream ~content_length:(Some 7) ~max_bytes:6
+         (fun () -> Ok None)
+     in
+     let hops = ref [] in
+     let authorized =
+       E.send_authorized
+         ~resolve_route:(fun url -> Ok ("route:" ^ url))
+         ~acquire_permit:(fun _ -> Ok ())
+         ~send:(fun req ->
+           hops := req :: !hops;
+           if List.length !hops = 1 then
+             Ok
+               { T.status = 302;
+                 headers = [ ("location", "https://example.test/next") ];
+                 body = "" }
+           else Ok { T.status = 200; headers = []; body = "done" })
+         ~now:(fun () -> 100.0)
+         { E.meth = "POST"; url = "https://example.test/start";
+           headers = [ ("proxy-authorization", "Basic x") ]; body = Some "b";
+           private_body = false; timeout_seconds = Some 30.0 }
+     in
+     let second_hop_headers =
+       match !hops with
+       | second :: _ -> second.T.headers
+       | [] -> [ ("proxy-authorization", "still") ]
+     in
+     let revoke_endpoint =
+       E.derive_revoke_token_endpoint
+         "http://127.0.0.1:1234/oauth/token?unified=true"
+       = Some "http://127.0.0.1:1234/oauth/revoke"
+     in
+     let interval =
+       E.deserialize_interval (J.str " 5 ") = Ok 5
+       && (match E.deserialize_interval (J.str "soon") with
+           | Error _ -> true
+           | Ok _ -> false)
+     in
+     let user_code =
+       E.request_user_code
+         ~send:(fun _ -> Ok { T.status = 404; headers = []; body = "" })
+         ~auth_base_url:"https://auth.example.test/api/accounts"
+         ~client_id:"client"
+     in
+     let serde =
+       E.deserialize_optional_non_empty_string (Some (J.str "")) = Ok None
+       && E.serialize_optional_string_as_empty None = J.str ""
+       && E.deserialize_optional_non_empty_string (Some (J.str "x"))
+          = Ok (Some "x")
+     in
+     P.Codex_provider_root_tls_login_execution_semantics.registry_count = 53
+     && String.length maybe_error > 0 && no_bundle && probe_ok
+     && probe_mismatch && bounded = Ok "abcdef"
+     && (match too_large with Error _ -> true | Ok _ -> false)
+     && (match authorized with Ok resp -> resp.T.body = "done" | Error _ -> false)
+     && second_hop_headers = [] && revoke_endpoint && interval && serde
+     && (match user_code with
+         | Error error -> error.E.kind = "not_found"
+         | Ok _ -> false));
+  check "provider round20 oauth manager login server execution"
+    (let module E = P.Codex_provider_root_tls_login_execution_semantics in
+     let module O = P.Codex_oauth_session_store in
+     let module T = P.Codex_transport in
+     let home =
+       Filename.concat (Filename.get_temp_dir_name ())
+         ("occx-r20-" ^ string_of_int (Unix.getpid ()))
+     in
+     (try Unix.mkdir home 0o700 with Unix.Unix_error _ -> ());
+     let config =
+       { P.Codex_provider_info.authorization_url =
+           "https://gateway.example.test/oauth/authorize";
+         token_url = "https://gateway.example.test/oauth/token";
+         device_authorization_url = None; client_id = "gateway-client";
+         resource = None; scopes = [ "openid" ]; redirect_port = None;
+         credentials_store = P.Codex_provider_info.File }
+     in
+     let stored =
+       { O.access_token = "old-access"; authorization_id = Some "grant-1";
+         refresh_token = Some "old-refresh"; expires_at = Some 1000L }
+     in
+     let storage = O.In_memory (ref (Some stored)) in
+     let send req =
+       if String.length req.T.url > 0 then
+         Ok
+           { T.status = 200; headers = [];
+             body =
+               "{\"access_token\":\"new-access\",\"token_type\":\"Bearer\",\
+                \"refresh_token\":\"new-refresh\",\"expires_in\":3600}" }
+       else Error "unreachable"
+     in
+     let manager =
+       E.manager_new ~config ~codex_home:home ~storage ~send
+         ~now:(fun () -> 2000L) ()
+     in
+     let refreshed = E.resolve_access_token manager in
+     let persisted =
+       match O.storage_load storage (E.credential_id manager) with
+       | Ok (Some token) -> token.O.access_token = "new-access"
+       | _ -> false
+     in
+     let usable_fast_path = E.resolve_access_token manager in
+     let logged_out = E.logout manager in
+     let after_logout =
+       match O.storage_load storage (E.credential_id manager) with
+       | Ok None -> true
+       | _ -> false
+     in
+     (* authorize_with_browser over the real loopback listener:
+        the browser callback is a forked loopback GET. *)
+     let browser_storage = O.In_memory (ref None) in
+     let open_browser url =
+       let query =
+         match String.index_opt url '?' with
+         | Some i -> String.sub url (i + 1) (String.length url - i - 1)
+         | None -> ""
+       in
+       let params = P.Codex_encoding_utilities.decode_query query in
+       let redirect = List.assoc_opt "redirect_uri" params in
+       let state = List.assoc_opt "state" params in
+       match (redirect, state) with
+       | Some redirect, Some state -> (
+           match Unix.fork () with
+           | 0 ->
+               Unix.sleepf 0.05;
+               let port =
+                 match P.Codex_http_client.parse_url redirect with
+                 | Some parts ->
+                     Option.value parts.P.Codex_http_client.port ~default:0
+                 | None -> 0
+               in
+               let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+               Unix.connect fd
+                 (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+               let target =
+                 Printf.sprintf "/callback?code=auth-code&state=%s" state
+               in
+               ignore
+                 (Unix.write_substring fd
+                    ("GET " ^ target
+                   ^ " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+                    0
+                    (String.length
+                       ("GET " ^ target
+                      ^ " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")));
+               Unix.close fd;
+               exit 0
+           | _pid -> ())
+       | _ -> ()
+     in
+     let browser_manager =
+       E.manager_new ~config ~codex_home:home ~storage:browser_storage ~send
+         ~open_browser ~now:(fun () -> 2000L) ()
+     in
+     let browser_token = E.resolve_access_token browser_manager in
+     ignore (Unix.waitpid [] (-1));
+     (* login server process_request route ladder *)
+     let opts =
+       { (P.Codex_login_flow.default_server_options ~codex_home:home) with
+         open_browser = false; add_account_login = true }
+     in
+     let server_options =
+       { E.options = opts; workspace_login = None;
+         allows_system_proxy_fallback = false; redirect_observed = false }
+     in
+     let pkce = P.Codex_auth.generate_pkce () in
+     let not_found =
+       E.process_request ~send ~send_system_proxy:send
+         ~obtain_api_key:(fun ~issuer:_ ~client_id:_ ~id_token:_ -> Error "no")
+         ~persist:(fun ~codex_home:_ ~mode:_ ~api_key:_ ~tokens:_ -> Ok ())
+         server_options ~redirect_uri:"http://127.0.0.1:1455/auth/callback"
+         ~pkce ~actual_port:1455 ~state:"state-1" ~callback_completed:false
+         (Some "/nope")
+     in
+     let success_early =
+       E.process_request ~send ~send_system_proxy:send
+         ~obtain_api_key:(fun ~issuer:_ ~client_id:_ ~id_token:_ -> Error "no")
+         ~persist:(fun ~codex_home:_ ~mode:_ ~api_key:_ ~tokens:_ -> Ok ())
+         server_options ~redirect_uri:"http://127.0.0.1:1455/auth/callback"
+         ~pkce ~actual_port:1455 ~state:"state-1" ~callback_completed:false
+         (Some "/success")
+     in
+     let state_mismatch =
+       E.process_request ~send ~send_system_proxy:send
+         ~obtain_api_key:(fun ~issuer:_ ~client_id:_ ~id_token:_ -> Error "no")
+         ~persist:(fun ~codex_home:_ ~mode:_ ~api_key:_ ~tokens:_ -> Ok ())
+         server_options ~redirect_uri:"http://127.0.0.1:1455/auth/callback"
+         ~pkce ~actual_port:1455 ~state:"state-1" ~callback_completed:false
+         (Some "/auth/callback?code=x&state=other")
+     in
+     let disconnect =
+       let left, right = Unix.socketpair Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+       let sent =
+         E.send_response_with_disconnect left 200
+           [ ("Connection", "keep-alive"); ("X-Test", "1") ] "hello"
+       in
+       Unix.close left;
+       let buf = Bytes.create 4096 in
+       let rec read_all acc =
+         match Unix.read right buf 0 (Bytes.length buf) with
+         | 0 -> acc
+         | n -> read_all (acc ^ Bytes.sub_string buf 0 n)
+         | exception Unix.Unix_error _ -> acc
+       in
+       let wire = read_all "" in
+       Unix.close right;
+       sent = Ok ()
+       && String.length wire > 0
+       && (let needle = "Connection: close" in
+           let rec find i =
+             i + String.length needle <= String.length wire
+             && (String.sub wire i (String.length needle) = needle
+                || find (i + 1))
+           in
+           find 0)
+     in
+     refreshed = Ok "new-access" && persisted
+     && usable_fast_path = Ok "new-access" && logged_out = Ok true
+     && after_logout && browser_token = Ok "new-access"
+     && (match not_found with
+         | E.Handled_response { status = 404; _ } -> true
+         | _ -> false)
+     && (match success_early with
+         | E.Handled_response { status = 409; _ } -> true
+         | _ -> false)
+     && (match state_mismatch with
+         | E.Handled_response { status = 400; body = "State mismatch"; _ } ->
+             true
+         | _ -> false)
+     && disconnect);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
