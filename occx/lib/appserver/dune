@@ -76,6 +76,8 @@
   codex_appserver_remote_control_bootstrap_semantics
   codex_appserver_guardian_review_policy_semantics
   codex_appserver_daemon_startup_protocol_semantics
+  codex_appserver_thread_image_metadata_semantics
+  codex_appserver_mcp_transport_status_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

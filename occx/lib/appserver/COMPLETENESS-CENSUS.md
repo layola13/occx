@@ -116,12 +116,11 @@ Deepening round 8 (thread_processor, protocol common): the last
 modules 2 (12,197 lines) -> 0.
 
 - The 3,419 tests registered here have assertion class only;
-  deepening rounds 2-17 registered 3,076 verdicts in
-  `codex_appserver_census_verdict_registry.ml` (1,127 consistent via
-  selftest pins, 1,949 blocked with concrete live-backend/platform
-  reasons, 0 real differences; round 17 added 159: 70 consistent,
-  89 blocked, clearing every guardian entry).  The remaining 343
-  entries have no verdict yet.
+  deepening rounds 2-18 registered all 3,419 verdicts in
+  `codex_appserver_census_verdict_registry.ml` (1,156 consistent via
+  selftest pins, 2,263 blocked with concrete live-backend/platform
+  reasons, 0 real differences; round 18 added the last 343: 29
+  consistent, 314 blocked).  No census entry remains verdict-less.
 Deepening round 9 (remote-control transport, protocol v2 wire):
 12 backend/long-tail-note Partial modules (5,616 lines)
 transcribed in
@@ -203,3 +202,12 @@ guardian policy/scope/threshold/authorization semantics in
 upstream guardian modules, 1,197 lines); generic-note modules
 stay 0, all 300 inventory modules stay Partial, 27
 backend/long-tail-note modules (3,562 lines) remain.
+
+Deepening round 18 (thread image/metadata, mcp/transport
+status): the last 27 backend/long-tail-note Partial modules
+(3,562 lines) transcribed in
+`codex_appserver_thread_image_metadata_semantics.ml` +
+`codex_appserver_mcp_transport_status_semantics.ml`;
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, 0 backend/long-tail-note modules remain.  Census
+verdicts are complete at 3,419/3,419.

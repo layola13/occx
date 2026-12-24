@@ -5085,3 +5085,46 @@ wire semantics):
   build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
   --build-dir ~/workspace/.build-appserver
   occx/lib/appserver/codex_selftest.exe` (independent build dir).
+
+### Completeness deepening round 18 (thread image/metadata, mcp/transport status)
+
+- The last 27 backend/long-tail-note Partial modules (3,562
+  upstream lines) now have behavioral transcription in
+  `codex_appserver_thread_image_metadata_semantics.ml`
+  (thread_image_references, turn_metadata, thread_delete,
+  thread_resume_redaction, protocol v2 environment/hook/process)
+  and `codex_appserver_mcp_transport_status_semantics.ml`
+  (codex-mcp auth_changes, codex_apps, event_stream, executor
+  environment http client, openai docs attribution, sandbox
+  executable, server_key, tool_request_meta, connection_manager
+  required/status/network_policy/startup, rmcp_client
+  status/managed_client, binding_clients, lib, runtime/status,
+  transport daemon_recovery/daemon_shutdown/lib): image deferral
+  and attachment-slot/source-key projection, turn-metadata cache
+  staging and patch budget, thread/delete receipt scope/order/
+  validation and error mapping, resume redaction for mobile
+  clients, environment/hook/process wire shapes, auth-change
+  forwarding, Codex Apps name normalization, event-stream auth
+  matching, authorization/docs header rewriting, sandbox probe
+  contract, server-key identity, tool-meta insertion gates,
+  required-server and connection-status decisions, daemon
+  recovery snapshot partitioning and shutdown-file consumption,
+  binding-client listing failures, network-policy metadata
+  negotiation, startup failure display, managed-client lease and
+  catalog rules, and runtime status selection.  Live rollout/
+  sqlite stores, backend delete receipts, MCP connections/OAuth,
+  process execution and daemon processes remain pending.  ococ
+  overlap registered only (no linking).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 27 of them
+  moved to deepening-round-18 behavioral notes; 0
+  backend/long-tail-note modules remain.
+- Census verdicts: 3,076 -> 3,419 of 3,419 registered (1,156
+  consistent via selftest pins, 2,263 blocked with concrete
+  live-backend/platform reasons, 0 real differences); 343 new
+  this round (29 consistent, 314 blocked), clearing every
+  remaining census entry.  No census entry stays verdict-less.
+- Selftest: 500 checks, 0 failures (14 new deepening18 pins);
+  build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
+  --build-dir ~/workspace/.build-appserver
+  occx/lib/appserver/codex_selftest.exe` (independent build dir).

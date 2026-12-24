@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "3076"
+   check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1127 && V.blocked_count = 1949
+     (V.consistent_count = 1156 && V.blocked_count = 2263
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -9409,6 +9409,387 @@ for line in sys.stdin:
      && D.review_target_wire (`Base_branch "main") = "baseBranch"
      && not (D.review_target_valid (`Custom "  "))
      && D.review_target_valid `Uncommitted_changes));
+
+  (* deepening round 18: last backend/long-tail Partial modules
+     (thread image/metadata, mcp/transport status); census
+     verdicts clear every remaining entry *)
+  (let module T =
+     Codex_appserver.Codex_appserver_thread_image_metadata_semantics
+   in
+   let module X =
+     Codex_appserver.Codex_appserver_mcp_transport_status_semantics
+   in
+   let module C = Codex_appserver.Codex_appserver_core_small_module_semantics in
+   let module L =
+     Codex_appserver.Codex_appserver_lib_in_process_lifecycle_semantics
+   in
+   let module E =
+     Codex_appserver.Codex_appserver_permissions_history_account_semantics
+     .Extensions
+   in
+   let module D =
+     Codex_appserver.Codex_appserver_daemon_startup_protocol_semantics
+   in
+   check_eq "deepening18 modules transcribed" "27"
+     (string_of_int
+        (List.length T.transcribed_modules
+        + List.length X.transcribed_modules));
+   check_eq "deepening18 upstream lines transcribed" "3562"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0 T.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 X.transcribed_modules));
+   check "thread image deferral attachment slots and source keys"
+     (T.is_deferrable_image ~kind:`Inline_image
+        ~is_rollout_reference:true ~body:None
+     && T.is_deferrable_image ~kind:`Inline_image
+          ~is_rollout_reference:false ~body:(Some "aGk=")
+     && not
+          (T.is_deferrable_image ~kind:`Inline_image
+             ~is_rollout_reference:false ~body:(Some ""))
+     && not
+          (T.is_deferrable_image ~kind:`Local_image
+             ~is_rollout_reference:true ~body:(Some "aGk="))
+     && T.attachment_indices [ `Text; `Image; `Inline_image ]
+        = [ (0, 0); (1, 0); (2, 1) ]
+     && T.image_source_key ~client_id:(Some "c1") ~attachment_index:1
+        = Some "c1:1"
+     && T.image_source_key ~client_id:(Some "") ~attachment_index:0 = None
+     && T.generated_body_present "aGk=" ~body:None
+     && not (T.generated_body_present "data:x" ~body:None)
+     && T.may_have_deferrable_image (`Image_generation_inline "aGk=")
+     && not (T.may_have_deferrable_image (`Image_generation_inline ""))
+     && not (T.may_have_deferrable_image `Other));
+   check "thread image refs projection and read gates"
+     (let r =
+        T.make_image_ref ~turn_id:"t" ~item_id:"i" ~index:2
+          ~is_rollout_reference:false ~rollout_dimensions:None
+          ~body:(Some "aGk=") ~encoded_dimensions:(Some (4, 3))
+          ~source_key:(Some "c1:1")
+      in
+      (match r with
+       | Some r -> r.T.width = Some 4 && r.T.height = Some 3
+       | None -> false)
+      && T.make_image_ref ~turn_id:"t" ~item_id:"i" ~index:0
+           ~is_rollout_reference:false ~rollout_dimensions:None ~body:None
+           ~encoded_dimensions:None ~source_key:None
+         = None
+      && T.project_item_decision ~kind:`User_message ~any_deferrable:true
+           ~ref_buildable:false
+         = `Deferred_user_message
+      && T.project_item_decision ~kind:`Image_generation_inline
+           ~any_deferrable:false ~ref_buildable:false
+         = `Plain_item
+      && T.read_image_admitted ~kind:`User_message ~index:2
+           ~key:(Some "c1:1") ~entry_source_key:(Some "c1:1")
+           ~body_present:true
+      && not
+           (T.read_image_admitted ~kind:`User_message ~index:2
+              ~key:(Some "c1:0") ~entry_source_key:(Some "c1:1")
+              ~body_present:true)
+      && T.read_image_admitted ~kind:`Image_generation_inline ~index:0
+           ~key:None ~entry_source_key:None ~body_present:true
+      && not
+           (T.read_image_admitted ~kind:`Image_generation_inline ~index:1
+              ~key:None ~entry_source_key:None ~body_present:true));
+   check "turn metadata cache staging and patch budget"
+     (T.turn_metadata_cache_file = "turn_metadata_1.sqlite"
+     && T.published_position ~completion:None = -1
+     && T.published_position ~completion:(Some (7, Some 3)) = 7
+     && T.turn_cache_initialized ~user_version:2 ~format:2
+     && not (T.turn_cache_initialized ~user_version:1 ~format:2)
+     && T.turn_cache_first_batch ~count:5 ~items:3 ~patches:2
+     && T.turn_cache_write_kind ~first_batch:false
+        = `Update_private_only
+     && T.patch_records_admitted ~completing:true ~has_patches:true
+     && not (T.patch_records_admitted ~completing:false ~has_patches:true)
+     && T.patch_budget_ok ~record_json_length:10 ~budget:9
+     && not (T.patch_budget_ok ~record_json_length:11 ~budget:9)
+     && not (T.fact_records_written "[]")
+     && T.fact_records_written "null");
+   check "thread delete receipts scope order and validation"
+     (T.delete_receipt_failure_kind (`Unexpected_status 404) = "http_4xx"
+     && T.delete_receipt_failure_kind (`Unexpected_status 503) = "http_5xx"
+     && T.delete_receipt_failure_kind (`Unexpected_status 302)
+        = "unexpected_status"
+     && T.delete_receipt_failure_kind `Timeout = "timeout"
+     && T.delete_order ~root:"r" [ "a"; "b" ] = [ "b"; "a"; "r" ]
+     && T.merge_subtree_ids [ "r"; "a" ] [ "a"; "b" ] = [ "r"; "a"; "b" ]
+     && T.saved_side_chat_admitted ~local_store:true
+          ~attached_to_root:true ~forked_from_root:true
+          ~tui_side_chat_source:true
+     && not
+          (T.saved_side_chat_admitted ~local_store:false
+             ~attached_to_root:true ~forked_from_root:true
+             ~tui_side_chat_source:true)
+     && T.delete_request_scope ~chatgpt_auth:true ~fedramp:false
+          ~base_url_is_default:true ~user_id:(Some "u")
+          ~account_id:(Some "a")
+        = Some ("u", "a")
+     && T.delete_request_scope ~chatgpt_auth:true ~fedramp:true
+          ~base_url_is_default:true ~user_id:(Some "u")
+          ~account_id:(Some "a")
+        = None
+     && T.delete_base_url_is_default ~resolved:"https://x/"
+          ~default:"https://x"
+     && T.delete_receipt_outcome ~has_scope:true ~owned_threads:0
+        = "skipped"
+     && T.delete_receipt_outcome ~has_scope:true ~owned_threads:2
+        = "acknowledged"
+     && T.validate_root_delete ~loaded:false ~ephemeral:false
+          ~store_found:false ~not_found_error:true ~has_descendants:true
+          ~has_deletion_state:false ~has_owned_images:false
+          ~thread_id:"r"
+        = Ok ()
+     && (match
+           T.validate_root_delete ~loaded:true ~ephemeral:true
+             ~store_found:false ~not_found_error:false
+             ~has_descendants:false ~has_deletion_state:false
+             ~has_owned_images:false ~thread_id:"r"
+         with
+         | Error (code, _) -> code = -32600
+         | Ok () -> false)
+     && T.thread_store_delete_error (`Thread_not_found "r")
+        = (-32600, "thread not found: r"));
+   check "thread resume redaction mirrors census entries"
+     (T.should_redact_thread_resume_payloads
+        (Some "codex_chatgpt_ios_remote")
+     && T.should_redact_thread_resume_payloads
+          (Some "codex_chatgpt_android_remote")
+     && not (T.should_redact_thread_resume_payloads (Some "codex_cli"))
+     && not (T.should_redact_thread_resume_payloads None)
+     && T.resume_item_disposition `Mcp_tool_call = `Keep_redacted
+     && T.resume_item_disposition `Image_generation = `Remove
+     && T.resume_item_disposition `Other = `Keep
+     && T.redact_mcp_arguments "secret" = "[redacted]"
+     && T.redact_mcp_result (Some "secret")
+        = Some [ ("text", "[redacted]") ]
+     && T.redact_mcp_result None = None
+     && T.redact_mcp_error_message (Some "secret") = Some "[redacted]");
+   check "protocol v2 environment hook process wire shapes"
+     (T.environment_status_wire `Ready = "ready"
+     && T.environment_status_wire `Unknown = "unknown"
+     && T.environment_status_error_included `Disconnected
+     && not (T.environment_status_error_included `Ready)
+     && not T.environment_status_starts_environment
+     && T.environment_credential_admitted ~secure_transport:false
+          ~loopback:true
+     && List.length T.hook_event_names = 14
+     && T.hook_execution_mode_default = "sync"
+     && T.hook_source_default = "unknown"
+     && List.length T.hook_sources = 11
+     && T.process_spawn_admitted ~command_length:1 ~handle_active:false
+          ~tty:false ~has_size:false
+     && not
+          (T.process_spawn_admitted ~command_length:0
+             ~handle_active:false ~tty:false ~has_size:false)
+     && not
+          (T.process_spawn_admitted ~command_length:1
+             ~handle_active:true ~tty:false ~has_size:false)
+     && not
+          (T.process_spawn_admitted ~command_length:1
+             ~handle_active:false ~tty:false ~has_size:true)
+     && T.process_effective_streaming ~tty:true ~stream_stdin:false
+          ~stream_stdout_stderr:false
+        = (true, true)
+     && T.process_double_option `Null = `Disabled
+     && T.process_exited_buffer ~streamed:true "out" = "");
+   check "mcp auth apps naming and http wrappers"
+     (X.auth_change_watcher_started ~has_changes:true
+        ~capability_advertised:true
+     && not
+          (X.auth_change_watcher_started ~has_changes:true
+             ~capability_advertised:false)
+     && X.normalize_codex_apps_tool_title
+          ~connector_name:(Some "Calendar") "Calendar_search"
+        = "search"
+     && X.normalize_codex_apps_tool_title ~connector_name:None "search"
+        = "search"
+     && X.sanitize_name "My App!" = "my_app"
+     && X.sanitize_name "!!!" = "app"
+     && X.normalize_codex_apps_callable_name ~tool_name:"calendar_search"
+          ~connector_id:None ~connector_name:(Some "Calendar")
+        = "_search"
+     && X.normalize_codex_apps_callable_namespace ~server_name:"srv"
+          ~connector_name:(Some "My App")
+        = "srv__my_app"
+     && X.executor_headers_after_attach
+          [ ("Authorization", "old"); ("x-a", "1") ]
+          ~env_var:"TOK"
+        = [ ("x-a", "1", None); ("authorization", "Bearer ", Some "TOK") ]
+     && X.docs_attribution_wrapped "https://developers.openai.com/mcp"
+     && X.docs_attributed_url "https://developers.openai.com/mcp"
+        = "https://developers.openai.com/mcp?source=codex"
+     && X.docs_attributed_url "https://example.com/mcp"
+        = "https://example.com/mcp"
+     && X.sandbox_probe_args
+        = [ "sandbox"; "--sandbox-state-json"; "{}"; "--help" ]
+     && X.sandbox_probe_supported ~timed_out:false ~exit_success:true
+     && not (X.sandbox_probe_supported ~timed_out:true ~exit_success:true));
+   check "mcp server key tool meta required and status"
+     (X.server_key_display (X.server_key_unscoped "srv") = "srv"
+     && X.server_key_display
+          (X.server_key_in_environment ~environment:"env1" "srv")
+        = "srv (environment env1)"
+     && X.tool_request_meta_applies ~server_matches:true
+          ~tool_matches:true ~default_environment:true
+          ~catalog_present:true ~local_environment:true
+          ~source_matches:true ~transport_matches:true
+     && X.tool_request_meta_insert ~meta_is_object:true
+          ~key_present:true "k"
+        = Error "MCP request metadata already contains k"
+     && X.required_server_not_initialized_error "srv (environment e)"
+        = "required MCP server `srv (environment e)` was not initialized"
+     && X.required_servers_error [ ("a", "x"); ("b", "y") ]
+        = "required MCP servers failed to initialize: a: x; b: y"
+     && X.startup_outcome_error_message `Cancelled
+        = "MCP startup cancelled"
+     && X.connection_status_of ~dormant:true ~cancelled:false
+          ~client_status:"connected"
+        = "notStarted"
+     && X.rmcp_connection_status ~cancelled:false
+          ~reconnect_in_flight:true ~reconnect_outcome:None
+          ~peeked_outcome:(Some `Ok) ~client_closed:false
+        = "starting"
+     && X.rmcp_connection_status ~cancelled:false
+          ~reconnect_in_flight:false ~reconnect_outcome:None
+          ~peeked_outcome:(Some `Auth_required) ~client_closed:false
+        = "authenticationRequired"
+     && X.rmcp_connection_status ~cancelled:true
+          ~reconnect_in_flight:false ~reconnect_outcome:None
+          ~peeked_outcome:(Some `Ok) ~client_closed:false
+        = "cancelled"
+     && X.has_failed_startup_for_retry
+          [ (false, false, `Failed_not_auth) ]
+     && not
+          (X.has_failed_startup_for_retry
+             [ (true, false, `Failed_not_auth) ])
+     && X.has_reusable_status_catalog ~registered:true
+          ~fixed_credentials:true ~status:"starting");
+   check "daemon recovery shutdown and transport surface"
+     (X.daemon_recovery_partition
+        [ "t1"; "codex-interrupted-v1:{}"; "t2" ]
+      = ([ "codex-interrupted-v1:{}" ], [ "t1"; "t2" ])
+     && X.daemon_recovery_saved_entries ~loaded:[ "t1" ]
+          ~interrupted_count:0 ~snapshot_json:"{}"
+        = [ "t1" ]
+     && X.daemon_interrupted_continues ~has_local_environment:true
+     && not (X.daemon_interrupted_continues ~has_local_environment:false)
+     && X.daemon_shutdown_request_consumed ~file_present:true
+          ~contents:"4242" ~pid:4242 ~remove_outcome:`Removed
+     && not
+          (X.daemon_shutdown_request_consumed ~file_present:true
+             ~contents:"9999" ~pid:4242 ~remove_outcome:`Removed)
+     && not
+          (X.daemon_shutdown_request_consumed ~file_present:false
+             ~contents:"" ~pid:4242 ~remove_outcome:`Removed)
+     && X.daemon_shutdown_file_env = "CODEX_DAEMON_SHUTDOWN_FILE"
+     && List.length X.transport_lib_reexports = 40);
+   check "mcp binding network startup managed runtime status"
+     (X.binding_not_ready_error "srv"
+      = "MCP server 'srv' was not ready for this step"
+     && X.binding_collect_keeps (`Ok 1)
+     && not (X.binding_collect_keeps (`Task_panic "x"))
+     && X.network_policy_meta_inserted ~client_supports:true
+          ~server_supports:true
+     && not
+          (X.network_policy_meta_inserted ~client_supports:true
+             ~server_supports:false)
+     && X.chatgpt_auth_provider_shared ~auth_is_chatgpt:true
+          ~local_environment:true ~has_provider:true
+     && not
+          (X.chatgpt_auth_provider_shared ~auth_is_chatgpt:true
+             ~local_environment:false ~has_provider:true)
+     && X.share_codex_apps_tools_cache ~server_name:"codex_apps"
+          ~uses_env_bearer_token:false
+     && X.mcp_startup_failure_reason ~auth_required:true
+          ~ema_auth_required:false ~auth_state:`OAuth
+        = Some "reauthenticationRequired"
+     && X.mcp_startup_failure_reason ~auth_required:false
+          ~ema_auth_required:true ~auth_state:`OAuth
+        = None
+     && X.mcp_config_server_key "my-srv_1" = "my-srv_1"
+     && X.mcp_config_server_key "my srv" = "\"my srv\""
+     && X.mcp_init_error_kind
+          ~is_github_http_without_token_or_headers:true
+          ~auth_required:true ~error:""
+        = `Github_oauth_guidance
+     && X.mcp_init_error_kind
+          ~is_github_http_without_token_or_headers:false
+          ~auth_required:false ~error:"request timed out"
+        = `Timeout_guidance
+     && X.managed_lease_raced `Shared
+     && not (X.managed_lease_raced `Private)
+     && X.managed_catalog_source ~revision:0 ~has_cache_context:true
+          ~cache_hit:true
+        = `Shared_cache
+     && X.runtime_status_snapshot_outcome ~configured:false
+          ~registration_found:true ~expected_matches:true
+          ~effective_server:true
+        = `Error_not_configured
+     && X.runtime_selection_server_kept ~is_codex_apps:true
+          ~registration_unchanged:true
+          ~permission_profile_unchanged:true ~reusable_catalog:true
+          ~effective_server:true
+        = false);
+   check "census consistent pins filters and server request error"
+     (C.compute_source_filters None
+      = (C.interactive_session_sources, None)
+     && C.compute_source_filters (Some [])
+        = (C.interactive_session_sources, None)
+     && C.compute_source_filters (Some [ "cli"; "vsCode" ])
+        = ([ "cli"; "vscode" ], Some [ "cli"; "vsCode" ])
+     && C.compute_source_filters (Some [ "subAgentReview" ])
+        = ([], Some [ "subAgentReview" ])
+     && C.source_kind_matches "subAgent:review" [ "subAgentReview" ]
+     && not (C.source_kind_matches "subAgent:review" [ "subAgentThreadSpawn" ])
+     && C.source_kind_matches "subAgent:threadSpawn"
+          [ "subAgentThreadSpawn" ]
+     && C.is_turn_transition_server_request_error
+          (J.Object
+             [
+               ( "data",
+                 J.Object [ ("reason", J.String "turnTransition") ] );
+             ])
+     && not
+          (C.is_turn_transition_server_request_error
+             (J.Object
+                [ ("data", J.Object [ ("reason", J.String "other") ]) ])));
+   check "census consistent pins gate extensions admission log review"
+     ((let gate = C.connection_rpc_gate_new () in
+      C.connection_rpc_gate_try_run gate = Some 1
+      && C.connection_rpc_gate_try_run gate = Some 2
+      && (C.connection_rpc_gate_close gate;
+          C.connection_rpc_gate_try_run gate = None
+          && not (C.connection_rpc_gate_shutdown_complete gate)
+          && (C.connection_rpc_gate_finish gate;
+              C.connection_rpc_gate_finish gate;
+              C.connection_rpc_gate_shutdown_complete gate)))
+     && E.warning_route ~thread_id_valid:false ~has_listener:true
+          ~listener_open:true
+        = E.Drop_invalid_thread_id
+     && E.warning_route ~thread_id_valid:true ~has_listener:true
+          ~listener_open:true
+        = E.Listener_fifo
+     && E.warning_route ~thread_id_valid:true ~has_listener:true
+          ~listener_open:false
+        = E.Wait_for_subscriber
+     && E.emit_route ~event_kind:"thread_goal_updated" ~has_listener:true
+          ~listener_open:true
+        = E.Listener_fifo
+     && String.length (E.truncate_warning (String.make 300 'a')) = 256
+     && (let admission = C.turn_admission_new () in
+         C.turn_admission_admit admission = Ok ()
+         && (C.turn_admission_begin_drain admission;
+             C.turn_admission_admit admission <> Ok ()))
+     && L.log_format_of_env_value (Some " JSON ") = "json"
+     && L.log_format_of_env_value (Some "text") = "default"
+     && L.log_format_of_env_value None = "default"
+     && not (D.review_target_valid (`Base_branch "  "))
+     && not (D.review_target_valid (`Commit ""))
+     && not (D.review_target_valid (`Custom " "))
+     && D.is_remote_image_url "https://example.com/x.png"
+     && not (D.is_remote_image_url "data:image/png;base64,aGk=")));
+
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
