@@ -259,7 +259,64 @@ let () =
        T.to_string
          (M.merge_toml_values (parse "") legacy)
      in
-     serialized = "\n[agents]\nmax_concurrent_threads_per_session = 7\n");
+     serialized = "\n[agents]\nmax_concurrent_threads_per_session = 7\n"
+     (* round 25 alias exactness: ill-typed alias values report
+        the canonical path; alias + canonical in one table is a
+        duplicate field in direct decode, in document order *)
+     && List.for_all
+          (fun (src, message) -> decode_err_exact src message)
+          [
+            ( "[agents]\nmax_threads = \"x\"\n",
+              "agents.max_concurrent_threads_per_session: invalid \
+               type: string \"x\", expected usize" );
+            ( "[agents]\nmax_threads = -1\n",
+              "agents.max_concurrent_threads_per_session: invalid \
+               value: integer `-1`, expected usize" );
+            ( "[agents]\nmax_threads = 1.5\n",
+              "agents.max_concurrent_threads_per_session: invalid \
+               type: floating point `1.5`, expected usize" );
+            ( "[agents]\nmax_threads = true\n",
+              "agents.max_concurrent_threads_per_session: invalid \
+               type: boolean `true`, expected usize" );
+            ( "[agents]\nmax_threads = [7]\n",
+              "agents.max_concurrent_threads_per_session: invalid \
+               type: sequence, expected usize" );
+            ( "[agents]\nmax_threads = { value = 7 }\n",
+              "agents.max_concurrent_threads_per_session: invalid \
+               type: map, expected usize" );
+            ( "[agents]\nmax_threads = 7\n\
+               max_concurrent_threads_per_session = 7\n",
+              "agents: duplicate field \
+               `max_concurrent_threads_per_session`" );
+            ( "[agents]\nmax_concurrent_threads_per_session = 7\n\
+               max_threads = 7\n",
+              "agents: duplicate field \
+               `max_concurrent_threads_per_session`" );
+            (* duplicate is raised before the second value is
+               type-checked, whichever spelling comes second *)
+            ( "[agents]\nmax_threads = 7\n\
+               max_concurrent_threads_per_session = \"x\"\n",
+              "agents: duplicate field \
+               `max_concurrent_threads_per_session`" );
+            ( "[agents]\nmax_concurrent_threads_per_session = 7\n\
+               max_threads = \"x\"\n",
+              "agents: duplicate field \
+               `max_concurrent_threads_per_session`" );
+            (* an ill-typed first value errors before the
+               duplicate is seen *)
+            ( "[agents]\nmax_threads = \"x\"\n\
+               max_concurrent_threads_per_session = 7\n",
+              "agents.max_concurrent_threads_per_session: invalid \
+               type: string \"x\", expected usize" );
+            ( "[agents]\nmax_concurrent_threads_per_session = \"x\"\n\
+               max_threads = 7\n",
+              "agents.max_concurrent_threads_per_session: invalid \
+               type: string \"x\", expected usize" );
+          ]
+     && decode_ok
+          "[agents]\nmax_threads = 7\n[agents.researcher]\n\
+           description = \"Research.\"\n"
+     && decode_ok "[agents]\nmax_threads = 0\n");
 
   check "rejects_provider_auth_with_env_key"
     (decode_err_exact
@@ -375,7 +432,158 @@ disable_on_external_context = true
     (merge_eq ""
        "[memories]\ndisable_on_external_context = true\n\
         no_memories_if_mcp_or_web_search = false\n"
-       "[memories]\ndisable_on_external_context = true\n");
+       "[memories]\ndisable_on_external_context = true\n"
+     (* round 25 alias exactness: the three key_aliases.rs
+        spellings canonicalize on merge (canonical wins in
+        either order), ghost_snapshot serde aliases do not *)
+     && merge_eq ""
+          "[memories]\nno_memories_if_mcp_or_web_search = false\n\
+           disable_on_external_context = true\n"
+          "[memories]\ndisable_on_external_context = true\n"
+     && merge_eq "" "[memories]\nno_memories_if_mcp_or_web_search = true\n"
+          "[memories]\ndisable_on_external_context = true\n"
+     && merge_eq ""
+          "[agents]\nmax_threads = 4\n\
+           max_concurrent_threads_per_session = 7\n"
+          "[agents]\nmax_concurrent_threads_per_session = 7\n"
+     && merge_eq ""
+          "[agents]\nmax_concurrent_threads_per_session = 7\n\
+           max_threads = 4\n"
+          "[agents]\nmax_concurrent_threads_per_session = 7\n"
+     && merge_eq "" "[tui]\nwhimsy = false\n"
+          "[tui.effects]\nstarfield = false\n"
+     && merge_eq ""
+          "[tui]\nwhimsy = false\n[tui.effects]\nstarfield = true\n"
+          "[tui.effects]\nstarfield = true\n"
+     && merge_eq ""
+          "[tui.effects]\nstarfield = true\n[tui]\nwhimsy = false\n"
+          "[tui.effects]\nstarfield = true\n"
+     (* whimsy under a scalar effects table is dropped, as
+        upstream remove-then-continue does *)
+     && merge_eq "" "[tui]\nwhimsy = false\neffects = true\n"
+          "[tui]\neffects = true\n"
+     && merge_eq ""
+          "[ghost_snapshot]\nignore_untracked_files_over_bytes = 10\n\
+           ignore_large_untracked_files = 20\n"
+          "[ghost_snapshot]\nignore_untracked_files_over_bytes = 10\n\
+           ignore_large_untracked_files = 20\n"
+     (* ill-typed merged whimsy surfaces at the canonical path *)
+     && (match
+           Ty.decode
+             (M.merge_toml_values (parse "") (parse "[tui]\nwhimsy = 'yes'\n"))
+         with
+         | Error e ->
+             e.Ty.path = [ "tui"; "effects"; "starfield" ]
+             && e.Ty.message
+                = "invalid type: string \"yes\", expected a boolean"
+         | Ok _ -> false)
+     (* direct decode: memories/ghost alias values type-check
+        at the canonical path *)
+     && List.for_all
+          (fun (src, message) -> decode_err_exact src message)
+          [
+            ( "[memories]\nno_memories_if_mcp_or_web_search = \"yes\"\n",
+              "memories.disable_on_external_context: invalid type: \
+               string \"yes\", expected a boolean" );
+            ( "[memories]\nno_memories_if_mcp_or_web_search = 1\n",
+              "memories.disable_on_external_context: invalid type: \
+               integer `1`, expected a boolean" );
+            ( "[memories]\nno_memories_if_mcp_or_web_search = 1.5\n",
+              "memories.disable_on_external_context: invalid type: \
+               floating point `1.5`, expected a boolean" );
+            ( "[memories]\nno_memories_if_mcp_or_web_search = [true]\n",
+              "memories.disable_on_external_context: invalid type: \
+               sequence, expected a boolean" );
+            ( "[memories]\nno_memories_if_mcp_or_web_search = {}\n",
+              "memories.disable_on_external_context: invalid type: \
+               map, expected a boolean" );
+            ( "[ghost_snapshot]\n\
+               ignore_untracked_files_over_bytes = \"10\"\n",
+              "ghost_snapshot.ignore_large_untracked_files: invalid \
+               type: string \"10\", expected i64" );
+            ( "[ghost_snapshot]\n\
+               ignore_untracked_files_over_bytes = 1.5\n",
+              "ghost_snapshot.ignore_large_untracked_files: invalid \
+               type: floating point `1.5`, expected i64" );
+            ( "[ghost_snapshot]\n\
+               ignore_untracked_files_over_bytes = true\n",
+              "ghost_snapshot.ignore_large_untracked_files: invalid \
+               type: boolean `true`, expected i64" );
+            ( "[ghost_snapshot]\n\
+               ignore_untracked_files_over_bytes = [10]\n",
+              "ghost_snapshot.ignore_large_untracked_files: invalid \
+               type: sequence, expected i64" );
+            ( "[ghost_snapshot]\n\
+               large_untracked_dir_warning_threshold = \"10\"\n",
+              "ghost_snapshot.ignore_large_untracked_dirs: invalid \
+               type: string \"10\", expected i64" );
+            ( "[ghost_snapshot]\n\
+               large_untracked_dir_warning_threshold = 1.5\n",
+              "ghost_snapshot.ignore_large_untracked_dirs: invalid \
+               type: floating point `1.5`, expected i64" );
+            (* alias + canonical duplicates, both orders *)
+            ( "[memories]\nno_memories_if_mcp_or_web_search = true\n\
+               disable_on_external_context = false\n",
+              "memories: duplicate field \
+               `disable_on_external_context`" );
+            ( "[memories]\ndisable_on_external_context = false\n\
+               no_memories_if_mcp_or_web_search = true\n",
+              "memories: duplicate field \
+               `disable_on_external_context`" );
+            ( "[memories]\ndisable_on_external_context = false\n\
+               no_memories_if_mcp_or_web_search = \"yes\"\n",
+              "memories: duplicate field \
+               `disable_on_external_context`" );
+            ( "[memories]\nno_memories_if_mcp_or_web_search = \"yes\"\n\
+               disable_on_external_context = false\n",
+              "memories.disable_on_external_context: invalid type: \
+               string \"yes\", expected a boolean" );
+            ( "[ghost_snapshot]\n\
+               ignore_untracked_files_over_bytes = 10\n\
+               ignore_large_untracked_files = 20\n",
+              "ghost_snapshot: duplicate field \
+               `ignore_large_untracked_files`" );
+            ( "[ghost_snapshot]\nignore_large_untracked_files = 20\n\
+               ignore_untracked_files_over_bytes = 10\n",
+              "ghost_snapshot: duplicate field \
+               `ignore_large_untracked_files`" );
+            ( "[ghost_snapshot]\n\
+               large_untracked_dir_warning_threshold = 10\n\
+               ignore_large_untracked_dirs = 20\n",
+              "ghost_snapshot: duplicate field \
+               `ignore_large_untracked_dirs`" );
+            ( "[ghost_snapshot]\nignore_large_untracked_dirs = 20\n\
+               large_untracked_dir_warning_threshold = \"x\"\n",
+              "ghost_snapshot: duplicate field \
+               `ignore_large_untracked_dirs`" );
+            ( "[ghost_snapshot]\n\
+               large_untracked_dir_warning_threshold = \"x\"\n\
+               ignore_large_untracked_dirs = 20\n",
+              "ghost_snapshot.ignore_large_untracked_dirs: invalid \
+               type: string \"x\", expected i64" );
+          ]
+     (* ghost aliases survive merge, so merged decode still
+        duplicate-errors (no key-alias normalization) *)
+     && (match
+           Ty.decode
+             (M.merge_toml_values (parse "")
+                (parse
+                   "[ghost_snapshot]\n\
+                    ignore_untracked_files_over_bytes = 10\n\
+                    ignore_large_untracked_files = 20\n"))
+         with
+         | Error e ->
+             e.Ty.path = [ "ghost_snapshot" ]
+             && e.Ty.message
+                = "duplicate field `ignore_large_untracked_files`"
+         | Ok _ -> false)
+     && decode_ok
+          "[ghost_snapshot]\nignore_untracked_files_over_bytes = -10\n\
+           large_untracked_dir_warning_threshold = -20\n"
+     && decode_ok "[memories]\nno_memories_if_mcp_or_web_search = true\n"
+     && raw_get [ "ghost_snapshot"; "ignore_untracked_files_over_bytes" ]
+          "[ghost_snapshot]\nignore_untracked_files_over_bytes = 10\n"
+        = Some (T.Integer 10L));
 
   check "merge_toml_values_normalizes_legacy_agents_key_across_layers"
     (let merged = M.merge_toml_values (parse "[agents]
@@ -781,12 +989,42 @@ let () =
          && e.D.range.D.end_ = { D.line = 3; column = 3 }
      | None -> false);
   check "strict_config_rejects_unknown_tui_key"
-    (match strict_error "\n[tui]\nbogus_key_xyz = 1" with
-     | Some e ->
-         e.D.message = "unknown configuration field `tui.bogus_key_xyz`"
-         && e.D.range.D.start = { D.line = 3; column = 1 }
-         && e.D.range.D.end_ = { D.line = 3; column = 13 }
-     | None -> false);
+    ((match strict_error "\n[tui]\nbogus_key_xyz = 1" with
+      | Some e ->
+          e.D.message = "unknown configuration field `tui.bogus_key_xyz`"
+          && e.D.range.D.start = { D.line = 3; column = 1 }
+          && e.D.range.D.end_ = { D.line = 3; column = 13 }
+      | None -> false)
+     (* round 25: serde field aliases are consumed, not
+        unknown; tui.whimsy is only a merge key alias, so
+        strict decode still reports it unknown *)
+     && strict_error "[agents]\nmax_threads = 7\n" = None
+     && strict_error "[memories]\nno_memories_if_mcp_or_web_search = true\n"
+        = None
+     && strict_error
+          "[ghost_snapshot]\nignore_untracked_files_over_bytes = 10\n\
+           large_untracked_dir_warning_threshold = 20\n"
+        = None
+     && strict_error
+          "[agents]\nmax_concurrent_threads_per_session = 7\n\
+           [memories]\ndisable_on_external_context = true\n\
+           [ghost_snapshot]\nignore_large_untracked_files = 10\n\
+           ignore_large_untracked_dirs = 20\n"
+        = None
+     && (match strict_error "[tui]\nwhimsy = false\n" with
+         | Some e ->
+             e.D.message = "unknown configuration field `tui.whimsy`"
+         | None -> false)
+     && D.unknown_field_paths
+          (parse
+             "[agents]\nmax_threads = 7\nbogus_agent_key = 1\n\
+              [memories]\nno_memories_if_mcp_or_web_search = true\n")
+        = [ [ "agents"; "bogus_agent_key" ] ]
+     && D.unknown_field_paths
+          (parse
+             "[ghost_snapshot]\nignore_untracked_files_over_bytes = 10\n\
+              bogus_ghost_key = 1\n")
+        = [ [ "ghost_snapshot"; "bogus_ghost_key" ] ]);
   check "strict_config_accepts_tui_notification_settings"
     (List.for_all
        (fun contents -> strict_error contents = None)

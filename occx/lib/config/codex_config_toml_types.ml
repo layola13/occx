@@ -2268,6 +2268,31 @@ type field_check =
 let parent_path path =
   match List.rev path with _ :: rest -> List.rev rest | [] -> []
 
+(* Serde field aliases in the ConfigToml struct tree
+   (config_toml.rs AgentsToml / GhostSnapshotToml, types.rs
+   MemoriesToml): the alias spelling deserializes into the
+   canonical field, so an ill-typed alias value reports the
+   canonical path, and alias + canonical in one table is a
+   duplicate-field error (direct/strict decode; the loader's
+   merged path normalizes the three key_aliases.rs spellings
+   away before decoding, ghost_snapshot aliases are not
+   key aliases and stay duplicate there too). *)
+let serde_field_aliases =
+  [
+    ("max_threads", "max_concurrent_threads_per_session");
+    ( "no_memories_if_mcp_or_web_search",
+      "disable_on_external_context" );
+    ( "ignore_untracked_files_over_bytes",
+      "ignore_large_untracked_files" );
+    ( "large_untracked_dir_warning_threshold",
+      "ignore_large_untracked_dirs" );
+  ]
+
+let canonical_field_name fields key =
+  match List.assoc_opt key serde_field_aliases with
+  | Some canonical when List.mem_assoc canonical fields -> canonical
+  | _ -> key
+
 (* HookEventsToml (protocol hooks.rs): PascalCase renames only;
    snake_case and any other unknown keys are dropped by the
    flatten struct, never shape-checked. *)
@@ -2420,23 +2445,36 @@ let rec check_value path check value =
       (* AgentsToml.roles is #[serde(flatten)]: every key that is
          not a known scalar field is a role name mapping to
          AgentRoleToml, and flatten-buffered errors report the
-         agents path itself *)
-      check_map_values path entries (fun k v ->
-          match List.assoc_opt k known with
-          | Some check ->
-              (* serde alias max_threads reports the canonical
-                 field name in the error path (oracle-probed) *)
-              let segment =
-                if k = "max_threads" then
-                  "max_concurrent_threads_per_session"
-                else k
-              in
-              check_value (path @ [ segment ]) check v
-          | None -> (
-              match v with
-              | T.Table inner ->
-                  check_table_fields_flat path role_fields inner
-              | _ -> invalid_type path v "struct AgentRoleToml"))
+         agents path itself.  Known fields still duplicate-check
+         in document order (max_threads + canonical is a
+         duplicate field, reported before the second value is
+         type-checked, as serde's generated visitor does). *)
+      let rec go seen = function
+        | [] -> Ok ()
+        | (k, v) :: rest -> (
+            let canonical = canonical_field_name known k in
+            match List.assoc_opt canonical known with
+            | Some check ->
+                if List.mem canonical seen then
+                  err path
+                    (Printf.sprintf "duplicate field `%s`" canonical)
+                else (
+                  (* serde alias max_threads reports the canonical
+                     field name in the error path (oracle-probed) *)
+                  match check_value (path @ [ canonical ]) check v with
+                  | Ok () -> go (canonical :: seen) rest
+                  | Error _ as e -> e)
+            | None -> (
+                match v with
+                | T.Table inner -> (
+                    match
+                      check_table_fields_flat path role_fields inner
+                    with
+                    | Ok () -> go seen rest
+                    | Error _ as e -> e)
+                | _ -> invalid_type path v "struct AgentRoleToml"))
+      in
+      go [] entries
   | FAgentsRoles _, v -> invalid_type path v "struct AgentsToml"
   | FApps (default_fields, app_fields), T.Table entries ->
       (* AppsConfigToml: _default is a named AppsDefaultConfig
@@ -2813,18 +2851,44 @@ and check_map_values _path entries check_one =
   go entries
 
 and check_table_fields path fields entries =
-  check_map_values path entries (fun k v ->
-      match List.assoc_opt k fields with
-      | None -> Ok ()
-      | Some check -> check_value (path @ [ k ]) check v)
+  (* Document order, as serde's generated visitor: a repeated
+     field (canonical or alias spelling) is a duplicate-field
+     error at the struct path, raised before the second value
+     is type-checked; an ill-typed first value errors first. *)
+  let rec go seen = function
+    | [] -> Ok ()
+    | (k, v) :: rest -> (
+        let canonical = canonical_field_name fields k in
+        match List.assoc_opt canonical fields with
+        | None -> go seen rest
+        | Some check ->
+            if List.mem canonical seen then
+              err path (Printf.sprintf "duplicate field `%s`" canonical)
+            else (
+              match check_value (path @ [ canonical ]) check v with
+              | Ok () -> go (canonical :: seen) rest
+              | Error _ as e -> e))
+  in
+  go [] entries
 
 (* Flatten-buffered structs: serde_path_to_error cannot see past
    the flatten boundary, so every nested error reports [path]. *)
 and check_table_fields_flat path fields entries =
-  check_map_values path entries (fun k v ->
-      match List.assoc_opt k fields with
-      | None -> Ok ()
-      | Some check -> check_value_flat path check v)
+  let rec go seen = function
+    | [] -> Ok ()
+    | (k, v) :: rest -> (
+        let canonical = canonical_field_name fields k in
+        match List.assoc_opt canonical fields with
+        | None -> go seen rest
+        | Some check ->
+            if List.mem canonical seen then
+              err path (Printf.sprintf "duplicate field `%s`" canonical)
+            else (
+              match check_value_flat path check v with
+              | Ok () -> go (canonical :: seen) rest
+              | Error _ as e -> e))
+  in
+  go [] entries
 
 and check_value_flat path check value =
   match (check, value) with

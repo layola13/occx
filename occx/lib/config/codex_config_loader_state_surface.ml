@@ -381,13 +381,17 @@ let guardian_disables_all_scoring ~required_models =
 (* ---------- state.rs ---------- *)
 
 let canonical_origin_key path =
-  (* legacy aliases attribute to the canonical key *)
+  (* key_aliases.rs spellings attribute to the canonical key
+     (origins are taken from the normalized layer values);
+     ghost_snapshot serde aliases are not key aliases, so
+     their origins keep the alias spelling *)
   let aliases =
     [
       ("agents.max_threads", "agents.max_concurrent_threads_per_session");
       ("features.multi_agent", "features.multi_agent_v2");
       ( "memories.no_memories_if_mcp_or_web_search",
         "memories.disable_on_external_context" );
+      ("tui.whimsy", "tui.effects.starfield");
     ]
   in
   Option.value (List.assoc_opt path aliases) ~default:path

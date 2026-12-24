@@ -163,9 +163,23 @@ let unknown_field_paths value =
             Codex_config_upstream_surface_inventory.struct_field_names struct_name
             @
             (* Tui flattens TuiNotificationSettings *)
-            if struct_name = "Tui" then
-              [ "notifications"; "notification_method"; "notification_condition" ]
-            else []
+            (if struct_name = "Tui" then
+               [ "notifications"; "notification_method"; "notification_condition" ]
+             else [])
+            @
+            (* serde field aliases are consumed, not ignored
+               (serde_ignored); tui.whimsy is only a key_aliases.rs
+               merge spelling, not a Tui field, so it stays an
+               unknown field here *)
+            (match struct_name with
+             | "AgentsToml" -> [ "max_threads" ]
+             | "MemoriesToml" -> [ "no_memories_if_mcp_or_web_search" ]
+             | "GhostSnapshotToml" ->
+                 [
+                   "ignore_untracked_files_over_bytes";
+                   "large_untracked_dir_warning_threshold";
+                 ]
+             | _ -> [])
           in
           if known = [] then []
           else

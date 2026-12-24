@@ -6593,3 +6593,61 @@ valid/decode_ok boolean helpers remain where the exact value is
 already pinned by sibling assertions; async transport / OAuth
 session manager / production-loader timing stay with their
 owning tracks.
+
+## Completeness deepening round 25 (2026-12-25)
+
+Registry re-verified mechanically: 640/640 (upstream 147,
+requirements 160, loader 92, misc 135, cloud 59, model-provider
+47); upstream recount 636 #[test]/#[tokio::test] fns across
+config + cloud-config + model-provider-info + config-schema,
+all registered, plus 4 test_case/rstest-only registrations.
+Remaining unregistered 0, blocked 0.  No new file.
+
+Cluster: serde field-alias exactness (AgentsToml.max_threads,
+MemoriesToml.no_memories_if_mcp_or_web_search, GhostSnapshotToml
+ignore_untracked_files_over_bytes /
+large_untracked_dir_warning_threshold), contrasted with the
+key_aliases.rs merge spellings (those three minus ghost, plus
+tui.whimsy).  63 exact pins deepened inside existing checks
+(agents alias ill-typed matrix + duplicate order semantics,
+merge canonical-wins both orders / whimsy scalar-effects drop /
+ghost non-normalization, memories+ghost alias ill-typed and
+duplicate matrices, strict unknown-field alias acceptance vs
+whimsy rejection, origins canonical attribution).
+
+Production fixes from the deepened pins:
+- config.toml decode: memories/ghost alias values were unknown
+  keys, so ill-typed alias values were silently dropped; they
+  now type-check at the canonical path, as agents.max_threads
+  already did.  Alias + canonical in one table now errors
+  duplicate field `canonical` at the struct path in direct
+  (strict per-layer) decode, in document order: duplicate is
+  raised before the second value is type-checked, an ill-typed
+  first value errors first.  The merged loader path is
+  unchanged for the three key aliases (normalize removes the
+  legacy spelling, canonical wins); ghost aliases are not key
+  aliases, so merged ghost dual-spelling still duplicates.
+- strict unknown-field diagnostics: alias keys were reported
+  unknown (inventory carries canonical names only); serde_ignored
+  consumes aliases, so agents/memories/ghost alias keys are now
+  known.  tui.whimsy stays unknown (merge spelling only, not a
+  Tui field).
+- origins canonical attribution: tui.whimsy now attributes to
+  tui.effects.starfield (origins come from normalized layer
+  values); ghost alias origins keep the alias spelling.
+
+ococ overlap registration (registration only, no linking):
+serde alias / duplicate-field semantics have no verified ococ
+counterpart beyond topic-only overlaps registered in earlier
+rounds; no reuse was available this round.
+
+Verification this round: parse-checked only
+(ocamlc -stop-after parsing on the five touched files); dune
+not run per round instructions, coordinator to run the suite.
+Remaining: 0 unregistered, 0 blocked.  Long tail, honestly:
+Windows-convention deny_read resolution stays with the
+supplied-facts modules; HOME="" is treated as no home;
+valid/decode_ok boolean helpers remain where the exact value is
+already pinned by sibling assertions; async transport / OAuth
+session manager / production-loader timing stay with their
+owning tracks.

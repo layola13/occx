@@ -174,7 +174,38 @@ let () =
      Hashtbl.find_opt origins "memories.disable_on_external_context"
      = Some LS.Session_flags
      && not
-          (Hashtbl.mem origins "memories.no_memories_if_mcp_or_web_search"));
+          (Hashtbl.mem origins "memories.no_memories_if_mcp_or_web_search")
+     (* round 25: every key_aliases.rs spelling attributes to
+        its canonical key; ghost_snapshot serde aliases are
+        not key aliases and keep the alias spelling *)
+     &&
+     let stack =
+       stack_of
+         [
+           entry LS.Session_flags
+             "[agents]\nmax_threads = 7\n[tui]\nwhimsy = false\n\
+              [ghost_snapshot]\n\
+              ignore_untracked_files_over_bytes = 10\n\
+              large_untracked_dir_warning_threshold = 20\n";
+         ]
+     in
+     let origins = Surface.origins_canonical stack in
+     Hashtbl.find_opt origins "agents.max_concurrent_threads_per_session"
+     = Some LS.Session_flags
+     && not (Hashtbl.mem origins "agents.max_threads")
+     && Hashtbl.find_opt origins "tui.effects.starfield"
+        = Some LS.Session_flags
+     && not (Hashtbl.mem origins "tui.whimsy")
+     && Hashtbl.find_opt origins
+          "ghost_snapshot.ignore_untracked_files_over_bytes"
+        = Some LS.Session_flags
+     && Hashtbl.find_opt origins
+          "ghost_snapshot.large_untracked_dir_warning_threshold"
+        = Some LS.Session_flags
+     && not
+          (Hashtbl.mem origins "ghost_snapshot.ignore_large_untracked_files")
+     && not
+          (Hashtbl.mem origins "ghost_snapshot.ignore_large_untracked_dirs"));
 
   check "origins_attribute_feature_toggles_to_boolean_layer"
     (let stack =
