@@ -169,7 +169,15 @@ let hook_handler_serialized_fields handler =
 (* ---------- tui config defaults (types.rs Tui) ---------- *)
 
 type tui_config_view = {
-  vim_mode : bool;
+  vim_mode : bool; (* vim_mode_default; serde default false *)
+  animations : bool;
+  show_tooltips : bool;
+  show_server_version_notice : bool;
+  auto_recap : bool;
+  question_esc_back : bool;
+  fullscreen_transcript : bool;
+  collapse_turn_details : bool;
+  alternate_screen : string;
   notifications : string list option; (* None = enabled(true) *)
   notification_method : string;
   notification_condition : string;
@@ -190,10 +198,8 @@ let decode_tui_config raw =
   in
   let* pet_anchor =
     match string_opt "pet_anchor" with
-    | None -> Ok None
-    | Some anchor
-      when List.mem anchor
-             [ "bottom-right"; "bottom-left"; "top-right"; "top-left" ] ->
+    | None -> Ok (Some "composer")
+    | Some anchor when List.mem anchor [ "composer"; "screen-bottom" ] ->
         Ok (Some anchor)
     | Some anchor -> err "unknown variant `%s` for pet_anchor" anchor
   in
@@ -218,9 +224,39 @@ let decode_tui_config raw =
   Ok
     {
       vim_mode =
-        (match get "vim_mode" tui with
+        (match get "vim_mode_default" tui with
+        | Some (T.Boolean b) -> b
+        | _ -> false);
+      animations =
+        (match get "animations" tui with
         | Some (T.Boolean b) -> b
         | _ -> true);
+      show_tooltips =
+        (match get "show_tooltips" tui with
+        | Some (T.Boolean b) -> b
+        | _ -> true);
+      show_server_version_notice =
+        (match get "show_server_version_notice" tui with
+        | Some (T.Boolean b) -> b
+        | _ -> true);
+      auto_recap =
+        (match get "auto_recap" tui with
+        | Some (T.Boolean b) -> b
+        | _ -> true);
+      question_esc_back =
+        (match get "question_esc_back" tui with
+        | Some (T.Boolean b) -> b
+        | _ -> true);
+      fullscreen_transcript =
+        (match get "fullscreen_transcript" tui with
+        | Some (T.Boolean b) -> b
+        | _ -> true);
+      collapse_turn_details =
+        (match get "collapse_turn_details" tui with
+        | Some (T.Boolean b) -> b
+        | _ -> true);
+      alternate_screen =
+        Option.value (string_opt "alternate_screen") ~default:"auto";
       notifications;
       notification_method =
         Option.value (string_opt "notification_method") ~default:"auto";
@@ -281,6 +317,8 @@ let canonical_origin_key path =
     [
       ("agents.max_threads", "agents.max_concurrent_threads_per_session");
       ("features.multi_agent", "features.multi_agent_v2");
+      ( "memories.no_memories_if_mcp_or_web_search",
+        "memories.disable_on_external_context" );
     ]
   in
   Option.value (List.assoc_opt path aliases) ~default:path
@@ -304,6 +342,16 @@ let user_config_file stack =
       match entry.State.name with
       | LS.User { file; _ } -> Some file
       | _ -> None)
+
+(* effective_user_config: user layers only, low-to-high merge. *)
+let effective_user_config stack =
+  List.fold_left
+    (fun acc entry ->
+      match entry.State.name with
+      | LS.User _ when not (State.layer_is_disabled entry) ->
+          Codex_config_merge.merge_toml_values acc entry.State.config
+      | _ -> acc)
+    (T.Table []) stack.State.layers
 
 (* with_user_config: update the matching (base) user layer in place;
    the active profile layer is preserved.  Malformed shell policy in
@@ -514,6 +562,17 @@ let bundle_refresh loader =
   loader.cached <- None;
   bundle_get loader
 
+(* CloudConfigBundleLoader::from_getter: every get re-reads the
+   shared latest result (clones share the cell); the default
+   loader yields Ok None.  Distinct from the memoized loader
+   above (shared_future_runs_once). *)
+type 'a bundle_getter_loader = { getter : unit -> ('a, string) result }
+
+let bundle_loader_from_getter getter = { getter }
+let bundle_getter_clone loader = loader
+let bundle_getter_get loader = loader.getter ()
+let bundle_loader_default () = { getter = (fun () -> Ok None) }
+
 (* Legacy speed denial normalization: a legacy fragment denying the
    speed feature is rewritten without touching other fragments. *)
 let normalize_legacy_speed_denial config =
@@ -674,10 +733,13 @@ let forced_chatgpt_workspaces config =
            comma-separated strings are not supported"
       else Ok [ s ]
   | Some (T.Array items) ->
-      Ok
-        (List.filter_map
-           (function T.String s -> Some s | _ -> None)
-           items)
+      if List.for_all (function T.String _ -> true | _ -> false) items then
+        Ok
+          (List.filter_map
+             (function T.String s -> Some s | _ -> None)
+             items)
+      else
+        err "forced_chatgpt_workspace_id must be a TOML list of strings" 
   | Some _ -> err "forced_chatgpt_workspace_id must be a string or list"
 
 let validate_bedrock_auth_command config =

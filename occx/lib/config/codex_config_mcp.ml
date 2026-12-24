@@ -3201,3 +3201,122 @@ let is_valid_env_var_name name =
          || c = '_')
        name
   && not (name.[0] >= '0' && name.[0] <= '9')
+
+(* ---------- serialization / Debug / oauth accessors ----------
+   mcp_types.rs: upstream_url is host-supplied only
+   (#[serde(skip)] + redacted Debug), oauth.client_secret
+   serializes but Debug prints <redacted>, and
+   oauth_callback_port falls back to the global port. *)
+
+let oauth_client_secret server =
+  Option.bind server.oauth (fun oauth -> oauth.client_secret)
+
+let oauth_callback_port server global_callback_port =
+  match Option.bind server.oauth (fun oauth -> oauth.callback_port) with
+  | Some _ as port -> port
+  | None -> global_callback_port
+
+let mcp_server_to_toml_value server =
+  let fields = ref [] in
+  let add key value = fields := (key, value) :: !fields in
+  let add_opt key = function Some v -> add key v | None -> () in
+  (match server.transport with
+  | Stdio { command; args; env; env_vars; cwd } ->
+      add "command" (T.String command);
+      if args <> [] then
+        add "args" (T.Array (List.map (fun a -> T.String a) args));
+      add_opt "env"
+        (Option.map
+           (fun entries ->
+             T.Table (List.map (fun (k, v) -> (k, T.String v)) entries))
+           env);
+      if env_vars <> [] then
+        add "env_vars"
+          (T.Array
+             (List.map
+                (function
+                  | Env_name name -> T.String name
+                  | Env_config { name; source } ->
+                      T.Table
+                        (("name", T.String name)
+                        ::
+                        (match source with
+                        | Some source -> [ ("source", T.String source) ]
+                        | None -> [])))
+                env_vars));
+      add_opt "cwd" (Option.map (fun s -> T.String s) cwd)
+  | Streamable_http
+      { url; bearer_token_env_var; http_headers; env_http_headers; _ } ->
+      add "url" (T.String url);
+      add_opt "bearer_token_env_var"
+        (Option.map (fun s -> T.String s) bearer_token_env_var);
+      let header_table entries =
+        T.Table (List.map (fun (k, v) -> (k, T.String v)) entries)
+      in
+      add_opt "http_headers" (Option.map header_table http_headers);
+      add_opt "env_http_headers" (Option.map header_table env_http_headers));
+  if not server.enabled then add "enabled" (T.Boolean false);
+  if server.required then add "required" (T.Boolean true);
+  if server.supports_parallel_tool_calls then
+    add "supports_parallel_tool_calls" (T.Boolean true);
+  add_opt "tool_timeout_sec"
+    (Option.map (fun f -> T.Float f) server.tool_timeout_sec);
+  add_opt "startup_timeout_sec"
+    (Option.map (fun f -> T.Float f) server.startup_timeout_sec);
+  add_opt "enabled_tools"
+    (Option.map
+       (fun xs -> T.Array (List.map (fun s -> T.String s) xs))
+       server.enabled_tools);
+  add_opt "disabled_tools"
+    (Option.map
+       (fun xs -> T.Array (List.map (fun s -> T.String s) xs))
+       server.disabled_tools);
+  add_opt "oauth"
+    (Option.map
+       (fun (oauth : mcp_server_oauth_config) ->
+         let entries = ref [] in
+         let put key = function
+           | Some v -> entries := (key, T.String v) :: !entries
+           | None -> ()
+         in
+         put "client_id" oauth.client_id;
+         put "client_secret" oauth.client_secret;
+         put "callback_url" oauth.callback_url;
+         (match oauth.callback_port with
+         | Some port ->
+             entries :=
+               ("callback_port", T.Integer (Int64.of_int port)) :: !entries
+         | None -> ());
+         T.Table (List.rev !entries))
+       server.oauth);
+  (* upstream_url deliberately never serializes. *)
+  T.Table (List.rev !fields)
+
+let mcp_server_debug server =
+  let transport =
+    match server.transport with
+    | Stdio { command; args; _ } ->
+        Printf.sprintf "Stdio { command: %S, args: [%s] }" command
+          (String.concat ", " (List.map (Printf.sprintf "%S") args))
+    | Streamable_http { url; _ } ->
+        Printf.sprintf "StreamableHttp { url: %S }" url
+  in
+  let oauth =
+    match server.oauth with
+    | None -> "None"
+    | Some oauth ->
+        Printf.sprintf
+          "Some(McpServerOAuthConfig { client_id: %s, client_secret: %s })"
+          (match oauth.client_id with
+          | Some id -> Printf.sprintf "Some(%S)" id
+          | None -> "None")
+          (match oauth.client_secret with
+          | Some _ -> "Some(<redacted>)"
+          | None -> "None")
+  in
+  Printf.sprintf
+    "McpServerConfig { transport: %s, enabled: %b, required: %b, \
+     supports_parallel_tool_calls: %b, oauth: %s, upstream_url: %s }"
+    transport server.enabled server.required
+    server.supports_parallel_tool_calls oauth
+    (match server.upstream_url with Some _ -> "Some(<redacted>)" | None -> "None")

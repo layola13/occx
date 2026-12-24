@@ -212,15 +212,23 @@ let () =
      && C.cache_load cache ~chatgpt_user_id:(Some "user-12345")
           ~account_id:None ~now:(C.rfc3339_of_unix_time now0)
         = Error C.Cache_auth_identity_incomplete);
+  
   check "load_reports_missing_and_malformed_cache_files"
     (let home = temp_home () in
      let cache = C.cache_new home in
      load cache = Error C.Cache_file_not_found
-     &&
-     (write_file cache.C.cache_path "{";
-      match load cache with
-      | Error (C.Cache_parse_failed _) -> true
-      | _ -> false));
+     && (write_file cache.C.cache_path "{";
+         match load cache with
+         | Error (C.Cache_parse_failed message) -> message <> ""
+         | _ -> false)
+     && (write_file cache.C.cache_path "";
+         match load cache with
+         | Error (C.Cache_parse_failed _) -> true
+         | _ -> false)
+     && (write_file cache.C.cache_path "[]";
+         match load cache with
+         | Error (C.Cache_parse_failed _) -> true
+         | _ -> false));
   check "load_rejects_tampered_payload"
     (let home = temp_home () in
      let payload = valid_payload test_bundle in

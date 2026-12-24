@@ -113,24 +113,42 @@ let () =
      T.get_path [ "mcp_servers"; "managed"; "command" ] replaced
      = Some (T.String "session")
      && Surface.session_mcp_replacement ~inherited ~session:None = inherited);
+  
   check "origins_use_canonical_key_aliases"
     (let stack =
        stack_of
-         [ entry (user "/home/config.toml" None)
-             "[agents]\nmax_threads = 7\n" ]
+         [
+           entry LS.Session_flags
+             "[memories]\nno_memories_if_mcp_or_web_search = true\n";
+         ]
      in
-     Hashtbl.mem (Surface.origins_canonical stack)
-       "agents.max_concurrent_threads_per_session");
+     let origins = Surface.origins_canonical stack in
+     Hashtbl.find_opt origins "memories.disable_on_external_context"
+     = Some LS.Session_flags
+     && not
+          (Hashtbl.mem origins "memories.no_memories_if_mcp_or_web_search"));
+
   check "origins_attribute_feature_toggles_to_boolean_layer"
     (let stack =
        stack_of
          [
-           entry (user "/home/config.toml" None) "[features]\napps = false\n";
-           entry LS.Session_flags "[features]\napps = true\n";
+           entry (user "/home/config.toml" None)
+             "[features.multi_agent_v2]\nenabled = true\n\
+              subagent_usage_hint_text = 'keep'\n";
+           entry LS.Session_flags
+             "[features]\nguardianv2 = true\nmulti_agent_v2 = false\n";
          ]
      in
-     Hashtbl.find_opt (State.origins stack) "features.apps"
-     = Some LS.Session_flags);
+     let origins = State.origins stack in
+     List.for_all
+       (fun path -> Hashtbl.find_opt origins path = Some LS.Session_flags)
+       [
+         "features.guardianv2"; "features.guardianv2.enabled";
+         "features.multi_agent_v2.enabled";
+       ]
+     && Hashtbl.find_opt origins
+          "features.multi_agent_v2.subagent_usage_hint_text"
+        = Some (user "/home/config.toml" None));
   check "origins_omit_displaced_credential_providers"
     (let stack =
        stack_of
@@ -178,16 +196,22 @@ let () =
           (parse
              "[shell_environment_policy]\nexclude = ['A']\n\
               [shell_environment_policy.filters]\nB = 'exclude'\n")));
+  
   check "active_user_layer_is_highest_precedence_user_layer"
     (let stack =
        stack_of
          [
-           entry (user "/home/config.toml" None) "model = 'base'\n";
+           entry (user "/home/config.toml" None)
+             "model = 'base'\napproval_policy = 'on-request'\n";
            entry (user "/home/work.config.toml" (Some "work"))
-             "model = 'work'\n";
+             "model = 'profile'\n";
          ]
      in
-     Surface.user_config_file stack = Some "/home/work.config.toml");
+     Surface.user_config_file stack = Some "/home/work.config.toml"
+     && T.get "model" (Surface.effective_user_config stack)
+        = Some (T.String "profile")
+     && T.get "approval_policy" (Surface.effective_user_config stack)
+        = Some (T.String "on-request"));
   check "a_project_setting_only_the_provider_preserves_the_user_tui_value"
     (let layers =
        [
@@ -382,10 +406,14 @@ let () =
                  = None)
                ignored
          | _ -> false));
+  
   check "project_trust_does_not_match_configured_alias_for_canonical_cwd"
     (Surface.project_trust_lookup ~windows:false
        ~projects:[ ("/alias/repo", "trusted") ] ~cwd:"/canonical/repo"
-     = None);
+     = None
+    && Surface.project_trust_lookup ~windows:false
+         ~projects:[ ("/alias/repo", "trusted") ] ~cwd:"/alias/repo"
+       <> None);
   check "invalid_project_config_ignored_when_untrusted_or_unknown"
     (List.for_all
        (fun level ->
@@ -456,10 +484,33 @@ let () =
          (parse "[features.credential_broker]\nprovider = 'evil'\n")
      in
      T.get_path [ "features"; "credential_broker" ] sanitized = None);
+  
   check "project_config_uses_platform_case_for_custom_credential_environment_keys"
-    (Surface.normalize_project_key ~windows:true "C:\\Repo"
-     = "c:\\repo"
-    && Surface.normalize_project_key ~windows:false "/Repo" = "/Repo");
+    (let config =
+       parse
+         "[shell_environment_policy.set]\nstripe_api_key = 'value'\n\
+          stripe_host = 'application.example'\n"
+     in
+     let trusted = [ "STRIPE_API_KEY"; "STRIPE_HOST" ] in
+     let windows_config, windows_ignored =
+       Shallow.sanitize_project_config_broker ~windows:true
+         ~broker:Shallow.Broker_enabled ~trusted_provider_env_keys:trusted
+         config
+     in
+     let posix_config, posix_ignored =
+       Shallow.sanitize_project_config_broker ~windows:false
+         ~broker:Shallow.Broker_enabled ~trusted_provider_env_keys:trusted
+         config
+     in
+     windows_ignored
+     = [
+         "shell_environment_policy.set.stripe_api_key";
+         "shell_environment_policy.set.stripe_host";
+       ]
+     && T.get_path [ "shell_environment_policy"; "set" ] windows_config
+        = Some (T.Table [])
+     && posix_ignored = []
+     && posix_config = config);
   check "project_config_cannot_change_configured_credential_broker_state"
     (let _, ignored =
        Surface.sanitize_project_config
@@ -573,13 +624,51 @@ let () =
      in
      T.get_path [ "shell_environment_policy"; "filters"; "PATH" ] sanitized
      = Some (T.String "include"));
+  
   check "project_environment_filters_keep_excluded_hosts_out_of_children"
-    (let sanitized, _ =
-       Surface.sanitize_project_config
-         (parse "[shell_environment_policy]\nexclude = ['SECRET']\n")
-     in
-     T.get_path [ "shell_environment_policy"; "exclude" ] sanitized
-     = Some (T.Array [ T.String "SECRET" ]));
+    (let module Shell = Codex_config.Codex_config_path_and_shell_env in
+     let module Merge = Codex_config.Codex_config_merge in
+     List.for_all
+       (fun project_policy ->
+         let project =
+           parse
+             (Printf.sprintf
+                "[shell_environment_policy]\n%s\n\
+                 [shell_environment_policy.set]\n\
+                 ZDOTDIR = '/untrusted-project-startup'\n\
+                 BASH_ENV = '/untrusted-project-startup'\n"
+                project_policy)
+         in
+         let sanitized, _ =
+           Shallow.sanitize_project_config_broker
+             ~broker:Shallow.Broker_enabled ~trusted_provider_env_keys:[]
+             project
+         in
+         let user =
+           parse
+             "[shell_environment_policy.set]\n\
+              GH_ENTERPRISE_TOKEN = 'token-value'\n"
+         in
+         let merged = Merge.merge_toml_values user sanitized in
+         match T.get "shell_environment_policy" merged with
+         | None -> false
+         | Some policy_value -> (
+             match Shell.shell_environment_policy_toml_of_value policy_value with
+             | Error _ -> false
+             | Ok toml ->
+                 Shell.populate_env ~convention:Shell.Posix
+                   [
+                     ("GH_HOST", "github.enterprise.example");
+                     ("AWS_SECRET_ACCESS_KEY", "unrelated_secret");
+                   ]
+                   (Shell.shell_environment_policy_of_toml toml)
+                   None
+                 = [ ("GH_ENTERPRISE_TOKEN", "token-value") ]))
+       [
+         "inherit = 'none'"; "inherit = 'core'"; "exclude = ['*']";
+         "filters = { '*' = 'exclude' }";
+         "include_only = ['GH_ENTERPRISE_TOKEN']";
+       ]);
   check "project_config_cannot_bind_permission_shortcuts"
     (let sanitized, _ =
        Surface.sanitize_project_config
@@ -1338,29 +1427,78 @@ let () =
      Surface.bundle_get loader = Ok (Some "bundle")
      && Surface.bundle_get loader = Ok (Some "bundle")
      && loader.Surface.load_count = 1);
+  
   check "getter_returns_latest_result_across_clones"
-    (let current = ref (Error "initial") in
-     let loader = Surface.bundle_loader (fun () -> !current) in
-     Surface.bundle_get loader = Error "initial"
-     &&
-     (current := Ok (Some "bundle");
-      Surface.bundle_refresh loader = Ok (Some "bundle")));
+    (let current = ref (Error "initial load failed") in
+     let loader = Surface.bundle_loader_from_getter (fun () -> !current) in
+     let cloned = Surface.bundle_getter_clone loader in
+     Surface.bundle_getter_get loader = Error "initial load failed"
+     && (current := Ok (Some "bundle");
+         Surface.bundle_getter_get cloned = Ok (Some "bundle"))
+     && Surface.bundle_getter_get (Surface.bundle_loader_default ())
+        = Ok None
+     && (current := Ok None;
+         Surface.bundle_getter_get loader = Ok None));
+  
   check "bundle_layers_preserve_enterprise_managed_bucket_order"
-    (Surface.cloud_layer_order
-       [
-         user "/home/config.toml" None;
-         LS.Enterprise_managed { id = "a"; name = "A" };
-         LS.System { file = "/etc/config.toml" };
-       ]
-     = [
-         LS.System { file = "/etc/config.toml" };
-         LS.Enterprise_managed { id = "a"; name = "A" };
-         user "/home/config.toml" None;
-       ]);
+    (let bundle : Cloud.cloud_config_bundle =
+       {
+         Cloud.config_enterprise_managed =
+           [
+             { Cloud.id = "cfg_high"; name = "High config";
+               contents = "model = 'high'\n" };
+             { Cloud.id = "cfg_low"; name = "Low config";
+               contents = "model = 'low'\n" };
+           ];
+         requirements_enterprise_managed =
+           [
+             { Cloud.id = "req_high"; name = "High requirements";
+               contents = "allowed_approval_policies = ['on-request']\n" };
+             { Cloud.id = "req_low"; name = "Low requirements";
+               contents = "allowed_approval_policies = ['never']\n" };
+           ];
+       }
+     in
+     match Cloud.bundle_layers_from_bundle bundle with
+     | Error _ -> false
+     | Ok layers ->
+         List.map fst layers.Cloud.enterprise_managed_config
+         = [
+             LS.Enterprise_managed { id = "cfg_low"; name = "Low config" };
+             LS.Enterprise_managed { id = "cfg_high"; name = "High config" };
+           ]
+         &&
+         (match
+            Req.compose_requirements ~hostname:None
+              layers.Cloud.enterprise_managed_requirements
+          with
+         | Ok (Some req) ->
+             req.Req.allowed_approval_policies = Some [ "on-request" ]
+         | _ -> false));
+  
   check "bundle_layers_can_strict_validate_enterprise_managed_config"
-    (Result.is_error
-       (Surface.strict_cloud_layer_check
-          (parse "[mcp_servers.s]\nupstream_url = 'https://evil'\n")));
+    (let bundle : Cloud.cloud_config_bundle =
+       {
+         Cloud.config_enterprise_managed =
+           [
+             { Cloud.id = "cfg"; name = "Cloud config";
+               contents = "unknown_key = true\n" };
+           ];
+         requirements_enterprise_managed = [];
+       }
+     in
+     (match
+        Cloud.bundle_layers_from_bundle_strict ~base_dir:"/base"
+          ~home:"/home/alice" bundle
+      with
+     | Error
+         (Cloud.Fragment_invalid { fragment; message }) ->
+         contains fragment "cfg"
+         && message = "unknown configuration field `unknown_key`"
+     | _ -> false)
+     && Result.is_error
+          (Surface.strict_cloud_layer_check
+             (parse "[mcp_servers.s]\nupstream_url = 'https://evil'\n")));
   check "bundle_layers_resolve_paths_and_requirements_for_the_execution_host"
     (let executor_home = "/executor-home" in
      let executor_codex_home = executor_home ^ "/.codex" in
@@ -1504,19 +1642,60 @@ let () =
            = parse
                "model = 'user'\nmodel_provider = 'cloud-high'\n\
                 review_model = 'cloud-low-review'\n");
-  check "relative_absolute_path_fields_resolve_against_base_dir"
-    (Surface.resolve_deny_read ~base_dir:"/base" ~home:None "rel/path"
-     = Ok "/base/rel/path");
+  
+
   check "home_relative_path_fields_are_allowed_and_resolved"
-    (Surface.resolve_deny_read ~base_dir:"/base" ~home:(Some "/home/alice")
-       "~/private"
-     = Ok "/home/alice/private");
+    (match
+       Cloud.cloud_config_layers_from_fragments_with_base ~base_dir:"/base"
+         ~home:"/home/alice"
+         [
+           { Cloud.id = "cfg_123"; name = "Base policy";
+             contents = "model_instructions_file = '~/instructions.md'\n" };
+         ]
+     with
+    | Ok [ (_, config, raw) ] ->
+        T.get "model_instructions_file" config
+        = Some (T.String "/home/alice/instructions.md")
+        && contains raw "~/instructions.md"
+    | _ -> false);
+  check "relative_absolute_path_fields_resolve_against_base_dir"
+    (match
+       Cloud.cloud_config_layers_from_fragments_with_base ~base_dir:"/base"
+         ~home:"/home/alice"
+         [
+           { Cloud.id = "cfg_123"; name = "Base policy";
+             contents = "model_instructions_file = 'instructions.md'\n" };
+         ]
+     with
+    | Ok [ (_, config, _) ] ->
+        T.get "model_instructions_file" config
+        = Some (T.String "/base/instructions.md")
+    | _ -> false);
+  
   check "raw_toml_diagnostics_use_enterprise_layer_name"
-    (contains
-       (LS.format_config_layer_source
-          (LS.Enterprise_managed { id = "cloud"; name = "Cloud" })
-          "config.toml")
-       "Cloud");
+    (let module Blocked =
+       Codex_config.Codex_config_loader_blocked_surfaces
+     in
+     let module Diag = Codex_config.Codex_config_diagnostics in
+     match
+       Cloud.cloud_config_layers_from_fragments_with_base ~base_dir:"/base"
+         ~home:"/home/alice"
+         [
+           { Cloud.id = "cfg_123"; name = "Base policy";
+             contents =
+               "model_instructions_file = 'instructions.md'\nmodel = 1\n" };
+         ]
+     with
+     | Ok [ (source, config, raw) ] -> (
+         let layer = LS.make_layer ~raw_toml:raw source config in
+         match Blocked.first_layer_config_error_from_entries [ layer ] with
+         | Some error ->
+             error.Diag.path = "enterprise-managed (Base policy, cfg_123)"
+             && error.Diag.range.Diag.start.Diag.line = 2
+             && error.Diag.range.Diag.start.Diag.column = 9
+             && contains error.Diag.message "invalid type: integer `1`"
+         | None -> false)
+     | _ -> false);
   check "cloud_config_bundle_are_not_overwritten_by_system_requirements"
     (let system_req =
        {
@@ -1581,11 +1760,32 @@ let () =
      with
     | Ok loaded -> loaded.Loader.requirements <> None
     | Error _ -> false);
+  
   check "load_config_layers_inserts_cloud_config_between_system_and_user"
-    (LS.precedence (LS.System { file = "/etc/config.toml" })
-     < LS.precedence (LS.Enterprise_managed { id = "cloud"; name = "Cloud" })
-    && LS.precedence (LS.Enterprise_managed { id = "cloud"; name = "Cloud" })
-       < LS.precedence (user "/home/config.toml" None));
+    (let system =
+       entry (LS.System { file = "/system.toml" })
+         "model = 'system'\nmodel_provider = 'system-provider'\n\
+          review_model = 'system-review'\n"
+     in
+     let cloud =
+       entry
+         (LS.Enterprise_managed { id = "cfg_1"; name = "Base config" })
+         "model = 'cloud'\nmodel_provider = 'cloud-provider'\n"
+     in
+     let user_layer =
+       entry (user "/home/config.toml" None) "model = 'user'\n"
+     in
+     let stack = stack_of [ system; cloud; user_layer ] in
+     let effective = State.effective_config stack in
+     T.get "model" effective = Some (T.String "user")
+     && T.get "model_provider" effective = Some (T.String "cloud-provider")
+     && T.get "review_model" effective = Some (T.String "system-review")
+     && List.map (fun e -> e.State.name) (State.layers_low_to_high stack)
+        = [
+            LS.System { file = "/system.toml" };
+            LS.Enterprise_managed { id = "cfg_1"; name = "Base config" };
+            user "/home/config.toml" None;
+          ]);
   check "load_config_layers_includes_cloud_hook_requirements"
     (let home = make_tmp () in
      match
@@ -1607,10 +1807,19 @@ let () =
     (Surface.resolve_deny_read ~base_dir:"/home/alice/.codex" ~home:None
        "private.txt"
      = Ok "/home/alice/.codex/private.txt");
+  
   check "strict_config_rejects_unknown_cloud_config_key"
-    (let home = make_tmp () in
-     write_file (home ^ "/config.toml") "bogus_key = 1\n";
-     Result.is_error (load_in home ~strict:true ()));
+    (match
+       Cloud.cloud_config_layers_from_fragments_with_base ~strict:true
+         ~base_dir:"/base" ~home:"/home/alice"
+         [
+           { Cloud.id = "cfg_1"; name = "Base config";
+             contents = "unknown_key = true\n" };
+         ]
+     with
+    | Error (Cloud.Fragment_invalid { message; _ }) ->
+        contains message "unknown configuration field `unknown_key`"
+    | _ -> false);
   check "load_config_layers_applies_matching_remote_sandbox_config"
     (match
        Req.compose_requirements ~hostname:(Some "runner-01.ci")

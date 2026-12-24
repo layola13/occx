@@ -859,6 +859,50 @@ let merge_apps_descending base incoming =
    blank guardian policies are dropped; auto_review unions required
    models and fills ignore_rules (composite source on contribution);
    apps merge descending; permissions.network is split out. *)
+(* ApplicationRequirementsToml deserialize normalization:
+   network.enabled defaults true, domain keys lowercase with a
+   single trailing dot stripped (EXAMPLE.com. = example.com). *)
+let normalize_application_value value =
+  match get "network" value with
+  | None -> value
+  | Some network ->
+      let domains =
+        match get "domains" network with
+        | Some domains ->
+            Some
+              (T.Table
+                 (List.map
+                    (fun (domain, permission) ->
+                      let d = String.lowercase_ascii domain in
+                      let d =
+                        if d <> "" && d.[String.length d - 1] = '.' then
+                          String.sub d 0 (String.length d - 1)
+                        else d
+                      in
+                      (d, permission))
+                    (entries_of domains)))
+        | None -> None
+      in
+      let network_entries =
+        List.filter
+          (fun (k, _) -> k <> "enabled" && k <> "domains")
+          (entries_of network)
+      in
+      let enabled =
+        match get "enabled" network with
+        | Some _ as v -> v
+        | None -> Some (T.Boolean true)
+      in
+      let network =
+        T.Table
+          (network_entries
+          @ (match enabled with Some v -> [ ("enabled", v) ] | None -> [])
+          @ match domains with Some v -> [ ("domains", v) ] | None -> [])
+      in
+      T.Table
+        (("network", network)
+        :: List.filter (fun (k, _) -> k <> "network") (entries_of value))
+
 let merge_unset_fields sourced ~source other =
   let other_entries =
     List.filter_map
@@ -869,6 +913,7 @@ let merge_unset_fields sourced ~source other =
           when blank s ->
             None
         | ("gateway" | "remote_sandbox_config"), _ -> None
+        | "application", _ -> Some (k, normalize_application_value v)
         | _ -> Some (k, v))
       (entries_of other)
   in

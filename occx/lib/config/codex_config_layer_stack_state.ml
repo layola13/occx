@@ -431,6 +431,17 @@ let origins stack =
         List.iteri
           (fun i v -> record (path @ [ string_of_int i ]) v source)
           xs
+    | T.Boolean _ ->
+        if path <> [] then (
+          Hashtbl.replace table (String.concat "." path) source;
+          (* A boolean feature toggle also owns its .enabled leaf
+             (state.rs origins attribution). *)
+          match path with
+          | [ "features"; _ ] ->
+              Hashtbl.replace table
+                (String.concat "." (path @ [ "enabled" ]))
+                source
+          | _ -> ())
     | _ ->
         if path <> [] then
           Hashtbl.replace table (String.concat "." path) source

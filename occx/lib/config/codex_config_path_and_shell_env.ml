@@ -846,6 +846,60 @@ let default_shell_environment_policy =
     policy_use_profile = false;
   }
 
+(* ShellEnvironmentPolicyToml::try_from(TomlValue): decode the
+   merged [shell_environment_policy] table, then validate. *)
+let shell_environment_policy_toml_of_value value =
+  let string_list key =
+    match T.get key value with
+    | Some (T.Array xs) ->
+        Some
+          (List.filter_map (function T.String s -> Some s | _ -> None) xs)
+    | _ -> None
+  in
+  let policy =
+    {
+      inherit_ =
+        (match T.get "inherit" value with
+        | Some (T.String "core") -> Some Inherit_core
+        | Some (T.String "all") -> Some Inherit_all
+        | Some (T.String "none") -> Some Inherit_none
+        | _ -> None);
+      ignore_default_excludes =
+        (match T.get "ignore_default_excludes" value with
+        | Some (T.Boolean b) -> Some b
+        | _ -> None);
+      exclude = string_list "exclude";
+      set =
+        (match T.get "set" value with
+        | Some (T.Table entries) ->
+            Some
+              (List.filter_map
+                 (function
+                   | k, T.String v -> Some (k, v) | _ -> None)
+                 entries)
+        | _ -> None);
+      include_only = string_list "include_only";
+      filters =
+        (match T.get "filters" value with
+        | Some (T.Table entries) ->
+            Some
+              (List.filter_map
+                 (function
+                   | k, T.String "include" -> Some (k, Filter_include)
+                   | k, T.String "exclude" -> Some (k, Filter_exclude)
+                   | _ -> None)
+                 entries)
+        | _ -> None);
+      experimental_use_profile =
+        (match T.get "experimental_use_profile" value with
+        | Some (T.Boolean b) -> Some b
+        | _ -> None);
+    }
+  in
+  match validate_shell_environment_policy_toml policy with
+  | Ok () -> Ok policy
+  | Error e -> Error e
+
 (* From<ShellEnvironmentPolicyToml>: filters fold in BTreeMap key
    order into include_only/exclude pattern lists. *)
 let shell_environment_policy_of_toml toml =

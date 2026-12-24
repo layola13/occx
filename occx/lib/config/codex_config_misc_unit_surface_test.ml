@@ -56,15 +56,49 @@ let merge_unset base other =
 (* ---------- application / storage / in-app ---------- *)
 
 let () =
+  
   check "application_network_defaults_to_enabled_and_denies_unlisted_domains"
     (empty "[application]\n"
-    && valid
-         "[application.network.domains]\n'example.com' = 'allow'\n"
-    && not (empty "[application.network]\n"));
+    && not (empty "[application.network]\n")
+    && valid "[application.network.domains]\n'EXAMPLE.com.' = 'deny'\n"
+    && merge_unset
+         "[application.network.domains]\n'EXAMPLE.com.' = 'deny'\n" ""
+       = merge_unset
+           "[application.network.domains]\n'example.com' = 'deny'\n" "");
+  
   check "application_network_is_preserved_from_each_managed_source"
-    (T.get_path [ "application"; "network"; "enabled" ]
-       (merge_unset "[application.network]\nenabled = false\n" "")
-     = Some (T.Boolean false));
+    (let installation =
+       "[application.network.domains]\n'shared.example.com' = 'allow'\n\
+        'installed.example.com' = 'allow'\n'blocked.example.com' = 'deny'\n"
+     in
+     List.for_all
+       (fun source ->
+         match
+           Req.compose_requirements ~hostname:None
+             [ { Req.source; contents = installation; base_dir = None } ]
+         with
+         | Ok (Some req) ->
+             Req.field_source req "application" = source
+             && T.get_path
+                  [ "application"; "network"; "domains"; "blocked.example.com" ]
+                  req.Req.raw
+                = Some (T.String "deny")
+             && T.get_path
+                  [ "application"; "network"; "domains"; "shared.example.com" ]
+                  req.Req.raw
+                = Some (T.String "allow")
+             && T.get_path
+                  [ "application"; "network"; "domains";
+                    "installed.example.com" ]
+                  req.Req.raw
+                = Some (T.String "allow")
+         | _ -> false)
+       [
+         Req.System_requirements_toml { file = "/tmp/requirements.toml" };
+         Req.Mdm_managed_preferences
+           { domain = "com.openai.codex"; key = "requirements" };
+         Req.Enterprise_managed { id = "workspace"; name = "Workspace policy" };
+       ]);
   check "application_network_uses_regular_toml_precedence"
     (T.get_path [ "application"; "network"; "enabled" ]
        (merge_unset "[application.network]\nenabled = false\n"
@@ -80,32 +114,133 @@ let () =
        (valid
           "[application.network.domains]\n'https://example.com' = 'allow'\n")
     && not (valid "[application]\nbogus = true\n"));
+  
   check "cloud_bundle_application_network_uses_managed_precedence"
-    (T.get_path [ "application"; "network"; "enabled" ]
-       (merge_unset "[application.network]\nenabled = false\n"
-          "[application.network]\nenabled = true\n")
-     = Some (T.Boolean false));
+    (match
+       Req.compose_requirements ~hostname:None
+         [
+           {
+             Req.source =
+               Req.Enterprise_managed { id = "workspace"; name = "Workspace" };
+             contents =
+               "[application.network.domains]\n\
+                'shared.example.com' = 'allow'\n\
+                'workspace.example.com' = 'allow'\n\
+                'blocked.example.com' = 'allow'\n";
+             base_dir = None;
+           };
+           {
+             Req.source =
+               Req.Mdm_managed_preferences
+                 { domain = "com.openai.codex"; key = "requirements" };
+             contents =
+               "[application.network.domains]\n\
+                'shared.example.com' = 'allow'\n\
+                'installed.example.com' = 'allow'\n\
+                'blocked.example.com' = 'deny'\n";
+             base_dir = None;
+           };
+         ]
+     with
+     | Ok (Some req) ->
+         let domain name =
+           T.get_path [ "application"; "network"; "domains"; name ] req.Req.raw
+         in
+         domain "blocked.example.com" = Some (T.String "deny")
+         && domain "shared.example.com" = Some (T.String "allow")
+         && domain "installed.example.com" = Some (T.String "allow")
+         && domain "workspace.example.com" = Some (T.String "allow")
+     | _ -> false);
   check "workload_grant_routes_are_atomic_managed_requirements"
     (not (empty "workload_grants = [{ route = 'a' }]\n")
     && T.get "workload_grants"
          (merge_unset "workload_grants = [{ route = 'a' }]\n"
             "workload_grants = [{ route = 'b' }]\n")
        <> None);
+  
   check "workload_grants_keep_their_source_and_share_storage_across_snapshots"
-    (match
-       Typed.field_of
-         (Typed.merge_unset_fields []
-            ~source:(Req.System_requirements_toml { file = "/req.toml" })
-            (parse "workload_grants = [{ route = 'a' }]\n"))
-         "workload_grants"
+    (let system =
+       Req.System_requirements_toml { file = "/tmp/requirements.toml" }
+     in
+     let cloud =
+       Req.Enterprise_managed { id = "workspace"; name = "Workspace policy" }
+     in
+     match
+       Req.compose_requirements ~hostname:None
+         [
+           {
+             Req.source = system;
+             contents =
+               "[application.network.domains]\n\
+                'blocked.example.com' = 'deny'\n";
+             base_dir = None;
+           };
+           {
+             Req.source = cloud;
+             contents =
+               "[[workload_grants]]\nconnection_id = 'ci-read'\n\
+                federation_rule_id = 'rule-1'\nworkspace_id = 'workspace-1'\n\
+                wif_token_endpoint = 'https://auth.example/token'\n\
+                platform_issuer = 'https://platform.example'\n\
+                broker_issuer = 'https://broker.example'\n\
+                broker_token_endpoint = 'https://broker.example/token'\n\
+                partner_issuer = 'https://partner.example'\n";
+             base_dir = None;
+           };
+         ]
      with
-    | Some (_, Req.System_requirements_toml _) -> true
-    | _ -> false);
+     | Ok (Some req) ->
+         Req.field_source req "application" = system
+         && Req.field_source req "workload_grants" = cloud
+         && T.get_path
+              [ "application"; "network"; "domains"; "blocked.example.com" ]
+              req.Req.raw
+            = Some (T.String "deny")
+         &&
+         (match T.get "workload_grants" req.Req.raw with
+         | Some (T.Array [ grant ]) ->
+             T.get "connection_id" grant = Some (T.String "ci-read")
+             && T.get "broker_issuer" grant
+                = Some (T.String "https://broker.example")
+         | _ -> false)
+     | _ -> false);
+  
   check "workload_grants_keep_the_strict_application_table_unchanged"
-    (valid
-       "workload_grants = [{ route = 'a' }]\n[application.network]\n\
-        enabled = true\n"
-    && not (valid "[application.workload_grants]\nroute = 'a'\n"));
+    (let shared =
+       "[application.network.domains]\n'blocked.example.com' = 'deny'\n\
+        [[workload_grants]]\nconnection_id = 'ci-read'\n\
+        federation_rule_id = 'rule-1'\nworkspace_id = 'workspace-1'\n\
+        wif_token_endpoint = 'https://auth.example/token'\n\
+        platform_issuer = 'https://platform.example'\n\
+        broker_issuer = 'https://broker.example'\n\
+        broker_token_endpoint = 'https://broker.example/token'\n\
+        partner_issuer = 'https://partner.example'\n"
+     in
+     valid shared
+     && (match
+           Req.compose_requirements ~hostname:None
+             [
+               {
+                 Req.source =
+                   Req.Enterprise_managed
+                     { id = "workspace"; name = "Workspace" };
+                 contents = shared;
+                 base_dir = None;
+               };
+             ]
+         with
+        | Ok (Some req) ->
+            T.get_path
+              [ "application"; "network"; "domains"; "blocked.example.com" ]
+              req.Req.raw
+            = Some (T.String "deny")
+            && T.get "workload_grants" req.Req.raw <> None
+            && T.get_path [ "application"; "workload_grants" ] req.Req.raw
+               = None
+        | _ -> false)
+     && not
+          (valid
+             "[[application.workload_grants]]\nconnection_id = 'ci-read'\n"));
   check "storage_requirements_project_and_protect_only_managed_settings"
     (valid
        "[application.storage]\ndefault_project_parent = '/srv/projects'\n\
@@ -518,10 +653,17 @@ let () =
     (match tui_view "[tui]\nterminal_resize_reflow = true\n" with
     | Some view -> view.Surface.terminal_resize_reflow = Some true
     | None -> false);
+  
   check "test_tui_vim_mode_default_true"
-    (match tui_view "" with
-    | Some view -> view.Surface.vim_mode
-    | None -> false);
+    ((match tui_view "[tui]\nvim_mode_default = true\n" with
+     | Some view -> view.Surface.vim_mode
+     | None -> false)
+    && (match tui_view "[tui]\n" with
+       | Some view -> not view.Surface.vim_mode
+       | None -> false)
+    && (match tui_view "[tui]\nvim_mode_default = false\n" with
+       | Some view -> not view.Surface.vim_mode
+       | None -> false));
   check "tui_theme_deserializes_from_toml"
     (match tui_view "[tui]\ntheme = 'dark'\n" with
     | Some view -> view.Surface.theme = Some "dark"
@@ -538,16 +680,34 @@ let () =
     (match tui_view "[tui]\npet = 'cat'\n" with
     | Some view -> view.Surface.pet = Some "cat"
     | None -> false);
+  
   check "tui_pet_anchor_deserializes_from_toml"
-    (match tui_view "[tui]\npet_anchor = 'bottom-left'\n" with
-    | Some view -> view.Surface.pet_anchor = Some "bottom-left"
-    | None -> false);
+    ((match tui_view "[tui]\npet_anchor = 'screen-bottom'\n" with
+     | Some view -> view.Surface.pet_anchor = Some "screen-bottom"
+     | None -> false)
+    && (match tui_view "[tui]\n" with
+       | Some view -> view.Surface.pet_anchor = Some "composer"
+       | None -> false));
+  
   check "tui_pet_anchor_rejects_unknown_value"
-    (tui_view "[tui]\npet_anchor = 'middle'\n" = None);
+    (tui_view "[tui]\npet_anchor = 'bottom'\n" = None
+    && tui_view "[tui]\npet_anchor = 'bottom-left'\n" = None);
+
   check "empty_tui_table_uses_config_defaults"
     (match tui_view "[tui]\n" with
     | Some view ->
-        view.Surface.vim_mode && view.Surface.notification_method = "auto"
+        view.Surface.notifications = None
+        && view.Surface.notification_method = "auto"
+        && view.Surface.notification_condition = "unfocused"
+        && view.Surface.animations && view.Surface.show_tooltips
+        && view.Surface.show_server_version_notice && view.Surface.auto_recap
+        && view.Surface.question_esc_back
+        && view.Surface.fullscreen_transcript
+        && view.Surface.collapse_turn_details
+        && view.Surface.alternate_screen = "auto"
+        && view.Surface.status_line_use_colors
+        && view.Surface.pet_anchor = Some "composer"
+        && not view.Surface.vim_mode
     | None -> false);
   check "test_tui_notifications_true"
     (match tui_view "[tui]\nnotifications = true\n" with
@@ -568,10 +728,25 @@ let () =
     | None -> false);
   check "test_tui_notification_condition_rejects_unknown_value"
     (tui_view "[tui]\nnotification_condition = 'sometimes'\n" = None);
+  
   check "formatting_characters_cannot_replace_list_shortcuts"
-    (match Tui.normalize_keybinding_spec "\u{200b}" with
-    | Error e -> contains e "unknown key"
-    | Ok _ -> false);
+    (List.for_all
+       (fun ch ->
+         List.for_all
+           (fun binding ->
+             keymap_binding
+               (Printf.sprintf "[list]\nmove_down = '%s'\n" binding)
+               "list" "move_down"
+             = None)
+           [ ch; "ctrl-" ^ ch; "ctrl-x " ^ ch ])
+       [ "\u{200b}"; "\u{202e}"; "\u{2066}"; "\u{feff}"; "\u{e0001}" ]
+    && List.for_all
+         (fun binding ->
+           keymap_binding
+             (Printf.sprintf "[list]\nmove_down = '%s'\n" binding)
+             "list" "move_down"
+           = Some (Tui.One binding))
+         [ "alt-y"; "ctrl-x e" ]);
   check "action_under_global_context_is_accepted"
     (keymap_binding "[global]\nopen_transcript = 'ctrl-s'\n" "global"
        "open_transcript"
@@ -667,9 +842,16 @@ let () =
      && Result.is_ok (Req.constrained_set c 42));
   check "constrained_allow_any_default_uses_default_value"
     (Req.constrained_get (Req.constrained_allow_any 0) = 0);
+  
   check "constrained_allow_only_rejects_different_values"
     (let c = Req.constrained_allow_only ~show:string_of_int 5 in
-     Result.is_error (Req.constrained_set c 6)
+     Req.constrained_set c 5 = Ok ()
+     && Req.constrained_get c = 5
+     && (match Req.constrained_set c 6 with
+        | Error e ->
+            contains (Req.constraint_error_to_string e) "6"
+            && contains (Req.constraint_error_to_string e) "[5]"
+        | Ok () -> false)
      && Req.constrained_get c = 5);
   check "constrained_normalizer_applies_on_init_and_set"
     (match
@@ -796,14 +978,26 @@ let () =
     && Result.is_error
          (Surface.validate_thread_unload_delay
             (parse "thread_unload_delay_secs = -1\n")));
-  check "forced_chatgpt_workspace_id_accepts_single_string"
-    (Surface.forced_chatgpt_workspaces
-       (parse "forced_chatgpt_workspace_id = 'ws-1'\n")
-     = Ok [ "ws-1" ]);
+  
+
   check "forced_chatgpt_workspace_id_accepts_string_list"
     (Surface.forced_chatgpt_workspaces
-       (parse "forced_chatgpt_workspace_id = ['ws-1', 'ws-2']\n")
-     = Ok [ "ws-1"; "ws-2" ]);
+       (parse "forced_chatgpt_workspace_id = ['ws-a', 'ws-b']\n")
+     = Ok [ "ws-a"; "ws-b" ]
+    && Surface.forced_chatgpt_workspaces
+         (parse "forced_chatgpt_workspace_id = []\n")
+       = Ok []
+    && Result.is_error
+         (Surface.forced_chatgpt_workspaces
+            (parse "forced_chatgpt_workspace_id = [1]\n")));
+  check "forced_chatgpt_workspace_id_accepts_single_string"
+    (Surface.forced_chatgpt_workspaces
+       (parse "forced_chatgpt_workspace_id = 'ws-a'\n")
+     = Ok [ "ws-a" ]
+    && Surface.forced_chatgpt_workspaces (parse "") = Ok []
+    && Result.is_error
+         (Surface.forced_chatgpt_workspaces
+            (parse "forced_chatgpt_workspace_id = 1\n")));
   check "forced_chatgpt_workspace_id_rejects_comma_separated_string"
     (match
        Surface.forced_chatgpt_workspaces
@@ -1006,12 +1200,64 @@ let () =
     && Result.is_ok
          (Surface.validate_required_provider
             (parse "base_url = 'https://example.com'\n")));
+  
   check "composition_applies_each_layers_base_and_home_to_policy"
-    (Surface.resolve_deny_read ~base_dir:"/layer" ~home:(Some "/home/alice")
-       "~/private"
-     = Ok "/home/alice/private"
-    && Surface.resolve_deny_read ~base_dir:"/layer" ~home:None "private"
-       = Ok "/layer/private");
+    (let module Fs = Codex_config.Codex_config_filesystem_constraints in
+     let first =
+       ( {
+           Fs.convention = Fs.Windows;
+           base_dir = Some "C:\\first";
+           home_dir = Some "C:\\Users\\first";
+         },
+         [
+           "private"; "~/secret"; "private"; "C:\\";
+           "\\\\server\\share\\"; "private/*.key";
+         ] )
+     in
+     let second =
+       ( {
+           Fs.convention = Fs.Windows;
+           base_dir = Some "D:\\second";
+           home_dir = Some "D:\\Users\\second";
+         },
+         [ "private"; "~/secret" ] )
+     in
+     match Fs.compose_deny_read [ first; second ] with
+     | Error _ -> false
+     | Ok deny_read -> (
+         let policy =
+           {
+             Fs.kind = "restricted";
+             glob_scan_max_depth = Some 7;
+             entries = [ { Fs.path = "file:///C:/allowed"; access = `Write } ];
+           }
+         in
+         let expected =
+           [
+             ("file:///C:/allowed", `Write);
+             ("file:///D:/second/private", `Deny);
+             ("file:///D:/Users/second/secret", `Deny);
+             ("file:///C:/first/private", `Deny);
+             ("file:///C:/Users/first/secret", `Deny);
+             ("file:///C:/", `Deny);
+             ("file://server/share", `Deny);
+             ("C:\\first\\private/*.key", `Deny);
+           ]
+         in
+         match Fs.apply_to_policy ~convention:Fs.Windows deny_read policy with
+         | Error _ -> false
+         | Ok applied ->
+             List.map (fun e -> (e.Fs.path, e.Fs.access)) applied.Fs.entries
+             = expected
+             && applied.Fs.kind = "restricted"
+             && applied.Fs.glob_scan_max_depth = Some 7
+             && (match
+                   Fs.apply_to_policy ~convention:Fs.Windows deny_read applied
+                 with
+                | Ok again -> again = applied
+                | Error _ -> false)
+             && Result.is_error
+                  (Fs.apply_to_policy ~convention:Fs.Posix deny_read applied)));
   check "common_parser_uses_supplied_windows_drive_and_glob_separators"
     (Surface.deny_read_pattern_valid "C:\\Users\\alice\\.ssh"
     && Surface.deny_read_pattern_valid "C:/Users/alice/.ssh"
@@ -1034,16 +1280,43 @@ let () =
           "C:file.txt:stream")
      && Surface.resolve_deny_read ~base_dir:"/outer" ~home:None "private"
         = Ok "/outer/private");
+  
   check "native_guard_and_supplied_native_facts_use_the_same_parser"
-    (Surface.resolve_deny_read ~base_dir:"/base" ~home:(Some "/home/alice")
-       "./private"
-     = Ok "/base/private"
-    && Surface.resolve_deny_read ~base_dir:"/base"
-         ~home:(Some "/home/alice") "~/secret/*.txt"
-       = Ok "/home/alice/secret/*.txt");
+    (let module Fs = Codex_config.Codex_config_filesystem_constraints in
+     let context =
+       {
+         Fs.convention = Fs.Posix;
+         base_dir = Some "/base";
+         home_dir = Some "/home/alice";
+       }
+     in
+     List.map (Fs.resolve_pattern context) [ "./private"; "~/secret/*.txt" ]
+     = [
+         Ok { Fs.text = "/base/private"; glob = false };
+         Ok { Fs.text = "/home/alice/secret/*.txt"; glob = true };
+       ]
+     && Surface.resolve_deny_read ~base_dir:"/base"
+          ~home:(Some "/home/alice") "./private"
+        = Ok "/base/private"
+     && Surface.resolve_deny_read ~base_dir:"/base"
+          ~home:(Some "/home/alice") "~/secret/*.txt"
+        = Ok "/home/alice/secret/*.txt");
+  
   check "missing_supplied_home_does_not_fall_back_to_native_home"
-    (Result.is_error
-       (Surface.resolve_deny_read ~base_dir:"/C:/base" ~home:None "~/secret"));
+    (let module Fs = Codex_config.Codex_config_filesystem_constraints in
+     Result.is_error
+       (Fs.compose_deny_read
+          [
+            ( {
+                Fs.convention = Fs.Windows;
+                base_dir = Some "C:\\base";
+                home_dir = None;
+              },
+              [ "~/secret" ] );
+          ])
+     && Result.is_error
+          (Surface.resolve_deny_read ~base_dir:"/C:/base" ~home:None
+             "~/secret"));
   check "denial_resolution_rejects_glob_syntax_in_supplied_facts"
     (List.for_all
        (fun fact ->

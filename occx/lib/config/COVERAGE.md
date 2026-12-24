@@ -5030,3 +5030,95 @@ root consumption of guardian refresh / header-helper env /
 LocalConfigLayers wiring stays with cli/root.  The Windows-active
 arm of inactive_hook_dir_conflicts is platform-gated upstream
 (HookDirectoryField::current_platform); the Linux arm is pinned.
+
+## Completeness deepening round 5 (2026-12-24): shallow pins -> semantics
+
+Registry recheck name-by-name against upstream 52baeae (scripted):
+639 unique upstream test-fn names across config + cloud-config +
+model-provider-info + config-schema, every one registered exactly
+once, no duplicates, none missing; registry totals remain
+640/640 (upstream 147 + requirements 160 + loader 92 + misc 135 +
+cloud 59 + model-provider 47), remaining unregistered 0,
+blocked 0.
+
+52 shallow pins deepened to upstream assertion semantics
+(weakest upstream-assertion/pin ratio first): misc 16
+(application network defaults/domain normalization, preserved
+from each managed source, cloud managed precedence, workload
+grants source/strict table, deny-read composition to policy,
+native/supplied path facts, missing home, forced workspace id
+list/single, empty-tui defaults, vim_mode_default, pet_anchor
+deser/reject, formatting-char keybindings, constrained
+allow-only); requirements 13 (allow_local matrix, permissions
+network preserved + header-injection Debug redaction, deny_read
+glob/parent resolution with source, network+filesystem merge,
+host-only upstream_url, network container projections,
+provider-auth fragment merge cwd matrix, marketplace path
+unresolved, per-layer relative paths, constrained field
+sources, legacy network preserved, reviewer deserialize);
+loader 14 (active user layer + effective user config, getter
+latest across clones + default, bundle bucket order, strict
+bundle/unknown cloud key, home/relative cloud path resolution
+with raw TOML retained, enterprise raw-TOML diagnostics
+path/line/column/message, platform-case credential env keys,
+origins feature toggles + canonical aliases, trust alias,
+cloud between system and user, project env filters through
+populate_env for all five policies); upstream 8 (agents alias
+serialization, oauth secret round-trip + Debug redaction,
+schema error span, oauth callback port fallback, parallel
+tool calls serialization round-trip, disabled server,
+allow_managed_hooks_only not a requirements policy, invalid
+TOML error); cloud 1 (missing/malformed/empty/non-object cache).
+
+Production fixes from the deepened pins:
+- New codex_config_filesystem_constraints (244 lines):
+  filesystem_constraints.rs apply_to_policy + requirements
+  DenyReadMergeState high-priority-first union + path_context
+  per-layer base/home/convention resolution; literal denials
+  become file URIs (drive root, UNC share root), globs keep
+  native spelling, re-apply deduplicates, foreign-convention
+  denials error before the policy changes, missing supplied
+  home never falls back to native.
+- sanitize_project_config_broker gains ?windows: custom
+  credential env keys match case-insensitively on Windows,
+  exact on POSIX.
+- Tui view: vim_mode_default (serde default false, was reading
+  vim_mode defaulting true), pet_anchor composer/screen-bottom
+  (was bottom-left etc.), and the default-true fields
+  (animations, show_tooltips, show_server_version_notice,
+  auto_recap, question_esc_back, fullscreen_transcript,
+  collapse_turn_details) + alternate_screen auto.
+- MCP: oauth_client_secret / oauth_callback_port accessors,
+  mcp_server_to_toml_value (upstream_url never serializes,
+  oauth secret does), mcp_server_debug (secret and upstream
+  URL redacted).
+- Cloud layers: cloud_config_layers_from_fragments_with_base
+  (AbsolutePathBuf fields resolve against base, ~/ against
+  supplied home, raw TOML retained, stack order) and
+  bundle_layers_from_bundle_strict (unknown-field message with
+  fragment identity).
+- Origins: boolean feature toggles also own features.<k>.enabled;
+  memories.no_memories_if_mcp_or_web_search canonicalizes to
+  memories.disable_on_external_context; effective_user_config.
+- Bundle getter loader: from_getter re-reads latest across
+  clones, default yields Ok None (distinct from memoized).
+- Application requirements normalization in merge_unset_fields:
+  network.enabled defaults true, domain keys lowercase +
+  trailing-dot stripped.
+- Features decode: non-bool flatten values report
+  features.<key> (serde_path_to_error), so schema diagnostics
+  point at the value span.
+- Shell policy: shell_environment_policy_toml_of_value decode
+  for populate_env; forced_chatgpt_workspace_id list rejects
+  non-string elements.
+
+Build + tests green (dune -j 2, separate build dir + TMPDIR
+outside the repo so projectless classification is not polluted
+by the repo .git; /tmp full from concurrent tracks):
+config_test 241, upstream 147 (146 consistent / 1 drift /
+0 blocked), requirements 160/160, loader 92/92, misc 135/135,
+cloud 59/59, model-provider 47/47.  Remaining: 0 unregistered,
+0 blocked; root consumption of filesystem-constraints policy
+apply / cloud strict layers / getter loader stays with
+cli/root.  Windows arms are pinned through explicit convention
+facts, not cfg!(windows).

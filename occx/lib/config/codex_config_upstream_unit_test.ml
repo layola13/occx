@@ -133,10 +133,26 @@ let () =
     (raw_get [ "agents"; "job_max_runtime_seconds" ]
        "[agents]\njob_max_runtime_seconds = 900\n"
      = Some (T.Integer 900L));
+  
   check "agents_max_threads_alias_matches_canonical_config"
-    (merge_eq "" "[agents]\nmax_threads = 7\n"
+    (let legacy = parse "[agents]\nmax_threads = 7\n" in
+     let canonical =
+       parse "[agents]\nmax_concurrent_threads_per_session = 7\n"
+     in
+     merge_eq "" "[agents]\nmax_threads = 7\n"
        "[agents]\nmax_concurrent_threads_per_session = 7\n"
-    && decode_ok "[agents]\nmax_threads = 7\n");
+     && decode_ok "[agents]\nmax_threads = 7\n"
+     && decode_ok "[agents]\nmax_concurrent_threads_per_session = 7\n"
+     && toml_eq
+          (M.merge_toml_values (parse "") legacy)
+          (M.merge_toml_values (parse "") canonical)
+     &&
+     let serialized =
+       T.to_string
+         (M.merge_toml_values (parse "") legacy)
+     in
+     contains serialized "max_concurrent_threads_per_session = 7"
+     && not (contains serialized "max_threads"));
   check "rejects_provider_auth_with_env_key"
     (decode_err_contains
        "[model_providers.corp]\nname = \"Corp\"\nenv_key = \"CORP_TOKEN\"\n\
@@ -1172,9 +1188,14 @@ let () =
     (match mcp_result "command = \"echo\"\ncwd = \"/tmp\"\n" with
      | Ok cfg -> stdio_of cfg = Some ("echo", [], None, [], Some "/tmp")
      | Error _ -> false);
+  
   check "deserialize_disabled_server_config"
     (match mcp_result "command = \"echo\"\nenabled = false\n" with
-     | Ok cfg -> not cfg.Mcp.enabled && not cfg.Mcp.required
+     | Ok cfg ->
+         not cfg.Mcp.enabled && not cfg.Mcp.required
+         && stdio_of cfg = Some ("echo", [], None, [], None)
+         && T.get "enabled" (Mcp.mcp_server_to_toml_value cfg)
+            = Some (T.Boolean false)
      | Error _ -> false);
   check "deserialize_required_server_config"
     (match mcp_result "command = \"echo\"\nrequired = true\n" with
@@ -1253,18 +1274,41 @@ let () =
              && oauth.Mcp.callback_port = Some 9876
          | None -> false)
      | Error _ -> false);
+  
   check "oauth_client_secret_round_trips_without_debug_disclosure"
     (match
        mcp_result
          "url = \"https://example.com/mcp\"\n[oauth]\n\
-          client_id = \"confidential-client\"\nclient_secret = \"x\"\n"
+          client_id = \"confidential-client\"\n\
+          client_secret = \"test-client-secret\"\n"
      with
-     | Ok cfg -> (
-         match cfg.Mcp.oauth with
+     | Ok cfg ->
+         (match cfg.Mcp.oauth with
          | Some oauth ->
              oauth.Mcp.client_id = Some "confidential-client"
-             && oauth.Mcp.client_secret = Some "x"
+             && oauth.Mcp.client_secret = Some "test-client-secret"
          | None -> false)
+         && Mcp.oauth_client_secret cfg = Some "test-client-secret"
+         &&
+         let serialized = Mcp.mcp_server_to_toml_value cfg in
+         T.get_path [ "oauth"; "client_id" ] serialized
+         = Some (T.String "confidential-client")
+         && T.get_path [ "oauth"; "client_secret" ] serialized
+            = Some (T.String "test-client-secret")
+         &&
+         (match Mcp.decode_mcp_server "s" serialized with
+         | Ok round_tripped ->
+             Mcp.oauth_client_secret round_tripped
+             = Some "test-client-secret"
+             && round_tripped.Mcp.transport = cfg.Mcp.transport
+         | Error _ -> false)
+         && (match Mcp.decode_mcp_server "s" (parse (T.to_string serialized)) with
+            | Ok round_tripped ->
+                Mcp.oauth_client_secret round_tripped
+                = Some "test-client-secret"
+            | Error _ -> false)
+         && not (contains (Mcp.mcp_server_debug cfg) "test-client-secret")
+         && contains (Mcp.mcp_server_debug cfg) "client_secret: Some(<redacted>)"
      | Error _ -> false);
   check "oauth_client_secret_requires_nonempty_secret_and_client_id"
     (List.for_all
@@ -1294,9 +1338,22 @@ let () =
          | Some oauth -> oauth.Mcp.callback_port = Some 9876
          | None -> false)
      | Error _ -> false);
+  
   check "oauth_callback_port_falls_back_to_global_port"
     (match mcp_result "url = \"https://example.com/mcp\"\n" with
-     | Ok cfg -> cfg.Mcp.oauth = None
+     | Ok cfg ->
+         cfg.Mcp.oauth = None
+         && Mcp.oauth_callback_port cfg (Some 4321) = Some 4321
+         && Mcp.oauth_callback_port cfg None = None
+         &&
+         (match
+            mcp_result
+              "url = \"https://example.com/mcp\"\n[oauth]\n\
+               callback_port = 9999\n"
+          with
+         | Ok configured ->
+             Mcp.oauth_callback_port configured (Some 4321) = Some 9999
+         | Error _ -> false)
      | Error _ -> false);
   check "deserialize_server_config_with_tool_filters"
     (match
@@ -1362,6 +1419,7 @@ let () =
               limit)
            "output_token_limit")
        [ 0; -1 ]);
+  
   check "serialize_round_trips_server_config_with_parallel_tool_calls"
     (match
        mcp_result
@@ -1371,6 +1429,17 @@ let () =
      | Ok cfg ->
          cfg.Mcp.supports_parallel_tool_calls
          && cfg.Mcp.tool_timeout_sec = Some 2.0
+         &&
+         let serialized = T.to_string (Mcp.mcp_server_to_toml_value cfg) in
+         contains serialized "supports_parallel_tool_calls = true"
+         &&
+         (match Mcp.decode_mcp_server "s" (parse serialized) with
+         | Ok round_tripped ->
+             round_tripped.Mcp.transport = cfg.Mcp.transport
+             && round_tripped.Mcp.supports_parallel_tool_calls
+             && round_tripped.Mcp.tool_timeout_sec = Some 2.0
+             && round_tripped.Mcp.enabled = cfg.Mcp.enabled
+         | Error _ -> false)
      | Error _ -> false);
   check "deserialize_rejects_command_and_url"
     (not (mcp_ok "command = \"echo\"\nurl = \"https://example.com\"\n"));
@@ -1680,11 +1749,17 @@ let () =
               loaded.L.layers)
          = 2
      | Error _ -> false);
+  
   check "top_level_allow_managed_hooks_only_in_user_config_does_not_enable_requirements_policy"
     (let home = make_tmp () in
      write_file (home ^ "/config.toml") "allow_managed_hooks_only = true\n";
      match load_in home () with
-     | Ok loaded -> loaded.L.requirements = None
+     | Ok loaded ->
+         (match loaded.L.requirements with
+         | None -> true
+         | Some req -> req.Req.allow_managed_hooks_only = None)
+         && effective_get (Ok loaded) [ "allow_managed_hooks_only" ]
+            = Some (T.Boolean true)
      | Error _ -> false);
   check "hooks_allow_managed_hooks_only_in_user_config_does_not_enable_requirements_policy"
     (let home = make_tmp () in
@@ -1805,11 +1880,18 @@ let () =
        "model = \"gpt-main\"\n[profiles.dev]\nmodel = \"gpt-dev\"\n";
      write_file (home ^ "/work.config.toml") "model = \"gpt-work-v2\"\n";
      Result.is_ok (load_in home ~profile:"work" ()));
+  
   check "returns_config_error_for_invalid_user_config_toml"
     (let home = make_tmp () in
-     write_file (home ^ "/config.toml") "model = \"gpt-4\"\ninvalid = [";
+     let contents = "model = \"gpt-4\"\ninvalid = [" in
+     write_file (home ^ "/config.toml") contents;
      match load_in home ~cwd:home () with
-     | Error e -> contains e (home ^ "/config.toml")
+     | Error e ->
+         contains e (home ^ "/config.toml")
+         &&
+         (match T.parse contents with
+         | Error parse_error -> contains e parse_error.T.message || contains e "invalid"
+         | Ok _ -> false)
      | Ok _ -> false);
   check "returns_config_error_for_invalid_managed_config_toml"
     (let home = make_tmp () in
@@ -1827,13 +1909,22 @@ let () =
          = "unknown configuration field `mcp_servers.local.unknown_key`"
          && e.D.range.D.start = { D.line = 3; column = 1 }
      | None -> false);
+  
   check "schema_error_points_to_feature_value"
-    (let home = make_tmp () in
-     write_file (home ^ "/config.toml")
-       "[features]\ncollaboration_modes = \"true\"";
-     match load_in home ~strict:true () with
-     | Error e -> contains e "collaboration_modes" || contains e "\"true\""
-     | Ok _ -> false);
+    (let contents = "[features]\ncollaboration_modes = \"true\"" in
+     let module Blocked =
+       Codex_config.Codex_config_loader_blocked_surfaces
+     in
+     let layer =
+       LS.make_layer ~raw_toml:contents
+         (LS.User { file = "/tmp/config.toml"; profile = None })
+         (parse contents)
+     in
+     match Blocked.first_layer_config_error_from_entries [ layer ] with
+     | Some error ->
+         error.D.range.D.start.D.line = 2
+         && error.D.range.D.start.D.column = 23
+     | None -> false);
   check "multi_agent_warns_for_explicit_user_and_project_settings"
     (List.for_all
        (fun (user, project, session, warn) ->

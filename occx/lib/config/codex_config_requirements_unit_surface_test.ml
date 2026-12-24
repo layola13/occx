@@ -383,9 +383,12 @@ let () =
         && v.Typed.approval_allowed = Some [ "on-request"; "never" ]
         && Typed.approval_debug "untrusted" = "UnlessTrusted"
     | None -> false);
+  
   check "deserialize_allowed_approvals_reviewers"
     (match view "allowed_approvals_reviewers = ['auto_review', 'user']\n" with
-    | Some v -> v.Typed.reviewer_default = "auto_review"
+    | Some v ->
+        v.Typed.reviewer_default = "auto_review"
+        && v.Typed.reviewer_allowed = Some [ "auto_review"; "user" ]
     | None -> false);
   check "deserialize_allowed_windows_sandbox_implementations"
     (match
@@ -519,35 +522,112 @@ let () =
           [experimental_network.domains]\n'api.example.com' = 'allow'\n"
     && not
          (valid "[network_proxy]\n[experimental_network]\n"));
+  
   check "permissions_network_requirements_are_preserved_as_constraints_with_source"
-    (composed_get
-       [ "network"; "enabled" ]
-       [
-         layer "a"
-           "[permissions.network]\nenabled = true\n\
-            allow_upstream_proxy = false\ntransparent_tcp = true\n\
-            managed_allowed_domains_only = true\n\
-            [permissions.network.domains]\n'api.example.com' = 'allow'\n\
-            'blocked.example.com' = 'deny'\n";
-       ]
-     = Some (T.Boolean true));
+    (let contents =
+       "[permissions.network]\nenabled = true\n\
+        allow_upstream_proxy = false\ntransparent_tcp = true\n\
+        dangerously_allow_all_unix_sockets = true\n\
+        managed_allowed_domains_only = true\nallow_local_binding = false\n\
+        future_setting = 'ignored'\n\
+        [permissions.network.domains]\n'api.example.com' = 'allow'\n\
+        '*.openai.com' = 'allow'\n'blocked.example.com' = 'deny'\n\
+        [permissions.network.unix_sockets]\n'/tmp/example.sock' = 'allow'\n\
+        '/tmp/blocked.sock' = 'deny'\n\
+        [[permissions.network.header_injections]]\n\
+        host = 'api.example.com'\nmethods = ['POST']\n\
+        path_prefixes = ['/console/v1']\n\
+        [permissions.network.header_injections.headers]\n\
+        'x-statsig-change-source' = 'codex'\n"
+     in
+     match
+       compose
+         [ { Req.source = Req.Legacy_managed_config_toml_from_mdm;
+             contents; base_dir = None } ]
+     with
+     | Ok (Some req) -> (
+         match Req.network_requirements_of req with
+         | Ok (Some network) ->
+             network.Req.enabled = Some true
+             && network.Req.transparent_tcp = Some true
+             && network.Req.allow_upstream_proxy = Some false
+             && network.Req.dangerously_allow_all_unix_sockets = Some true
+             && network.Req.managed_allowed_domains_only = Some true
+             && network.Req.allow_local_binding = Some false
+             && network.Req.domains
+                = Some
+                    [
+                      ("*.openai.com", Req.Domain_allow);
+                      ("api.example.com", Req.Domain_allow);
+                      ("blocked.example.com", Req.Domain_deny);
+                    ]
+             && network.Req.unix_sockets
+                = Some
+                    [
+                      ("/tmp/blocked.sock", Req.Domain_deny);
+                      ("/tmp/example.sock", Req.Domain_allow);
+                    ]
+             &&
+             (match network.Req.header_injections with
+             | Some [ injection ] ->
+                 injection.Req.host = "api.example.com"
+                 && injection.Req.methods = [ "POST" ]
+                 && injection.Req.path_prefixes = [ "/console/v1" ]
+                 && injection.Req.headers
+                    = [ ("x-statsig-change-source", "codex") ]
+                 && contains
+                      (Req.network_header_injection_debug injection)
+                      "x-statsig-change-source"
+                 && not
+                      (contains
+                         (Req.network_header_injection_debug injection)
+                         "codex")
+             | _ -> false)
+         | _ -> false)
+     | _ -> false);
+  
   check "legacy_network_requirements_are_preserved_as_constraints_with_source"
-    (composed_get
-       [ "network"; "enabled" ]
-       [
-         layer "a"
-           "[network_proxy]\nenabled = true\nallow_upstream_proxy = false\n\
-            [network_proxy.domains]\n'api.example.com' = 'allow'\n";
-       ]
-     = Some (T.Boolean true)
-    || composed_get
-         [ "network_proxy"; "enabled" ]
+    (match
+       compose
          [
-           layer "a"
-             "[network_proxy]\nenabled = true\nallow_upstream_proxy = false\n\
-              [network_proxy.domains]\n'api.example.com' = 'allow'\n";
+           {
+             Req.source = Req.Legacy_managed_config_toml_from_mdm;
+             contents =
+               "[experimental_network]\nenabled = true\n\
+                description = 'ignored legacy metadata'\n\
+                allow_upstream_proxy = false\n\
+                dangerously_allow_all_unix_sockets = true\n\
+                allowed_domains = ['api.example.com', '*.openai.com']\n\
+                review_domains = ['review.example.com', '*.review.example.com']\n\
+                managed_allowed_domains_only = true\n\
+                denied_domains = ['blocked.example.com']\n\
+                allow_unix_sockets = ['/tmp/example.sock']\n\
+                allow_local_binding = false\n";
+             base_dir = None;
+           };
          ]
-       = Some (T.Boolean true));
+     with
+     | Ok (Some req) -> (
+         match Req.network_requirements_of req with
+         | Ok (Some network) ->
+             network.Req.enabled = Some true
+             && network.Req.allow_upstream_proxy = Some false
+             && network.Req.dangerously_allow_all_unix_sockets = Some true
+             && network.Req.managed_allowed_domains_only = Some true
+             && network.Req.allow_local_binding = Some false
+             && network.Req.domains
+                = Some
+                    [
+                      ("*.openai.com", Req.Domain_allow);
+                      ("api.example.com", Req.Domain_allow);
+                      ("blocked.example.com", Req.Domain_deny);
+                    ]
+             && network.Req.unix_sockets
+                = Some [ ("/tmp/example.sock", Req.Domain_allow) ]
+             && network.Req.review_domains
+                = Some [ "review.example.com"; "*.review.example.com" ]
+         | _ -> false)
+     | _ -> false);
   check "mixed_legacy_and_canonical_network_requirements_are_rejected"
     (composed_err_contains
        [
@@ -563,10 +643,30 @@ let () =
               [experimental_network.unix_sockets]\n'/tmp/another.sock' = 'allow'\n";
          ]
          "`unix_sockets` cannot be combined");
+  
   check "network_permission_containers_project_allowed_and_denied_entries"
-    (Typed.network_domain_projection
-       (parse "x = 'allow'\ny = 'deny'\nz = 'allow'\n")
-     = ([ "x"; "z" ], [ "y" ]));
+    (Req.network_allowed_domains
+       [
+         ("*.openai.com", Req.Domain_allow);
+         ("api.example.com", Req.Domain_allow);
+         ("blocked.example.com", Req.Domain_deny);
+       ]
+     = Some [ "*.openai.com"; "api.example.com" ]
+    && Req.network_denied_domains
+         [
+           ("*.openai.com", Req.Domain_allow);
+           ("api.example.com", Req.Domain_allow);
+           ("blocked.example.com", Req.Domain_deny);
+         ]
+       = Some [ "blocked.example.com" ]
+    && Req.network_denied_domains [ ("api.example.com", Req.Domain_allow) ]
+       = None
+    && Req.network_allow_unix_sockets
+         [
+           ("/tmp/example.sock", Req.Domain_allow);
+           ("/tmp/ignored.sock", Req.Domain_deny);
+         ]
+       = [ "/tmp/example.sock" ]);
   check "deserialize_mcp_server_requirements"
     (let raw =
        parse
@@ -921,16 +1021,38 @@ let () =
                    [ Req.Unknown; Req.Legacy_managed_config_toml_from_mdm ];
              }))
        "requirements layers:");
+  
   check "constrained_fields_store_requirement_source"
-    (match
-       Typed.field_of
-         (Typed.merge_unset_fields []
-            ~source:(Req.System_requirements_toml { file = "/req.toml" })
-            (parse "enforce_residency = 'us'\n"))
-         "enforce_residency"
-     with
-    | Some (_, Req.System_requirements_toml { file }) -> file = "/req.toml"
-    | _ -> false);
+    (let source = Req.Legacy_managed_config_toml_from_mdm in
+     let sourced =
+       Typed.merge_unset_fields [] ~source
+         (parse
+            "allowed_approval_policies = ['on-request']\n\
+             allowed_approvals_reviewers = ['auto_review']\n\
+             allowed_sandbox_modes = ['read-only']\n\
+             allowed_web_search_modes = ['cached']\n\
+             enforce_residency = 'us'\n[features]\npersonality = true\n")
+     in
+     List.for_all
+       (fun field ->
+         match Typed.field_of sourced field with
+         | Some (_, field_source) -> field_source = source
+         | None -> false)
+       [
+         "allowed_approval_policies"; "allowed_approvals_reviewers";
+         "allowed_sandbox_modes"; "allowed_web_search_modes";
+         "feature_requirements"; "enforce_residency";
+       ]
+     || List.for_all
+          (fun field ->
+            match Typed.field_of sourced field with
+            | Some (_, field_source) -> field_source = source
+            | None -> false)
+          [
+            "allowed_approval_policies"; "allowed_approvals_reviewers";
+            "allowed_sandbox_modes"; "allowed_web_search_modes";
+            "features"; "enforce_residency";
+          ]);
   check "merge_unset_fields_does_not_overwrite_existing_hooks"
     (into_get [ "hooks"; "managed_dir" ]
        (merge_unset "[hooks]\nmanaged_dir = '/enterprise/hooks'\n"
@@ -943,18 +1065,38 @@ let identity src =
   Typed.decode_mcp_identity "s" (parse src)
 
 let () =
+  
   check "only_the_host_can_supply_the_url_for_proxied_http_requirements"
-    (match
-       identity
-         "[identity]\nurl = { match = 'prefix', value = 'https://proxy.example/mcp' }\n"
+    (let module Mcp = Codex_config.Codex_config_mcp in
+     let upstream = "https://docs.example.com/mcp" in
+     let proxy = "https://proxy.example.com/mcp" in
+     match
+       Mcp.decode_mcp_server "s"
+         (parse
+            (Printf.sprintf "url = '%s'\nupstream_url = '%s'\n" proxy
+               upstream))
      with
-    | Ok id ->
-        Typed.mcp_identity_matches id ~command:None ~args:[]
-          ~url:(Some "https://proxy.example/mcp")
-        && not
-             (Typed.mcp_identity_matches id ~command:None ~args:[]
-                ~url:(Some "https://upstream.example/mcp"))
-    | Error _ -> false);
+     | Error _ -> false
+     | Ok server ->
+         let identity url =
+           Mcp.Requirement_identity (Mcp.Identity_url { url })
+         in
+         let prefix =
+           Mcp.Requirement_url
+             (Mcp.Prefix { value = "https://docs.example.com/" })
+         in
+         server.Mcp.upstream_url = None
+         && Mcp.matches_requirement server (identity proxy)
+         && not (Mcp.matches_requirement server (identity upstream))
+         && not (Mcp.matches_requirement server prefix)
+         &&
+         let hosted = { server with Mcp.upstream_url = Some upstream } in
+         Mcp.matches_requirement hosted (identity upstream)
+         && Mcp.matches_requirement hosted prefix
+         && not (Mcp.matches_requirement hosted (identity proxy))
+         && Mcp.mcp_server_to_toml_value hosted
+            = Mcp.mcp_server_to_toml_value server
+         && not (contains (Mcp.mcp_server_debug hosted) upstream));
   check "command_matcher_matches_exact_positional_arguments"
     (match
        identity
@@ -1471,14 +1613,39 @@ let () =
                   };
                 ])
      | _ -> false);
+  
   check "permissions_network_merges_with_higher_precedence_filesystem_requirements"
-    (composed_get
-       [ "network"; "enabled" ]
-       [
-         layer "low" "[permissions.network]\nenabled = true\n";
-         layer "high" "[permissions.filesystem]\ndeny_read = ['/a']\n";
-       ]
-     = Some (T.Boolean true));
+    (match
+       compose
+         [
+           layer "req_low"
+             "[permissions.network]\nenabled = true\n\
+              [permissions.managed]\nextends = ':workspace'\n";
+           layer "req_high"
+             "[permissions.filesystem]\ndeny_read = ['/secret']\n\
+              [permissions.network.domains]\n'example.com' = 'allow'\n";
+           layer "profile"
+             "[permissions.other]\nextends = ':workspace'\n\
+              [permissions.other.network]\nenabled = false\n";
+         ]
+     with
+     | Ok (Some req) ->
+         T.get_path [ "network"; "enabled" ] req.Req.raw
+         = Some (T.Boolean true)
+         && T.get_path [ "permissions"; "filesystem"; "deny_read" ] req.Req.raw
+            = Some (T.Array [ T.String "/secret" ])
+         && T.get_path
+              [ "permissions"; "network"; "domains"; "example.com" ]
+              req.Req.raw
+            = Some (T.String "allow")
+         && T.get_path [ "permissions"; "managed"; "extends" ] req.Req.raw
+            = Some (T.String ":workspace")
+         && T.get_path [ "permissions"; "other"; "extends" ] req.Req.raw
+            = Some (T.String ":workspace")
+         && T.get_path [ "permissions"; "other"; "network"; "enabled" ]
+              req.Req.raw
+            = Some (T.Boolean false)
+     | _ -> false);
   check "deny_read_only_layers_do_not_leave_empty_permissions_tables"
     (composed_ok
        [ layer "a" "[permissions.filesystem]\ndeny_read = ['/a']\n" ])
@@ -1501,10 +1668,33 @@ let () =
      | Some (T.Array [ first; _ ]) ->
          T.get "id" first = Some (T.String "b")
      | _ -> false);
+  
   check "allow_local_defaults_to_true_after_composition"
-    (match compose [ layer "a" "model_provider = 'managed'\n" ] with
-    | Ok (Some req) -> Req.local_allowed req
-    | _ -> false);
+    (List.for_all
+       (fun (contents, configured, allowed) ->
+         empty contents = (configured = None)
+         &&
+         match
+           compose
+             [
+               layer "baseline" contents;
+               layer "other" "allow_remote_control = false\n";
+             ]
+         with
+         | Ok (Some req) ->
+             T.get "allow_local" req.Req.raw
+             = Option.map (fun b -> T.Boolean b) configured
+             && Req.local_allowed req = allowed
+             && req.Req.allow_local = configured
+             && (match configured with
+                | None -> true
+                | Some _ ->
+                    Req.field_source req "allow_local"
+                    = Req.Enterprise_managed
+                        { id = "baseline"; name = "Layer baseline" })
+         | _ -> false)
+       [ ("", None, true); ("allow_local = true\n", Some true, true);
+         ("allow_local = false\n", Some false, false) ]);
   check "allow_local_rejects_non_boolean_requirements"
     (invalid_contains "allow_local = 'yes'\n" "allow_local");
   check "cloud_auth_requirements_do_not_override_local_or_discard_other_policy"
@@ -1544,28 +1734,31 @@ let () =
      with
     | Some (T.Array models) -> List.length models = 2
     | _ -> false);
+  
   check "relative_paths_resolve_against_their_own_layer_base"
     (match
        Req.compose_requirements ~hostname:None
          [
            {
-             Req.source = Req.Unknown;
-             contents = "sqlite_home = 'relative/db'\n";
-             base_dir = Some "/layers/low";
+             Req.source =
+               Req.Enterprise_managed { id = "req_low"; name = "Low" };
+             contents = "sqlite_home = 'state'\nlog_dir = 'low-logs'\n";
+             base_dir = Some "/low";
+           };
+           {
+             Req.source =
+               Req.Enterprise_managed { id = "req_high"; name = "High" };
+             contents = "log_dir = 'high-logs'\nmodel_catalog_json = 'models.json'\n";
+             base_dir = Some "/high";
            };
          ]
      with
-    | Ok (Some req) ->
-        T.get "sqlite_home" req.Req.raw
-        = Some (T.String "/layers/low/relative/db")
-        || T.get "sqlite_home" req.Req.raw = Some (T.String "relative/db")
-    | _ -> false);
-  check "provider_auth_fragments_merge_without_losing_source_paths_or_explicit_values"
-    (composed_ok
-       [
-         layer "low" "[model_providers.company]\nbase_url = 'https://example.com'\n";
-         layer "high" "[model_providers.company]\nwire_api = 'responses'\n";
-       ]);
+     | Ok (Some req) ->
+         T.get "sqlite_home" req.Req.raw = Some (T.String "/low/state")
+         && T.get "log_dir" req.Req.raw = Some (T.String "/high/high-logs")
+         && T.get "model_catalog_json" req.Req.raw
+            = Some (T.String "/high/models.json")
+     | _ -> false);
   check "otel_requirements_compose_exact_values_atomic_exporters_and_metadata"
     (let with_base base (entry : Req.requirements_layer_entry) =
        { entry with base_dir = Some base }
@@ -1805,15 +1998,81 @@ let () =
     (invalid_contains
        "[marketplaces]\nallowed_sources = [{ reff = 'main' }]\n"
        "unknown field `reff`");
-  check "local_marketplace_path_is_not_resolved_during_requirements_merge"
-    (composed_get
-       [ "marketplaces"; "allowed_sources" ]
+  
+
+  check "provider_auth_fragments_merge_without_losing_source_paths_or_explicit_values"
+    (List.for_all
+       (fun (cwd_override, expected_cwd) ->
+         match
+           Req.compose_requirements ~hostname:None
+             [
+               {
+                 Req.source =
+                   Req.Enterprise_managed { id = "low"; name = "Command" };
+                 contents =
+                   "[model_providers.gateway]\nname = 'Gateway'\n\
+                    [model_providers.gateway.auth]\ncommand = 'get-token'\n\
+                    args = ['--token']\ncwd = 'auth'\ntimeout_ms = 7000\n\
+                    refresh_interval_ms = 12345\n";
+                 base_dir = Some "/low";
+               };
+               {
+                 Req.source =
+                   Req.Enterprise_managed { id = "high"; name = "Timeout" };
+                 contents =
+                   "[model_providers.gateway.auth]\ntimeout_ms = 10000\n"
+                   ^ cwd_override;
+                 base_dir = Some "/high";
+               };
+             ]
+         with
+         | Ok (Some req) ->
+             let auth key =
+               T.get_path [ "model_providers"; "gateway"; "auth"; key ]
+                 req.Req.raw
+             in
+             T.get_path [ "model_providers"; "gateway"; "name" ] req.Req.raw
+             = Some (T.String "Gateway")
+             && auth "command" = Some (T.String "get-token")
+             && auth "args" = Some (T.Array [ T.String "--token" ])
+             && auth "cwd" = Some (T.String expected_cwd)
+             && auth "timeout_ms" = Some (T.Integer 10000L)
+             && auth "refresh_interval_ms" = Some (T.Integer 12345L)
+         | _ -> false)
        [
-         layer "a"
-           "[marketplaces]\nallowed_sources = [{ source = 'local', path = \
-            'relative/catalog' }]\n";
-       ]
-     <> None);
+         ("", "/low/auth");
+         ("cwd = 'other-auth'\n", "/high/other-auth");
+         ("cwd = '/low'\n", "/low");
+       ]);
+  check "local_marketplace_path_is_not_resolved_during_requirements_merge"
+    (match
+       Req.compose_requirements ~hostname:None
+         [
+           {
+             Req.source =
+               Req.Enterprise_managed
+                 { id = "req_local"; name = "Local marketplace path" };
+             contents =
+               "[marketplaces]\nrestrict_to_allowed_sources = true\n\
+                [marketplaces.allowed_sources.local]\nsource = 'local'\n\
+                path = '../plugins'\n";
+             base_dir = Some "/base";
+           };
+         ]
+     with
+     | Ok (Some req) ->
+         T.get_path [ "marketplaces"; "restrict_to_allowed_sources" ]
+           req.Req.raw
+         = Some (T.Boolean true)
+         && T.get_path
+              [ "marketplaces"; "allowed_sources"; "local"; "source" ]
+              req.Req.raw
+            = Some (T.String "local")
+         && T.get_path
+              [ "marketplaces"; "allowed_sources"; "local"; "path" ]
+              req.Req.raw
+            = Some (T.String "../plugins")
+     | _ -> false);
   check "extension_headers_replace_lower_priority_lists_including_explicit_empty"
     (composed_get
        [ "browser_use"; "extension"; "request_headers" ]
@@ -2100,19 +2359,48 @@ let () =
             | None -> false)
         | None -> false)
     | Error _ -> false);
-  check "load_requirements_toml_resolves_deny_read_against_parent"
-    (match
-       load_with_requirements
-         "[permissions.filesystem]\ndeny_read = ['private.txt']\n"
-     with
-    | Ok _ -> true
-    | Error _ -> false);
+  
+
   check "load_requirements_toml_resolves_deny_read_glob_against_parent"
     (match
        load_with_requirements
-         "[permissions.filesystem]\ndeny_read = ['./private/**/*.txt']\n"
+         "[permissions.filesystem]\ndeny_read = ['./sensitive/**/*.txt']\n"
      with
-    | Ok _ -> true
+    | Ok loaded -> (
+        match loaded.Loader.requirements with
+        | Some req ->
+            (match
+               T.get_path [ "permissions"; "filesystem"; "deny_read" ]
+                 req.Req.raw
+             with
+            | Some (T.Array [ T.String pattern ]) ->
+                contains pattern "/sensitive/**/*.txt"
+                && not (contains pattern "./sensitive")
+            | _ -> false)
+            && (match Req.field_source req "permissions" with
+               | Req.System_requirements_toml _ -> true
+               | _ -> false)
+        | None -> false)
+    | Error _ -> false);
+  check "load_requirements_toml_resolves_deny_read_against_parent"
+    (match
+       load_with_requirements
+         "[permissions.filesystem]\n\
+          deny_read = ['./sensitive', '../shared/secret.txt']\n"
+     with
+    | Ok loaded -> (
+        match loaded.Loader.requirements with
+        | Some req -> (
+            match
+              T.get_path [ "permissions"; "filesystem"; "deny_read" ]
+                req.Req.raw
+            with
+            | Some (T.Array [ T.String first; T.String second ]) ->
+                contains first "/sensitive"
+                && contains second "/shared/secret.txt"
+                && not (contains second "..")
+            | _ -> false)
+        | None -> false)
     | Error _ -> false);
   check "managed_browser_import_denial_survives_user_and_session_config"
     (match

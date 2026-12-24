@@ -2239,7 +2239,7 @@ code_mode = { enabled = true }
      in
      (match decode "[features]\napps = \"yes\"\n" with
       | Error e ->
-          e.path = [ "features" ]
+          e.path = [ "features"; "apps" ]
           && e.message
              = "invalid type: string \"yes\", expected a boolean"
       | Ok _ -> false)

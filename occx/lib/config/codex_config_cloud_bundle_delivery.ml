@@ -156,6 +156,121 @@ let bundle_layers_from_bundle bundle =
               bundle.requirements_enterprise_managed;
         }
 
+(* cloud_config_layers_from_fragments_with_options: parse each
+   fragment, optionally strict-check unknown fields (message is
+   the bare unknown-field wording, fragment identity carried
+   separately), resolve AbsolutePathBuf fields against the cloud
+   base directory (~/ against the supplied home), retain the raw
+   TOML for diagnostics, and return stack order (lowest first)
+   from highest-priority-first input. *)
+let resolve_cloud_layer_paths ~base_dir ~home value =
+  let normalize path =
+    let absolute = String.length path > 0 && path.[0] = '/' in
+    let rec go acc = function
+      | [] -> List.rev acc
+      | ("" | ".") :: rest -> go acc rest
+      | ".." :: rest -> (
+          match acc with _ :: acc' -> go acc' rest | [] -> go acc rest)
+      | part :: rest -> go (part :: acc) rest
+    in
+    (if absolute then "/" else "")
+    ^ String.concat "/" (go [] (String.split_on_char '/' path))
+  in
+  let resolve path =
+    if String.length path > 0 && path.[0] = '/' then normalize path
+    else if String.length path >= 2 && String.sub path 0 2 = "~/" then
+      normalize
+        (home ^ "/" ^ String.sub path 2 (String.length path - 2))
+    else normalize (base_dir ^ "/" ^ path)
+  in
+  let path_fields =
+    [
+      "model_instructions_file";
+      "model_catalog_json";
+      "js_repl_node_path";
+      "experimental_compact_prompt_file";
+      "sqlite_home";
+      "log_dir";
+    ]
+  in
+  match value with
+  | T.Table entries ->
+      T.Table
+        (List.map
+           (fun (k, v) ->
+             if List.mem k path_fields then
+               match v with
+               | T.String path -> (k, T.String (resolve path))
+               | _ -> (k, v)
+             else if k = "js_repl_node_module_dirs" then
+               match v with
+               | T.Array xs ->
+                   ( k,
+                     T.Array
+                       (List.map
+                          (function
+                            | T.String path -> T.String (resolve path)
+                            | other -> other)
+                          xs) )
+               | _ -> (k, v)
+             else (k, v))
+           entries)
+  | _ -> value
+
+let cloud_config_layers_from_fragments_with_base ?(strict = false) ~base_dir
+    ~home fragments =
+  let rec go acc = function
+    | [] -> Ok (List.rev acc)
+    | (fragment : cloud_config_fragment) :: rest -> (
+        match T.parse fragment.contents with
+        | Error e ->
+            Error
+              (Fragment_parse
+                 {
+                   fragment = fragment_source_to_string fragment;
+                   message = e.message;
+                 })
+        | Ok value ->
+            let unknown =
+              if strict then
+                Codex_config_diagnostics.unknown_field_paths value
+              else []
+            in
+            (match unknown with
+            | first :: _ ->
+                Error
+                  (Fragment_invalid
+                     {
+                       fragment = fragment_source_to_string fragment;
+                       message =
+                         Printf.sprintf "unknown configuration field `%s`"
+                           (String.concat "." first);
+                     })
+            | [] ->
+                go
+                  ( ( Codex_config_layer_source.Enterprise_managed
+                        { id = fragment.id; name = fragment.name },
+                      resolve_cloud_layer_paths ~base_dir ~home value,
+                      fragment.contents )
+                  :: acc )
+                  rest))
+  in
+  match go [] fragments with
+  | Ok layers -> Ok (List.rev layers)
+  | Error e -> Error e
+
+let bundle_layers_from_bundle_strict ~base_dir ~home bundle =
+  match
+    cloud_config_layers_from_fragments_with_base ~strict:true ~base_dir ~home
+      bundle.config_enterprise_managed
+  with
+  | Error e -> Error e
+  | Ok layers ->
+      Ok
+        ( List.map (fun (source, value, _raw) -> (source, value)) layers,
+          requirements_fragments_to_layers
+            bundle.requirements_enterprise_managed )
+
 (* ---------- load error ---------- *)
 
 type cloud_config_bundle_load_error_code =

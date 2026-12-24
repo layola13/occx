@@ -397,7 +397,8 @@ let credential_broker_provider_env_key key =
    dependent network_proxy/shell stripping, tui keymap permission
    keys.  Returns the sanitized config and ignored keys in
    upstream order. *)
-let sanitize_project_config_broker ~broker ~trusted_provider_env_keys config =
+let sanitize_project_config_broker ?(windows = false) ~broker
+    ~trusted_provider_env_keys config =
   let ignored = ref [] in
   let note key = ignored := key :: !ignored in
   let remove_keys prefix keys entries =
@@ -541,12 +542,22 @@ let sanitize_project_config_broker ~broker ~trusted_provider_env_keys config =
                                    let upper =
                                      String.uppercase_ascii env_key
                                    in
+                                   (* Custom credential keys match
+                                      platform case: exact on POSIX,
+                                      case-insensitive on Windows
+                                      (loader/mod.rs sanitize). *)
                                    if
                                      upper = "ZDOTDIR" || upper = "BASH_ENV"
                                      || credential_broker_provider_env_key
                                           env_key
                                      || List.mem env_key
                                           trusted_provider_env_keys
+                                     || (windows
+                                        && List.exists
+                                             (fun trusted ->
+                                               String.uppercase_ascii trusted
+                                               = upper)
+                                             trusted_provider_env_keys)
                                    then (
                                      note
                                        ("shell_environment_policy.set."

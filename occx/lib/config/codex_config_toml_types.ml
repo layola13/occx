@@ -2035,7 +2035,7 @@ let decode_features root =
                 | None -> (
                     match v with
                     | T.Boolean _ -> Ok ()
-                    | _ -> invalid_type [ "features" ] v "a boolean")
+                    | _ -> invalid_type [ "features"; k ] v "a boolean")
             in
             go rest
       in
