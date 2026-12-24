@@ -43,6 +43,9 @@
   codex_appserver_thread_processor_semantics
   codex_appserver_fs_unique_directory_semantics
   codex_appserver_protocol_shared_semantics
+  codex_appserver_search_attachment_goal_sample_semantics
+  codex_appserver_mcp_catalog_tool_semantics
+  codex_appserver_transport_thread_data_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

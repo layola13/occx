@@ -4374,3 +4374,35 @@ wire semantics):
 - Selftest: 273 checks, 0 failures (28 new deepening2 pins,
   including verdict-registry census-membership cross-check);
   build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`.
+
+### Completeness deepening round 3 (search/attachment/mcp-catalog/transport)
+
+- 18 formerly generic-note Partial modules (8,648 upstream lines)
+  now have behavioral transcription:
+  `codex_appserver_search_attachment_goal_sample_semantics.ml`
+  (fuzzy_file_search, thread_attachments, plugins/search,
+  command_exec_processor, thread_goal_processor, thread_sample),
+  `codex_appserver_mcp_catalog_tool_semantics.ml`
+  (client_tool_catalog, tools, resource_client, auth_elicitation,
+  tool_catalog_cache, server), and
+  `codex_appserver_transport_thread_data_semantics.ml`
+  (transport websocket/unix_socket/mod, protocol v2 thread_data,
+  turn_metadata, turn).  Validation order, error wording, caps,
+  revision/cooldown/generation state machines, tool-name
+  normalization (dedupe/collision hash/128-byte fit), catalog
+  cache eligibility, listen-URL/enqueue-overload/websocket-frame/
+  control-socket guard decisions and wire conversions; live
+  core/sqlite/process/MCP-connection/socket/zstd backends remain
+  pending.
+- Generic-note Partial modules: 50 (62,862 upstream lines) ->
+  32 (54,214 lines).  All 300 inventory modules remain Partial.
+- Census verdicts: 119 -> 261 of 3,419 registered (79 consistent
+  via selftest pins, 182 blocked with concrete live-backend/
+  platform reasons, 0 real differences); 142 new this round
+  (42 consistent, 100 blocked) across auth-elicitation,
+  transport/mod+unix/websocket, fuzzy, thread-attachments,
+  plugin-search, command-exec, thread-sample, client-tool-
+  catalog, mcp server identity and thread-goal entries.  The
+  remaining 3,158 census entries stay verdict-less.
+- Selftest: 288 checks, 0 failures (15 new deepening3 pins);
+  build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`.

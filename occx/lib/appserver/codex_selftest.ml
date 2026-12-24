@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "119"
+   check_eq "census verdicts registered" "261"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 37 && V.blocked_count = 82
+     (V.consistent_count = 79 && V.blocked_count = 182
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -3810,6 +3810,475 @@ for line in sys.stdin:
               c.file = entry.file && c.name = entry.name)
             census)
         V.entries));
+
+  (* deepening round 3: search/attachment/goal/sample, mcp catalog/
+     tool, transport/thread-data generic-note Partial modules *)
+  (let module A =
+     Codex_appserver.Codex_appserver_search_attachment_goal_sample_semantics
+   in
+   let module M =
+     Codex_appserver.Codex_appserver_mcp_catalog_tool_semantics
+   in
+   let module W =
+     Codex_appserver.Codex_appserver_transport_thread_data_semantics
+   in
+   let err_msg = function
+     | Error e -> J.string_field "message" e
+     | Ok _ -> None
+   in
+   check_eq "deepening3 modules transcribed" "18"
+     (string_of_int
+        (List.length A.transcribed_modules
+        + List.length M.transcribed_modules
+        + List.length W.transcribed_modules));
+   check_eq "deepening3 upstream lines transcribed" "8648"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0 A.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 M.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 W.transcribed_modules));
+   check "fuzzy threads, sort, stale snapshot, disconnect"
+     (A.fuzzy_thread_count ~cores:64 = 12
+     && A.fuzzy_thread_count ~cores:0 = 1
+     && (let files =
+           A.fuzzy_collect
+             [
+               { A.root = "/r"; path = "/r/b.txt"; match_type = "file";
+                 score = 5; indices = [ 0 ] };
+               { A.root = "/r"; path = "/r/a.txt"; match_type = "file";
+                 score = 5; indices = [] };
+               { A.root = "/r"; path = "/r/c"; match_type = "directory";
+                 score = 9; indices = [] };
+             ]
+         in
+         List.map (fun f -> J.string_field "path" f) files
+         = [ Some "/r/c"; Some "/r/a.txt"; Some "/r/b.txt" ])
+     && (let session = A.fuzzy_session_new () in
+         A.fuzzy_session_update_query session "ab";
+         A.fuzzy_session_snapshot session ~session_id:"s"
+           ~snapshot_query:"a" []
+         = None
+         && A.fuzzy_session_snapshot session ~session_id:"s"
+              ~snapshot_query:"ab" []
+            <> None
+         && (A.fuzzy_session_drop session;
+             A.fuzzy_session_complete session ~session_id:"s" = None))
+     && A.fuzzy_worker_decide ~cancel_flag:false ~disconnected:true
+          ~search_result:(Ok [])
+        = A.Fuzzy_empty_on_disconnect);
+   check "attachment identity, caps, outcome notifications"
+     (err_msg
+        (A.validate_attachment_identity ~attachment_type:"  "
+           ~identity_key:"k")
+      = Some "attachmentType must not be empty"
+     && err_msg
+          (A.validate_attachment_identity ~attachment_type:"t"
+             ~identity_key:(String.make 257 'k'))
+        = Some "identityKey must not exceed 256 bytes"
+     && err_msg (A.validate_attachment_payload_bytes (64 * 1024 + 1))
+        = Some "attachment payload must not exceed 65536 bytes"
+     && A.attachment_list_limit None = 25
+     && A.attachment_list_limit (Some 1000) = 100
+     && A.attachment_archive_filter (Some true) = "archived"
+     && J.string_field "message"
+          (A.unsupported_attachment_operation "thread/attachment/add")
+        = Some
+            "thread/attachment/add is not supported by the configured \
+             thread store"
+     && (let att =
+           {
+             A.att_id = "a1";
+             att_thread_id = "t1";
+             att_type = "note";
+             att_identity_key = "k";
+             att_payload = J.Object [];
+             att_created_at = 1;
+           }
+         in
+         let outcome, _, notification = A.attachment_add_outcome (`Created att) in
+         outcome = "created" && notification <> None
+         && (let outcome, _, notification =
+               A.attachment_add_outcome (`Existing att)
+             in
+             outcome = "existing" && notification = None)
+         && A.attachment_remove_notification `Not_removed = None));
+   check "plugin search scope, rank, dedupe identity"
+     (A.plugin_search_limit None = 16
+     && A.plugin_search_limit (Some 5000) = 1000
+     && A.plugin_remote_scope ~remote_enabled:false (Some "global") = None
+     && A.plugin_remote_scope ~remote_enabled:false None
+        = Some (Some "workspace")
+     && A.plugin_remote_scope ~remote_enabled:true (Some "personal")
+        = Some (Some "user")
+     && A.plugin_remote_filtered ~sharing_enabled:false
+          "workspace-shared-with-me"
+     && A.marketplace_matches_search_scope "openai-curated" (Some "global")
+     && not (A.marketplace_matches_search_scope "mine" (Some "global"))
+     && A.marketplace_matches_search_scope "mine" (Some "personal")
+     && not (A.marketplace_matches_search_scope "mine" (Some "workspace"))
+     && A.normalize_search_text " Foo--Bar_Baz! " = "foo bar baz"
+     && (let plugin =
+           {
+             A.plugin_id = "p@openai-curated";
+             plugin_name = "foo";
+             display_name = Some "Foo Bar";
+             keywords = [ "baz" ];
+             remote_plugin_id = None;
+             share_remote_plugin_id = Some "remote-1";
+             installed = true;
+             local_version = None;
+           }
+         in
+         A.plugin_search_match_rank plugin "foo bar" = Some 0
+         && A.plugin_search_match_rank plugin "foo" = Some 1
+         && A.plugin_search_match_rank plugin "baz" = Some 4
+         && A.plugin_search_match_rank plugin "zzz" = None
+         && A.plugin_local_identity ~marketplace_name:"openai-curated" plugin
+            = "remote:remote-1"
+         && A.plugin_matches_remote ~local_marketplace:"openai-curated"
+              { plugin with share_remote_plugin_id = None }
+              ~remote_marketplace:"openai-curated-remote"
+              { plugin with plugin_id = "other" }));
+   check "command exec validation order and decisions"
+     (let base =
+        {
+          A.command = [ "ls" ];
+          tty = false;
+          has_size = false;
+          output_bytes_cap = None;
+          disable_output_cap = false;
+          timeout_ms = None;
+          disable_timeout = false;
+          has_sandbox_policy = false;
+          has_permission_profile = false;
+        }
+      in
+      err_msg (A.validate_command_exec { base with command = [] })
+      = Some "command must not be empty"
+      && err_msg
+           (A.validate_command_exec
+              { base with has_sandbox_policy = true;
+                has_permission_profile = true })
+         = Some "`permissionProfile` cannot be combined with `sandboxPolicy`"
+      && err_msg
+           (A.validate_command_exec { base with has_size = true })
+         = Some "command/exec size requires tty: true"
+      && err_msg
+           (A.validate_command_exec
+              { base with disable_output_cap = true;
+                output_bytes_cap = Some 1 })
+         = Some
+             "command/exec cannot set both outputBytesCap and \
+              disableOutputCap"
+      && err_msg
+           (A.validate_command_exec
+              { base with disable_timeout = true; timeout_ms = Some 1 })
+         = Some "command/exec cannot set both timeoutMs and disableTimeout"
+      && err_msg
+           (A.validate_command_exec { base with timeout_ms = Some (-5) })
+         = Some "command/exec timeoutMs must be non-negative, got -5"
+      && (A.command_exec_decide { base with disable_output_cap = true }).A.cap
+         = `No_cap
+      && (A.command_exec_decide { base with disable_timeout = true })
+           .A.expiration
+         = `Cancellation
+      && A.command_exec_env ~base:[ ("A", "1"); ("B", "2") ]
+           ~overrides:[ ("A", None); ("C", Some "3"); ("SECRET", Some "x") ]
+           ~is_non_inheritable:(fun n -> n = "SECRET")
+         = [ ("C", "3"); ("B", "2") ]
+      && err_msg (A.require_local_environment ~configured:false)
+         = Some "local environment is not configured");
+   check "goal and sample gates"
+     (err_msg (A.goal_feature_gate ~enabled:false)
+      = Some "goals feature is disabled"
+     && A.goal_resulting_status ~requested:None ~existing:None = "active"
+     && A.goal_needs_provider_check ~resulting_status:"active"
+          ~thread_loaded:true
+     && not
+          (A.goal_needs_provider_check ~resulting_status:"paused"
+             ~thread_loaded:true)
+     && A.goal_pending_resume ~goals_enabled:true ~thread_has_db:false
+          ~processor_has_db:true
+        = (true, `Processor)
+     && err_msg
+          (A.sample_validate_request ~expected_turn_id:" " ~prompt:"x")
+        = Some "thread/sample requires a nonblank expectedTurnId and prompt"
+     && err_msg
+          (A.sample_source_gate ~allow_in_progress_turn:false ~running:true
+             ~ephemeral:false ~non_root_agent:false)
+        = Some "sample source must be idle"
+     && err_msg
+          (A.sample_latest_turn_admission ~allow_in_progress_turn:false
+             ~latest_is_expected:true ~latest_in_progress:true)
+        = Some "sample source turn must be the latest finished turn"
+     && A.sample_latest_turn_admission ~allow_in_progress_turn:true
+          ~latest_is_expected:true ~latest_in_progress:true
+        = Ok true
+     && err_msg (A.sample_output_append ~current_bytes:65536 ~part_bytes:1)
+        = Some "sample output exceeds limit");
+   check "mcp tool filter, link id, name normalization"
+     (let tool =
+        {
+          M.server_name = "srv";
+          callable_namespace = "srv";
+          callable_name = "do thing";
+          raw_tool_name = "do_thing";
+          connector_id = None;
+          environment_id = None;
+          meta =
+            Some
+              (J.Object
+                 [
+                   ( "_codex_apps",
+                     J.Object [ ("requires_explicit_link_id", J.Bool true) ] );
+                   ( "link_accounts",
+                     J.Array
+                       [ J.Object [ ("link_id", J.String "link-1") ] ] );
+                 ]);
+        }
+      in
+      M.tool_requires_explicit_link_id tool
+      && M.tool_allows_resource_link tool (Some "link-1")
+      && not (M.tool_allows_resource_link tool None)
+      && M.tool_unavailable_to_model_error tool
+         = "MCP tool `srv/do_thing` is not available to the model"
+      && M.tool_filter_allows
+           { M.enabled = Some [ "a" ]; disabled = [ "a" ] } "a"
+         = false
+      && (let normalized =
+            M.normalize_tools_for_model [ tool; tool ]
+              ~prefix_mcp_tool_names:true ~non_prefixed_servers:[]
+          in
+          List.length normalized = 1
+          && (List.hd normalized).M.callable_namespace = "mcp__srv")
+      && (let long =
+            {
+              tool with
+              callable_namespace = String.make 100 'n';
+              callable_name = String.make 100 't';
+              raw_tool_name = "raw";
+              meta = None;
+            }
+          in
+          let normalized =
+            M.normalize_tools_for_model [ long ]
+              ~prefix_mcp_tool_names:false ~non_prefixed_servers:[]
+          in
+          let t = List.hd normalized in
+          String.length t.M.callable_namespace
+          + String.length t.M.callable_name
+          + 2
+          <= 128));
+   check "client catalog revision and admission"
+     (let catalog =
+        M.client_catalog_new ~tools:[ "a"; "b" ]
+          ~live_tools_version:(Some 1)
+      in
+      M.catalog_notifications_current catalog 0
+      && M.client_catalog_adopt_live catalog ~version:1 ~tools:[ "x" ]
+         = false
+      && M.client_catalog_adopt_live catalog ~version:2 ~tools:[ "b"; "a" ]
+      && catalog.M.revision = 1
+      && M.catalog_call_admitted catalog ~expected_revision:0
+           ~expected_tools:[ "a"; "b" ]
+      && M.catalog_publish_explicit_refresh catalog ~tools:[ "c" ]
+           ~valid:true
+         = Some 2
+      && not
+           (M.catalog_call_admitted catalog ~expected_revision:0
+              ~expected_tools:[ "a"; "b" ])
+      && M.catalog_notification_refresh_decide catalog ~current:9 ~now:10
+           ~retry_after:(Some 20)
+         = M.Refresh_skip_cooldown);
+   check "auth elicitation parse, plan, messages"
+     (let meta =
+        J.Object
+          [
+            ( "_codex_apps",
+              J.Object
+                [
+                  ( "connector_auth_failure",
+                    J.Object
+                      [
+                        ("is_auth_failure", J.Bool true);
+                        ("auth_reason", J.String "reauthentication_required");
+                        ("connector_id", J.String "connector_calendar");
+                        ("link_id", J.String "link_123");
+                        ("error_http_status_code", J.int 401);
+                      ] );
+                ] );
+          ]
+      in
+      match
+        M.connector_auth_failure_from_tool_result ~is_error:(Some true)
+          ~meta:(Some meta) ~connector_id:(Some "connector_calendar")
+          ~connector_name:(Some "Google Calendar")
+          ~install_url:(Some "https://example.invalid/install")
+      with
+      | Some failure ->
+          failure.M.link_id = Some "link_123"
+          && failure.M.error_http_status_code = Some 401
+          && M.auth_elicitation_message failure
+             = "Reconnect Google Calendar on ChatGPT to restore access \
+                for this request."
+          && (let _, _, url, id =
+                M.build_auth_elicitation ~call_id:"call_123" failure
+              in
+              url = "https://example.invalid/install"
+              && id = "codex_apps_auth_call_123")
+          && M.is_connector_auth_failure ~is_error:(Some true)
+               ~meta:(Some meta) ~connector_id:(Some "connector_calendar")
+          && not
+               (M.is_connector_auth_failure ~is_error:(Some false)
+                  ~meta:(Some meta)
+                  ~connector_id:(Some "connector_calendar"))
+          && M.connector_auth_failure_from_tool_result
+               ~is_error:(Some true) ~meta:(Some meta)
+               ~connector_id:(Some "connector_drive")
+               ~connector_name:None ~install_url:(Some "u")
+             = None
+      | None -> false);
+   check "tool catalog cache generations and eligibility"
+     (let entry = M.catalog_cache_entry_new () in
+      let gen1 = M.catalog_cache_begin_fetch entry in
+      M.catalog_cache_publish entry ~generation:gen1 ~tools:[ "a" ]
+        ~revision_current:(Some 0)
+      && M.catalog_cache_has_tools entry ~before_stdio_discovery:false
+           ~track_tool_list_changes:true
+      && (let gen2 = M.catalog_cache_begin_fetch entry in
+          M.catalog_cache_record_modern_discovery entry ~generation:gen2;
+          not
+            (M.catalog_cache_has_tools entry
+               ~before_stdio_discovery:true
+               ~track_tool_list_changes:true)
+          && not
+               (M.catalog_cache_publish entry ~generation:gen1
+                  ~tools:[ "stale" ] ~revision_current:None))
+      && (M.catalog_cache_disable entry;
+          M.catalog_cache_current_or entry
+            ~before_stdio_discovery:false ~track_tool_list_changes:false
+            ~fallback:(Some [ "fallback" ])
+          = None)
+      && not
+           (M.catalog_http_cacheable ~has_headers_helper:true
+              ~has_oauth:false ~has_scopes:false ~has_oauth_resource:false
+              ~chatgpt_auth:false ~explicit_authorization:true
+              ~has_stored_oauth:false)
+      && not
+           (M.catalog_stdio_cacheable ~discover_local_stdio:false
+              ~has_remote_env_var:true));
+   check "mcp server identity and authorization rules"
+     (M.has_explicit_http_authorization ~is_http:true
+        ~bearer_token_env_var:None ~env_http_headers:None
+        ~http_headers:(Some [ ("Authorization", "Bearer x") ])
+     && not
+          (M.has_explicit_http_authorization ~is_http:true
+             ~bearer_token_env_var:(Some "TOKEN") ~env_http_headers:None
+             ~http_headers:(Some [ ("Authorization", "Bearer x") ]))
+     && M.can_discover_local_stdio ~server_name:"srv"
+          ~is_local_environment:true ~has_runtime_auth_provider:false
+          ~ema_auth:false ~stdio_mode_available:true
+     && not
+          (M.can_discover_local_stdio ~server_name:"codex_apps"
+             ~is_local_environment:true ~has_runtime_auth_provider:false
+             ~ema_auth:false ~stdio_mode_available:true)
+     && M.referenced_env_vars_for_policy `Executor_only [ "TOKEN" ] = []
+     && M.referenced_environment_variable_names
+          ~transport:
+            (`Http (Some "B_TOKEN", true, [ "A_TOKEN"; "B_TOKEN" ]))
+        = [ "A_TOKEN"; "B_TOKEN" ]
+     && M.tool_approval_mode ~per_tool:None ~default:None = "auto"
+     && M.codex_apps_mime_is_catalog "mcp/skill"
+     && M.event_notification_params ~params:None
+          ~metadata_fields:[ ("k", J.int 1) ]
+        = Some (J.Object [ ("_meta", J.Object [ ("k", J.int 1) ]) ]));
+   check "transport listen url, enqueue, serialize fallback"
+     (W.transport_from_listen_url ~codex_home:(Some "/home/u/.codex")
+        ~cwd:"/work" "off"
+      = Ok W.Off
+     && W.transport_from_listen_url ~codex_home:(Some "/home/u/.codex")
+          ~cwd:"/work" "unix://"
+        = Ok
+            (W.Unix_socket
+               "/home/u/.codex/app-server-control/app-server-control.sock")
+     && W.transport_from_listen_url ~codex_home:None ~cwd:"/work"
+          "unix://rel.sock"
+        = Ok (W.Unix_socket "/work/rel.sock")
+     && W.transport_from_listen_url ~codex_home:None ~cwd:"/work"
+          "ws://127.0.0.1:8765"
+        = Ok (W.Web_socket "127.0.0.1:8765")
+     && (match
+           W.transport_from_listen_url ~codex_home:None ~cwd:"/work"
+             "ws://localhost:8765"
+         with
+         | Error (`Invalid_websocket _) -> true
+         | _ -> false)
+     && W.transport_parse_error_display (`Unsupported "tcp://x")
+        = "unsupported --listen URL `tcp://x`; expected `stdio://`, \
+           `unix://`, `unix://PATH`, `ws://IP:PORT`, or `off`"
+     && W.enqueue_decide ~queue:`Full ~is_request:true ~writer:`Full
+        = W.Overload_dropped_writer_full
+     && W.enqueue_decide ~queue:`Full ~is_request:false ~writer:`Closed
+        = W.Wait_and_forward
+     && J.string_field "message"
+          (Option.value
+             (J.find "error"
+                (W.response_serialization_error (J.int 7) "bad path"))
+             ~default:J.Null)
+        = Some "failed to serialize response: bad path"
+     && W.daemon_recovery_file_path "/h"
+        = "/h/app-server-daemon/loaded-threads.json");
+   check "websocket and unix control decisions"
+     (W.websocket_origin_rejected ~has_origin:true
+     && W.health_check_status "/readyz" = 200
+     && W.websocket_compression_negotiated ~server_zstd:true
+          ~header_value:(Some "zstd-stream-v1")
+     && W.websocket_inbound_decide ~compressed:false (W.Ws_binary "x")
+        = W.Ws_continue
+     && (match
+           W.websocket_inbound_decide ~compressed:true (W.Ws_text "x")
+         with
+         | W.Ws_break _ -> true
+         | _ -> false)
+     && W.control_socket_handshake ~path:"/daemon/shutdown"
+          ~shutdown_managed:false ~server_zstd:false ~header_value:None
+        = W.Daemon_shutdown_forbidden
+     && W.daemon_shutdown_accepted ~pid:4242 ~first_frame:(Some "4242")
+     && not
+          (W.socket_parent_acceptable ~is_dir:true ~uid:1000 ~euid:1000
+             ~mode:0o777)
+     && W.socket_parent_acceptable ~is_dir:true ~uid:1000 ~euid:1000
+          ~mode:0o755
+     && W.verified_daemon_socket ~alias_points_to_protected:true
+          ~dir_is_dir:true ~dir_uid:1000 ~euid:1000 ~dir_mode:0o700);
+   check "thread data and turn wire conversions"
+     (W.session_source_of_core "mcp" = "appServer"
+     && W.session_source_to_core "appServer" = "mcp"
+     && W.session_source_of_core "internal" = "unknown"
+     && W.session_source_of_wire "mystery" = "unknown"
+     && W.thread_history_mode_default = "legacy"
+     && W.thread_source_to_string (`Feature "thread_sample")
+        = "thread_sample"
+     && W.thread_source_of_string "guardian_review" = `Guardian_review
+     && W.turn_items_view_default = "full"
+     && (let thread =
+           W.thread_compat_defaults
+             (J.Object [ ("id", J.String "t") ])
+         in
+         J.string_field "historyMode" thread = Some "legacy"
+         && J.find "projectId" thread = Some J.Null)
+     && W.turn_status_of_wire "inProgress" = Some "inProgress"
+     && W.user_input_text_char_count (`Text "aé\240\159\152\128") = 3
+     && W.media_reference_of_json
+          (J.Object [ ("fileId", J.String "f1") ])
+        = Some (`File "f1")
+     && W.metadata_record_type_of_wire "steerInlineImage"
+        = Some "steerInlineImage"
+     && W.automation_delete_status_of_wire "not_found" = Some "not_found"
+     && (let json =
+           W.steer_inline_image_json ~image_ref:None ~detail:None
+             ~content_index:1 ~client_id:(Some "c")
+         in
+         J.find "clientId" json = None)));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
