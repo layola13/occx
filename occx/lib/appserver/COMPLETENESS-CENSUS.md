@@ -1,0 +1,72 @@
+# T8 appserver — completeness census (redirect, completeness first)
+
+User redirect (2026-12-24): correctness/fixes/acceptance paused;
+register and transcribe the entire remaining uncopied upstream
+surface on the appserver line, semantic 1:1.  No verdicts, no
+test code copied: each remaining upstream test is registered by
+(file, name, name-derived assertion class); parametrized
+`test_case`/`test_matrix` attributes are registered per case as
+`fn::label`.  Upstream baseline `~/workspace/codex` (52baeae).
+
+Scope (six line crates): `app-server`, `app-server-protocol`,
+`codex-mcp`, `app-server-transport`, `app-server-daemon`,
+`app-server-client` — every `.rs` file under each crate.
+
+## Totals
+
+| crate | files | lines | tests (fn+cases) | previously registered | registered here |
+|---|---|---|---|---|---|
+| app-server | 436 | 243,372 | 2,757 | 348 | 2,409 |
+| app-server-protocol | 98 | 43,925 | 394 | 11 | 383 |
+| codex-mcp | 73 | 36,538 | 309 | 0 | 309 |
+| app-server-transport | 37 | 19,692 | 170 | 0 | 170 |
+| app-server-daemon | 37 | 13,379 | 105 | 62 | 43 |
+| app-server-client | 36 | 14,468 | 105 | 0 | 105 |
+| **total** | **717** | **371,374** | **3,840** | **421** | **3,419** |
+
+Test count = 2,923 test fns + 917 parametrized cases.
+Previously registered = UNIT-TEST-SCAN.md subset (421 fns; their
+parametrized cases, where any, are enumerated here).
+
+Assertion classes (name-derived, remaining 3,419): Behavior 907,
+Rejection_or_error 551, Gate_or_policy 477,
+Persistence_or_restore 390, Preservation_or_noop 315,
+Notification_or_stream 246, Ordering_or_pagination 228,
+Serialization_or_wire 205, Fallback_or_compat 100.
+
+## Transcription modules (all ≤2,000 lines, semantic names)
+
+- `codex_appserver_upstream_census_types.ml` — entry types, totals.
+- `codex_appserver_upstream_census_app_server_suite_tests.ml` — 1,921
+- `codex_appserver_upstream_census_app_server_src_tests.ml` — 488
+- `codex_appserver_upstream_census_protocol_tests.ml` — 383
+- `codex_appserver_upstream_census_mcp_tests.ml` — 309
+- `codex_appserver_upstream_census_transport_tests.ml` — 170
+- `codex_appserver_upstream_census_daemon_client_tests.ml` — 148
+- `codex_appserver_upstream_census_files_app_server.ml` — 358 files
+- `codex_appserver_upstream_census_files_rest.ml` — 359 files
+  (every upstream `.rs`: path, lines, test count, status
+  inventory/test_file/module_census)
+- `codex_appserver_upstream_census_modules_daemon_client.ml` — 48
+  non-test modules absent from `codex_inventory.ml`, with public
+  items: app-server attestation + user_verification_test_support +
+  bin/test_notify_capture, protocol v2/attestation, all 25
+  app-server-daemon modules, all 18 app-server-client modules.
+- `codex_appserver_upstream_census.ml` — aggregator; selftest pins
+  3,419 / 717 / 48 and 421 + 3,419 = 3,840.
+
+## Remaining (not transcribed as behavior)
+
+Registration is now complete for the six crates: 0 unregistered
+tests, 0 unregistered files, 0 unregistered non-test modules.
+What remains is behavioral depth behind already-registered
+surface, unchanged by this round:
+
+- 300 inventory modules stay Partial (deep/live backends pending
+  per COVERAGE.md); the 48 module-census modules are registered
+  with public-item surface only.
+- The 3,419 tests registered here have assertion class only —
+  no verdict (一致/真不同/blocked) and no selftest pin yet;
+  classification/fixing resumes when correctness work restarts.
+- Non-`.rs` upstream assets (fixtures/goldens/schemas) are out of
+  this census; schema goldens remain tracked in DIFFERENTIAL-SCAN.

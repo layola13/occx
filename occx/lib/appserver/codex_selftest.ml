@@ -3171,5 +3171,21 @@ for line in sys.stdin:
              | None -> false)
          | None -> false)
        lines);
+  (* completeness census: every remaining upstream test/file/module
+     on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
+  check_eq "census remaining tests registered" "3419"
+    (string_of_int
+       Codex_appserver.Codex_appserver_upstream_census.remaining_test_count);
+  check_eq "census upstream files registered" "717"
+    (string_of_int Codex_appserver.Codex_appserver_upstream_census.file_count);
+  check_eq "census non-inventory modules registered" "48"
+    (string_of_int
+       Codex_appserver.Codex_appserver_upstream_census.module_count);
+  check "census totals add up"
+    (Codex_appserver.Codex_appserver_upstream_census_types
+     .previously_registered
+     + Codex_appserver.Codex_appserver_upstream_census.remaining_test_count
+     = Codex_appserver.Codex_appserver_upstream_census_types
+       .upstream_test_total);
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

@@ -27,7 +27,18 @@
   codex_appserver_system_skill_review_agent_assets
   codex_appserver_system_skill_skill_creator_assets
   codex_appserver_system_skill_skill_installer_assets
-  codex_appserver_system_skills_installer)
+  codex_appserver_system_skills_installer
+  codex_appserver_upstream_census_types
+  codex_appserver_upstream_census_app_server_suite_tests
+  codex_appserver_upstream_census_app_server_src_tests
+  codex_appserver_upstream_census_protocol_tests
+  codex_appserver_upstream_census_mcp_tests
+  codex_appserver_upstream_census_transport_tests
+  codex_appserver_upstream_census_daemon_client_tests
+  codex_appserver_upstream_census_files_app_server
+  codex_appserver_upstream_census_files_rest
+  codex_appserver_upstream_census_modules_daemon_client
+  codex_appserver_upstream_census)
  (libraries unix))
 
 (executable
