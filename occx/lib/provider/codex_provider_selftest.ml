@@ -8775,6 +8775,497 @@ let () =
              | _ -> false)
          | None -> false));
 
+  check "analytics queue delivery real http semantics"
+    (let module Q =
+       P.Codex_provider_analytics_queue_delivery_root_semantics
+     in
+     let module A = P.Codex_provider_analytics_client_root_semantics in
+     (* Loopback server: records requests, status by marker in body. *)
+     let requests = ref [] in
+     let requests_mutex = Mutex.create () in
+     let server = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+     Unix.setsockopt server Unix.SO_REUSEADDR true;
+     Unix.bind server (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+     Unix.listen server 16;
+     let port =
+       match Unix.getsockname server with
+       | Unix.ADDR_INET (_, port) -> port
+       | _ -> 0
+     in
+     let contains haystack needle =
+       let rec go i =
+         i + String.length needle <= String.length haystack
+         && (String.sub haystack i (String.length needle) = needle
+             || go (i + 1))
+       in
+       go 0
+     in
+     let serve () =
+       let rec loop () =
+         let client_fd, _ = Unix.accept server in
+         let buffer = Buffer.create 4096 in
+         let chunk = Bytes.create 4096 in
+         let rec read_more () =
+           let text = Buffer.contents buffer in
+           let header_end =
+             let rec find i =
+               if i + 4 <= String.length text then
+                 if String.sub text i 4 = "\r\n\r\n" then Some i
+                 else find (i + 1)
+               else None
+             in
+             find 0
+           in
+           match header_end with
+           | Some index ->
+               let head = String.sub text 0 index in
+               let content_length =
+                 String.split_on_char '\n' head
+                 |> List.find_map (fun line ->
+                        let line = String.lowercase_ascii line in
+                        if
+                          String.length line > 15
+                          && String.sub line 0 15 = "content-length:"
+                        then
+                          int_of_string_opt
+                            (String.trim
+                               (String.sub line 15
+                                  (String.length line - 15)))
+                        else None)
+                 |> Option.value ~default:0
+               in
+               if String.length text - (index + 4) >= content_length then
+                 text
+               else begin
+                 let count = Unix.read client_fd chunk 0 4096 in
+                 if count = 0 then text
+                 else begin
+                   Buffer.add_subbytes buffer chunk 0 count;
+                   read_more ()
+                 end
+               end
+           | None ->
+               let count = Unix.read client_fd chunk 0 4096 in
+               if count = 0 then Buffer.contents buffer
+               else begin
+                 Buffer.add_subbytes buffer chunk 0 count;
+                 read_more ()
+               end
+         in
+         let request = read_more () in
+         Mutex.lock requests_mutex;
+         requests := request :: !requests;
+         Mutex.unlock requests_mutex;
+         let status =
+           if contains request "marker-500" then "500 Internal Server Error"
+           else if contains request "marker-404" then "404 Not Found"
+           else "200 OK"
+         in
+         let response =
+           Printf.sprintf
+             "HTTP/1.1 %s\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+             status
+         in
+         ignore
+           (Unix.write client_fd (Bytes.of_string response) 0
+              (String.length response));
+         Unix.close client_fd;
+         loop ()
+       in
+       try loop () with _ -> ()
+     in
+     ignore (Thread.create serve ());
+     let snapshot () =
+       Mutex.lock requests_mutex;
+       let current = List.rev !requests in
+       Mutex.unlock requests_mutex;
+       current
+     in
+     let event event_type params =
+       J.obj
+         [ ("event_type", J.str event_type); ("event_params", params) ]
+     in
+     let backend_auth =
+       { Q.is_api_key_auth = false;
+         uses_codex_backend = true;
+         is_fedramp_account = false;
+         apply_auth_headers =
+           (fun headers -> Ok (("authorization", "Bearer test") :: headers)) }
+     in
+     let sink = Q.make_log_sink () in
+     let base_url =
+       A.Base_configured
+         (Printf.sprintf "http://127.0.0.1:%d/backend-api/" port)
+     in
+     (* Product attribution + isolated split + flush barrier. *)
+     let client =
+       Q.new_client sink ~auth_manager:(fun () -> Some backend_auth)
+         ~base_url ~analytics_enabled:None
+     in
+     Q.update_thread_product_sku client ~thread_id:"thread-1"
+       ~product_sku:(Some "sku-one");
+     let turn =
+       event "codex_turn_event"
+         (J.obj [ ("thread_id", J.str "thread-1") ])
+     in
+     let isolated =
+       event "codex.accepted_line_fingerprints"
+         (J.obj [ ("thread_id", J.str "thread-1") ])
+     in
+     let other =
+       event "codex_turn_event"
+         (J.obj [ ("thread_id", J.str "thread-2") ])
+     in
+     ignore
+       (Q.record_fact client
+          (J.obj [ ("events", J.arr [ turn; isolated; other ]) ]));
+     let flushed = Q.flush client in
+     Q.close_client client;
+     let first = snapshot () in
+     (* api-key retain + org/project allowlist + failure reasons. *)
+     let api_key_auth =
+       { backend_auth with is_api_key_auth = true; uses_codex_backend = false }
+     in
+     let sink2 = Q.make_log_sink () in
+     let client2 =
+       Q.new_with_runtime sink2
+         ~auth_manager:(fun () -> Some api_key_auth) ~base_url
+         ~analytics_enabled:None ~runtime_auth:None
+         ~api_key_headers:
+           [ ("OpenAI-Organization", "org-1");
+             ("openai-project", "proj-1");
+             ("x-gateway-secret", "must-not-cross") ]
+     in
+     let plugin_used =
+       event "codex_plugin_used"
+         (J.obj
+            [ ("thread_id", J.str "thread-1");
+              ( "plugin",
+                J.obj [ ("plugin_id", J.str "plugin@market") ] ) ])
+     in
+     let plugin_no_id =
+       event "codex_plugin_used"
+         (J.obj
+            [ ("thread_id", J.str "thread-1");
+              ("plugin", J.obj [ ("plugin_id", J.Null) ]) ])
+     in
+     ignore
+       (Q.record_fact client2
+          (J.obj [ ("events", J.arr [ plugin_used; plugin_no_id; turn ]) ]));
+     ignore (Q.flush client2);
+     ignore
+       (Q.record_fact client2
+          (J.obj
+             [ ( "events",
+                 J.arr
+                   [ event "codex_plugin_used"
+                       (J.obj
+                          [ ("marker", J.str "marker-500");
+                            ( "plugin",
+                              J.obj
+                                [ ("plugin_id", J.str "plugin@market") ] )
+                          ]) ] ) ]));
+     ignore (Q.flush client2);
+     Q.close_client client2;
+     let all = snapshot () in
+     let logs2 = String.concat "\n" (Q.log_lines sink2) in
+     (* Host transport: Handled suppresses HTTP, Http retains. *)
+     let published = ref [] in
+     let transport =
+       { Q.selects = (fun event_type -> event_type = "codex_turn_event");
+         publish =
+           (fun transport_event ->
+             published := transport_event :: !published;
+             if
+               contains
+                 (J.to_string transport_event.Q.transport_payload)
+                 "handled-marker"
+             then Q.Delivery_handled
+             else Q.Delivery_http) }
+     in
+     let sink3 = Q.make_log_sink () in
+     let client3 =
+       Q.new_with_event_transport sink3
+         ~auth_manager:(fun () -> Some backend_auth) ~base_url
+         ~analytics_enabled:None ~event_transport:transport
+     in
+     ignore
+       (Q.record_fact client3
+          (J.obj
+             [ ( "events",
+                 J.arr
+                   [ event "codex_turn_event"
+                       (J.obj
+                          [ ("thread_id", J.str "thread-9");
+                            ("marker", J.str "handled-marker") ]);
+                     event "codex_turn_event"
+                       (J.obj [ ("thread_id", J.str "thread-9") ]) ] )
+             ]));
+     ignore (Q.flush client3);
+     Q.close_client client3;
+     let after_transport = snapshot () in
+     (* Runtime-auth gates: slot missing and resolution error. *)
+     let sink4 = Q.make_log_sink () in
+     let client4 =
+       Q.new_with_runtime sink4
+         ~auth_manager:(fun () -> Some backend_auth)
+         ~base_url:A.Base_default ~analytics_enabled:None
+         ~runtime_auth:
+           (Some
+              { Q.slot_initialized = (fun () -> false);
+                apply_runtime_headers = (fun headers -> Ok headers) })
+         ~api_key_headers:[]
+     in
+     ignore (Q.record_fact client4 (J.obj [ ("events", J.arr [ turn ]) ]));
+     ignore (Q.flush client4);
+     Q.close_client client4;
+     flushed
+     && List.length first = 3
+     && List.exists
+          (fun request ->
+            contains request
+              "POST /backend-api/codex/analytics-events/events"
+            && contains request "X-OpenAI-Product-Sku: sku-one"
+            && contains request "authorization: Bearer test"
+            && contains request "application/json")
+          first
+     && List.exists
+          (fun request ->
+            contains request "codex.accepted_line_fingerprints"
+            && not (contains request "codex_turn_event"))
+          first
+     && List.length all = 5
+     && List.exists
+          (fun request ->
+            contains request "openai-organization: org-1"
+            && contains request "openai-project: proj-1"
+            && not (contains request "must-not-cross")
+            && contains request "plugin@market")
+          all
+     && contains logs2 "\"reason\":\"5xx\""
+     && List.length !published = 2
+     && List.length after_transport = 6
+     && List.exists
+          (fun line ->
+            line
+            = "runtime authentication has not been initialized for events")
+          (Q.log_lines sink4)
+     && Q.codex_provider_analytics_queue_delivery_root_registry_count = 34);
+  check "analytics queue capture dedupe git probe semantics"
+    (let module Q =
+       P.Codex_provider_analytics_queue_delivery_root_semantics
+     in
+     let module A = P.Codex_provider_analytics_client_root_semantics in
+     let root =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-provider-analytics-r17-%d" (Unix.getpid ()))
+     in
+     let mkdirs path =
+       let rec go p =
+         if p <> "/" && p <> "." && not (Sys.file_exists p) then begin
+           go (Filename.dirname p);
+           Unix.mkdir p 0o755
+         end
+       in
+       go path
+     in
+     ignore (Sys.command (Printf.sprintf "rm -rf %s" (Filename.quote root)));
+     mkdirs root;
+     let read path =
+       let channel = open_in_bin path in
+       let contents = really_input_string channel (in_channel_length channel) in
+       close_in channel;
+       contents
+     in
+     let contains haystack needle =
+       let rec go i =
+         i + String.length needle <= String.length haystack
+         && (String.sub haystack i (String.length needle) = needle
+             || go (i + 1))
+       in
+       go 0
+     in
+     let event =
+       J.obj
+         [ ("event_type", J.str "codex_turn_event");
+           ("event_params", J.obj [ ("thread_id", J.str "thread-1") ]) ]
+     in
+     let auth =
+       { Q.is_api_key_auth = false;
+         uses_codex_backend = true;
+         is_fedramp_account = false;
+         apply_auth_headers = (fun headers -> Ok headers) }
+     in
+     (* Capture file: debug arm appends 0o600 lines, network off;
+        initialize failure still captures (destination kept). *)
+     let capture_path = Filename.concat root "capture.jsonl" in
+     Unix.putenv Q.capture_file_env_var capture_path;
+     let sink = Q.make_log_sink () in
+     let client =
+       Q.new_client ~debug_assertions:true sink
+         ~auth_manager:(fun () -> Some auth)
+         ~base_url:(A.Base_configured "http://127.0.0.1:1/backend-api/")
+         ~analytics_enabled:None
+     in
+     ignore (Q.record_fact client (J.obj [ ("events", J.arr [ event ]) ]));
+     ignore (Q.record_fact client (J.obj [ ("events", J.arr [ event ]) ]));
+     let flushed = Q.flush client in
+     Q.close_client client;
+     let capture_contents = read capture_path in
+     let capture_mode = (Unix.stat capture_path).Unix.st_perm land 0o777 in
+     Unix.putenv Q.capture_file_env_var
+       (Filename.concat root "missing-dir/capture.jsonl");
+     let sink_bad = Q.make_log_sink () in
+     let client_bad =
+       Q.new_client ~debug_assertions:true sink_bad
+         ~auth_manager:(fun () -> Some auth)
+         ~base_url:(A.Base_configured "http://127.0.0.1:1/backend-api/")
+         ~analytics_enabled:None
+     in
+     ignore (Q.record_fact client_bad (J.obj [ ("events", J.arr [ event ]) ]));
+     ignore (Q.flush client_bad);
+     Q.close_client client_bad;
+     Unix.putenv Q.capture_file_env_var "";
+     (* Release arm ignores the capture env var. *)
+     Unix.putenv Q.capture_file_env_var capture_path;
+     let release_destination =
+       Q.destination_from_base_url (Q.make_log_sink ()) A.Base_default []
+         ~debug_assertions:false
+     in
+     Unix.putenv Q.capture_file_env_var "";
+     (* Dedupe + queue-full drop + generation bump. *)
+     let sink2 = Q.make_log_sink () in
+     let blocked = ref true in
+     let reducer =
+       { Q.default_reducer with
+         ingest =
+           (fun _fact ->
+             while !blocked do
+               Thread.delay 0.005
+             done;
+             []) }
+     in
+     let client2 =
+       Q.new_client ~reducer sink2 ~auth_manager:(fun () -> Some auth)
+         ~base_url:(A.Base_configured "http://127.0.0.1:1/backend-api/")
+         ~analytics_enabled:None
+     in
+     let queue = Option.get client2.Q.queue in
+     let dedupe_ok =
+       Q.should_enqueue_app_used queue ~turn_id:"turn-1"
+         ~connector_id:(Some "app-1")
+       && not
+            (Q.should_enqueue_app_used queue ~turn_id:"turn-1"
+               ~connector_id:(Some "app-1"))
+       && Q.should_enqueue_app_used queue ~turn_id:"turn-1"
+            ~connector_id:None
+       && Q.should_enqueue_plugin_used queue ~turn_id:"turn-1"
+            ~plugin_id:(Some "plugin@market") ~remote_plugin_id:None
+       && not
+            (Q.should_enqueue_plugin_used queue ~turn_id:"turn-1"
+               ~plugin_id:None ~remote_plugin_id:(Some "plugin@market"))
+       && Q.should_enqueue_plugin_used queue ~turn_id:"turn-1"
+            ~plugin_id:None ~remote_plugin_id:None
+     in
+     ignore (Q.record_fact client2 (J.obj [ ("events", J.arr [ event ]) ]));
+     Thread.delay 0.05;
+     let accepted = ref 0 in
+     for _ = 1 to 300 do
+       if Q.record_fact client2 (J.obj [ ("events", J.arr [ event ]) ]) then
+         incr accepted
+     done;
+     let generation_before = Q.queue_generation queue in
+     Q.update_thread_product_sku client2 ~thread_id:"thread-1"
+       ~product_sku:(Some "sku-late");
+     let generation_after = Q.queue_generation queue in
+     blocked := false;
+     let flushed2 = Q.flush client2 in
+     Q.close_client client2;
+     let logs2 = String.concat "\n" (Q.log_lines sink2) in
+     (* Disabled client: no queue, flush no-op. *)
+     let disabled = Q.disabled (Q.make_log_sink ()) in
+     (* Product batches: >16 products drops attribution only. *)
+     let tp = Q.make_thread_products () in
+     for i = 1 to 17 do
+       Q.thread_products_register tp
+         (Printf.sprintf "thread-%d" i)
+         (Some (Printf.sprintf "sku-%d" i))
+     done;
+     let many_events =
+       List.init 17 (fun i ->
+           J.obj
+             [ ("event_type", J.str "codex_turn_event");
+               ( "event_params",
+                 J.obj
+                   [ ( "thread_id",
+                       J.str (Printf.sprintf "thread-%d" (i + 1)) ) ] )
+             ])
+     in
+     let batches = Q.product_event_batches many_events tp in
+     (* Git probe over a real repo, incl. insteadOf rewrite and
+        credential stripping; non-repo is None. *)
+     let repo = Filename.concat root "repo" in
+     mkdirs repo;
+     let git args =
+       Sys.command
+         (Printf.sprintf "git -C %s %s >/dev/null 2>&1"
+            (Filename.quote repo) args)
+     in
+     ignore (git "init -q");
+     ignore
+       (git
+          "remote add origin https://user:secret@example.invalid/org/repo.git");
+     ignore (git "remote add upstream git@example.invalid:org/other.git");
+     let hash = Q.accepted_line_repo_hash_for_cwd repo in
+     let expected =
+       A.accepted_line_repo_hash_of_remotes
+         [ ("origin", "https://example.invalid/org/repo.git");
+           ("upstream", "git@example.invalid:org/other.git") ]
+     in
+     ignore
+       (git "remote set-url origin https://mirror.invalid/org/repo.git");
+     (* insteadOf rides GIT_CONFIG_GLOBAL: the local config
+        writer in this environment strips url.* keys. *)
+     let global_config = Filename.concat root "global-gitconfig" in
+     let channel = open_out global_config in
+     output_string channel
+       "[url \"https://example.invalid/\"]\n\tinsteadOf = https://mirror.invalid/\n";
+     close_out channel;
+     Unix.putenv "GIT_CONFIG_GLOBAL" global_config;
+     let rewritten_hash = Q.accepted_line_repo_hash_for_cwd repo in
+     Unix.putenv "GIT_CONFIG_GLOBAL" "";
+     let metadata = Q.current_runtime_metadata () in
+     flushed
+     && capture_mode = 0o600
+     && contains capture_contents "\"events\""
+     && List.length (String.split_on_char '\n' capture_contents) = 3
+     && List.exists
+          (fun line ->
+            contains line
+              "failed to initialize analytics event capture; network \
+               delivery remains disabled")
+          (Q.log_lines sink_bad)
+     && (match release_destination with
+         | A.Destination_http _ -> true
+         | A.Destination_capture_file _ -> false)
+     && dedupe_ok
+     && !accepted = 256
+     && generation_after = Int64.succ generation_before
+     && flushed2
+     && contains logs2 "\"kind\":\"fact\""
+     && contains logs2 "\"kind\":\"thread_product\""
+     && contains logs2 "\"reason\":\"full\""
+     && not (Q.is_enabled disabled)
+     && Q.flush disabled
+     && (match batches with
+         | [ (None, events) ] -> List.length events = 17
+         | _ -> false)
+     && hash = expected
+     && rewritten_hash = expected
+     && Q.accepted_line_repo_hash_for_cwd root = None
+     && J.get_string "runtime_os_version" metadata <> Some ""
+     && J.get_string "runtime_os_version" metadata <> None);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

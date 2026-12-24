@@ -5379,3 +5379,80 @@ frame codec / message shapes / SDP bound / exit-stage table
 reused from Codex_webrtc_signaling, ALSA candidate list is the
 linux_alsa.rs本体 duplicated beside the voice-media copy;
 nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 17: analytics queue + delivery root supply (2026-12-25)
+
+Semantic deepening: one new module (semantic name, 1,300 lines
+<=2000: codex_provider_analytics_queue_delivery_root_semantics)
+transcribes the本体 round 10 left as supplied state / injected
+outcomes — analytics/src/client.rs queue and delivery half,
+analytics_capture.rs, event_transport.rs retain_http_events,
+product_attribution.rs, events.rs TrackEventRequest arms,
+accepted_lines.rs repo hash and current_runtime_metadata, 34
+registry entries.  The queue is a real bounded (256) channel
+with a worker thread: fact try_send drops with the verbatim
+queue_drop record, a dropped thread-product registration bumps
+the product generation so the worker invalidates current and
+queued attribution, thread-product changes flush the thread
+(and the eviction candidate at the 4096 cap) before
+registering, flush is a barrier under the 25s timeout, and the
+app/plugin dedupe sets clear at 4096 keys exactly where
+upstream clears them (app: after the connector-id gate;
+plugin: under the lock before id extraction).  Delivery is
+real: auth gating (missing auth / non-backend drop, api-key
+retain by plugin_id presence), product streams in parallel
+with the 16-batch attribution cap and order preservation,
+isolated accepted-line requests, host-transport selection with
+Http/Handled retention (Http destination only), capture-file
+append under the global capture lock (create/append, mode
+0o600, initialize failure keeps the capture destination with
+network delivery disabled, release arm ignores the env var),
+runtime-auth destination validation + slot + resolution
+ladders with verbatim warnings, and the HTTP POST over the
+reused native engine (10s timeout, Content-Type,
+X-OpenAI-Product-Sku, api-key organization/project headers
+only, delivery_failed reason classification 4xx/5xx/
+other_status/request, bodies never logged).  The git probe is
+real: NUL-delimited config collection with GIT_CONFIG cleared,
+unambiguous first values direct, empty/rewritten remotes
+resolved through ls-remote --get-url (origin, known,
+ambiguous) with the empty-reset probe, credential stripping,
+name-sorted remotes, 5s deadline; OS version reads os-release
+VERSION_ID with a uname fallback.  Missing remains 0: no
+registry entry was removed or renamed; new-module registry
+count 34.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider-r17
+(provider selftest target) passes; codex_provider_selftest
+292 checks pass (2 new: loopback HTTP delivery — product
+attribution header, isolated split, flush barrier, api-key
+retain + org/project allowlist with gateway header withheld,
+5xx delivery_failed record, host transport Handled/Http
+retention, runtime slot-missing warning with no send; and
+capture/dedupe/git — 0o600 capture lines with network off,
+initialize-failure capture retention, release-arm env
+ignore, dedupe arms, 256-full queue drop records for fact and
+thread_product with generation bump, disabled no-op, >16
+product attribution drop, real git repo hash with credential
+stripping and insteadOf rewrite, non-repo None, runtime
+metadata OS version).  Remaining shallow surface: 0
+registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; live effects that stay host records are the reducer
+ingest/flush/flush_thread本体 (tables transcribed in
+Codex_analytics_events_traces), the auth manager / runtime
+slot / host transport the root hands down, and the
+plugin-install telemetry provider/dispatch pair, while queue,
+worker, capture, delivery, transport retention, git probe
+and OS probe semantics are real; credential header values
+never cross the JSON boundary, debug_assertions is an
+explicit parameter defaulting to the release arm.
+Overlap registered only: destination selection / base-URL
+resolution / canonical git URL / repo hash / queue-drop
+record reused from
+Codex_provider_analytics_client_root_semantics, runtime
+destination validation and OpenAI classification from
+Codex_runtime_auth, HTTP exchange / redirects / proxy routing
+from Codex_native_http; nothing replaced.  ococ overlap
+unchanged.
