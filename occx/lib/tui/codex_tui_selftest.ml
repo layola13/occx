@@ -3938,6 +3938,31 @@ let () =
   check "body transcript text checks"
     (let module T = Codex_transcript_text_checks in
      List.length T.all_scenarios = 23);
+  check "body history cell checks"
+    (let module H = Codex_history_cell_checks in
+     List.length H.all_scenarios = 130
+     && H.width = 44
+     && String.length H.small_png_base64 = 96
+     && List.length (H.connected_server_version_notice_snapshot ()).H.steps
+        >= 3);
+  check "body transcript view select checks"
+    (let module T = Codex_transcript_view_select_checks in
+     List.length T.all_scenarios = 102
+     && (T.make_test_cell ~text:"x" ~renders:(ref 0)).T.text = "x"
+     && (T.make_mutable_history_cell ~version:(ref 1) ~renders:(ref 0))
+          .T.version
+        = ref 1);
+  check "body transcript search copy checks"
+    (let module S = Codex_transcript_search_copy_checks in
+     List.length S.all_scenarios = 79
+     && (S.make_test_cell "needle").S.payload = "needle"
+     && List.length
+          (S.entering_dot_messages_prefers_the_accepted_find_result ())
+            .S.steps
+        >= 5);
+  check "body transcript input copy mode checks"
+    (let module I = Codex_transcript_input_copy_mode_checks in
+     List.length I.all_scenarios = 46);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

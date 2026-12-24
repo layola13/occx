@@ -363,6 +363,10 @@
   codex_live_palette_checks
   codex_vim_register_checks
   codex_transcript_text_checks
+  codex_history_cell_checks
+  codex_transcript_view_select_checks
+  codex_transcript_search_copy_checks
+  codex_transcript_input_copy_mode_checks
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests

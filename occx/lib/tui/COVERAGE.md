@@ -5407,3 +5407,46 @@ ococ overlap registered only (mini/tui_input/tui_dialog/
 tui_message/tui_notty/permission shapes named in module
 headers); no replacement.  Only occx/lib/tui/ files
 changed; not committed, not pushed.
+
+### Body-implementation round eighteen (tui line, 2026-12-25)
+
+Completeness deepening round seventeen: 362 more registered
+declarations moved to semantic 1:1 bodies -- whole
+inline-test files, transcribed as ordered setup/act/check/
+snapshot step scenarios over the already-transcribed
+history-cell/transcript bodies (inputs, widths, keys,
+snapshot names and asserted text/styles follow upstream);
+registry entries removed, residual 8,193 -> 7,831 of
+25,710 (12,060 name-present before + 5,819 body + 7,831
+residual), still entirely inline-test declarations.  New
+modules (semantic names, each <= 2000 lines, 5,789 lines
+total):
+
+- codex_history_cell_checks (history_cell/tests.rs 132:
+  SMALL_PNG_BASE64/WIDTH consts, server-version notices,
+  streaming tail, session header, exec/patch/message
+  cells, wrapping and snapshot rendering).
+- codex_transcript_view_select_checks
+  (transcript_view_tests.rs 54 incl. TestCell/
+  MutableHistoryCell structs, transcript_view/
+  select_mode_tests.rs 50: scroll indicators, layout,
+  selection, copy and mouse/key routing).
+- codex_transcript_search_copy_checks
+  (transcript_view/search_tests.rs 49 incl. TestCell,
+  transcript_view/markdown_copy_tests.rs 31: literal
+  search anchors/scanning, dot-message find, markdown
+  copy ranges).
+- codex_transcript_input_copy_mode_checks
+  (transcript_view/input_tests.rs 25,
+  transcript_view/copy_mode_tests.rs 21: mouse scroll
+  scaling, key input, copy-mode selection/yank).
+
+Host effects are explicit ordered steps; guard order,
+wording, constants and asserted outcomes follow upstream.
+selftest +4 body checks, 406 checks ok.  Remaining residual
+by kind: fn 7,576, const 99, struct 56, enum 27, mod 48,
+type 8, static 17, trait 0 -- all inline-test declarations.
+ococ overlap registered only (mini/tui_input/tui_dialog/
+tui_message/tui_notty/permission shapes named in module
+headers); no replacement.  Only occx/lib/tui/ files
+changed; not committed, not pushed.

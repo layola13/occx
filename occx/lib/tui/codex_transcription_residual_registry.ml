@@ -388,29 +388,46 @@
    codex_status_surface_preview_checks,
    codex_live_palette_checks, codex_vim_register_checks,
    codex_transcript_text_checks.  Residual is 8,193.
+   Body round eighteen (completeness deepening round
+   seventeen, 2026-12-25): 362 more registered declarations
+   moved to semantic 1:1 bodies -- whole inline-test files
+   history_cell/tests.rs 132, transcript_view_tests.rs 54,
+   transcript_view/select_mode_tests.rs 50,
+   transcript_view/search_tests.rs 49,
+   transcript_view/markdown_copy_tests.rs 31,
+   transcript_view/input_tests.rs 25 and
+   transcript_view/copy_mode_tests.rs 21, as ordered
+   setup/act/check/snapshot step scenarios; registry
+   entries removed, residual 8,193 -> 7,831, still
+   entirely inline-test declarations.  Modules
+   codex_history_cell_checks,
+   codex_transcript_view_select_checks,
+   codex_transcript_search_copy_checks,
+   codex_transcript_input_copy_mode_checks.
+   Residual is 7,831.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 5457
-let declarations_registered_residual = 8193
+let declarations_body_implemented_after_registry = 5819
+let declarations_registered_residual = 7831
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (5457 implemented:
-   fn 4025, const 572, struct 559, enum 224, type 37, mod 7,
-   static 26, trait 7): fn 7933, const 101, struct 59,
+(* Residual by kind after body rounds (5819 implemented:
+   fn 4382, const 574, struct 562, enum 224, type 37, mod 7,
+   static 26, trait 7): fn 7576, const 99, struct 56,
    enum 27, mod 48, type 8, static 17, trait 0. *)
 let residual_kinds =
-  [ ("fn", 7933); ("const", 101); ("struct", 59);
+  [ ("fn", 7576); ("const", 99); ("struct", 56);
     ("enum", 27); ("mod", 48); ("type", 8);
     ("static", 17); ("trait", 0) ]
 
 let residual_modules =
   [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 522);
     ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 402);
-    ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 394);
+    ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 340);
     ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 76);
     ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 509);
     ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 370);
@@ -422,7 +439,7 @@ let residual_modules =
     ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 447);
     ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 902);
     ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 363);
-    ("codex_transcription_residual_transcript_history", 541);
+    ("codex_transcription_residual_transcript_history", 233);
     ("codex_transcription_residual_analytics_status", 314);
     ("codex_transcription_residual_terminal_render", 350);
     ("codex_transcription_residual_onboarding_keymap", 161);
