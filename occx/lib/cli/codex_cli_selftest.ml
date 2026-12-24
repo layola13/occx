@@ -3163,5 +3163,10 @@ let () =
   List.iter
     (fun (name, ok) -> check ("unit assertion outcome: " ^ name) ok)
     (Unit_assertion_outcome_ontology.unit_assertion_outcome_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check ("doctor/integration/exec outcomes: " ^ name) ok)
+    (Doctor_integration_exec_outcomes
+     .doctor_integration_exec_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

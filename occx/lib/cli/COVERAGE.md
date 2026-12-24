@@ -3851,3 +3851,44 @@ the differential loop.
 Reuse: no ococ code carried verbatim; outcome
 sequences are upstream semantics copied 1:1, no link
 to ocaml_opencode_lib.
+
+## Completeness deepening round 2: doctor/integration/exec live-test outcomes (2026-12-24)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow live-test surface: cli/tests
+integration cases were (file, name) only (288, the 18
+doctor cases in doctor_enterprise_network.rs /
+doctor_path_safety.rs indistinguishable inside it) and
+exec/tests cases (file, name, kind) only (136).
+Independently re-extracted from upstream 52baeae
+bodies (string/comment/raw-string aware; extracted
+(file, name) set equals both prior registries exactly,
+424 cases, 63 files, no duplicates): domain (doctor
+18, integration 270, exec 136), kind (sync 140, tokio
+current 189, tokio multi 95 = worker_threads 1/2/4
+x1/x89/x5; exec slice 40/24/72 reconciles round 19),
+return class (anyhow::Result 367 incl. plain spelling
+under anyhow import and pid_namespace via super::*,
+unit 55, plain Result 2), cfg gate per case (47 cfg +
+2 cfg_attr windows-ignore with reasons verbatim),
+#[test]-to-closing-brace span, assert arm sequence
+(q 496, h 463, s 36, n 15; 301 cases with a macro arm,
+123 predicate/Err-only), outcome idiom sequence
+(E 215, e 1, U 53, R 9, O 4, P 10; 128 cases), and
+harness token presence in body (cargo_bin 54,
+assert_cmd 10, MockServer/wiremock 37, tempdir 15,
+Command::new/process::Command 57, kill_on_drop 19;
+98 cases).  Deepened in
+codex_cli_doctor_integration_exec_outcomes (841 lines,
+typed domain/kind/return/arm/idiom/harness variants +
+decoders, wired into codex_cli_selftest: 630 checks,
+0 failures; dune build -j 2, isolated build dir due
+to parallel-line _build lock and full /tmp tmpfs).
+Goldens pin exact set equality against both prior
+registries plus every aggregate.  Remaining
+untranscribed cli surface: none known; live replay of
+the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim; outcome
+sequences are upstream semantics copied 1:1, no link
+to ocaml_opencode_lib.

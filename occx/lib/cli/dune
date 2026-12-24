@@ -41,6 +41,7 @@
   codex_cli_unit_assertions_doctor codex_cli_unit_assertions_exec
   codex_cli_unit_assertions_subcommands codex_cli_unit_assertion_registry
   codex_cli_unit_assertion_arm_recheck codex_cli_unit_assertion_outcome_ontology
+  codex_cli_doctor_integration_exec_outcomes
   codex_cli_subcommand_driver codex_cli_parse)
  (foreign_stubs (language c) (names codex_arg0_stubs codex_doctor_stubs))
  (libraries unix))
