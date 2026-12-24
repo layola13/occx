@@ -833,6 +833,19 @@ let has_complete_attribution records start_date end_date =
           !ok
         in
         digits 0 3 && digits 5 6 && digits 8 9)
+    && (let num a b =
+          int_of_string (String.sub s a (b - a + 1))
+        in
+        let year = num 0 3 and month = num 5 6 and day = num 8 9 in
+        let leap =
+          year mod 4 = 0 && (year mod 100 <> 0 || year mod 400 = 0)
+        in
+        let month_days =
+          [| 31; (if leap then 29 else 28); 31; 30; 31; 30; 31;
+             31; 30; 31; 30; 31 |]
+        in
+        month >= 1 && month <= 12 && day >= 1
+        && day <= month_days.(month - 1))
   in
   List.fold_left
     (fun acc record ->

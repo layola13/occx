@@ -6273,3 +6273,91 @@ inline-test declarations.  ococ overlap registered only
 (mini/tui_input/tui_dialog/tui_notty shapes named in
 module headers); no replacement.  Only occx/lib/tui/
 files changed; not committed, not pushed.
+
+### Body-implementation round thirty-two (tui line, 2026-12-25)
+
+Completeness deepening round thirty-one: 350 more
+registered declarations moved to semantic 1:1 bodies --
+the session_backend tail (139) plus analytics_status
+declarations 1-211 (analytics account_layout..pets
+preview), transcribed as ordered
+setup/act/check/snapshot step scenarios over the
+already-transcribed bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow upstream),
+plus executable semantic pins for the pure-logic
+assertions (resume catalog source independence / error
+cursor-and-mode retry / reset stale-completion rejection,
+session-log budgets and sleep retry backoff, activity
+palette blending, resize-reflow terminal caps, analytics
+activity geometry and work_ label stripping, section
+range/timeout/cursor/group rules, axis_max readable
+intervals and attribution completeness, summary count
+grouping and pets spritesheet geometry, pets preview
+centering and protocol selection); registry entries
+removed, residual 3,194 -> 2,844 of 25,710 (12,060
+name-present before + 10,806 body + 2,844 residual),
+still entirely inline-test declarations.  New modules
+(semantic names, each <= 2000 lines, 7,796 lines total):
+
+- codex_resume_picker_sources_catalog_checks (903;
+  resume_picker archive 4, catalog 4, page_loading 1,
+  sources 12; 21 declarations, 21 scenarios).
+- codex_session_logs_sleep_daemon_checks (561;
+  session_lock 1, session_logs files 4, system_sleep
+  linux 5 + macos 2, manager dependency 2, suite
+  daemon_compatibility 7, directory_trust 1,
+  external_editor 1; 23 declarations, 22 scenarios +
+  enum).
+- codex_suite_focus_palette_startup_checks (969;
+  suite focus_palette 32, gov_cloud_guidance 1,
+  job_control 3, live_palette_idle_escape 3,
+  oss_startup 1, provider_defaults 3; 43 declarations,
+  40 scenarios + 3 consts).
+- codex_suite_resize_vt100_worktree_checks (1,339;
+  suite reconnect 1, resize_reflow 17, screen_reader 1,
+  sixel_geometry 4, startup_color_replay 6,
+  startup_idle_escape 5, status_indicator 1,
+  statusline_provider 3, thread_title 1,
+  tui_mode_picker 1, vt100_history 9, vt100_live_commit
+  1, worktree_stack 2; 52 declarations, 50 scenarios +
+  2 structs).
+- codex_analytics_account_activity_chat_checks (828;
+  analytics account_layout 15, account_plan 2,
+  activity_chart palette 6, activity_chart 9,
+  chat_panel 7, chats 3; 42 declarations, 42 scenarios).
+- codex_analytics_client_connection_data_checks (863;
+  analytics client 21, compact 1, connection 4,
+  consumer_refresh 2, dashboard 3, data 6, mouse 4; 41
+  declarations, 39 scenarios + struct + mod).
+- codex_analytics_navigation_plan_plot_checks (894;
+  analytics navigation 9, normalize 10, plan 8, plot 15;
+  42 declarations, 42 scenarios).
+- codex_analytics_recovery_summary_pets_catalog_checks
+  (710; analytics profile_identity 1, recovery 3,
+  redesign 3, report_data 2, styles 2, summary 5,
+  tasks 1, test_fixtures 4, tokens 4, tool_panel 3,
+  pets ambient 4, asset_pack 4, catalog 2, frames 1; 39
+  declarations, 35 scenarios + 3 consts + static).
+- codex_pets_image_model_picker_checks (729; pets
+  image_protocol 8, mod 8, model 24, picker 6, preview
+  1; 47 declarations, 45 scenarios + const + struct).
+
+The session_backend residual registry module is emptied
+(0 entries); the analytics_status registry keeps its tail
+(103 entries, pets sixel..tooltips).  Production
+deviation fixed: has_complete_attribution in
+codex_analytics_dashboard_plot_surface accepted
+impossible calendar dates (2026-13-09, 2026-02-30) as
+valid %Y-%m-%d because valid_date only checked shape and
+digits -- month/day ranges with leap years are now
+checked, matching the upstream NaiveDate parse error
+"Analytics returned an invalid date.".  Host effects are
+explicit ordered steps; guard order, wording, constants
+and asserted outcomes follow upstream.  selftest +9 body
+checks (505 total).  Remaining residual by kind: fn
+2,717, const 56, struct 12, enum 23, mod 28, type 4,
+static 4, trait 0 -- all inline-test declarations.  ococ
+overlap registered only (mini/tui_input/tui_dialog/
+tui_notty shapes named in module headers); no
+replacement.  Only occx/lib/tui/ files changed; not
+committed, not pushed.

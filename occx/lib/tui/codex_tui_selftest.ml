@@ -4311,6 +4311,54 @@ let () =
      List.length M.all_scenarios = 36
      && M.pager_transcript_resume_archive_pin
      && M.testCell_decl <> "");
+  check "body resume picker sources catalog checks"
+    (let module M = Codex_resume_picker_sources_catalog_checks in
+     List.length M.all_scenarios = 21
+     && M.resume_picker_sources_catalog_pin);
+  check "body session logs sleep daemon checks"
+    (let module M = Codex_session_logs_sleep_daemon_checks in
+     List.length M.all_scenarios = 22
+     && M.session_logs_sleep_daemon_pin
+     && M.featureOverride_decl <> "");
+  check "body suite focus palette startup checks"
+    (let module M = Codex_suite_focus_palette_startup_checks in
+     List.length M.all_scenarios = 40
+     && M.suite_focus_palette_startup_pin
+     && M.startup_timeout_const <> ""
+     && M.focus_input_timeout_const <> ""
+     && M.focus_probe_input_const <> "");
+  check "body suite resize vt100 worktree checks"
+    (let module M = Codex_suite_resize_vt100_worktree_checks in
+     List.length M.all_scenarios = 50
+     && M.suite_resize_vt100_worktree_pin
+     && M.tmuxSession_decl <> "" && M.testScenario_decl <> "");
+  check "body analytics account activity chat checks"
+    (let module M = Codex_analytics_account_activity_chat_checks in
+     List.length M.all_scenarios = 42
+     && M.analytics_account_activity_chat_pin);
+  check "body analytics client connection data checks"
+    (let module M = Codex_analytics_client_connection_data_checks in
+     List.length M.all_scenarios = 39
+     && M.analytics_client_connection_data_pin
+     && M.testServer_decl <> ""
+     && M.profile_identity_mod_decl <> "");
+  check "body analytics navigation plan plot checks"
+    (let module M = Codex_analytics_navigation_plan_plot_checks in
+     List.length M.all_scenarios = 42
+     && M.analytics_navigation_plan_plot_pin);
+  check "body analytics recovery summary pets catalog checks"
+    (let module M =
+       Codex_analytics_recovery_summary_pets_catalog_checks
+     in
+     List.length M.all_scenarios = 35
+     && M.analytics_recovery_summary_pets_catalog_pin
+     && M.end_date_const <> "" && M.tool_daily_const <> ""
+     && M.groups_const <> "" && M.test_spritesheet_static <> "");
+  check "body pets image model picker checks"
+    (let module M = Codex_pets_image_model_picker_checks in
+     List.length M.all_scenarios = 45
+     && M.pets_image_model_picker_pin
+     && M.child_const <> "" && M.failingWriter_decl <> "");
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

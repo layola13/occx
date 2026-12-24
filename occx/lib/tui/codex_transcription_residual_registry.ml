@@ -767,23 +767,48 @@
    codex_external_agent_ide_pager_checks,
    codex_pager_transcript_resume_archive_checks.
    Residual is 3,194.
+   Body round thirty-two (completeness deepening round
+   thirty-one, 2026-12-25): 350 more registered
+   declarations moved to semantic 1:1 bodies -- the
+   session_backend tail (139) and analytics_status
+   declarations 1-211 (analytics account_layout..pets
+   preview; fn 336, const 7, struct 4, enum 1, mod 1,
+   static 1), transcribed as ordered
+   setup/act/check/snapshot scenarios plus executable
+   pins; registry entries removed, residual 3,194 ->
+   2,844, still entirely inline-test declarations.
+   Production deviation fixed: has_complete_attribution
+   (codex_analytics_dashboard_plot_surface) accepted
+   impossible calendar dates (month 13, Feb 30) as valid
+   %Y-%m-%d -- month/day ranges with leap years are now
+   checked, matching the upstream NaiveDate parse.
+   Modules codex_resume_picker_sources_catalog_checks,
+   codex_session_logs_sleep_daemon_checks,
+   codex_suite_focus_palette_startup_checks,
+   codex_suite_resize_vt100_worktree_checks,
+   codex_analytics_account_activity_chat_checks,
+   codex_analytics_client_connection_data_checks,
+   codex_analytics_navigation_plan_plot_checks,
+   codex_analytics_recovery_summary_pets_catalog_checks,
+   codex_pets_image_model_picker_checks.
+   Residual is 2,844.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 10456
-let declarations_registered_residual = 3194
+let declarations_body_implemented_after_registry = 10806
+let declarations_registered_residual = 2844
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (10456 implemented):
-   fn 3053, const 63, struct 16, enum 24, mod 29, type 4,
-   static 5, trait 0. *)
+(* Residual by kind after body rounds (10806 implemented):
+   fn 2717, const 56, struct 12, enum 23, mod 28, type 4,
+   static 4, trait 0. *)
 let residual_kinds =
-  [ ("fn", 3053); ("const", 63); ("struct", 16);
-    ("enum", 24); ("mod", 29); ("type", 4);
-    ("static", 5); ("trait", 0) ]
+  [ ("fn", 2717); ("const", 56); ("struct", 12);
+    ("enum", 23); ("mod", 28); ("type", 4);
+    ("static", 4); ("trait", 0) ]
 
 let residual_modules =
   [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 522);
@@ -801,11 +826,11 @@ let residual_modules =
     ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 0);
     ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 0);
     ("codex_transcription_residual_transcript_history", 0);
-    ("codex_transcription_residual_analytics_status", 314);
+    ("codex_transcription_residual_analytics_status", 103);
     ("codex_transcription_residual_terminal_render", 0);
     ("codex_transcription_residual_onboarding_keymap", 0);
     ("codex_transcription_residual_streaming_markdown", 0);
-    ("codex_transcription_residual_session_backend", 139) ]
+    ("codex_transcription_residual_session_backend", 0) ]
 
 let registered_residual_total =
   List.fold_left (fun acc (_, n) -> acc + n) 0 residual_modules
