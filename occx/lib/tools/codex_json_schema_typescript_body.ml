@@ -672,10 +672,10 @@ and render_array renderer fields =
                     (type_expression_to_string (render renderer item) :: acc)
                     rest
           in
-          match go [] items with
-          | Some (_ :: _ as item_types) ->
-              atom ("[" ^ String.concat ", " item_types ^ "]")
-          | _ -> atom "unknown[]"
+          (match go [] items with
+           | Some (_ :: _ as item_types) ->
+               atom ("[" ^ String.concat ", " item_types ^ "]")
+           | _ -> atom "unknown[]")
       | _ -> atom "unknown[]")
 
 and append_additional_properties_line renderer lines fields properties
