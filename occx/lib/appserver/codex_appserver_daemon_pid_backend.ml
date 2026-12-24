@@ -493,10 +493,17 @@ let process_start_time pid =
    permutation), transcribed for executable_identity: digest of
    the canonical executable bytes + digest of its path. *)
 module Blake3 = struct
+  (* Native-int arithmetic (masked to 32 bits) instead of
+     boxed Int32: executable identity hashes the whole managed
+     binary on every daemon start, and the Int32 version took
+     tens of seconds on a 50MB binary under load (fix round
+     12); digests are unchanged. *)
+  let mask = 0xffffffff
+
   let iv =
     [|
-      0x6A09E667l; 0xBB67AE85l; 0x3C6EF372l; 0xA54FF53Al;
-      0x510E527Fl; 0x9B05688Cl; 0x1F83D9ABl; 0x5BE0CD19l;
+      0x6A09E667; 0xBB67AE85; 0x3C6EF372; 0xA54FF53A; 0x510E527F;
+      0x9B05688C; 0x1F83D9AB; 0x5BE0CD19;
     |]
 
   let msg_permutation =
@@ -507,26 +514,18 @@ module Blake3 = struct
   let parent_flag = 4
   let root_flag = 8
 
+  let rotr x n =
+    ((x lsr n) lor (x lsl (32 - n))) land mask
+
   let g state a b c d mx my =
-    let rotr x n =
-      Int32.logor
-        (Int32.shift_right_logical x n)
-        (Int32.shift_left x (32 - n))
-    in
-    state.(a) <-
-      Int32.add
-        (Int32.add state.(a) state.(b))
-        mx;
-    state.(d) <- rotr (Int32.logxor state.(d) state.(a)) 16;
-    state.(c) <- Int32.add state.(c) state.(d);
-    state.(b) <- rotr (Int32.logxor state.(b) state.(c)) 12;
-    state.(a) <-
-      Int32.add
-        (Int32.add state.(a) state.(b))
-        my;
-    state.(d) <- rotr (Int32.logxor state.(d) state.(a)) 8;
-    state.(c) <- Int32.add state.(c) state.(d);
-    state.(b) <- rotr (Int32.logxor state.(b) state.(c)) 7
+    state.(a) <- (state.(a) + state.(b) + mx) land mask;
+    state.(d) <- rotr (state.(d) lxor state.(a)) 16;
+    state.(c) <- (state.(c) + state.(d)) land mask;
+    state.(b) <- rotr (state.(b) lxor state.(c)) 12;
+    state.(a) <- (state.(a) + state.(b) + my) land mask;
+    state.(d) <- rotr (state.(d) lxor state.(a)) 8;
+    state.(c) <- (state.(c) + state.(d)) land mask;
+    state.(b) <- rotr (state.(b) lxor state.(c)) 7
 
   let round state m =
     g state 0 4 8 12 m.(0) m.(1);
@@ -546,9 +545,8 @@ module Blake3 = struct
       [|
         cv.(0); cv.(1); cv.(2); cv.(3); cv.(4); cv.(5); cv.(6);
         cv.(7); iv.(0); iv.(1); iv.(2); iv.(3);
-        Int32.of_int (counter land 0xffffffff);
-        Int32.of_int (counter lsr 32);
-        Int32.of_int block_len; Int32.of_int flags;
+        counter land mask; (counter lsr 32) land mask; block_len;
+        flags;
       |]
     in
     let m = ref block_words in
@@ -557,26 +555,21 @@ module Blake3 = struct
       if i < 7 then m := permute !m
     done;
     Array.init 16 (fun i ->
-        if i < 8 then Int32.logxor state.(i) state.(i + 8)
-        else Int32.logxor state.(i) cv.(i - 8))
+        if i < 8 then state.(i) lxor state.(i + 8)
+        else state.(i) lxor cv.(i - 8))
 
   let words_of_block block =
+    let len = String.length block in
     Array.init 16 (fun i ->
         let byte j =
-          if (i * 4) + j < String.length block then
-            Char.code block.[(i * 4) + j]
+          if (i * 4) + j < len then Char.code block.[(i * 4) + j]
           else 0
         in
-        Int32.logor
-          (Int32.of_int (byte 0))
-          (Int32.logor
-             (Int32.shift_left (Int32.of_int (byte 1)) 8)
-             (Int32.logor
-                (Int32.shift_left (Int32.of_int (byte 2)) 16)
-                (Int32.shift_left (Int32.of_int (byte 3)) 24))))
+        byte 0 lor (byte 1 lsl 8) lor (byte 2 lsl 16)
+        lor (byte 3 lsl 24))
 
   type output = {
-    input_cv : int32 array;
+    input_cv : int array;
     block : string;
     counter : int;
     block_len : int;
@@ -603,11 +596,7 @@ module Blake3 = struct
           for j = 0 to 3 do
             if Buffer.length buf < len then
               Buffer.add_char buf
-                (Char.chr
-                   (Int32.to_int
-                      (Int32.logand
-                         (Int32.shift_right_logical word (8 * j))
-                         0xffl)))
+                (Char.chr ((word lsr (8 * j)) land 0xff))
           done)
         words;
       incr counter
@@ -615,7 +604,7 @@ module Blake3 = struct
     Buffer.contents buf
 
   type chunk_state = {
-    mutable cv : int32 array;
+    mutable cv : int array;
     chunk_counter : int;
     mutable buf : string;
     mutable blocks_compressed : int;
@@ -645,8 +634,7 @@ module Blake3 = struct
         min (64 - String.length state.buf)
           (String.length input - !pos)
       in
-      state.buf <-
-        state.buf ^ String.sub input !pos want;
+      state.buf <- state.buf ^ String.sub input !pos want;
       pos := !pos + want
     done
 
@@ -663,7 +651,7 @@ module Blake3 = struct
 
   type hasher = {
     mutable chunk : chunk_state;
-    mutable cv_stack : int32 array list;
+    mutable cv_stack : int array list;
   }
 
   let create () =
@@ -687,11 +675,7 @@ module Blake3 = struct
           for j = 0 to 3 do
             Bytes.set block
               (offset + (i * 4) + j)
-              (Char.chr
-                 (Int32.to_int
-                    (Int32.logand
-                       (Int32.shift_right_logical word (8 * j))
-                       0xffl)))
+              (Char.chr ((word lsr (8 * j)) land 0xff))
           done)
         cv
     in
@@ -749,8 +733,7 @@ module Blake3 = struct
     let out = ref (chunk_output hasher.chunk) in
     List.iter
       (fun left ->
-        out :=
-          parent_output left (output_chaining_value !out))
+        out := parent_output left (output_chaining_value !out))
       hasher.cv_stack;
     output_root_bytes !out 32
 
@@ -992,15 +975,23 @@ let read_pid_contents pid_file =
       else Ok None
 
 let reservation_lock_is_active pid_file =
+  (* backend/pid.rs reservation_lock_is_active opens the lock
+     file with create(true): a probe in an existing state dir
+     leaves daemon.pid.lock behind, then explicitly unlocks
+     so a concurrent fork cannot look like a live reservation;
+     a missing parent is NotFound -> inactive (fix round 12
+     four-arm file side effects vs oracle) *)
   let lock_path = lock_file_of pid_file in
-  if not (present lock_path) then false
-  else
-    try
-      let fd = Unix.openfile lock_path [ Unix.O_RDWR ] 0o644 in
-      let locked = try_lock fd in
-      Unix.close fd;
-      not locked
-    with _ -> false
+  try
+    let fd =
+      Unix.openfile lock_path [ Unix.O_CREAT; Unix.O_RDWR ] 0o644
+    in
+    let locked = try_lock fd in
+    if locked then
+      (try Unix.lockf fd Unix.F_ULOCK 0 with _ -> ());
+    Unix.close fd;
+    not locked
+  with _ -> false
 
 let read_pid_file_state backend =
   match read_pid_contents backend.pid_file with

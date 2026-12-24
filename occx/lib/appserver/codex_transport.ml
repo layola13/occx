@@ -584,24 +584,423 @@ let run_websocket handler ip port =
   run_websocket_with_factory (fun () -> handler) ip port
 
 (* Control socket: WebSocket acceptance over the unix socket
-   (transport/unix_socket.rs), socket mode 0o600
-   (CONTROL_SOCKET_MODE), parent dir private. *)
+   (transport/unix_socket.rs + codex_uds).  The advertised
+   rendezvous path is a symlink to a protected physical socket
+   under /tmp/codex-daemon-<euid>/<sha256 of the canonical
+   rendezvous path>; the physical socket carries mode 0o600
+   (CONTROL_SOCKET_MODE).  Fix round 12: this replaces the
+   direct bind at the advertised path (which also unlinked a
+   live daemon's socket and failed ENAMETOOLONG on long
+   CODEX_HOME paths where upstream succeeds via the short
+   physical path). *)
+
+(* SHA-256 (FIPS 180-4), copy-style reuse of
+   codex_appserver_turn_metadata_mcp_remote_semantics.sha256_hex
+   (that module references Codex_transport, so no direct link). *)
+let sha256_hex message =
+  let k =
+    [|
+      0x428a2f98l; 0x71374491l; 0xb5c0fbcfl; 0xe9b5dba5l; 0x3956c25bl;
+      0x59f111f1l; 0x923f82a4l; 0xab1c5ed5l; 0xd807aa98l; 0x12835b01l;
+      0x243185bel; 0x550c7dc3l; 0x72be5d74l; 0x80deb1fel; 0x9bdc06a7l;
+      0xc19bf174l; 0xe49b69c1l; 0xefbe4786l; 0x0fc19dc6l; 0x240ca1ccl;
+      0x2de92c6fl; 0x4a7484aal; 0x5cb0a9dcl; 0x76f988dal; 0x983e5152l;
+      0xa831c66dl; 0xb00327c8l; 0xbf597fc7l; 0xc6e00bf3l; 0xd5a79147l;
+      0x06ca6351l; 0x14292967l; 0x27b70a85l; 0x2e1b2138l; 0x4d2c6dfcl;
+      0x53380d13l; 0x650a7354l; 0x766a0abbl; 0x81c2c92el; 0x92722c85l;
+      0xa2bfe8a1l; 0xa81a664bl; 0xc24b8b70l; 0xc76c51a3l; 0xd192e819l;
+      0xd6990624l; 0xf40e3585l; 0x106aa070l; 0x19a4c116l; 0x1e376c08l;
+      0x2748774cl; 0x34b0bcb5l; 0x391c0cb3l; 0x4ed8aa4al; 0x5b9cca4fl;
+      0x682e6ff3l; 0x748f82eel; 0x78a5636fl; 0x84c87814l; 0x8cc70208l;
+      0x90befffal; 0xa4506cebl; 0xbef9a3f7l; 0xc67178f2l;
+    |]
+  in
+  let h =
+    [|
+      0x6a09e667l; 0xbb67ae85l; 0x3c6ef372l; 0xa54ff53al; 0x510e527fl;
+      0x9b05688cl; 0x1f83d9abl; 0x5be0cd19l;
+    |]
+  in
+  let len = String.length message in
+  let padded_len = ((len + 9 + 63) / 64) * 64 in
+  let buf = Bytes.make padded_len '\x00' in
+  Bytes.blit_string message 0 buf 0 len;
+  Bytes.set buf len '\x80';
+  let bit_len = Int64.mul (Int64.of_int len) 8L in
+  for i = 0 to 7 do
+    Bytes.set buf
+      (padded_len - 1 - i)
+      (Char.chr
+         (Int64.to_int
+            (Int64.logand (Int64.shift_right_logical bit_len (8 * i)) 0xffL)))
+  done;
+  let rotr x n =
+    Int32.logor (Int32.shift_right_logical x n) (Int32.shift_left x (32 - n))
+  in
+  let w = Array.make 64 0l in
+  for chunk = 0 to padded_len / 64 - 1 do
+    for i = 0 to 15 do
+      let o = (chunk * 64) + (i * 4) in
+      w.(i) <-
+        Int32.logor
+          (Int32.shift_left (Int32.of_int (Char.code (Bytes.get buf o))) 24)
+          (Int32.logor
+             (Int32.shift_left
+                (Int32.of_int (Char.code (Bytes.get buf (o + 1))))
+                16)
+             (Int32.logor
+                (Int32.shift_left
+                   (Int32.of_int (Char.code (Bytes.get buf (o + 2))))
+                   8)
+                (Int32.of_int (Char.code (Bytes.get buf (o + 3))))))
+    done;
+    for i = 16 to 63 do
+      let s0 =
+        Int32.logxor (rotr w.(i - 15) 7)
+          (Int32.logxor (rotr w.(i - 15) 18)
+             (Int32.shift_right_logical w.(i - 15) 3))
+      in
+      let s1 =
+        Int32.logxor (rotr w.(i - 2) 17)
+          (Int32.logxor (rotr w.(i - 2) 19)
+             (Int32.shift_right_logical w.(i - 2) 10))
+      in
+      w.(i) <-
+        Int32.add w.(i - 16)
+          (Int32.add s0 (Int32.add w.(i - 7) s1))
+    done;
+    let a = ref h.(0) and b = ref h.(1) and c = ref h.(2) and d = ref h.(3) in
+    let e = ref h.(4) and f = ref h.(5) and g = ref h.(6) and hh = ref h.(7) in
+    for i = 0 to 63 do
+      let s1 =
+        Int32.logxor (rotr !e 6) (Int32.logxor (rotr !e 11) (rotr !e 25))
+      in
+      let ch =
+        Int32.logxor (Int32.logand !e !f)
+          (Int32.logand (Int32.lognot !e) !g)
+      in
+      let temp1 =
+        Int32.add !hh
+          (Int32.add s1 (Int32.add ch (Int32.add k.(i) w.(i))))
+      in
+      let s0 =
+        Int32.logxor (rotr !a 2) (Int32.logxor (rotr !a 13) (rotr !a 22))
+      in
+      let maj =
+        Int32.logxor (Int32.logand !a !b)
+          (Int32.logxor (Int32.logand !a !c) (Int32.logand !b !c))
+      in
+      let temp2 = Int32.add s0 maj in
+      hh := !g;
+      g := !f;
+      f := !e;
+      e := Int32.add !d temp1;
+      d := !c;
+      c := !b;
+      b := !a;
+      a := Int32.add temp1 temp2
+    done;
+    h.(0) <- Int32.add h.(0) !a;
+    h.(1) <- Int32.add h.(1) !b;
+    h.(2) <- Int32.add h.(2) !c;
+    h.(3) <- Int32.add h.(3) !d;
+    h.(4) <- Int32.add h.(4) !e;
+    h.(5) <- Int32.add h.(5) !f;
+    h.(6) <- Int32.add h.(6) !g;
+    h.(7) <- Int32.add h.(7) !hh
+  done;
+  let hex = Buffer.create 64 in
+  Array.iter (fun x -> Buffer.add_string hex (Printf.sprintf "%08lx" x)) h;
+  Buffer.contents hex
+
+(* codex_uds connect_stream (unix): a connect that fails
+   InvalidInput (ENAMETOOLONG past sun_path) retries against
+   the canonicalized path -- the rendezvous symlink target is
+   the short physical socket -- and a canonicalize failure
+   (e.g. ENOENT for a missing socket) is the reported error. *)
+let connect_unix fd path : (unit, Unix.error) result =
+  match Unix.connect fd (Unix.ADDR_UNIX path) with
+  | () -> Ok ()
+  | exception Unix.Unix_error (Unix.ENAMETOOLONG, _, _) -> (
+      match Unix.realpath path with
+      | exception Unix.Unix_error (err, _, _) -> Error err
+      | canonical -> (
+          match Unix.connect fd (Unix.ADDR_UNIX canonical) with
+          | () -> Ok ()
+          | exception Unix.Unix_error (err, _, _) -> Error err))
+  | exception Unix.Unix_error (err, _, _) -> Error err
+
+(* codex_uds prepare_private_socket_directory (unix): create
+   0o700, keep existing, reject a non-directory, repair the
+   mode to exactly 0o700. *)
+let prepare_private_socket_directory dir =
+  match Unix.mkdir dir 0o700 with
+  | () -> Ok ()
+  | exception Unix.Unix_error (Unix.EEXIST, _, _) -> (
+      match Unix.lstat dir with
+      | exception Unix.Unix_error (err, _, _) ->
+          Error (Unix.error_message err)
+      | stats ->
+          if stats.Unix.st_kind <> Unix.S_DIR then
+            Error
+              (Printf.sprintf
+                 "socket directory path exists and is not a directory: %s"
+                 dir)
+          else begin
+            if stats.Unix.st_perm land 0o777 <> 0o700 then
+              (try Unix.chmod dir 0o700
+               with Unix.Unix_error _ -> ());
+            Ok ()
+          end)
+  | exception Unix.Unix_error (err, _, _) ->
+      Error (Unix.error_message err)
+
+(* acquire_app_server_startup_lock: prepare the parent, open
+   app-server-startup.lock and flock it (blocking); the file
+   remains after shutdown, the lock is held for the process
+   lifetime by the caller keeping the fd open. *)
+let acquire_app_server_startup_lock lock_path =
+  let parent = Filename.dirname lock_path in
+  match prepare_private_socket_directory parent with
+  | Error _ as error -> error
+  | Ok () -> (
+      try
+        let fd =
+          Unix.openfile lock_path
+            [ Unix.O_CREAT; Unix.O_RDWR ]
+            0o644
+        in
+        Unix.lockf fd Unix.F_LOCK 0;
+        Ok fd
+      with Unix.Unix_error (err, _, _) ->
+        Error (Unix.error_message err))
+
+(* codex_uds daemon_directory: fixed /tmp/codex-daemon-<euid>
+   rendezvous root (canonical /tmp), created 0o700 and
+   rejected unless a user-owned directory with mode 0o700. *)
+let shared_daemon_socket_directory () =
+  let temporary_root =
+    try Unix.realpath "/tmp" with _ -> "/tmp"
+  in
+  Filename.concat temporary_root
+    (Printf.sprintf "codex-daemon-%d" (Unix.geteuid ()))
+
+let prepare_shared_daemon_socket_directory () =
+  let directory = shared_daemon_socket_directory () in
+  (match Unix.mkdir directory 0o700 with
+  | () -> ()
+  | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  | exception Unix.Unix_error (err, _, _) ->
+      raise (Unix.Unix_error (err, "mkdir", directory)));
+  let stats = Unix.lstat directory in
+  if
+    stats.Unix.st_kind <> Unix.S_DIR
+    || stats.Unix.st_uid <> Unix.geteuid ()
+    || stats.Unix.st_perm land 0o777 <> 0o700
+  then
+    failwith
+      "app-server socket directory must be a user-owned directory with mode 0700";
+  directory
+
+(* protected_socket_path: sha256 hex of the canonical-parent
+   rendezvous path bytes under the shared directory. *)
+let protected_socket_path rendezvous_path =
+  let parent = Filename.dirname rendezvous_path in
+  let name = Filename.basename rendezvous_path in
+  if name = "" || name = "/" then
+    failwith "socket path must have a filename";
+  let canonical_parent = Unix.realpath parent in
+  let path = Filename.concat canonical_parent name in
+  Filename.concat
+    (shared_daemon_socket_directory ())
+    (sha256_hex path)
+
+let with_extension path extension =
+  let dir = Filename.dirname path in
+  let base = Filename.basename path in
+  let stem =
+    match String.rindex_opt base '.' with
+    | Some dot when dot > 0 -> String.sub base 0 dot
+    | _ -> base
+  in
+  Filename.concat dir (stem ^ "." ^ extension)
+
+(* prepare_control_socket_path: a connectable socket is in
+   use; a dangling own rendezvous symlink or a stale socket
+   file is removed; a non-socket entry is an error. *)
+let prepare_control_socket_path path =
+  let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+  let connected = connect_unix fd path in
+  (try Unix.close fd with _ -> ());
+  match connected with
+  | Ok () ->
+      failwith
+        (Printf.sprintf
+           "app-server control socket is already in use at %s"
+           path)
+  | Error (Unix.ENOENT | Unix.ECONNREFUSED) ->
+      let own_rendezvous =
+        match Unix.readlink path with
+        | target -> (
+            try target = protected_socket_path path
+            with _ -> false)
+        | exception Unix.Unix_error _ -> false
+      in
+      if own_rendezvous then Unix.unlink path
+      else if not (Sys.file_exists path) then ()
+      else
+        let stats = Unix.lstat path in
+        if stats.Unix.st_kind <> Unix.S_SOCK then
+          failwith
+            (Printf.sprintf
+               "app-server control socket path exists and is not a socket: %s"
+               path)
+        else Unix.unlink path
+  | Error err ->
+      if Sys.file_exists path then
+        raise (Unix.Unix_error (err, "connect", path))
+
+(* Removable startup lock on the physical socket's .lock
+   file: try-lock with 10ms retry; a lock file whose dev/ino
+   no longer matches the path is a WouldBlock retry. *)
+type removable_lock = { lock_fd : Unix.file_descr; lock_path : string }
+
+let lock_file_matches_path fd path =
+  let locked = Unix.fstat fd in
+  match Unix.stat path with
+  | stats ->
+      locked.Unix.st_dev = stats.Unix.st_dev
+      && locked.Unix.st_ino = stats.Unix.st_ino
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
+
+let acquire_removable_startup_lock lock_path =
+  let parent = Filename.dirname lock_path in
+  (match prepare_private_socket_directory parent with
+  | Ok () -> ()
+  | Error message -> failwith message);
+  let rec attempt () =
+    let fd =
+      Unix.openfile lock_path [ Unix.O_CREAT; Unix.O_RDWR ] 0o644
+    in
+    match Unix.lockf fd Unix.F_TLOCK 0 with
+    | () ->
+        if lock_file_matches_path fd lock_path then
+          { lock_fd = fd; lock_path }
+        else begin
+          Unix.close fd;
+          Unix.sleepf 0.01;
+          attempt ()
+        end
+    | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EACCES), _, _) ->
+        Unix.close fd;
+        Unix.sleepf 0.01;
+        attempt ()
+  in
+  attempt ()
+
+(* DaemonSocketFileGuard drop + startup-lock remove_on_drop:
+   remove the rendezvous symlink only when it still points at
+   the physical socket, remove the physical socket, and
+   remove the lock file when it can be re-locked and still
+   matches the path. *)
+let daemon_socket_guard_drop ~rendezvous_path ~physical_path lock =
+  (match Unix.readlink rendezvous_path with
+  | target when target = physical_path ->
+      (try Unix.unlink rendezvous_path with _ -> ())
+  | _ -> ()
+  | exception Unix.Unix_error _ -> ());
+  (try Unix.unlink physical_path with _ -> ());
+  (match Unix.lockf lock.lock_fd Unix.F_TLOCK 0 with
+  | () ->
+      if lock_file_matches_path lock.lock_fd lock.lock_path then
+        (try Unix.unlink lock.lock_path with _ -> ())
+  | exception Unix.Unix_error _ -> ());
+  (try Unix.close lock.lock_fd with _ -> ())
+
+(* bind_private_daemon_socket (unix): validate the advertised
+   parent, bind the protected physical socket, publish the
+   rendezvous symlink, unlock the startup lock.  Returns the
+   listening socket and the guard cleanup. *)
+let bind_private_daemon_socket socket_path =
+  let socket_path =
+    if Filename.is_relative socket_path then
+      Filename.concat (Sys.getcwd ()) socket_path
+    else socket_path
+  in
+  let parent = Filename.dirname socket_path in
+  (match Unix.mkdir parent 0o700 with
+  | () -> ()
+  | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  | exception Unix.Unix_error (err, _, _) ->
+      raise (Unix.Unix_error (err, "mkdir", parent)));
+  let parent_stats = Unix.stat parent in
+  if
+    parent_stats.Unix.st_kind <> Unix.S_DIR
+    || (parent_stats.Unix.st_uid <> 0
+       && parent_stats.Unix.st_uid <> Unix.geteuid ())
+    || (parent_stats.Unix.st_perm land 0o022 <> 0
+       && parent_stats.Unix.st_perm land 0o1000 = 0)
+  then
+    failwith
+      "socket parent must be owned by the user or root and prevent other users from replacing socket entries";
+  ignore (prepare_shared_daemon_socket_directory ());
+  let physical_path = protected_socket_path socket_path in
+  let lock =
+    acquire_removable_startup_lock
+      (with_extension physical_path "lock")
+  in
+  (* bind failure: only the startup lock file is removed
+     (remove_on_drop); a live daemon's rendezvous/physical
+     socket must survive a failed second bind *)
+  let bound = ref false in
+  let cleanup_on_error () =
+    if !bound then (try Unix.unlink physical_path with _ -> ());
+    (match Unix.lockf lock.lock_fd Unix.F_TLOCK 0 with
+    | () ->
+        if lock_file_matches_path lock.lock_fd lock.lock_path
+        then (try Unix.unlink lock.lock_path with _ -> ())
+    | exception Unix.Unix_error _ -> ());
+    (try Unix.close lock.lock_fd with _ -> ())
+  in
+  try
+    prepare_control_socket_path socket_path;
+    prepare_control_socket_path physical_path;
+    let sock = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+    Unix.bind sock (Unix.ADDR_UNIX physical_path);
+    bound := true;
+    Unix.chmod physical_path 0o600;
+    Unix.listen sock 16;
+    Unix.symlink physical_path socket_path;
+    Unix.lockf lock.lock_fd Unix.F_ULOCK 0;
+    ( sock,
+      fun () ->
+        daemon_socket_guard_drop ~rendezvous_path:socket_path
+          ~physical_path lock )
+  with exn ->
+    cleanup_on_error ();
+    raise exn
+
 let run_unix_socket_with_factory make_handler path : unit =
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
-  (try Unix.unlink path with Unix.Unix_error _ -> ());
-  let dir = Filename.dirname path in
-  (try Unix.mkdir dir 0o700 with Unix.Unix_error _ -> ());
-  let sock = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
-  Unix.bind sock (Unix.ADDR_UNIX path);
-  (try Unix.chmod path 0o600 with Unix.Unix_error _ -> ());
-  Unix.listen sock 16;
+  let sock, guard_drop = bind_private_daemon_socket path in
+  (* graceful SIGTERM/SIGINT shutdown: guard cleanup, exit 0
+     (oracle app-server --listen unix://) *)
+  let shutdown _ =
+    guard_drop ();
+    exit 0
+  in
+  Sys.set_signal Sys.sigterm (Sys.Signal_handle shutdown);
+  Sys.set_signal Sys.sigint (Sys.Signal_handle shutdown);
   let rec accept_loop () =
-    let client, _ = Unix.accept sock in
-    let ic = Unix.in_channel_of_descr client in
-    let oc = Unix.out_channel_of_descr client in
-    (try run_websocket_connection (make_handler ()) ic oc with _ -> ());
-    (try close_out oc with _ -> ());
-    accept_loop ()
+    match Unix.accept sock with
+    | client, _ ->
+        let ic = Unix.in_channel_of_descr client in
+        let oc = Unix.out_channel_of_descr client in
+        (try run_websocket_connection (make_handler ()) ic oc
+         with _ -> ());
+        (try close_out oc with _ -> ());
+        accept_loop ()
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> accept_loop ()
   in
   accept_loop ()
 
@@ -615,9 +1014,14 @@ let run_with_factory make_handler = function
       run_stdio (make_handler ());
       Ok ()
   | Off -> Ok ()
-  | Unix_socket path ->
-      run_unix_socket_with_factory make_handler path;
-      Ok ()
+  | Unix_socket path -> (
+      try
+        run_unix_socket_with_factory make_handler path;
+        Ok ()
+      with
+      | Failure message -> Error message
+      | Unix.Unix_error (err, _, _) ->
+          Error (Unix.error_message err))
   | Web_socket (ip, port) ->
       run_websocket_with_factory make_handler ip port
 
@@ -626,9 +1030,14 @@ let run handler = function
       run_stdio handler;
       Ok ()
   | Off -> Ok ()
-  | Unix_socket path ->
-      run_unix_socket handler path;
-      Ok ()
+  | Unix_socket path -> (
+      try
+        run_unix_socket handler path;
+        Ok ()
+      with
+      | Failure message -> Error message
+      | Unix.Unix_error (err, _, _) ->
+          Error (Unix.error_message err))
   | Web_socket (ip, port) -> run_websocket handler ip port
 
 (* ---------- zstd compression negotiation (deep round) ----------

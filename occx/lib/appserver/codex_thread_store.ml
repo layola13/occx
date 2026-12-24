@@ -56,7 +56,12 @@ type goal = {
   updated_at : int;
 }
 
-type queued = { queue_id : string; input : J.t; mutable position : int }
+type queued = {
+  queue_id : string;
+  input : J.t;
+  client_user_message_id : string;
+  mutable position : int;
+}
 
 type thread = {
   id : string;

@@ -1280,9 +1280,9 @@ let manual_update_request daemon =
   let connect () =
     let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
     Unix.setsockopt_float fd Unix.SO_RCVTIMEO 30.0;
-    match Unix.connect fd (Unix.ADDR_UNIX socket) with
-    | () -> Some fd
-    | exception Unix.Unix_error _ ->
+    match Codex_transport.connect_unix fd socket with
+    | Ok () -> Some fd
+    | Error _ ->
         Unix.close fd;
         None
   in
@@ -1328,12 +1328,14 @@ let manual_update_request daemon =
         error_outcome "daemon updater disconnected before responding"
       else outcome_of_response response
   | None ->
-      if not (manual_update_supported daemon) then
-        update_unsupported daemon
-      else
-        (* start a one-shot updater worker from this exe and
-           wait for its manual socket (30s) *)
-        with_operation_lock daemon (fun () ->
+      (* manual_update::request: connect failure takes the
+         operation lock before the supported check, so even
+         the unsupported arm leaves daemon.lock (oracle
+         fresh-home side effect, fix round 12) *)
+      with_operation_lock daemon (fun () ->
+          if not (manual_update_supported daemon) then
+            update_unsupported daemon
+          else
             match load_settings ~codex_home:daemon.codex_home with
             | Error message -> error_outcome message
             | Ok settings ->

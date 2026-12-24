@@ -3818,3 +3818,135 @@ wire semantics):
   permit/recovery/shared recheck (535/536/538), bespoke
   abort core path (80), rollout core lines ownership
   (40/595); sqrequest companion beside binary.
+
+## Differential fix round 12 (T8) / pass 13 acceptance
+
+- Daemon protected socket (new 640, fixed): advertised
+  `$CODEX_HOME/app-server-control/app-server-control.sock`
+  is now a rendezvous symlink to the physical socket
+  `/tmp/codex-daemon-<euid>/<sha256(canonical rendezvous
+  path)>` (shared dir exactly 0700 user-owned, physical
+  socket 0600, removable `<hash>.lock` startup lock,
+  prepare semantics: in-use / dangling own symlink / stale
+  socket / non-socket wording, guard drop removes
+  rendezvous only if it still points at the physical
+  socket).  Unix app-server entry also takes
+  `app-server-startup.lock` (parent repaired to 0700,
+  lock file retained after shutdown) and SIGTERM/SIGINT
+  guard cleanup exits 0.  Client connect retries the
+  canonicalized physical path on ENAMETOOLONG and reports
+  the canonicalize error (ENOENT) instead of
+  `File name too long`, fixing long-CODEX_HOME daemon
+  version/stop probes.  Second bind against a live socket
+  refuses without deleting the live rendezvous/physical.
+- Daemon four-arm supply (new 641/642, fixed in driver;
+  598 + daemon cluster stay 真不同 for bin dispatch):
+  fresh-home oracle file sets now match driver side
+  effects -- bootstrap/enable/disable leave
+  `daemon.lock` + `daemon.pid.lock` (enable also
+  `settings.json` formatted
+  `{\n  "remoteControlEnabled": true\n}`), update
+  unsupported leaves `daemon.lock` only.  Root causes:
+  pid reservation probe now opens `daemon.pid.lock` with
+  create(true) and explicitly unlocks (upstream
+  reservation_lock_is_active), and manual-update connect
+  failure takes the operation lock before the supported
+  check.  Blake3 executable identity rewritten from boxed
+  Int32 to native-int masked arithmetic; empty digest and
+  incremental equivalence selftest-verified, daemon start
+  no longer stalls before pid publication hashing the
+  managed binary.  Bin re-probe: version/stop byte-match
+  oracle incl. stop pid.lock side effect;
+  bootstrap/update/enable-remote-control/
+  disable-remote-control still fall through root dispatch
+  to the control-socket connect error.
+- Thread inner (new 643, fixed; residual 646 真不同):
+  ephemeral gates with per-surface wording for goal
+  set/get/clear, queue add/list/update/delete/reorder/
+  start, section/move, turns/list, read includeTurns;
+  goal/clear notifies only when cleared=true.  Queue wire
+  is QueuedSubmission {id,input,clientUserMessageId}
+  (text input normalized with text_elements), list
+  cursor/limit pagination + invalid-cursor wording,
+  update/delete/reorder semantics, queue/changed after
+  mutations.  Section move validation order (id parse,
+  empty sectionId, beforeThreadId requires section,
+  before-id parse) + section/changed after response.
+  Settings update: id parse, permissions/sandboxPolicy
+  conflict wording, empty override = {} with no
+  notification, otherwise full ThreadSettings snapshot
+  after response (builtin :read-only/:workspace/
+  :danger-full-access sandbox mapping).  Timeline/items
+  list: archived wording, -32601 unsupported for
+  ephemeral/unmaterialized/legacy, timeline cursor
+  invalid/other-thread wording, materialized entries with
+  activeRealtimeSessionAtPageStart.  Residuals: queue/add
+  on an idle thread does not yet auto-dequeue/start a
+  turn, timeline item position is turn-ordinal-based
+  rather than exact rollout ordinal, named permission
+  profile resolution beyond builtins needs config supply
+  (646).
+- Schema bundle/TS (new 644, fixed; 36/37/319/321/329/593
+  stay 真不同 for bundle definition-set + source-new
+  drift): ApprovalsReviewer custom schema includes
+  `guardian_subagent` in JSON enum and TS union plus the
+  legacy-compatibility description sentence; flatten-map
+  `additionalProperties` (AnalyticsConfig/Config true)
+  merges through struct/enum-arm flatten in both JSON
+  renderers; WebSearchLocation/WebSearchToolConfig
+  deny-unknown table data corrected
+  (additionalProperties:false); LoginAccountParams/
+  Response arm+tag titles carry `v2::`
+  (ApiKeyv2::LoginAccountParams); v2 GitInfo.branch twin
+  doc removed; notification-payload TS plain
+  #[ts(optional)] strips `| null`
+  (threadName?: string).  Bin-generated counts vs oracle
+  alpha.9: JSON oracle 318 / occx 333, identical
+  232 -> 233, common diff 83 -> 82, oracle-only 3,
+  occx-only 18; TS oracle 748 / occx 810, identical
+  617 -> 620, common diff 100 -> 97, oracle-only 31,
+  occx-only 93.  Remaining diff mostly source-new
+  fields/enums/descriptions = drift, not forced back.
+- New residual 645 (真不同): fresh-home, no-config,
+  non-git thread/start defaults differ -- oracle model
+  `gpt-6.1-sol`, activePermissionProfile `:read-only`,
+  sandbox readOnly; occx model empty/null,
+  activePermissionProfile null, sandbox workspaceWrite.
+  Judged resolved config/catalog/trust defaults not
+  supplied into the appserver session (root/config
+  supply); not hard-coded in-partition.  Source-new
+  thread fields (attachedToThreadId,
+  daybreakProgramPropagationEnrolled, clientTurnId,
+  itemsRevision) remain drift.
+- Selftest: 196 -> 206 checks, 0 failures (schema
+  round12, protected socket layout/second-bind/guard,
+  connect_unix ENOENT, Blake3 incremental, ephemeral
+  gates incl. read/items, queue shape, settings
+  conflict/empty, timeline unsupported, daemon four-arm
+  file side effects).  Bin main.exe rebuilt in the
+  independent build dir; daemon arms and ephemeral
+  JSON-RPC script re-probed against oracle (settings/
+  section/queue/timeline/items/read responses SAME after
+  fixes; compact/shell/review notification tails are
+  core/network supply and probe-window polluted).
+  ococ overlap register-only; no replacement performed.
+- Verdicts: 一致 449 -> 454 (new 640-644 fixed same
+  round), 真不同 27 -> 29 (new residual 645/646; no
+  existing flips), 版本漂移 14, blocked-live 149,
+  total 639 -> 646.
+
+### Root-supply pending flips (coordinator, round 12 update)
+
+- Bin dispatch daemon bootstrap/update/enable-remote-control/
+  disable-remote-control to lifecycle driver (598 + daemon
+  cluster 32/416/417/420/421/424-427/432/437/439);
+  daemon pid-update-loop worker + update download/install
+  loop (32); resolved config/catalog/trust defaults into
+  appserver session for thread/start model/profile/sandbox
+  (645) and named permission-profile resolution (646);
+  core queue auto-start/goal continuation (646/539),
+  multi-agent live spawn graph attach (541), resume
+  permit/recovery/shared recheck (535/536/538), bespoke
+  abort core path (80), rollout core lines + exact
+  timeline/items ordinal ownership (40/595/646);
+  sqrequest companion beside binary.

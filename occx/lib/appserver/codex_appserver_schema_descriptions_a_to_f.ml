@@ -79,7 +79,7 @@ let table : (string * string) list =
     ("ApprovalPreset.id", "Stable identifier for the preset.");
     ("ApprovalPreset.label", "Display label shown in UIs.");
     ("ApprovalPreset.permission_profile", "Permission profile to apply.");
-    ("ApprovalsReviewer", "Configures who approval requests are routed to for review. Examples\ninclude sandbox escapes, blocked network access, MCP approval prompts, and\nARC escalations. Eligible OpenAI sessions default to `auto_review`. `user`\nrequests manual review. `auto_review` uses a carefully prompted subagent\nto gather relevant context and apply a risk-based decision framework before\napproving or denying the request.");
+    ("ApprovalsReviewer", "Configures who approval requests are routed to for review. Examples\ninclude sandbox escapes, blocked network access, MCP approval prompts, and\nARC escalations. Eligible OpenAI sessions default to `auto_review`. `user`\nrequests manual review. `auto_review` uses a carefully prompted subagent\nto gather relevant context and apply a risk-based decision framework before\napproving or denying the request. The legacy value `guardian_subagent` is accepted for compatibility.");
     ("AppsInstalledParams", "Read the committed installed connector runtime snapshot.");
     ("AppsInstalledParams.force_refresh", "When true and Apps are permitted, refresh and publish the hosted connector runtime tool\nsnapshot first.");
     ("AppsInstalledParams.thread_id", "Optional loaded thread id used to evaluate effective app configuration.");

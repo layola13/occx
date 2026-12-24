@@ -9,6 +9,11 @@
 
 module J = Codex_json
 
+(* codex_uds connect_stream: ENAMETOOLONG past sun_path
+   retries the canonicalized (rendezvous target) path; the
+   canonicalize error is reported for a missing socket *)
+let connect_unix = Codex_transport.connect_unix
+
 let base64_encode input =
   let alphabet =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -157,6 +162,7 @@ let os_error_wording = function
   | Unix.ENOENT -> "No such file or directory (os error 2)"
   | Unix.ECONNREFUSED -> "Connection refused (os error 111)"
   | Unix.EACCES -> "Permission denied (os error 13)"
+  | Unix.ENAMETOOLONG -> "File name too long (os error 36)"
   | err -> Unix.error_message err
 
 let parse_version_from_user_agent user_agent =
@@ -186,10 +192,10 @@ let probe ~cli_version socket : (string, probe_error) result =
     (try Unix.close fd with _ -> ());
     result
   in
-  match Unix.connect fd (Unix.ADDR_UNIX socket) with
-  | exception Unix.Unix_error (err, _, _) ->
+  match connect_unix fd socket with
+  | Error err ->
       finish (Error (Connect_failed (os_error_wording err)))
-  | () -> (
+  | Ok () -> (
       let key =
         base64_encode
           (String.init 16 (fun i -> Char.chr (0x41 + i)))
@@ -307,13 +313,13 @@ let control_rpc ~cli_version socket method_name params =
     (try Unix.close fd with _ -> ());
     result
   in
-  match Unix.connect fd (Unix.ADDR_UNIX socket) with
-  | exception Unix.Unix_error (err, _, _) ->
+  match connect_unix fd socket with
+  | Error err ->
       finish
         (Error
            (Printf.sprintf "failed to connect to %s\n\nCaused by:\n    %s"
               socket (os_error_wording err)))
-  | () -> (
+  | Ok () -> (
       let key =
         base64_encode
           (String.init 16 (fun i -> Char.chr (0x41 + i)))
@@ -459,10 +465,9 @@ let request_shutdown socket pid =
     (try Unix.close fd with _ -> ());
     result
   in
-  match Unix.connect fd (Unix.ADDR_UNIX socket) with
-  | exception Unix.Unix_error (err, _, _) ->
-      finish (Error (os_error_wording err))
-  | () ->
+  match connect_unix fd socket with
+  | Error err -> finish (Error (os_error_wording err))
+  | Ok () ->
       let key =
         base64_encode
           (String.init 16 (fun i -> Char.chr (0x41 + i)))

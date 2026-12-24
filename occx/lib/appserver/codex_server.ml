@@ -2277,6 +2277,21 @@ let run_entry ?ic ?oc (options : entry_options) : (unit, string) result =
   with
   | Error _ as e -> e
   | Ok transport -> (
+      (* unix transport: acquire app-server-startup.lock under
+         CODEX_HOME/app-server-control before session/sqlite
+         init and hold it for the process lifetime
+         (app-server/src/lib.rs unix_socket_startup_lock) *)
+      let startup_lock =
+        match transport with
+        | Unix_socket _ ->
+            Transport.acquire_app_server_startup_lock
+              (Transport.app_server_startup_lock_path
+                 options.codex_home)
+        | _ -> Ok Unix.stdin
+      in
+      match startup_lock with
+      | Error _ as e -> e
+      | Ok _startup_lock_fd -> (
       match make_session options with
       | Error _ as e -> e
       | Ok session -> (
@@ -2284,4 +2299,4 @@ let run_entry ?ic ?oc (options : entry_options) : (unit, string) result =
           | Stdio, Some ic, Some oc ->
               run_stdio session ic oc;
               Ok ()
-          | _ -> run_transport session transport))
+          | _ -> run_transport session transport)))

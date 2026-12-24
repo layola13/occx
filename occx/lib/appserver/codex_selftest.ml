@@ -2030,5 +2030,277 @@ for line in sys.stdin:
      J.find "nextCursor" a = Some J.Null
      && J.find "nextCursor" q = Some J.Null);
 
+
+  (* differential fix round 12: protected daemon socket,
+     schema residuals, thread inner ephemeral/queue/settings *)
+  check "schema round12 approvals/login/additionalProperties"
+    (contains10 "\"guardian_subagent\""
+       (read10 (Filename.concat schema_dir "ClientRequest.json"))
+     && contains10 "\"guardian_subagent\""
+          (read10
+             (Filename.concat (schema_dir ^ "-ts")
+                "v2/ApprovalsReviewer.ts"))
+     && contains10 "ApiKeyv2::LoginAccountParams"
+          (read10
+             (Filename.concat schema_dir "v2/LoginAccountParams.json"))
+     && contains10 "\"additionalProperties\": true"
+          (read10
+             (Filename.concat schema_dir "v2/ConfigReadResponse.json"))
+     && contains10 "\"additionalProperties\": false"
+          (read10
+             (Filename.concat schema_dir "v2/ConfigReadResponse.json"))
+     && not
+          (contains10 "Current branch name"
+             (read10
+                (Filename.concat schema_dir
+                   "v2/ThreadReadResponse.json"))));
+  check "schema round12 thread name optional strips null"
+    (contains10 "threadName?: string"
+       (read10
+          (Filename.concat (schema_dir ^ "-ts")
+             "v2/ThreadNameUpdatedNotification.ts"))
+     && not
+          (contains10 "threadName?: string | null"
+             (read10
+                (Filename.concat (schema_dir ^ "-ts")
+                   "v2/ThreadNameUpdatedNotification.ts"))));
+  check "protected daemon socket layout and guard cleanup"
+    (let dir = Filename.concat test_home "protected12" in
+     (try Unix.mkdir dir 0o700 with Unix.Unix_error _ -> ());
+     let rendezvous =
+       Filename.concat dir "app-server-control.sock"
+     in
+     let physical = Transport.protected_socket_path rendezvous in
+     let lock = Transport.with_extension physical "lock" in
+     let sock, guard_drop =
+       Transport.bind_private_daemon_socket rendezvous
+     in
+     let layout_ok =
+       Unix.readlink rendezvous = physical
+       && (Unix.lstat physical).Unix.st_kind = Unix.S_SOCK
+       && (Unix.lstat physical).Unix.st_perm land 0o777 = 0o600
+       && Sys.file_exists lock
+     in
+     let second_refused =
+       match Transport.bind_private_daemon_socket rendezvous with
+       | _ -> false
+       | exception Failure message ->
+           contains10 "already in use" message
+           && Unix.readlink rendezvous = physical
+           && Sys.file_exists physical
+     in
+     guard_drop ();
+     Unix.close sock;
+     layout_ok && second_refused
+     && not (Sys.file_exists rendezvous)
+     && not (Sys.file_exists physical)
+     && not (Sys.file_exists lock));
+  check "connect_unix long missing path reports ENOENT"
+    (let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+     let long_path =
+       Filename.concat test_home
+         (String.make 140 'x' ^ "/app-server-control.sock")
+     in
+     let result = Transport.connect_unix fd long_path in
+     Unix.close fd;
+     result = Error Unix.ENOENT);
+  check "blake3 native-int incremental equivalence"
+    (let module Pid_backend =
+       Codex_appserver.Codex_appserver_daemon_pid_backend
+     in
+     let input = String.make 100000 'a' in
+     let hasher = Pid_backend.Blake3.create () in
+     Pid_backend.Blake3.update hasher (String.sub input 0 65536);
+     Pid_backend.Blake3.update hasher
+       (String.sub input 65536 (String.length input - 65536));
+     Pid_backend.Blake3.finalize hasher
+     = Pid_backend.Blake3.hash_string input);
+  let ephemeral_id =
+    let r =
+      result11 200
+        {|{"id":200,"method":"thread/start","params":{"ephemeral":true}}|}
+    in
+    match J.find "thread" r with
+    | Some thread ->
+        Option.value (J.string_field "id" thread) ~default:""
+    | None -> ""
+  in
+  check "ephemeral goal queue section turns gates"
+    (ephemeral_id <> ""
+     && J.string_field "message"
+          (error11 201
+             (Printf.sprintf
+                {|{"id":201,"method":"thread/goal/get","params":{"threadId":"%s"}}|}
+                ephemeral_id))
+        = Some
+            (Printf.sprintf
+               "ephemeral thread does not support goals: %s"
+               ephemeral_id)
+     && J.string_field "message"
+          (error11 202
+             (Printf.sprintf
+                {|{"id":202,"method":"thread/queue/list","params":{"threadId":"%s"}}|}
+                ephemeral_id))
+        = Some
+            (Printf.sprintf
+               "ephemeral thread does not support queued \
+                submissions: %s"
+               ephemeral_id)
+     && J.string_field "message"
+          (error11 203
+             (Printf.sprintf
+                {|{"id":203,"method":"thread/section/move","params":{"threadId":"%s","sectionId":null}}|}
+                ephemeral_id))
+        = Some
+            (Printf.sprintf
+               "ephemeral thread does not support section moves: %s"
+               ephemeral_id)
+     && J.string_field "message"
+          (error11 204
+             (Printf.sprintf
+                {|{"id":204,"method":"thread/turns/list","params":{"threadId":"%s"}}|}
+                ephemeral_id))
+        = Some "ephemeral threads do not support thread/turns/list"
+     && J.string_field "message"
+          (error11 205
+             (Printf.sprintf
+                {|{"id":205,"method":"thread/read","params":{"threadId":"%s","includeTurns":true}}|}
+                ephemeral_id))
+        = Some "ephemeral threads do not support includeTurns"
+     && (let e =
+           error11 206
+             (Printf.sprintf
+                {|{"id":206,"method":"thread/items/list","params":{"threadId":"%s"}}|}
+                ephemeral_id)
+         in
+         J.find "code" e = Some (J.Number "-32601")
+         && J.string_field "message" e
+            = Some "thread/items/list is not supported yet"));
+  check "queue submission shape update delete"
+    (let added =
+       result11 210
+         (Printf.sprintf
+            {|{"id":210,"method":"thread/queue/add","params":{"threadId":"%s","input":[{"type":"text","text":"hi"}],"clientUserMessageId":"cm-1"}}|}
+            tid11)
+     in
+     let submission =
+       Option.value (J.find "queuedSubmission" added) ~default:J.Null
+     in
+     let qid =
+       Option.value (J.string_field "id" submission) ~default:""
+     in
+     let listed =
+       result11 211
+         (Printf.sprintf
+            {|{"id":211,"method":"thread/queue/list","params":{"threadId":"%s"}}|}
+            tid11)
+     in
+     let updated =
+       result11 212
+         (Printf.sprintf
+            {|{"id":212,"method":"thread/queue/update","params":{"threadId":"%s","queuedSubmissionId":"%s","input":[{"type":"text","text":"bye"}]}}|}
+            tid11 qid)
+     in
+     let deleted =
+       result11 213
+         (Printf.sprintf
+            {|{"id":213,"method":"thread/queue/delete","params":{"threadId":"%s","queuedSubmissionId":"%s"}}|}
+            tid11 qid)
+     in
+     let deleted_again =
+       result11 214
+         (Printf.sprintf
+            {|{"id":214,"method":"thread/queue/delete","params":{"threadId":"%s","queuedSubmissionId":"%s"}}|}
+            tid11 qid)
+     in
+     qid <> ""
+     && J.string_field "clientUserMessageId" submission = Some "cm-1"
+     && (match J.find "data" listed with
+         | Some (J.Array [ item ]) ->
+             J.string_field "id" item = Some qid
+         | _ -> false)
+     && (match J.find "queuedSubmission" updated with
+         | Some item -> J.string_field "id" item = Some qid
+         | None -> false)
+     && J.find "deleted" deleted = Some (J.Bool true)
+     && J.find "deleted" deleted_again = Some (J.Bool false));
+  check "settings update conflict and empty override"
+    (J.string_field "message"
+       (error11 220
+          (Printf.sprintf
+             {|{"id":220,"method":"thread/settings/update","params":{"threadId":"%s","permissions":":read-only","sandboxPolicy":{"type":"readOnly"}}}|}
+             tid11))
+     = Some "`permissions` cannot be combined with `sandboxPolicy`"
+     && result11 221
+          (Printf.sprintf
+             {|{"id":221,"method":"thread/settings/update","params":{"threadId":"%s"}}|}
+             tid11)
+        = J.Object []);
+  check "timeline unsupported and invalid cursor wording"
+    (let e =
+       error11 230
+         (Printf.sprintf
+            {|{"id":230,"method":"thread/timeline/list","params":{"threadId":"%s"}}|}
+            ephemeral_id)
+     in
+     J.find "code" e = Some (J.Number "-32601")
+     && J.string_field "message" e
+        = Some "thread/timeline/list is not supported yet");
+
+
+  check "daemon four-arm file side effects"
+    (let fresh name =
+       let home = Filename.concat test_home name in
+       (try Unix.mkdir home 0o700 with Unix.Unix_error _ -> ());
+       home
+     in
+     let state home = Filename.concat home "app-server-daemon" in
+     let exists home file =
+       Sys.file_exists (Filename.concat (state home) file)
+     in
+     let bootstrap_home = fresh "daemon-bootstrap12" in
+     let bootstrap =
+       Daemon_driver.run_command ~codex_home:bootstrap_home
+         ~cli_version:"0.0.0-p0" Daemon_driver.Bootstrap
+     in
+     let update_home = fresh "daemon-update12" in
+     let update =
+       Daemon_driver.run_command ~codex_home:update_home
+         ~cli_version:"0.0.0-p0" Daemon_driver.Update
+     in
+     let remote_home = fresh "daemon-remote12" in
+     let enable =
+       Daemon_driver.run_command ~codex_home:remote_home
+         ~cli_version:"0.0.0-p0" Daemon_driver.Enable_remote_control
+     in
+     let settings_after_enable =
+       read10 (Filename.concat (state remote_home) "settings.json")
+     in
+     let disable =
+       Daemon_driver.run_command ~codex_home:remote_home
+         ~cli_version:"0.0.0-p0" Daemon_driver.Disable_remote_control
+     in
+     let disable_again =
+       Daemon_driver.run_command ~codex_home:remote_home
+         ~cli_version:"0.0.0-p0" Daemon_driver.Disable_remote_control
+     in
+     bootstrap.exit_code = 1
+     && exists bootstrap_home "daemon.lock"
+     && exists bootstrap_home "daemon.pid.lock"
+     && update.exit_code = 0
+     && contains10 "\"status\":\"unsupported\"" update.stdout
+     && exists update_home "daemon.lock"
+     && not (exists update_home "daemon.pid.lock")
+     && enable.exit_code = 0
+     && exists remote_home "daemon.lock"
+     && exists remote_home "daemon.pid.lock"
+     && settings_after_enable
+        = "{\n  \"remoteControlEnabled\": true\n}"
+     && disable.exit_code = 0
+     && contains10 "\"status\":\"disabled\"" disable.stdout
+     && disable_again.exit_code = 0
+     && contains10 "\"status\":\"alreadyDisabled\""
+          disable_again.stdout);
+
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

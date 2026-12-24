@@ -129,6 +129,19 @@ let with_thread_missing ctx id params missing f =
       | Some thread -> f thread
       | None -> invalid id (missing thread_id))
 
+(* Ephemeral gates (fix round 12, oracle fresh-home probes):
+   goal/queue/section arms reject ephemeral threads with
+   per-surface wording before any other validation beyond
+   the id parse; turns/list has its own plural wording. *)
+let ephemeral_goal_error thread =
+  Printf.sprintf "ephemeral thread does not support goals: %s"
+    thread.Store.id
+
+let ephemeral_queue_error thread =
+  Printf.sprintf
+    "ephemeral thread does not support queued submissions: %s"
+    thread.Store.id
+
 (* ThreadId::from_string (uuid crate) rejection wording for the
    arms that parse the id before any store lookup
    (thread/unsubscribe, thread/metadata/update,
@@ -1685,6 +1698,9 @@ let dispatch ctx id wire raw_params =
           end)
   | "thread/goal/set" ->
       with_thread ctx id params (fun thread ->
+          if thread.Store.ephemeral then
+            invalid id (ephemeral_goal_error thread)
+          else
           (* thread_goal_set_inner + GoalSetRequest: objective /
              status / tokenBudget are Keep-or-Set updates against
              the existing goal (tokenBudget is double-option:
@@ -1693,7 +1709,7 @@ let dispatch ctx id wire raw_params =
           let objective =
             Option.map String.trim (str_field params "objective")
           in
-          match objective with
+          (match objective with
           | Some "" -> invalid id "goal objective must not be empty"
           | Some value
             when (let chars = ref 0 in
@@ -1771,9 +1787,12 @@ let dispatch ctx id wire raw_params =
                        ("threadId", J.String thread.Store.id);
                        ( "goal",
                          Store.goal_json thread.Store.id goal );
-                     ]))
+                     ])))
   | "thread/goal/get" ->
       with_thread ctx id params (fun thread ->
+          if thread.Store.ephemeral then
+            invalid id (ephemeral_goal_error thread)
+          else
           ok id
             (J.Object
                [
@@ -1784,78 +1803,275 @@ let dispatch ctx id wire raw_params =
                ]))
   | "thread/goal/clear" ->
       with_thread ctx id params (fun thread ->
-          let cleared = thread.Store.goal <> None in
-          thread.Store.goal <- None;
-          ok id (J.Object [ ("cleared", J.Bool cleared) ])
-          @ ctx.notify "thread/goal/cleared"
-              (J.Object [ ("threadId", J.String thread.Store.id) ]))
-  | "thread/queue/add" ->
-      with_thread ctx id params (fun thread ->
-          let item : Store.queued =
-            {
-              queue_id = Store.fresh_id ctx.store "queue";
-              input =
-                Option.value (J.find "input" params) ~default:(J.Array []);
-              position = List.length thread.Store.queue;
-            }
-          in
-          thread.Store.queue <- thread.Store.queue @ [ item ];
-          ok id (J.Object [ ("queueId", J.String item.Store.queue_id) ]))
-  | "thread/queue/list" ->
-      with_thread ctx id params (fun thread ->
-          ok id
-            (J.Object
-               [
-                 ( "data",
-                   J.Array
-                     (List.map
-                        (fun (q : Store.queued) ->
-                          J.Object
-                            [
-                              ("id", J.String q.Store.queue_id);
-                              ("input", q.Store.input);
-                              ("position", J.int q.Store.position);
-                            ])
-                        thread.Store.queue) );
-                 ("nextCursor", J.Null);
-               ]))
-  | "thread/queue/delete" ->
-      with_thread ctx id params (fun thread ->
-          let qid = str_field params "queueId" in
-          thread.Store.queue <-
-            List.filter
-              (fun (q : Store.queued) -> Some q.Store.queue_id <> qid)
-              thread.Store.queue;
-          empty id)
-  | "thread/queue/update" | "thread/queue/reorder" ->
-      with_thread ctx id params (fun _ -> empty id)
-  | "thread/queue/start" ->
-      with_thread ctx id params (fun thread ->
-          match thread.Store.queue with
-          | [] -> invalid id "no queued input to start"
-          | item :: rest ->
-              thread.Store.queue <- rest;
-              let turn = Store.start_turn ctx.store thread item.Store.input in
-              ok id
-                (J.Object
-                   [
-                     ( "turn",
-                       Store.turn_json ~view:Store.Not_loaded
-                         ~started_at_override:None turn );
-                   ])
-              @ ctx.notify "thread/status/changed"
-                  (J.Object
-                     [
-                       ("threadId", J.String thread.Store.id);
-                       ("status", Store.thread_status_json thread);
-                     ])
-              @ ctx.notify "turn/started"
-                  (J.Object
-                     [
-                       ("threadId", J.String thread.Store.id);
-                       ( "turn",
-                         Store.turn_json ~view:Store.Not_loaded turn );
-                     ]))
+          if thread.Store.ephemeral then
+            invalid id (ephemeral_goal_error thread)
+          else
+            let cleared = thread.Store.goal <> None in
+            thread.Store.goal <- None;
+            ok id (J.Object [ ("cleared", J.Bool cleared) ])
+            @
+            if cleared then
+              ctx.notify "thread/goal/cleared"
+                (J.Object [ ("threadId", J.String thread.Store.id) ])
+            else [])
+  | "thread/queue/add" | "thread/queue/list"
+  | "thread/queue/update" | "thread/queue/delete"
+  | "thread/queue/reorder" | "thread/queue/start" -> (
+      (* thread_queue_processor require_thread: id parse, then
+         ephemeral gate, archived wording; QueuedSubmission
+         {id, input, clientUserMessageId} wire; queue/changed
+         after mutations (fix round 12 oracle probes) *)
+      let queue_changed thread =
+        ctx.notify "thread/queue/changed"
+          (J.Object [ ("threadId", J.String thread.Store.id) ])
+      in
+      let normalize_input input =
+        match input with
+        | J.Array items ->
+            J.Array
+              (List.map
+                 (fun item ->
+                   match item with
+                   | J.Object fields
+                     when J.string_field "type" item = Some "text"
+                          && List.assoc_opt "text_elements" fields
+                             = None ->
+                       J.Object
+                         (fields @ [ ("text_elements", J.Array []) ])
+                   | other -> other)
+                 items)
+        | other -> other
+      in
+      let submission_json (q : Store.queued) =
+        J.Object
+          [
+            ("id", J.String q.Store.queue_id);
+            ("input", q.Store.input);
+            ( "clientUserMessageId",
+              J.String q.Store.client_user_message_id );
+          ]
+      in
+      match str_field params "threadId" with
+      | None -> invalid id "missing field `threadId`"
+      | Some thread_id -> (
+          match thread_id_parse_error thread_id with
+          | Some message -> invalid id message
+          | None -> (
+              match Store.find ctx.store thread_id with
+              | None ->
+                  invalid id
+                    (Printf.sprintf "thread not found: %s" thread_id)
+              | Some thread when thread.Store.ephemeral ->
+                  invalid id (ephemeral_queue_error thread)
+              | Some thread when thread.Store.archived ->
+                  invalid id
+                    (Printf.sprintf
+                       "session %s is archived. Run `codex unarchive %s` to unarchive it first."
+                       thread_id thread_id)
+              | Some thread -> (
+                  match wire with
+                  | "thread/queue/add" ->
+                      let item : Store.queued =
+                        {
+                          queue_id =
+                            Store.fresh_id ctx.store "queue";
+                          input =
+                            normalize_input
+                              (Option.value (J.find "input" params)
+                                 ~default:(J.Array []));
+                          client_user_message_id =
+                            Option.value
+                              (str_field params
+                                 "clientUserMessageId")
+                              ~default:"";
+                          position = List.length thread.Store.queue;
+                        }
+                      in
+                      thread.Store.queue <-
+                        thread.Store.queue @ [ item ];
+                      ok id
+                        (J.Object
+                           [
+                             ( "queuedSubmission",
+                               submission_json item );
+                           ])
+                      @ queue_changed thread
+                  | "thread/queue/list" -> (
+                      let offset =
+                        match str_field params "cursor" with
+                        | None -> Ok 0
+                        | Some cursor -> (
+                            match int_of_string_opt cursor with
+                            | Some n when n >= 0 -> Ok n
+                            | _ ->
+                                Error
+                                  (Printf.sprintf
+                                     "invalid queue pagination cursor: invalid digit found in string"))
+                      in
+                      match offset with
+                      | Error message -> invalid id message
+                      | Ok offset ->
+                          let limit =
+                            Option.value (int_field params "limit")
+                              ~default:25
+                            |> max 1 |> min 100
+                          in
+                          let items =
+                            List.filteri
+                              (fun i _ -> i >= offset)
+                              thread.Store.queue
+                          in
+                          let page_items, next_cursor =
+                            if List.length items > limit then
+                              ( List.filteri
+                                  (fun i _ -> i < limit)
+                                  items,
+                                Some
+                                  (string_of_int (offset + limit))
+                              )
+                            else (items, None)
+                          in
+                          ok id
+                            (J.Object
+                               [
+                                 ( "data",
+                                   J.Array
+                                     (List.map submission_json
+                                        page_items) );
+                                 ( "nextCursor",
+                                   J.opt_string next_cursor );
+                               ]))
+                  | "thread/queue/update" -> (
+                      let qid =
+                        Option.value
+                          (str_field params "queuedSubmissionId")
+                          ~default:""
+                      in
+                      match
+                        List.find_opt
+                          (fun (q : Store.queued) ->
+                            q.Store.queue_id = qid)
+                          thread.Store.queue
+                      with
+                      | None ->
+                          invalid id
+                            (Printf.sprintf
+                               "queued submission not found: %s"
+                               qid)
+                      | Some item ->
+                          let item =
+                            {
+                              item with
+                              Store.input =
+                                normalize_input
+                                  (Option.value
+                                     (J.find "input" params)
+                                     ~default:item.Store.input);
+                            }
+                          in
+                          thread.Store.queue <-
+                            List.map
+                              (fun (q : Store.queued) ->
+                                if q.Store.queue_id = qid then item
+                                else q)
+                              thread.Store.queue;
+                          ok id
+                            (J.Object
+                               [
+                                 ( "queuedSubmission",
+                                   submission_json item );
+                               ])
+                          @ queue_changed thread)
+                  | "thread/queue/delete" ->
+                      let qid =
+                        str_field params "queuedSubmissionId"
+                      in
+                      let deleted =
+                        List.exists
+                          (fun (q : Store.queued) ->
+                            Some q.Store.queue_id = qid)
+                          thread.Store.queue
+                      in
+                      thread.Store.queue <-
+                        List.filter
+                          (fun (q : Store.queued) ->
+                            Some q.Store.queue_id <> qid)
+                          thread.Store.queue;
+                      ok id
+                        (J.Object [ ("deleted", J.Bool deleted) ])
+                      @ if deleted then queue_changed thread else []
+                  | "thread/queue/reorder" ->
+                      let ids =
+                        match J.find "queuedSubmissionIds" params with
+                        | Some (J.Array items) ->
+                            List.filter_map
+                              (function
+                                | J.String value -> Some value
+                                | _ -> None)
+                              items
+                        | _ -> []
+                      in
+                      let ordered =
+                        List.filter_map
+                          (fun qid ->
+                            List.find_opt
+                              (fun (q : Store.queued) ->
+                                q.Store.queue_id = qid)
+                              thread.Store.queue)
+                          ids
+                      in
+                      let rest =
+                        List.filter
+                          (fun (q : Store.queued) ->
+                            not
+                              (List.mem q.Store.queue_id ids))
+                          thread.Store.queue
+                      in
+                      thread.Store.queue <- ordered @ rest;
+                      List.iteri
+                        (fun i (q : Store.queued) ->
+                          q.Store.position <- i)
+                        thread.Store.queue;
+                      empty id @ queue_changed thread
+                  | _ (* thread/queue/start *) -> (
+                      match thread.Store.queue with
+                      | [] ->
+                          invalid id "no queued input to start"
+                      | item :: rest ->
+                          thread.Store.queue <- rest;
+                          let turn =
+                            Store.start_turn ctx.store thread
+                              item.Store.input
+                          in
+                          ok id
+                            (J.Object
+                               [
+                                 ( "turn",
+                                   Store.turn_json
+                                     ~view:Store.Not_loaded
+                                     ~started_at_override:None turn
+                                 );
+                               ])
+                          @ queue_changed thread
+                          @ ctx.notify "thread/status/changed"
+                              (J.Object
+                                 [
+                                   ( "threadId",
+                                     J.String thread.Store.id );
+                                   ( "status",
+                                     Store.thread_status_json thread
+                                   );
+                                 ])
+                          @ ctx.notify "turn/started"
+                              (J.Object
+                                 [
+                                   ( "threadId",
+                                     J.String thread.Store.id );
+                                   ( "turn",
+                                     Store.turn_json
+                                       ~view:Store.Not_loaded turn
+                                   );
+                                 ]))))))
   | "thread/metadata/update" -> (
       (* thread_metadata_update_response_inner order: id parse,
          project existence, at-least-one-field (explicit nulls
@@ -1999,20 +2215,232 @@ let dispatch ctx id wire raw_params =
       with_thread ctx id params (fun thread ->
           thread.Store.attachments <- [];
           empty id)
-  | "thread/section/move" ->
-      with_thread ctx id params (fun thread ->
-          thread.Store.section_id <- str_field params "sectionId";
-          empty id)
-  | "thread/settings/update" ->
-      with_thread ctx id params (fun thread ->
-          thread.Store.settings <- Some params;
-          ctx.notify "thread/settings/updated"
-            (J.Object
-               [
-                 ("threadId", J.String thread.Store.id);
-                 ("threadSettings", params);
-               ])
-          @ empty id)
+  | "thread/section/move" -> (
+      (* thread_section_move validation order: id parse,
+         sectionId empty, beforeThreadId requires section,
+         before id parse, then the core move (ephemeral /
+         missing wording, section/changed after response) *)
+      match str_field params "threadId" with
+      | None -> invalid id "missing field `threadId`"
+      | Some thread_id -> (
+          match thread_id_parse_error thread_id with
+          | Some message -> invalid id message
+          | None -> (
+              let section_id = str_field params "sectionId" in
+              let before_id = str_field params "beforeThreadId" in
+              match section_id with
+              | Some section when String.trim section = "" ->
+                  invalid id "sectionId must not be empty"
+              | None when before_id <> None ->
+                  invalid id
+                    "beforeThreadId requires a non-null sectionId"
+              | _ -> (
+                  match
+                    Option.bind before_id thread_id_parse_error
+                  with
+                  | Some message ->
+                      invalid id
+                        (String.concat ""
+                           [
+                             "invalid before thread id: ";
+                             String.sub message
+                               (String.length "invalid thread id: ")
+                               (String.length message
+                               - String.length "invalid thread id: ");
+                           ])
+                  | None -> (
+                      match Store.find ctx.store thread_id with
+                      | None ->
+                          invalid id
+                            (Printf.sprintf "thread not found: %s"
+                               thread_id)
+                      | Some thread when thread.Store.ephemeral ->
+                          invalid id
+                            (Printf.sprintf
+                               "ephemeral thread does not support section moves: %s"
+                               thread_id)
+                      | Some thread ->
+                          thread.Store.section_id <- section_id;
+                          empty id
+                          @ ctx.notify "thread/section/changed"
+                              (J.Object
+                                 [
+                                   ( "threadId",
+                                     J.String thread.Store.id );
+                                   ( "sectionId",
+                                     J.opt_string section_id );
+                                 ]))))))
+  | "thread/settings/update" -> (
+      (* thread_settings_update_inner: load (id parse, then
+         not-found), permissions/sandboxPolicy conflict, no
+         notification for an empty override set, otherwise
+         the full ThreadSettings snapshot after the response *)
+      match str_field params "threadId" with
+      | None -> invalid id "missing field `threadId`"
+      | Some thread_id -> (
+          match thread_id_parse_error thread_id with
+          | Some message -> invalid id message
+          | None -> (
+              match Store.find ctx.store thread_id with
+              | None ->
+                  invalid id
+                    (Printf.sprintf "thread not found: %s" thread_id)
+              | Some thread ->
+                  let present name =
+                    match J.find name params with
+                    | Some J.Null | None -> None
+                    | some -> some
+                  in
+                  if
+                    present "permissions" <> None
+                    && present "sandboxPolicy" <> None
+                  then
+                    invalid id
+                      "`permissions` cannot be combined with `sandboxPolicy`"
+                  else
+                    let override_fields =
+                      [
+                        "disabledPluginIds"; "cwd"; "environments";
+                        "approvalPolicy"; "approvalsReviewer";
+                        "sandboxPolicy"; "permissions"; "model";
+                        "serviceTier"; "effort"; "summary";
+                        "collaborationMode"; "personality";
+                      ]
+                    in
+                    let has_overrides =
+                      List.exists
+                        (fun name -> present name <> None)
+                        override_fields
+                    in
+                    if not has_overrides then empty id
+                    else begin
+                      (match str_field params "model" with
+                      | Some model -> thread.Store.model <- Some model
+                      | None -> ());
+                      (match present "approvalPolicy" with
+                      | Some policy ->
+                          thread.Store.approval_policy <- policy
+                      | None -> ());
+                      (match str_field params "approvalsReviewer" with
+                      | Some reviewer ->
+                          thread.Store.approvals_reviewer <- reviewer
+                      | None -> ());
+                      (match present "sandboxPolicy" with
+                      | Some policy ->
+                          thread.Store.sandbox_policy <- policy
+                      | None -> ());
+                      (match str_field params "cwd" with
+                      | Some cwd -> thread.Store.cwd <- cwd
+                      | None -> ());
+                      (match str_field params "permissions" with
+                      | Some ":read-only" ->
+                          thread.Store.sandbox_policy <-
+                            Store.sandbox_policy_of_mode "read-only"
+                      | Some ":workspace" ->
+                          thread.Store.sandbox_policy <-
+                            Store.sandbox_policy_of_mode
+                              "workspace-write"
+                      | Some ":danger-full-access" ->
+                          thread.Store.sandbox_policy <-
+                            Store.sandbox_policy_of_mode
+                              "danger-full-access"
+                      | _ -> ());
+                      let previous =
+                        match thread.Store.settings with
+                        | Some (J.Object fields) -> fields
+                        | _ -> []
+                      in
+                      let merged =
+                        List.fold_left
+                          (fun fields name ->
+                            match present name with
+                            | None -> fields
+                            | Some value ->
+                                (name, value)
+                                :: List.remove_assoc name fields)
+                          previous override_fields
+                      in
+                      thread.Store.settings <- Some (J.Object merged);
+                      let prev name =
+                        List.assoc_opt name merged
+                      in
+                      let prev_or name fallback =
+                        Option.value (prev name) ~default:fallback
+                      in
+                      let effort = prev_or "effort" J.Null in
+                      let collaboration =
+                        match prev "collaborationMode" with
+                        | Some (J.Object _ as mode) -> mode
+                        | _ ->
+                            J.Object
+                              [
+                                ("mode", J.String "default");
+                                ( "settings",
+                                  J.Object
+                                    [
+                                      ( "developer_instructions",
+                                        J.Null );
+                                      ( "model",
+                                        J.String
+                                          (Option.value
+                                             thread.Store.model
+                                             ~default:"") );
+                                      ("reasoning_effort", effort);
+                                    ] );
+                              ]
+                      in
+                      let active_profile =
+                        match str_field params "permissions" with
+                        | Some profile ->
+                            J.Object
+                              [
+                                ("id", J.String profile);
+                                ("extends", J.Null);
+                              ]
+                        | None ->
+                            prev_or "activePermissionProfile" J.Null
+                      in
+                      let settings =
+                        J.Object
+                          [
+                            ( "activePermissionProfile",
+                              active_profile );
+                            ( "approvalPolicy",
+                              thread.Store.approval_policy );
+                            ( "approvalsReviewer",
+                              J.String
+                                thread.Store.approvals_reviewer );
+                            ("collaborationMode", collaboration);
+                            ("cwd", J.String thread.Store.cwd);
+                            ( "disabledPluginIds",
+                              prev_or "disabledPluginIds" (J.Array []) );
+                            ("effort", effort);
+                            ( "model",
+                              J.String
+                                (Option.value thread.Store.model
+                                   ~default:"") );
+                            ( "modelProvider",
+                              J.String thread.Store.model_provider );
+                            ( "multiAgentMode",
+                              prev_or "multiAgentMode"
+                                (J.String "explicitRequestOnly") );
+                            ( "personality",
+                              prev_or "personality" J.Null );
+                            ( "sandboxPolicy",
+                              thread.Store.sandbox_policy );
+                            ( "serviceTier",
+                              prev_or "serviceTier" J.Null );
+                            ("summary", prev_or "summary" J.Null);
+                          ]
+                      in
+                      empty id
+                      @ ctx.notify "thread/settings/updated"
+                          (J.Object
+                             [
+                               ("threadId", J.String thread.Store.id);
+                               ("threadSettings", settings);
+                             ])
+                    end)))
   | "turn/settings/update" -> empty id
   | "thread/memoryMode/set" -> (
       (* thread_memory_mode_set_response_inner: id parses first,
@@ -2289,6 +2717,9 @@ let dispatch ctx id wire raw_params =
           let include_turns =
             bool_field params "includeTurns" = Some true
           in
+          if include_turns && thread.Store.ephemeral then
+            invalid id "ephemeral threads do not support includeTurns"
+          else
           (if include_turns && thread.Store.history_mode = "paginated"
            then
              ctx.notify "deprecationNotice"
@@ -2338,6 +2769,10 @@ let dispatch ctx id wire raw_params =
         (fun thread_id ->
           Printf.sprintf "no rollout found for thread id %s" thread_id)
         (fun thread ->
+          if thread.Store.ephemeral then
+            invalid id
+              "ephemeral threads do not support thread/turns/list"
+          else
           let view =
             match str_field params "itemsView" with
             | Some "full" -> Store.Full
@@ -2368,6 +2803,19 @@ let dispatch ctx id wire raw_params =
         (fun thread_id ->
           Printf.sprintf "no rollout found for thread id %s" thread_id)
         (fun thread ->
+          if
+            thread.Store.ephemeral
+            || thread.Store.history_mode <> "paginated"
+            || (match thread.Store.rollout_path with
+               | Some path -> not (Sys.file_exists path)
+               | None -> true)
+          then
+            [
+              respond_error id
+                (R.method_not_found
+                   "thread/items/list is not supported yet");
+            ]
+          else
           (* ThreadItemEntry { turnId, item, startedAtMs,
              completedAtMs } *)
           let items =
@@ -2647,9 +3095,113 @@ let dispatch ctx id wire raw_params =
                              ("thread", thread_json ctx thread);
                              ("itemsBackwardsCursor", J.Null);
                            ])))
-  | "thread/timeline/list" ->
-      with_thread ctx id params (fun _ ->
-          ok id (J.Object [ ("data", J.Array []); ("nextCursor", J.Null) ]))
+  | "thread/timeline/list" -> (
+      (* thread_timeline_list: id parse, then the paginated
+         store validate (unindexed/ephemeral/legacy ->
+         -32601 unsupported, archived wording), cursor
+         validation, entries in rollout order *)
+      match str_field params "threadId" with
+      | None -> invalid id "missing field `threadId`"
+      | Some thread_id -> (
+          match thread_id_parse_error thread_id with
+          | Some message -> invalid id message
+          | None -> (
+              match Store.find ctx.store thread_id with
+              | Some thread when thread.Store.archived ->
+                  invalid id
+                    (Printf.sprintf "thread %s is archived"
+                       thread_id)
+              | Some thread
+                when (not thread.Store.ephemeral)
+                     && thread.Store.history_mode = "paginated"
+                     && (match thread.Store.rollout_path with
+                        | Some path -> Sys.file_exists path
+                        | None -> false) -> (
+                  let cursor_error =
+                    match str_field params "cursor" with
+                    | None -> None
+                    | Some cursor -> (
+                        match J.parse cursor with
+                        | Ok json -> (
+                            match J.string_field "threadId" json with
+                            | Some owner when owner <> thread_id ->
+                                Some
+                                  "thread timeline cursor belongs to another thread"
+                            | _ -> None)
+                        | Error _ ->
+                            Some "invalid thread timeline cursor")
+                  in
+                  match cursor_error with
+                  | Some message -> invalid id message
+                  | None ->
+                      let limit =
+                        Option.value (int_field params "limit")
+                          ~default:50
+                        |> max 1 |> min 200
+                      in
+                      let entries =
+                        List.concat_map
+                          (fun (turn : Store.turn) ->
+                            let position =
+                              if turn.Store.ordinal >= 0 then
+                                turn.Store.ordinal
+                              else 0
+                            in
+                            J.Object
+                              [
+                                ("type", J.String "turnStarted");
+                                ("position", J.int position);
+                                ("turnId", J.String turn.Store.id);
+                                ( "startedAt",
+                                  match turn.Store.started_at with
+                                  | Some at -> J.int at
+                                  | None -> J.Null );
+                              ]
+                            :: List.mapi
+                                 (fun i item ->
+                                   J.Object
+                                     [
+                                       ("type", J.String "item");
+                                       ( "position",
+                                         J.int (position + 1 + i) );
+                                       ( "turnId",
+                                         J.String turn.Store.id );
+                                       ("item", item);
+                                     ])
+                                 turn.Store.items)
+                          thread.Store.turns
+                      in
+                      let page_entries, next_cursor =
+                        if List.length entries > limit then
+                          ( List.filteri
+                              (fun i _ -> i < limit)
+                              entries,
+                            Some
+                              (J.to_string
+                                 (J.Object
+                                    [
+                                      ( "threadId",
+                                        J.String thread_id );
+                                      ( "position",
+                                        J.int limit );
+                                    ])) )
+                        else (entries, None)
+                      in
+                      ok id
+                        (J.Object
+                           [
+                             ("data", J.Array page_entries);
+                             ( "nextCursor",
+                               J.opt_string next_cursor );
+                             ( "activeRealtimeSessionAtPageStart",
+                               J.Null );
+                           ]))
+              | _ ->
+                  [
+                    respond_error id
+                      (R.method_not_found
+                         "thread/timeline/list is not supported yet");
+                  ])))
   | "rollout/compress" ->
       (* Rollout compression trigger (rollout/compression.rs):
          plain .jsonl rolls to .jsonl.zst; without libzstd the

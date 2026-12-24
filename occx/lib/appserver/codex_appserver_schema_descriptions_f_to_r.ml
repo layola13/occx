@@ -102,7 +102,6 @@ let table : (string * string) list =
     ("GetWorkspaceMessagesResponse.feature_enabled", "Whether the workspace-message backend route is available for this client.");
     ("GetWorkspaceMessagesResponse.gateway", "Present only for enrolled gateway delivery; dismissal is local to CODEX_HOME.");
     ("GetWorkspaceMessagesResponse.messages", "Active workspace messages returned by the backend.");
-    ("GitInfo.branch", "Current branch name");
     ("GitInfo.commit_hash", "Current commit hash (SHA)");
     ("GitInfo.repository_url", "Repository URL (if available from remote)");
     ("GitRootDiscovery", "Shares outstanding metadata probes by cwd and bounds probes across directories.\nEntries survive caller cancellation but are not cached after filesystem work ends.");

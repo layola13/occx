@@ -314,6 +314,51 @@ rollout 40/595 core supply.  Selftest 184 -> 196 checks,
 Verdicts: 一致 447 -> 449, 真不同 27, 版本漂移 14,
 blocked-live 149, total 637 -> 639.
 
+Fix round 12 / pass 13 (see COVERAGE.md "Differential fix
+round 12"): daemon four-arm fresh-home oracle probes +
+driver side-effect selftest, protected unix socket layout,
+JSON-RPC ephemeral thread script vs oracle, schema bundle/TS
+regeneration through rebuilt bin.  New entries 640-644 fixed
+same round: protected rendezvous symlink -> physical
+/tmp/codex-daemon-<euid>/<sha256> socket 0600 + removable
+lock + guard cleanup + connect ENAMETOOLONG canonicalize
+retry/ENOENT wording (640); pid reservation probe creates
+daemon.pid.lock and manual-update unsupported takes the
+operation lock, so bootstrap/enable/disable leave
+daemon.lock+daemon.pid.lock(+settings.json) and update
+leaves daemon.lock only, matching oracle file sets (641);
+Blake3 executable identity native-int masked arithmetic,
+digest unchanged, no longer stalls daemon start pid
+publication on a ~54MB binary (642); thread inner ephemeral
+gates (goal/queue/section/turns/read includeTurns),
+QueuedSubmission shape + queue/changed, section validation
+order + section/changed, settings conflict/empty/full
+snapshot after response, timeline/items unsupported
+-32601 + cursor wording (643); schema ApprovalsReviewer
+guardian_subagent JSON/TS + legacy description, flatten-map
+additionalProperties merge, WebSearch deny-unknown,
+LoginAccount v2:: arm titles, GitInfo.branch twin doc,
+ThreadNameUpdatedNotification plain-optional null strip
+(644; bin-generated JSON identical 232 -> 233/318, TS
+617 -> 620/748).  New residual entries 645/646 stay 真不同:
+fresh-home thread/start resolved defaults (oracle model
+gpt-6.1-sol + :read-only profile/sandbox vs occx empty
+model + workspaceWrite; resolved config/catalog/trust not
+supplied to appserver session, root/config supply) and
+queue idle auto-start / timeline item ordinal exactness /
+settings named-profile resolution (core/config supply).
+No existing 真不同 flips: daemon bootstrap/update/
+enable/disable still fall through bin dispatch to connect
+error (598 + daemon cluster), schema bundle/TS drift
+residuals, thread 535/536/538/539/541 + bespoke 80 +
+rollout 40/595 core supply.  Selftest 196 -> 206 checks,
+0 failures; bin main.exe rebuilt in independent build dir
+and re-probed (daemon version/stop byte-match incl.
+pid.lock side effect; four arms root dispatch unchanged).
+Verdicts: 一致 449 -> 454, 真不同 27 -> 29 (new residual
+645/646; no existing flips), 版本漂移 14, blocked-live
+149, total 639 -> 646.
+
 ## True differences, density-sorted (clusters, not 96 independent bugs)
 
 1. **Thread/turn execution core unwired in bin** (entries 12,13,16-18,40,41,
@@ -1045,3 +1090,10 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 637 | experimentalFeature catalog registry | jsonrpc-bytes | 版本漂移 | E1-probe catalog/stage/display differ,source registry newer than alpha.9 |
 | 638 | schema internal tuple arms twin docs | file-compare | 一致 | E1-pass12 TS identical 606->617/748,JSON 232/318 39文件向oracle靠拢无回归 |
 | 639 | thread inner partial update validation | jsonrpc-bytes | 一致 | E1-fresh-home probe goal/unsubscribe/elicitation/bgTerminals/metadata/memoryMode fixed+selftest |
+| 640 | protected daemon socket rendezvous physical lock connect canonicalize | state-compare | 一致 | E1-oracle unix/daemon layout+selftest symlink/physical0600/lock/second-bind/guard/long-path ENOENT |
+| 641 | daemon four-arm lock settings file side effects | file-compare | 一致 | E1-oracle fresh-home bootstrap/update/enable/disable file sets+driver selftest; bin dispatch 598 |
+| 642 | daemon identity blake3 native-int digest speed | state-compare | 一致 | E1-empty digest+incremental equivalence selftest,daemon start pid publication no longer hash-stalled |
+| 643 | thread ephemeral gates queue section settings timeline items read | jsonrpc-bytes | 一致 | E1-oracle ephemeral script SAME responses+selftest goal/queue/section/turns/read/items/settings |
+| 644 | schema round12 approvals flatten deny login gitinfo optional | file-compare | 一致 | E1-bin generate JSON identical 232->233/318,TS 617->620/748,targeted defects fixed |
+| 645 | thread start resolved defaults model profile sandbox | jsonrpc-bytes | 真不同 | E1-fresh-home oracle gpt-6.1-sol+:read-only vs occx empty+workspaceWrite,root/config supply |
+| 646 | queue autostart timeline ordinal settings profile resolution | notification-order | 真不同 | E1-oracle queue/add idle auto-dequeue+turn,timeline rollout ordinal,core/config supply |

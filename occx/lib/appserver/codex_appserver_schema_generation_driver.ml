@@ -548,7 +548,16 @@ let capitalize_first text =
 
 (* schemars arm title: Variant + Type; tag property title adds
    the capitalized tag name *)
-let arm_title type_name variant = variant ^ type_name
+let arm_title type_name variant =
+  (* LoginAccountParams/LoginAccountResponse arms are titled
+     ApiKeyv2::LoginAccountParams in the oracle bundle: the
+     schemars title keeps the v2 module qualifier for these
+     two enums only (fix round 12 schema diff) *)
+  if
+    type_name = "LoginAccountParams"
+    || type_name = "LoginAccountResponse"
+  then variant ^ "v2::" ^ type_name
+  else variant ^ type_name
 
 (* schemars titles internally-tagged arms only for tag="type";
    other tags (kind/mode) are titled by export.rs
@@ -559,7 +568,7 @@ let internal_arm_title type_name variant tag =
   else []
 
 let tag_title type_name variant tag =
-  variant ^ type_name ^ capitalize_first tag
+  arm_title type_name variant ^ capitalize_first tag
 
 let with_type_description name schema =
   annotate ?description:(description_of name) schema
@@ -790,9 +799,20 @@ let merge_flatten_into_arm arm flat =
         | Some (J.Array items) -> items
         | _ -> []
       in
+      let flat_additional =
+        List.assoc_opt "additionalProperties" flat_fields
+      in
+      let additional_fields =
+        match flat_additional with
+        | Some value -> [ ("additionalProperties", value) ]
+        | None -> []
+      in
       let rest =
         List.filter
-          (fun (k, _) -> k <> "properties" && k <> "required")
+          (fun (k, _) ->
+            k <> "properties" && k <> "required"
+            && (flat_additional = None
+               || k <> "additionalProperties"))
           arm_fields
       in
       match
@@ -802,13 +822,13 @@ let merge_flatten_into_arm arm flat =
       with
       | Some any_of, _, _ ->
           J.Object
-            (rest
+            (rest @ additional_fields
             @ [ ("anyOf", any_of) ]
             @ [ ("properties", J.Object arm_properties) ]
             @ [ ("required", J.Array arm_required) ])
       | None, Some one_of, _ ->
           J.Object
-            (rest
+            (rest @ additional_fields
             @ [ ("oneOf", one_of) ]
             @ [ ("properties", J.Object arm_properties) ]
             @ [ ("required", J.Array arm_required) ])
@@ -819,7 +839,7 @@ let merge_flatten_into_arm arm flat =
             | _ -> []
           in
           J.Object
-            (rest
+            (rest @ additional_fields
             @ [
                 ( "properties",
                   J.Object (arm_properties @ flat_properties) );
@@ -828,7 +848,15 @@ let merge_flatten_into_arm arm flat =
             if arm_required @ flat_required = [] then []
             else
               [ ("required", J.Array (arm_required @ flat_required)) ])
-      | _ -> arm)
+      | _ -> (
+          match flat_additional with
+          | Some value ->
+              J.Object
+                (List.filter
+                   (fun (k, _) -> k <> "additionalProperties")
+                   arm_fields
+                @ [ ("additionalProperties", value) ])
+          | None -> arm))
   | _ -> arm
 
 (* internally-tagged tuple variant (serde tag + newtype struct
@@ -1049,6 +1077,15 @@ let rec schema_of_responses_def (def : Responses_table.type_def) : J.t =
                        acc_fields
                     @ [ ("oneOf", J.Array merged_arms) ])
               | _ -> (
+                  let flat_additional =
+                    List.assoc_opt "additionalProperties" flat_fields
+                  in
+                  let additional_fields =
+                    match flat_additional with
+                    | Some value ->
+                        [ ("additionalProperties", value) ]
+                    | None -> []
+                  in
                   match List.assoc_opt "properties" flat_fields with
                   | Some (J.Object flat_properties) ->
                       let own_properties =
@@ -1058,14 +1095,27 @@ let rec schema_of_responses_def (def : Responses_table.type_def) : J.t =
                       in
                       J.Object
                         (List.filter
-                           (fun (k, _) -> k <> "properties")
+                           (fun (k, _) ->
+                             k <> "properties"
+                             && (flat_additional = None
+                                || k <> "additionalProperties"))
                            acc_fields
+                        @ additional_fields
                         @ [
                             ( "properties",
                               J.Object (flat_properties @ own_properties)
                             );
                           ])
-                  | _ -> acc))
+                  | _ -> (
+                      match flat_additional with
+                      | Some value ->
+                          J.Object
+                            (List.filter
+                               (fun (k, _) ->
+                                 k <> "additionalProperties")
+                               acc_fields
+                            @ [ ("additionalProperties", value) ])
+                      | None -> acc)))
           | _ -> acc)
         base flatten_fields
   | Enum_def d ->
@@ -1092,7 +1142,15 @@ let rec schema_of_responses_def (def : Responses_table.type_def) : J.t =
                  J.Array
                    (List.map
                       (fun (v : variant) -> J.String v.v_wire)
-                      unit_variants) );
+                      unit_variants
+                   @
+                   (* ApprovalsReviewer custom JsonSchema /
+                      #[ts(type)] include the legacy alias
+                      (fix round 12); ordinary serde aliases
+                      stay out of schemars enums *)
+                   if d.name = "ApprovalsReviewer" then
+                     [ J.String "guardian_subagent" ]
+                   else []) );
                ("title", J.String d.name);
                ("type", J.String "string");
              ])
@@ -1477,6 +1535,15 @@ and schema_of_params_def (def : Params_table.type_def) : J.t =
                        acc_fields
                     @ [ ("oneOf", J.Array merged_arms) ])
               | _ -> (
+                  let flat_additional =
+                    List.assoc_opt "additionalProperties" flat_fields
+                  in
+                  let additional_fields =
+                    match flat_additional with
+                    | Some value ->
+                        [ ("additionalProperties", value) ]
+                    | None -> []
+                  in
                   match List.assoc_opt "properties" flat_fields with
                   | Some (J.Object flat_properties) ->
                       let own_properties =
@@ -1496,8 +1563,12 @@ and schema_of_params_def (def : Params_table.type_def) : J.t =
                       in
                       J.Object
                         (List.filter
-                           (fun (k, _) -> k <> "properties" && k <> "required")
+                           (fun (k, _) ->
+                             k <> "properties" && k <> "required"
+                             && (flat_additional = None
+                                || k <> "additionalProperties"))
                            acc_fields
+                        @ additional_fields
                         @ [
                             ( "properties",
                               J.Object (flat_properties @ own_properties)
@@ -1510,7 +1581,16 @@ and schema_of_params_def (def : Params_table.type_def) : J.t =
                             ( "required",
                               J.Array (flat_required @ own_required) );
                           ])
-                  | _ -> acc))
+                  | _ -> (
+                      match flat_additional with
+                      | Some value ->
+                          J.Object
+                            (List.filter
+                               (fun (k, _) ->
+                                 k <> "additionalProperties")
+                               acc_fields
+                            @ [ ("additionalProperties", value) ])
+                      | None -> acc)))
           | _ -> acc)
         base flatten_fields
   | Enum_def d ->
@@ -1532,7 +1612,15 @@ and schema_of_params_def (def : Params_table.type_def) : J.t =
                  J.Array
                    (List.map
                       (fun (v : variant) -> J.String v.v_wire)
-                      unit_variants) );
+                      unit_variants
+                   @
+                   (* ApprovalsReviewer custom JsonSchema /
+                      #[ts(type)] include the legacy alias
+                      (fix round 12); ordinary serde aliases
+                      stay out of schemars enums *)
+                   if d.name = "ApprovalsReviewer" then
+                     [ J.String "guardian_subagent" ]
+                   else []) );
                ("title", J.String d.name);
                ("type", J.String "string");
              ])
@@ -3847,6 +3935,11 @@ and ts_for_name name =
                                     fields)))))
               d.variants
           in
+          let arms =
+            if d.name = "ApprovalsReviewer" then
+              arms @ [ "\"guardian_subagent\"" ]
+            else arms
+          in
           Some
             (ts_type_doc d.name
             ^ Printf.sprintf "export type %s = %s;\n" d.name
@@ -3997,6 +4090,11 @@ and ts_for_name name =
                                 fields)))
                   d.variants
               in
+              let arms =
+                if d.name = "ApprovalsReviewer" then
+                  arms @ [ "\"guardian_subagent\"" ]
+                else arms
+              in
               Some
                 (ts_type_doc d.name
                 ^ Printf.sprintf "export type %s = %s;\n" d.name
@@ -4087,7 +4185,14 @@ and ts_for_name name =
                                   in
                                   match strip "Option<" with
                                   | Some inner ->
-                                      ts_of_rust inner ^ " | null"
+                                      if
+                                        optional
+                                        && not
+                                             (Codex_appserver_schema_ts_optional_fields
+                                              .mem_nullable
+                                                (name ^ "." ^ f.rust_name))
+                                      then ts_of_rust inner
+                                      else ts_of_rust inner ^ " | null"
                                   | None -> (
                                       match strip "Vec<" with
                                       | Some inner ->
