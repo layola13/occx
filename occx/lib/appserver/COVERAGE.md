@@ -4705,3 +4705,51 @@ wire semantics):
 - Selftest: 381 checks, 0 failures (12 new deepening10 pins);
   build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`
   (independent build dir and TMPDIR under ~/workspace/occx-tmp).
+
+### Completeness deepening round 11 (account/auth/rate-limit)
+
+- 18 formerly backend/long-tail-note Partial modules (3,437
+  upstream lines) now have behavioral transcription in
+  `codex_appserver_account_auth_rate_limit_semantics.ml`:
+  account_notifications, gateway_oauth_notifications,
+  bedrock_auth, account_processor submodules
+  (account_switching_policy, backend_client, bedrock_gov_cloud,
+  bedrock_setup, enterprise_login, gateway_oauth, gcp_setup,
+  organization_messages, rate_limit_resets, security_setup,
+  usage, voice_settings) and protocol v2/{account,bedrock,gcp}.
+  Account/login/session/rate-limit wire spellings, serde
+  defaults and skip-when-false, experimental gates, Debug
+  redaction, owner-generation notification gating (superseded
+  login success flips to failure, stale updates dropped),
+  switching-policy membership/plan/SKU table, GovCloud
+  official-endpoint region precedence (single-label rule) and
+  api-only + network-allow warning, Bedrock discover/setup
+  guard order and provider-write settings, GCP setup settings
+  order with ADC-object and gcloud-missing distinctions,
+  organization-message validation/dismissal/retry, reset-credit
+  guard order, outcome/type/status mapping and RFC3339
+  timestamps, provider-usage snapshot mapping, security-setup
+  precheck/recheck, voice option mapping, enterprise-login
+  cancel/configuration/commit admission, gateway OAuth status
+  reduction (Started > last Failed > NotReady > Succeeded),
+  device/browser pending selection and owner-bound cancel, plus
+  account login/auth-status/rate-limit identity and nudge
+  guard tables.  Live OAuth, backend HTTP, credential-store,
+  config-layer and filesystem backends remain pending.
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 18 of them
+  moved to deepening-round-11 behavioral notes; 133
+  backend/long-tail-note modules (22,496 upstream lines) remain.
+- Census verdicts: 1,803 -> 2,063 of 3,419 registered (650
+  consistent via selftest pins, 1,413 blocked with concrete
+  live-backend/platform reasons, 0 real differences); 260 new
+  this round (133 consistent, 127 blocked), clearing every
+  account, auth, rate-limit/reset-credit, workspace
+  routing/switching, gateway-OAuth, enterprise-login, Bedrock
+  gov-cloud/setup, GCP setup/account, account-notification,
+  switching-policy and thread-usage census entry in scope.  The
+  remaining 1,356 census entries stay verdict-less.
+- Selftest: 393 checks, 0 failures (12 new deepening11 pins);
+  build `TMPDIR=~/workspace/occx-tmp dune build -j 2
+  occx/lib/appserver/codex_selftest.exe` (independent build dir
+  under ~/workspace/occx-tmp).

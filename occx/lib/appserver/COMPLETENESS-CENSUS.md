@@ -116,15 +116,14 @@ Deepening round 8 (thread_processor, protocol common): the last
 modules 2 (12,197 lines) -> 0.
 
 - The 3,419 tests registered here have assertion class only;
-  deepening rounds 2-10 registered 1,803 verdicts in
-  `codex_appserver_census_verdict_registry.ml` (517 consistent via
-  selftest pins, 1,286 blocked with concrete live-backend/platform
-  reasons, 0 real differences; round 10 added 284: 85 consistent,
-  199 blocked, clearing plugin list/install/read/share/uninstall/
-  reconcile/runtime-auth/manifest-cache, marketplace add/remove/
-  upgrade, app list/read/installed, effective-plugin-change,
-  plugin-mcp-launch and codex-mcp plugin_config entries).  The
-  remaining 1,616 entries have no verdict yet.
+  deepening rounds 2-11 registered 2,063 verdicts in
+  `codex_appserver_census_verdict_registry.ml` (650 consistent via
+  selftest pins, 1,413 blocked with concrete live-backend/platform
+  reasons, 0 real differences; round 11 added 260: 133 consistent,
+  127 blocked, clearing account/auth, rate-limit/reset-credit,
+  workspace routing/switching, gateway-OAuth, enterprise-login,
+  Bedrock gov-cloud/setup and GCP entries).  The remaining 1,356
+  entries have no verdict yet.
 Deepening round 9 (remote-control transport, protocol v2 wire):
 12 backend/long-tail-note Partial modules (5,616 lines)
 transcribed in
@@ -142,5 +141,15 @@ plugin_config + agent_plugin_config), plus plugin guard tables;
 generic-note modules stay 0, all 300 inventory modules stay
 Partial, 151 backend/long-tail-note modules (25,933 lines)
 remain.
+Deepening round 11 (account/auth/rate-limit): 18 backend/
+long-tail-note Partial modules (3,437 lines) transcribed in
+`codex_appserver_account_auth_rate_limit_semantics.ml`
+(account/gateway notifications, bedrock auth, account-processor
+switching-policy/backend-client/gov-cloud/bedrock-setup/
+enterprise-login/gateway-oauth/gcp-setup/organization-messages/
+rate-limit-resets/security-setup/usage/voice-settings, protocol
+v2 account/bedrock/gcp); generic-note modules stay 0, all 300
+inventory modules stay Partial, 133 backend/long-tail-note
+modules (22,496 lines) remain.
 - Non-`.rs` upstream assets (fixtures/goldens/schemas) are out of
   this census; schema goldens remain tracked in DIFFERENTIAL-SCAN.

@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "1803"
+   check_eq "census verdicts registered" "2063"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 517 && V.blocked_count = 1286
+     (V.consistent_count = 650 && V.blocked_count = 1413
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -6962,6 +6962,239 @@ for line in sys.stdin:
         = Ok `Remote
      && P.marketplace_error_kind "PluginNotAvailable" = P.Invalid_request
      && P.marketplace_error_kind "Io" = P.Internal_error));
+
+
+  (* deepening round 11: account/auth/rate-limit Partial modules;
+     census verdicts clear account, auth, rate-limit, workspace
+     routing/switching, gateway/enterprise, bedrock and gcp entries *)
+  (let module A =
+     Codex_appserver.Codex_appserver_account_auth_rate_limit_semantics
+   in
+   check_eq "deepening11 modules transcribed" "18"
+     (string_of_int (List.length A.transcribed_modules));
+   check_eq "deepening11 upstream lines transcribed" "3437"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0 A.transcribed_modules));
+   check "account login wire defaults and gates"
+     (A.account_variant_fields "chatgpt"
+      = Some [ "email"; "planType"; "workspaceName" ]
+     && A.login_experimental_gate "chatgptAuthTokens"
+        = Some (Some "account/login/start.chatgptAuthTokens")
+     && A.login_experimental_gate "apiKey" = Some None
+     && A.serialize_login_chatgpt ~streamlined:false
+          ~hosted_success_page:false ~app_brand:None
+        = [ ("type", J.String "chatgpt") ]
+     && A.login_app_brand_default = "codex"
+     && A.bedrock_provider_default = "amazonBedrock"
+     && A.cancel_login_status_wire "NotFound" = Some "notFound"
+     && A.routing_override_wire "NoConstraint" = Some "NO_CONSTRAINT"
+     && A.routing_override_of_wire "us_cr" = Some "UsCr"
+     && A.account_update_reason_of_wire "future" = "Unknown"
+     && A.debug_redacted_fields "ChatgptAuthTokensRefreshResponse"
+        = [ "access_token" ]
+     && A.debug_shown_fields "GatewayOAuthPrompt" = [ "login_id" ]);
+   check "rate limit wire and snapshot mapping"
+     (A.rate_limits_params_serialize ~thread_id:None
+          ~supports_luna_reserve:false ~exclude_reset_credit_details:false
+        = []
+     && A.reset_type_of_wire "future" = "Unknown"
+     && A.reset_credit_status_of_wire "redeeming" = "Redeeming"
+     && A.consume_outcome_wire "AlreadyRedeemed"
+        = Some "alreadyRedeemed"
+     && A.rate_limit_window_used_percent 42.5 = 43
+     && A.rate_limit_window_used_percent (-42.5) = -43
+     && A.rate_limits_bucket_key None = "codex"
+     && A.rate_limits_legacy_index [ Some "other"; Some "codex" ] = 1
+     && A.rate_limits_route ~has_thread:true ~thread_usage_url:false
+          ~thread_first_party_auth:false ~latest_usage_url:true
+        = `Unavailable
+     && A.rate_limits_luna_route ~supports_luna_reserve:true
+          ~is_chatgpt:true ~is_fedramp:false
+     && not
+          (A.rate_limits_identity_matches ~is_fedramp:false
+             ~response_account_id:(Some "a") ~active_account_id:(Some "a")
+             ~response_user_id:None ~active_user_id:(Some "u")));
+   check "account notification owner gate"
+     (A.account_notification_decision ~kind:`Login_completed
+          ~success:true ~error:None ~owner_generation:1
+          ~current_generation:2
+      = A.Deliver_login_completed
+          (false, Some "account changed before sign-in completed")
+     && A.account_notification_decision ~kind:`Updated ~success:true
+          ~error:None ~owner_generation:1 ~current_generation:2
+        = A.Drop_updated
+     && A.account_notification_decision ~kind:`Updated ~success:true
+          ~error:None ~owner_generation:2 ~current_generation:2
+        = A.Deliver_updated
+     && A.account_notification_envelope None = `Broadcast);
+   check "account switching policy"
+     (let member id plan =
+        { A.id; plan; is_deactivated = false; is_government = false;
+          self_serve_business_switching = None;
+          enable_account_switching = None }
+      in
+      A.allows_account_switching (member "a" (`Known "plus"))
+      && not (A.allows_account_switching (member "a" `None))
+      && A.allows_account_switching (member "a" (`Unknown_sku "k12"))
+      && not (A.allows_account_switching (member "a" (`Unknown_sku "")))
+      && A.check_account_switch_policy ~inventory_complete:false
+           ~memberships:[ member "a" (`Known "plus") ]
+           ~selected:(Some "a")
+         = Error
+             ( A.Invalid_request,
+               "Your workspace does not allow adding or switching \
+                accounts" )
+      && A.selected_commercial_workspace
+           ~memberships:[ member "a" (`Known "plus") ]
+           ~selected:(Some "missing")
+         = Error
+             (A.Invalid_request, "The selected workspace is unavailable"));
+   check "provider usage and reset credits"
+     (A.usage_missing_spend ~gateway_enrolled:true ~provider_id:"gateway"
+      = Error
+          ( A.Invalid_request,
+            "usage is unavailable for model provider `gateway`" )
+     && A.usage_missing_spend ~gateway_enrolled:false ~provider_id:"x"
+        = Error
+            (A.Internal_error, "Gateway usage request failed (HTTP 404)")
+     && A.reset_consume_guard ~idempotency_key:"" ~credit_id:None
+          ~has_auth:true ~uses_codex_backend:true
+        = Error (A.Invalid_request, "idempotencyKey must not be empty")
+     && A.reset_consume_guard ~idempotency_key:"k" ~credit_id:None
+          ~has_auth:true ~uses_codex_backend:false
+        = Error
+            ( A.Invalid_request,
+              "chatgpt authentication required for rate limit reset \
+               credits" )
+     && A.reset_type_of_backend "codex_rate_limits" = "CodexRateLimits"
+     && A.parse_rfc3339_seconds "1970-01-01T01:00:00+01:00" = Some 0
+     && A.parse_rfc3339_seconds "2026-12-24T00:00:00Z"
+        = Some 1798070400
+     && A.reset_details_fallback (`Timeout) = None);
+   check "security voice and nudge decisions"
+     (A.security_setup_url "https://example.com/"
+      = "https://example.com/wham/security-setup"
+     && A.security_setup_precheck ~saved_is_chatgpt:true
+          ~saved_is_fedramp:false ~active_is_chatgpt:true
+          ~tokens_match:true ~has_account_id:true ~has_user_id:true
+     && not
+          (A.security_setup_recheck ~generation_matches:true
+             ~active_is_chatgpt:true ~account_matches:true
+             ~user_matches:true ~is_fedramp:true)
+     && A.voice_settings_backend_url "https://example.com/backend-api/"
+        = "https://example.com/backend-api"
+     && A.nudge_outcome (`Status 429) = Ok "cooldown_active"
+     && A.workspace_messages_feature_disabled (Some 404)
+     && not (A.workspace_messages_feature_disabled (Some 500)));
+   check "bedrock govcloud setup and auth"
+     (A.bedrock_endpoint_region "bedrock-mantle.us-gov-west-1.api.aws"
+      = Some "us-gov-west-1"
+     && A.bedrock_endpoint_region
+          "bedrock-runtime-fips.us-gov-east-1.amazonaws.com"
+        = Some "us-gov-east-1"
+     && A.bedrock_endpoint_region "bedrock-runtime.evil.example.com"
+        = None
+     && A.bedrock_endpoint_region "proxy.bedrock-runtime.us-east-1.amazonaws.com"
+        = None
+     && A.gov_cloud_should_warn ~is_gov_cloud:true
+          ~allowed_login_methods:(Some [ "api" ]) ~network_enabled:true
+          ~domain_permission:(Some "allow")
+        = false
+     && A.gov_cloud_should_warn ~is_gov_cloud:true
+          ~allowed_login_methods:(Some [ "api"; "chatgpt" ])
+          ~network_enabled:true ~domain_permission:(Some "allow")
+     && A.bedrock_environment_credentials ~access_key_id:(Some " k ")
+          ~secret_access_key:(Some "s") ~bearer_token:None
+          ~region:(Some " us-east-1 ")
+        = [ ("accessKeys", Some "us-east-1") ]
+     && A.bedrock_provider_settings ~profile:None ~region:None
+        = [ ("aws.profile", None) ]
+     && A.bedrock_clear_decision ~has_paths:true ~attempt:0
+          ~write_error_code:(Some "configVersionConflict")
+        = `Reload_and_retry_once);
+   check "gcp and organization messages"
+     (A.gcp_provider_settings ~project_id:" p " ~location:None
+          ~credential_file:None
+      = [ ("base_url", None); ("project_id", Some "p");
+          ("location", Some "global"); ("credential_file", None) ]
+     && A.gcp_adc_decision ~is_object:true ~kind:(Some " service_account ")
+        = Ok ()
+     && (match A.gcp_adc_decision ~is_object:false ~kind:(Some "x") with
+         | Error _ -> true
+         | Ok () -> false)
+     && A.gcp_refresh_error_decision ~default_gcloud:true
+          ~transient_not_found:true ~cwd_is_dir:true
+        = `Gcloud_not_installed
+     && A.org_messages_invalid ~scope_id:"s"
+          ~live_messages:[ ("a", "hi"); ("b", "yo") ]
+     && A.org_messages_dismissed ~dismissal:(Some "a") ~live_ids:[ "b" ]
+        = None
+     && A.org_messages_retry_decision ~attempt:0 ~is_unauthorized:true
+          ~reject_credentials:true
+     && not
+          (A.org_messages_retry_decision ~attempt:1 ~is_unauthorized:true
+             ~reject_credentials:true));
+   check "enterprise and gateway oauth state"
+     (A.enterprise_completion_is_complete "Failed"
+     && A.enterprise_cancel_decision ~login_id:(Some "x")
+          ~active_id:(Some "y")
+        = `Not_found
+     && A.enterprise_configuration_current ~xaa_enabled:true
+          ~store_disabled:false ~keyring_matches:true
+          ~server_enabled:true ~registration_matches:true
+     && A.gateway_provider_status
+          [ A.Gw_failed "first"; A.Gw_started; A.Gw_failed "last" ]
+        = Some A.Gw_started
+     && A.gateway_provider_status [ A.Gw_failed "first"; A.Gw_succeeded ]
+        = Some (A.Gw_failed "first")
+     && A.gateway_provider_status [] = None
+     && A.gateway_device_decision ~any_supports_device:true
+          ~pending_supports:[ true; false ]
+        = Error
+            ( A.Invalid_request,
+              "Use browser sign-in to authorize multiple gateway \
+               credentials" )
+     && A.gateway_read_supports_device ~session_supports:[ true ]
+          ~pending_supports:[]
+     && A.gateway_cancel_decision ~active_owner:(Some 1) ~owner:2
+        = Error
+            ( A.Invalid_request,
+              "Gateway sign-in belongs to another connection" )
+     && A.gateway_logout_reservations [ "a"; "b"; "a" ] = [ "a"; "b" ]);
+   check "account login auth status guards"
+     ((match
+         A.provider_login_gate ~workload_identity:false
+           ~external_chatgpt_active:false ~api_login_allowed:false
+           ~provider:`Gcp
+       with
+       | Error (A.Invalid_request, _) -> true
+       | _ -> false)
+     && A.api_key_login_gate ~external_chatgpt_active:false
+          ~api_login_allowed:false
+        = Error
+            ( A.Invalid_request,
+              "API key login is disabled. Use ChatGPT login instead." )
+     && A.device_code_start_error ~is_not_found:true ~message:"disabled"
+        = (A.Invalid_request, "disabled")
+     && A.cancel_login_decision ~enterprise_canceled:false
+          ~chatgpt_found:false
+        = "notFound"
+     && A.refresh_token_outcome ~external_active:true ~requested:true
+          ~failure:(Some `Permanent)
+        = `Not_attempted_or_succeeded
+     && A.auth_status_decision ~requires_openai_auth:false ~has_auth:true
+          ~auth_mode:"chatgpt" ~token_hidden_kind:false
+          ~include_token:true ~permanent_refresh_failure:false
+          ~token:(Some "t")
+        = (None, None, Some false)
+     && A.auth_status_decision ~requires_openai_auth:true ~has_auth:true
+          ~auth_mode:"apiKey" ~token_hidden_kind:false ~include_token:false
+          ~permanent_refresh_failure:false ~token:(Some "t")
+        = (Some "apiKey", None, Some true)
+     && A.auth_status_decision ~requires_openai_auth:true ~has_auth:true
+          ~auth_mode:"chatgpt" ~token_hidden_kind:true ~include_token:true
+          ~permanent_refresh_failure:false ~token:(Some "t")
+        = (Some "chatgpt", None, Some true)));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
