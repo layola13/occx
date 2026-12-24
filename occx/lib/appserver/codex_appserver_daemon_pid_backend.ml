@@ -44,9 +44,9 @@
    - telemetry.rs child_failure classification of the stderr
      log tail (fixed labels only).
 
-   Residual: executableIdentity (blake3 digest) is not
-   written; running_executable_identity therefore reports
-   None and IfBinaryOrVersionChanged resolves to Always.
+   executableIdentity (blake3 digest + path digest) is
+   written into the pid record and read back for
+   IfBinaryOrVersionChanged restart resolution.
    Windows arms are out of scope (unix host). *)
 
 module J = Codex_json
@@ -487,12 +487,343 @@ let process_start_time pid =
     | _ -> None
   with _ -> None
 
+(* ---------- blake3 (managed_install executable identity) ---------- *)
+
+(* BLAKE3 hash (spec: chunk 1024, block 64, 7 rounds, message
+   permutation), transcribed for executable_identity: digest of
+   the canonical executable bytes + digest of its path. *)
+module Blake3 = struct
+  let iv =
+    [|
+      0x6A09E667l; 0xBB67AE85l; 0x3C6EF372l; 0xA54FF53Al;
+      0x510E527Fl; 0x9B05688Cl; 0x1F83D9ABl; 0x5BE0CD19l;
+    |]
+
+  let msg_permutation =
+    [| 2; 6; 3; 10; 7; 0; 4; 13; 1; 11; 12; 5; 9; 14; 15; 8 |]
+
+  let chunk_start = 1
+  let chunk_end = 2
+  let parent_flag = 4
+  let root_flag = 8
+
+  let g state a b c d mx my =
+    let rotr x n =
+      Int32.logor
+        (Int32.shift_right_logical x n)
+        (Int32.shift_left x (32 - n))
+    in
+    state.(a) <-
+      Int32.add
+        (Int32.add state.(a) state.(b))
+        mx;
+    state.(d) <- rotr (Int32.logxor state.(d) state.(a)) 16;
+    state.(c) <- Int32.add state.(c) state.(d);
+    state.(b) <- rotr (Int32.logxor state.(b) state.(c)) 12;
+    state.(a) <-
+      Int32.add
+        (Int32.add state.(a) state.(b))
+        my;
+    state.(d) <- rotr (Int32.logxor state.(d) state.(a)) 8;
+    state.(c) <- Int32.add state.(c) state.(d);
+    state.(b) <- rotr (Int32.logxor state.(b) state.(c)) 7
+
+  let round state m =
+    g state 0 4 8 12 m.(0) m.(1);
+    g state 1 5 9 13 m.(2) m.(3);
+    g state 2 6 10 14 m.(4) m.(5);
+    g state 3 7 11 15 m.(6) m.(7);
+    g state 0 5 10 15 m.(8) m.(9);
+    g state 1 6 11 12 m.(10) m.(11);
+    g state 2 7 8 13 m.(12) m.(13);
+    g state 3 4 9 14 m.(14) m.(15)
+
+  let permute m =
+    Array.init 16 (fun i -> m.(msg_permutation.(i)))
+
+  let compress cv block_words counter block_len flags =
+    let state =
+      [|
+        cv.(0); cv.(1); cv.(2); cv.(3); cv.(4); cv.(5); cv.(6);
+        cv.(7); iv.(0); iv.(1); iv.(2); iv.(3);
+        Int32.of_int (counter land 0xffffffff);
+        Int32.of_int (counter lsr 32);
+        Int32.of_int block_len; Int32.of_int flags;
+      |]
+    in
+    let m = ref block_words in
+    for i = 1 to 7 do
+      round state !m;
+      if i < 7 then m := permute !m
+    done;
+    Array.init 16 (fun i ->
+        if i < 8 then Int32.logxor state.(i) state.(i + 8)
+        else Int32.logxor state.(i) cv.(i - 8))
+
+  let words_of_block block =
+    Array.init 16 (fun i ->
+        let byte j =
+          if (i * 4) + j < String.length block then
+            Char.code block.[(i * 4) + j]
+          else 0
+        in
+        Int32.logor
+          (Int32.of_int (byte 0))
+          (Int32.logor
+             (Int32.shift_left (Int32.of_int (byte 1)) 8)
+             (Int32.logor
+                (Int32.shift_left (Int32.of_int (byte 2)) 16)
+                (Int32.shift_left (Int32.of_int (byte 3)) 24))))
+
+  type output = {
+    input_cv : int32 array;
+    block : string;
+    counter : int;
+    block_len : int;
+    flags : int;
+  }
+
+  let output_chaining_value out =
+    let words =
+      compress out.input_cv (words_of_block out.block) out.counter
+        out.block_len out.flags
+    in
+    Array.sub words 0 8
+
+  let output_root_bytes out len =
+    let buf = Buffer.create len in
+    let counter = ref 0 in
+    while Buffer.length buf < len do
+      let words =
+        compress out.input_cv (words_of_block out.block) !counter
+          out.block_len (out.flags lor root_flag)
+      in
+      Array.iter
+        (fun word ->
+          for j = 0 to 3 do
+            if Buffer.length buf < len then
+              Buffer.add_char buf
+                (Char.chr
+                   (Int32.to_int
+                      (Int32.logand
+                         (Int32.shift_right_logical word (8 * j))
+                         0xffl)))
+          done)
+        words;
+      incr counter
+    done;
+    Buffer.contents buf
+
+  type chunk_state = {
+    mutable cv : int32 array;
+    chunk_counter : int;
+    mutable buf : string;
+    mutable blocks_compressed : int;
+    flags : int;
+  }
+
+  let chunk_len state =
+    (64 * state.blocks_compressed) + String.length state.buf
+
+  let chunk_update state input =
+    let pos = ref 0 in
+    while !pos < String.length input do
+      if String.length state.buf = 64 then begin
+        let words = words_of_block state.buf in
+        let flags =
+          state.flags
+          lor if state.blocks_compressed = 0 then chunk_start else 0
+        in
+        let compressed =
+          compress state.cv words state.chunk_counter 64 flags
+        in
+        state.cv <- Array.sub compressed 0 8;
+        state.blocks_compressed <- state.blocks_compressed + 1;
+        state.buf <- ""
+      end;
+      let want =
+        min (64 - String.length state.buf)
+          (String.length input - !pos)
+      in
+      state.buf <-
+        state.buf ^ String.sub input !pos want;
+      pos := !pos + want
+    done
+
+  let chunk_output state =
+    {
+      input_cv = state.cv;
+      block = state.buf;
+      counter = state.chunk_counter;
+      block_len = String.length state.buf;
+      flags =
+        state.flags lor chunk_end
+        lor if state.blocks_compressed = 0 then chunk_start else 0;
+    }
+
+  type hasher = {
+    mutable chunk : chunk_state;
+    mutable cv_stack : int32 array list;
+  }
+
+  let create () =
+    {
+      chunk =
+        {
+          cv = Array.copy iv;
+          chunk_counter = 0;
+          buf = "";
+          blocks_compressed = 0;
+          flags = 0;
+        };
+      cv_stack = [];
+    }
+
+  let parent_output left_cv right_cv =
+    let block = Bytes.create 64 in
+    let put cv offset =
+      Array.iteri
+        (fun i word ->
+          for j = 0 to 3 do
+            Bytes.set block
+              (offset + (i * 4) + j)
+              (Char.chr
+                 (Int32.to_int
+                    (Int32.logand
+                       (Int32.shift_right_logical word (8 * j))
+                       0xffl)))
+          done)
+        cv
+    in
+    put left_cv 0;
+    put right_cv 32;
+    {
+      input_cv = iv;
+      block = Bytes.to_string block;
+      counter = 0;
+      block_len = 64;
+      flags = parent_flag;
+    }
+
+  let push_cv hasher cv total_chunks =
+    let rec go cv total =
+      if total land 1 = 0 then begin
+        match hasher.cv_stack with
+        | left :: rest ->
+            hasher.cv_stack <- rest;
+            go
+              (output_chaining_value (parent_output left cv))
+              (total lsr 1)
+        | [] -> hasher.cv_stack <- [ cv ]
+      end
+      else hasher.cv_stack <- cv :: hasher.cv_stack
+    in
+    go cv total_chunks
+
+  let update hasher input =
+    let pos = ref 0 in
+    while !pos < String.length input do
+      if chunk_len hasher.chunk = 1024 then begin
+        let cv = output_chaining_value (chunk_output hasher.chunk) in
+        let total_chunks = hasher.chunk.chunk_counter + 1 in
+        push_cv hasher cv total_chunks;
+        hasher.chunk <-
+          {
+            cv = Array.copy iv;
+            chunk_counter = total_chunks;
+            buf = "";
+            blocks_compressed = 0;
+            flags = 0;
+          }
+      end;
+      let want =
+        min
+          (1024 - chunk_len hasher.chunk)
+          (String.length input - !pos)
+      in
+      chunk_update hasher.chunk (String.sub input !pos want);
+      pos := !pos + want
+    done
+
+  let finalize hasher =
+    let out = ref (chunk_output hasher.chunk) in
+    List.iter
+      (fun left ->
+        out :=
+          parent_output left (output_chaining_value !out))
+      hasher.cv_stack;
+    output_root_bytes !out 32
+
+  let hash_string input =
+    let hasher = create () in
+    update hasher input;
+    finalize hasher
+
+  let hex_of_bytes bytes =
+    let buf = Buffer.create (String.length bytes * 2) in
+    String.iter
+      (fun c ->
+        Buffer.add_string buf (Printf.sprintf "%02x" (Char.code c)))
+      bytes;
+    Buffer.contents buf
+end
+
+type executable_identity = {
+  digest : string; (* 32 raw bytes *)
+  path_digest : string option;
+}
+
+let executable_identity_of_path path =
+  let canonical =
+    try Unix.realpath path with _ -> path
+  in
+  match open_in_bin canonical with
+  | exception Sys_error _ -> None
+  | ic ->
+      let hasher = Blake3.create () in
+      let buf = Bytes.create 65536 in
+      let rec loop () =
+        let n = input ic buf 0 (Bytes.length buf) in
+        if n > 0 then begin
+          Blake3.update hasher (Bytes.sub_string buf 0 n);
+          loop ()
+        end
+      in
+      loop ();
+      close_in ic;
+      Some
+        {
+          digest = Blake3.finalize hasher;
+          path_digest = Some (Blake3.hash_string canonical);
+        }
+
 type pid_record = {
   pid : int;
   process_start_time : string;
   identity_boot_id : string option;
   identity_start_ticks : string option;
+  executable_identity : executable_identity option;
 }
+
+let bytes_json bytes =
+  J.Array
+    (List.init (String.length bytes) (fun i ->
+         J.int (Char.code bytes.[i])))
+
+let bytes_of_json = function
+  | Some (J.Array items) ->
+      let buf = Buffer.create (List.length items) in
+      let ok = ref true in
+      List.iter
+        (fun item ->
+          match J.as_int item with
+          | Some n when n >= 0 && n < 256 ->
+              Buffer.add_char buf (Char.chr n)
+          | _ -> ok := false)
+        items;
+      if !ok && Buffer.length buf = 32 then Some (Buffer.contents buf)
+      else None
+  | _ -> None
 
 let pid_record_json record =
   J.Object
@@ -500,6 +831,19 @@ let pid_record_json record =
        ("pid", J.int record.pid);
        ("processStartTime", J.String record.process_start_time);
      ]
+    @ (match record.executable_identity with
+      | Some identity ->
+          [
+            ( "executableIdentity",
+              J.Object
+                (("digest", bytes_json identity.digest)
+                 ::
+                 (match identity.path_digest with
+                 | Some path_digest ->
+                     [ ("pathDigest", bytes_json path_digest) ]
+                 | None -> [])) );
+          ]
+      | None -> [])
     @
     match (record.identity_boot_id, record.identity_start_ticks) with
     | Some boot, Some ticks ->
@@ -539,6 +883,20 @@ let pid_record_of_json json =
                   ~default:"";
               identity_boot_id = identity_field "bootId";
               identity_start_ticks = identity_field "startTicks";
+              executable_identity =
+                (match J.find "executableIdentity" json with
+                | Some identity -> (
+                    match bytes_of_json (J.find "digest" identity) with
+                    | Some digest ->
+                        Some
+                          {
+                            digest;
+                            path_digest =
+                              bytes_of_json
+                                (J.find "pathDigest" identity);
+                          }
+                    | None -> None)
+                | None -> None);
             })
   | _ -> None
 
@@ -670,6 +1028,16 @@ let read_pid_file_state backend =
             Error
               (Printf.sprintf "invalid pid file contents in %s"
                  backend.pid_file)
+
+(* backend/pid.rs running_executable_identity: the identity
+   recorded at spawn for an active record (the update-loop
+   self-handoff arm needs the worker dispatch, root). *)
+let running_executable_identity backend =
+  match read_pid_file_state backend with
+  | Ok (Running record) when record_is_active record ->
+      Ok record.executable_identity
+  | Ok _ -> Ok None
+  | Error _ as error -> error
 
 let acquire_reservation_lock backend =
   acquire_lock_file (lock_file_of backend.pid_file)
@@ -922,6 +1290,8 @@ let start backend : (int option, string) result =
                     (match details with
                     | Some (_, ticks) -> Some ticks
                     | None -> None);
+                  executable_identity =
+                    executable_identity_of_path backend.codex_bin;
                 }
               in
               let temp_pid_file =

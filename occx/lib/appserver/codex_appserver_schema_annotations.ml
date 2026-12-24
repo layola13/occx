@@ -336,6 +336,11 @@ let annotate ?description ?default schema =
     | other -> other
 
 let int_format = function
+  | "NonZeroUsize" | "nonzero usize" -> "uint"
+  | "NonZeroU8" -> "uint8"
+  | "NonZeroU16" -> "uint16"
+  | "NonZeroU32" -> "uint32"
+  | "NonZeroU64" -> "uint64"
   | "i8" -> "int8"
   | "u8" -> "uint8"
   | "i16" -> "int16"

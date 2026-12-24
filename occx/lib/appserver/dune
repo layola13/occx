@@ -11,6 +11,7 @@
   codex_appserver_schema_ts_namespaces
   codex_appserver_schema_closure_types
   codex_appserver_schema_skip_fields
+  codex_appserver_schema_ts_optional_fields
   codex_appserver_schema_annotations
   codex_appserver_schema_generation_driver
   codex_appserver_daemon_control_client

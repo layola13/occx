@@ -11,11 +11,11 @@ Head 34a5b8f7; scan total 2,758; this line 577 entries (COVERAGE.md registry 1-5
 
 ## Counts
 
-- 一致 432
-- 真不同 31
+- 一致 436
+- 真不同 30
 - 版本漂移 11
 - blocked-live 149
-- total 623
+- total 626
 
 Fix round 1 (see COVERAGE.md "Differential fix round 1"):
 entries 5, 10, 13, 47, 455, 456, 564 flipped 真不同 -> 一致
@@ -175,6 +175,40 @@ still fall through to connect error (598 root dispatch;
 driver supply verified against oracle update-unsupported /
 enable-disable settings shapes).  New entries 619-623.
 Selftest 143 checks, 0 failures.  Blocked-live unchanged 149.
+
+Fix round 8 / pass 9 (see COVERAGE.md "Differential fix round
+8"): live probes (fresh homes, mock Responses SSE,
+experimentalApi) for history resume, cold restart
+list/read/archive/unarchive, daemon CLI arms.  Flip 真不同
+-> 一致: 621 (history resume preview only in response;
+read/list/later+cold resume preview "", goal/cleared after
+response, history ResponseItems persisted as response_item
+rollout lines with msg_ ids).  New entries 624-626 fixed
+same round: cold hydration (fresh process had empty store:
+list [] / read not-loaded / archive no-rollout vs oracle
+stored thread; session creation now scans sessions/ +
+archived_sessions/, goal + model restored from
+thread_goal_updated / thread_settings_applied, archive of
+unloaded thread emits no status/changed), schema systematic
+(JSON identical 228 -> 231/318; TS identical 156 -> 479/748:
+ts-rs struct-body/doc-placement by export path, ts(optional)
+field table extracted from source, doc-comment import
+filtering, NonZero uint formats, serde_json::Number double,
+double-option no default:null, tag-title substring retitle,
+envelope camel titles, PatchChangeKind update wire +
+movePathUri, ThreadTokenUsage modelContextWindow,
+default_hook_source, SandboxPolicy skip-field removal),
+daemon identity/aliases (blake3 executableIdentity digest +
+pathDigest written/read in pid record, IfBinaryOrVersionChanged
+downgrades to IfVersionChanged on identity equality instead
+of Always; feature-override merge canonicalizes legacy
+aliases).  Multi-agent v2 child resume guard (541) landed
+in-partition (session_meta source/multi_agent_version;
+unloaded parent -> -32600 wording) but entry stays 真不同
+for the parent-attach path.  Daemon bootstrap/update/
+enable/disable still fall through bin dispatch (598, root).
+Selftest 143 -> 155 checks, 0 failures.  Blocked-live
+unchanged 149.
 
 ## True differences, density-sorted (clusters, not 96 independent bugs)
 

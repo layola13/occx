@@ -119,6 +119,11 @@ type thread = {
   (* SessionIsolation::Explicit (isolatedDynamicTools with
      explicit instructions): running resume is rejected *)
   mutable isolated : bool;
+  (* SessionSource::SubAgent(ThreadSpawn) + multi_agent_version
+     from session_meta: parent-owned v2 children resume only
+     through their parent (thread_processor 541) *)
+  mutable subagent_thread_spawn : bool;
+  mutable multi_agent_version : string option;
 }
 
 type section = { section_id : string; mutable section_name : string }
@@ -368,6 +373,8 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       last_token_usage = None;
       inherited_turns = 0;
       isolated = false;
+      subagent_thread_spawn = false;
+      multi_agent_version = None;
     }
 
 let find store id = Hashtbl.find_opt store.threads id
@@ -702,6 +709,33 @@ let civil_of_epoch epoch =
   let m = if mp < 10 then mp + 3 else mp - 9 in
   let y = if m <= 2 then y + 1 else y in
   (y, m, d, secs / 3600, secs mod 3600 / 60, secs mod 60)
+
+(* Inverse of civil_of_epoch for RFC3339 timestamps
+   (YYYY-MM-DDThh:mm:ss[.fff]Z); None on shape mismatch. *)
+let epoch_of_rfc3339 text =
+  let int_at start len =
+    int_of_string_opt (String.sub text start len)
+  in
+  if
+    String.length text < 20
+    || text.[4] <> '-' || text.[7] <> '-' || text.[10] <> 'T'
+    || text.[13] <> ':' || text.[16] <> ':'
+  then None
+  else
+    match
+      ( int_at 0 4, int_at 5 2, int_at 8 2, int_at 11 2,
+        int_at 14 2, int_at 17 2 )
+    with
+    | Some y, Some m, Some d, Some hh, Some mm, Some ss ->
+        let y = if m <= 2 then y - 1 else y in
+        let era = (if y >= 0 then y else y - 399) / 400 in
+        let yoe = y - (era * 400) in
+        let mp = if m > 2 then m - 3 else m + 9 in
+        let doy = ((153 * mp + 2) / 5) + d - 1 in
+        let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
+        let days = (era * 146097) + doe - 719468 in
+        Some ((days * 86400) + (hh * 3600) + (mm * 60) + ss)
+    | _ -> None
 
 let rfc3339_of_epoch epoch =
   let y, m, d, hh, mm, ss = civil_of_epoch epoch in
@@ -1334,7 +1368,11 @@ let thread_of_rollout_lines lines : (thread, string) result =
               cwd =
                 Option.value (J.string_field "cwd" payload) ~default:"";
               ephemeral = false;
-              created_at = now_seconds ();
+              created_at =
+                Option.value
+                  (Option.bind (J.string_field "timestamp" payload)
+                     epoch_of_rfc3339)
+                  ~default:(now_seconds ());
               updated_at = now_seconds ();
               archived = false;
               preview = "";
@@ -1372,6 +1410,15 @@ let thread_of_rollout_lines lines : (thread, string) result =
       last_token_usage = None;
               inherited_turns = 0;
               isolated = false;
+              subagent_thread_spawn =
+                (match J.find "source" payload with
+                | Some source -> (
+                    match J.find "subAgent" source with
+                    | Some sub -> J.find "threadSpawn" sub <> None
+                    | None -> false)
+                | None -> false);
+              multi_agent_version =
+                J.string_field "multi_agent_version" payload;
             }
           in
           let current = ref None in
@@ -1434,11 +1481,24 @@ let thread_of_rollout_lines lines : (thread, string) result =
               | _ -> ())
             lines;
           (* preview_from_rollout_items: first user message
-             text, else goal objective (goal preview) *)
+             text inside a turn, else goal objective (goal
+             preview).  History-instantiated response_items sit
+             outside any turn and leave the stored preview
+             empty (oracle history-resume read/list). *)
           thread.preview <-
             (match
+               let in_turn = ref false in
                List.find_map
                  (fun line ->
+                   (match (line.tag, J.string_field "type" line.payload) with
+                   | "event_msg", Some "turn_started" ->
+                       in_turn := true
+                   | "event_msg", Some ("turn_complete" | "turn_aborted" | "error") ->
+                       in_turn := false
+                   | _ -> ());
+                   if line.tag = "response_item" && not !in_turn
+                   then None
+                   else
                    match line.tag with
                    | "response_item" -> (
                        let payload = line.payload in
@@ -1482,6 +1542,83 @@ let thread_of_rollout_lines lines : (thread, string) result =
              with
             | Some text -> text
             | None -> thread.preview);
+          (* goal snapshot from the last thread_goal_updated
+             event_msg (goal/set appends it; cold resume and
+             goal/get restore from it) *)
+          List.iter
+            (fun line ->
+              match (line.tag, J.string_field "type" line.payload) with
+              | "event_msg", Some "thread_goal_updated" -> (
+                  match J.find "goal" line.payload with
+                  | Some goal ->
+                      thread.goal <-
+                        Some
+                          {
+                            objective =
+                              Option.value
+                                (J.string_field "objective" goal)
+                                ~default:"";
+                            status =
+                              Option.value
+                                (J.string_field "status" goal)
+                                ~default:"active";
+                            token_budget =
+                              (match J.find "tokenBudget" goal with
+                              | Some v -> J.as_int v
+                              | None -> None);
+                            tokens_used =
+                              Option.value
+                                (match J.find "tokensUsed" goal with
+                                | Some v -> J.as_int v
+                                | None -> None)
+                                ~default:0;
+                            time_used_seconds =
+                              Option.value
+                                (match
+                                   J.find "timeUsedSeconds" goal
+                                 with
+                                | Some v -> J.as_int v
+                                | None -> None)
+                                ~default:0;
+                            created_at =
+                              Option.value
+                                (match J.find "createdAt" goal with
+                                | Some v -> J.as_int v
+                                | None -> None)
+                                ~default:thread.created_at;
+                            updated_at =
+                              Option.value
+                                (match J.find "updatedAt" goal with
+                                | Some v -> J.as_int v
+                                | None -> None)
+                                ~default:thread.created_at;
+                          }
+                  | None -> ())
+              | "event_msg", Some "thread_goal_cleared" ->
+                  thread.goal <- None
+              | "event_msg", Some "thread_settings_applied" -> (
+                  match J.find "thread_settings" line.payload with
+                  | Some settings ->
+                      (match J.string_field "model" settings with
+                      | Some model -> thread.model <- Some model
+                      | None -> ());
+                      (match
+                         J.string_field "model_provider_id" settings
+                       with
+                      | Some provider ->
+                          thread.model_provider <- provider
+                      | None -> ())
+                  | None -> ())
+              | _ -> ())
+            lines;
+          (match List.rev lines with
+          | last :: _ -> (
+              match epoch_of_rfc3339 last.timestamp with
+              | Some epoch ->
+                  thread.updated_at <- epoch;
+                  thread.recency_at <- epoch
+              | None -> ())
+          | [] -> ());
           thread.persisted_turns <- List.length thread.turns;
           thread.next_rollout_ordinal <-
             List.fold_left
@@ -1540,6 +1677,32 @@ let append_goal_rollout thread goal =
       thread.next_rollout_ordinal <- ordinal + 1
   | _ -> ()
 
+(* History-resume instantiation persists the supplied
+   ResponseItems as response_item rollout lines after
+   session_meta (InitialHistory::Forked rollout write); items
+   without an id gain a msg_ id.  They sit outside any turn,
+   so they reconstruct no turns and set no stored preview. *)
+let append_history_rollout_items thread items =
+  match thread.rollout_path with
+  | Some path when not thread.ephemeral ->
+      List.iter
+        (fun item ->
+          let item =
+            match (item, J.find "id" item) with
+            | J.Object fields, None ->
+                J.Object
+                  (("id", J.String ("msg_" ^ uuid_v7 ())) :: fields)
+            | _ -> item
+          in
+          let ordinal = thread.next_rollout_ordinal in
+          append_rollout_line path
+            (rollout_line_json
+               ~timestamp:(rfc3339_of_epoch (now_seconds ()))
+               ~ordinal ~tag:"response_item" item);
+          thread.next_rollout_ordinal <- ordinal + 1)
+        items
+  | _ -> ()
+
 let append_thread_name ~codex_home ~thread_id ~thread_name =
   run_sqlite_projection
     (Filename.concat codex_home "state_5.sqlite")
@@ -1572,6 +1735,56 @@ let find_thread_name ~codex_home thread_id =
        with End_of_file -> ());
       close_in ic;
       !found
+
+(* Cold hydration (thread-store scan): a fresh process lists,
+   reads and archives stored threads without resuming them, so
+   session creation scans sessions/ + archived_sessions/
+   rollout files into the store as notLoaded threads.  Already
+   known ids (live threads) are never overwritten. *)
+let hydrate_from_rollouts store ~codex_home =
+  let rec walk dir depth acc =
+    if depth > 4 then acc
+    else
+      match Sys.readdir dir with
+      | exception Sys_error _ -> acc
+      | names ->
+          Array.fold_left
+            (fun acc name ->
+              let full = Filename.concat dir name in
+              if
+                String.length name > 8
+                && String.sub name 0 8 = "rollout-"
+                && Filename.check_suffix name ".jsonl"
+              then full :: acc
+              else if
+                try Sys.is_directory full with Sys_error _ -> false
+              then walk full (depth + 1) acc
+              else acc)
+            acc names
+  in
+  let load ~archived path =
+    match read_rollout_lines path with
+    | Error _ -> ()
+    | Ok (lines, _skipped) -> (
+        match thread_of_rollout_lines lines with
+        | Error _ -> ()
+        | Ok thread ->
+            if find store thread.id = None then begin
+              thread.archived <- archived;
+              thread.loaded <- false;
+              thread.rollout_path <- Some path;
+              if thread.name = None then
+                thread.name <-
+                  find_thread_name ~codex_home thread.id;
+              ignore (add_thread store thread)
+            end)
+  in
+  List.iter (load ~archived:false)
+    (List.sort String.compare
+       (walk (Filename.concat codex_home sessions_subdir) 0 []));
+  List.iter (load ~archived:true)
+    (List.sort String.compare
+       (walk (Filename.concat codex_home archived_sessions_subdir) 0 []))
 
 (* ---------- paginated history cursors ----------
    thread-store HistoryCursor {requestedThreadId, rolloutOrdinal,

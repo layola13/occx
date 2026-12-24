@@ -492,8 +492,6 @@ let table : (string, unit) Hashtbl.t =
       "ResponseItemIdAllocation.prefix";
       "ResponseItemIdAllocation.suffix";
       "ReviewRequest.user_facing_hint";
-      "SandboxPolicy::ReadOnly.network_access";
-      "SandboxPolicy::WorkspaceWrite.writable_roots";
       "SearchToolCallParams.limit";
       "SecurityRiskScore.action";
       "SecurityRiskScore.call_id";

@@ -39,8 +39,8 @@
    flows, updater eligibility, try-restart-if-running, release
    pruning and manual-update request in-partition.  Residuals:
    update download/install loop + pid-update-loop worker
-   dispatch (root), executable-identity/blake3, feature-alias
-   canonicalization, managed update policy source.  Root
+   dispatch (root), executable-identity/blake3, managed
+   update policy source.  Root
    dispatch still routes only start/restart/stop/version
    (entry 598).
 
@@ -683,12 +683,31 @@ let restart_with_settings daemon settings =
                                 exit_code = 0;
                               })))))
 
+(* features/src/legacy.rs ALIASES: legacy key -> canonical
+   feature key (feature_for_key) *)
+let canonical_feature_key name =
+  match name with
+  | "connectors" -> "apps"
+  | "enable_experimental_windows_sandbox" ->
+      "experimental_windows_sandbox"
+  | "experimental_use_unified_exec_tool" -> "unified_exec"
+  | "request_permissions" -> "exec_permission_approvals"
+  | "web_search" -> "web_search_request"
+  | "imagegenext" -> "image_generation"
+  | "collab" -> "multi_agent"
+  | "memory_tool" -> "memories"
+  | "telepathy" -> "chronicle"
+  | "codex_hooks" -> "hooks"
+  | other -> other
+
 (* launch.rs feature merge: caller overrides over saved;
-   restart replaces saved aliases of the same canonical key *)
+   restart replaces saved aliases of the same canonical key
+   (retain saved whose canonical key the caller did not set) *)
 let merge_feature_overrides saved caller =
   let merged =
     List.filter
-      (fun (name, _) -> not (List.mem_assoc name caller))
+      (fun (name, _) ->
+        not (List.mem_assoc (canonical_feature_key name) caller))
       saved
     @ caller
   in
@@ -1469,11 +1488,22 @@ let try_restart_if_running daemon ~mode ~managed_codex_bin
                     | Error _ -> None)
                 | None -> None
               in
-              (* executable identity unavailable: binary-or-version
-                 resolves to Always *)
+              (* IfBinaryOrVersionChanged: identity equal to the
+                 running record downgrades to IfVersionChanged,
+                 otherwise Always (lib.rs try_restart_if_running) *)
               let mode =
                 match mode with
-                | If_binary_or_version_changed -> Always
+                | If_binary_or_version_changed -> (
+                    match
+                      ( Pid_backend.executable_identity_of_path
+                          managed_codex_bin,
+                        Pid_backend.running_executable_identity
+                          backend )
+                    with
+                    | Some managed, Ok (Some running)
+                      when managed = running ->
+                        If_version_changed
+                    | _ -> Always)
                 | other -> other
               in
               (match

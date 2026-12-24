@@ -1385,7 +1385,10 @@ let dispatch ctx id wire raw_params =
                      (Option.value ctx.originator
                         ~default:"codex_cli_rs")
                    target);
+              let was_loaded = target.Store.loaded in
               target.Store.loaded <- false;
+              if not was_loaded then []
+              else
               ctx.notify "thread/status/changed"
                 (J.Object
                    [

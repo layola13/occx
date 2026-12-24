@@ -206,7 +206,9 @@ let rec schema_of_responses_ty (ty : Responses_table.ty) : J.t =
           ("additionalProperties", J.Bool true);
           ("type", J.String "object");
         ]
-  | T_number -> J.Object [ ("type", J.String "number") ]
+  | T_number ->
+      J.Object
+        [ ("format", J.String "double"); ("type", J.String "number") ]
   | T_option (T_option inner) -> schema_of_responses_ty (T_option inner)
   | T_option inner -> (
       match schema_of_responses_ty inner with
@@ -306,7 +308,9 @@ let rec schema_of_params_ty (ty : Params_table.ty) : J.t =
           ("additionalProperties", J.Bool true);
           ("type", J.String "object");
         ]
-  | T_number -> J.Object [ ("type", J.String "number") ]
+  | T_number ->
+      J.Object
+        [ ("format", J.String "double"); ("type", J.String "number") ]
   | T_option (T_option inner) -> schema_of_params_ty (T_option inner)
   | T_option inner -> (
       match schema_of_params_ty inner with
@@ -451,6 +455,7 @@ let enum_default_wire name =
    transcribed from upstream (shared.rs / openai_models.rs) *)
 let named_default_value = function
   | "default_enabled" -> Some (J.Bool true)
+  | "default_hook_source" -> Some (J.String "unknown")
   | "default_input_modalities" ->
       Some (J.Array [ J.String "text"; J.String "image" ])
   | _ -> None
@@ -582,6 +587,7 @@ let responses_field_schema ?(env = []) type_name variant_name
     if
       f.skip_serializing_if <> None
       || Codex_appserver_schema_skip_fields.mem key
+      || (match f.ty with T_option (T_option _) -> true | _ -> false)
     then None
     else
       match f.requirement with
@@ -610,7 +616,10 @@ let params_field_schema type_name variant_name
     | None -> type_name ^ "." ^ f.rust_name
   in
   let default =
-    if Codex_appserver_schema_skip_fields.mem key then None
+    if
+      Codex_appserver_schema_skip_fields.mem key
+      || (match f.ty with T_option (T_option _) -> true | _ -> false)
+    then None
     else
       match f.requirement with
       | Default "" -> (
@@ -656,20 +665,25 @@ let retitle_arms ~from_suffix ~to_suffix schema =
              (fun (k, v) ->
                match (k, v) with
                | "title", J.String title ->
+                   (* replace the payload type name wherever it
+                      sits in the title: arm titles end with it,
+                      tag titles carry it before the tag name
+                      (UserMessageThreadItemPayloadType) *)
                    let title =
-                     if
-                       String.length title > String.length from_suffix
-                       && String.sub title
-                            (String.length title
-                             - String.length from_suffix)
-                            (String.length from_suffix)
-                          = from_suffix
-                     then
-                       String.sub title 0
-                         (String.length title
-                          - String.length from_suffix)
-                       ^ to_suffix
-                     else title
+                     let flen = String.length from_suffix in
+                     let tlen = String.length title in
+                     let rec find i =
+                       if i + flen > tlen then None
+                       else if String.sub title i flen = from_suffix
+                       then Some i
+                       else find (i + 1)
+                     in
+                     match find 0 with
+                     | Some i ->
+                         String.sub title 0 i ^ to_suffix
+                         ^ String.sub title (i + flen)
+                             (tlen - i - flen)
+                     | None -> title
                    in
                    (k, J.String title)
                | _ -> (k, go v))
@@ -2171,10 +2185,21 @@ let envelope_schemas () =
 let method_union_schema ~title ?description ?properties
     ?(with_id = false) arms =
   let capitalize wire =
-    if wire = "" then wire
-    else
-      String.make 1 (Char.uppercase_ascii wire.[0])
-      ^ String.sub wire 1 (String.length wire - 1)
+    (* thread/inject_items -> Thread/injectItems *)
+    let camel_segment segment =
+      match String.split_on_char '_' segment with
+      | [] -> segment
+      | first :: rest ->
+          first
+          ^ String.concat ""
+              (List.map String.capitalize_ascii rest)
+    in
+    match String.split_on_char '/' wire with
+    | [] -> wire
+    | first :: rest ->
+        String.concat "/"
+          (String.capitalize_ascii first
+           :: List.map camel_segment rest)
   in
   let suffix =
     if with_id then "Request" else "Notification"
@@ -2848,9 +2873,13 @@ let ts_type_doc name =
   | Some text -> ts_doc_comment text
   | None -> ""
 
-let ts_field_doc key =
+(* ts-rs doc placement differs by export path: responses
+   types break the line before a field doc, params types keep
+   it inline after the comma *)
+let ts_field_doc ~inline key =
   match Annotations.description_raw key with
-  | Some text -> "\n" ^ ts_doc_comment text
+  | Some text ->
+      (if inline then "" else "\n") ^ ts_doc_comment text
   | None -> ""
 
 (* struct body: { a: T, b?: U | null } with doc comments
@@ -2870,7 +2899,15 @@ let ts_join_fields fields =
 let ts_struct_body fields =
   match fields with
   | [] -> "{  }"
-  | _ -> "{" ^ ts_join_fields fields ^ "}"
+  | first :: _ ->
+      (* ts-rs: "{ a: T, b: U, }"; a leading doc comment
+         breaks the line right after the brace *)
+      (if String.length first > 0 && first.[0] = '\n' then "{"
+       else if
+         String.length first >= 3 && String.sub first 0 3 = "/**"
+       then "{\n"
+       else "{ ")
+      ^ ts_join_fields fields ^ ", }"
 
 let ts_responses_field type_name variant_name
     (f : Responses_table.field) =
@@ -2881,10 +2918,11 @@ let ts_responses_field type_name variant_name
     | None -> type_name ^ "." ^ f.rust_name
   in
   let optional =
-    f.skip_serializing_if <> None
-    || Codex_appserver_schema_skip_fields.mem key
+    Codex_appserver_schema_ts_optional_fields.mem key
   in
-  Printf.sprintf "%s%s%s: %s" (ts_field_doc key) f.wire_name
+  Printf.sprintf "%s%s%s: %s"
+    (ts_field_doc ~inline:false key)
+    f.wire_name
     (if optional then "?" else "")
     (ts_of_responses_ty f.ty)
 
@@ -2896,16 +2934,11 @@ let ts_params_field type_name variant_name (f : Params_table.field) =
     | None -> type_name ^ "." ^ f.rust_name
   in
   let optional =
-    Codex_appserver_schema_skip_fields.mem key
-    ||
-    match f.ty with
-    | T_option _ -> (
-        match f.requirement with
-        | Default _ | Optional_implicit -> true
-        | _ -> false)
-    | _ -> false
+    Codex_appserver_schema_ts_optional_fields.mem key
   in
-  Printf.sprintf "%s%s%s: %s" (ts_field_doc key) f.wire_name
+  Printf.sprintf "%s%s%s: %s"
+    (ts_field_doc ~inline:true key)
+    f.wire_name
     (if optional then "?" else "")
     (ts_of_params_ty f.ty)
 
@@ -3220,12 +3253,13 @@ let ts_for_name name =
                             else f.rust_name
                           in
                           let optional =
-                            String.length f.rust_type > 7
-                            && String.sub f.rust_type 0 7 = "Option<"
+                            Codex_appserver_schema_ts_optional_fields
+                            .mem (name ^ "." ^ f.rust_name)
                           in
                           Some
                             (Printf.sprintf "%s%s%s: %s"
-                               (ts_field_doc (name ^ "." ^ f.rust_name))
+                               (ts_field_doc ~inline:false
+                                  (name ^ "." ^ f.rust_name))
                                wire
                                (if optional then "?" else "")
                                (let rec ts_of_rust text =
@@ -3531,6 +3565,31 @@ let ts_all_type_names ~experimental =
   List.rev !result
 
 let ts_imports ~namespace ~self_name ~known body =
+  (* doc comments mention type names that are not references;
+     ts-rs imports only real type references *)
+  let body =
+    let buf = Buffer.create (String.length body) in
+    let n = String.length body in
+    let rec go i =
+      if i < n then
+        if
+          i + 2 < n && body.[i] = '/' && body.[i + 1] = '*'
+          && body.[i + 2] = '*'
+        then
+          let rec skip j =
+            if j + 1 < n && body.[j] = '*' && body.[j + 1] = '/'
+            then go (j + 2)
+            else if j < n then skip (j + 1)
+          in
+          skip (i + 3)
+        else begin
+          Buffer.add_char buf body.[i];
+          go (i + 1)
+        end
+    in
+    go 0;
+    Buffer.contents buf
+  in
   let identifiers = Hashtbl.create 64 in
   let n = String.length body in
   let rec scan i =

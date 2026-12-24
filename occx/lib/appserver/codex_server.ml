@@ -93,11 +93,13 @@ type session = {
 }
 
 let create_session config =
+  let store = Store.create () in
+  Store.hydrate_from_rollouts store ~codex_home:config.codex_home;
   {
     config;
     initialized = None;
     received_initialized_notification = false;
-    store = Store.create ();
+    store;
     processors = None;
     pending_server_responses = Hashtbl.create 16;
     remote_status_sent = false;
@@ -899,9 +901,13 @@ let handle_thread_resume session id params =
                     Store.rollout_path_for
                       ~codex_home:session.config.codex_home thread;
                   (* preview from the first user ResponseItem
-                     (preview_from_rollout_items); history resume
-                     materializes the fresh rollout *)
-                  thread.Store.preview <-
+                     (preview_from_rollout_items) appears only in
+                     the resume response thread object; the stored
+                     preview stays empty, so thread/read, list
+                     and later resumes report "" (oracle probe,
+                     entry 621).  History resume materializes the
+                     fresh rollout incl. the response_items. *)
+                  let history_preview =
                     (match
                        List.find_map
                          (fun item ->
@@ -928,7 +934,8 @@ let handle_thread_resume session id params =
                          items
                      with
                     | Some text -> text
-                    | None -> "");
+                    | None -> "")
+                  in
                   ignore
                     (Store.persist_thread
                        ~codex_home:session.config.codex_home
@@ -938,7 +945,8 @@ let handle_thread_resume session id params =
                             (originator_of_session session)
                             ~default:"codex_cli_rs")
                        thread);
-                  Ok (thread, false, true))
+                  Store.append_history_rollout_items thread items;
+                  Ok (thread, false, true, history_preview))
         | Some J.Null | None -> (
             match existing with
             | Some thread when thread.Store.loaded ->
@@ -966,7 +974,7 @@ let handle_thread_resume session id params =
                       Ok
                         ( thread,
                           thread.Store.history_mode = "paginated",
-                          false )
+                          false, "" )
                   | Some requested -> (
                       let active_path =
                         match thread.Store.rollout_path with
@@ -990,7 +998,7 @@ let handle_thread_resume session id params =
                           Ok
                             ( thread,
                               thread.Store.history_mode = "paginated",
-                              false )))
+                              false, "" )))
             | _ -> (
                 let path =
                   match requested_path with
@@ -1031,7 +1039,7 @@ let handle_thread_resume session id params =
                                   (archived_message thread.Store.id)
                               else if thread.Store.ephemeral then
                                 Error (no_rollout thread.Store.id)
-                              else Ok (thread, true, false)
+                              else Ok (thread, true, false, "")
                         else if thread.Store.archived then
                           Error (archived_message thread.Store.id)
                         else if thread.Store.ephemeral then
@@ -1040,16 +1048,36 @@ let handle_thread_resume session id params =
                           Ok
                             ( thread,
                               thread.Store.history_mode = "paginated",
-                              false ))))
+                              false, "" ))))
         | Some _ ->
             Error
               "Invalid request: invalid type: expected a sequence \
                for field `history`"
       in
+      let candidate =
+        match candidate with
+        | Ok (thread, _, history_instantiated, _)
+          when (not history_instantiated)
+               && (not thread.Store.loaded)
+               && thread.Store.subagent_thread_spawn
+               && thread.Store.multi_agent_version = Some "v2"
+               &&
+               (match thread.Store.parent_thread_id with
+               | Some parent_id -> (
+                   match Store.find session.store parent_id with
+                   | Some parent -> not parent.Store.loaded
+                   | None -> true)
+               | None -> true) ->
+            Error
+              "cannot resume an unloaded multi-agent v2 \
+               sub-agent through its parent; resume the parent \
+               first, or use thread/read to inspect it"
+        | other -> other
+      in
       match candidate with
       | Error message ->
           [ respond_error id (R.invalid_request message) ]
-      | Ok (thread, paginated_resume, history_instantiated) ->
+      | Ok (thread, paginated_resume, history_instantiated, history_preview) ->
           (* overrides restore only on a fresh load; resuming a
              running thread keeps its live snapshot
              (thread_resume_running isolated) *)
@@ -1085,6 +1113,9 @@ let handle_thread_resume session id params =
           end;
           thread.Store.loaded <- true;
           let include_turns = not p.P.exclude_turns in
+          let stored_preview = thread.Store.preview in
+          if history_preview <> "" then
+            thread.Store.preview <- history_preview;
           let result =
             J.Object
               ([
@@ -1158,6 +1189,7 @@ let handle_thread_resume session id params =
                   ("itemsRevision", J.Null);
                 ])
           in
+          thread.Store.preview <- stored_preview;
           (* history-instantiated resume announces idle status
              before the response and emits no goal snapshot *)
           (if history_instantiated || not was_loaded then
@@ -1207,9 +1239,7 @@ let handle_thread_resume session id params =
                         ])
                | _ -> []
              else [])
-          @ (if history_instantiated then []
-             else
-               match thread.Store.goal with
+          @ (match thread.Store.goal with
                | Some goal ->
                    server_notification session "thread/goal/updated"
                   (J.Object

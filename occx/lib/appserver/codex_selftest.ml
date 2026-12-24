@@ -1394,7 +1394,49 @@ for line in sys.stdin:
   in
   check "history resume preview and status"
     (contains7 "\"preview\":\"hist hello\"" history_lines
-    && contains7 "thread/status/changed" history_lines);
+    && contains7 "thread/status/changed" history_lines
+    && contains7 "thread/goal/cleared" history_lines);
+  (* entry 621: stored preview stays empty after history
+     resume; read/list do not surface the history preview *)
+  let history_thread_id =
+    match history_lines with
+    | _ :: response :: _ -> (
+        match J.parse response with
+        | Ok json -> (
+            match J.find "result" json with
+            | Some result -> (
+                match J.find "thread" result with
+                | Some thread ->
+                    Option.value (J.string_field "id" thread)
+                      ~default:""
+                | None -> "")
+            | None -> "")
+        | Error _ -> "")
+    | _ -> ""
+  in
+  check "history resume read preview empty"
+    (history_thread_id <> ""
+    && contains7 "\"preview\":\"\""
+         (feed session7
+            (Printf.sprintf
+               {|{"id":712,"method":"thread/read","params":{"threadId":%S}}|}
+               history_thread_id))
+    && not
+         (contains7 history_thread_id
+            (feed session7
+               {|{"id":713,"method":"thread/list","params":{}}|})));
+  check "blake3 empty digest"
+    (let module Pid_backend =
+       Codex_appserver.Codex_appserver_daemon_pid_backend
+     in
+     Pid_backend.Blake3.hex_of_bytes
+       (Pid_backend.Blake3.hash_string "")
+     = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
+  check "daemon feature alias merge canonical"
+    (Daemon_driver.merge_feature_overrides
+       [ ("connectors", true); ("hooks", true) ]
+       [ ("apps", false) ]
+     = [ ("apps", false); ("hooks", true) ]);
   check "schema AskForApproval granular snake fields"
     (let text =
        read_text
@@ -1413,6 +1455,63 @@ for line in sys.stdin:
     (text_contains "\"text_elements\""
        (read_text
           (Filename.concat schema_dir "v2/TurnStartParams.json")));
+
+  (* cold hydration: a fresh session over the same home
+     lists/reads/archives stored threads without resume *)
+  let session8 = S.create_session test_config in
+  ignore
+    (feed session8
+       {|{"id":800,"method":"initialize","params":{"clientInfo":{"name":"selftest","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+  ignore (feed session8 {|{"method":"initialized"}|});
+  check "cold list contains stored thread"
+    (contains7 thread7_id
+       (feed session8 {|{"id":801,"method":"thread/list","params":{}}|}));
+  check "cold read stored thread preview"
+    (contains7 "\"preview\":\"goal preview objective\""
+       (feed session8
+          (Printf.sprintf
+             {|{"id":802,"method":"thread/read","params":{"threadId":%S}}|}
+             thread7_id)));
+  check "cold archive and unarchive stored thread"
+    (contains7 "thread/archived"
+       (feed session8
+          (Printf.sprintf
+             {|{"id":803,"method":"thread/archive","params":{"threadId":%S}}|}
+             thread7_id))
+    && contains7 "thread/unarchived"
+         (feed session8
+            (Printf.sprintf
+               {|{"id":804,"method":"thread/unarchive","params":{"threadId":%S}}|}
+               thread7_id)));
+  check "schema globScanMaxDepth uint format"
+    (text_contains "\"format\": \"uint\""
+       (read_text
+          (Filename.concat schema_dir
+             "PermissionsRequestApprovalParams.json")));
+  check "schema elicitation number double format"
+    (text_contains "\"format\": \"double\""
+       (read_text
+          (Filename.concat schema_dir
+             "McpServerElicitationRequestParams.json")));
+  check "schema double-option no default null"
+    (not
+       (text_contains "\"default\": null"
+          (read_text
+             (Filename.concat schema_dir
+                "v2/ThreadGoalSetParams.json"))));
+  check "schema PatchChangeKind update wire"
+    (text_contains "\"update\""
+       (read_text
+          (Filename.concat schema_dir
+             "v2/FileChangePatchUpdatedNotification.json")));
+  check "schema ThreadTokenUsage modelContextWindow"
+    (text_contains "modelContextWindow"
+       (read_text
+          (Filename.concat schema_dir
+             "v2/ThreadTokenUsageUpdatedNotification.json")));
+  check "schema injectItems envelope title"
+    (text_contains "Thread/injectItemsRequest"
+       (read_text (Filename.concat schema_dir "ClientRequest.json")));
 
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

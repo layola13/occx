@@ -3431,3 +3431,102 @@ wire semantics):
   binary; managed requirements for daemon update policy;
   core goal continuation runtime (539); rollout core lines
   ownership (40/595).  (Carried from round 6, unchanged.)
+
+## Differential fix round 8 (T8) / pass 9 acceptance
+
+- History resume (621 flip): preview from first user
+  ResponseItem appears only in the resume response thread
+  object (stored preview stays "", so thread/read, list
+  exclusion, later and cold resumes match oracle); goal/
+  cleared emitted after response when no goal; history items
+  persisted as response_item rollout lines with msg_<uuid>
+  ids injected.  Live-verified vs oracle (preview, notif
+  order status/changed -> response -> goal/cleared, read "",
+  list [], turns/items []); remaining rollout delta is
+  thread_settings_applied (595).
+- Cold hydration (new 624, fixed): session creation scans
+  sessions/ + archived_sessions/ rollouts into the store as
+  notLoaded (previously list [] / read "thread not loaded" /
+  archive "no rollout found" after restart vs oracle stored
+  thread).  created_at from session_meta timestamp,
+  updated/recency from last line, goal restored from last
+  thread_goal_updated (cleared on thread_goal_cleared),
+  model/provider from thread_settings_applied, name from
+  session_index; preview counts only in-turn user messages
+  (goal objective fallback).  Archive of an unloaded thread
+  emits no status/changed (oracle: thread/archived only).
+  Live-verified cold list/read/archive/archived-list/
+  unarchive/read vs oracle.
+- Multi-agent child resume (541, partial): session_meta
+  source subAgent.threadSpawn + multi_agent_version parsed
+  into the thread record; cold resume of a v2 child whose
+  parent is not loaded rejects -32600 "cannot resume an
+  unloaded multi-agent v2 sub-agent through its parent;
+  resume the parent first, or use thread/read to inspect
+  it".  Entry stays 真不同 for the parent-attach path
+  (ensure_multi_agent_v2_child_loaded + caller paging only).
+- Schema systematic (new 625, fixed; 36/37/319/321/329/593
+  stay 真不同 for bundle definition-set + source-new
+  fields/descriptions): JSON oracle-identical 228 -> 231/318
+  (diff 87 -> 84, oracle-only 3 naming drift, occx-only 18
+  mostly source-new) via NonZero* uint formats,
+  serde_json::Number {format:double}, double-option fields
+  emit no default:null, tag-title substring retitle,
+  envelope method camel titles (injectItems), closure fixes
+  PatchChangeKind update wire + movePathUri and
+  ThreadTokenUsage modelContextWindow, default_hook_source,
+  SandboxPolicy ReadOnly.network_access /
+  WorkspaceWrite.writable_roots skip-field removal.  TS
+  oracle-identical 156 -> 479/748 (occx 805 files, diff 233,
+  oracle-only 36, occx-only 93) via ts-rs struct body
+  "{ a: T, b: U, }", field-doc placement by export path
+  (responses line-break, params inline), new
+  codex_appserver_schema_ts_optional_fields table (746 keys
+  extracted from #[ts(optional)] at 52baeae; skip_serializing_if
+  / Option alone no longer imply `?`), doc-comment-filtered
+  import scanning.  Remaining TS diff: shape 166 (mostly
+  source-new fields), doc-only 52, optional+doc 15.
+- Daemon identity/aliases (new 626, fixed; 32/416/417/420/
+  421/424-427/432/437/439/598 stay 真不同): blake3
+  implemented in pid backend (empty-digest vector in
+  selftest), executableIdentity {digest, pathDigest} of the
+  canonical executable written into the pid record and read
+  back; IfBinaryOrVersionChanged downgrades to
+  IfVersionChanged when managed identity equals the running
+  record, else Always (was always Always).  Feature-override
+  merge canonicalizes legacy aliases (legacy.rs ALIASES 1:1)
+  so saved entries under an alias are replaced by the
+  caller's canonical key.  CLI re-probe: version/stop/start/
+  restart byte-match oracle; bootstrap/update/enable/disable
+  still fall through bin dispatch to connect error (598).
+- Selftest: 143 -> 155 checks, 0 failures (history goal/
+  cleared + read preview + list exclusion, cold list/read/
+  archive-unarchive, blake3 empty, feature alias merge,
+  schema uint/double/double-option/PatchChangeKind/
+  modelContextWindow/injectItems).  Build dir
+  /tmp/occx-build-appserver symlinked to ~/.cache (512M
+  shared tmpfs); TMPDIR under ~/.cache for schema trees.
+- Verdicts: 一致 432 -> 436, 真不同 31 -> 30 (flip 621;
+  new 624/625/626 fixed same round), 版本漂移 11,
+  blocked-live 149, total 623 -> 626.  Remaining true
+  clusters: daemon dispatch/machinery (32/416/417/420/421/
+  424-427/432/437/439/598), schema bundle/TS (36/37/319/321/
+  329/593), thread resume concurrency/goal-drain/multi-agent
+  attach/root-restore (535/536/538/539/541/542), archive
+  subtree (45/569), bespoke abort (80), rollout core lines
+  (40/595).  ococ overlap register-only; no replacement
+  performed this round.
+
+### Root-supply pending flips (coordinator, round 8 update)
+
+- Bin dispatch daemon bootstrap/update/enable-remote-control/
+  disable-remote-control to lifecycle driver run_command /
+  run_command_with_features (598; live re-probed this round,
+  driver arms match oracle shapes).
+- Bin dispatch daemon pid-update-loop worker + update-from-cli
+  replace flow (32); update download/install loop.
+- CLI feature overrides into daemon start/restart; resolved
+  config into appserver entry; sqrequest companion beside
+  binary; managed requirements for daemon update policy;
+  core goal continuation runtime (539); rollout core lines
+  ownership incl. thread_settings_applied (40/595).
