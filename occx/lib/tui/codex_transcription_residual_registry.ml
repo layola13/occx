@@ -646,23 +646,48 @@
    codex_textarea_editing_checks,
    codex_textarea_cursor_wrap_checks.  Residual is
    4,601.
+   Body round twenty-eight (completeness deepening round
+   twenty-seven, 2026-12-25): 357 more registered
+   declarations moved to semantic 1:1 bodies -- the
+   bottom_pane textarea subtests + title_setup tail (107)
+   plus app_link_view/approval_overlay/async_questions
+   and chat_composer.rs declarations 1-150 (250; fn 353,
+   mod 2, type 1, const 1), transcribed as ordered
+   setup/act/check/snapshot scenarios plus executable
+   pins; registry entries removed, residual 4,601 ->
+   4,244, still entirely inline-test declarations.
+   Production gaps fixed: parse_terminal_title_items
+   (all-or-nothing, legacy aliases) added to
+   codex_statusline; validate_external_url /
+   is_allowed_chatgpt_auth_host added to
+   codex_bottom_pane_request_input.  Modules
+   codex_textarea_image_hyperlink_mouse_checks,
+   codex_textarea_vim_motion_operator_checks,
+   codex_textarea_vim_text_object_checks,
+   codex_textarea_wrapping_title_setup_checks,
+   codex_app_link_view_checks,
+   codex_approval_overlay_checks,
+   codex_async_question_state_checks,
+   codex_composer_footer_shell_vim_checks,
+   codex_composer_skill_plugin_mention_checks,
+   codex_composer_at_token_paste_submit_checks.
+   Residual is 4,244.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 9049
-let declarations_registered_residual = 4601
+let declarations_body_implemented_after_registry = 9406
+let declarations_registered_residual = 4244
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (9049 implemented:
-   fn 7523, const 603, struct 594, enum 227, type 40, mod 20,
-   static 35, trait 7): fn 4435, const 70, struct 24,
-   enum 24, mod 35, type 5, static 8, trait 0. *)
+(* Residual by kind after body rounds (9406 implemented):
+   fn 4082, const 69, struct 24, enum 24, mod 33, type 4,
+   static 8, trait 0. *)
 let residual_kinds =
-  [ ("fn", 4435); ("const", 70); ("struct", 24);
-    ("enum", 24); ("mod", 35); ("type", 5);
+  [ ("fn", 4082); ("const", 69); ("struct", 24);
+    ("enum", 24); ("mod", 33); ("type", 4);
     ("static", 8); ("trait", 0) ]
 
 let residual_modules =
@@ -670,9 +695,9 @@ let residual_modules =
     ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 402);
     ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 0);
     ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 0);
-    ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 509);
+    ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 259);
     ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 0);
-    ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 107);
+    ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 0);
     ("codex_transcription_residual_bottom_pane_unified_exec_footer_to_warnings_view_tests", 0);
     ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 495);
     ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 698);

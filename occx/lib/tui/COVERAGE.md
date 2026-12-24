@@ -5974,3 +5974,68 @@ declarations.  ococ overlap registered only (mini/tui_input/
 tui_dialog/tui_notty shapes named in module headers); no
 replacement.  Only occx/lib/tui/ files changed; not committed,
 not pushed.
+
+### Body-implementation round twenty-eight (tui line, 2026-12-25)
+
+Completeness deepening round twenty-seven: 357 more registered
+declarations moved to semantic 1:1 bodies -- the bottom_pane
+textarea subtests + title_setup tail (107) plus app_link_view
+26, approval_overlay 45 + clipping 1, async_questions
+state_tests 28 and chat_composer.rs declarations 1-150,
+transcribed as ordered setup/act/check/snapshot step scenarios
+over the already-transcribed bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow upstream), plus
+executable semantic pins for the pure-logic assertions (atomic
+image element move/delete, vim counted motions/operators and
+text-object ranges, wrapping visual lines, terminal-title item
+parsing, external-url validation, approval decision mapping,
+async-question truncation, composer shell submit, mention
+trigger detection, current_at_token bare-@/mid-word/second-@
+semantics); registry entries removed, residual 4,601 -> 4,244
+of 25,710 (12,060 name-present before + 9,406 body + 4,244
+residual), still entirely inline-test declarations.  New
+modules (semantic names, each <= 2000 lines, 6,974 lines
+total):
+
+- codex_textarea_image_hyperlink_mouse_checks (editing_tests 4,
+  hyperlinks_tests 17 incl. type LinkedCell, mouse_tests 6,
+  single_line_tests 2; 29 declarations, 28 scenarios + type).
+- codex_textarea_vim_motion_operator_checks
+  (vim_commands_tests declarations 1-24; 24).
+- codex_textarea_vim_text_object_checks (vim_commands_tests
+  declarations 25-48; 24).
+- codex_textarea_wrapping_title_setup_checks (wrapping_tests
+  18, title_setup 12; 30).
+- codex_app_link_view_checks (app_link_view 26; 26).
+- codex_approval_overlay_checks (approval_overlay 45,
+  clipping_tests 1; 46).
+- codex_async_question_state_checks (state_tests 28; 28).
+- codex_composer_footer_shell_vim_checks (chat_composer.rs
+  declarations 1-47 incl. mod effort_tests/enter_tests; 47
+  declarations, 45 scenarios + 2 mod).
+- codex_composer_skill_plugin_mention_checks (chat_composer.rs
+  declarations 48-99; 52).
+- codex_composer_at_token_paste_submit_checks (chat_composer.rs
+  declarations 100-150 incl. const LARGE_MIXED_PAYLOAD; 51
+  declarations, 50 scenarios + const).
+
+The multi_select_picker..title_setup residual registry module
+is emptied (0 entries); the action_required..chat_composer
+registry keeps its tail (259 entries).  Production gaps fixed:
+parse_terminal_title_items added to codex_statusline
+(all-or-nothing parsing over the title-item table, canonical
+ids and legacy aliases spinner/project/thread/status/
+model-name/context-usage/session-id, order preserved, any
+unknown id rejects the whole list); validate_external_url and
+is_allowed_chatgpt_auth_host added to
+codex_bottom_pane_request_input (https only, host required, no
+embedded credentials, ChatGPT host gate chatgpt.com /
+chatgpt-staging.com + subdomains case-insensitive).  Host
+effects are explicit ordered steps; guard order, wording,
+constants and asserted outcomes follow upstream.  selftest +10
+body checks (475 total).  Remaining residual by kind: fn 4,082,
+const 69, struct 24, enum 24, mod 33, type 4, static 8, trait
+0 -- all inline-test declarations.  ococ overlap registered
+only (mini/tui_input/tui_dialog/tui_notty shapes named in
+module headers); no replacement.  Only occx/lib/tui/ files
+changed; not pushed.

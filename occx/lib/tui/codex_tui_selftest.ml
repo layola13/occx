@@ -4196,6 +4196,36 @@ let () =
     (let module T = Codex_textarea_cursor_wrap_checks in
      List.length T.all_scenarios = 53
      && T.textarea_cursor_wrap_pin);
+  check "body textarea image hyperlink mouse checks"
+    (let module M = Codex_textarea_image_hyperlink_mouse_checks in
+     List.length M.all_scenarios = 28 && M.textarea_image_hyperlink_pin && M.linkedCell_decl <> "");
+  check "body textarea vim motion operator checks"
+    (let module M = Codex_textarea_vim_motion_operator_checks in
+     List.length M.all_scenarios = 24 && M.textarea_vim_motion_pin);
+  check "body textarea vim text object checks"
+    (let module M = Codex_textarea_vim_text_object_checks in
+     List.length M.all_scenarios = 24 && M.textarea_vim_text_object_pin);
+  check "body textarea wrapping title setup checks"
+    (let module M = Codex_textarea_wrapping_title_setup_checks in
+     List.length M.all_scenarios = 30 && M.textarea_wrapping_title_pin);
+  check "body app link view checks"
+    (let module M = Codex_app_link_view_checks in
+     List.length M.all_scenarios = 26 && M.app_link_view_pin);
+  check "body approval overlay checks"
+    (let module M = Codex_approval_overlay_checks in
+     List.length M.all_scenarios = 46 && M.approval_overlay_pin);
+  check "body async question state checks"
+    (let module M = Codex_async_question_state_checks in
+     List.length M.all_scenarios = 28 && M.async_question_state_pin);
+  check "body composer footer shell vim checks"
+    (let module M = Codex_composer_footer_shell_vim_checks in
+     List.length M.all_scenarios = 45 && M.composer_footer_shell_pin && M.effort_tests_module = "mod effort_tests;" && M.enter_tests_module = "mod enter_tests;");
+  check "body composer skill plugin mention checks"
+    (let module M = Codex_composer_skill_plugin_mention_checks in
+     List.length M.all_scenarios = 52 && M.composer_skill_plugin_pin);
+  check "body composer at token paste submit checks"
+    (let module M = Codex_composer_at_token_paste_submit_checks in
+     List.length M.all_scenarios = 50 && M.composer_at_token_pin && M.large_mixed_payload_const <> "");
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

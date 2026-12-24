@@ -426,6 +426,16 @@
   codex_status_line_banner_checks
   codex_textarea_editing_checks
   codex_textarea_cursor_wrap_checks
+  codex_textarea_image_hyperlink_mouse_checks
+  codex_textarea_vim_motion_operator_checks
+  codex_textarea_vim_text_object_checks
+  codex_textarea_wrapping_title_setup_checks
+  codex_app_link_view_checks
+  codex_approval_overlay_checks
+  codex_async_question_state_checks
+  codex_composer_footer_shell_vim_checks
+  codex_composer_skill_plugin_mention_checks
+  codex_composer_at_token_paste_submit_checks
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests

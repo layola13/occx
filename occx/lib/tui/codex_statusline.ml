@@ -203,3 +203,22 @@ let context_with_git ctx ~cwd =
 
 let rate_limit_label ~label ~used_pct =
   Printf.sprintf "%s %d%%" label (max 0 (min 100 used_pct))
+
+(* parse_terminal_title_items (title_setup.rs): all-or-
+   nothing -- any unknown id rejects the whole list;
+   canonical ids and legacy aliases both resolve, order
+   preserved. *)
+let title_item_of_id id =
+  List.find_opt
+    (fun item -> item.id = id || List.mem id item.aliases)
+    title_items
+
+let parse_terminal_title_items ids =
+  let rec go acc = function
+    | [] -> Some (List.rev acc)
+    | id :: rest -> (
+        match title_item_of_id id with
+        | Some item -> go (item :: acc) rest
+        | None -> None)
+  in
+  go [] ids

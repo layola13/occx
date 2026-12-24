@@ -1714,3 +1714,43 @@ let approval_values =
 
 let approval_tool_param_truncate_graphemes = 60
 let decline_form_key = "F6"
+
+(* app_link_view.rs validate_external_url /
+   is_allowed_chatgpt_auth_host: https only, host
+   required, no embedded credentials; when a ChatGPT
+   host is required only chatgpt.com /
+   chatgpt-staging.com and their subdomains pass
+   (case-insensitive).  Returns the url unchanged. *)
+let is_allowed_chatgpt_auth_host host =
+  let host = String.lowercase_ascii host in
+  let ends_with suffix =
+    let n = String.length host and m = String.length suffix in
+    n >= m && String.sub host (n - m) m = suffix
+  in
+  host = "chatgpt.com" || host = "chatgpt-staging.com"
+  || ends_with ".chatgpt.com"
+  || ends_with ".chatgpt-staging.com"
+
+let validate_external_url url ~require_chatgpt_host =
+  let prefix = "https://" in
+  let n = String.length url and m = String.length prefix in
+  if n <= m || String.sub url 0 m <> prefix then None
+  else
+    let rest = String.sub url m (n - m) in
+    let authority =
+      match String.index_opt rest '/' with
+      | Some i -> String.sub rest 0 i
+      | None -> rest
+    in
+    if authority = "" || String.contains authority '@' then None
+    else
+      let host =
+        match String.index_opt authority ':' with
+        | Some i -> String.sub authority 0 i
+        | None -> authority
+      in
+      if host = "" then None
+      else if require_chatgpt_host
+              && not (is_allowed_chatgpt_auth_host host)
+      then None
+      else Some url
