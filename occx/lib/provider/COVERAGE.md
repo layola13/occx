@@ -3814,3 +3814,22 @@ codex_responses/codex_instructions overlap candidates.
   fingerprint. Overlap registered only: protocol/cli config
   resolution, gateway strip_personality_section; ococ
   overlap unchanged, nothing replaced.
+
+## Completeness surface pass (2026-12-24)
+
+Pub-item census over provider scope (19 crates) plus adjacent
+swept crates (14): 2,627 pub fn/struct/enum/trait/const/type
+items in non-test .rs at 52baeae. 1,583 already had an occx
+counterpart name; the remaining 1,044 (deduplicated by
+crate+name) are now registered and surface-transcribed in
+eight new modules (each <=2000 lines, semantic names):
+codex_provider_surface_login (169), _api (99), _http (121),
+_backend (82), _telemetry (167), _otel (181), _cloud (127),
+_plugin (98). Constants carry upstream values, structs/enums
+upstream fields/variants, traits upstream method lists,
+functions upstream parameter names; each module ends with a
+registry table (crate, file, kind, upstream name, occx name).
+Re-census after: 2,627/2,627 present, missing 0. Bodies for
+these surfaces live in the previously transcribed modules;
+this pass closes the name/signature surface. New lines:
+6,446 across the eight modules plus dune registration.

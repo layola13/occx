@@ -113,7 +113,15 @@
   codex_statsig_wire_payloads
   codex_engine_capability_frames
   codex_boundary_goldens_adoption
-  codex_provider_clearance_census))
+  codex_provider_clearance_census
+  codex_provider_surface_login
+  codex_provider_surface_api
+  codex_provider_surface_http
+  codex_provider_surface_backend
+  codex_provider_surface_telemetry
+  codex_provider_surface_otel
+  codex_provider_surface_cloud
+  codex_provider_surface_plugin))
 
 (executable
  (name codex_provider_selftest)
