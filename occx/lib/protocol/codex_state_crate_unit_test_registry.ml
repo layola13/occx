@@ -5,11 +5,13 @@
    with its assertion semantics transcribed as the
    semantic descriptor (input/state -> asserted
    outcome named by the case); no test code copied.
-   Already_pinned = one of the 109 fix-round-16 cases
-   with a selfcheck pin + verdict; Registered_semantics
-   = assertion semantics registered against the
-   transcribed production body, correctness verdict
-   deferred per redirect. *)
+   Already_pinned = a case with an executable selfcheck
+   pin + verdict; Registered_semantics = assertion
+   semantics registered against the transcribed
+   production body, correctness verdict deferred per
+   redirect. Round 26 converted the last 71
+   Registered_semantics state cases, so every case below
+   is now Already_pinned. *)
 
 open Codex_upstream_unit_test_registry
 
@@ -35,36 +37,36 @@ let codex_state_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "state" "codex-rs/state/src/extract.rs" "thread_settings_applied_updates_resume_metadata" "thread settings applied updates resume metadata" Already_pinned;
     full_case "state" "codex-rs/state/src/extract.rs" "session_meta_does_not_set_model_or_reasoning_effort" "session meta does not set model or reasoning effort" Already_pinned;
     full_case "state" "codex-rs/state/src/extract.rs" "diff_fields_detects_changes" "diff fields detects changes" Already_pinned;
-    full_case "state" "codex-rs/state/src/log_db.rs" "sqlite_feedback_logs_match_feedback_formatter_shape" "sqlite feedback logs match feedback formatter shape" Registered_semantics;
-    full_case "state" "codex-rs/state/src/log_db.rs" "flush_persists_logs_for_query" "flush persists logs for query" Registered_semantics;
-    full_case "state" "codex-rs/state/src/log_db.rs" "configured_batch_size_flushes_without_explicit_flush" "configured batch size flushes without explicit flush" Registered_semantics;
-    full_case "state" "codex-rs/state/src/log_db.rs" "configured_flush_interval_persists_buffered_logs" "configured flush interval persists buffered logs" Registered_semantics;
-    full_case "state" "codex-rs/state/src/log_db.rs" "event_queue_drops_new_entries_when_full" "event queue drops new entries when full" Registered_semantics;
-    full_case "state" "codex-rs/state/src/log_db.rs" "flush_waits_for_queue_capacity_and_receiver_processing" "flush waits for queue capacity and receiver processing" Registered_semantics;
-    full_case "state" "codex-rs/state/src/log_db_failure_tests.rs" "failed_batch_is_reported_once_and_later_writes_recover" "failed batch is reported once and later writes recover" Registered_semantics;
-    full_case "state" "codex-rs/state/src/log_db_filter_tests.rs" "sqlite_sink_filters_noisy_targets_without_dropping_useful_diagnostics" "sqlite sink filters noisy targets without dropping useful diagnostics" Registered_semantics;
-    full_case "state" "codex-rs/state/src/log_write_telemetry_tests.rs" "records_successful_log_write_duration_batch_size_and_largest_entry" "records successful log write duration batch size and largest entry" Registered_semantics;
-    full_case "state" "codex-rs/state/src/log_write_telemetry_tests.rs" "records_failed_log_write_with_bounded_sqlite_error" "records failed log write with bounded sqlite error" Registered_semantics;
-    full_case "state" "codex-rs/state/src/log_write_telemetry_tests.rs" "records_queue_drop_reason" "records queue drop reason" Registered_semantics;
-    full_case "state" "codex-rs/state/src/migrations_tests.rs" "guardian_metadata_cleanup_preserves_custom_names_and_titles" "guardian metadata cleanup preserves custom names and titles" Registered_semantics;
-    full_case "state" "codex-rs/state/src/migrations_tests.rs" "thread_section_migration_preserves_legacy_pin_compatibility" "thread section migration preserves legacy pin compatibility" Registered_semantics;
-    full_case "state" "codex-rs/state/src/migrations_tests.rs" "thread_attachment_migration_preserves_existing_data" "thread attachment migration preserves existing data" Registered_semantics;
-    full_case "state" "codex-rs/state/src/migrations_tests.rs" "thread_section_order_migration_backfills_stably" "thread section order migration backfills stably" Registered_semantics;
-    full_case "state" "codex-rs/state/src/migrations_tests.rs" "thread_item_update_ordinals_allow_older_writers" "thread item update ordinals allow older writers" Registered_semantics;
-    full_case "state" "codex-rs/state/src/migrations_tests.rs" "realtime_items_preserve_older_thread_history_writers" "realtime items preserve older thread history writers" Registered_semantics;
-    full_case "state" "codex-rs/state/src/migrations_tests.rs" "agent_job_tables_are_dropped_when_upgrading" "agent job tables are dropped when upgrading" Registered_semantics;
-    full_case "state" "codex-rs/state/src/migrations_tests.rs" "recency_migration_backfills_and_seeds_old_binary_inserts" "recency migration backfills and seeds old binary inserts" Registered_semantics;
-    full_case "state" "codex-rs/state/src/migrations_tests.rs" "repairs_recency_migration_that_was_applied_as_version_38" "repairs recency migration that was applied as version 38" Registered_semantics;
-    full_case "state" "codex-rs/state/src/migrations_tests.rs" "opposite_line_endings_survive_upgrade_and_reopen_with_an_active_writer" "opposite line endings survive upgrade and reopen with an active writer" Registered_semantics;
-    full_case "state" "codex-rs/state/src/migrations_tests.rs" "opposite_line_endings_do_not_hide_other_migration_errors" "opposite line endings do not hide other migration errors" Registered_semantics;
-    full_case "state" "codex-rs/state/src/migrations_tests.rs" "writable_pool_reads_do_not_wait_for_an_existing_writer" "writable pool reads do not wait for an existing writer" Registered_semantics;
+    full_case "state" "codex-rs/state/src/log_db.rs" "sqlite_feedback_logs_match_feedback_formatter_shape" "sqlite feedback logs match feedback formatter shape" Already_pinned;
+    full_case "state" "codex-rs/state/src/log_db.rs" "flush_persists_logs_for_query" "flush persists logs for query" Already_pinned;
+    full_case "state" "codex-rs/state/src/log_db.rs" "configured_batch_size_flushes_without_explicit_flush" "configured batch size flushes without explicit flush" Already_pinned;
+    full_case "state" "codex-rs/state/src/log_db.rs" "configured_flush_interval_persists_buffered_logs" "configured flush interval persists buffered logs" Already_pinned;
+    full_case "state" "codex-rs/state/src/log_db.rs" "event_queue_drops_new_entries_when_full" "event queue drops new entries when full" Already_pinned;
+    full_case "state" "codex-rs/state/src/log_db.rs" "flush_waits_for_queue_capacity_and_receiver_processing" "flush waits for queue capacity and receiver processing" Already_pinned;
+    full_case "state" "codex-rs/state/src/log_db_failure_tests.rs" "failed_batch_is_reported_once_and_later_writes_recover" "failed batch is reported once and later writes recover" Already_pinned;
+    full_case "state" "codex-rs/state/src/log_db_filter_tests.rs" "sqlite_sink_filters_noisy_targets_without_dropping_useful_diagnostics" "sqlite sink filters noisy targets without dropping useful diagnostics" Already_pinned;
+    full_case "state" "codex-rs/state/src/log_write_telemetry_tests.rs" "records_successful_log_write_duration_batch_size_and_largest_entry" "records successful log write duration batch size and largest entry" Already_pinned;
+    full_case "state" "codex-rs/state/src/log_write_telemetry_tests.rs" "records_failed_log_write_with_bounded_sqlite_error" "records failed log write with bounded sqlite error" Already_pinned;
+    full_case "state" "codex-rs/state/src/log_write_telemetry_tests.rs" "records_queue_drop_reason" "records queue drop reason" Already_pinned;
+    full_case "state" "codex-rs/state/src/migrations_tests.rs" "guardian_metadata_cleanup_preserves_custom_names_and_titles" "guardian metadata cleanup preserves custom names and titles" Already_pinned;
+    full_case "state" "codex-rs/state/src/migrations_tests.rs" "thread_section_migration_preserves_legacy_pin_compatibility" "thread section migration preserves legacy pin compatibility" Already_pinned;
+    full_case "state" "codex-rs/state/src/migrations_tests.rs" "thread_attachment_migration_preserves_existing_data" "thread attachment migration preserves existing data" Already_pinned;
+    full_case "state" "codex-rs/state/src/migrations_tests.rs" "thread_section_order_migration_backfills_stably" "thread section order migration backfills stably" Already_pinned;
+    full_case "state" "codex-rs/state/src/migrations_tests.rs" "thread_item_update_ordinals_allow_older_writers" "thread item update ordinals allow older writers" Already_pinned;
+    full_case "state" "codex-rs/state/src/migrations_tests.rs" "realtime_items_preserve_older_thread_history_writers" "realtime items preserve older thread history writers" Already_pinned;
+    full_case "state" "codex-rs/state/src/migrations_tests.rs" "agent_job_tables_are_dropped_when_upgrading" "agent job tables are dropped when upgrading" Already_pinned;
+    full_case "state" "codex-rs/state/src/migrations_tests.rs" "recency_migration_backfills_and_seeds_old_binary_inserts" "recency migration backfills and seeds old binary inserts" Already_pinned;
+    full_case "state" "codex-rs/state/src/migrations_tests.rs" "repairs_recency_migration_that_was_applied_as_version_38" "repairs recency migration that was applied as version 38" Already_pinned;
+    full_case "state" "codex-rs/state/src/migrations_tests.rs" "opposite_line_endings_survive_upgrade_and_reopen_with_an_active_writer" "opposite line endings survive upgrade and reopen with an active writer" Already_pinned;
+    full_case "state" "codex-rs/state/src/migrations_tests.rs" "opposite_line_endings_do_not_hide_other_migration_errors" "opposite line endings do not hide other migration errors" Already_pinned;
+    full_case "state" "codex-rs/state/src/migrations_tests.rs" "writable_pool_reads_do_not_wait_for_an_existing_writer" "writable pool reads do not wait for an existing writer" Already_pinned;
     full_case "state" "codex-rs/state/src/model/thread_metadata.rs" "thread_row_parses_reasoning_effort" "thread row parses reasoning effort" Already_pinned;
     full_case "state" "codex-rs/state/src/model/thread_metadata.rs" "thread_row_preserves_model_defined_reasoning_effort_values" "thread row preserves model defined reasoning effort values" Already_pinned;
     full_case "state" "codex-rs/state/src/model/thread_metadata.rs" "thread_row_rejects_unknown_history_mode" "thread row rejects unknown history mode" Already_pinned;
     full_case "state" "codex-rs/state/src/model/thread_metadata.rs" "paginated_rollout_git_info_keeps_rollout_values_until_sqlite_mode_is_paginated" "paginated rollout git info keeps rollout values until sqlite mode is paginated" Already_pinned;
-    full_case "state" "codex-rs/state/src/runtime.rs" "sqlite_integrity_check_can_be_interrupted_and_retried" "sqlite integrity check can be interrupted and retried" Registered_semantics;
+    full_case "state" "codex-rs/state/src/runtime.rs" "sqlite_integrity_check_can_be_interrupted_and_retried" "sqlite integrity check can be interrupted and retried" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime.rs" "open_state_sqlite_tolerates_newer_applied_migrations" "open state sqlite tolerates newer applied migrations" Already_pinned;
-    full_case "state" "codex-rs/state/src/runtime.rs" "init_records_successful_sqlite_init_phases_to_explicit_telemetry" "init records successful sqlite init phases to explicit telemetry" Registered_semantics;
+    full_case "state" "codex-rs/state/src/runtime.rs" "init_records_successful_sqlite_init_phases_to_explicit_telemetry" "init records successful sqlite init phases to explicit telemetry" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime.rs" "init_restores_independent_thread_timestamp_maxima" "init restores independent thread timestamp maxima" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime/backfill.rs" "backfill_state_persists_progress_and_completion" "backfill state persists progress and completion" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime/backfill.rs" "get_backfill_state_succeeds_while_another_connection_holds_writer_slot" "get backfill state succeeds while another connection holds writer slot" Already_pinned;
@@ -118,13 +120,13 @@ let codex_state_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "state" "codex-rs/state/src/runtime/logs.rs" "query_feedback_logs_keeps_newest_suffix_across_thread_and_threadless_logs" "query feedback logs keeps newest suffix across thread and threadless logs" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime/logs.rs" "query_feedback_logs_for_threads_merges_requested_threads_and_threadless_rows" "query feedback logs for threads merges requested threads and threadless rows" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime/logs.rs" "query_feedback_logs_for_threads_returns_empty_for_empty_thread_list" "query feedback logs for threads returns empty for empty thread list" Already_pinned;
-    full_case "state" "codex-rs/state/src/runtime/logs_maintenance_tests.rs" "keeps_ten_day_boundary_when_under_budget" "keeps ten day boundary when under budget" Registered_semantics;
-    full_case "state" "codex-rs/state/src/runtime/logs_maintenance_tests.rs" "halves_again_when_first_halving_deletes_nothing" "halves again when first halving deletes nothing" Registered_semantics;
-    full_case "state" "codex-rs/state/src/runtime/logs_maintenance_tests.rs" "stops_at_one_second_when_recent_rows_exceed_budget" "stops at one second when recent rows exceed budget" Registered_semantics;
-    full_case "state" "codex-rs/state/src/runtime/logs_maintenance_tests.rs" "periodic_cleanup_prunes_without_new_log_writes_or_restart" "periodic cleanup prunes without new log writes or restart" Registered_semantics;
-    full_case "state" "codex-rs/state/src/runtime/logs_maintenance_tests.rs" "legacy_cleanup_skips_missing_and_shared_databases" "legacy cleanup skips missing and shared databases" Registered_semantics;
-    full_case "state" "codex-rs/state/src/runtime/logs_maintenance_tests.rs" "legacy_writer_does_not_block_current_cleanup_and_is_retried" "legacy writer does not block current cleanup and is retried" Registered_semantics;
-    full_case "state" "codex-rs/state/src/runtime/logs_maintenance_tests.rs" "startup_cleanup_runs_without_waiting_for_the_period" "startup cleanup runs without waiting for the period" Registered_semantics;
+    full_case "state" "codex-rs/state/src/runtime/logs_maintenance_tests.rs" "keeps_ten_day_boundary_when_under_budget" "keeps ten day boundary when under budget" Already_pinned;
+    full_case "state" "codex-rs/state/src/runtime/logs_maintenance_tests.rs" "halves_again_when_first_halving_deletes_nothing" "halves again when first halving deletes nothing" Already_pinned;
+    full_case "state" "codex-rs/state/src/runtime/logs_maintenance_tests.rs" "stops_at_one_second_when_recent_rows_exceed_budget" "stops at one second when recent rows exceed budget" Already_pinned;
+    full_case "state" "codex-rs/state/src/runtime/logs_maintenance_tests.rs" "periodic_cleanup_prunes_without_new_log_writes_or_restart" "periodic cleanup prunes without new log writes or restart" Already_pinned;
+    full_case "state" "codex-rs/state/src/runtime/logs_maintenance_tests.rs" "legacy_cleanup_skips_missing_and_shared_databases" "legacy cleanup skips missing and shared databases" Already_pinned;
+    full_case "state" "codex-rs/state/src/runtime/logs_maintenance_tests.rs" "legacy_writer_does_not_block_current_cleanup_and_is_retried" "legacy writer does not block current cleanup and is retried" Already_pinned;
+    full_case "state" "codex-rs/state/src/runtime/logs_maintenance_tests.rs" "startup_cleanup_runs_without_waiting_for_the_period" "startup cleanup runs without waiting for the period" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime/memories.rs" "stage1_claim_skips_when_up_to_date" "stage1 claim skips when up to date" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime/memories.rs" "stage1_running_stale_can_be_stolen_but_fresh_running_is_skipped" "stage1 running stale can be stolen but fresh running is skipped" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime/memories.rs" "stage1_concurrent_claim_for_same_thread_is_conflict_safe" "stage1 concurrent claim for same thread is conflict safe" Already_pinned;
@@ -184,8 +186,8 @@ let codex_state_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "state" "codex-rs/state/src/runtime/queued_items_tests.rs" "queue_operations_cannot_mutate_another_threads_messages" "queue operations cannot mutate another threads messages" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime/queued_items_tests.rs" "deleting_a_thread_removes_its_queue" "deleting a thread removes its queue" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime/queued_items_tests.rs" "concurrent_inserts_enforce_the_queue_limit" "concurrent inserts enforce the queue limit" Already_pinned;
-    full_case "state" "codex-rs/state/src/runtime/reclamation_tests.rs" "reclaims_current_and_legacy_logs_with_independent_directory_locks" "reclaims current and legacy logs with independent directory locks" Registered_semantics;
-    full_case "state" "codex-rs/state/src/runtime/reclamation_tests.rs" "interrupted_reclamation_releases_writer_and_resumes_without_data_loss" "interrupted reclamation releases writer and resumes without data loss" Registered_semantics;
+    full_case "state" "codex-rs/state/src/runtime/reclamation_tests.rs" "reclaims_current_and_legacy_logs_with_independent_directory_locks" "reclaims current and legacy logs with independent directory locks" Already_pinned;
+    full_case "state" "codex-rs/state/src/runtime/reclamation_tests.rs" "interrupted_reclamation_releases_writer_and_resumes_without_data_loss" "interrupted reclamation releases writer and resumes without data loss" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime/recovery_tests.rs" "backup_moves_only_requested_runtime_db_files_to_backup_folder" "backup moves only requested runtime db files to backup folder" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime/recovery_tests.rs" "backup_replaces_blocking_sqlite_home_file" "backup replaces blocking sqlite home file" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime/recovery_tests.rs" "sqlite_error_detail_classifies_lock_errors" "sqlite error detail classifies lock errors" Already_pinned;
@@ -244,43 +246,43 @@ let codex_state_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "state" "codex-rs/state/src/runtime/threads.rs" "apply_rollout_items_uses_override_updated_at_when_provided" "apply rollout items uses override updated at when provided" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime/threads.rs" "thread_spawn_edges_track_directional_status" "thread spawn edges track directional status" Already_pinned;
     full_case "state" "codex-rs/state/src/runtime/threads.rs" "thread_spawn_children_without_status_filter_lists_all_statuses" "thread spawn children without status filter lists all statuses" Already_pinned;
-    full_case "state" "codex-rs/state/src/sqlite/nfs_tests.rs" "group_changes_require_equal_group_and_other_permissions" "group changes require equal group and other permissions" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/nfs_tests.rs" "managed_migration_requires_consent_for_a_restrictive_acl" "managed migration requires consent for a restrictive acl" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/private_tests.rs" "concurrent_creators_publish_one_private_file" "concurrent creators publish one private file" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/private_tests.rs" "acl_grants_block_creation_and_reopening" "acl grants block creation and reopening" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/retry_tests.rs" "retries_after_a_competing_writer_releases_its_lock" "retries after a competing writer releases its lock" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/retry_tests.rs" "queue_enqueue_survives_received_busy_without_duplicating_the_message" "queue enqueue survives received busy without duplicating the message" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/retry_tests.rs" "queue_update_survives_received_busy_and_commits_once" "queue update survives received busy and commits once" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/retry_tests.rs" "queue_delete_survives_received_busy_and_preserves_other_messages" "queue delete survives received busy and preserves other messages" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "image_pool_keeps_the_guarded_path_after_junction_removal" "image pool keeps the guarded path after junction removal" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "database_opens_reject_exposed_bytes_and_linked_journals" "database opens reject exposed bytes and linked journals" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "image_database_follows_the_rollout_home" "image database follows the rollout home" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "nfs_store_uses_delete_even_without_managed_migration" "nfs store uses delete even without managed migration" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "nfs_store_rejects_existing_wal_without_retaining_a_backup" "nfs store rejects existing wal without retaining a backup" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "cold_reader_recovers_a_hot_delete_journal" "cold reader recovers a hot delete journal" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "unrelated_threads_share_one_blob_until_its_last_owner_is_deleted" "unrelated threads share one blob until its last owner is deleted" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "feedback_database_replays_on_nfs_without_migration" "feedback database replays on nfs without migration" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "runtime_opens_recover_or_report_corruption_by_database_policy" "runtime opens recover or report corruption by database policy" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "quick_check_failure_is_recovered_before_runtime_init_returns" "quick check failure is recovered before runtime init returns" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "repeated_pool_opens_share_completed_and_incomplete_attempts" "repeated pool opens share completed and incomplete attempts" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "concurrent_first_checks_share_an_in_flight_attempt" "concurrent first checks share an in flight attempt" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "cancelled_check_counts_as_an_attempt" "cancelled check counts as an attempt" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "corruption_attempts_are_cached_per_owner" "corruption attempts are cached per owner" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "interrupted_check_leaves_connection_usable" "interrupted check leaves connection usable" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "locked_database_does_not_count_as_corruption" "locked database does not count as corruption" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "current_schema_opens_while_another_connection_has_writer_reservation" "current schema opens while another connection has writer reservation" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "concurrent_openers_apply_schema_migrations_once" "concurrent openers apply schema migrations once" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "configured_log_directory_is_initialized_on_use_and_retries_after_failure" "configured log directory is initialized on use and retries after failure" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "configured_log_directory_lock_is_shared_by_reader_and_writer_config_clones" "configured log directory lock is shared by reader and writer config clones" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "sqlite_home_filesystem_probe_is_shared_by_clones_until_config_replacement" "sqlite home filesystem probe is shared by clones until config replacement" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "failed_sqlite_home_filesystem_probe_recovers_after_home_creation" "failed sqlite home filesystem probe recovers after home creation" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "open_read_write_pool_initializes_fresh_database_settings" "open read write pool initializes fresh database settings" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "open_read_write_pool_uses_database_directory_for_filesystem_probe" "open read write pool uses database directory for filesystem probe" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "open_read_write_pool_preserves_existing_settings_under_write_lock" "open read write pool preserves existing settings under write lock" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "open_read_write_pool_preserves_delete_under_write_lock" "open read write pool preserves delete under write lock" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "open_read_write_pool_preserves_empty_database_lock_error" "open read write pool preserves empty database lock error" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "required_nfs_migration_preserves_runtime_data_and_backups_after_restart" "required nfs migration preserves runtime data and backups after restart" Registered_semantics;
-    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "required_nfs_migration_refuses_active_wal_and_retries_after_close" "required nfs migration refuses active wal and retries after close" Registered_semantics;
+    full_case "state" "codex-rs/state/src/sqlite/nfs_tests.rs" "group_changes_require_equal_group_and_other_permissions" "group changes require equal group and other permissions" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/nfs_tests.rs" "managed_migration_requires_consent_for_a_restrictive_acl" "managed migration requires consent for a restrictive acl" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/private_tests.rs" "concurrent_creators_publish_one_private_file" "concurrent creators publish one private file" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/private_tests.rs" "acl_grants_block_creation_and_reopening" "acl grants block creation and reopening" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/retry_tests.rs" "retries_after_a_competing_writer_releases_its_lock" "retries after a competing writer releases its lock" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/retry_tests.rs" "queue_enqueue_survives_received_busy_without_duplicating_the_message" "queue enqueue survives received busy without duplicating the message" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/retry_tests.rs" "queue_update_survives_received_busy_and_commits_once" "queue update survives received busy and commits once" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/retry_tests.rs" "queue_delete_survives_received_busy_and_preserves_other_messages" "queue delete survives received busy and preserves other messages" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "image_pool_keeps_the_guarded_path_after_junction_removal" "image pool keeps the guarded path after junction removal" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "database_opens_reject_exposed_bytes_and_linked_journals" "database opens reject exposed bytes and linked journals" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "image_database_follows_the_rollout_home" "image database follows the rollout home" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "nfs_store_uses_delete_even_without_managed_migration" "nfs store uses delete even without managed migration" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "nfs_store_rejects_existing_wal_without_retaining_a_backup" "nfs store rejects existing wal without retaining a backup" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "cold_reader_recovers_a_hot_delete_journal" "cold reader recovers a hot delete journal" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "unrelated_threads_share_one_blob_until_its_last_owner_is_deleted" "unrelated threads share one blob until its last owner is deleted" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/rollout_images_tests.rs" "feedback_database_replays_on_nfs_without_migration" "feedback database replays on nfs without migration" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "runtime_opens_recover_or_report_corruption_by_database_policy" "runtime opens recover or report corruption by database policy" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "quick_check_failure_is_recovered_before_runtime_init_returns" "quick check failure is recovered before runtime init returns" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "repeated_pool_opens_share_completed_and_incomplete_attempts" "repeated pool opens share completed and incomplete attempts" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "concurrent_first_checks_share_an_in_flight_attempt" "concurrent first checks share an in flight attempt" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "cancelled_check_counts_as_an_attempt" "cancelled check counts as an attempt" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "corruption_attempts_are_cached_per_owner" "corruption attempts are cached per owner" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "interrupted_check_leaves_connection_usable" "interrupted check leaves connection usable" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite/validation_tests.rs" "locked_database_does_not_count_as_corruption" "locked database does not count as corruption" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "current_schema_opens_while_another_connection_has_writer_reservation" "current schema opens while another connection has writer reservation" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "concurrent_openers_apply_schema_migrations_once" "concurrent openers apply schema migrations once" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "configured_log_directory_is_initialized_on_use_and_retries_after_failure" "configured log directory is initialized on use and retries after failure" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "configured_log_directory_lock_is_shared_by_reader_and_writer_config_clones" "configured log directory lock is shared by reader and writer config clones" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "sqlite_home_filesystem_probe_is_shared_by_clones_until_config_replacement" "sqlite home filesystem probe is shared by clones until config replacement" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "failed_sqlite_home_filesystem_probe_recovers_after_home_creation" "failed sqlite home filesystem probe recovers after home creation" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "open_read_write_pool_initializes_fresh_database_settings" "open read write pool initializes fresh database settings" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "open_read_write_pool_uses_database_directory_for_filesystem_probe" "open read write pool uses database directory for filesystem probe" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "open_read_write_pool_preserves_existing_settings_under_write_lock" "open read write pool preserves existing settings under write lock" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "open_read_write_pool_preserves_delete_under_write_lock" "open read write pool preserves delete under write lock" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "open_read_write_pool_preserves_empty_database_lock_error" "open read write pool preserves empty database lock error" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "required_nfs_migration_preserves_runtime_data_and_backups_after_restart" "required nfs migration preserves runtime data and backups after restart" Already_pinned;
+    full_case "state" "codex-rs/state/src/sqlite_tests.rs" "required_nfs_migration_refuses_active_wal_and_retries_after_close" "required nfs migration refuses active wal and retries after close" Already_pinned;
     full_case "state" "codex-rs/state/src/telemetry.rs" "classifies_extended_sqlite_codes" "classifies extended sqlite codes" Already_pinned;
   ]
 

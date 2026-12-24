@@ -6759,3 +6759,148 @@ sqlite/retry_tests 4, log_write_telemetry_tests 3,
 sqlite/private_tests 2, sqlite/nfs_tests 2,
 runtime/reclamation_tests 2, runtime.rs 2,
 log_db_filter_tests 1, log_db_failure_tests 1.
+
+## Round 26 (2026-12-25) — state sqlite/migrations/validation/images/log surface
+
+Converted the last 71 shallow pins to executable semantic
+pins: sqlite_tests 13, migrations_tests 12,
+sqlite/validation_tests 8, sqlite/rollout_images_tests 8,
+runtime/logs_maintenance_tests 7, log_db 6,
+sqlite/retry_tests 4, log_write_telemetry_tests 3,
+sqlite/private_tests 2, sqlite/nfs_tests 2,
+runtime/reclamation_tests 2, runtime.rs 2
+(integrity-check interruption, init-phase telemetry),
+log_db_filter_tests 1, log_db_failure_tests 1. New
+production bodies: `codex_state_sqlite_runtime.ml` (1,837
+lines: SqliteConfig clones/probes/logs-dir lock, pools,
+quick-check manager, integrity check, NFS migration +
+prepare_database, migrators, runtime DB open with
+backup-and-rebuild recovery, private path + rollout image
+DB) and `codex_state_log_reclamation_runtime.ml` (782
+lines: StateRuntime::init, logs maintenance, reclamation
+worker, log sink, busy-retry queue store). Pins:
+`codex_state_sqlite_migrations_surface_semantics.ml`
+(1,212 lines, 25),
+`codex_state_sqlite_validation_images_surface_semantics.ml`
+(960 lines, 24),
+`codex_state_log_maintenance_surface_semantics.ml`
+(1,019 lines, 22), named by upstream test fns, each pin
+removing its temp homes before the next runs (/tmp is a
+512MB tmpfs; reclamation fixtures are ~140MB per database).
+Registry: the 71 Registered_semantics state cases flipped
+to Already_pinned (0 remaining). Selfcheck wiring +74
+checks (71 pins + 3 pin counts; 1601 -> 1675 expected).
+Modelled deltas: async is its synchronous body (concurrent
+openers/checks/writers sequential, in-flight and cancelled
+quick checks are the begin/finish split with the attempt
+recorded before validation), pools are options plus an
+in-process registry (an active pool blocks NFS migration),
+connections are sqlite3 CLI children / held sessions,
+quick-check and integrity budgets are polled deadlines
+(findings retained, healthy past deadline is
+Incomplete/TimedOut), periodic maintenance / flush
+interval / reclamation are explicit tick/visit calls (the
+startup logs sweep still runs inside init), the queue
+retry competing writer releases from the
+after-failed-attempt hook (upstream after_release), macOS
+ACLs are an in-process registry whose entries follow file
+identity across the backup rename and inherit from
+ancestor directories, the Windows junction is a symlink
+alias whose removal the guarded resolved path survives,
+and release/drop is explicit with refcounts modelling
+clone sharing. Per round instruction dune and git were
+NOT run. Verification instead: every library module
+type-checked with ocamlc into a scratch dir (dependency
+order via ocamldep -sort), and the 71 pins linked as a
+dependency-closure runner and executed against real
+SQLite files: 71/71 pass (TMPDIR on disk; the full
+selfcheck binary still owed by the coordinator, and its
+module-init evaluation of all rounds' pins needs the same
+temp-space care).
+
+Production deviations found by the pins and fixed in the
+production bodies (not the pins):
+
+- Journal-mode cache was path-only: NFS migration and
+  corruption rebuild replace the file at the same path with
+  a different inode/journal, and the stale WAL entry made
+  RequireDelete opens of the migrated DELETE database
+  fail. The cache is now keyed by (dev, ino, header WAL
+  bytes 18/19); init_db memoization likewise keys on file
+  identity so a replaced file re-initializes.
+- initialize_connection set auto_vacuum unconditionally on
+  empty databases and synchronous NORMAL for any WAL init.
+  It now probes empty/page_count/auto_vacuum in one query:
+  synchronous pre-step only for fresh WAL (page_count 0),
+  auto_vacuum only when still NONE (partial initialization
+  keeps its choice), journal pragma only on empty schema,
+  existing settings preserved even under a writer lock.
+- Migrations were a single fixed runner. Generalized to
+  migrator lists (through/before/opposite-line-endings/
+  released-binary): _sqlx_migrations DDL only when the
+  table is absent (current-schema reopen under a writer
+  reservation reads only), strict migrators reject unknown
+  applied versions (VersionMissing wording), dirty rows
+  error before opposite-ending checksum acceptance can
+  hide them, recency applied as v38 renumbers to 39
+  preserving its (possibly opposite-ending) checksum, and
+  inserted checksums hash the migrator's own SQL.
+- NFS needs_migration was exists-and-is-NFS; upstream
+  inspects header bytes 18/19 (2 = WAL) and still needs
+  migration when the source is missing but a WAL backup
+  or staged delete.sqlite remains. Managed migration of
+  an already-DELETE database no longer demands exclusive
+  access (an active writer reservation does not block the
+  open), the replacement access check runs after the
+  replacement copy exists, and the staged DELETE
+  validation runs after the copy session closes.
+- Rollout image store used ON CONFLICT DO NOTHING, so
+  re-storing never repaired corrupted bytes; upstream
+  DO UPDATE ... WHERE bytes differ. Private-path opens
+  now report NotFound for missing directory/file (so
+  open_for_deletion on a missing DB is None and creates
+  nothing) and pin the resolved path.
+- Logs maintenance prune did not exist as a body: added
+  retention 10 days / 64MiB budget, delete ts <
+  now-retention, occupied bytes (page_count -
+  freelist_count) * page_size, halving retention (floor
+  1s), with a busy-timeout parameter so the legacy
+  cleanup pool (busy_timeout 0) never blocks current
+  cleanup. Reclamation ignored the journal/auto-vacuum/
+  25%-free gates and the pages/10 reserve arm; the pass
+  now implements WAL + incremental only, >= 64MiB and
+  >= 25% free, reserve max(16MiB, page_count/10), batch
+  64 / pass 1024, PASSIVE checkpoint completion, 5ms
+  between batches, data_version contention, and
+  deadline/shutdown polling between batches.
+- Log default filter was an invented table (codex_* INFO,
+  else WARN); replaced with the upstream noisy-target
+  table verbatim (default TRACE, longest-prefix match,
+  OFF rank 0), and the sink guards now match upstream
+  exactly (sqlx::/sqlx_core::/sqlx_sqlite:: only so
+  sqlx_application is retained, opentelemetry_sdk INFO
+  retained while TRACE/DEBUG drop, h2 ping-pong warning
+  dropped by message prefix under any h2:: target).
+  Flush diagnostics quote the bounded error
+  (error="constraint"), and flush() waits for queue
+  capacity before enqueueing its command.
+- Held sqlite sessions: PRAGMA synchronous=<mode> echoes
+  its value before the ready marker, so the first command
+  output carried the marker (validate_delete_database
+  read "occx-session-ready\ndelete" and rejected every
+  migration); the opener now consumes through the marker.
+  A session child exiting early killed the process with
+  SIGPIPE on the next write; SIGPIPE is ignored and the
+  write failure surfaces as an Error. copy_file now
+  preserves the source mode (fs::copy semantics; a copied
+  hot journal stays 0600 and passes the private check).
+- Corruption classification missed SQLITE_CORRUPT schema
+  damage ("malformed database schema ... invalid
+  rootpage (11)"), so a rootpage-corrupted database
+  counted as Incomplete instead of CorruptedNeedsFixed.
+
+ococ overlap registered only (ococ has no codex state
+sqlite/migration/log surface); nothing reused.
+
+Remaining shallow pins: 0 (rollout 0, state 0,
+app-server-protocol 0).

@@ -3263,6 +3263,31 @@ let () =
   check "state record stores surface pin count"
     (Codex_protocol.Codex_state_record_stores_surface_semantics.check_count
      = 40);
+  List.iter
+    (fun (name, ok) ->
+      check ("state sqlite/migrations surface: " ^ name) ok)
+    Codex_protocol.Codex_state_sqlite_migrations_surface_semantics.checks;
+  check "state sqlite/migrations surface pin count"
+    (Codex_protocol.Codex_state_sqlite_migrations_surface_semantics
+     .check_count
+     = 25);
+  List.iter
+    (fun (name, ok) ->
+      check ("state validation/images surface: " ^ name) ok)
+    Codex_protocol
+    .Codex_state_sqlite_validation_images_surface_semantics.checks;
+  check "state validation/images surface pin count"
+    (Codex_protocol
+     .Codex_state_sqlite_validation_images_surface_semantics.check_count
+     = 24);
+  List.iter
+    (fun (name, ok) ->
+      check ("state log/maintenance surface: " ^ name) ok)
+    Codex_protocol.Codex_state_log_maintenance_surface_semantics.checks;
+  check "state log/maintenance surface pin count"
+    (Codex_protocol.Codex_state_log_maintenance_surface_semantics
+     .check_count
+     = 22);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

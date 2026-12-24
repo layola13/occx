@@ -168,17 +168,43 @@ let pragma_sql_for ~busy_timeout_ms ~synchronous =
    state is memoized here instead of forcing WAL on every exec
    (round 4; previously pragma_sql rewrote journal_mode=WAL and
    auto_vacuum=INCREMENTAL unconditionally). *)
-let journal_mode_cache : (string, string) Hashtbl.t = Hashtbl.create 16
+(* Round 26: the cache is keyed by file identity plus the header
+   WAL bytes (18/19). NFS migration and corruption rebuild replace
+   the file at the same path with a different inode and journal
+   mode; a path-only cache kept reporting the old WAL mode and
+   made RequireDelete opens of the migrated DELETE database fail. *)
+let journal_mode_cache : (string, int * int * bool * string) Hashtbl.t =
+  Hashtbl.create 16
 
 let exec_sql_raw db_path sql =
   Codex_rollout_filesystem.run_capture
     [| sqlite_bin (); "-batch"; "-noheader"; db_path |]
     (Some sql)
 
+let file_identity path =
+  try
+    let st = Unix.stat path in
+    Some (st.Unix.st_dev, st.Unix.st_ino)
+  with _ -> None
+
+let header_is_wal path =
+  try
+    let ic = open_in_bin path in
+    let header = really_input_string ic 20 in
+    close_in ic;
+    String.length header = 20
+    && String.sub header 0 16 = "SQLite format 3\x00"
+    && (Char.code header.[18] = 2 || Char.code header.[19] = 2)
+  with _ -> false
+
 let read_journal_mode db_path =
-  match Hashtbl.find_opt journal_mode_cache db_path with
-  | Some mode -> mode
-  | None ->
+  let identity = file_identity db_path in
+  let wal = header_is_wal db_path in
+  match (identity, Hashtbl.find_opt journal_mode_cache db_path) with
+  | Some (dev, ino), Some (cdev, cino, cwal, mode)
+    when dev = cdev && ino = cino && wal = cwal ->
+      mode
+  | _ ->
       let mode =
         match
           exec_sql_raw db_path
@@ -188,7 +214,11 @@ let read_journal_mode db_path =
         | Ok out -> String.lowercase_ascii (String.trim out)
         | Error _ -> "delete"
       in
-      Hashtbl.replace journal_mode_cache db_path mode;
+      (match identity with
+       | Some (dev, ino) ->
+           Hashtbl.replace journal_mode_cache db_path
+             (dev, ino, header_is_wal db_path, mode)
+       | None -> Hashtbl.remove journal_mode_cache db_path);
       mode
 
 let exec_sql db_path sql =
@@ -236,31 +266,36 @@ let initialize_connection db_path policy kind =
     in
     (* empty = no schema objects; only then adopt settings. The
        synchronous=NORMAL pre-step for fresh WAL mirrors upstream
-       (avoid EXTRA rollback syncs on both header writes). *)
+       (avoid EXTRA rollback syncs on both header writes), and
+       auto_vacuum is set only when still NONE: a partial
+       initialization that already chose INCREMENTAL/FULL keeps it
+       (connection.rs). *)
     let script =
-      Printf.sprintf
-        "SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM sqlite_schema) \
-         THEN 'empty' ELSE 'full' END;"
+      "SELECT (SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)) \
+       || '|' || (SELECT page_count FROM pragma_page_count) || '|' \
+       || (SELECT auto_vacuum FROM pragma_auto_vacuum);"
     in
     match exec_sql db_path script with
     | Error e -> Error e
-    | Ok out ->
-        if String.trim out <> "empty" then Ok journal
-        else begin
-          let init_sql =
-            (if policy = Journal_initialize_wal then
-               "PRAGMA synchronous=NORMAL;\n"
-             else "")
-            ^ Printf.sprintf
-                "PRAGMA auto_vacuum=%s;\nPRAGMA journal_mode=%s;\n"
-                auto_vacuum journal_pragma
-          in
-          match exec_sql_raw db_path init_sql with
-          | Error e -> Error e
-          | Ok _ ->
-              Hashtbl.remove journal_mode_cache db_path;
-              Ok (read_journal_mode db_path)
-        end
+    | Ok out -> (
+        match String.split_on_char '|' (String.trim out) with
+        | [ "0"; _; _ ] -> Ok journal
+        | [ "1"; page_count; current_auto_vacuum ] ->
+            let init_sql =
+              (if policy = Journal_initialize_wal && page_count = "0" then
+                 "PRAGMA synchronous=NORMAL;\n"
+               else "")
+              ^ (if current_auto_vacuum = "0" then
+                   Printf.sprintf "PRAGMA auto_vacuum=%s;\n" auto_vacuum
+                 else "")
+              ^ Printf.sprintf "PRAGMA journal_mode=%s;\n" journal_pragma
+            in
+            (match exec_sql_raw db_path init_sql with
+             | Error e -> Error e
+             | Ok _ ->
+                 Hashtbl.remove journal_mode_cache db_path;
+                 Ok (read_journal_mode db_path))
+        | _ -> Error ("unexpected initialization probe output: " ^ out))
   end
 
 let exec_sql_ok db_path sql =
@@ -429,9 +464,51 @@ let sqlx_migrations_ddl =
    CURRENT_TIMESTAMP, success BOOLEAN NOT NULL, checksum BLOB NOT NULL, \
    execution_time BIGINT NOT NULL);"
 
-let run_migrations db_path kind =
+(* migrations.rs with_opposite_line_endings: the same migration
+   embedded with CRLF instead of LF (or vice versa); sqlx hashes
+   the raw SQL, so the checksum differs. *)
+let migration_with_opposite_line_endings (m : M.migration) =
+  let alternate =
+    if String.contains m.sql '\r' then begin
+      let buf = Buffer.create (String.length m.sql) in
+      String.iteri
+        (fun i c ->
+          if c = '\r' && i + 1 < String.length m.sql && m.sql.[i + 1] = '\n'
+          then ()
+          else Buffer.add_char buf c)
+        m.sql;
+      Buffer.contents buf
+    end
+    else begin
+      let buf = Buffer.create (String.length m.sql * 2) in
+      String.iter
+        (fun c ->
+          if c = '\n' then Buffer.add_string buf "\r\n"
+          else Buffer.add_char buf c)
+        m.sql;
+      Buffer.contents buf
+    end
+  in
+  { m with M.sql = alternate; M.checksum_hex = sha384_hex alternate }
+
+(* Round 26: generalized migrator (migrations_tests.rs drives
+   migrator_through / opposite-line-ending / released-binary
+   migrators directly). A current schema needs only reads: the
+   _sqlx_migrations DDL runs only when the table is absent, so
+   reopening under another connection's writer reservation does
+   not wait for the writer (sqlite.rs migrate()). *)
+let run_migrations_list ~ignore_missing ~renumber_recency db_path migrations =
   R.mkdir_p (Filename.dirname db_path);
-  match exec_sql_ok db_path sqlx_migrations_ddl with
+  let ensure_table =
+    match
+      query db_path [ "count(*)" ]
+        "FROM sqlite_schema WHERE type = 'table' AND name = '_sqlx_migrations'"
+    with
+    | Ok ([ Some "0" ] :: _) -> exec_sql_ok db_path sqlx_migrations_ddl
+    | Ok _ -> Ok ""
+    | Error e -> Error e
+  in
+  match ensure_table with
   | Error e -> Error e
   | Ok _ -> (
       match
@@ -478,12 +555,12 @@ let run_migrations db_path kind =
                    v)
           | None -> (
               let renumber_sql, applied =
-                if kind = Db_state && not (List.mem_assoc 39 applied) then
+                if renumber_recency && not (List.mem_assoc 39 applied) then
                   match
                     ( List.assoc_opt 38 applied,
                       List.find_opt
                         (fun (m : M.migration) -> m.version = 39)
-                        M.state_migrations )
+                        migrations )
                   with
                   | Some chk, Some m39
                     when migration_checksum_matches m39 chk ->
@@ -507,7 +584,25 @@ let run_migrations db_path kind =
                     | Some _ -> plan pending rest
                     | None -> plan (m :: pending) rest)
               in
-              match plan [] (db_migrations kind) with
+              let missing =
+                if ignore_missing then None
+                else
+                  List.find_opt
+                    (fun (version, _) ->
+                      not
+                        (List.exists
+                           (fun (m : M.migration) -> m.version = version)
+                           migrations))
+                    applied
+              in
+              match missing with
+              | Some (version, _) ->
+                  Error
+                    (Printf.sprintf
+                       "migration %d was previously applied but is missing in the resolved migrations"
+                       version)
+              | None -> (
+              match plan [] migrations with
               | Error e -> Error e
               | Ok [] when renumber_sql = "" -> Ok ()
               | Ok pending ->
@@ -521,7 +616,7 @@ let run_migrations db_path kind =
                                 (version, description, success, checksum, \
                                 execution_time) VALUES (%d, %s, 1, x'%s', 0);\n"
                                m.sql m.version (sql_text m.description)
-                               m.checksum_hex)
+                               (sha384_hex m.sql))
                            pending)
                     ^ "COMMIT;\n"
                   in
@@ -537,7 +632,11 @@ let run_migrations db_path kind =
                        in
                        Error
                          (Printf.sprintf "migration(s) %s failed: %s" versions
-                            e))))
+                            e)))))
+
+let run_migrations db_path kind =
+  run_migrations_list ~ignore_missing:true
+    ~renumber_recency:(kind = Db_state) db_path (db_migrations kind)
 (* init / try_init (rollout/src/state_db.rs): opening a pool runs
    connection.rs initialization (empty databases adopt WAL +
    incremental auto_vacuum; existing settings preserved) before
@@ -547,12 +646,14 @@ let run_migrations db_path kind =
    re-initialized. Round 20: init_db previously skipped
    initialize_connection entirely, so fresh databases kept
    auto_vacuum=0/journal=delete (logs init pin exposed it). *)
-let initialized_db_paths : (string, unit) Hashtbl.t = Hashtbl.create 16
+let initialized_db_paths : (string, int * int) Hashtbl.t = Hashtbl.create 16
 
 let init_db ~codex_home kind =
   let path = db_path ~codex_home kind in
   let needs_initialize =
-    (not (Hashtbl.mem initialized_db_paths path))
+    (match (file_identity path, Hashtbl.find_opt initialized_db_paths path) with
+     | Some identity, Some recorded -> identity <> recorded
+     | _ -> true)
     || (try (Unix.stat path).Unix.st_size = 0 with _ -> true)
   in
   let initialize =
@@ -564,7 +665,10 @@ let init_db ~codex_home kind =
           Database_runtime
       with
       | Ok _ ->
-          Hashtbl.replace initialized_db_paths path ();
+          (match file_identity path with
+           | Some identity ->
+               Hashtbl.replace initialized_db_paths path identity
+           | None -> ());
           Ok ()
       | Error e -> Error e
     end
@@ -2218,7 +2322,7 @@ let store_rollout_image ~codex_home ~owner ~prefix bytes =
         Printf.sprintf
           "BEGIN;\n\
            INSERT INTO images (digest, bytes) VALUES (%s, x'%s') \
-           ON CONFLICT(digest) DO NOTHING;\n\
+           ON CONFLICT(digest) DO UPDATE SET bytes = excluded.bytes WHERE images.bytes <> excluded.bytes;\n\
            INSERT INTO image_owners (thread_id, session_id, digest) \
            VALUES (%s, %s, %s) ON CONFLICT DO NOTHING;\n\
            COMMIT;"
@@ -3288,36 +3392,103 @@ let query_feedback_logs_for_threads ~codex_home thread_ids =
 let query_feedback_logs ~codex_home thread_id =
   query_feedback_logs_for_threads ~codex_home [ thread_id ]
 
-(* logs maintenance: prune by age / estimated bytes budget *)
+(* runtime/logs_maintenance.rs: prune by age, then halve the
+   retention window (floor 1s) until occupied bytes (page_count
+   minus freelist, times page_size) fit the budget. Free pages
+   are excluded: SQLite reuses them without shrinking the file. *)
+let log_retention_seconds = 10 * 24 * 60 * 60
+let log_database_budget_bytes = 64 * 1024 * 1024
+
+let prune_logs_by_age_and_size ?busy_timeout_ms db_path ~now ~budget_bytes =
+  let run sql =
+    match busy_timeout_ms with
+    | None -> exec_sql db_path sql
+    | Some ms ->
+        exec_sql_raw db_path
+          (pragma_sql_for ~busy_timeout_ms:ms ~synchronous:"NORMAL" ^ sql)
+  in
+  let rec go retention_seconds =
+    match
+      run
+        (Printf.sprintf "DELETE FROM logs WHERE ts < %Ld;"
+           (Int64.sub now (Int64.of_int retention_seconds)))
+    with
+    | Error e -> Error e
+    | Ok _ -> (
+        match
+          run
+            "SELECT (page_count - freelist_count) * page_size FROM \
+             pragma_page_count(), pragma_freelist_count(), \
+             pragma_page_size();"
+        with
+        | Ok out ->
+            let occupied =
+              Int64.of_string_opt (String.trim out)
+              |> Option.value ~default:0L
+            in
+            if occupied <= Int64.of_int budget_bytes || retention_seconds = 1
+            then Ok ()
+            else go (max 1 (retention_seconds / 2))
+        | Error e -> Error e)
+  in
+  go log_retention_seconds
+
 let prune_logs_before ~codex_home ~before_ts =
   with_db ~codex_home Db_logs (fun db ->
       exec_unit db
         (Printf.sprintf "DELETE FROM logs WHERE ts < %Ld;" before_ts))
 
-(* ---- log_db.rs writer: default filter + bounded queue ---- *)
+(* log_db.rs default_filter (Targets): default TRACE, longest
+   matching target prefix wins. Round 26: the previous table
+   (codex_core/tui/exec/state at INFO, everything else WARN) was
+   invented; upstream is the noisy-target table below verbatim. *)
 let log_db_default_filter_targets =
-  [ ("codex_core", "info"); ("codex_tui", "info");
-    ("codex_exec", "info"); ("codex_state", "info") ]
+  [ ("h2", "WARN"); ("hyper_util", "WARN"); ("log", "OFF");
+    ("sqlx::", "OFF"); ("sqlx_core::", "OFF"); ("sqlx_sqlite::", "OFF");
+    ("codex_rmcp_client", "INFO"); ("opentelemetry-otlp", "OFF");
+    ("opentelemetry-http", "OFF"); ("tonic::transport", "WARN");
+    ("tower::buffer", "WARN"); ("codex_otel.log_only", "OFF");
+    ("codex_otel.trace_safe", "OFF"); ("rmcp", "INFO");
+    ("tokio::", "INFO"); ("runtime::", "INFO");
+    ("tokio_graceful::guard", "DEBUG");
+    ("tokio_graceful::trigger", "DEBUG");
+    ("codex_api::responses_websocket_timing", "OFF");
+    ("codex_core::post_sampling_token_estimate", "OFF");
+    ("codex_http_client::transport", "DEBUG");
+    ("codex_api::sse", "DEBUG");
+    ("codex_tui::streaming::controller", "DEBUG");
+    ("codex_tui::streaming::table_holdback", "DEBUG") ]
 
 let log_level_rank = function
-  | "ERROR" -> 1 | "WARN" -> 2 | "INFO" -> 3 | "DEBUG" -> 4 | "TRACE" -> 5
+  | "OFF" -> 0
+  | "ERROR" -> 1
+  | "WARN" -> 2
+  | "INFO" -> 3
+  | "DEBUG" -> 4
+  | "TRACE" -> 5
   | _ -> 3
 
 let log_db_should_write ~target ~level =
   let threshold =
-    List.find_map
-      (fun (prefix, lvl) ->
-        if String.length target >= String.length prefix
-           && String.sub target 0 (String.length prefix) = prefix
-        then Some lvl
-        else None)
-      log_db_default_filter_targets
+    List.fold_left
+      (fun best (prefix, lvl) ->
+        if
+          String.length target >= String.length prefix
+          && String.sub target 0 (String.length prefix) = prefix
+        then
+          match best with
+          | Some (best_prefix, _) when String.length best_prefix >= String.length prefix ->
+              best
+          | _ -> Some (prefix, lvl)
+        else best)
+      None log_db_default_filter_targets
   in
-  match threshold with
-  | None -> log_level_rank (String.uppercase_ascii level) <= 2
-  | Some lvl ->
-      log_level_rank (String.uppercase_ascii level)
-      <= log_level_rank (String.uppercase_ascii lvl)
+  let threshold_rank =
+    match threshold with
+    | None -> log_level_rank "TRACE"
+    | Some (_, lvl) -> log_level_rank lvl
+  in
+  log_level_rank (String.uppercase_ascii level) <= threshold_rank
 
 type log_sink_queue = {
   queue_capacity : int;
@@ -4727,8 +4898,57 @@ let is_nfs_path path =
     | None -> false
   with Sys_error _ -> false
 
+(* nfs_migration.rs needs_migration: inspect the on-disk journal
+   mode from header bytes 18/19 (2 = WAL) without opening the
+   database; a missing source still needs migration when a WAL
+   backup or staged DELETE replacement remains from an
+   interrupted cutover. Round 26: this previously answered
+   "exists and is on NFS", which is the caller's policy check,
+   not the migration check. *)
+let nfs_backup_directory source = source ^ "_wal_migration_backup"
+
+let nfs_backup_database source =
+  Filename.concat (nfs_backup_directory source) (Filename.basename source)
+
+let nfs_replacement_path source =
+  Filename.concat (nfs_backup_directory source) "delete.sqlite"
+
+let regular_file_exists path =
+  match Unix.lstat path with
+  | st ->
+      if st.Unix.st_kind = Unix.S_REG then Ok true
+      else
+        Error
+          (Printf.sprintf
+             "path already exists and is not a regular file: %s" path)
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+  | exception Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+
 let nfs_db_needs_migration source =
-  Ok (Sys.file_exists source && is_nfs_path source)
+  match regular_file_exists source with
+  | Error e -> Error e
+  | Ok false -> (
+      match
+        ( regular_file_exists (nfs_backup_database source),
+          regular_file_exists (nfs_replacement_path source) )
+      with
+      | Ok backup, Ok replacement -> Ok (backup || replacement)
+      | Error e, _ | _, Error e -> Error e)
+  | Ok true -> (
+      try
+        let ic = open_in_bin source in
+        let header =
+          try really_input_string ic 20
+          with End_of_file -> ""
+        in
+        close_in ic;
+        if String.length header < 20 then
+          Error "cannot read database header"
+        else if String.sub header 0 16 <> "SQLite format 3\x00" then
+          Error "invalid database header"
+        else
+          Ok (Char.code header.[18] = 2 || Char.code header.[19] = 2)
+      with Sys_error msg -> Error msg)
 
 type nfs_migration_outcome =
   | Nfs_not_needed
@@ -4762,6 +4982,10 @@ let is_sqlite_corruption_error message =
   contains "database disk image is malformed"
   || contains "file is not a database"
   || contains "database is corrupted"
+  (* SQLITE_CORRUPT (11) schema damage: upstream classifies by
+     extended code; the CLI surfaces it as this message. *)
+  || contains "malformed database schema"
+  || contains "invalid rootpage"
 
 (* runtime/recovery.rs sqlite_error_detail_is_lock, verbatim *)
 let sqlite_error_detail_is_lock detail =
@@ -4888,30 +5112,301 @@ let reclamation_active_interval_ms = 50
 let reclamation_contention_interval_ms = 500
 let reclamation_pass_duration_ms = 100
 
+type reclamation_outcome =
+  | Reclamation_idle
+  | Reclamation_active
+  | Reclamation_contended
+  | Reclamation_interrupted
+  | Reclamation_shutdown
+
+type reclamation_pass = {
+  reclaim_pages : int;
+  reclaim_outcome : reclamation_outcome;
+}
+
+(* A held sqlite3 CLI child: one dedicated connection whose
+   transaction, temp tables, data_version and locks persist
+   across commands (the engine's pool/connection model).
+   Commands are answered with a marker row; stderr goes to a
+   temp file read back on failure. *)
+type sqlite_session = {
+  session_pid : int;
+  session_writer : out_channel;
+  session_reader : in_channel;
+  session_error_path : string;
+  mutable session_closed : bool;
+}
+
+let sqlite_session_open ?(busy_timeout_ms = 5000) ?(read_only = false)
+    ?(synchronous = "NORMAL") db_path =
+  (* A session child that exits early (lock/corruption) must
+     surface as an Error from the next write, not kill the
+     process with SIGPIPE (round 26 NFS-migration pin). *)
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  let error_path, error_oc =
+    Filename.open_temp_file ~mode:[ Open_binary ] "occx-sqlite-" ".err"
+  in
+  close_out error_oc;
+  let error_fd = Unix.openfile error_path [ Unix.O_WRONLY ] 0 in
+  let in_read, in_write = Unix.pipe () in
+  let out_read, out_write = Unix.pipe () in
+  let target =
+    if read_only then "file:" ^ db_path ^ "?mode=ro" else db_path
+  in
+  let pid =
+    Unix.create_process (sqlite_bin ())
+      [| sqlite_bin (); "-batch"; "-noheader"; target |]
+      in_read out_write error_fd
+  in
+  Unix.close in_read;
+  Unix.close out_write;
+  Unix.close error_fd;
+  let session =
+    { session_pid = pid;
+      session_writer = Unix.out_channel_of_descr in_write;
+      session_reader = Unix.in_channel_of_descr out_read;
+      session_error_path = error_path;
+      session_closed = false }
+  in
+  output_string session.session_writer
+    (Printf.sprintf
+       ".bail off\nPRAGMA busy_timeout=%d;\nPRAGMA foreign_keys=ON;\n\
+        PRAGMA synchronous=%s;\nSELECT 'occx-session-ready';\n"
+       busy_timeout_ms synchronous);
+  flush session.session_writer;
+  (* PRAGMA synchronous=<mode> echoes its new value before the
+     ready marker; consume through the marker. *)
+  (try
+     let rec wait_ready () =
+       if input_line session.session_reader <> "occx-session-ready" then
+         wait_ready ()
+     in
+     wait_ready ()
+   with _ -> ());
+  session
+
+let sqlite_session_error_from session offset =
+  try
+    let ic = open_in_bin session.session_error_path in
+    let length = in_channel_length ic in
+    seek_in ic offset;
+    let text = really_input_string ic (max 0 (length - offset)) in
+    close_in ic;
+    String.trim text
+  with _ -> ""
+
+let sqlite_session_exec session sql =
+  if session.session_closed then Error "sqlite session is closed"
+  else begin
+    let error_offset =
+      try (Unix.stat session.session_error_path).Unix.st_size with _ -> 0
+    in
+    (try
+       output_string session.session_writer
+         (sql ^ "\nSELECT 'occx-done';\n");
+       flush session.session_writer
+     with Sys_error _ -> ());
+    let lines = ref [] in
+    let rec read () =
+      match input_line session.session_reader with
+      | "occx-done" -> ()
+      | line ->
+          lines := line :: !lines;
+          read ()
+      | exception End_of_file -> ()
+    in
+    read ();
+    let error = sqlite_session_error_from session error_offset in
+    if error <> "" then Error error
+    else Ok (String.concat "\n" (List.rev !lines))
+  end
+
+let sqlite_session_close session =
+  if not session.session_closed then begin
+    session.session_closed <- true;
+    (try
+       output_string session.session_writer ".quit\n";
+       flush session.session_writer
+     with _ -> ());
+    (try close_out session.session_writer with _ -> ());
+    (try close_in session.session_reader with _ -> ());
+    (try ignore (Unix.waitpid [] session.session_pid) with _ -> ());
+    (try Sys.remove session.session_error_path with _ -> ())
+  end
+
+(* runtime/reclamation.rs reclaim_pages: WAL + incremental
+   auto-vacuum only, at least 64MiB and 25% free, reserve
+   max(16MiB, page_count/10) pages checked inside each
+   BEGIN IMMEDIATE batch on the dedicated connection, PASSIVE
+   checkpoint must complete before and after every batch, 5ms
+   between batches, a data_version change (another connection
+   committed) ends the pass Contended. Deadline/shutdown are
+   polled between batches (the CLI child has no progress
+   handler); a busy batch is Contended. Round 26: the previous
+   body ignored the journal/auto-vacuum/25% gates and the
+   pages/10 reserve arm. [on_commit] models the upstream test's
+   commit hook: it runs after the first batch commit. *)
+let reclaim_db_pass ?(budget_pages = reclamation_pass_pages)
+    ?(batch_pages = reclamation_batch_pages) ?deadline ?shutdown ?on_commit
+    db_path =
+  let shutdown_requested () =
+    match shutdown with Some flag -> !flag | None -> false
+  in
+  let deadline_passed () =
+    match deadline with
+    | Some limit -> Unix.gettimeofday () >= limit
+    | None -> false
+  in
+  if shutdown_requested () then
+    Ok { reclaim_pages = 0; reclaim_outcome = Reclamation_shutdown }
+  else if deadline_passed () then
+    Ok { reclaim_pages = 0; reclaim_outcome = Reclamation_interrupted }
+  else begin
+    let session = sqlite_session_open ~busy_timeout_ms:0 db_path in
+    Fun.protect
+      ~finally:(fun () -> sqlite_session_close session)
+      (fun () ->
+        let run sql = sqlite_session_exec session sql in
+        ignore (run "PRAGMA wal_autocheckpoint=0; PRAGMA cache_size=-16384;");
+        let checkpoint_complete () =
+          match run "PRAGMA wal_checkpoint(PASSIVE);" with
+          | Ok out -> (
+              match String.split_on_char '|' (String.trim out) with
+              | [ busy; frames; done_frames ] ->
+                  Ok (busy = "0" && frames = done_frames && frames <> "-1")
+              | _ -> Ok false)
+          | Error e -> Error e
+        in
+        let contended reclaimed =
+          Ok
+            { reclaim_pages = reclaimed;
+              reclaim_outcome = Reclamation_contended }
+        in
+        match
+          run
+            "SELECT journal_mode || '|' || auto_vacuum || '|' || page_size \
+             || '|' || page_count || '|' || freelist_count FROM \
+             pragma_journal_mode, pragma_auto_vacuum, pragma_page_size, \
+             pragma_page_count, pragma_freelist_count;"
+        with
+        | Error e ->
+            if sqlite_error_is_busy e then contended 0 else Error e
+        | Ok stats -> (
+            match String.split_on_char '|' (String.trim stats) with
+            | [ journal; auto_vacuum; page_size; pages; free ] ->
+                let page_size = int_of_string page_size in
+                let pages = int_of_string pages in
+                let free = int_of_string free in
+                if
+                  journal <> "wal" || auto_vacuum <> "2"
+                  || free * page_size < reclamation_min_free_bytes
+                  || free < pages / 4
+                then
+                  Ok
+                    { reclaim_pages = 0;
+                      reclaim_outcome = Reclamation_idle }
+                else (
+                  match checkpoint_complete () with
+                  | Error e ->
+                      if sqlite_error_is_busy e then contended 0
+                      else Error e
+                  | Ok false -> contended 0
+                  | Ok true -> (
+                      let reserve =
+                        max (reclamation_reserve_bytes / page_size)
+                          (pages / 10)
+                      in
+                      match run "PRAGMA data_version;" with
+                      | Error e -> Error e
+                      | Ok version ->
+                          let version = String.trim version in
+                          let committed = ref false in
+                          let rec go reclaimed =
+                            if shutdown_requested () then
+                              Ok
+                                { reclaim_pages = reclaimed;
+                                  reclaim_outcome = Reclamation_shutdown }
+                            else if reclaimed >= budget_pages then
+                              Ok
+                                { reclaim_pages = reclaimed;
+                                  reclaim_outcome = Reclamation_active }
+                            else if deadline_passed () then
+                              Ok
+                                { reclaim_pages = reclaimed;
+                                  reclaim_outcome =
+                                    Reclamation_interrupted }
+                            else
+                              let batch_cap =
+                                min batch_pages (budget_pages - reclaimed)
+                              in
+                              match
+                                run
+                                  (Printf.sprintf
+                                     "BEGIN IMMEDIATE;\n\
+                                      SELECT min(%d, freelist_count - %d) \
+                                      FROM pragma_freelist_count;"
+                                     batch_cap reserve)
+                              with
+                              | Error e ->
+                                  ignore (run "ROLLBACK;");
+                                  if sqlite_error_is_busy e then
+                                    contended reclaimed
+                                  else Error e
+                              | Ok out -> (
+                                  let batch =
+                                    int_of_string_opt (String.trim out)
+                                    |> Option.value ~default:0
+                                  in
+                                  if batch <= 0 then begin
+                                    ignore (run "ROLLBACK;");
+                                    Ok
+                                      { reclaim_pages = reclaimed;
+                                        reclaim_outcome = Reclamation_idle }
+                                  end
+                                  else
+                                    match
+                                      run
+                                        (Printf.sprintf
+                                           "PRAGMA incremental_vacuum(%d);\n\
+                                            COMMIT;"
+                                           batch)
+                                    with
+                                    | Error e ->
+                                        ignore (run "ROLLBACK;");
+                                        if sqlite_error_is_busy e then
+                                          contended reclaimed
+                                        else Error e
+                                    | Ok _ -> (
+                                        if not !committed then begin
+                                          committed := true;
+                                          match on_commit with
+                                          | Some hook -> hook ()
+                                          | None -> ()
+                                        end;
+                                        let reclaimed = reclaimed + batch in
+                                        match checkpoint_complete () with
+                                        | Ok false -> contended reclaimed
+                                        | Error e ->
+                                            if sqlite_error_is_busy e then
+                                              contended reclaimed
+                                            else Error e
+                                        | Ok true ->
+                                            Unix.sleepf 0.005;
+                                            (match run "PRAGMA data_version;" with
+                                             | Ok current
+                                               when String.trim current
+                                                    <> version ->
+                                                 contended reclaimed
+                                             | _ -> go reclaimed)))
+                          in
+                          go 0))
+            | _ -> Error ("unexpected reclamation stats: " ^ stats)))
+  end
+
 let reclaim_db_pages db_path =
-  match
-    query db_path [ "freelist_count"; "page_size" ]
-      "FROM pragma_freelist_count, pragma_page_size"
-  with
+  match reclaim_db_pass db_path with
+  | Ok pass -> Ok pass.reclaim_pages
   | Error e -> Error e
-  | Ok ([ Some freelist; Some page_size ] :: _) ->
-      let freelist = int_of_string_opt freelist |> Option.value ~default:0 in
-      let page_size = int_of_string_opt page_size |> Option.value ~default:4096 in
-      let free_bytes = freelist * page_size in
-      if free_bytes < reclamation_min_free_bytes then Ok 0
-      else
-        let reserve_pages = reclamation_reserve_bytes / page_size in
-        let reclaimable = max 0 (freelist - reserve_pages) in
-        let pages = min reclamation_pass_pages reclaimable in
-        if pages <= 0 then Ok 0
-        else
-          (match
-             exec_unit db_path
-               (Printf.sprintf "PRAGMA incremental_vacuum(%d);" pages)
-           with
-           | Ok () -> Ok pages
-           | Error e -> Error e)
-  | Ok _ -> Ok 0
 
 (* telemetry.rs: metric names + record shapes as data *)
 let log_write_bytes_metric = "codex.db.log_write.bytes"

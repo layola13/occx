@@ -528,13 +528,23 @@ let ripgrep_rollout_paths rg_command root search_term progress cancelled =
         while (!stdout_open || !stderr_open) && not !cancelled_now do
           if !cancelled then cancelled_now := true
           else begin
-            let readable, _, _ =
-              Unix.select
-                (List.filter_map
-                   (fun (fd, open_) -> if open_ then Some fd else None)
-                   [ (stdout_read, !stdout_open);
-                     (stderr_read, !stderr_open) ])
-                [] [] 0.02
+            let watch =
+              List.filter_map
+                (fun (fd, open_) -> if open_ then Some fd else None)
+                [ (stdout_read, !stdout_open);
+                  (stderr_read, !stderr_open) ]
+            in
+            (* Unix.select rejects fds >= FD_SETSIZE (EINVAL);
+               with many held connections open the pipe fds can
+               exceed it, so fall back to a timed nonblocking
+               drain of both pipes (round 26 selfcheck crash). *)
+            let readable =
+              try
+                let readable, _, _ = Unix.select watch [] [] 0.02 in
+                readable
+              with Unix.Unix_error (Unix.EINVAL, _, _) ->
+                Unix.sleepf 0.02;
+                watch
             in
             List.iter
               (fun fd -> drain fd (fd = stdout_read))
