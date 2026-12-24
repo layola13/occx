@@ -357,22 +357,36 @@
    codex_dot_markdown_streaming_notify_surface,
    codex_render_terminal_history_transcript_surface.
    Residual is 8,621.
+   Body round sixteen (completeness deepening round
+   fifteen, 2026-12-25): 57 more registered declarations
+   moved to semantic 1:1 bodies -- every remaining true
+   non-test declaration, the decorative analytics/recap/
+   empty-state clusters (analytics chart/chat/controls/
+   dashboard/mouse/normalize/plan/plot annotations/render/
+   styles/summary/tasks/tokens 26, recap audio/film/
+   history/ocean/score/tools 24, empty-state constants 7);
+   registry entries removed, residual 8,621 -> 8,564, now
+   entirely inline-test declarations.  Modules
+   codex_analytics_dashboard_plot_surface,
+   codex_analytics_dashboard_summary_surface,
+   codex_recap_empty_state_animation_surface.
+   Residual is 8,564.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 5029
-let declarations_registered_residual = 8621
+let declarations_body_implemented_after_registry = 5086
+let declarations_registered_residual = 8564
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (5029 implemented:
-   fn 3632, const 545, struct 552, enum 224, type 37, mod 6,
-   static 26, trait 7): fn 8326, const 128, struct 66,
+(* Residual by kind after body rounds (5086 implemented:
+   fn 3665, const 562, struct 559, enum 224, type 37, mod 6,
+   static 26, trait 7): fn 8293, const 111, struct 59,
    enum 27, mod 49, type 8, static 17, trait 0. *)
 let residual_kinds =
-  [ ("fn", 8326); ("const", 128); ("struct", 66);
+  [ ("fn", 8293); ("const", 111); ("struct", 59);
     ("enum", 27); ("mod", 49); ("type", 8);
     ("static", 17); ("trait", 0) ]
 
@@ -392,8 +406,8 @@ let residual_modules =
     ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 902);
     ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 392);
     ("codex_transcription_residual_transcript_history", 564);
-    ("codex_transcription_residual_analytics_status", 364);
-    ("codex_transcription_residual_terminal_render", 357);
+    ("codex_transcription_residual_analytics_status", 314);
+    ("codex_transcription_residual_terminal_render", 350);
     ("codex_transcription_residual_onboarding_keymap", 193);
     ("codex_transcription_residual_streaming_markdown", 265);
     ("codex_transcription_residual_session_backend", 297) ]

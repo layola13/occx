@@ -3839,6 +3839,67 @@ let () =
      && R.osc_payload_end "abc\007rest" = Some (3, 1)
      && R.find_subslice "hello" "ll" = Some 2
      && List.length R.model_themes = 6);
+  check "body analytics dashboard plot surface"
+    (let module A = Codex_analytics_dashboard_plot_surface in
+     A.series_colors = [ "Cyan"; "Magenta"; "Green"; "Reset" ]
+     && A.axis_max 0.0 A.Unit_tokens = 2.0
+     && A.axis_max 0.0 A.Unit_credits = 1.0
+     && A.axis_max 9.0 A.Unit_tokens = 10.0
+     && A.list_params.A.tlp_limit = Some 100
+     && A.join_columns [ "a" ] [ "b"; "c" ] 2
+        = [ "a     b"; "      c" ]
+     && A.has_complete_attribution
+          [ { A.ar_date = "2026-01-01";
+              A.ar_has_attribution = true } ]
+          "2026-01-01" "2026-01-31"
+        = Ok true);
+  check "body analytics dashboard summary surface"
+    (let module A = Codex_analytics_dashboard_plot_surface in
+     let module S = Codex_analytics_dashboard_summary_surface in
+     S.count_value (Some 1234567) = "1,234,567"
+     && S.count_value None = "—"
+     && (match
+           S.filtered_history
+             ~records:
+               [ { S.tr_date = "2026-01-02";
+                   S.tr_groups =
+                     Some
+                       [ { S.tg_model = "m";
+                           S.tg_counts =
+                             [ Some 1.0; Some 2.0; Some 3.0 ];
+                           S.tg_total = None } ] } ]
+             ~grouping:S.Group_by_model
+             ~start_date:"2026-01-01" ~end_date:"2026-01-31"
+             ~model_filter:None ~updated_at:None
+         with
+         | Ok history ->
+             history.A.ah_data
+             = [ { A.ad_date = "2026-01-02"; A.ad_total = 6.0;
+                   A.ad_values =
+                     [ { A.dv_key = "m"; A.dv_label = "m";
+                         A.dv_value = 6.0 } ] } ]
+         | Error _ -> false));
+  check "body recap empty state animation surface"
+    (let module R = Codex_recap_empty_state_animation_surface in
+     R.sample_rate = 48_000
+     && R.width = 320 && R.height = 144
+     && R.quantity 1234 "prompt" = "1,234 prompts"
+     && R.quantity 1 "day" = "1 day"
+     && R.goal_time 30 = "under a minute"
+     && R.goal_time (26 * 3600) = "1 day and 2 hours"
+     && List.length R.notes = 38
+     && List.length R.arc = 10
+     && R.static_fade_ms = 400 && R.loop_seconds = 7.2
+     && R.image_succeeded ~status:"generating"
+          ~image:(R.Image_inline "x")
+          ~saved_path:(Some "/tmp/x")
+     && not
+          (R.image_succeeded ~status:"generating"
+             ~image:(R.Image_inline "") ~saved_path:None)
+     && List.length
+          (R.bezier
+             [ (0.0, 0.0); (1.0, 1.0); (2.0, 1.0); (3.0, 0.0) ])
+        = 11);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

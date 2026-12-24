@@ -5315,3 +5315,43 @@ tests.  ococ overlap registered only (mini/tui_input/
 tui_dialog/tui_message/tui_notty/permission shapes named in
 module headers); no replacement.  Only occx/lib/tui/ files
 changed; not committed, not pushed.
+
+### Body-implementation round sixteen (tui line, 2026-12-25)
+
+Completeness deepening round fifteen: 57 more registered
+declarations moved to semantic 1:1 bodies -- every remaining
+true non-test declaration, the decorative analytics/recap/
+empty-state clusters; registry entries removed, residual
+8,621 -> 8,564 of 25,710 (12,060 name-present before +
+5,086 body + 8,564 residual), now entirely inline-test
+declarations.  New modules (semantic names, each <= 2000
+lines, 2,618 lines total):
+
+- codex_analytics_dashboard_plot_surface (chart day/history
+  lines, chat panel lines/window, thread list params,
+  controls available/activate/render, mouse invalidation,
+  attribution completeness, plan Period/action, plot
+  axis_max/Chart and missing/selection/calendar annotations,
+  join_columns, series/secondary styles, select_row; 21).
+- codex_analytics_dashboard_summary_surface (dashboard card
+  grid, summary panel, count_value, task descendants
+  discovery/validation, token filtered_history; 5).
+- codex_recap_empty_state_animation_surface (audio
+  SAMPLE_RATE/build_output/mixer, Film/quantity/goal_time,
+  Stats/should_invite/visit_rollouts, compact Call, ocean
+  WIDTH/HEIGHT/Canvas/bezier, colony Picture/STROKES/PAIRS,
+  jelly SILK/PEARL/TUCK_PEAK_SECONDS, score NOTES/ARC/
+  compose synthesis, image_succeeded, empty-state
+  HALF_DEPTH/WOBBLE/GRAIN_PHASE/STATIC_FADE/STATIC_OPACITY/
+  LOOP_SECONDS/SPIN_DURATION; 31).
+
+Host effects are explicit state records, hooks and ordered
+effect lists; guard order, wording, constants and state
+transitions follow upstream.  selftest +3 body checks, 395
+checks ok.  Remaining residual by kind: fn 8,293, const
+111, struct 59, enum 27, mod 49, type 8, static 17, trait
+0 -- all inline-test declarations; no true non-test
+declaration remains registered.  ococ overlap registered
+only (mini/tui_input/tui_dialog/tui_message/tui_notty/
+permission shapes named in module headers); no replacement.
+Only occx/lib/tui/ files changed.
