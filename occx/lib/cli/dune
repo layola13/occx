@@ -37,6 +37,9 @@
   codex_cli_remote_control_foreground codex_cli_scan_registry_probe_bodies
   codex_cli_residual_semantics codex_cli_census_recheck
   codex_cli_scan_registry_census codex_cli_doctor_assembly codex_cli_feature_toggle_keys
+  codex_cli_unit_assertion_surface codex_cli_unit_assertions_main
+  codex_cli_unit_assertions_doctor codex_cli_unit_assertions_exec
+  codex_cli_unit_assertions_subcommands codex_cli_unit_assertion_registry
   codex_cli_subcommand_driver codex_cli_parse)
  (foreign_stubs (language c) (names codex_arg0_stubs codex_doctor_stubs))
  (libraries unix))

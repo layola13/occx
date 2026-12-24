@@ -3154,5 +3154,8 @@ let () =
     [ "--profile"; "../evil"; "doctor" ] "pass a plain name";
   expect_error "unit app_server listen invalid url"
     [ "app-server"; "--listen"; "bogus://x" ] "unsupported --listen URL";
+  List.iter
+    (fun (name, ok) -> check ("unit assertion registry: " ^ name) ok)
+    (Unit_assertion_registry.unit_assertion_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

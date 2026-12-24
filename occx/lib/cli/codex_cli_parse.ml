@@ -60,6 +60,12 @@ module Scan_registry_census = Codex_cli_scan_registry_census
 module Doctor_assembly = Codex_cli_doctor_assembly
 module Effect_decisions = Codex_cli_effect_decisions
 module Subcommand_driver = Codex_cli_subcommand_driver
+module Unit_assertion_surface = Codex_cli_unit_assertion_surface
+module Unit_assertions_main = Codex_cli_unit_assertions_main
+module Unit_assertions_doctor = Codex_cli_unit_assertions_doctor
+module Unit_assertions_exec = Codex_cli_unit_assertions_exec
+module Unit_assertions_subcommands = Codex_cli_unit_assertions_subcommands
+module Unit_assertion_registry = Codex_cli_unit_assertion_registry
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches
