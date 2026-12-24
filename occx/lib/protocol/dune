@@ -137,7 +137,8 @@
   codex_sanitized_url_executed_call_semantics
   codex_permissions_target_local_alias_semantics
   codex_protocol_residual_surface_semantics
-  codex_path_uri_surface_semantics))
+  codex_path_uri_surface_semantics
+  codex_utils_truncation_surface_semantics))
 
 (executable
  (name codex_protocol_selfcheck)

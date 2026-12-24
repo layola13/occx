@@ -5540,3 +5540,41 @@ Remaining shallow pins: 1,016 (rollout/history 229, state
 267, app-server-protocol 391, prompts/utils 129 =
 prompts 74 + output-truncation 25 + string 24 +
 json-equality 6).
+
+## Completeness deepening round 7: utils truncation/string/json-equality surface
+## (2026-12-24)
+
+Shallow pins deepened: all 55 Registered_semantics cases of
+the protocol-owned utils crates (utils/output-truncation
+truncate_tests.rs 25, utils/string json.rs 2 + lib.rs 7 +
+truncate/tests.rs 15, utils/json-equality tests.rs 6) are
+now executable semantic 1:1 pins in
+codex_utils_truncation_surface_semantics (656 lines), run by
+codex_protocol_selfcheck (633 -> 689 checks incl. pin count,
+all green, dune -j 2), and flipped to Already_pinned in
+codex_prompts_utils_unit_test_registry (prompts/utils
+Registered_semantics 129 -> 74, all prompts; total
+Registered_semantics 1,016 -> 961). Borrowed/owned Cow and
+allocation-identity assertions pin observable counterparts
+(physical identity for the borrowed MCP result, value and
+boundary equality for owned-vs-borrowed formatters, the
+preserved image URL across truncation).
+
+Production-body deviations the pins exposed, fixed 1:1 in
+codex_output_truncation_utils: split_string
+(utils/string truncate.rs, private upstream) was missing
+and is now transcribed (removed-char count, prefix/suffix
+byte budgets, UTF-8 boundaries, overlapping budgets clamp
+without removal); json_equivalent now transcribes the
+upstream RawValue raw-text comparison (container span
+index, leaf/immediate-parent byte compare, common-prefix
+field walk then hash lookup with repeated-key refusal,
+MAX_DEPTH 64 identical-subtree match) instead of parsing
+through Codex_json, whose serde 127 recursion limit
+declined the 1,000-deep identical-subtree case upstream
+accepts. ococ overlap registered only (lib/tui_util.ml et
+al. opencode truncation helpers, no codex semantics);
+nothing reused.
+
+Remaining shallow pins: 961 (rollout/history 229, state
+267, app-server-protocol 391, prompts 74).

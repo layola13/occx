@@ -162,6 +162,44 @@ let plan_token_truncation s max_tokens =
           Printf.sprintf "\226\128\166%Ld tokens truncated\226\128\166"
             removed_tokens }
 
+(* utils/string truncate.rs split_string (private upstream;
+   round 7 pin surface): (removed_chars, prefix, suffix)
+   keeping whole chars within the beginning/end byte
+   budgets; overlapping budgets clamp suffix_start to
+   prefix_end without counting overlap as removed. *)
+let split_string s beginning_bytes end_bytes =
+  if s = "" then (0, "", "")
+  else
+    let len = String.length s in
+    let tail_start_target = saturating_sub len end_bytes in
+    let prefix_end = ref 0 in
+    let suffix_start = ref len in
+    let removed_chars = ref 0 in
+    let suffix_started = ref false in
+    let rec go idx =
+      if idx < len then
+        match Sem.utf8_decode_at s idx with
+        | None -> go (idx + 1)
+        | Some (_, char_len) ->
+            let char_end = idx + char_len in
+            if char_end <= beginning_bytes then
+              prefix_end := char_end
+            else if idx >= tail_start_target then begin
+              if not !suffix_started then begin
+                suffix_start := idx;
+                suffix_started := true
+              end
+            end
+            else incr removed_chars;
+            go char_end
+    in
+    go 0;
+    if !suffix_start < !prefix_end then
+      suffix_start := !prefix_end;
+    ( !removed_chars,
+      String.sub s 0 !prefix_end,
+      String.sub s !suffix_start (len - !suffix_start) )
+
 (* Round-5 body is this exact function; alias, not copy. *)
 let truncate_middle_chars = Sem.truncate_middle_chars
 
@@ -1016,13 +1054,366 @@ and compare_fields depth fa fb =
   in
   walk fa fb
 
+(* Raw-text comparison transcribed 1:1 from
+   utils/json-equality lib.rs (round 7): upstream operates
+   on serde RawValue, so nesting past serde_json's 127
+   recursion limit still compares (identical subtrees at
+   the MAX_DEPTH 64 recursion limit match byte-wise);
+   parsing through Codex_json declined those. Container
+   spans are indexed once; leaves/immediate parents
+   byte-compare; fields walk the common prefix then hash
+   lookup with repeated-key refusal. Inputs are validated
+   JSON texts; malformed input declines (None). *)
+type json_span = { js_bytes : int; js_entries : int }
+
+let json_brackets text =
+  let n = String.length text in
+  let rec go i acc =
+    if i >= n then List.rev acc
+    else
+      match text.[i] with
+      | '[' | '{' | ']' | '}' -> go (i + 1) ((i, text.[i]) :: acc)
+      | '"' ->
+          let rec skip j =
+            if j >= n then j
+            else
+              match text.[j] with
+              | '"' -> j + 1
+              | '\\' -> skip (j + 2)
+              | _ -> skip (j + 1)
+          in
+          go (skip (i + 1)) acc
+      | _ -> go (i + 1) acc
+  in
+  go 0 []
+
+let json_index text =
+  let capacity = ref 16 in
+  let spans =
+    ref (Array.make !capacity { js_bytes = 0; js_entries = 0 })
+  in
+  let span_count = ref 0 in
+  let open_stack = ref [] in
+  let depth = ref 0 in
+  let rec go = function
+    | [] -> ()
+    | (offset, bracket) :: rest ->
+        if bracket = '{' || bracket = '[' then begin
+          match rest with
+          | (_, ('}' | ']')) :: rest' -> go rest'
+          | _ ->
+              if !depth <= json_equality_max_depth then begin
+                if !span_count = !capacity then begin
+                  let bigger =
+                    Array.make (!capacity * 2)
+                      { js_bytes = 0; js_entries = 0 }
+                  in
+                  Array.blit !spans 0 bigger 0 !span_count;
+                  spans := bigger;
+                  capacity := !capacity * 2
+                end;
+                open_stack := (offset, !span_count) :: !open_stack;
+                incr span_count
+              end;
+              incr depth;
+              go rest
+        end
+        else begin
+          decr depth;
+          if !depth <= json_equality_max_depth then
+            (match !open_stack with
+             | (start, slot) :: stack ->
+                 open_stack := stack;
+                 !spans.(slot) <-
+                   { js_bytes = offset + 1 - start;
+                     js_entries = !span_count - slot }
+             | [] -> ());
+          go rest
+        end
+  in
+  go (json_brackets text);
+  Array.sub !spans 0 !span_count
+
+type raw_json = {
+  rj_text : string;
+  rj_off : int;
+  rj_len : int;
+  rj_spans : json_span array;
+  rj_span_off : int;
+  rj_span_len : int;
+}
+
+let rj_slice j = String.sub j.rj_text j.rj_off j.rj_len
+let rj_empty j = j.rj_len = 0
+let rj_first j = if j.rj_len = 0 then None else Some j.rj_text.[j.rj_off]
+
+let rj_trim_ascii_start j =
+  let i = ref 0 in
+  while
+    !i < j.rj_len
+    &&
+    (let c = Char.code j.rj_text.[j.rj_off + !i] in
+     c = 0x20 || (c >= 0x09 && c <= 0x0D))
+  do
+    incr i
+  done;
+  { j with rj_off = j.rj_off + !i; rj_len = j.rj_len - !i }
+
+let raw_members j =
+  rj_trim_ascii_start
+    { j with
+      rj_off = j.rj_off + 1;
+      rj_len = j.rj_len - 2;
+      rj_span_off = j.rj_span_off + 1;
+      rj_span_len = max 0 (j.rj_span_len - 1) }
+
+(* Length of the JSON string token at [off], if any. *)
+let json_string_token_len text off len =
+  if len = 0 || text.[off] <> '"' then None
+  else
+    let rec go i =
+      if i >= len then None
+      else
+        match text.[off + i] with
+        | '"' -> Some (i + 1)
+        | '\\' -> go (i + 2)
+        | _ -> go (i + 1)
+    in
+    go 1
+
+let raw_take_key j =
+  match json_string_token_len j.rj_text j.rj_off j.rj_len with
+  | None -> None
+  | Some len -> (
+      match
+        try
+          Some
+            (J.of_string (String.sub j.rj_text j.rj_off len))
+        with _ -> None
+      with
+      | Some (J.String key) ->
+          let rest =
+            rj_trim_ascii_start
+              { j with
+                rj_off = j.rj_off + len;
+                rj_len = j.rj_len - len }
+          in
+          if rj_first rest = Some ':' then
+            Some
+              ( key,
+                rj_trim_ascii_start
+                  { rest with
+                    rj_off = rest.rj_off + 1;
+                    rj_len = rest.rj_len - 1 } )
+          else None
+      | _ -> None)
+
+let raw_take_value j =
+  match rj_first j with
+  | None -> None
+  | Some first ->
+      let span_len_count =
+        match first with
+        | '{' | '[' -> (
+            (* First bracket inside the container: scan
+               skipping strings, as upstream brackets(). *)
+            let rec scan i =
+              if i >= j.rj_len then None
+              else
+                match j.rj_text.[j.rj_off + i] with
+                | '[' | '{' | ']' | '}' ->
+                    Some (i, j.rj_text.[j.rj_off + i])
+                | '"' -> (
+                    match
+                      json_string_token_len j.rj_text
+                        (j.rj_off + i) (j.rj_len - i)
+                    with
+                    | Some len -> scan (i + len)
+                    | None -> None)
+                | _ -> scan (i + 1)
+            in
+            match scan 1 with
+            | None -> None
+            | Some (offset, ('}' | ']')) ->
+                Some (offset + 1, 0)
+            | Some _ ->
+                if j.rj_span_len > 0 then
+                  let span = j.rj_spans.(j.rj_span_off) in
+                  Some (span.js_bytes, span.js_entries)
+                else None)
+        | '"' ->
+            Option.map (fun len -> (len, 0))
+              (json_string_token_len j.rj_text j.rj_off
+                 j.rj_len)
+        | _ ->
+            let i = ref 0 in
+            while
+              !i < j.rj_len
+              && (match j.rj_text.[j.rj_off + !i] with
+                  | ',' | ']' | '}' | ' ' | '\t' | '\n'
+                  | '\r' ->
+                      false
+                  | _ -> true)
+            do
+              incr i
+            done;
+            if !i = 0 then None else Some (!i, 0)
+      in
+      (match span_len_count with
+       | None -> None
+       | Some (len, count) ->
+           if len > j.rj_len then None
+           else
+             let value =
+               { j with rj_len = len; rj_span_len = count }
+             in
+             let rest =
+               rj_trim_ascii_start
+                 { j with
+                   rj_off = j.rj_off + len;
+                   rj_len = j.rj_len - len;
+                   rj_span_off = j.rj_span_off + count;
+                   rj_span_len = j.rj_span_len - count }
+             in
+             let rest =
+               if rj_first rest = Some ',' then
+                 { rest with
+                   rj_off = rest.rj_off + 1;
+                   rj_len = rest.rj_len - 1 }
+               else rest
+             in
+             Some (value, rj_trim_ascii_start rest))
+
+let rec raw_compare a b remaining_depth =
+  if
+    (a.rj_span_len <= 1 || remaining_depth = 0)
+    && a.rj_len = b.rj_len && rj_slice a = rj_slice b
+  then Some ()
+  else if remaining_depth = 0 then None
+  else
+    let depth = remaining_depth - 1 in
+    match (rj_first a, rj_first b) with
+    | Some '{', Some '{' ->
+        raw_compare_fields (raw_members a) (raw_members b)
+          depth
+    | Some '[', Some '[' ->
+        let rec go left right =
+          if rj_empty left then
+            if rj_empty right then Some () else None
+          else
+            match (raw_take_value left, raw_take_value right)
+            with
+            | Some (lv, left'), Some (rv, right') -> (
+                match raw_compare lv rv depth with
+                | Some () -> go left' right'
+                | None -> None)
+            | _ -> None
+        in
+        go (raw_members a) (raw_members b)
+    | Some '"', Some '"' -> (
+        match
+          ( (try Some (J.of_string (rj_slice a)) with _ -> None),
+            try Some (J.of_string (rj_slice b)) with _ -> None )
+        with
+        | Some (J.String x), Some (J.String y) ->
+            if x = y then Some () else None
+        | _ -> None)
+    | Some ('-' | '0' .. '9'), Some ('-' | '0' .. '9') -> (
+        match
+          (decimal_parts (rj_slice a), decimal_parts (rj_slice b))
+        with
+        | Some p, Some q -> if p = q then Some () else None
+        | _ -> None)
+    | _ -> None
+
+and raw_compare_fields left right depth =
+  let rec go left right =
+    if rj_empty left then
+      if rj_empty right then Some () else None
+    else
+      match (raw_take_key left, raw_take_key right) with
+      | Some (key, left'), Some (name, right') ->
+          if key = name then
+            match
+              (raw_take_value left', raw_take_value right')
+            with
+            | Some (lv, left''), Some (rv, right'') -> (
+                match raw_compare lv rv depth with
+                | Some () -> go left'' right''
+                | None -> None)
+            | _ -> None
+          else
+            (match raw_take_value right' with
+             | None -> None
+             | Some (first, right'') ->
+                 let fields = ref [ (name, first) ] in
+                 let rec collect right =
+                   if rj_empty right then Some ()
+                   else
+                     match raw_take_key right with
+                     | Some (k, right') -> (
+                         match raw_take_value right' with
+                         | Some (v, right'') ->
+                             if List.mem_assoc k !fields then
+                               None
+                             else begin
+                               fields := (k, v) :: !fields;
+                               collect right''
+                             end
+                         | None -> None)
+                     | None -> None
+                 in
+                 (match collect right'' with
+                  | None -> None
+                  | Some () ->
+                      let rec consume left =
+                        if rj_empty left then
+                          if !fields = [] then Some ()
+                          else None
+                        else
+                          match raw_take_key left with
+                          | Some (k, left') -> (
+                              match raw_take_value left' with
+                              | Some (v, left'') -> (
+                                  match
+                                    List.assoc_opt k !fields
+                                  with
+                                  | None -> None
+                                  | Some other ->
+                                      fields :=
+                                        List.filter
+                                          (fun (k', _) ->
+                                            k' <> k)
+                                          !fields;
+                                      (match
+                                         raw_compare v other
+                                           depth
+                                       with
+                                       | Some () ->
+                                           consume left''
+                                       | None -> None))
+                              | None -> None)
+                          | None -> None
+                      in
+                      (* First divergent field is consumed by
+                         the same loop over [left] whole. *)
+                      consume left))
+      | _ -> None
+  in
+  go left right
+
 let json_equivalent left_text right_text =
   if left_text = right_text then true
   else
-    match
-      ( (try Some (J.of_string left_text) with _ -> None),
-        try Some (J.of_string right_text) with _ -> None )
-    with
-    | Some a, Some b ->
-        json_values_equivalent json_equality_max_depth a b
-    | _ -> false
+    let mk text =
+      let spans = json_index text in
+      { rj_text = text;
+        rj_off = 0;
+        rj_len = String.length text;
+        rj_spans = spans;
+        rj_span_off = 0;
+        rj_span_len = Array.length spans }
+    in
+    Option.is_some
+      (raw_compare (mk left_text) (mk right_text)
+         json_equality_max_depth)

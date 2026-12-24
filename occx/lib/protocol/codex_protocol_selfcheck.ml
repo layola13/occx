@@ -3084,6 +3084,14 @@ let () =
   check "path uri surface pin count"
     (Codex_protocol.Codex_path_uri_surface_semantics.check_count
      = 98);
+  List.iter
+    (fun (name, ok) ->
+      check ("utils truncation surface: " ^ name) ok)
+    Codex_protocol.Codex_utils_truncation_surface_semantics.checks;
+  check "utils truncation surface pin count"
+    (Codex_protocol.Codex_utils_truncation_surface_semantics
+     .check_count
+     = 55);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
