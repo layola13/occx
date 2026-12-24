@@ -5143,3 +5143,66 @@ reused copy-style. Build: TMPDIR=~/workspace/.tmp-cache dune
 build -j2 --build-dir ~/workspace/.build-sandbox selftest exe
 green; selftest 354 checks, all pass (351 + 3 new). No push
 (integrator).
+
+## Completeness deepening round 20: network-proxy spec / shared launcher (2026-12-25)
+
+Census at f11ebb90 vs upstream 52baeae: remaining plan-only 0
+(round 4); every network-proxy/src and sandboxing/src function
+name is present, but core/src/config/network_proxy_spec.rs
+(698, the launch spec turning config + managed requirements
+into a started proxy) had 10 bodies absent by name and
+cli/src/shared_sandbox_launcher.rs (461, private stdio
+supervisor giving each helper its own sandbox + proxy) was
+absent (controller_eof/stdin/stdout, copy_output,
+buffered_bytes by name). Deepened 33 bodies semantic 1:1 in
+two semantic-named modules each <= 2,000 lines:
+codex_network_proxy_spec_launch_semantics.ml (1,210;
+network_proxy_spec.rs 25: StartedNetworkProxy proxy/decider,
+enabled/credential_broker_enabled/proxy_host_and_port/
+transparent_tcp/socks_enabled/configured_proxy_ports/
+allow_local_binding/windows_sandbox_proxy_listeners disabled
+defaults + HTTP-port reparse + distinct SOCKS port,
+from_config_and_constraints hard-deny + SigV4-hook gate +
+validate wording, start_proxy active-decider arms
+(approval-off/hard-deny none, managed synthetic ask
+not_allowed, caller decider retained) + Local/ExecutorOnly
+hosting, executor_proxy, recompute_for_permission_profile,
+environment_policy, for_environment/compose_environment_policy
+disabled-profile/disabled-controller gates, owner ceiling
+config, fixed-vs-expandable allowlist, saved grants +
+protected-denial restore, routed validate wording,
+mcp_network_policy owner/controller/direct arms, can_review,
+require_ip_literal filtering, MXC can_route, review+hook
+additional denials, with_exec_policy_network_rules stale-grant
+fallback, apply_to_started_proxy, build_state_with_audit_
+metadata, runtime_config broker-off-when-disabled,
+build_config_state_for_spec, apply_requirements full field
+order incl. shadowed-spelling deny injection,
+allowlist/denylist expansion, managed_allowed_domains_only,
+managed_sandbox_active, merge_domain_lists case-insensitive),
+codex_shared_sandbox_launcher_semantics.ml (650;
+shared_sandbox_launcher.rs 8: run supervisor dispatch/shutdown
+state machine, controller_eof read-closed loop,
+controller_stdin/stdout fifo/socket/other wording,
+start_process validation order + host command shape +
+pid/stdio take wording, copy_output credit semaphore +
+post-exit buffered drain budget, buffered_bytes FIONREAD
+conversion, send; Request/Start deny-unknown-fields decode,
+ready protocolVersion 4/outputWindow 64/stdinWindow 1,
+16 MiB message + 256-byte id bounds, strict base64 stdin,
+stdinConsumed/stdinClosed, exited/error events, writer
+JSON+newline). Host effects (ManagedProxyLaunch/start_managed,
+executor build, replace_policy, ConfigState::new, MITM-hook
+validation, compiled_network_domains, controller fd probe/
+readiness, host-sandbox start, child stdio, FIONREAD) enter
+as injected inputs; decisions/order/wording/credit and drain
+arithmetic execute for real. Windows listener and macOS
+seatbelt arms execute via parameters, unverified on this
+Linux host (platform_verified = false). Approximations in
+module headers (profile/constraints projections, serde error
+text, HashMap order). ococ overlap registered only: no ococ
+proxy spec or sandbox launcher; config/constraints/validate/
+JSON/base64 reused copy-style. Build: TMPDIR=
+~/workspace/.tmp-cache dune build -j2 --build-dir
+~/workspace/.build-sandbox selftest exe green; selftest 357
+checks, all pass (354 + 3 new). No commit/push (integrator).

@@ -70,7 +70,9 @@
   codex_parse_command_summarize_semantics
   codex_windows_identity_setup_semantics
   codex_shell_detection_semantics
-  codex_powershell_ast_parser_semantics)
+  codex_powershell_ast_parser_semantics
+  codex_network_proxy_spec_launch_semantics
+  codex_shared_sandbox_launcher_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

@@ -8697,6 +8697,199 @@ let () =
      && P.deepened_count = 21);
 
 
+  check "round20 proxy spec requirements merge shadow deny"
+    (let module S = Codex_network_proxy_spec_launch_semantics in
+     let module C = Codex_standalone_proxy_config_semantics in
+     let ops =
+       { S.op_validate_mitm_hooks = (fun _ -> Ok ());
+         op_start_managed =
+           (fun ~config:_ ~constraints:_ ~audit_metadata:_
+                ~local_binding_policy:_ ~managed_proxy_routing:_
+                ~policy_decider ~blocked_request_observer:_ ->
+             Ok
+               ( (match policy_decider with
+                  | Some d -> d
+                  | None -> "none"),
+                 "handle" ));
+         op_build_for_executor =
+           (fun ~config:_ ~constraints:_ ~executor_os:_
+                ~audit_metadata:_ ~policy_decider:_ -> Ok "executor");
+         op_replace_policy =
+           (fun _ ~config:_ ~constraints:_ ~platform:_ -> Ok ());
+         op_make_config_state =
+           (fun ~config:_ ~constraints:_ ~executor_os:_ -> Ok "state")
+       }
+     in
+     let config =
+       { C.default_network_proxy_config with
+         C.cfg_enabled = true;
+         cfg_domains =
+           Some
+             [ { C.entry_pattern = "user.example.com";
+                 entry_permission = C.Perm_allow } ] }
+     in
+     let requirements =
+       { S.default_network_constraints with
+         S.req_domains_present = true;
+         req_allowed_domains = Some [ "?*.example.com" ];
+         req_denied_domains = Some [ "*.example.com" ];
+         req_http_port = Some 4000 }
+     in
+     match
+       S.from_config_and_constraints (S.spec_ops_of_launch ops) config
+         (Some requirements) S.managed_profile
+     with
+     | Error _ -> false
+     | Ok spec ->
+         S.proxy_host_and_port spec = "127.0.0.1:4000"
+         && C.allowed_domains spec.S.spec_config
+            = Some [ "user.example.com" ]
+         && (match C.denied_domains spec.S.spec_config with
+             | Some denied -> List.mem "?*.example.com" denied
+             | None -> false)
+         && (match
+               S.start_proxy ops spec ~hosting:S.Hosting_local
+                 ~permission_profile:S.managed_profile
+                 ~managed_proxy_routing:"routing"
+                 ~local_binding_policy:S.Default_false
+                 ~policy_decider:None ~blocked_request_observer:None
+                 ~enable_network_approval_flow:true
+                 ~audit_metadata:"audit" ~native_platform:"linux"
+             with
+             | Ok started ->
+                 S.proxy started = S.ask_not_allowed_decider
+                 && S.network_policy_decider started = None
+                 && started.S.started_handle = Some "handle"
+             | Error _ -> false)
+         && S.deepened_count = 25);
+
+  check "round20 proxy spec environment compose mcp ip literal"
+    (let module S = Codex_network_proxy_spec_launch_semantics in
+     let module C = Codex_standalone_proxy_config_semantics in
+     let ops =
+       { S.op_validate_mitm_hooks = (fun _ -> Ok ());
+         op_start_managed =
+           (fun ~config:_ ~constraints:_ ~audit_metadata:_
+                ~local_binding_policy:_ ~managed_proxy_routing:_
+                ~policy_decider:_ ~blocked_request_observer:_ ->
+             Ok ("proxy", "handle"));
+         op_build_for_executor =
+           (fun ~config:_ ~constraints:_ ~executor_os:_
+                ~audit_metadata:_ ~policy_decider:_ -> Ok "executor");
+         op_replace_policy =
+           (fun _ ~config:_ ~constraints:_ ~platform:_ -> Ok ());
+         op_make_config_state =
+           (fun ~config:_ ~constraints:_ ~executor_os:_ -> Ok "state")
+       }
+     in
+     let owner =
+       { S.env_requires_proxy = true; env_transparent_tcp = false;
+         env_domains =
+           Some
+             [ { C.entry_pattern = "203.0.113.7";
+                 entry_permission = C.Perm_allow };
+               { C.entry_pattern = "*.example.com";
+                 entry_permission = C.Perm_allow } ];
+         env_review_domains = [ "review.example.com" ];
+         env_unix_sockets = None; env_allow_upstream_proxy = true;
+         env_dangerously_allow_all_unix_sockets = false;
+         env_allow_local_binding = Some false;
+         env_managed_allowed_domains_only = false }
+     in
+     let route =
+       { S.route_target_allows_proxy = true;
+         route_local_binding = S.Default_false;
+         route_owner = Some owner }
+     in
+     (match
+        S.mcp_network_policy ops None S.managed_profile route
+          S.managed_profile S.Ask_other ([], [])
+      with
+      | Ok meta ->
+          meta.S.meta_enabled
+          && meta.S.meta_allowed_domains = [ "203.0.113.7" ]
+          && List.mem "review.example.com" meta.S.meta_denied_domains
+          && meta.S.meta_hard_deny_allowlist_misses
+      | Error _ -> false)
+     && (match
+           S.for_environment ops None owner S.disabled_profile ([], [])
+             S.Default_false
+         with
+         | Error e ->
+             e.S.io_message
+             = "environment network policy requires managed network \
+                enforcement"
+         | Ok _ -> false));
+
+  check "round20 shared launcher protocol credits drain shutdown"
+    (let module L = Codex_shared_sandbox_launcher_semantics in
+     let module J = Codex_standalone_proxy_config_semantics in
+     let supervisor = L.new_supervisor () in
+     let start req =
+       if req.L.start_cwd = "/work" then Ok 4242
+       else Error "helper cwd must be absolute"
+     in
+     J.json_to_string L.ready_event
+     = "{\"method\":\"ready\",\"params\":{\"protocolVersion\":4,\
+        \"outputWindow\":64,\"stdinWindow\":1}}"
+     && (match
+           L.dispatch_line supervisor ~start
+             (Some
+                "{\"method\":\"start\",\"params\":{\"id\":\"a\",\"cwd\":\
+                 \"/work\",\"command\":[\"helper\"]}}")
+         with
+         | L.Dispatch_continue [ event ] ->
+             J.json_to_string event
+             = "{\"method\":\"started\",\"params\":{\"id\":\"a\",\
+                \"pid\":4242}}"
+         | _ -> false)
+     && (match
+           L.dispatch_line supervisor ~start
+             (Some
+                "{\"method\":\"write\",\"params\":{\"id\":\"a\",\
+                 \"data\":\"aGk=\"}}")
+         with
+         | L.Dispatch_continue [] ->
+             (match L.find_process supervisor "a" with
+              | Some p -> p.L.stdin_queued = Some (Some "hi")
+              | None -> false)
+         | _ -> false)
+     && (match
+           L.dispatch_line supervisor ~start
+             (Some
+                "{\"method\":\"write\",\"params\":{\"id\":\"a\",\
+                 \"data\":\"aGk=\"}}")
+         with
+         | L.Dispatch_continue [ event ] ->
+             J.json_to_string event
+             = "{\"method\":\"error\",\"params\":{\"id\":\"a\",\
+                \"message\":\"helper stdin window exceeded or \
+                closed\"}}"
+         | _ -> false)
+     && (let process = Option.get (L.find_process supervisor "a") in
+         let state = L.new_copy_state () in
+         L.copy_output_head state ~exited:true ~buffered:(Ok 5)
+         = L.Copy_read 5
+         && (match
+               L.copy_output_after_read state process ~id:"a"
+                 ~stream:"stdout" "hello"
+             with
+             | L.Copy_emit event ->
+                 J.json_to_string event
+                 = "{\"method\":\"output\",\"params\":{\"id\":\"a\",\
+                    \"stream\":\"stdout\",\"data\":\"aGVsbG8=\"}}"
+                 && process.L.output_permits = 63
+             | L.Copy_break -> false)
+         && L.copy_output_head state ~exited:true ~buffered:(Ok 99)
+            = L.Copy_done)
+     && L.controller_stdin L.Fd_other
+        = Error "sandbox launcher stdin must be a pipe or Unix socket"
+     && L.shutdown_drain supervisor
+          [ { L.finished_id = "a";
+              finished_status = Ok (L.Exit { code = 0 }) } ]
+     && supervisor.L.writer_aborted && supervisor.L.out_closed
+     && L.deepened_count = 8);
+
 
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
