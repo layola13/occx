@@ -68,6 +68,8 @@
   codex_appserver_turn_metadata_extractor_semantics
   codex_appserver_config_provider_startup_semantics
   codex_appserver_feedback_migration_semantics
+  codex_appserver_realtime_voice_semantics
+  codex_appserver_user_verification_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

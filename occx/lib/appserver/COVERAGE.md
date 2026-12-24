@@ -4870,3 +4870,56 @@ wire semantics):
   --build-dir ~/workspace/.tmp-cache/appserver-build-r13
   occx/lib/appserver/codex_selftest.exe` (independent build dir;
   the shared _build was locked by a concurrent line).
+
+### Completeness deepening round 14 (realtime/voice, user verification)
+
+- 11 formerly backend/long-tail-note Partial modules (1,763
+  upstream lines) now have behavioral transcription in
+  `codex_appserver_realtime_voice_semantics.ml` (voice_backend,
+  extensions/audio_transcripts, request_processors/
+  realtime_history, protocol v2/realtime + v2/realtime_history)
+  and `codex_appserver_user_verification_semantics.ml`
+  (user_verification + adapter/auth/response, protocol
+  export_user_verification + v2/user_verification): realtime
+  item/frame projection (persisted frame vs live
+  transcriptSegment), start-params defaults (double-option
+  prompt, skip-when-false backendReasoningStatus/observer flag,
+  v3-only initial-items 128/8192 bounds, handoff-mode default),
+  transport/notification wire tables, Voice Backend observer
+  admission (existingCall opt-in, endpoint resolved before the
+  v3 check, omitted version defaults to v3), trusted-route exact
+  match vs loopback endpoint gate, live gateway/sideband
+  derivation and CLI gateway selection, guardian audio
+  transcription install/eligibility gates with the single 30s
+  deadline and clip-slot outcomes, realtime-history list
+  defaults/bounds/coverage; user-verification wire categories
+  (closed error details, deny-unknown-fields, proof debug
+  redaction, older-server optional metadata), challenge/display
+  byte bounds with unpadded base64url decoding, admission order
+  (network peers blocked before validation, status readiness
+  without identity/platform), guard activity (connection,
+  cancellation, auth revision, identity), the single-permit
+  120s native worker, auth-watcher ownership retention,
+  elicitation proof response decisions (metadata stripping,
+  known-reason-only meta) and stable-export mode filtering.
+  Live websocket/WebRTC/sideband sessions, backend
+  transcription, thread-store projection, native platform
+  provider, backend registration and elicitation transport
+  remain pending.  ococ overlap registered only (lib/json.ml
+  shapes; existing-call validation overlaps the turn-processor
+  semantics; no linking).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 11 of them
+  moved to deepening-round-14 behavioral notes; 75
+  backend/long-tail-note modules (9,576 upstream lines) remain.
+- Census verdicts: 2,460 -> 2,599 of 3,419 registered (893
+  consistent via selftest pins, 1,706 blocked with concrete
+  live-backend/platform reasons, 0 real differences); 139 new
+  this round (59 consistent, 80 blocked), clearing every
+  realtime, voice-backend, audio and user-verification census
+  entry in scope.  The remaining 820 census entries stay
+  verdict-less.
+- Selftest: 437 checks, 0 failures (15 new deepening14 pins);
+  build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
+  --build-dir ~/workspace/.tmp-cache/appserver-build-r14
+  occx/lib/appserver/codex_selftest.exe` (independent build dir).

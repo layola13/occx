@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "2460"
+   check_eq "census verdicts registered" "2599"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 834 && V.blocked_count = 1626
+     (V.consistent_count = 893 && V.blocked_count = 1706
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -7954,6 +7954,318 @@ for line in sys.stdin:
         = F.Session_undetected
      && not (F.sync_import_includes F.Mig_sessions)
      && F.connector_merge_key "GitHub" = "github"));
+
+  (* deepening round 14: realtime/voice and user-verification
+     Partial modules; census verdicts clear realtime, voice,
+     audio and user-verification entries in scope *)
+  (let module R =
+     Codex_appserver.Codex_appserver_realtime_voice_semantics
+   in
+   let module U =
+     Codex_appserver.Codex_appserver_user_verification_semantics
+   in
+   check_eq "deepening14 modules transcribed" "11"
+     (string_of_int
+        (List.length R.transcribed_modules
+        + List.length U.transcribed_modules));
+   check_eq "deepening14 upstream lines transcribed" "1763"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0
+           R.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0
+            U.transcribed_modules));
+   check "realtime item frame projection and wire tags"
+     (R.realtime_item_live_projection (R.Frame ("user", "hi"))
+      = R.Transcript_segment ("user", "hi")
+     && R.realtime_item_from_persisted (R.Frame ("user", "hi"))
+        = R.Frame ("user", "hi")
+     && R.realtime_item_content_tag
+          (R.Turn_input_accepted ("h", "t", "steer", [], "i", "x"))
+        = "turnInputAccepted"
+     && R.realtime_frame_channel_fields = [ "voice_transcript" ]
+     && not (R.realtime_item_observed_at_serialized None)
+     && R.realtime_bem_presentation_wire (`Inline_visualization 2)
+        = ("inlineVisualization", [ ("index", 2) ]));
+   check "realtime start defaults and transport wire"
+     (R.realtime_start_required_fields
+      = [ "threadId"; "outputModality" ]
+     && not (R.realtime_start_prompt_serialized None)
+     && R.realtime_start_prompt_serialized (Some None)
+     && not (R.realtime_start_backend_reasoning_serialized false)
+     && R.realtime_initial_items_admitted ~version:`V3 ~count:128
+          ~estimated_tokens:8192
+     && not
+          (R.realtime_initial_items_admitted ~version:`V2 ~count:1
+             ~estimated_tokens:1)
+     && not (R.realtime_handoff_mode_applies `V1)
+     && R.realtime_include_startup_context None
+     && R.realtime_append_text_role_default = `User
+     && R.realtime_transport_tag
+          (R.Transport_existing_call ("live_1", false))
+        = "existingCall"
+     && not (R.realtime_observer_flag_serialized false)
+     && List.length R.realtime_notification_fields = 11);
+   check "voice backend trusted route and loopback gate"
+     (R.is_voice_backend_url
+        "https://chatgpt.com/backend-api/codex-voice/live"
+     && not
+          (R.is_voice_backend_url
+             "https://chatgpt.com/backend-api/codex-voice/live/")
+     && R.validate_voice_endpoint ~origin:R.Origin_websocket
+          ~configured:(Some "http://localhost:9/live")
+        = Error
+            "Voice Backend requires a local app-server connection"
+     && R.validate_voice_endpoint ~origin:R.Origin_stdio
+          ~configured:None
+        = Error "Voice Backend is not configured on this host"
+     && R.validate_voice_endpoint ~origin:R.Origin_stdio
+          ~configured:(Some "http://127.0.0.1:9/live")
+        = Ok "http://127.0.0.1:9/live"
+     && (match
+           R.validate_voice_endpoint ~origin:R.Origin_stdio
+             ~configured:(Some "http://user@localhost/live")
+         with
+         | Error _ -> true
+         | Ok _ -> false)
+     && (match
+           R.validate_voice_endpoint ~origin:R.Origin_stdio
+             ~configured:(Some "https://example.com/live")
+         with
+         | Error _ -> true
+         | Ok _ -> false));
+   check "voice backend live gateway derivation"
+     (R.live_voice_endpoints
+        ~chatgpt_base_url:"https://chatgpt.com/backend-api/"
+        ~configured:None
+      = Ok
+          ( "https://chatgpt.com/realtime/v1",
+            "https://chatgpt.com/backend-api/codex-voice/live" )
+     && R.live_voice_endpoints
+          ~chatgpt_base_url:"https://chatgpt.com"
+          ~configured:(Some "http://localhost:9/live")
+        = Error "Voice Backend requires a matching ChatGPT gateway"
+     && R.cli_voice_gateway ~chatgpt_base_url:"https://chatgpt.com"
+          ~configured:None
+        = Some "https://chatgpt.com/realtime/v1"
+     && R.live_voice_endpoints
+          ~chatgpt_base_url:"http://localhost:1"
+          ~configured:(Some "http://localhost:2/live")
+        = Ok
+            ("http://localhost:1/realtime/v1", "http://localhost:2/live")
+     && (match
+           R.live_voice_endpoints
+             ~chatgpt_base_url:"http://localhost:1/root"
+             ~configured:(Some "http://localhost:2/live")
+         with
+         | Error _ -> true
+         | Ok _ -> false));
+   check "voice observer admission order and version default"
+     (R.voice_observer_endpoint ~origin:R.Origin_stdio
+        ~chatgpt_base_url:"https://chatgpt.com"
+        ~transport:(Some R.Transport_websocket) ~version:(Some `V1)
+        ~configured:None
+      = R.Observer_not_selected
+     && R.voice_observer_endpoint ~origin:R.Origin_stdio
+          ~chatgpt_base_url:"https://chatgpt.com"
+          ~transport:
+            (Some (R.Transport_existing_call ("live_1", true)))
+          ~version:None ~configured:None
+        = R.Observer_attached
+            "https://chatgpt.com/backend-api/codex-voice/live"
+     && R.voice_observer_endpoint ~origin:R.Origin_stdio
+          ~chatgpt_base_url:"https://chatgpt.com"
+          ~transport:
+            (Some (R.Transport_existing_call ("live_1", true)))
+          ~version:(Some `V2) ~configured:None
+        = R.Observer_rejected "Voice Backend requires realtime v3"
+     && R.voice_observer_endpoint ~origin:R.Origin_websocket
+          ~chatgpt_base_url:"https://chatgpt.com"
+          ~transport:
+            (Some (R.Transport_existing_call ("preview", true)))
+          ~version:(Some `V1) ~configured:None
+        = R.Observer_rejected
+            "Voice Backend requires a local app-server connection");
+   check "audio transcription eligibility and deadline slots"
+     (R.audio_transcripts_install ~feature_enabled:true
+        ~already_installed:false
+     && not
+          (R.audio_transcripts_install ~feature_enabled:true
+             ~already_installed:true)
+     && R.audio_transcription_eligible ~guardian_approval:true
+          ~guardian_audio_transcription:true
+          ~first_party_auth_path:true
+     && not
+          (R.audio_transcription_eligible ~guardian_approval:false
+             ~guardian_audio_transcription:true
+             ~first_party_auth_path:true)
+     && R.transcription_timeout_secs = 30
+     && R.transcription_provider_of_connect
+          R.Connect_no_chatgpt_auth
+        = R.Provider_none
+     && R.transcription_provider_of_connect R.Connect_timed_out
+        = R.Provider_noop
+     && R.transcribe_slots ~deadline:30
+          [
+            (0, R.Clip_transcribed "a");
+            (1, R.Clip_backend_error);
+            (2, R.Clip_transcribed "b");
+          ]
+        = [ Some "a"; None; Some "b" ]
+     && R.transcribe_slots ~deadline:30
+          [ (0, R.Clip_timed_out); (1, R.Clip_transcribed "b") ]
+        = [ None; None ]
+     && R.transcribe_slots ~deadline:30
+          [ (30, R.Clip_transcribed "late") ]
+        = [ None ]);
+   check "realtime history list defaults and bounds"
+     (R.realtime_list_limit None = 100
+     && R.realtime_order_default = `Observed_at
+     && R.realtime_entry_in_observed_range ~from_ms:(Some 10)
+          ~to_ms:(Some 20) ~observed_at_ms:10
+     && not
+          (R.realtime_entry_in_observed_range ~from_ms:(Some 10)
+             ~to_ms:(Some 20) ~observed_at_ms:20)
+     && R.realtime_coverage_wire `Pending = "pending"
+     && R.realtime_list_invalid_thread_id "bad"
+        = "invalid thread id: bad"
+     && not R.realtime_list_acquires_runtime);
+   check "user verification wire categories and older servers"
+     (U.verification_error_details_of_wire ~tag:"failed"
+        ~reason:"providerError" ~extra_fields:[]
+      = Some (U.Details_failed "providerError")
+     && U.verification_error_details_of_wire ~tag:"failed"
+          ~reason:"userCancelled" ~extra_fields:[]
+        = None
+     && U.verification_error_details_of_wire ~tag:"failed"
+          ~reason:"timeout" ~extra_fields:[ "native" ]
+        = None
+     && U.verification_proof_debug = "UserVerificationProof { .. }"
+     && not
+          (U.verification_enroll_registration_ready ~algorithm:None
+             ~public_key:(Some "k"))
+     && U.verification_cancel_unknown_is_noop
+     && not U.verification_cancel_rolls_back_completed);
+   check "user verification challenge validation bounds"
+     ((match
+         U.validate_verification_verify ~challenge:"aGk" ~title:"T"
+           ~description:""
+       with
+       | Ok req -> req.U.challenge_bytes = "hi"
+       | Error _ -> false)
+     && (match
+           U.validate_verification_verify ~challenge:"aGk=" ~title:"T"
+             ~description:""
+         with
+         | Error _ -> true
+         | Ok _ -> false)
+     && (match
+           U.validate_verification_verify ~challenge:"" ~title:"T"
+             ~description:""
+         with
+         | Error _ -> true
+         | Ok _ -> false)
+     && (match
+           U.validate_verification_verify ~challenge:"aGk" ~title:""
+             ~description:""
+         with
+         | Error _ -> true
+         | Ok _ -> false)
+     && U.decode_base64url_no_pad "-_" = Some "\xfb");
+   check "user verification admission order and guard"
+     (U.verification_admission ~origin:`Websocket
+        ~operation:U.Op_verify ~params_valid:false
+        ~has_identity:false ~platform_supported:false
+      = U.Admit_network_blocked
+     && U.verification_admission ~origin:`Websocket
+          ~operation:U.Op_status ~params_valid:true
+          ~has_identity:false ~platform_supported:true
+        = U.Admit_status_unavailable
+     && U.verification_admission ~origin:`Stdio
+          ~operation:U.Op_enroll ~params_valid:true
+          ~has_identity:true ~platform_supported:false
+        = U.Admit_unavailable
+     && U.verification_admission ~origin:`Stdio
+          ~operation:U.Op_verify ~params_valid:false
+          ~has_identity:true ~platform_supported:true
+        = U.Admit_invalid_params
+     && U.verification_guard_active ~connection_closed:false
+          ~cancelled:false ~auth_revision:3 ~captured_revision:3
+          ~identity:(Some "u") ~captured_identity:(Some "u")
+     && not
+          (U.verification_guard_active ~connection_closed:false
+             ~cancelled:false ~auth_revision:4 ~captured_revision:3
+             ~identity:(Some "u") ~captured_identity:(Some "u")));
+   check "user verification worker and native error mapping"
+     (U.verification_worker_permits = 1
+     && U.verification_timeout_secs = 120
+     && U.verification_error_code (U.Details_invalid_request "x")
+        = -32602
+     && U.verification_error_code (U.Details_failed "timeout")
+        = -32603
+     && U.native_verification_error_map
+          (U.Native_cancelled "interrupted")
+        = ( U.Details_cancelled "interrupted",
+            "User verification was cancelled." )
+     && U.verification_post_delivery_check ~result_ok:true
+     && not (U.verification_post_delivery_check ~result_ok:false)
+     && not U.verification_delete_revokes_server_registration);
+   check "user verification ownership and elicitation response"
+     (U.verification_disconnect_retains ~owner:(Some 1)
+        ~disconnected:2
+     && not
+          (U.verification_disconnect_retains ~owner:(Some 1)
+             ~disconnected:1)
+     && U.verification_auth_change_retains ~owner:None
+          ~entry_revision:(Some 1) ~current_revision:(Some 2)
+     && not
+          (U.verification_auth_change_retains ~owner:(Some 1)
+             ~entry_revision:(Some 1) ~current_revision:(Some 2))
+     && U.verification_identity ~user_id:(Some "u")
+          ~account_id:None
+        = None
+     && (U.elicitation_response_decision
+           U.Elicit_accept_valid_proof)
+          .U.keep_content
+     && (U.elicitation_response_decision
+           (U.Elicit_decline (Some "userCancelled")))
+          .U.meta_reason
+        = Some "userCancelled"
+     && (U.elicitation_response_decision
+           (U.Elicit_client_error true))
+          .U.meta_reason
+        = Some "interrupted"
+     && (U.elicitation_response_decision U.Elicit_channel_closed)
+          .U.action
+        = "cancel");
+   check "user verification stable export filtering"
+     (U.export_ts_arm_removed
+        ~mode_discriminator:(Some "openai/userVerification")
+     && not
+          (U.export_ts_arm_removed
+             ~mode_discriminator:(Some "form"))
+     && U.export_filter_json
+          (J.Array
+             [
+               J.Object
+                 [
+                   ( "properties",
+                     J.Object
+                       [
+                         ( "mode",
+                           J.Object
+                             [
+                               ( "enum",
+                                 J.Array
+                                   [
+                                     J.String
+                                       "openai/userVerification";
+                                   ] );
+                             ] );
+                       ] );
+                 ];
+               J.Object [ ("keep", J.Bool true) ];
+             ])
+        = J.Array [ J.Object [ ("keep", J.Bool true) ] ]));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

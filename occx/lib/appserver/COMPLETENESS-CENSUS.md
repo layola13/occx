@@ -116,13 +116,12 @@ Deepening round 8 (thread_processor, protocol common): the last
 modules 2 (12,197 lines) -> 0.
 
 - The 3,419 tests registered here have assertion class only;
-  deepening rounds 2-13 registered 2,460 verdicts in
-  `codex_appserver_census_verdict_registry.ml` (834 consistent via
-  selftest pins, 1,626 blocked with concrete live-backend/platform
-  reasons, 0 real differences; round 13 added 179: 74 consistent,
-  105 blocked, clearing config/requirements/login/rpc/server,
-  model-provider, startup-OAuth, otel, feedback and
-  external-agent entries).  The remaining 959 entries have no
+  deepening rounds 2-14 registered 2,599 verdicts in
+  `codex_appserver_census_verdict_registry.ml` (893 consistent via
+  selftest pins, 1,706 blocked with concrete live-backend/platform
+  reasons, 0 real differences; round 14 added 139: 59 consistent,
+  80 blocked, clearing realtime, voice-backend, audio and
+  user-verification entries).  The remaining 820 entries have no
   verdict yet.
 Deepening round 9 (remote-control transport, protocol v2 wire):
 12 backend/long-tail-note Partial modules (5,616 lines)
@@ -175,3 +174,9 @@ Partial modules (5,278 lines) transcribed in
 generic-note modules stay 0, all 300 inventory modules stay
 Partial, 86 backend/long-tail-note modules (11,339 lines)
 remain.
+Deepening round 14 (realtime/voice, user verification): 11
+backend/long-tail-note Partial modules (1,763 lines) transcribed
+in `codex_appserver_realtime_voice_semantics.ml` +
+`codex_appserver_user_verification_semantics.ml`; generic-note
+modules stay 0, all 300 inventory modules stay Partial, 75
+backend/long-tail-note modules (9,576 lines) remain.
