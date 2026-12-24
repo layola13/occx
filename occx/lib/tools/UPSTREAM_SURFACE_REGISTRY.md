@@ -156,3 +156,16 @@ codex_mcp_type_surface_semantics 91,
 codex_rmcp_goal_type_surface_semantics 83); remaining in
 this layer: 0 by word-boundary census, 1 by the round-8
 ledger (rmcp-client occurrence not located).
+
+Deepening round 10 (2026-12-24): corrected census
+(SCREAMING_SNAKE lower-cased, acronym-aware snake_case)
+finds pub 1 absent of 1,357 and pub-restricted 1 absent
+of 1,658, plus a private non-test layer of 1,479 absent
+(fn 1,170, struct 156, enum 34, const 75, type 25,
+static 10, mod 6, macro_rules 2).  Round 10 bodies the
+private const/static/type/mod/macro layer (118) and both
+pub leftovers (git_config_arg, extension_tools) in
+codex_private_const_type_surface_semantics (120);
+pub and pub-restricted absent are now 0, private
+const/static/type/mod/macro absent 0.  Remaining
+private non-test: struct/enum 187, fn 1,166.

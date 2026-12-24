@@ -12343,6 +12343,147 @@ let () =
           (Rmcp_types.Invalid_request "bad")
         = "bad")
 
+(* ---- completeness deepening round 10: private
+   const/static/type/mod/macro layer + pub leftovers ---- *)
+module Priv = Codex_tools.Codex_private_const_type_surface_semantics
+
+let () =
+  check "priv10 counts + pub leftovers"
+    (Priv.bodied_occurrences = 120
+     && Priv.git_config_arg Priv.Fsmonitor_disabled
+        = "core.fsmonitor=false"
+     && Priv.git_config_arg Priv.Fsmonitor_built_in
+        = "core.fsmonitor=true"
+     && Priv.extension_tools_select_environments Priv.Extension_all
+          ~uses_only_default_environment:true
+          ~default_environment:(Some "env0")
+          ~turn_environments:[ "env0"; "env1" ]
+        = [ "env0" ]
+     && Priv.extension_tools_select_environments
+          (Priv.Extension_arguments [ "env1" ])
+          ~uses_only_default_environment:true
+          ~default_environment:(Some "env0")
+          ~turn_environments:[ "env0"; "env1" ]
+        = [ "env1" ]);
+  check "priv10 core caps + exposure + log macro"
+    (Priv.max_retained_direct_metadata_bytes = 1024 * 1024
+     && Priv.turn_result_body_fits (1024 * 1024)
+     && not (Priv.turn_result_body_fits (1024 * 1024 + 1))
+     && Priv.exposure_counts
+          [ Priv.Exposure_direct; Priv.Exposure_hidden;
+            Priv.Exposure_direct ]
+        = [ ("direct", 2); ("direct_model_only", 0);
+            ("deferred", 0); ("deferred_model_only", 0);
+            ("code_mode_only", 0); ("hidden", 1) ]
+     && (let fields =
+           Priv.log_tool_call ~trace_id:"t" ~conversation_id:"c"
+             ~turn_id:"u" ~tool_name:"shell" ~call_id:"k"
+             ~execution_started:true ~dispatch_duration_ms:None
+             ~handler_duration_ms:None ~total_duration_ms:None
+         in
+         List.mem (Priv.Log_empty_field "total_duration_ms") fields
+         && List.mem
+              (Priv.Log_field ("event.name", "codex.tool_call"))
+              fields)
+     && Priv.view_image_unsupported_message
+        = "view_image is not allowed because you do not support image inputs");
+  check "priv10 mcp pagination + visibility + gauge"
+    (Priv.pagination_page_limit_error "tools/list"
+     = "tools/list exceeded the pagination limit of 100 pages"
+     && Priv.pagination_cursor_error "tools/list"
+        = "tools/list returned a pagination cursor exceeding 65536 bytes"
+     && Priv.pagination_timeout_ms None = 30_000
+     && Priv.tool_is_model_visible None
+     && Priv.tool_is_model_visible (Some [ "app"; "model" ])
+     && not (Priv.tool_is_model_visible (Some [ "app" ]))
+     && Priv.live_connections.Priv.gauge_name = "mcp.connections.live"
+     && Priv.agent_plugin_mcp_schema_supported
+          "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
+     && Priv.qualified_mcp_tool_name "srv" "tool" = "mcp__srv__tool"
+     && Priv.user_verification_elicitation_route ~has_events:true
+          ~has_authority:true ~host_owned_apps_plugin_service:false
+        = Priv.Route_cancel_approval_unavailable);
+  check "priv10 rmcp reserved headers + locks + ids"
+    (Priv.request_hook_header_protected "x-api-key"
+     && Priv.request_hook_header_protected "x-forwarded-for"
+     && Priv.request_hook_header_protected "x-custom-token"
+     && not (Priv.request_hook_header_protected "x-custom")
+     && Priv.request_hook_header_allowed ~already_present:false
+          "x-custom"
+     && not
+          (Priv.request_hook_header_allowed ~already_present:true
+             "x-custom")
+     && Priv.Refresh_lock.lock_contention_event_target
+        = "codex_rmcp_client::oauth::refresh_lock::contention"
+     && Priv.Store_lock.lock_contention_event_target
+        = "codex_rmcp_client::oauth::store_lock::contention"
+     && Priv.lock_retry_attempts ~acquire_timeout_ms:60_000
+          ~retry_sleep_ms:50
+        = 1200
+     && (let a = Priv.allocate_oauth_request_id () in
+         Priv.allocate_oauth_request_id () = a + 1)
+     && Priv.program_resolver_resolve ~windows:false
+          ~which:(fun _ -> Error "no") "npx"
+        = Ok "npx"
+     && Priv.program_resolver_resolve ~windows:true
+          ~which:(fun _ -> Error "no") "npx"
+        = Ok "npx");
+  check "priv10 wire macro + base64 + serde tokens"
+    (List.length Priv.impl_wire_filesystem_request_table = 10
+     && Priv.impl_wire_filesystem_request_try_into
+          ~fields:[ "path" ] ~sandbox:(Some "wire")
+          ~resolve:(fun _ -> Ok "resolved")
+        = Ok ([ "path" ], Some "resolved")
+     && Priv.base64_bytes_deserialize
+          (Priv.base64_bytes_serialize "hello")
+        = Ok "hello"
+     && Priv.serde_json_synthetic_of_first_key
+          "$serde_json::private::Number"
+        = Priv.Synthetic_number
+     && Priv.serde_json_synthetic_of_first_key "id"
+        = Priv.Synthetic_plain);
+  check "priv10 code-mode grace + description + once-lock"
+    (Priv.resolve_yield_timeout_ms 9_999 = 9_999
+     && Priv.resolve_yield_timeout_ms 10_000 = 11_000
+     && Priv.render_exec_description
+          "wait {{ default_exec_yield_time_ms }} {{ image_helper }}"
+          ~default_exec_yield_time_ms:10_000 ~image_helper:"image()"
+        = "wait 10000 image()"
+     && Priv.subscription_admitted 127
+     && not (Priv.subscription_admitted 128)
+     && (let cell = ref None in
+         let calls = ref 0 in
+         let init () =
+           incr calls;
+           Ok !calls
+         in
+         Priv.v8_initialization_get_or_init cell init = Ok 1
+         && Priv.v8_initialization_get_or_init cell init = Ok 1
+         && !calls = 1));
+  check "priv10 shell kinds + separators + ps script"
+    (Priv.bash_node_allowed ~named:true "pipeline"
+     && not (Priv.bash_node_allowed ~named:true "redirect")
+     && Priv.bash_node_allowed ~named:false "&&"
+     && Priv.cmd_segments [ "a"; "&&"; "b"; "|"; "c" ]
+        = [ [ "a" ]; [ "b" ]; [ "c" ] ]
+     && Priv.split_on_separators Priv.seg_seps "a;b|c"
+        = [ "a"; "b"; "c" ]
+     && String.length Priv.powershell_parser_script > 9_000
+     && Priv.parse_in_strict_mode = false);
+  check "priv10 goal templates lazy placeholders"
+    (Priv.goal_template_placeholders Priv.budget_limit_prompt_template
+     = [ "objective"; "time_used_seconds"; "tokens_used";
+         "token_budget" ]
+     && Priv.continuation_prompt_template.Priv.template_name
+        = "goals/continuation.md"
+     && List.mem "tokens_used"
+          (Priv.goal_template_placeholders
+             Priv.continuation_prompt_without_update_plan)
+     && Priv.git_command_timeout = 5_000
+     && Priv.Find_up.max_concurrent_probes = 256
+     && Priv.Metadata_batch.max_concurrent_probes = 256)
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

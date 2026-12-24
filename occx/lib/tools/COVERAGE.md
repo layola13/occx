@@ -1,5 +1,45 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 10 (2026-12-24, tools line):
+registry-only shallow surface, next layer.  Corrected
+word-boundary census (SCREAMING_SNAKE consts lower-cased,
+acronym types acronym-aware snake_case; registry/selftest
+excluded) over the 18 owning crates: pub 1 absent of
+1,357, pub-restricted 1 absent of 1,658, private
+non-test 1,479 absent (fn 1,170, struct 156, enum 34,
+const 75, type 25, static 10, mod 6, macro_rules 2;
+test files/*_tests mods/test_sync/bin test servers
+excluded).  This round bodies the whole private
+const/static/type/mod/macro layer (118) plus both
+pub-layer leftovers = 120 occurrences:
+- codex_private_const_type_surface_semantics.ml (1,023):
+  git-utils git_config_arg, core/tools extension_tools
+  adapter environment selection, executed-call caps/cache,
+  log_tool_call event fields, exposure labels/counts,
+  handler messages/descriptions, unified-exec grace
+  periods + deterministic-id static, history/compaction
+  aliases, codex-mcp schema URI/timeouts/pagination
+  errors/live gauge/elicitation ids + user-verification
+  route/catalog TTL/trusted access/UI visibility, rmcp
+  line caps/recovery timeouts/cached headers/program
+  resolver/tool-list revision/callback-input check/
+  reserved-header sets/trace task-local/lock targets,
+  apply-patch strict flag, file-system probe caps,
+  wire-filesystem macro table + conversion, base64_bytes
+  serde, serde_json synthetic tokens, code-mode/host/
+  protocol/runtime timeouts, stream/future aliases,
+  subscription cap, description render, yield grace,
+  V8 OnceLock, helper messages, shell allowed kinds/
+  punct, powershell_parser.ps1 embedded verbatim
+  (9,439 bytes, roundtrip-verified), cmd/segment
+  separators, git timeout + shared status runs, goal
+  LazyLock template statics over the verified
+  Goal_steering embeddings.
+Remaining private non-test layer: struct/enum 187,
+fn 1,166 (name-presence recount after this round;
+const/static/type/mod/macro 0, pub 0, pub-restricted 0).
+Selftest +8 checks (1,450/1,450).
+
 Completeness deepening round 9 (2026-12-24, tools line):
 pub type/const layer remaining after round 8 bodied.
 Word-boundary recount (CamelCase or snake_case token,
