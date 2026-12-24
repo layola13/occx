@@ -796,26 +796,23 @@ let realtime_item_of_json j =
   let content =
     match J.opt_string j "type" with
     | Some "realtime_session_started" -> Ok Realtime_session_started
-    | Some "frame" ->
+    | Some "frame" -> (
+        (* RealtimeFrameChannels.voice_transcript is required:
+           an empty channels object is a decode error upstream,
+           not a defaulted empty transcript. *)
         let channels = Option.value (J.find "channels" j) ~default:(J.Object []) in
-        let vt =
-          Option.value (J.find "voice_transcript" channels) ~default:(J.Object [])
-        in
-        Ok
-          (Realtime_frame
-             {
-               voice_transcript =
-                 {
-                   rvt_role =
-                     (match
-                        Option.bind (J.opt_string vt "role")
-                          realtime_transcript_role_of_string
-                      with
-                      | Some r -> r
-                      | None -> Transcript_user);
-                   rvt_text = str_or vt "text";
-                 };
-             })
+        match J.find "voice_transcript" channels with
+        | Some (J.Object _ as vt) -> (
+            match
+              ( Option.bind (J.opt_string vt "role")
+                  realtime_transcript_role_of_string,
+                J.opt_string vt "text" )
+            with
+            | Some rvt_role, Some rvt_text ->
+                Ok (Realtime_frame { voice_transcript = { rvt_role; rvt_text } })
+            | None, _ -> Error "realtime frame: missing field `role`"
+            | _, None -> Error "realtime frame: missing field `text`")
+        | _ -> Error "missing field `voice_transcript`")
     | Some "transcript_segment" ->
         Ok (Realtime_transcript_segment { role = role_of "role"; text = str_or j "text" })
     | Some "bem_item_promoted" -> (

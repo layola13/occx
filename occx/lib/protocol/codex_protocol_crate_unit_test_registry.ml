@@ -21,7 +21,10 @@
    permissions/target_tests.rs + 4
    permissions/target_approved_materialization_tests.rs + 3
    permissions/local_aliases_tests.rs cases in
-   Codex_permissions_target_local_alias_semantics;
+   Codex_permissions_target_local_alias_semantics, and (round 5)
+   the last 62 protocol-crate cases in
+   Codex_protocol_residual_surface_semantics, leaving zero
+   Registered_semantics in this registry;
    Registered_semantics = assertion
    semantics registered against the transcribed
    production body, correctness verdict deferred per
@@ -34,30 +37,30 @@ open Codex_upstream_unit_test_registry
 
 let codex_protocol_crate_unit_test_registry_cases : full_unit_test_case list =
   [
-    full_case "protocol" "codex-rs/protocol/src/account.rs" "business_plan_types_use_expected_wire_names" "business plan types use expected wire names" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/account.rs" "plan_family_helpers_group_business_variants_with_existing_plans" "plan family helpers group business variants with existing plans" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/account.rs" "workspace_account_helper_includes_business_workspace_plans" "workspace account helper includes business workspace plans" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/account.rs" "auth_plan_type_converts_to_account_plan_type" "auth plan type converts to account plan type" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/account.rs" "industry_consumption_plans_keep_their_skus_as_workspaces" "industry consumption plans keep their skus as workspaces" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/agent_path.rs" "root_has_expected_name" "root has expected name" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/agent_path.rs" "morpheus_has_expected_name" "morpheus has expected name" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/agent_path.rs" "join_builds_child_paths" "join builds child paths" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/agent_path.rs" "resolve_supports_relative_and_absolute_references" "resolve supports relative and absolute references" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/agent_path.rs" "invalid_names_and_paths_are_rejected" "invalid names and paths are rejected" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/approvals.rs" "guardian_assessment_action_deserializes_command_shape" "guardian assessment action deserializes command shape" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/approvals.rs" "guardian_assessment_action_round_trips_execve_shape" "guardian assessment action round trips execve shape" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/auth.rs" "plan_type_deserializes_raw_aliases" "plan type deserializes raw aliases" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/capabilities_tests.rs" "environment_capability_root_accepts_foreign_file_uri" "environment capability root accepts foreign file uri" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "web_search_mode_restrictions_never_expand_either_mode" "web search mode restrictions never expand either mode" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "apply_mask_can_clear_optional_fields" "apply mask can clear optional fields" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "mode_kind_deserializes_alias_values_to_default" "mode kind deserializes alias values to default" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "approvals_reviewer_serializes_auto_review_and_accepts_legacy_guardian_subagent" "approvals reviewer serializes auto review and accepts legacy guardian subagent" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "profile_v2_name_rejects_paths_and_empty_names" "profile v2 name rejects paths and empty names" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "tui_visible_collaboration_modes_match_mode_kind_visibility" "tui visible collaboration modes match mode kind visibility" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "web_search_location_merge_prefers_overlay_values" "web search location merge prefers overlay values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "web_search_tool_config_merge_prefers_overlay_values" "web search tool config merge prefers overlay values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/context_window_id_tests.rs" "restores_allocations_from_the_window_generator" "restores allocations from the window generator" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/conversation_start_params_tests.rs" "realtime_start_debug_redacts_text_and_transport" "realtime start debug redacts text and transport" Registered_semantics;
+    full_case "protocol" "codex-rs/protocol/src/account.rs" "business_plan_types_use_expected_wire_names" "business plan types use expected wire names" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/account.rs" "plan_family_helpers_group_business_variants_with_existing_plans" "plan family helpers group business variants with existing plans" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/account.rs" "workspace_account_helper_includes_business_workspace_plans" "workspace account helper includes business workspace plans" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/account.rs" "auth_plan_type_converts_to_account_plan_type" "auth plan type converts to account plan type" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/account.rs" "industry_consumption_plans_keep_their_skus_as_workspaces" "industry consumption plans keep their skus as workspaces" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/agent_path.rs" "root_has_expected_name" "root has expected name" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/agent_path.rs" "morpheus_has_expected_name" "morpheus has expected name" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/agent_path.rs" "join_builds_child_paths" "join builds child paths" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/agent_path.rs" "resolve_supports_relative_and_absolute_references" "resolve supports relative and absolute references" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/agent_path.rs" "invalid_names_and_paths_are_rejected" "invalid names and paths are rejected" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/approvals.rs" "guardian_assessment_action_deserializes_command_shape" "guardian assessment action deserializes command shape" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/approvals.rs" "guardian_assessment_action_round_trips_execve_shape" "guardian assessment action round trips execve shape" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/auth.rs" "plan_type_deserializes_raw_aliases" "plan type deserializes raw aliases" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/capabilities_tests.rs" "environment_capability_root_accepts_foreign_file_uri" "environment capability root accepts foreign file uri" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "web_search_mode_restrictions_never_expand_either_mode" "web search mode restrictions never expand either mode" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "apply_mask_can_clear_optional_fields" "apply mask can clear optional fields" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "mode_kind_deserializes_alias_values_to_default" "mode kind deserializes alias values to default" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "approvals_reviewer_serializes_auto_review_and_accepts_legacy_guardian_subagent" "approvals reviewer serializes auto review and accepts legacy guardian subagent" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "profile_v2_name_rejects_paths_and_empty_names" "profile v2 name rejects paths and empty names" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "tui_visible_collaboration_modes_match_mode_kind_visibility" "tui visible collaboration modes match mode kind visibility" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "web_search_location_merge_prefers_overlay_values" "web search location merge prefers overlay values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/config_types.rs" "web_search_tool_config_merge_prefers_overlay_values" "web search tool config merge prefers overlay values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/context_window_id_tests.rs" "restores_allocations_from_the_window_generator" "restores allocations from the window generator" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/conversation_start_params_tests.rs" "realtime_start_debug_redacts_text_and_transport" "realtime start debug redacts text and transport" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/error_tests.rs" "codex_err_debug_preserves_legacy_shape" "codex err debug preserves legacy shape" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/error_tests.rs" "retryability_preserves_error_details_distinctions" "retryability preserves error details distinctions" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/error_tests.rs" "retry_delay_distinguishes_server_advice_backoff_and_terminal_errors" "retry delay distinguishes server advice backoff and terminal errors" Already_pinned;
@@ -99,14 +102,14 @@ let codex_protocol_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "protocol" "codex-rs/protocol/src/exec_output_tests.rs" "test_mixed_ascii_and_legacy_encoding" "test mixed ascii and legacy encoding" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/exec_output_tests.rs" "test_pure_latin1_shell_output" "test pure latin1 shell output" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/exec_output_tests.rs" "test_invalid_bytes_still_fall_back_to_lossy" "test invalid bytes still fall back to lossy" Already_pinned;
-    full_case "protocol" "codex-rs/protocol/src/items.rs" "sleep_extension_item_preserves_type_and_kind" "sleep extension item preserves type and kind" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/items.rs" "user_message_item_extracts_audio_attachments" "user message item extracts audio attachments" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/items.rs" "plugin_relative_paths_use_safe_wire_shape" "plugin relative paths use safe wire shape" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/items.rs" "hook_prompt_roundtrips_multiple_fragments" "hook prompt roundtrips multiple fragments" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/items.rs" "hook_prompt_parses_legacy_single_hook_run_id" "hook prompt parses legacy single hook run id" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/mcp.rs" "node_repl_backed_tool_recognizes_namespaces_and_legacy_names" "node repl backed tool recognizes namespaces and legacy names" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/mcp.rs" "client_mcp_extensions_for_mcp_servers_excludes_client_only_extensions" "client mcp extensions for mcp servers excludes client only extensions" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/mcp.rs" "resource_size_deserializes_without_narrowing" "resource size deserializes without narrowing" Registered_semantics;
+    full_case "protocol" "codex-rs/protocol/src/items.rs" "sleep_extension_item_preserves_type_and_kind" "sleep extension item preserves type and kind" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/items.rs" "user_message_item_extracts_audio_attachments" "user message item extracts audio attachments" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/items.rs" "plugin_relative_paths_use_safe_wire_shape" "plugin relative paths use safe wire shape" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/items.rs" "hook_prompt_roundtrips_multiple_fragments" "hook prompt roundtrips multiple fragments" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/items.rs" "hook_prompt_parses_legacy_single_hook_run_id" "hook prompt parses legacy single hook run id" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/mcp.rs" "node_repl_backed_tool_recognizes_namespaces_and_legacy_names" "node repl backed tool recognizes namespaces and legacy names" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/mcp.rs" "client_mcp_extensions_for_mcp_servers_excludes_client_only_extensions" "client mcp extensions for mcp servers excludes client only extensions" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/mcp.rs" "resource_size_deserializes_without_narrowing" "resource size deserializes without narrowing" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/models.rs" "base_instructions_preserve_provenance_and_accept_legacy_rollouts" "base instructions preserve provenance and accept legacy rollouts" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/models.rs" "plaintext_agent_message_content_rejects_mixed_encrypted_content" "plaintext agent message content rejects mixed encrypted content" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/models.rs" "response_input_message_conversion_preserves_phase" "response input message conversion preserves phase" Already_pinned;
@@ -170,8 +173,8 @@ let codex_protocol_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "protocol" "codex-rs/protocol/src/models.rs" "tool_search_output_roundtrips" "tool search output roundtrips" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/models.rs" "tool_search_server_items_allow_null_call_id" "tool search server items allow null call id" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/models.rs" "local_image_open_tag_preserves_path" "local image open tag preserves path" Already_pinned;
-    full_case "protocol" "codex-rs/protocol/src/models/configuration_update_tests.rs" "configuration_update_round_trips_without_message_fields" "configuration update round trips without message fields" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/configuration_update_tests.rs" "configuration_update_preserves_model_defined_effort" "configuration update preserves model defined effort" Registered_semantics;
+    full_case "protocol" "codex-rs/protocol/src/models/configuration_update_tests.rs" "configuration_update_round_trips_without_message_fields" "configuration update round trips without message fields" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/configuration_update_tests.rs" "configuration_update_preserves_model_defined_effort" "configuration update preserves model defined effort" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "result_metadata_comparison_tracks_raw_values_and_call_bindings" "result metadata comparison tracks raw values and call bindings" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "metadata_byte_count_matches_serialized_fields" "metadata byte count matches serialized fields" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "model_arguments_cannot_forge_executed_tool_call_truncation" "model arguments cannot forge executed tool call truncation" Already_pinned;
@@ -188,10 +191,10 @@ let codex_protocol_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "message_budget_carries_argument_savings_across_outputs" "message budget carries argument savings across outputs" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "inventory_loss_still_clears_completeness" "inventory loss still clears completeness" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/models/executed_tool_calls_tests.rs" "result_metadata_shedding_keeps_smaller_results_within_one_output" "result metadata shedding keeps smaller results within one output" Already_pinned;
-    full_case "protocol" "codex-rs/protocol/src/models/item_metadata_tests.rs" "content_kinds_round_trip_without_restricting_future_values" "content kinds round trip without restricting future values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/item_metadata_tests.rs" "malformed_content_kinds_do_not_prevent_loading_response_item" "malformed content kinds do not prevent loading response item" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/item_metadata_tests.rs" "malformed_content_token_counts_do_not_prevent_loading_response_item" "malformed content token counts do not prevent loading response item" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/models/item_metadata_tests.rs" "content_token_counts_are_not_replayed_into_requests" "content token counts are not replayed into requests" Registered_semantics;
+    full_case "protocol" "codex-rs/protocol/src/models/item_metadata_tests.rs" "content_kinds_round_trip_without_restricting_future_values" "content kinds round trip without restricting future values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/item_metadata_tests.rs" "malformed_content_kinds_do_not_prevent_loading_response_item" "malformed content kinds do not prevent loading response item" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/item_metadata_tests.rs" "malformed_content_token_counts_do_not_prevent_loading_response_item" "malformed content token counts do not prevent loading response item" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/models/item_metadata_tests.rs" "content_token_counts_are_not_replayed_into_requests" "content token counts are not replayed into requests" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "legacy_shell_model_metadata_deserializes_as_unified_exec" "legacy shell model metadata deserializes as unified exec" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_messages_deserialize_without_optional_sections" "model messages deserialize without optional sections" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "model_messages_share_text_across_fields_and_decodes" "model messages share text across fields and decodes" Already_pinned;
@@ -234,17 +237,17 @@ let codex_protocol_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "service_tier_for_request_omits_explicit_default_tier" "service tier for request omits explicit default tier" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "service_tier_for_request_preserves_flex_without_catalog_support" "service tier for request preserves flex without catalog support" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/openai_models.rs" "service_tier_for_request_filters_unsupported_tiers" "service tier for request filters unsupported tiers" Already_pinned;
-    full_case "protocol" "codex-rs/protocol/src/openai_models/access_programs_tests.rs" "unknown_programs_do_not_hide_known_choices_or_change_the_wire_shape" "unknown programs do not hide known choices or change the wire shape" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models/access_programs_tests.rs" "selects_only_advertised_programs_with_blue_preferred" "selects only advertised programs with blue preferred" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models/catalog_selection_tests.rs" "selects_hidden_models_but_only_suggests_visible_names_in_catalog_order" "selects hidden models but only suggests visible names in catalog order" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models/catalog_selection_tests.rs" "accepts_exactly_the_advertised_efforts" "accepts exactly the advertised efforts" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models/guardian_tests.rs" "guardian_policy_is_optional_and_tolerates_future_config" "guardian policy is optional and tolerates future config" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models/guardian_tests.rs" "guardian_policy_overrides_the_legacy_cua_bit_only_when_present" "guardian policy overrides the legacy cua bit only when present" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models/guardian_tests.rs" "permission_scope_recognizes_current_and_legacy_tool_names" "permission scope recognizes current and legacy tool names" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models/memento_v2_tests.rs" "memento_catalog_round_trip_preserves_sparse_tools_and_explicit_empty" "memento catalog round trip preserves sparse tools and explicit empty" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models/plugins_tests.rs" "plugin_messages_preserve_sparse_nested_and_literal_wire_values" "plugin messages preserve sparse nested and literal wire values" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models/reasoning_effort_tests.rs" "resolves_ultra_using_model_override_and_supported_fallbacks" "resolves ultra using model override and supported fallbacks" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/openai_models/reasoning_effort_tests.rs" "preserves_native_efforts_and_translates_persistent_mode" "preserves native efforts and translates persistent mode" Registered_semantics;
+    full_case "protocol" "codex-rs/protocol/src/openai_models/access_programs_tests.rs" "unknown_programs_do_not_hide_known_choices_or_change_the_wire_shape" "unknown programs do not hide known choices or change the wire shape" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models/access_programs_tests.rs" "selects_only_advertised_programs_with_blue_preferred" "selects only advertised programs with blue preferred" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models/catalog_selection_tests.rs" "selects_hidden_models_but_only_suggests_visible_names_in_catalog_order" "selects hidden models but only suggests visible names in catalog order" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models/catalog_selection_tests.rs" "accepts_exactly_the_advertised_efforts" "accepts exactly the advertised efforts" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models/guardian_tests.rs" "guardian_policy_is_optional_and_tolerates_future_config" "guardian policy is optional and tolerates future config" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models/guardian_tests.rs" "guardian_policy_overrides_the_legacy_cua_bit_only_when_present" "guardian policy overrides the legacy cua bit only when present" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models/guardian_tests.rs" "permission_scope_recognizes_current_and_legacy_tool_names" "permission scope recognizes current and legacy tool names" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models/memento_v2_tests.rs" "memento_catalog_round_trip_preserves_sparse_tools_and_explicit_empty" "memento catalog round trip preserves sparse tools and explicit empty" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models/plugins_tests.rs" "plugin_messages_preserve_sparse_nested_and_literal_wire_values" "plugin messages preserve sparse nested and literal wire values" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models/reasoning_effort_tests.rs" "resolves_ultra_using_model_override_and_supported_fallbacks" "resolves ultra using model override and supported fallbacks" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/openai_models/reasoning_effort_tests.rs" "preserves_native_efforts_and_translates_persistent_mode" "preserves native efforts and translates persistent mode" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/permission_profile_intersection_tests.rs" "effective_workspace_intersection_preserves_network_metadata_and_temp" "effective workspace intersection preserves network metadata and temp" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/permission_profile_intersection_tests.rs" "exact_denies_nested_read_carveouts_and_reopened_writes_are_preserved" "exact denies nested read carveouts and reopened writes are preserved" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/permission_profile_intersection_tests.rs" "temporary_directory_restrictions_fail_closed" "temporary directory restrictions fail closed" Already_pinned;
@@ -255,7 +258,7 @@ let codex_protocol_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "protocol" "codex-rs/protocol/src/permission_profile_intersection_tests.rs" "resume_protects_a_project_target_when_tmpdir_is_bound_at_launch" "resume protects a project target when tmpdir is bound at launch" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/permission_profile_intersection_tests.rs" "shared_slash_tmp_compares_physical_grants_and_keeps_temp_provenance" "shared slash tmp compares physical grants and keeps temp provenance" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/permission_profile_intersection_tests.rs" "macos_system_path_aliases_share_the_same_physical_permissions" "macos system path aliases share the same physical permissions" Already_pinned;
-    full_case "protocol" "codex-rs/protocol/src/permission_profile_snapshot_tests.rs" "executor_profile_root_case_changes_update_snapshot" "executor profile root case changes update snapshot" Registered_semantics;
+    full_case "protocol" "codex-rs/protocol/src/permission_profile_snapshot_tests.rs" "executor_profile_root_case_changes_update_snapshot" "executor profile root case changes update snapshot" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/permissions/local_aliases_tests.rs" "local_aliases_keep_read_only_and_deny_overrides" "local aliases keep read only and deny overrides" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/permissions/local_aliases_tests.rs" "equivalent_alias_entries_keep_restrictive_precedence" "equivalent alias entries keep restrictive precedence" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/permissions/local_aliases_tests.rs" "local_metadata_case_aliases_respect_filesystem_and_explicit_grants" "local metadata case aliases respect filesystem and explicit grants" Already_pinned;
@@ -392,9 +395,9 @@ let codex_protocol_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "protocol" "codex-rs/protocol/src/protocol.rs" "serialize_mcp_startup_complete_event" "serialize mcp startup complete event" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/protocol.rs" "token_usage_info_new_or_append_updates_context_window_when_provided" "token usage info new or append updates context window when provided" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/protocol.rs" "token_usage_info_new_or_append_preserves_context_window_when_not_provided" "token usage info new or append preserves context window when not provided" Already_pinned;
-    full_case "protocol" "codex-rs/protocol/src/realtime_tests.rs" "frame_roundtrips_and_requires_a_voice_payload" "frame roundtrips and requires a voice payload" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/request_country_tests.rs" "request_country_preserves_tor_marker" "request country preserves tor marker" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/request_country_tests.rs" "request_country_rejects_malformed_values" "request country rejects malformed values" Registered_semantics;
+    full_case "protocol" "codex-rs/protocol/src/realtime_tests.rs" "frame_roundtrips_and_requires_a_voice_payload" "frame roundtrips and requires a voice payload" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/request_country_tests.rs" "request_country_preserves_tor_marker" "request country preserves tor marker" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/request_country_tests.rs" "request_country_rejects_malformed_values" "request country rejects malformed values" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/request_user_input_tests.rs" "request_user_input_event_defaults_legacy_missing_is_blocking_to_true" "request user input event defaults legacy missing is blocking to true" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/request_user_input_tests.rs" "live_reply_ids_do_not_cross_the_wire" "live reply ids do not cross the wire" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/response_item_id_tests.rs" "creates_prefixed_ids_with_explicit_suffix" "creates prefixed ids with explicit suffix" Already_pinned;
@@ -424,15 +427,15 @@ let codex_protocol_crate_unit_test_registry_cases : full_unit_test_case list =
     full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "git_info_deserialization_discards_malformed_legacy_remote" "git info deserialization discards malformed legacy remote" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "git_info_deserialization_accepts_missing_repository_url" "git info deserialization accepts missing repository url" Already_pinned;
     full_case "protocol" "codex-rs/protocol/src/sanitized_git_url_tests.rs" "git_info_deserialization_accepts_null_repository_url" "git info deserialization accepts null repository url" Already_pinned;
-    full_case "protocol" "codex-rs/protocol/src/session_id.rs" "test_session_id_default_is_not_zeroes" "test session id default is not zeroes" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/session_id.rs" "converts_to_and_from_thread_id" "converts to and from thread id" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/shell_environment.rs" "core_inherit_preserves_windows_startup_vars_case_insensitively" "core inherit preserves windows startup vars case insensitively" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/shell_environment.rs" "create_env_inserts_pathext_on_windows_when_missing" "create env inserts pathext on windows when missing" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/shell_environment.rs" "core_inherit_preserves_non_windows_core_vars_case_insensitively" "core inherit preserves non windows core vars case insensitively" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/shell_environment_tests.rs" "tool_call_id_replaces_platform_equivalent_names" "tool call id replaces platform equivalent names" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/shell_environment_tests.rs" "non_inheritable_environment_is_removed_after_policy_overrides" "non inheritable environment is removed after policy overrides" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/shell_environment_tests.rs" "command_scrubber_removes_names_from_real_child_environment" "command scrubber removes names from real child environment" Registered_semantics;
-    full_case "protocol" "codex-rs/protocol/src/thread_id.rs" "test_thread_id_default_is_not_zeroes" "test thread id default is not zeroes" Registered_semantics;
+    full_case "protocol" "codex-rs/protocol/src/session_id.rs" "test_session_id_default_is_not_zeroes" "test session id default is not zeroes" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/session_id.rs" "converts_to_and_from_thread_id" "converts to and from thread id" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/shell_environment.rs" "core_inherit_preserves_windows_startup_vars_case_insensitively" "core inherit preserves windows startup vars case insensitively" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/shell_environment.rs" "create_env_inserts_pathext_on_windows_when_missing" "create env inserts pathext on windows when missing" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/shell_environment.rs" "core_inherit_preserves_non_windows_core_vars_case_insensitively" "core inherit preserves non windows core vars case insensitively" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/shell_environment_tests.rs" "tool_call_id_replaces_platform_equivalent_names" "tool call id replaces platform equivalent names" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/shell_environment_tests.rs" "non_inheritable_environment_is_removed_after_policy_overrides" "non inheritable environment is removed after policy overrides" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/shell_environment_tests.rs" "command_scrubber_removes_names_from_real_child_environment" "command scrubber removes names from real child environment" Already_pinned;
+    full_case "protocol" "codex-rs/protocol/src/thread_id.rs" "test_thread_id_default_is_not_zeroes" "test thread id default is not zeroes" Already_pinned;
   ]
 
 let codex_protocol_crate_unit_test_registry_count = List.length codex_protocol_crate_unit_test_registry_cases

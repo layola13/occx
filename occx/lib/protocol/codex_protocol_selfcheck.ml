@@ -3070,6 +3070,14 @@ let () =
     (Codex_protocol.Codex_permissions_target_local_alias_semantics
      .check_count
      = 17);
+  List.iter
+    (fun (name, ok) ->
+      check ("protocol residual surface: " ^ name) ok)
+    Codex_protocol.Codex_protocol_residual_surface_semantics.checks;
+  check "protocol residual surface pin count"
+    (Codex_protocol.Codex_protocol_residual_surface_semantics
+     .check_count
+     = 62);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

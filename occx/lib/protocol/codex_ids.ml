@@ -80,3 +80,8 @@ type conversation_id = Thread_id.t
 
 let thread_to_session (t : Thread_id.t) : Session_id.t = t
 let session_to_thread (s : Session_id.t) : Thread_id.t = s
+
+(* Default for ThreadId/SessionId is a fresh UUIDv7, never nil. *)
+let thread_id_default () : Thread_id.t = Thread_id.new_id ()
+let session_id_default () : Session_id.t = Session_id.new_id ()
+let nil_uuid = "00000000-0000-0000-0000-000000000000"

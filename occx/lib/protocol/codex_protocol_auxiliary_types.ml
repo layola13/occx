@@ -335,13 +335,26 @@ let spiffe_endpoint_socket_env_var = "SPIFFE_ENDPOINT_SOCKET"
 let openai_workload_identity_context_env_var =
   "OPENAI_WORKLOAD_IDENTITY_CONTEXT"
 
-(* set_tool_call_id_env_var (POSIX branch) *)
-let set_tool_call_id_env_var env tool_call_id =
-  let env = List.filter (fun (k, _) -> k <> codex_tool_call_id_env_var) env in
+(* set_tool_call_id_env_var: Windows removes every
+   case-insensitive spelling of the name, POSIX only the exact
+   name; a NUL-bearing id is dropped entirely. *)
+let set_tool_call_id_env_var_for_platform ~is_windows env tool_call_id =
+  let env =
+    List.filter
+      (fun (k, _) ->
+        if is_windows then
+          String.lowercase_ascii k
+          <> String.lowercase_ascii codex_tool_call_id_env_var
+        else k <> codex_tool_call_id_env_var)
+      env
+  in
   match tool_call_id with
   | Some id when not (String.contains id '\x00') ->
       env @ [ (codex_tool_call_id_env_var, id) ]
   | _ -> env
+
+let set_tool_call_id_env_var env tool_call_id =
+  set_tool_call_id_env_var_for_platform ~is_windows:false env tool_call_id
 
 (* EnvironmentVariablePattern = WildMatchPattern<'*','?'>
    (config_types.rs): '*' any run, '?' single char; case-insensitive
@@ -451,7 +464,13 @@ let windows_core_env_vars =
     "POWERSHELL"; "PWSH";
   ]
 
-let populate_env vars policy thread_id =
+(* populate_env steps 1-6; the platform arm selects the core
+   allowlist and, on Windows, case-insensitive override removal
+   in step 4. The plain entry is the POSIX arm. *)
+let populate_env_for_platform ~is_windows vars policy thread_id =
+  let core_env_vars =
+    if is_windows then windows_core_env_vars else unix_core_env_vars
+  in
   let env_map =
     match policy.sep_inherit with
     | Inherit_all -> vars
@@ -462,7 +481,7 @@ let populate_env vars policy thread_id =
             List.exists
               (fun allowed ->
                 String.lowercase_ascii allowed = String.lowercase_ascii k)
-              unix_core_env_vars)
+              core_env_vars)
           vars
   in
   let matches_any name patterns =
@@ -483,7 +502,13 @@ let populate_env vars policy thread_id =
   let env_map =
     List.fold_left
       (fun acc (key, value) ->
-        List.filter (fun (k, _) -> k <> key) acc @ [ (key, value) ])
+        List.filter
+          (fun (k, _) ->
+            if is_windows then
+              String.lowercase_ascii k <> String.lowercase_ascii key
+            else k <> key)
+          acc
+        @ [ (key, value) ])
       env_map policy.sep_set
   in
   let env_map =
@@ -500,6 +525,9 @@ let populate_env vars policy thread_id =
   in
   List.filter (fun (name, _) -> not (is_non_inheritable_env_var name)) env_map
 
+let populate_env vars policy thread_id =
+  populate_env_for_platform ~is_windows:false vars policy thread_id
+
 (* mcp.rs / mcp_approval_meta.rs constants verbatim *)
 let openai_elicitation_extension_id = "openai/elicitation"
 let openai_form_extension_id = "openai/form"
@@ -514,6 +542,54 @@ let persist_session = "session"
 let persist_always = "always"
 let source_key = "source"
 let source_connector = "connector"
+
+(* mcp.rs Resource + Resource::from_mcp_value: camelCase wire
+   (mimeType, alias mime_type), _meta rename, and the lossy
+   size decode -- an integer that fits i64 is kept exactly
+   (including negatives and values beyond i32), a u64 beyond
+   i64 or a non-integer degrades to None instead of failing. *)
+type mcp_resource = {
+  mr_annotations : J.t option;
+  mr_description : string option;
+  mr_mime_type : string option;
+  mr_name : string;
+  mr_size : int64 option;
+  mr_title : string option;
+  mr_uri : string;
+  mr_icons : J.t list option;
+  mr_meta : J.t option;
+}
+
+let deserialize_lossy_opt_i64 = function
+  | J.Number n -> (
+      try Some (Int64.of_string n)
+      with _ -> None)
+  | _ -> None
+
+let mcp_resource_from_mcp_value j =
+  match (J.opt_string j "name", J.opt_string j "uri") with
+  | Some mr_name, Some mr_uri ->
+      let opt_value key =
+        match J.find key j with Some J.Null | None -> None | Some v -> Some v
+      in
+      Ok
+        { mr_annotations = opt_value "annotations";
+          mr_description = J.opt_string j "description";
+          mr_mime_type =
+            (match J.opt_string j "mimeType" with
+             | Some _ as v -> v
+             | None -> J.opt_string j "mime_type");
+          mr_name;
+          mr_size =
+            (match J.find "size" j with
+             | Some v -> deserialize_lossy_opt_i64 v
+             | None -> None);
+          mr_title = J.opt_string j "title";
+          mr_uri;
+          mr_icons = J.opt_array j "icons";
+          mr_meta = opt_value "_meta" }
+  | None, _ -> Error "missing field `name`"
+  | _, None -> Error "missing field `uri`"
 
 type mcp_server_connection_status =
   | Mcp_connecting | Mcp_connected | Mcp_failed | Mcp_disabled

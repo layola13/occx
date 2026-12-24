@@ -461,7 +461,9 @@ let effective_windows_sandbox_type sandbox_type sandbox_level =
 (* shell_environment.rs create_env / create_env_from_vars:
    populate_env (reused) plus the Windows PATHEXT workaround. *)
 let create_env_from_vars ~is_windows vars policy thread_id =
-  let env_map = Aux.populate_env vars policy thread_id in
+  let env_map =
+    Aux.populate_env_for_platform ~is_windows vars policy thread_id
+  in
   if
     is_windows
     && not

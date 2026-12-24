@@ -1128,15 +1128,38 @@ let selected_capability_root_to_json r =
   in
   J.obj [ ("id", J.some (J.String r.root_id)); ("location", J.some location) ]
 
+(* capabilities.rs deserialize_path_uri_from_api_path: a file URI
+   (including a foreign-convention one such as file:///C:/...) is
+   parsed as a PathUri first; only a non-URI spelling falls back
+   to the legacy native-path conversion. The stored path is the
+   canonical PathUri string, which is also the serialize form. *)
+let capability_root_path_of_api_path path =
+  match Codex_path_uri.path_uri_parse path with
+  | Ok uri -> Ok (Codex_path_uri.path_uri_to_string uri)
+  | Error _ -> (
+      match
+        Codex_path_uri.legacy_app_path_string_to_inferred_path_uri
+          (Codex_path_uri.legacy_app_path_string_from_string path)
+      with
+      | Some uri -> Ok (Codex_path_uri.path_uri_to_string uri)
+      | None ->
+          Error
+            (Printf.sprintf "path `%s` is not absolute" path))
+
 let selected_capability_root_of_json j =
   match J.opt_string j "id", J.find "location" j with
   | Some root_id, Some loc ->
       (match J.opt_string loc "type" with
        | Some "environment" ->
            (match J.opt_string loc "environmentId", J.opt_string loc "path" with
-            | Some environment_id, Some path ->
-                Ok { root_id;
-                     location = Capability_environment { environment_id; path } }
+            | Some environment_id, Some path -> (
+                match capability_root_path_of_api_path path with
+                | Ok path ->
+                    Ok
+                      { root_id;
+                        location =
+                          Capability_environment { environment_id; path } }
+                | Error e -> Error e)
             | _ -> Error "capability_root_location: missing environmentId/path")
        | Some other ->
            Error ("unknown variant `" ^ other ^ "`, expected `environment`")
@@ -5300,6 +5323,30 @@ type conversation_start_params = {
   csp_transport : conversation_start_transport option;
   csp_version : P.realtime_conversation_version option;
 }
+
+(* ConversationStartParams Debug (protocol.rs): text,
+   instructions and transport endpoints can contain credentials,
+   so only output_modality, the initial-items count and version
+   are rendered, non-exhaustively. *)
+let conversation_start_params_debug params =
+  let modality =
+    match params.csp_output_modality with
+    | Realtime_output_text -> "Text"
+    | Realtime_output_audio -> "Audio"
+  in
+  let version =
+    match params.csp_version with
+    | None -> "None"
+    | Some P.Realtime_v1 -> "Some(V1)"
+    | Some P.Realtime_v2 -> "Some(V2)"
+    | Some P.Realtime_v3 -> "Some(V3)"
+  in
+  Printf.sprintf
+    "ConversationStartParams { output_modality: %s, \
+     initial_items_count: %d, version: %s, .. }"
+    modality
+    (List.length params.csp_initial_items)
+    version
 
 type realtime_existing_call_auth =
   | Existing_call_model_provider

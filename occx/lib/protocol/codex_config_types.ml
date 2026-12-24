@@ -419,3 +419,153 @@ let sandbox_policy_has_full_network_access = function
   | External_sandbox { network_access } -> network_access = Network_enabled
   | Read_only { network_access } -> network_access
   | Workspace_write { network_access; _ } -> network_access
+
+(* --- Round 5 deepening: remaining config_types.rs surface ---
+   ProfileV2Name, WebSearchContextSize/Location/ToolConfig merge,
+   ModeKind TUI visibility, CollaborationModeMask apply_mask /
+   with_updates. Transcribed 1:1 from upstream config_types.rs. *)
+
+(* ProfileV2Name: validated plain name for
+   $CODEX_HOME/<name>.config.toml; ASCII alphanumeric, '_' or '-'
+   only, nonempty. Error carries the rejected value verbatim. *)
+type profile_v2_name = string
+
+type profile_v2_name_parse_error = { pvn_value : string }
+
+let profile_v2_name_parse_error_display e =
+  Printf.sprintf
+    "invalid --profile value `%s`; pass a plain name such as `work`"
+    e.pvn_value
+
+let profile_v2_name_of_string value =
+  let valid_char c =
+    (c >= 'a' && c <= 'z')
+    || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9')
+    || c = '_' || c = '-'
+  in
+  if value = "" || not (String.for_all valid_char value) then
+    Error { pvn_value = value }
+  else Ok value
+
+let profile_v2_name_as_str (name : profile_v2_name) = name
+
+(* WebSearchContextSize (lowercase) *)
+type web_search_context_size =
+  | Web_search_context_low
+  | Web_search_context_medium
+  | Web_search_context_high
+
+let web_search_context_size_to_string = function
+  | Web_search_context_low -> "low"
+  | Web_search_context_medium -> "medium"
+  | Web_search_context_high -> "high"
+
+let web_search_context_size_of_string = function
+  | "low" -> Ok Web_search_context_low
+  | "medium" -> Ok Web_search_context_medium
+  | "high" -> Ok Web_search_context_high
+  | s -> unknown "web search context size" s
+
+(* WebSearchLocation: merge prefers overlay (other) values,
+   falling back per-field to the base. *)
+type web_search_location = {
+  wsl_country : string option;
+  wsl_region : string option;
+  wsl_city : string option;
+  wsl_timezone : string option;
+}
+
+let web_search_location_default =
+  { wsl_country = None; wsl_region = None; wsl_city = None;
+    wsl_timezone = None }
+
+let web_search_location_merge base overlay =
+  let prefer overlay_value base_value =
+    match overlay_value with Some _ -> overlay_value | None -> base_value
+  in
+  { wsl_country = prefer overlay.wsl_country base.wsl_country;
+    wsl_region = prefer overlay.wsl_region base.wsl_region;
+    wsl_city = prefer overlay.wsl_city base.wsl_city;
+    wsl_timezone = prefer overlay.wsl_timezone base.wsl_timezone }
+
+(* WebSearchToolConfig: merge prefers overlay scalars/domains;
+   location merges field-wise when both sides carry one. *)
+type web_search_tool_config = {
+  wstc_context_size : web_search_context_size option;
+  wstc_allowed_domains : string list option;
+  wstc_location : web_search_location option;
+}
+
+let web_search_tool_config_default =
+  { wstc_context_size = None; wstc_allowed_domains = None;
+    wstc_location = None }
+
+let web_search_tool_config_merge base overlay =
+  let prefer overlay_value base_value =
+    match overlay_value with Some _ -> overlay_value | None -> base_value
+  in
+  { wstc_context_size =
+      prefer overlay.wstc_context_size base.wstc_context_size;
+    wstc_allowed_domains =
+      prefer overlay.wstc_allowed_domains base.wstc_allowed_domains;
+    wstc_location =
+      (match (base.wstc_location, overlay.wstc_location) with
+       | Some location, Some other_location ->
+           Some (web_search_location_merge location other_location)
+       | Some location, None -> Some location
+       | None, Some other_location -> Some other_location
+       | None, None -> None) }
+
+(* ModeKind TUI visibility: both kinds are visible, in
+   Default-then-Plan order. *)
+let tui_visible_collaboration_modes = [ Mode_default; Mode_plan ]
+
+let mode_kind_is_tui_visible = function
+  | Mode_plan | Mode_default -> true
+
+(* CollaborationModeMask: partial update; reasoning_effort and
+   developer_instructions are double options so Some None clears. *)
+type collaboration_mode_mask = {
+  cmm_name : string;
+  cmm_mode : mode_kind option;
+  cmm_model : string option;
+  cmm_reasoning_effort : reasoning_effort option option;
+  cmm_developer_instructions : string option option;
+}
+
+let collaboration_mode_with_updates mode ~model ~effort
+    ~developer_instructions =
+  { mode = mode.mode;
+    settings =
+      { model =
+          (match model with
+           | Some model -> model
+           | None -> mode.settings.model);
+        reasoning_effort =
+          (match effort with
+           | Some effort -> effort
+           | None -> mode.settings.reasoning_effort);
+        developer_instructions =
+          (match developer_instructions with
+           | Some instructions -> instructions
+           | None -> mode.settings.developer_instructions) } }
+
+(* apply_mask: Some mask fields override, None preserves; the
+   mask name is metadata and ignored. *)
+let collaboration_mode_apply_mask mode mask =
+  { mode =
+      (match mask.cmm_mode with Some m -> m | None -> mode.mode);
+    settings =
+      { model =
+          (match mask.cmm_model with
+           | Some model -> model
+           | None -> mode.settings.model);
+        reasoning_effort =
+          (match mask.cmm_reasoning_effort with
+           | Some effort -> effort
+           | None -> mode.settings.reasoning_effort);
+        developer_instructions =
+          (match mask.cmm_developer_instructions with
+           | Some instructions -> instructions
+           | None -> mode.settings.developer_instructions) } }

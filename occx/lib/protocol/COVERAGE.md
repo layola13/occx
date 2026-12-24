@@ -5434,3 +5434,66 @@ filesystem root (inherits_root_metadata).
 Remaining protocol shallow pins: 62 (config_types 8,
 items 5, agent_path 5, account 5, item_metadata 4, rest
 small); remaining across the partition registries: 1,176.
+
+## Completeness deepening round 5: protocol residual surface
+## (2026-12-24)
+
+Shallow pins deepened: the last 62 Registered_semantics cases
+of the protocol crate (account 5, agent_path 5, approvals 2,
+auth 1, capabilities 1, config_types 8, context_window_id 1,
+conversation_start_params 1, items 5, mcp 3,
+models/configuration_update 2, models/item_metadata 4,
+openai_models access_programs 2 + catalog_selection 2 +
+guardian 3 + memento_v2 1 + plugins 1 + reasoning_effort 2,
+permission_profile_snapshot 1, realtime 1, request_country 2,
+session_id 2, shell_environment 6, thread_id 1) are now
+executable semantic 1:1 pins in
+codex_protocol_residual_surface_semantics (1,217 lines), run
+by codex_protocol_selfcheck (471 -> 534 checks incl. pin
+count, all green, dune -j 2), and flipped to Already_pinned
+in codex_protocol_crate_unit_test_registry (protocol
+Registered_semantics 62 -> 0, the crate registry is fully
+pinned; total Already_pinned 388 -> 450, Registered_semantics
+1,176 -> 1,114). Windows cfg arms (shell core allowlist,
+override and tool-call-id case-insensitive removal, PATHEXT
+insertion) pin the same production semantics through
+convention-parameterized bodies on Linux; the command
+scrubber case reads the scrubbed environment back from a
+real child process.
+
+Production-body deviations the pins exposed, fixed 1:1:
+config_types gains ProfileV2Name validation (plain ASCII
+name, error carries the value), WebSearchContextSize /
+WebSearchLocation / WebSearchToolConfig with overlay-
+preferring merge, ModeKind TUI visibility +
+TUI_VISIBLE_COLLABORATION_MODES, and CollaborationModeMask
+apply_mask / with_updates (double-option clearing);
+selected capability roots decode their path through
+PathUri first (foreign file:///C:/... accepted, stored and
+serialized as the canonical URI) with the legacy native-path
+conversion as fallback, instead of keeping the raw string;
+ConversationStartParams Debug renders only output_modality,
+initial_items_count and version non-exhaustively, redacting
+text/instructions/transport; passthrough content_token_count
+is Option<u64> DefaultOnError (negative/fractional/non-number
+degrade to None, never block loading, never replayed);
+realtime frame decode requires the voice_transcript payload
+(empty channels is an error, role/text required) instead of
+defaulting an empty transcript; shell populate_env and
+set_tool_call_id_env_var gain platform arms (Windows core
+allowlist, case-insensitive override/tool-call removal) and
+create_env_from_vars routes through them; mcp Resource /
+from_mcp_value transcribed with the lossy size decode
+(i64-exact incl. negatives, beyond-i64 u64 degrades to
+None); catalog_selection find_model (hidden selectable,
+visible-only suggestions in catalog order) and
+ensure_reasoning_effort_supported (exact advertised effort,
+upstream error wording) plus typed
+ModelInfo::resolve_reasoning_effort (Ultra override/Max/
+last-non-Ultra/Medium, Persistent -> Custom "disabled") in
+codex_model_catalog_precision; ThreadId/SessionId default
+entries (fresh UUIDv7, never nil).
+
+Remaining shallow pins: protocol crate 0; remaining across
+the partition registries: 1,114 (rollout/history 229, state
+267, app-server-protocol 391, prompts/utils 227).

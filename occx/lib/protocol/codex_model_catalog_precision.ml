@@ -369,3 +369,68 @@ let test_model model_messages : model_info =
     pathless_host_skills = None;
     injected_additional_context_keys = None;
     extra = [] }
+
+(* ============================================================
+   8. Catalog selection + effort resolution (round 5)
+   openai_models/catalog_selection.rs and
+   openai_models/reasoning_effort.rs, typed over ModelPreset /
+   ModelInfo. *)
+
+(* find_model: exact model name; hidden models remain
+   selectable, but only picker-visible names are suggested on
+   failure, in catalog order, capped at max_suggestions. *)
+let find_model models requested max_suggestions =
+  match List.find_opt (fun preset -> preset.model = requested) models with
+  | Some preset -> Ok preset
+  | None ->
+      let rec take n = function
+        | [] -> []
+        | _ when n <= 0 -> []
+        | x :: rest -> x :: take (n - 1) rest
+      in
+      Error
+        (models
+         |> List.filter (fun preset -> preset.show_in_picker)
+         |> take max_suggestions
+         |> List.map (fun preset -> preset.model))
+
+(* ensure_reasoning_effort_supported: exact advertised effort
+   only; the error lists every supported effort in order. *)
+let ensure_reasoning_effort_supported model supported requested =
+  if List.mem requested supported then Ok ()
+  else
+    Error
+      (Printf.sprintf
+         "Reasoning effort `%s` is not supported for model `%s`. \
+          Supported reasoning efforts: %s"
+         (Config.reasoning_effort_to_string requested)
+         model
+         (String.concat ", "
+            (List.map Config.reasoning_effort_to_string supported)))
+
+(* ModelInfo::resolve_reasoning_effort: Ultra resolves through
+   the multi-agent override when it is advertised and not Ultra
+   itself, else Max when advertised, else the last advertised
+   non-Ultra level, else Medium. Persistent is sent as the
+   custom "disabled" effort; every other effort is native. *)
+let model_info_resolve_reasoning_effort (info : model_info) effort =
+  match effort with
+  | Config.Effort_ultra ->
+      let levels =
+        List.map (fun preset -> preset.effort) info.supported_reasoning_levels
+      in
+      let chosen =
+        match info.multi_agent_reasoning_effort with
+        | Some override
+          when override <> Config.Effort_ultra && List.mem override levels ->
+            Some override
+        | _ -> (
+            if List.mem Config.Effort_max levels then Some Config.Effort_max
+            else
+              List.find_opt
+                (fun level -> level <> Config.Effort_ultra)
+                (List.rev levels))
+      in
+      (match chosen with Some level -> level | None -> Config.Effort_medium)
+  | Config.Effort_persistent -> Config.Effort_custom "disabled"
+  | effort -> effort

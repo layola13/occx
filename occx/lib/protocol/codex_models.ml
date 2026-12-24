@@ -1050,7 +1050,17 @@ let passthrough_of_json j =
     pt_create_time =
       (match J.find "create_time" j with
        | Some (J.Number n) -> Some n | _ -> None);
-    pt_content_token_count = J.opt_int64 j "content_token_count";
+    (* Option<u64> with DefaultOnError: negative, fractional,
+       non-number and overflowing values degrade to None rather
+       than preventing the item from loading. *)
+    pt_content_token_count =
+      (match J.find "content_token_count" j with
+       | Some (J.Number n)
+         when n <> ""
+              && String.for_all (fun c -> c >= '0' && c <= '9') n -> (
+           try Some (Int64.of_string n) with _ -> None)
+       | Some (J.Number "-0") -> Some 0L
+       | _ -> None);
     pt_content_item_kinds =
       (match J.opt_array j "content_item_kinds" with
        | None -> None

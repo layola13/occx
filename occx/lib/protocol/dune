@@ -135,7 +135,8 @@
   codex_protocol_event_byte_surface_semantics
   codex_permissions_byte_surface_semantics
   codex_sanitized_url_executed_call_semantics
-  codex_permissions_target_local_alias_semantics))
+  codex_permissions_target_local_alias_semantics
+  codex_protocol_residual_surface_semantics))
 
 (executable
  (name codex_protocol_selfcheck)
