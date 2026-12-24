@@ -5201,3 +5201,24 @@ json-equality, model-facing-id, redacted-string).
   not unregistered surface).
 - New files all <= 2,000 lines, semantic names; selfcheck
   registry-completeness check extended with the totals.
+
+## Completeness round: 292 Unmapped_name pub fns (2026-12-24)
+
+All 292 previously Unmapped_name production pub fns (protocol 52,
+history 27, rollout 67, state 112, app-server-protocol 25,
+utils 9) are now mapped and transcribed semantic 1:1
+(completeness before correctness, no test code copied):
+codex_pubfn_residual_values (shared record/table layer),
+codex_pubfn_residual_protocol (52), codex_pubfn_residual_history
+(27), codex_pubfn_residual_rollout_files (46),
+codex_pubfn_residual_rollout_recorder (21),
+codex_pubfn_residual_state_store (45),
+codex_pubfn_residual_state_runtime (36),
+codex_pubfn_residual_state_threads (31),
+codex_pubfn_residual_appserver_utils (34), mapping registry
+codex_pubfn_residual_registry (292 entries). 291 map to the exact
+snake_case name, RolloutItem::EventMsg to event_msg_rollout_item.
+Production registries updated: Present_exact 1112 -> 1403,
+Unmapped_name 292 -> 0. Live backends (SQLite pool/tokio/ripgrep/
+zstd/blake3) enter as callbacks or row/path inputs; decision
+logic, SQL semantics, constants and error strings are upstream.

@@ -117,7 +117,17 @@
   codex_app_server_protocol_unit_test_registry
   codex_prompts_utils_unit_test_registry
   codex_production_surface_registry
-  codex_production_pubfn_registry))
+    codex_production_pubfn_registry
+  codex_pubfn_residual_values
+  codex_pubfn_residual_protocol
+  codex_pubfn_residual_history
+  codex_pubfn_residual_rollout_files
+  codex_pubfn_residual_rollout_recorder
+  codex_pubfn_residual_state_store
+  codex_pubfn_residual_state_runtime
+  codex_pubfn_residual_state_threads
+  codex_pubfn_residual_appserver_utils
+  codex_pubfn_residual_registry))
 
 (executable
  (name codex_protocol_selfcheck)

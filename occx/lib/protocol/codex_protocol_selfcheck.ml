@@ -3022,11 +3022,20 @@ let () =
      && P.Codex_production_pubfn_registry
           .production_pubfn_mapping_count
           P.Codex_production_surface_registry.Present_exact
-        = 1112
+        = 1403
      && P.Codex_production_pubfn_registry
           .production_pubfn_mapping_count
           P.Codex_production_surface_registry.Unmapped_name
-        = 292);
+        = 0
+     && P.Codex_pubfn_residual_registry.residual_pubfn_count = 292
+     && P.Codex_pubfn_residual_registry
+          .residual_pubfn_module_count
+          "codex_pubfn_residual_protocol"
+        = 52
+     && P.Codex_pubfn_residual_registry
+          .residual_pubfn_module_count
+          "codex_pubfn_residual_state_threads"
+        = 31);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
