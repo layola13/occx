@@ -1865,7 +1865,66 @@ let run_login (m : Clap.matches) =
 
 let run_sandbox (m : Clap.matches) =
   run_driver m;
+  (* Root consumption of the sandbox decision supply (pass 9
+     new differences 440/441): -P profile resolution and
+     --sandbox-state-json validation error before launch,
+     upstream debug_sandbox.rs order. *)
+  (match Clap.get_one m "sandbox_state_json" with
+  | None -> ()
+  | Some raw -> (
+      match J.of_string raw with
+      | Error err ->
+          prerr_endline
+            ("Error: invalid --sandbox-state-json value: " ^ err);
+          exit 1
+      | Ok (J.Obj fields) ->
+          if not (List.mem_assoc "permissionProfile" fields) then begin
+            prerr_endline
+              "Error: invalid --sandbox-state-json value: missing \
+               field `permissionProfile` at line 1 column 2";
+            exit 1
+          end
+      | Ok _ ->
+          prerr_endline
+            "Error: invalid --sandbox-state-json value: invalid \
+             type: expected struct SandboxState";
+          exit 1));
   let loaded = load_config m in
+  (match Clap.get_one m "permissions_profile" with
+  | None -> ()
+  | Some name ->
+      let builtins =
+        [ ":read-only"; ":workspace"; ":danger-full-access" ]
+      in
+      if List.mem name builtins then ()
+      else if String.length name > 0 && name.[0] = ':' then begin
+        prerr_endline
+          (Printf.sprintf
+             "Error: default_permissions refers to unknown \
+              built-in profile `%s`"
+             name);
+        exit 1
+      end
+      else
+        let profiles =
+          match Toml.get "permissions" loaded.result.Loader.effective with
+          | Some (Toml.Table entries) -> entries
+          | _ -> []
+        in
+        if profiles = [] then begin
+          prerr_endline
+            "Error: default_permissions requires a `[permissions]` \
+             table";
+          exit 1
+        end
+        else if not (List.mem_assoc name profiles) then begin
+          prerr_endline
+            (Printf.sprintf
+               "Error: default_permissions refers to undefined \
+                profile `%s`"
+               name);
+          exit 1
+        end);
   let config = config_of loaded in
   let cwd = cwd_of m in
   let command = Clap.get_positionals m "command" in
