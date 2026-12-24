@@ -13,6 +13,12 @@ DIFFERENTIAL_SCAN_VERDICTS.md (403 verdicts: 317 consistent /
 12 drift / 38 true / 36 blocked-live).
 
 Registered: 2,295 test fns, 1,337 pub fns.
+Deepening recheck (2026-12-24): any-indent census finds
+1,908 pub-fn occurrences across the 18 crates; the 87
+occurrences (76 distinct names) absent from occx/lib/tools
+text now have semantic bodies in
+codex_tools_shallow_surface_semantics.ml; any-indent
+remaining named pub fns: 0.
 Named-transcribed before this round: 784 pub fns.
 This round adds named bodies for tools, code-mode-protocol,
 shell-command parse_command and the smaller crates

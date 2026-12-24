@@ -9104,6 +9104,204 @@ let () =
     (Named.distinct_name_count > 0
      && Named.distinct_name_count <= Named.registered_total)
 
+
+(* ---- shallow-surface deepening (any-indent census) ---- *)
+let () =
+  let module S = Codex_tools.Codex_tools_shallow_surface_semantics in
+  let module J = Codex_tools.Codex_json in
+  check "shallow deepened counts"
+    (S.deepened_occurrences = 87 && S.deepened_distinct_names = 76
+     && S.remaining_any_indent = 0);
+  check "shallow from_count/has_environment"
+    (S.Tool_environment_mode.from_count 0
+     = S.Tool_environment_mode.None_mode
+     && S.Tool_environment_mode.from_count 1
+        = S.Tool_environment_mode.Single
+     && S.Tool_environment_mode.from_count 3
+        = S.Tool_environment_mode.Multiple
+     && not
+          (S.Tool_environment_mode.has_environment
+             S.Tool_environment_mode.None_mode)
+     && S.Tool_environment_mode.has_environment
+          S.Tool_environment_mode.Multiple);
+  check "shallow exposure predicates"
+    (S.Tool_exposure.is_direct S.Tool_exposure.Direct_model_only
+     && S.Tool_exposure.is_deferred S.Tool_exposure.Deferred_model_only
+     && S.Tool_exposure.is_available_in_code_mode
+          S.Tool_exposure.Code_mode_only
+     && not
+          (S.Tool_exposure.is_available_in_code_mode
+             S.Tool_exposure.Hidden));
+  check "shallow output schema envelope"
+    (let value =
+       S.Tool_output_schema.to_value
+         (S.Tool_output_schema.Mcp_call_tool_result None)
+     in
+     J.member "additionalProperties" value = Some (J.Bool false)
+     && J.member "required" value
+        = Some (J.Array [ J.String "content" ]));
+  check "shallow string_enum"
+    (let schema =
+       S.Json_schema.string_enum [ J.String "a" ] (Some "d")
+     in
+     schema.S.Json_schema.schema_type
+     = Some (S.Json_schema.Single S.Json_schema.String_type)
+     && schema.S.Json_schema.enum_values = Some [ J.String "a" ]);
+  check "shallow catalog key scoping"
+    (let config =
+       {
+         S.Mcp_catalog.environment_id = "remote";
+         transport_is_streamable_http = true;
+         enabled_tools = None;
+         disabled_tools = None;
+       }
+     in
+     let selected =
+       S.Mcp_catalog.from_selected_plugin "srv"
+         {
+           S.Mcp_catalog.plugin_id = "p";
+           display_name = "P";
+           agent_plugin = true;
+           host_root = None;
+         }
+         0 "remote" config
+     in
+     selected.S.Mcp_catalog.credential_policy
+     = S.Mcp_catalog.Executor_only
+     && S.Mcp_server_key.scoped_environment_id
+          selected.S.Mcp_catalog.key
+        = Some "remote"
+     && S.Mcp_catalog.source_is_agent_plugin
+          selected.S.Mcp_catalog.source);
+  check "shallow resolve/legacy server name"
+    (let key = S.Mcp_server_key.in_environment "remote" "srv" in
+     let builder = { S.Mcp_catalog.actions = ref [] } in
+     S.Mcp_catalog.remove_extension builder "srv" "ext" 0;
+     let resolved =
+       {
+         S.Mcp_catalog.servers = [ (key, ()) ];
+         actions = !(builder.S.Mcp_catalog.actions);
+       }
+     in
+     S.Mcp_catalog.resolve_server_name resolved "srv" = None
+     && S.Mcp_catalog.legacy_server_name resolved key = None);
+  check "shallow restore_checkpoint bounds"
+    (let origins = S.Resource_origins.default () in
+     S.Resource_origins.restore_checkpoint origins
+       {
+         S.Resource_origins.origins =
+           [
+             {
+               S.Resource_origins.call_id = "c";
+               turn_id = None;
+               tool = "t";
+               connector_id = "  ";
+               link_id = None;
+               uri = "u";
+             };
+           ];
+         turns = [ "t1" ];
+         current_turn_id = Some "t1";
+       };
+     origins.S.Resource_origins.widgets = []
+     && origins.S.Resource_origins.current_turn_id = None);
+  check "shallow apply_meta protected marker"
+    (let edits =
+       {
+         S.Mcp_request_edits.meta =
+           [
+             S.Mcp_request_edits.Set
+               {
+                 path =
+                   [
+                     "x-codex-turn-metadata";
+                     "mcp_request_meta";
+                     "openai/readOnly";
+                   ];
+                 value = J.Bool false;
+               };
+           ];
+       }
+     in
+     let meta =
+       Some
+         [
+           ( "x-codex-turn-metadata",
+             J.Object
+               [
+                 ( "mcp_request_meta",
+                   J.Object [ ("openai/readOnly", J.Bool true) ] );
+               ] );
+         ]
+     in
+     S.Mcp_request_edits.apply_meta edits meta
+     = Error "MCP request hook changed a protected read-only marker");
+  check "shallow validate_response proof"
+    (let ok =
+       S.User_verification.validate_response
+         {
+           S.User_verification.action = S.User_verification.Accept;
+           content =
+             Some
+               (J.Object
+                  [
+                    ("credentialId", J.String "cred");
+                    ("signature", J.String "AQID");
+                  ]);
+           meta = None;
+         }
+     in
+     let bad =
+       S.User_verification.validate_response
+         {
+           S.User_verification.action = S.User_verification.Accept;
+           content = None;
+           meta = None;
+         }
+     in
+     ok.S.User_verification.action = S.User_verification.Accept
+     && bad.S.User_verification.action = S.User_verification.Cancel
+     && bad.S.User_verification.content = None);
+  check "shallow tool_filters bounds"
+    (S.Code_mode_validation.tool_filters
+       (List.init 65 (fun _ ->
+            { S.Code_mode_routing.name = "t"; namespace = None }))
+     = Error "code-mode tool subscription exceeds 64 filters");
+  check "shallow goal accounting"
+    (let inner =
+       {
+         S.Goal_accounting.current_turn_id = None;
+         interrupted_turn_id = Some "old";
+         turns = [];
+         consecutive_empty_turns = 3;
+       }
+     in
+     S.Goal_accounting.start_turn inner "t1"
+       S.Goal_accounting.Plan 10;
+     S.Goal_accounting.record_item inner "t1"
+       (S.Goal_accounting.Agent_message
+          {
+            S.Goal_accounting.texts = [ "  " ];
+            has_questions = false;
+            phase_is_final_answer_or_none = true;
+          });
+     let turn = List.assoc "t1" inner.S.Goal_accounting.turns in
+     (not turn.S.Goal_accounting.account_tokens)
+     && turn.S.Goal_accounting.empty_final
+     && inner.S.Goal_accounting.consecutive_empty_turns = 0);
+  check "shallow oneshot timeout wording"
+    ((S.Unified_exec_oneshot.exec_command_to_completion
+        ~timeout_overflows:true
+        ~run:(fun () -> S.Unified_exec_oneshot.Spawn_failed "x")
+        ~has_exited:(fun () -> true)
+        ~terminate_confirmed:(fun () -> Ok ())
+        ~fail_and_terminate:(fun () _ -> ())
+        ~cancel_process_token:(fun () -> ())
+        ~await_execution:(fun () -> ())
+        ~clear_process_id:(fun output -> output))
+       .S.Unified_exec_oneshot.result
+     = Error "timeout_ms is too large")
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

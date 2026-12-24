@@ -1,5 +1,30 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round (2026-12-24, tools line):
+registry rechecked under an any-indent census over the 18
+owning crates (pub/pub(crate)/pub(super) fn occurrences,
+test files included): 1,908 occurrences, 87 absent from
+occx/lib/tools text (76 distinct names) despite the
+registry-denominator remaining count of 0.  All 87 now
+have semantic 1:1 bodies in
+codex_tools_shallow_surface_semantics.ml (1,997 lines),
+grouped by upstream owner: core/tools output/executed-
+calls/metadata/network-approval/parallel/sandboxing/
+code-mode service, unified_exec oneshot + process,
+tools output-schema/environment-mode/definition/exposure/
+json-output/search-entry/json-schema, codex-mcp catalog
+registration constructors + remove/resolve/legacy, EMA
+check_account, resource origins restore, runtime binding,
+server oauth, tool-catalog cache, rmcp request-hook
+apply_meta + user-verification validate_response,
+apply-patch delta/failure/text-file, file-watcher
+register_path, code-mode host routing dispatch_tool +
+validation, runtime callbacks, shell get_shell, git
+git_stdout, ext/goal accounting + clear_thread_goal.
+Root-owned async/host effects are parameters; decision
+sequence and error wording are upstream-verbatim.
+Any-indent remaining: 0.  Selftest +13 checks.
+
 Completeness closing round (2026-12-24): the 482 named
 remaining pub fns are closed by a superset registration
 of 641 pub fn occurrences (all 18 owning crates, test

@@ -153,7 +153,8 @@
   codex_core_tools_remaining_named_surface
   codex_goal_extension_remaining_named_surface
   codex_tools_misc_remaining_named_surface
-  codex_tools_named_surface_registry)
+  codex_tools_named_surface_registry
+  codex_tools_shallow_surface_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
