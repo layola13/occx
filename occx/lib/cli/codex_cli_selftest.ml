@@ -3208,5 +3208,8 @@ let () =
   List.iter
     (fun (name, ok) -> check ("unit test json surface: " ^ name) ok)
     (Unit_test_json_surface.unit_json_goldens_check ());
+  List.iter
+    (fun (name, ok) -> check ("live test network surface: " ^ name) ok)
+    (Live_test_network_surface.live_network_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

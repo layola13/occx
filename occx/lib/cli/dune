@@ -48,6 +48,7 @@
   codex_cli_live_test_filesystem_fixture codex_cli_live_test_json_surface
   codex_cli_live_test_process_lifecycle codex_cli_unit_test_filesystem_fixture
   codex_cli_unit_test_process_lifecycle codex_cli_unit_test_json_surface
+  codex_cli_live_test_network_surface
   codex_cli_subcommand_driver codex_cli_parse)
  (foreign_stubs (language c) (names codex_arg0_stubs codex_doctor_stubs))
  (libraries unix))

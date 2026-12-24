@@ -4481,3 +4481,89 @@ overlap found to register (ococ has no codex
 unit-test surface); JSON-surface data is upstream
 semantics copied 1:1, no link to ocaml_opencode_lib.
 Argument and payload values deliberately not copied.
+
+## Completeness deepening round 14: live-test network / mock-server surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow network-peer surface of the 424
+live tests (doctor 18 + integration 270 + exec 136),
+previously pinned by stimulus (round 5, literal
+method/path/status only), expected output (round 6),
+exit status (round 7), filesystem fixture (round 8),
+JSON surface (round 9) and process lifecycle
+(round 10) but not by the mock HTTP/SSE server each
+case stands up opposite the binary, the matchers and
+templates it mounts, the call counts it demands, the
+received requests it inspects, the raw sockets it
+binds/connects, or the URL/raw-HTTP literals it
+embeds.  Independently re-extracted from upstream
+52baeae bodies anchored by the round-2 registry spans
+(string/comment/raw-string aware; extracted (file,
+name) set equals the round-2 registry exactly, 424
+cases, no duplicates): 1,426 entries in 169 cases
+(doctor 43/5, integration 825/91, exec 558/73; max
+47 in exec_bootstrap_rejects_redirected_oauth_and_
+cloud_policy), 255 cases with no in-body network
+peer.  Server_start 99/90 (responses::start_mock_
+server 36, MockServer::start 26, responses::start_
+sse_server 23, bare 8/3, wiremock::/builder/
+streaming singletons; 60 qualified).  Raw sockets:
+bind 13 (TcpListener 127.0.0.1:0 x9, tuple LOOPBACK
+x2, UnixListener socket_path x2), connect 8/7
+(incl. UnixStream::pair 2), accept 11/7, handshake
+8/3 (accept_hdr_async 3, accept_async/connect_async
+2, websocket.send Message::Text 1), local_addr
+11/11; zero census reqwest/hyper/UdpSocket/peer_addr.
+Wiremock: Mock_given 84/43 = Respond_with 84/43 in
+every case (template heads 71, closure:move 9,
+closure 1, bindings 3), Mount 85/43 (scoped 7; one
+branch mount of the same mock in the max case).
+Matcher 170/46 (path 80, method 53, header:<key> 19,
+body_partial_json 6, query_param:<key> 5,
+body_string_contains 3, header_regex 2, any/closure
+1; 9 qualified; decomposes 84 given + 82 .and + 4
+mount_sse_once_match headers, 4 .and(contains)
+stdout predicates excluded; zero path_regex/
+body_string/header_exists).  Template_new 87/45,
+Response_builder 70/36 (set_body_json 58, bytes/
+string 3, insert_header location 3/WWW-Authenticate
+2, set_delay 1; zero set_body_raw/append_header/
+set_status_code).  Mount_helper 86/73 (exec 78/67;
+mount_sse_once 39, mount_exec_responses 17,
+sequence 12, once_match 9, fixture metadata 3/oauth
+1, five singletons; 56 qualified).  Mock_expect
+42/26 (1 x25, 2 x6, 1.. x5, 0 x4, 3.. and
+catalog_fetches 1 -- the round-4 .expect correction
+now first-class), Mock_priority 8/6.  Server_verify
+15/15, Server_reset 7/7 all fixture.server,
+Received_requests 33/27, Requests_query 42/32
+(single_request 22, requests 16, last_request 4).
+Request_inspect 146/70 (uri:<server> 74, url.path
+19 + query_pairs 3, body_json 24, body 5, method 4,
+headers 9 by access form, header:authorization 1,
+message_input_texts user 5/developer 2).  Sse_event
+178/48 (exec 171/46; sse 46, ev_completed 42,
+ev_assistant_message 25, ev_response_created 23,
+sse_completed 20; 137 qualified).  Url_literal
+125/63 scheme://host verbatim, 43 distinct (https
+45, ws 34, http 30, unix 9, wss 4, env 2, stdio 1;
+example hosts 46, loopback 37, empty/dynamic 14,
+.invalid 10, other 4; path/query/userinfo not
+copied, none carries userinfo).  Raw_http 14/6
+(request:GET 7, response 200 x5, 503, 401).
+Deepened in codex_cli_live_test_network_surface
+(983 lines, typed kind variants, wired into
+codex_cli_selftest: 869 checks, 0 failures; dune
+build -j 2, isolated build dir + TMPDIR).  Goldens
+pin exact set equality against the round-2 registry,
+every aggregate and per-domain split, the given/
+respond/mount identities, cross-kind overlaps and
+detail shapes.  Remaining untranscribed cli surface:
+none known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); network-surface data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.  Header
+values, bodies and URL paths deliberately not copied.
