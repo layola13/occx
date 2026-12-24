@@ -5995,3 +5995,97 @@ ladders from Codex_provider_feedback_metrics_root_semantics,
 rollout filename grammar from the rollout crate, gunzip in
 selftest from the plugin archive module; nothing replaced.
 ococ overlap unchanged.
+
+## Completeness deepening round 25: aws/keyring/websocket/workload execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-];
+every provider .ml is in the dune module list (selftest is the
+executable module).  Semantic deepening: two new modules
+(semantic names, each <=2000 lines:
+codex_provider_aws_keyring_websocket_execution_semantics
+1,843, codex_provider_websocket_auth_workload_execution_
+semantics 1,222) transcribe the executing layer round 8 left
+as decision plans over supplied state — aws-auth本体
+(AwsAuthContext load/load_with_access_keys verbatim region/
+load_with_credentials_provider adapter under the
+unsupported-SDK permit with io-kind classification/
+load_profile profile-only provider, discover_aws_profiles
+over the real shared files with env overrides, selected-first
+ordering and sso-session/services exclusion, sign/sign_at
+URL-parse -> permit -> credentials with policy source-chain
+recovery -> SigV4 in upstream error order with double-encoded
+canonical URI/query, collapsed canonical header values and
+duplicate merging, Smithy connector cache keyed by
+(connect, read) timeouts with the policy/timeout/connect/user
+error ladder and SyncBody polling); keyring-store本体
+(CredentialStoreError Display/Debug/source hiding,
+failure_reason incl. macOS codes, io-kind source-chain
+classification, default-store load/save/delete trace ladders
+over an entry backend, Linux headless secret-service read
+with display/target gates, unlocked+locked search, legacy
+fallback and ambiguous, mock store with one-shot set_error);
+websocket-client本体 (connector TLS-mode construction,
+account binding, loopback gate wording, cookie insert only
+when absent and store on accepted and rejected upgrades,
+routing-affinity capture, permit revocation on read/write
+poll arms with read termination, dialer route arms incl.
+NO_PROXY tungstenite-first with the unsupported-scheme
+fallback, ProxyEndpoint HTTPS 443 capture with redacted
+invalid config, happy-eyeballs family interleaving with the
+250ms stagger over real sockets); websocket-auth本体
+(args ladder with Unicode trim, secret files read once from
+the real filesystem, capability digest and HS256 JWT
+authorize with the exp/nbf/issuer/audience ladder);
+workload-identity本体 (config, assertion file reopen with
+16KiB+1 bound, UTF-8 and Unicode-trim validation, SPIFFE
+endpoint/select/fetch, token exchange cache with attempt
+accounting and transient retention, strict token response
+types, duplicate-known-field rejection, grant route
+validation with URL-normalization equality, managed-policy
+gate, broker permit held across both exchanges, and
+null-option response semantics).  73+48 registry entries.
+Production deviations fixed: SigV4 canonical URI/query
+double-encoding, header-value space collapsing, duplicate
+header merging and caller-host preservation in
+codex_bedrock; profile discovery selected-first ordering,
+merged region, sso-session/services exclusion, config
+[profile <name>] vs credentials [<name>] distinction,
+lowercased INI keys, AWS_SHARED_CREDENTIALS_FILE/
+AWS_CONFIG_FILE overrides, and verbatim config region;
+IMDS default endpoint 169.254.169.254 (was the ECS
+169.254.170.2) and credential_process exit-status honoring
+in codex_aws_chain; keyring secret-tool attributes
+service/username/target=default (was service/account),
+stderr classification before the exit-1 no-entry arm, and
+delete existence check in codex_keyring; websocket frame
+protocol validation (RSV, masked server frames, control
+fragmentation/length, reserved opcodes, close payload/code/
+reason UTF-8, fragmentation state, text UTF-8) and handshake
+header CRLF rejection in codex_websocket_client; assertion
+UTF-8/Unicode-trim, strict loopback token URLs, duplicate
+known fields, strict wif_product/plan types, and grant
+null-option semantics in codex_workload_identity; Unicode
+trim and strict loopback IPs in
+codex_local_providers_websocket.  Missing remains 0: no
+registry entry was removed or renamed.
+
+Verification: dune not run in this round per instruction;
+ocamlc -stop-after parsing passes on both new modules, the
+six production files touched, and the selftest.  Three new
+selftest checks (aws discovery/loaders/sign/connector +
+keyring, websocket connector/dialer/happy-eyeballs over a
+real loopback listener, websocket-auth + workload
+exchange/cache retention) bring the expected count to 609 ok
+lines pending the parent dune run.  Remaining shallow
+surface: 0 registered functions run through the generic
+engine; struct/enum field types remain Codex_json.t at the
+JSON boundary; HTTP sends ride the registered sqrequest seam
+with the send injectable, the SDK credential chain resolves
+through Codex_aws_chain/Codex_bedrock, OS keyring entries
+ride the secret-tool backend, TLS registration is the wiring
+layer's, and tungstenite framing is Codex_websocket_client.
+Overlap registered only: decision ladders from the round-8
+module, SigV4 mechanics from Codex_bedrock, ws-auth shaping
+from Codex_local_providers_websocket, exchange shaping from
+Codex_workload_identity; nothing replaced.  ococ overlap
+unchanged.

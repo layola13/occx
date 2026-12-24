@@ -82,37 +82,105 @@ let sigv4_sign ~keys ~region ~service ~meth ~url ~headers ~body ~amz_date
             | None -> h)
         | None -> ""
       in
+      let uri_encode ~encode_slash text =
+        let buf = Buffer.create (String.length text) in
+        String.iter
+          (fun c ->
+            if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+               || (c >= '0' && c <= '9')
+               || String.contains "-_.~" c
+               || (c = '/' && not encode_slash)
+            then Buffer.add_char buf c
+            else
+              Buffer.add_string buf (Printf.sprintf "%%%02X" (Char.code c)))
+          text;
+        Buffer.contents buf
+      in
+      (* aws-sigv4 default percent-encoding mode is Double: an
+         already-encoded path/query is encoded again. *)
       let canonical_uri =
-        if parsed.path = "" then "/" else parsed.path
+        uri_encode ~encode_slash:false
+          (if parsed.path = "" then "/" else parsed.path)
       in
       let canonical_query =
         match parsed.query with
         | None -> ""
         | Some q ->
-            q |> String.split_on_char '&' |> List.sort String.compare
+            q |> String.split_on_char '&'
+            |> List.filter (fun pair -> pair <> "")
+            |> List.map (fun pair ->
+                   match String.index_opt pair '=' with
+                   | Some i ->
+                       ( uri_encode ~encode_slash:true
+                           (String.sub pair 0 i),
+                         uri_encode ~encode_slash:true
+                           (String.sub pair (i + 1)
+                              (String.length pair - i - 1)) )
+                   | None -> (uri_encode ~encode_slash:true pair, ""))
+            |> List.sort compare
+            |> List.map (fun (k, v) -> k ^ "=" ^ v)
             |> String.concat "&"
       in
       let signed_headers_list =
+        (* a caller-supplied host header is signed as supplied;
+           the URL authority only fills an absent host *)
         let base =
-          [
-            ("host", host);
-            ("x-amz-content-sha256", sha256_hex body);
-            ("x-amz-date", amz_date);
-          ]
+          (if
+             List.exists
+               (fun (k, _) -> String.lowercase_ascii k = "host")
+               headers
+           then []
+           else [ ("host", host) ])
+          @ [
+              ("x-amz-content-sha256", sha256_hex body);
+              ("x-amz-date", amz_date);
+            ]
         in
         let base =
           match keys.session_token with
           | Some token -> ("x-amz-security-token", token) :: base
           | None -> base
         in
+        let collapse value =
+          let value = String.trim value in
+          let buf = Buffer.create (String.length value) in
+          let in_spaces = ref false in
+          String.iter
+            (fun c ->
+              if c = ' ' then begin
+                if not !in_spaces then Buffer.add_char buf ' ';
+                in_spaces := true
+              end
+              else begin
+                Buffer.add_char buf c;
+                in_spaces := false
+              end)
+            value;
+          Buffer.contents buf
+        in
         let extra =
           headers
-          |> List.map (fun (k, v) -> (String.lowercase_ascii k, String.trim v))
+          |> List.map (fun (k, v) -> (String.lowercase_ascii k, collapse v))
           |> List.filter (fun (k, _) ->
-                 k <> "authorization" && k <> "host"
+                 k <> "authorization"
                  && not (List.mem_assoc k base))
         in
-        List.sort (fun (a, _) (b, _) -> String.compare a b) (base @ extra)
+        (* duplicate header names merge into one canonical line,
+           values comma-joined in order *)
+        let merged =
+          List.fold_left
+            (fun acc (k, v) ->
+              match List.assoc_opt k acc with
+              | Some existing ->
+                  List.map
+                    (fun (name, value) ->
+                      if name = k then (name, existing ^ "," ^ v)
+                      else (name, value))
+                    acc
+              | None -> acc @ [ (k, v) ])
+            base extra
+        in
+        List.sort (fun (a, _) (b, _) -> String.compare a b) merged
       in
       let canonical_headers =
         signed_headers_list
@@ -230,13 +298,10 @@ let parse_ini_file path =
                   (String.sub line 1
                      (max 0 (String.length line - 2)))
               in
-              let name =
-                if
-                  String.length name > 8
-                  && String.sub name 0 8 = "profile "
-                then String.sub name 8 (String.length name - 8)
-                else name
-              in
+              (* section names stay verbatim: config-file
+                 [profile <name>] vs credentials-file [<name>]
+                 is a semantic distinction callers resolve *)
+              let name = name in
               current := Some name;
               if not (List.mem_assoc name !sections) then
                 sections := (name, []) :: !sections;
@@ -245,7 +310,10 @@ let parse_ini_file path =
             else begin
               (match (!current, String.index_opt line '=') with
               | Some section, Some i ->
-                  let key = String.trim (String.sub line 0 i) in
+                  let key =
+                    String.lowercase_ascii
+                      (String.trim (String.sub line 0 i))
+                  in
                   let value =
                     String.trim
                       (String.sub line (i + 1)
@@ -271,29 +339,68 @@ let aws_home_dir getenv =
   | Some home -> Filename.concat home ".aws"
   | None -> ".aws"
 
+(* SDK shared-file env overrides win over ~/.aws. *)
+let aws_credentials_file getenv =
+  match getenv "AWS_SHARED_CREDENTIALS_FILE" with
+  | Some path when path <> "" -> path
+  | _ -> Filename.concat (aws_home_dir getenv) "credentials"
+
+let aws_config_file getenv =
+  match getenv "AWS_CONFIG_FILE" with
+  | Some path when path <> "" -> path
+  | _ -> Filename.concat (aws_home_dir getenv) "config"
+
 type aws_profile = { name : string; region : string option }
 
 let discover_aws_profiles ?(getenv = Sys.getenv_opt) () =
-  let dir = aws_home_dir getenv in
-  let credentials = parse_ini_file (Filename.concat dir "credentials") in
-  let config = parse_ini_file (Filename.concat dir "config") in
+  let credentials = parse_ini_file (aws_credentials_file getenv) in
+  (* [sso-session *] / [services *] config sections are not
+     profiles; [profile <name>] was stripped by the INI reader *)
+  let config =
+    parse_ini_file (aws_config_file getenv)
+    |> List.filter_map (fun (name, kvs) ->
+           if name = "default" then Some (name, kvs)
+           else if String.length name > 8 && String.sub name 0 8 = "profile "
+           then
+             Some
+               ( String.trim (String.sub name 8 (String.length name - 8)),
+                 kvs )
+           else None)
+  in
   let names =
     List.sort_uniq String.compare
       (List.map fst credentials @ List.map fst config)
   in
+  let selected =
+    match getenv "AWS_PROFILE" with
+    | Some profile when profile <> "" -> profile
+    | _ -> "default"
+  in
+  (* selected profile first, then name order; region from the
+     merged section (credentials file wins per key) *)
   List.map
     (fun name ->
       let region =
-        match List.assoc_opt name config with
-        | Some kvs -> List.assoc_opt "region" kvs
-        | None -> None
+        match List.assoc_opt name credentials with
+        | Some kvs -> (
+            match List.assoc_opt "region" kvs with
+            | Some _ as region -> region
+            | None -> (
+                match List.assoc_opt name config with
+                | Some kvs -> List.assoc_opt "region" kvs
+                | None -> None))
+        | None -> (
+            match List.assoc_opt name config with
+            | Some kvs -> List.assoc_opt "region" kvs
+            | None -> None)
       in
       { name; region })
     names
+  |> List.sort (fun a b ->
+         compare (a.name <> selected, a.name) (b.name <> selected, b.name))
 
 let keys_from_profile ?(getenv = Sys.getenv_opt) profile =
-  let dir = aws_home_dir getenv in
-  let credentials = parse_ini_file (Filename.concat dir "credentials") in
+  let credentials = parse_ini_file (aws_credentials_file getenv) in
   match List.assoc_opt profile credentials with
   | Some kvs -> (
       match
@@ -334,8 +441,8 @@ let load_credentials ?(getenv = Sys.getenv_opt) (config : aws_auth_config) =
 
 let resolve_region ?(getenv = Sys.getenv_opt) (config : aws_auth_config) =
   match config.region with
-  | Some region when String.trim region <> "" -> Ok (String.trim region)
-  | _ -> (
+  | Some region -> Ok region
+  | None -> (
       match env_nonempty getenv aws_region_env_var with
       | Some region -> Ok region
       | None -> (

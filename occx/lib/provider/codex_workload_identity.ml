@@ -12,6 +12,35 @@ module J = Codex_json
 module U = Codex_encoding_utilities
 module T = Codex_transport
 
+(* Rust str::trim: Unicode White_Space, not just ASCII. *)
+let unicode_trim text =
+  let is_space = function
+    | 0x09 | 0x0a | 0x0b | 0x0c | 0x0d | 0x20 | 0x85 | 0xa0 | 0x1680
+    | 0x2000 | 0x2001 | 0x2002 | 0x2003 | 0x2004 | 0x2005 | 0x2006
+    | 0x2007 | 0x2008 | 0x2009 | 0x200a | 0x2028 | 0x2029 | 0x202f
+    | 0x205f | 0x3000 ->
+        true
+    | _ -> false
+  in
+  let n = String.length text in
+  let rec lead i =
+    if i >= n then i
+    else
+      match U.utf8_decode_at text i with
+      | Some cp, len when is_space cp -> lead (i + len)
+      | _ -> i
+  in
+  let start = lead 0 in
+  let rec scan i last =
+    if i >= n then last
+    else
+      match U.utf8_decode_at text i with
+      | Some cp, len -> scan (i + len) (if is_space cp then last else i + len)
+      | None, len -> scan (i + len) (i + len)
+  in
+  let stop = scan start start in
+  if stop <= start then "" else String.sub text start (stop - start)
+
 let max_assertion_bytes = 16 * 1024
 let access_token_type = "urn:ietf:params:oauth:token-type:access_token"
 let jwt_bearer_grant_type = "urn:ietf:params:oauth:grant-type:jwt-bearer"
@@ -120,7 +149,7 @@ type config = {
 }
 
 let config_create ~federation_rule_id ~assertion_source ~workload_identity_context =
-  let federation_rule_id = String.trim federation_rule_id in
+  let federation_rule_id = unicode_trim federation_rule_id in
   if federation_rule_id = "" then Error Invalid_federation_rule_id
   else
     match assertion_source with
@@ -130,8 +159,9 @@ let config_create ~federation_rule_id ~assertion_source ~workload_identity_conte
 
 let validate_assertion assertion =
   if String.length assertion > max_assertion_bytes then Error Assertion_too_large
+  else if not (U.utf8_is_valid assertion) then Error Invalid_assertion
   else
-    let trimmed = String.trim assertion in
+    let trimmed = unicode_trim assertion in
     if trimmed = "" || String.contains trimmed '\x00' then Error Invalid_assertion
     else Ok trimmed
 
@@ -649,8 +679,16 @@ let validate_token_url url =
       else
         let host = Option.value parsed.Codex_http_client.host ~default:"" in
         let is_loopback =
-          String.lowercase_ascii host = "localhost"
-          || Codex_http_client.is_loopback_host host
+          String.lowercase_ascii host = "localhost" || host = "::1"
+          || (match String.split_on_char '.' host with
+              | [ "127"; a; b; c ] ->
+                  List.for_all
+                    (fun part ->
+                      match int_of_string_opt part with
+                      | Some n -> n >= 0 && n <= 255
+                      | None -> false)
+                    [ a; b; c ]
+              | _ -> false)
         in
         if
           parsed.Codex_http_client.scheme <> "https"
@@ -696,6 +734,23 @@ let decode_object bytes =
   if trimmed = "" || trimmed.[0] <> '{' then Error Invalid_exchange_response
   else
     match J.of_string bytes with
+    | Ok (J.Obj fields as j) ->
+        (* serde struct decoding rejects duplicate known fields *)
+        let known =
+          [ "access_token"; "expires_in"; "issued_token_type"; "token_type";
+            "wif_product"; "typ"; "alg"; "iss"; "sub"; "aud"; "jti";
+            "scope"; "resource"; "nbf"; "iat"; "exp"; "platform_iss";
+            "expires_at"; "broker_token_endpoint"; "broker_issuer";
+            "partner_issuer"; "chatgpt_account_id"; "refresh_token";
+            "id_token" ]
+        in
+        if
+          List.exists
+            (fun key ->
+              List.length (List.filter (fun (k, _) -> k = key) fields) > 1)
+            known
+        then Error Invalid_exchange_response
+        else Ok j
     | Ok j -> Ok j
     | Error _ -> Error Invalid_exchange_response
 
@@ -718,7 +773,10 @@ let token_of_response j =
       then Error Invalid_exchange_response
       else
         let product =
-          Option.value (J.get_string "wif_product" j) ~default:"chatgpt"
+          match J.get "wif_product" j with
+          | None -> "chatgpt"
+          | Some (J.Str product) -> product
+          | Some _ -> ""
         in
         (match product with
          | "chatgpt" -> (
@@ -729,7 +787,12 @@ let token_of_response j =
                  non_empty_opt (J.get_string "user_id" j) )
              with
              | Some account, Some account_user, Some scope, Some user_id ->
-                 let plan = J.get_string "chatgpt_plan_type" j in
+                 let plan =
+                   match J.get "chatgpt_plan_type" j with
+                   | None | Some J.Null -> None
+                   | Some (J.Str plan) -> Some plan
+                   | Some _ -> Some ""
+                 in
                  if
                    match plan with
                    | Some p -> String.trim p = ""
@@ -987,11 +1050,13 @@ let grant_response_claims ?(now = Int64.of_float (Unix.gettimeofday ())) j =
       J.get_string "token_type" j, J.get_int64 "expires_in" j )
   with
   | Some access_token, Some issued, Some token_type, Some expires_in ->
+      let present key =
+        match J.get key j with None | Some J.Null -> false | Some _ -> true
+      in
       if
         issued <> wag_token_type
         || String.lowercase_ascii token_type <> "n_a"
-        || J.get "refresh_token" j <> None
-        || J.get "id_token" j <> None
+        || present "refresh_token" || present "id_token"
         || String.length access_token > 16 * 1024
       then Error Invalid_exchange_response
       else

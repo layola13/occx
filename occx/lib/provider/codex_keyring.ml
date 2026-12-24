@@ -78,9 +78,10 @@ module Memory_store : KEYRING_STORE = struct
 end
 
 (* secret-tool subprocess store (Linux Secret Service).
-   Attributes: service=<service> account=<account>, label
-   "<service>" — lookup by the same attribute pair upstream's
-   keyring crate writes (service/account attributes). *)
+   Attributes: service=<service> username=<account>
+   target=default, label "<service>" — the same attribute
+   triple upstream's keyring crate writes and its headless
+   secret-service read searches by. *)
 let find_secret_tool () =
   match Sys.getenv_opt "OCCX_SECRET_TOOL_PATH" with
   | Some p when p <> "" -> Some p
@@ -143,7 +144,6 @@ let run_secret_tool args stdin_data =
       let _, status = Unix.waitpid [] pid in
       match status with
       | Unix.WEXITED 0 -> Ok out
-      | Unix.WEXITED 1 -> Error No_entry
       | _ ->
           let lower = String.lowercase_ascii err in
           let contains sub =
@@ -156,13 +156,15 @@ let run_secret_tool args stdin_data =
           if contains "locked" then Error Locked
           else if contains "no such" || contains "not found" then
             Error No_entry
+          else if status = Unix.WEXITED 1 && String.trim err = "" then
+            Error No_entry
           else Error (Other (String.trim err)))
 
 module Secret_service_store : KEYRING_STORE = struct
   let load ~service ~account =
     match
       run_secret_tool
-        [ "lookup"; "service"; service; "account"; account ]
+        [ "lookup"; "service"; service; "username"; account; "target"; "default" ]
         None
     with
     | Ok value ->
@@ -184,8 +186,10 @@ module Secret_service_store : KEYRING_STORE = struct
           "--label=" ^ service;
           "service";
           service;
-          "account";
+          "username";
           account;
+          "target";
+          "default";
         ]
         (Some value)
     with
@@ -193,14 +197,19 @@ module Secret_service_store : KEYRING_STORE = struct
     | Error e -> Error e
 
   let delete ~service ~account =
-    match
-      run_secret_tool
-        [ "clear"; "service"; service; "account"; account ]
-        None
-    with
-    | Ok _ -> Ok true
-    | Error No_entry -> Ok false
+    match load ~service ~account with
+    | Ok None -> Ok false
     | Error e -> Error e
+    | Ok (Some _) -> (
+        match
+          run_secret_tool
+            [ "clear"; "service"; service; "username"; account; "target";
+              "default" ]
+            None
+        with
+        | Ok _ -> Ok true
+        | Error No_entry -> Ok false
+        | Error e -> Error e)
 end
 
 let keyring_available () = find_secret_tool () <> None

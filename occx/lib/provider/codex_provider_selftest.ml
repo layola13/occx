@@ -12332,6 +12332,476 @@ let () =
      && transport_ok && FB.registry_count = 78);
 
 
+
+  (* --- round 25: aws/keyring/websocket/workload execution本体 --- *)
+  let module E = P.Codex_provider_aws_keyring_websocket_execution_semantics in
+  let module AW = P.Codex_provider_websocket_auth_workload_execution_semantics in
+  let module HH = P.Codex_provider_http_root_tls_execution_semantics in
+  let r25_home =
+    let dir =
+      Filename.temp_file "occx-r25" "" |> fun f ->
+      Sys.remove f;
+      f
+    in
+    Unix.mkdir dir 0o700;
+    Unix.mkdir (Filename.concat dir ".aws") 0o700;
+    dir
+  in
+  let r25_write path contents =
+    let oc = open_out_bin path in
+    output_string oc contents;
+    close_out oc
+  in
+  check "r25 aws discovery/loaders/sign/connector + keyring本体"
+    (r25_write
+       (Filename.concat r25_home ".aws/config")
+       "[profile work]\nregion = eu-west-1\n[default]\nregion = \
+        us-east-1\n[sso-session corp]\nsso_start_url = \
+        https://example.invalid\n[services x]\n";
+     r25_write
+       (Filename.concat r25_home ".aws/credentials")
+       "[work]\naws_access_key_id = AKIDWORK\naws_secret_access_key = \
+        secret-work\n[other]\nregion = ap-south-1\n";
+     let getenv = function
+       | "HOME" -> Some r25_home
+       | "AWS_PROFILE" -> Some "work"
+       | _ -> None
+     in
+     let discovery_ok =
+       match E.discover_aws_profiles ~getenv () with
+       | Ok profiles ->
+           List.map (fun p -> p.E.profile_name) profiles
+           = [ "work"; "default"; "other" ]
+           && (List.hd profiles).E.profile_region = Some "eu-west-1"
+       | Error _ -> false
+     in
+     let keys =
+       { E.keys_access_key_id = "AKIDEXAMPLE";
+         E.keys_secret_access_key =
+           "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
+         E.keys_session_token = Some "session-token" }
+     in
+     let config =
+       { E.config_profile = None;
+         E.config_region = Some " us-east-1 ";
+         E.config_service = " bedrock " }
+     in
+     let loader_ok =
+       match
+         E.aws_load_with_access_keys ~getenv
+           ~policy:HH.network_policy_unmanaged config keys
+       with
+       | Ok context ->
+           E.aws_context_region context = " us-east-1 "
+           && E.aws_context_service context = "bedrock"
+           && E.aws_access_keys_debug keys
+              = "AwsAccessKeys { access_key_id: \"<redacted>\", \
+                 secret_access_key: \"<redacted>\", session_token: \
+                 Some(\"<redacted>\") }"
+       | Error _ -> false
+     in
+     let empty_service_ok =
+       E.aws_load ~getenv ~policy:HH.network_policy_unmanaged
+         { config with E.config_service = "  " }
+       = Error E.Aws_empty_service
+       && E.aws_load_profile ~getenv ~policy:HH.network_policy_unmanaged
+            config
+          = Error E.Aws_missing_profile
+     in
+     let adapter_ok =
+       let provider =
+         E.aws_credentials_provider_adapter
+           ~policy:HH.network_policy_unmanaged
+           (fun () ->
+             Error (E.io_error "InvalidData" "credential export failed"))
+       in
+       match provider () with
+       | Error error ->
+           (not (E.aws_auth_error_is_retryable error))
+           && E.aws_credentials_provider_error error
+              = Some (E.io_error "InvalidData" "credential export failed")
+       | Ok _ -> false
+     in
+     let sign_ok =
+       match
+         E.aws_load_with_access_keys ~getenv
+           ~policy:HH.network_policy_unmanaged
+           { config with E.config_region = Some "us-east-1" }
+           keys
+       with
+       | Error _ -> false
+       | Ok context -> (
+           match
+             E.aws_sign_at context
+               { E.sign_method = "POST";
+                 E.sign_url =
+                   "https://bedrock-runtime.us-east-1.amazonaws.com/v1/responses?b=2&a=x%20y";
+                 E.sign_headers =
+                   [ ("content-type", HH.header_value "application/json");
+                     ("x-test", HH.header_value "a  b");
+                     ("x-test", HH.header_value "c") ];
+                 E.sign_body = "{}" }
+               ~epoch:1700000000.0
+           with
+           | Ok signed ->
+               HH.headers_get signed.E.signed_headers "authorization"
+               <> None
+               && HH.headers_get signed.E.signed_headers
+                    "x-amz-security-token"
+                  <> None
+               && signed.E.signed_url
+                  = "https://bedrock-runtime.us-east-1.amazonaws.com/v1/responses?b=2&a=x%20y"
+           | Error _ -> false)
+     in
+     let connector_ok =
+       let client =
+         E.aws_http_client_create ~send:(fun _ _ ->
+             Error (E.Connector_timeout "slow"))
+       in
+       let first =
+         E.aws_connector_for client ~connect_timeout:(Some 1.0)
+           ~read_timeout:None
+       in
+       let again =
+         E.aws_connector_for client ~connect_timeout:(Some 1.0)
+           ~read_timeout:None
+       in
+       let other =
+         E.aws_connector_for client ~connect_timeout:None
+           ~read_timeout:None
+       in
+       first.E.connector_id = again.E.connector_id
+       && first.E.connector_id <> other.E.connector_id
+       && first.E.connector_without_redirects
+       && E.aws_connector_call client first
+            { E.connector_method = "POST";
+              E.connector_url = "https://example.invalid/";
+              E.connector_headers = [];
+              E.connector_version = "HTTP/1.1";
+              E.connector_body = `Bytes "{}" }
+          = E.Connector_error ("timeout", "slow")
+     in
+     let keyring_ok =
+       let store = E.mock_keyring_store_create () in
+       let traces = ref [] in
+       let backend =
+         { E.entry_new = (fun ~service:_ ~account:_ -> Ok ());
+           E.entry_get_password =
+             (fun ~service:_ ~account:_ -> Error E.Keyring_no_entry);
+           E.entry_set_password =
+             (fun ~service:_ ~account:_ ~value:_ -> Ok ());
+           E.entry_delete_credential =
+             (fun ~service:_ ~account:_ -> Error E.Keyring_no_entry) }
+       in
+       E.keyring_load ~backend ~traces ~service:"Codex Auth"
+         ~account:"cli|x"
+       = Ok None
+       && !traces = [ "keyring.load start"; "keyring.load no entry" ]
+       && E.mock_save store ~account:"a" ~value:"v" = Ok ()
+       && E.mock_load store ~account:"a" = Ok (Some "v")
+       && E.mock_saved_value store "a" = Some "v"
+       && E.mock_delete store ~account:"a" = Ok true
+       && E.mock_load store ~account:"a" = Ok None
+       && E.credential_store_failure_reason
+            (E.credential_store_error_new (E.Keyring_ambiguous 2))
+          = Some "ambiguous"
+       && E.credential_store_error_source
+            (E.credential_store_error_new (E.Keyring_ambiguous 2))
+          = None
+       && E.keyring_classify
+            ~chain:[ E.Chain_secret_service "Locked" ]
+            (E.credential_store_error_new
+               (E.Keyring_platform_failure ("locked", None)))
+          = "WouldBlock"
+     in
+     let headless_ok =
+       let item password =
+         { E.item_locked = false; E.item_read = (fun () -> Ok password) }
+       in
+       E.secret_service_get_password
+         ~getenv:(fun _ -> None)
+         ~target:(Some "default")
+         ~entry_get_password:(fun () -> Ok "plain")
+         ~connect:(fun () -> Ok ())
+         ~search:(fun () -> Ok ([ item "one" ], [ item "two" ]))
+         ~legacy:(fun () -> Ok [])
+         ()
+       = Error (E.Keyring_ambiguous 2)
+       && E.secret_service_get_password
+            ~getenv:(fun _ -> None)
+            ~target:(Some "default")
+            ~entry_get_password:(fun () -> Ok "plain")
+            ~connect:(fun () -> Ok ())
+            ~search:(fun () -> Ok ([], []))
+            ~legacy:(fun () -> Ok [ "legacy" ])
+            ()
+          = Ok "legacy"
+       && E.secret_service_get_password
+            ~getenv:(fun name ->
+              if name = "DISPLAY" then Some ":0" else None)
+            ~target:(Some "default")
+            ~entry_get_password:(fun () -> Ok "plain")
+            ~connect:(fun () -> Error "must not connect")
+            ~search:(fun () -> Ok ([], []))
+            ~legacy:(fun () -> Ok [])
+            ()
+          = Ok "plain"
+     in
+     discovery_ok && loader_ok && empty_service_ok && adapter_ok
+     && sign_ok && connector_ok && keyring_ok && headless_ok);
+  check "r25 websocket connector/dialer/happy-eyeballs本体"
+    (let stored = ref [] in
+     let factory =
+       { E.factory_policy = HH.network_policy_unmanaged;
+         E.factory_resolve_route =
+           (fun _ -> Ok P.Codex_http_client.Direct);
+         E.factory_cookie_header =
+           (fun _ -> Some (HH.header_value "cf=1"));
+         E.factory_store_cookies =
+           (fun _ headers -> stored := headers :: !stored) }
+     in
+     let connector =
+       match
+         E.websocket_connector_new
+           ~build_tls:(fun () -> Ok "tls-config")
+           factory
+       with
+       | Ok connector -> E.websocket_connector_with_tcp_nodelay connector
+       | Error _ -> assert false
+     in
+     let seen_cookie = ref None in
+     let dial request _route =
+       seen_cookie :=
+         Option.map
+           (fun v -> v.HH.header_text)
+           (HH.headers_get request.E.ws_request_headers "cookie");
+       Error
+         (E.Ws_http
+            ( 403,
+              [ ("set-cookie", HH.header_value "__cflb=pin; Path=/") ] ))
+     in
+     let rejected_ok =
+       match
+         E.websocket_connect connector
+           { E.ws_request_uri = "wss://chatgpt.com/v1/responses";
+             E.ws_request_headers = [] }
+           ~dial
+       with
+       | Error (E.Ws_http (403, _)) ->
+           !seen_cookie = Some "cf=1" && List.length !stored = 1
+       | _ -> false
+     in
+     let loopback_ok =
+       E.is_loopback_destination "ws://127.0.0.1:8080/"
+       && E.is_loopback_destination "ws://[::1]/"
+       && E.is_loopback_destination "ws://localhost/"
+       && not (E.is_loopback_destination "ws://127.999.0.1/")
+       && not (E.is_loopback_destination "ws://example.com/")
+       &&
+       match
+         E.websocket_connect_loopback_direct connector
+           { E.ws_request_uri = "ws://example.com/";
+             E.ws_request_headers = [] }
+           ~dial:(fun _ -> assert false)
+       with
+       | Error (E.Ws_io error) ->
+           error.E.io_kind = "PermissionDenied"
+           && error.E.io_message
+              = "direct WebSocket connections require a loopback \
+                 destination"
+       | _ -> false
+     in
+     let proxy_ok =
+       match E.proxy_endpoint_parse "https://user:pass@proxy.example" with
+       | Ok endpoint ->
+           endpoint.E.proxy_tls && endpoint.E.proxy_port = 443
+           && E.proxy_endpoint_authority endpoint = "proxy.example:443"
+           && E.websocket_error_display E.Ws_url_invalid_proxy_config
+              = "Invalid proxy configuration: <redacted>"
+       | Error _ -> false
+     in
+     let controller = HH.network_policy_controller_new () in
+     ignore
+       (HH.controller_publish controller 0L HH.Destination_unrestricted);
+     let policy = HH.controller_policy controller in
+     let permit =
+       match
+         HH.network_policy_acquire policy
+           (Option.get (HH.parse_url "wss://example.com/"))
+       with
+       | Ok permit -> permit
+       | Error _ -> assert false
+     in
+     let inner =
+       { E.inner_read = (fun () -> Ok (Some (E.Ws_text "hi")));
+         E.inner_write = (fun _ -> Ok ());
+         E.inner_flush = (fun () -> Ok ());
+         E.inner_close = (fun () -> Ok ()) }
+     in
+     let connection = E.websocket_connection_new inner permit in
+     let poll_ok =
+       E.websocket_poll_next connection = Ok (Some (E.Ws_text "hi"))
+       && E.websocket_start_send connection (E.Ws_text "yo") = Ok ()
+     in
+     HH.controller_unavailable controller 0L;
+     let revoked_ok =
+       (match E.websocket_poll_next connection with
+        | Error (E.Ws_io_policy_denied HH.Denied_revoked) -> true
+        | _ -> false)
+       && E.websocket_poll_next connection = Ok None
+       && E.network_policy_denial
+            (E.Ws_io_policy_denied HH.Denied_revoked)
+          = Some HH.Denied_revoked
+     in
+     let happy_ok =
+       let listen = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+       Unix.setsockopt listen Unix.SO_REUSEADDR true;
+       Unix.bind listen
+         (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+       Unix.listen listen 4;
+       let port =
+         match Unix.getsockname listen with
+         | Unix.ADDR_INET (_, port) -> port
+         | _ -> assert false
+       in
+       let result =
+         E.connect_loopback_tcp ~host:"127.0.0.1" ~port
+           E.Tcp_nodelay_enabled
+       in
+       let ok =
+         match result with
+         | Ok fd ->
+             Unix.close fd;
+             true
+         | Error _ -> false
+       in
+       Unix.close listen;
+       ok
+       && E.loopback_addresses
+            [ Unix.ADDR_INET (Unix.inet_addr_of_string "8.8.8.8", 443) ]
+          = Error
+              (E.io_error "PermissionDenied"
+                 "direct WebSocket connections must resolve to a \
+                  loopback address")
+     in
+     rejected_ok && loopback_ok && proxy_ok && poll_ok && revoked_ok
+     && happy_ok && E.registry_count = 73);
+  check "r25 websocket-auth + workload exchange/grant本体"
+    (let secret = String.make 40 's' in
+     let secret_path = Filename.concat r25_home "ws-secret" in
+     r25_write secret_path ("  " ^ secret ^ "\n");
+     let args =
+       { AW.args_mode = Some AW.Signed_bearer_token;
+         AW.args_token_file = None;
+         AW.args_token_sha256 = None;
+         AW.args_shared_secret_file = Some secret_path;
+         AW.args_issuer = Some " issuer ";
+         AW.args_audience = Some " audience ";
+         AW.args_max_clock_skew_seconds = None }
+     in
+     let policy =
+       match AW.websocket_auth_try_into_settings args with
+       | Ok settings -> (
+           match AW.policy_from_settings settings with
+           | Ok policy -> policy
+           | Error _ -> assert false)
+       | Error _ -> assert false
+     in
+     let b64 = P.Codex_encoding_utilities.base64url_encode in
+     let jwt =
+       let header = b64 "{\"alg\":\"HS256\",\"typ\":\"JWT\"}" in
+       let payload =
+         b64
+           "{\"exp\":2000,\"nbf\":900,\"iss\":\"issuer\",\"aud\":[\"other\",\"audience\"]}"
+       in
+       let signature =
+         b64
+           (P.Codex_bedrock.hmac_sha256 ~key:secret
+              (header ^ "." ^ payload))
+       in
+       header ^ "." ^ payload ^ "." ^ signature
+     in
+     let auth_ok =
+       AW.authorize_upgrade ~now:1000L
+         [ ("authorization", HH.header_value ("Bearer " ^ jwt)) ]
+         policy
+       = Ok ()
+       && AW.authorize_upgrade ~now:3000L
+            [ ("authorization", HH.header_value ("Bearer " ^ jwt)) ]
+            policy
+          = Error (AW.unauthorized "expired websocket jwt")
+       && AW.is_unauthenticated_non_loopback_listener
+            ~bind_ip:"0.0.0.0" { AW.policy_mode = None }
+       && not
+            (AW.is_unauthenticated_non_loopback_listener
+               ~bind_ip:"127.0.0.1" { AW.policy_mode = None })
+     in
+     let assertion_path = Filename.concat r25_home "assertion" in
+     r25_write assertion_path "\xc2\xa0assertion-token\xc2\xa0";
+     let assertion_ok =
+       AW.read_assertion assertion_path = Ok "assertion-token"
+       && AW.validate_assertion "\xff\xfe"
+          = Error P.Codex_workload_identity.Invalid_assertion
+     in
+     let config =
+       match
+         AW.workload_config_create ~federation_rule_id:" rule "
+           ~assertion_source:(AW.Assertion_file assertion_path)
+           ~workload_identity_context:None
+       with
+       | Ok config -> config
+       | Error _ -> assert false
+     in
+     let responses =
+       ref
+         [ { P.Codex_transport.status = 200;
+             P.Codex_transport.headers = [];
+             P.Codex_transport.body =
+               "{\"access_token\":\"tok\",\"expires_in\":600,\"issued_token_type\":\"urn:ietf:params:oauth:token-type:access_token\",\"token_type\":\"Bearer\",\"scope\":\"s\",\"chatgpt_account_id\":\"acct\",\"chatgpt_account_user_id\":\"au\",\"user_id\":\"u\"}" };
+           { P.Codex_transport.status = 503;
+             P.Codex_transport.headers = [];
+             P.Codex_transport.body = "" } ]
+     in
+     let send _request =
+       match !responses with
+       | response :: rest ->
+           responses := rest;
+           Ok response
+       | [] -> Error "no response queued"
+     in
+     let now = ref 1000.0 in
+     let exchange =
+       match
+         AW.workload_exchange_create ~config
+           ~token_url:"http://127.0.0.1:9/token"
+           ~policy:HH.network_policy_unmanaged ~send
+           ~now:(fun () -> !now) ()
+       with
+       | Ok exchange -> exchange
+       | Error _ -> assert false
+     in
+     let exchange_ok =
+       match AW.exchange_resolve exchange with
+       | Ok token ->
+           token.P.Codex_workload_identity.version = 1
+           && AW.exchange_resolve exchange = Ok token
+           &&
+           (now := 1000.0 +. 500.0;
+            match AW.exchange_resolve exchange with
+            | Ok retained ->
+                retained.P.Codex_workload_identity.version = 1
+            | Error _ -> false)
+       | Error _ -> false
+     in
+     let duplicate_ok =
+       AW.decode_object ~known_fields:[ "typ" ]
+         "{\"typ\":\"a\",\"typ\":\"b\"}"
+       = Error P.Codex_workload_identity.Invalid_exchange_response
+       && AW.urls_equal "https://EXAMPLE.com:443" "https://example.com/"
+     in
+     auth_ok && assertion_ok && exchange_ok && duplicate_ok
+     && AW.registry_count = 48);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -29,7 +29,34 @@ module Statsig_cloud = Codex_statsig_cloud_config_webrtc
 
 let starts_with = Analytics_events.starts_with
 let contains_sub = Analytics_events.contains_sub
-let trim = String.trim
+(* Rust str::trim: Unicode White_Space, not just ASCII. *)
+let trim text =
+  let is_space = function
+    | 0x09 | 0x0a | 0x0b | 0x0c | 0x0d | 0x20 | 0x85 | 0xa0 | 0x1680
+    | 0x2000 | 0x2001 | 0x2002 | 0x2003 | 0x2004 | 0x2005 | 0x2006
+    | 0x2007 | 0x2008 | 0x2009 | 0x200a | 0x2028 | 0x2029 | 0x202f
+    | 0x205f | 0x3000 ->
+        true
+    | _ -> false
+  in
+  let n = String.length text in
+  let rec lead i =
+    if i >= n then i
+    else
+      match U.utf8_decode_at text i with
+      | Some cp, len when is_space cp -> lead (i + len)
+      | _ -> i
+  in
+  let start = lead 0 in
+  let rec scan i last =
+    if i >= n then last
+    else
+      match U.utf8_decode_at text i with
+      | Some cp, len -> scan (i + len) (if is_space cp then last else i + len)
+      | None, len -> scan (i + len) (i + len)
+  in
+  let stop = scan start start in
+  if stop <= start then "" else String.sub text start (stop - start)
 
 let ends_with s suffix =
   let n = String.length s and m = String.length suffix in
@@ -1037,7 +1064,16 @@ let ws_auth_mode_debug = function
 (* is_unauthenticated_non_loopback_listener: bind IP loopback
    test only (127.0.0.0/8, ::1); hostnames never reach here. *)
 let ip_is_loopback ip =
-  ip = "::1" || starts_with ip "127."
+  ip = "::1"
+  || (match String.split_on_char '.' ip with
+      | [ "127"; a; b; c ] ->
+          List.for_all
+            (fun part ->
+              match int_of_string_opt part with
+              | Some n -> n >= 0 && n <= 255
+              | None -> false)
+            [ a; b; c ]
+      | _ -> false)
 
 let ws_auth_is_unauthenticated_non_loopback ~bind_ip policy =
   (not (ip_is_loopback bind_ip)) && policy.wsap_mode = None

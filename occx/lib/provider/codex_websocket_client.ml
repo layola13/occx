@@ -199,6 +199,11 @@ let handshake conn (u : H.url_parts) ~headers =
   Buffer.add_string buf "\r\n";
   List.iter
     (fun (name, value) ->
+      if
+        String.exists
+          (fun c -> c = '\r' || c = '\n' || (c < '\x20' && c <> '\t'))
+          (name ^ value)
+      then raise Eof;
       let lname = lower name in
       if
         not
@@ -376,11 +381,23 @@ let close conn =
 
 type frame = { fin : bool; opcode : int; payload : string }
 
+exception Protocol_error of int
+
 let read_frame conn =
   let head = read_exact conn 2 in
   let fin = Char.code head.[0] land 0x80 <> 0 in
+  let rsv = Char.code head.[0] land 0x70 in
   let opcode = Char.code head.[0] land 0x0f in
   let masked = Char.code head.[1] land 0x80 <> 0 in
+  (* tungstenite protocol checks: no RSV bits without an
+     extension, server frames are never masked, control frames
+     are never fragmented and carry at most 125 bytes, and
+     reserved opcodes are protocol errors *)
+  if rsv <> 0 then raise (Protocol_error 1002);
+  if masked then raise (Protocol_error 1002);
+  if not (List.mem opcode [ 0; 1; 2; 8; 9; 10 ]) then
+    raise (Protocol_error 1002);
+  if opcode >= 8 && not fin then raise (Protocol_error 1002);
   let len0 = Char.code head.[1] land 0x7f in
   let len =
     if len0 < 126 then len0
@@ -395,6 +412,7 @@ let read_frame conn =
         ext;
       !value
   in
+  if opcode >= 8 && len > 125 then raise (Protocol_error 1002);
   if len > max_message_bytes then raise Eof;
   let mask = if masked then read_exact conn 4 else "" in
   let payload = read_exact conn len in
@@ -411,6 +429,11 @@ let read_frame conn =
 (* Next complete message; ping is answered, pong skipped,
    close reported with its code (1005 when absent). *)
 let recv_message conn =
+  let valid_close_code code =
+    (code >= 1000 && code <= 1014
+     && not (List.mem code [ 1004; 1005; 1006 ]))
+    || (code >= 3000 && code <= 4999)
+  in
   let rec assemble opcode acc size =
     let frame = read_frame conn in
     match frame.opcode with
@@ -420,15 +443,31 @@ let recv_message conn =
         assemble opcode acc size
     | 10 -> assemble opcode acc size
     | 8 ->
+        let payload_len = String.length frame.payload in
+        if payload_len = 1 then raise (Protocol_error 1002);
         let code =
-          if String.length frame.payload >= 2 then
+          if payload_len >= 2 then
             (Char.code frame.payload.[0] lsl 8)
             lor Char.code frame.payload.[1]
           else 1005
         in
+        if payload_len >= 2 && not (valid_close_code code) then
+          raise (Protocol_error 1002);
+        if
+          payload_len > 2
+          && not
+               (U.utf8_is_valid
+                  (String.sub frame.payload 2 (payload_len - 2)))
+        then raise (Protocol_error 1007);
         conn.closed <- Some code;
         Closed code
     | 0 | 1 | 2 ->
+        (* a continuation needs an open fragment; a new data
+           frame may not interrupt one *)
+        if frame.opcode = 0 && opcode = 0 then
+          raise (Protocol_error 1002);
+        if frame.opcode <> 0 && opcode <> 0 then
+          raise (Protocol_error 1002);
         let opcode = if frame.opcode = 0 then opcode else frame.opcode in
         let size = size + String.length frame.payload in
         if size > max_message_bytes then Too_large
@@ -436,12 +475,18 @@ let recv_message conn =
           let payload =
             String.concat "" (List.rev (frame.payload :: acc))
           in
-          if opcode = 2 then Binary payload else Text payload
+          if opcode = 2 then Binary payload
+          else if U.utf8_is_valid payload then Text payload
+          else raise (Protocol_error 1007)
         else assemble opcode (frame.payload :: acc) size
-    | _ -> assemble opcode acc size
+    | _ -> raise (Protocol_error 1002)
   in
-  try assemble 1 [] 0
-  with Eof ->
-    let code = Option.value conn.closed ~default:1006 in
-    conn.closed <- Some code;
-    Closed code
+  try assemble 0 [] 0
+  with
+  | Protocol_error code ->
+      conn.closed <- Some code;
+      Closed code
+  | Eof ->
+      let code = Option.value conn.closed ~default:1006 in
+      conn.closed <- Some code;
+      Closed code

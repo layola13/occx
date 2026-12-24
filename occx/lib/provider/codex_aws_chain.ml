@@ -73,7 +73,7 @@ let keys_of_json j =
 
 let imds_base getenv =
   Option.value (env_nonempty getenv "AWS_EC2_METADATA_SERVICE_ENDPOINT")
-    ~default:"http://169.254.170.2"
+    ~default:"http://169.254.169.254"
 
 let imds_disabled getenv =
   match env_nonempty getenv "AWS_EC2_METADATA_DISABLED" with
@@ -456,18 +456,31 @@ let sso_role_credentials ~send ~sso_region ~access_token ~account_id ~role_name 
 let credential_process_credentials command =
   try
     let ic = Unix.open_process_in command in
-    let text =
-      Fun.protect
-        ~finally:(fun () -> ignore (Unix.close_process_in ic))
-        (fun () ->
-          let buf = Buffer.create 1024 in
-          (try
-             while true do
-               Buffer.add_channel buf ic 4096
-             done
-           with End_of_file -> ());
-          Buffer.contents buf)
-    in
+    let buf = Buffer.create 1024 in
+    (try
+       while true do
+         Buffer.add_channel buf ic 4096
+       done
+     with End_of_file -> ());
+    let text = Buffer.contents buf in
+    (match Unix.close_process_in ic with
+     | Unix.WEXITED 0 -> ()
+     | Unix.WEXITED code ->
+         raise
+           (Failure
+              (Printf.sprintf "credential_process exited with status %d"
+                 code))
+     | Unix.WSIGNALED signal ->
+         raise
+           (Failure
+              (Printf.sprintf "credential_process killed by signal %d"
+                 signal))
+     | Unix.WSTOPPED signal ->
+         raise
+           (Failure
+              (Printf.sprintf "credential_process stopped by signal %d"
+                 signal)));
+    let text = text in
     match J.of_string text with
     | Ok j -> (
         match keys_of_json j with
@@ -479,14 +492,15 @@ let credential_process_credentials command =
 (* ---------- profile chain resolution ---------- *)
 
 let profile_section getenv profile =
-  let dir = B.aws_home_dir getenv in
-  let credentials = B.parse_ini_file (Filename.concat dir "credentials") in
-  let config = B.parse_ini_file (Filename.concat dir "config") in
+  let credentials = B.parse_ini_file (B.aws_credentials_file getenv) in
+  let config = B.parse_ini_file (B.aws_config_file getenv) in
   let from_credentials = List.assoc_opt profile credentials in
   let from_config =
     match List.assoc_opt ("profile " ^ profile) config with
     | Some _ as v -> v
-    | None -> List.assoc_opt profile config
+    | None ->
+        if profile = "default" then List.assoc_opt "default" config
+        else None
   in
   match (from_credentials, from_config) with
   | None, None -> None
