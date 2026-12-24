@@ -63,7 +63,7 @@ let () =
      | Error _ -> false);
   check "a_remote_device_authorization_url_requires_https"
     (List.for_all
-       (fun (url, valid) ->
+       (fun (url, expected) ->
          let config =
            gateway_provider
              (Printf.sprintf
@@ -71,10 +71,25 @@ let () =
                  'header', name = 'x-gateway-auth' }"
                 url)
          in
-         Result.is_ok (P.validate config) = valid)
+         P.validate config = expected)
        [
-         ("https://login.example.test/devicecode", true);
-         ("http://login.example.test/devicecode", false);
+         ("https://login.example.test/devicecode", Ok ());
+         ( "http://login.example.test/devicecode",
+           Error
+             "gateway_oauth.device_authorization_url must use HTTPS (or \
+              loopback HTTP), without userinfo or a fragment" );
+         ("http://localhost:8080/devicecode", Ok ());
+         ("http://127.0.0.1/devicecode", Ok ());
+         ( "https://user@login.example.test/devicecode",
+           Error
+             "gateway_oauth.device_authorization_url must use HTTPS (or \
+              loopback HTTP), without userinfo or a fragment" );
+         ( "https://login.example.test/devicecode#frag",
+           Error
+             "gateway_oauth.device_authorization_url must use HTTPS (or \
+              loopback HTTP), without userinfo or a fragment" );
+         ( "not a url",
+           Error "invalid gateway_oauth.device_authorization_url URL" );
        ]);
   check "rejects_unsafe_endpoints_and_delivery_collisions"
     (let valid =
@@ -201,7 +216,11 @@ let () =
             usage_url = Some "https://usage.example.test/v1/usage/me";
           }
       with
-     | Error e -> contains e "Set usage_url"
+     | Error e ->
+         e
+         = "Codex would send gateway credentials to another origin. Set \
+            usage_url to a URL with the same scheme, host, and port as \
+            base_url, or remove usage_url."
      | Ok () -> false)
      &&
      let custom =
@@ -225,7 +244,10 @@ let () =
            usage_url = Some "http://usage.example.test/insecure";
          }
      with
-     | Error e -> contains e "usage_url must use HTTPS"
+     | Error e ->
+         e
+         = "usage_url must use HTTPS (or loopback HTTP), without userinfo \
+            or a fragment"
      | Ok () -> false);
   check "usage_url_rejects_builtin_providers"
     (List.for_all
@@ -238,7 +260,7 @@ let () =
                usage_url = Some "https://gateway.example.test/v1/usage/me";
              }
          with
-         | Error e -> contains e "requires a custom provider"
+         | Error e -> e = "usage_url requires a custom provider"
          | Ok () -> false)
        [
          P.create_openai_provider ~version:"0" None;
@@ -400,7 +422,13 @@ let () =
           \"https://api.openai.com/v1\"\nenv_key = \
           \"OPENAI_API_KEY\"\nwire_api = \"chat\""
      with
-    | Error e -> contains e P.chat_wire_api_removed_error
+    | Error e ->
+        e = P.chat_wire_api_removed_error
+        && e
+           = "`wire_api = \"chat\"` is no longer supported.\nHow to \
+              fix: set `wire_api = \"responses\"` in your provider \
+              config.\nMore info: \
+              https://github.com/openai/codex/discussions/7782"
     | Ok _ -> false);
   check "test_deserialize_websocket_connect_timeout"
     ((provider_ok

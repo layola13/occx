@@ -1109,8 +1109,11 @@ let () =
      in
      match C.service_load_startup_with_timeout service with
      | Error e ->
-         e.C.code = C.Timeout
-         && contains e.C.message "timed out waiting for cloud config bundle"
+         e.C.code = C.Timeout && e.C.status_code = None
+         && e.C.message
+            = Printf.sprintf
+                "timed out waiting for cloud config bundle after %ds"
+                C.cloud_config_bundle_timeout_secs
      | Ok _ -> false);
   check "get_bundle_retries_until_success"
     (let home = temp_home () in
@@ -1118,9 +1121,7 @@ let () =
        eligible_service home [ retryable None; Ok test_bundle ]
      in
      C.service_load_startup service = Ok (Some test_bundle)
-     && !requests = 2 && List.length !sleeps = 1
-     && List.for_all (fun ms -> ms >= 180 && ms <= 220) !sleeps
-     && cache_file_exists home);
+     && !requests = 2 && !sleeps = [ 200 ] && cache_file_exists home);
   check "get_bundle_recovers_after_unauthorized_reload"
     (let home = temp_home () in
      let service, requests, recovers, _, _ =

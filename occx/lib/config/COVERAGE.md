@@ -5824,3 +5824,69 @@ unregistered, 0 blocked.  Long tail, honestly: async transport /
 OAuth session manager / production-loader timing stay with their
 owning tracks (decision semantics pinned through injected
 surfaces); root consumption of some surfaces stays cli/root.
+
+## Completeness deepening round 14 (2026-12-25)
+
+Registry unchanged: 640/640 (upstream 147, requirements 160,
+loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  No new file needed.
+
+34 shallow pins deepened from contains/is_ok/<>None/range
+assertions to exact upstream assertion semantics: misc 10
+(storage unknown-field exact per key, webmcp non-boolean exact
+per type, hook onFailure exact unknown-variant for command and
+mcp_tool plus case-sensitive Block and non-string rejection with
+continue/block acceptance, pet_anchor/notification_condition
+exact unknown-variant plus non-string/bool/theme type rejection,
+thread_unload_delay exact message for -1/1.5/"60"/true with 0
+accepted, forced workspace list/single/comma exact errors with
+comma-in-list-element accepted, gcp credential_file exact error
+path + message), requirements 9 (empty reviewers exact
+constraint message, regex cannot-wrap exact full parse error,
+matchers-outside-identity exact, matcher unknown-field exact in
+both positions with exact decoded identity, exec-policy
+missing/allow/empty exact composed messages, allow_local exact
+validate + composed layer errors, marketplace unknown-field
+exact validate + composed layer errors), model-provider 5
+(device_authorization_url exact HTTPS/loopback/userinfo/
+fragment/invalid-URL outcomes incl. localhost and 127.0.0.1
+acceptance, usage_url exact origin and HTTPS errors, builtin
+usage_url exact rejection, chat wire_api exact full message),
+upstream 3 (tools web_search string/integer exact type errors,
+agents alias exact serialized form, max_conversation_width exact
+decode error plus boundary/type matrix), loader 5 (disabled
+project layer exact disabled_reason wording for unknown and
+untrusted decisions: alias trust, invalid project config,
+no-config project layer, forged worktree, malformed untrusted
+worktree), cloud 2 (bundle timeout exact message with seconds
+and no status, retry sleep exact [200]ms at unit jitter).
+
+Production fixes from the deepened pins:
+- decode_tui_config silently defaulted wrong-typed fields:
+  pet_anchor/notification_condition non-strings, all bool fields
+  (animations, show_tooltips, vim_mode_default, etc.),
+  theme/pet non-strings, and max_conversation_width below 20 /
+  negative / above u16 / float / string were accepted, where
+  upstream Tui serde (types.rs) and
+  deserialize_max_conversation_width (Option<u16>, >= 20) reject
+  them; they now error exactly.
+- forced_chatgpt_workspaces comma-string error was truncated;
+  it now carries upstream's full guidance message with the TOML
+  list example, matching config_toml.rs and the typed decoder.
+
+ococ overlap registration (registration only, no linking): the
+deepened surfaces (tui field typing, forced workspace guidance,
+disabled_reason wording, endpoint URL policy) have no verified
+ococ counterpart beyond topic-only overlaps registered in
+earlier rounds; no reuse was available this round.
+
+Build + tests green (TMPDIR in workspace, dune build -j 2,
+separate build dir; toolchain restored offline from cache after
+disappearing mid-round): config_test 241, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160, loader
+92/92, misc 135/135, cloud 59/59, model-provider 47/47.
+Remaining: 0 unregistered, 0 blocked.  Long tail, honestly:
+async transport / OAuth session manager / production-loader
+timing stay with their owning tracks (decision semantics pinned
+through injected surfaces); root consumption of some surfaces
+stays cli/root.

@@ -603,8 +603,7 @@ let () =
           Typed.constrained_view_of (parse "allowed_approvals_reviewers = []\n")
         with
        | Error e ->
-           contains e "allowed_approvals_reviewers"
-           && contains e "empty"
+           e = "field `allowed_approvals_reviewers` cannot be empty"
        | Ok _ -> false)
     && (match
           compose [ layer "a" "allowed_approvals_reviewers = []\n" ]
@@ -1832,7 +1831,12 @@ let () =
        Mcp.validate_value_matcher
          (Mcp.Regex { expression = "(?x)mcp # trailing comment" })
      with
-     | Error e -> contains e "cannot be used for full-value matching"
+     | Error e ->
+         e
+         = "regex `(?x)mcp # trailing comment` cannot be used for \
+            full-value matching: regex parse error:\n    \
+            \\A(?:(?x)mcp # trailing comment)\\z\n      ^\nerror: \
+            unclosed group"
      | Ok () -> false);
   check "legacy_command_identity_keeps_ignoring_arguments"
     (match identity "[identity]\ncommand = 'company-cli'\n" with
@@ -1865,7 +1869,7 @@ let () =
     (List.for_all
        (fun contents ->
          match identity contents with
-         | Error e -> contains e "missing field `identity`"
+         | Error e -> e = "missing field `identity`"
          | Ok _ -> false)
        [
          "command = 'company-cli'\n";
@@ -1874,20 +1878,21 @@ let () =
        ]);
   check "matcher_identity_rejects_unknown_fields"
     (List.for_all
-       (fun contents ->
-         match identity contents with
-         | Error e -> contains e "unknown field `unknown`"
-         | Ok _ -> false)
+       (fun (contents, expected) -> identity contents = Error expected)
        [
-         "[identity]\nunknown = 'value'\n\
-          command = { executable = 'company-cli', args = [] }\n";
-         "[identity]\ncommand = { executable = 'company-cli', args = [], \
-          unknown = 'value' }\n";
+         ( "[identity]\nunknown = 'value'\n\
+            command = { executable = 'company-cli', args = [] }\n",
+           "unknown field `unknown` in mcp identity" );
+         ( "[identity]\ncommand = { executable = 'company-cli', args = [], \
+            unknown = 'value' }\n",
+           "unknown field `unknown` in identity.command" );
        ]
-     && Result.is_ok
-          (identity
-             "[identity]\ncommand = { executable = 'company-cli', \
-              args = [] }\n"));
+     && identity
+          "[identity]\ncommand = { executable = 'company-cli', \
+           args = [] }\n"
+        = Ok
+            (Typed.Matcher_command
+               { executable = "company-cli"; args = [] }));
   check "identity_requirement_keeps_ignoring_unrelated_sibling_fields"
     (identity "unrelated = 'ignored'\n[identity]\ncommand = 'company-cli'\n"
      = Ok (Typed.Legacy_command "company-cli"))
@@ -2002,8 +2007,9 @@ let () =
          "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }] }]\n"
      with
      | Error e ->
-         contains e
-           "rules prefix_rule at index 0 is missing a decision"
+         e
+         = "invalid rules in requirements (set by <unspecified>): rules \
+            prefix_rule at index 0 is missing a decision"
      | Ok _ -> false);
   check "allow_decision_is_rejected"
     (match
@@ -2012,15 +2018,19 @@ let () =
           decision = 'allow' }]\n"
      with
     | Error e ->
-        contains e
-          "rules prefix_rule at index 0 has decision 'allow', which is \
-           not permitted in requirements.toml: Codex merges these rules \
+        e
+        = "invalid rules in requirements (set by <unspecified>): rules \
+           prefix_rule at index 0 has decision 'allow', which is not \
+           permitted in requirements.toml: Codex merges these rules \
            with other config and uses the most restrictive result (use \
            'prompt', 'prompt-user', or 'forbidden')"
     | Ok _ -> false);
   check "empty_prefix_rules_is_rejected"
     (match exec_rules "[rules]\nprefix_rules = []\n" with
-     | Error e -> contains e "rules prefix_rules cannot be empty"
+     | Error e ->
+         e
+         = "invalid rules in requirements (set by <unspecified>): rules \
+            prefix_rules cannot be empty"
      | Ok _ -> false)
 
 (* ---------- requirements_layers/policy_tests ---------- *)
@@ -2871,10 +2881,15 @@ let () =
        [ ("", None, true); ("allow_local = true\n", Some true, true);
          ("allow_local = false\n", Some false, false) ]);
   check "allow_local_rejects_non_boolean_requirements"
-    (composed_err_contains
-       [ named_layer "invalid" "Invalid" "allow_local = \"false\"\n" ]
-       "allow_local"
-    && invalid_contains "allow_local = 'yes'\n" "allow_local");
+    (Typed.validate_requirements_toml (parse "allow_local = 'yes'\n")
+     = Error "invalid type for `allow_local`, expected a boolean"
+    && Typed.validate_requirements_toml (parse "allow_local = 1\n")
+       = Error "invalid type for `allow_local`, expected a boolean"
+    && composed_err_contains
+         [ named_layer "invalid" "Invalid" "allow_local = \"false\"\n" ]
+         "failed to parse requirements layer enterprise-managed \
+          requirements Invalid (invalid): allow_local: invalid type: \
+          string, expected a boolean");
 
   check "cloud_auth_requirements_do_not_override_local_or_discard_other_policy"
     (let local =
@@ -3533,13 +3548,16 @@ let () =
         [marketplaces.allowed_sources.invalid]\nsource = 'git'\n\
         url = 'https://github.com/example/plugins.git'\nreff = 'main'\n"
      in
-     invalid_contains bad "unknown field `reff`"
+     Typed.validate_requirements_toml (parse bad)
+     = Error "unknown field `reff` in marketplaces.allowed_sources"
      && composed_err_contains
           [ named_layer "req_bad" "Bad marketplace layer" bad ]
           "Bad marketplace layer (req_bad)"
      && composed_err_contains
           [ named_layer "req_bad" "Bad marketplace layer" bad ]
-          "unknown field `reff`"
+          "failed to parse requirements layer enterprise-managed \
+           requirements Bad marketplace layer (req_bad): unknown field \
+           `reff`"
      && valid
           "[marketplaces]\nrestrict_to_allowed_sources = true\n\
            [marketplaces.allowed_sources.ok]\nsource = 'git'\n\

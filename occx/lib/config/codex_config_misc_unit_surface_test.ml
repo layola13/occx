@@ -533,7 +533,8 @@ let () =
            Typed.validate_requirements_toml
              (parse ("[application.storage]\n" ^ key ^ " = 'ignored'\n"))
          with
-         | Error e -> contains e ("unknown field `" ^ key ^ "`")
+         | Error e ->
+             e = "unknown field `" ^ key ^ "` in application.storage"
          | Ok () -> false)
        [ "default_project_parrent"; "projectless_workspace_rot" ]);
 
@@ -759,7 +760,10 @@ let () =
            Typed.validate_requirements_toml
              (parse ("[browser_use]\nallow_webmcp = " ^ value ^ "\n"))
          with
-         | Error e -> contains e "allow_webmcp"
+         | Error e ->
+             e
+             = "invalid type for `browser_use.allow_webmcp`, expected a \
+                boolean"
          | Ok () -> false)
        [ "\"true\""; "1"; "[]" ]
      && valid "[browser_use]\nallow_webmcp = true\n"
@@ -1483,22 +1487,30 @@ let () =
      | _ -> false);
   check "hook_failure_policy_rejects_unknown_values"
     (List.for_all
-       (fun handler ->
-         Result.is_error
-           (Surface.validate_hook_events
-              (parse
-                 ("[[PreToolUse]]\n[[PreToolUse.hooks]]\n" ^ handler))))
+       (fun (handler, expected) ->
+         Surface.validate_hook_events
+           (parse ("[[PreToolUse]]\n[[PreToolUse.hooks]]\n" ^ handler))
+         = Error expected)
        [
-         "type = 'command'\ncommand = 'echo hello'\nonFailure = 'deny'\n";
-         "type = 'mcp_tool'\nserver = 'scanner'\ntool = 'check'\n\
-          onFailure = 'deny'\n";
+         ( "type = 'command'\ncommand = 'echo hello'\nonFailure = 'deny'\n",
+           "unknown variant `deny`" );
+         ( "type = 'mcp_tool'\nserver = 'scanner'\ntool = 'check'\n\
+            onFailure = 'deny'\n",
+           "unknown variant `deny`" );
+         ( "type = 'command'\ncommand = 'echo hello'\nonFailure = 'Block'\n",
+           "unknown variant `Block`" );
+         ( "type = 'command'\ncommand = 'echo hello'\nonFailure = true\n",
+           "invalid type for key `onFailure`" );
        ]
-     && Result.is_ok
-          (Surface.validate_hook_events
-             (parse
-                "[[PreToolUse]]\n[[PreToolUse.hooks]]\n\
-                 type = 'command'\ncommand = 'echo hello'\n\
-                 onFailure = 'block'\n")))
+     && List.for_all
+          (fun policy ->
+            Surface.validate_hook_events
+              (parse
+                 ("[[PreToolUse]]\n[[PreToolUse.hooks]]\n\
+                   type = 'command'\ncommand = 'echo hello'\n\
+                   onFailure = '" ^ policy ^ "'\n"))
+            = Ok ())
+          [ "continue"; "block" ])
 
 (* ---------- skills ---------- *)
 
@@ -1751,13 +1763,20 @@ let () =
   
 
   check "tui_pet_anchor_rejects_unknown_value"
-    (match
+    ((match
        Surface.decode_tui_config (parse "[tui]\npet_anchor = 'bottom'\n")
      with
      | Error e ->
-         contains e "unknown variant `bottom`"
-         && contains e "composer" && contains e "screen-bottom"
-     | Ok _ -> false);
+         e
+         = "unknown variant `bottom`, expected `composer` or \
+            `screen-bottom`"
+     | Ok _ -> false)
+    && Surface.decode_tui_config (parse "[tui]\npet_anchor = 1\n")
+       = Error "invalid type for `pet_anchor`, expected a string"
+    && Surface.decode_tui_config (parse "[tui]\nanimations = 'yes'\n")
+       = Error "invalid type for `animations`, expected a boolean"
+    && Surface.decode_tui_config (parse "[tui]\ntheme = 1\n")
+       = Error "invalid type for `theme`, expected a string");
 
   check "empty_tui_table_uses_config_defaults"
     (match tui_view "[tui]\n" with
@@ -1816,9 +1835,13 @@ let () =
           (parse "[tui]\nnotification_condition = 'background'\n")
       with
      | Error e ->
-         contains e "unknown variant `background`"
-         && contains e "unfocused" && contains e "always"
+         e
+         = "unknown variant `background`, expected `unfocused` or `always`"
      | Ok _ -> false)
+    && Surface.decode_tui_config
+         (parse "[tui]\nnotification_condition = 1\n")
+       = Error
+           "invalid type for `notification_condition`, expected a string"
     && tui_view "[tui]\nnotification_condition = 'never'\n" = None
     && (match tui_view "[tui]\nnotification_condition = 'always'\n" with
        | Some view -> view.Surface.notification_condition = "always"
@@ -2128,13 +2151,17 @@ let () =
            Surface.validate_thread_unload_delay
              (parse ("thread_unload_delay_secs = " ^ value ^ "\n"))
          with
-         | Error e -> contains e "thread_unload_delay_secs"
+         | Error e ->
+             e = "thread_unload_delay_secs must be a nonnegative integer"
          | Ok () -> false)
-       [ "-1"; "1.5"; "\"60\"" ]
-     && Result.is_ok
-          (Surface.validate_thread_unload_delay
-             (parse "thread_unload_delay_secs = 60\n"))
-     && Result.is_ok (Surface.validate_thread_unload_delay (parse "")));
+       [ "-1"; "1.5"; "\"60\""; "true" ]
+     && Surface.validate_thread_unload_delay
+          (parse "thread_unload_delay_secs = 0\n")
+        = Ok ()
+     && Surface.validate_thread_unload_delay
+          (parse "thread_unload_delay_secs = 60\n")
+        = Ok ()
+     && Surface.validate_thread_unload_delay (parse "") = Ok ());
 
   check "forced_chatgpt_workspace_id_accepts_string_list"
     (Surface.forced_chatgpt_workspaces
@@ -2147,17 +2174,20 @@ let () =
     && Surface.forced_chatgpt_workspaces
          (parse "forced_chatgpt_workspace_id = []\n")
        = Ok []
-    && Result.is_error
-         (Surface.forced_chatgpt_workspaces
-            (parse "forced_chatgpt_workspace_id = [1]\n")));
+    && Surface.forced_chatgpt_workspaces
+         (parse "forced_chatgpt_workspace_id = [1]\n")
+       = Error "forced_chatgpt_workspace_id must be a TOML list of strings"
+    && Surface.forced_chatgpt_workspaces
+         (parse "forced_chatgpt_workspace_id = ['a,b']\n")
+       = Ok [ "a,b" ]);
   check "forced_chatgpt_workspace_id_accepts_single_string"
     (Surface.forced_chatgpt_workspaces
        (parse "forced_chatgpt_workspace_id = '123e4567-e89b-42d3-a456-426614174000'\n")
      = Ok [ "123e4567-e89b-42d3-a456-426614174000" ]
     && Surface.forced_chatgpt_workspaces (parse "") = Ok []
-    && Result.is_error
-         (Surface.forced_chatgpt_workspaces
-            (parse "forced_chatgpt_workspace_id = 1\n")));
+    && Surface.forced_chatgpt_workspaces
+         (parse "forced_chatgpt_workspace_id = 1\n")
+       = Error "forced_chatgpt_workspace_id must be a string or list");
   check "forced_chatgpt_workspace_id_rejects_comma_separated_string"
     (match
        Surface.forced_chatgpt_workspaces
@@ -2166,8 +2196,12 @@ let () =
              '123e4567-e89b-42d3-a456-426614174000,123e4567-e89b-42d3-a456-426614174001'\n")
      with
     | Error e ->
-        contains e "TOML list of strings"
-        && contains e "comma-separated strings are not supported"
+        e
+        = "forced_chatgpt_workspace_id must be a single workspace ID \
+           string or a TOML list of strings; comma-separated strings \
+           are not supported. Use `forced_chatgpt_workspace_id = \
+           [\"123e4567-e89b-42d3-a456-426614174000\", \
+           \"123e4567-e89b-42d3-a456-426614174001\"]` instead."
     | Ok _ -> false);
   check "amazon_bedrock_auth_command_must_not_be_empty"
     (match
@@ -2208,9 +2242,10 @@ let () =
                    credential_file))
          with
          | Error e ->
-             contains e.Ty.message
-               "model_providers.gcp: provider credential_file must be an \
-                absolute path"
+             e.Ty.path = [ "model_providers" ]
+             && e.Ty.message
+                = "model_providers.gcp: provider credential_file must be \
+                   an absolute path"
          | Ok _ -> false)
        [ ""; "adc.json"; "../adc.json" ]
      && Result.is_ok

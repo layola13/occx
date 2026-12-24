@@ -533,7 +533,13 @@ let () =
           alias_root);
      let result = load_in home ~cwd:project_root () in
      (match project_layers_of result with
-     | [ layer ] -> layer.LS.disabled_reason <> None
+     | [ layer ] ->
+         layer.LS.disabled_reason
+         = Some
+             (Printf.sprintf
+                "To load project-local config, hooks, and exec policies, \
+                 add %s as a trusted project in %s/config.toml."
+                project_root home)
      | _ -> false)
      && effective_get result [ "foo" ] = None
      && Surface.project_trust_lookup ~windows:false
@@ -563,7 +569,23 @@ let () =
          &&
          match project_layers_of result with
          | [ layer ] ->
-             layer.LS.disabled_reason <> None
+             layer.LS.disabled_reason
+             = Some
+                 (match level with
+                 | Some _ ->
+                     Printf.sprintf
+                       "%s is marked as untrusted in the effective \
+                        configuration. To load project-local config, \
+                        hooks, and exec policies, update its trust \
+                        setting. If that setting is managed by your \
+                        organization, contact your administrator."
+                       repo
+                 | None ->
+                     Printf.sprintf
+                       "To load project-local config, hooks, and exec \
+                        policies, add %s as a trusted project in \
+                        %s/config.toml."
+                       repo home)
              && layer.LS.config = T.Table []
          | _ -> false)
        [ Some "untrusted"; None ]);
@@ -586,7 +608,25 @@ let () =
           | None -> ());
          match project_layers_of (load_in home ~cwd:nested ()) with
          | [ layer ] ->
-             (layer.LS.disabled_reason <> None) = expect_disabled
+             layer.LS.disabled_reason
+             = (if not expect_disabled then None
+                else
+                  Some
+                    (match trust with
+                    | Some _ ->
+                        Printf.sprintf
+                          "%s is marked as untrusted in the effective \
+                           configuration. To load project-local config, \
+                           hooks, and exec policies, update its trust \
+                           setting. If that setting is managed by your \
+                           organization, contact your administrator."
+                          repo
+                    | None ->
+                        Printf.sprintf
+                          "To load project-local config, hooks, and exec \
+                           policies, add %s as a trusted project in \
+                           %s/config.toml."
+                          repo home))
              && layer.LS.config = T.Table []
          | _ -> false)
        [
@@ -1662,7 +1702,13 @@ let () =
      effective_get result [ "foo" ] = None
      &&
      match project_layers_of result with
-     | [ layer ] -> layer.LS.disabled_reason <> None
+     | [ layer ] ->
+         layer.LS.disabled_reason
+         = Some
+             (Printf.sprintf
+                "To load project-local config, hooks, and exec policies, \
+                 add %s as a trusted project in %s/config.toml."
+                attacker home)
      | _ -> false);
   check "malformed_untrusted_linked_worktree_does_not_read_root_hooks"
     (let home = make_tmp () in
@@ -1676,7 +1722,15 @@ let () =
      trust_home home repo "untrusted";
      match project_layers_of (load_in home ~cwd:worktree ()) with
      | [ layer ] ->
-         layer.LS.disabled_reason <> None && layer.LS.config = T.Table []
+         layer.LS.disabled_reason
+         = Some
+             (Printf.sprintf
+                "%s is marked as untrusted in the effective configuration. \
+                 To load project-local config, hooks, and exec policies, \
+                 update its trust setting. If that setting is managed by \
+                 your organization, contact your administrator."
+                repo)
+         && layer.LS.config = T.Table []
      | _ -> false);
   check "linked_worktree_project_layers_skip_non_directory_base_config_and_inherit_nested_hooks"
     (let home = make_tmp () in

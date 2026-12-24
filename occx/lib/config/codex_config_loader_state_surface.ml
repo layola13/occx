@@ -194,28 +194,30 @@ type tui_config_view = {
 
 let decode_tui_config raw =
   let tui = Option.value (get "tui" raw) ~default:(T.Table []) in
-  let string_opt key =
-    match get key tui with Some (T.String s) -> Some s | _ -> None
-  in
   let* pet_anchor =
-    match string_opt "pet_anchor" with
+    match get "pet_anchor" tui with
     | None -> Ok (Some "composer")
-    | Some anchor when List.mem anchor [ "composer"; "screen-bottom" ] ->
+    | Some (T.String anchor)
+      when List.mem anchor [ "composer"; "screen-bottom" ] ->
         Ok (Some anchor)
-    | Some anchor ->
+    | Some (T.String anchor) ->
         err
           "unknown variant `%s`, expected `composer` or `screen-bottom`"
           anchor
+    | Some _ -> err "invalid type for `pet_anchor`, expected a string"
   in
   let* notification_condition =
-    match string_opt "notification_condition" with
+    match get "notification_condition" tui with
     | None -> Ok "unfocused"
-    | Some condition when List.mem condition [ "always"; "unfocused" ] ->
+    | Some (T.String condition)
+      when List.mem condition [ "always"; "unfocused" ] ->
         Ok condition
-    | Some condition ->
+    | Some (T.String condition) ->
         err
           "unknown variant `%s`, expected `unfocused` or `always`"
           condition
+    | Some _ ->
+        err "invalid type for `notification_condition`, expected a string"
   in
   let enum_field key ~default variants =
     match get key tui with
@@ -265,61 +267,77 @@ let decode_tui_config raw =
     | Some _ ->
         err "data did not match any variant of untagged enum Notifications"
   in
+  (* types.rs Tui serde: bool/String fields reject wrong types
+     instead of falling back to defaults, and
+     deserialize_max_conversation_width is Option<u16> >= 20. *)
+  let bool_field key ~default =
+    match get key tui with
+    | None -> Ok default
+    | Some (T.Boolean value) -> Ok value
+    | Some _ -> err "invalid type for `%s`, expected a boolean" key
+  in
+  let* vim_mode = bool_field "vim_mode_default" ~default:false in
+  let* animations = bool_field "animations" ~default:true in
+  let* show_tooltips = bool_field "show_tooltips" ~default:true in
+  let* show_server_version_notice =
+    bool_field "show_server_version_notice" ~default:true
+  in
+  let* auto_recap = bool_field "auto_recap" ~default:true in
+  let* question_esc_back = bool_field "question_esc_back" ~default:true in
+  let* fullscreen_transcript =
+    bool_field "fullscreen_transcript" ~default:true
+  in
+  let* collapse_turn_details =
+    bool_field "collapse_turn_details" ~default:true
+  in
+  let* status_line_use_colors =
+    bool_field "status_line_use_colors" ~default:true
+  in
+  let optional_string_field key =
+    match get key tui with
+    | None -> Ok None
+    | Some (T.String value) -> Ok (Some value)
+    | Some _ -> err "invalid type for `%s`, expected a string" key
+  in
+  let* theme = optional_string_field "theme" in
+  let* pet = optional_string_field "pet" in
+  let* max_conversation_width =
+    match get "max_conversation_width" tui with
+    | None -> Ok None
+    | Some (T.Integer columns) when columns >= 20L && columns <= 65535L ->
+        Ok (Some columns)
+    | Some (T.Integer columns) when columns >= 0L && columns < 20L ->
+        err "tui.max_conversation_width must be at least 20 columns"
+    | Some _ ->
+        err
+          "invalid type for `max_conversation_width`, expected an \
+           unsigned 16-bit integer"
+  in
   Ok
     {
-      vim_mode =
-        (match get "vim_mode_default" tui with
-        | Some (T.Boolean b) -> b
-        | _ -> false);
-      animations =
-        (match get "animations" tui with
-        | Some (T.Boolean b) -> b
-        | _ -> true);
-      show_tooltips =
-        (match get "show_tooltips" tui with
-        | Some (T.Boolean b) -> b
-        | _ -> true);
-      show_server_version_notice =
-        (match get "show_server_version_notice" tui with
-        | Some (T.Boolean b) -> b
-        | _ -> true);
-      auto_recap =
-        (match get "auto_recap" tui with
-        | Some (T.Boolean b) -> b
-        | _ -> true);
-      question_esc_back =
-        (match get "question_esc_back" tui with
-        | Some (T.Boolean b) -> b
-        | _ -> true);
-      fullscreen_transcript =
-        (match get "fullscreen_transcript" tui with
-        | Some (T.Boolean b) -> b
-        | _ -> true);
-      collapse_turn_details =
-        (match get "collapse_turn_details" tui with
-        | Some (T.Boolean b) -> b
-        | _ -> true);
+      vim_mode;
+      animations;
+      show_tooltips;
+      show_server_version_notice;
+      auto_recap;
+      question_esc_back;
+      fullscreen_transcript;
+      collapse_turn_details;
       alternate_screen;
       notifications;
       notification_method;
       notification_condition;
-      theme = string_opt "theme";
+      theme;
       session_picker_view;
       resume_cwd;
-      pet = string_opt "pet";
+      pet;
       pet_anchor;
-      status_line_use_colors =
-        (match get "status_line_use_colors" tui with
-        | Some (T.Boolean b) -> b
-        | _ -> true);
+      status_line_use_colors;
       terminal_resize_reflow_max_rows =
         (match get "terminal_resize_reflow_max_rows" tui with
         | Some (T.Integer rows) -> Some rows
         | _ -> None);
-      max_conversation_width =
-        (match get "max_conversation_width" tui with
-        | Some (T.Integer columns) -> Some columns
-        | _ -> None);
+      max_conversation_width;
       mouse_scroll_speed =
         (match get "mouse_scroll_speed" tui with
         | Some (T.Float speed) -> Some speed
@@ -799,8 +817,11 @@ let forced_chatgpt_workspaces config =
   | Some (T.String s) ->
       if String.contains s ',' then
         err
-          "forced_chatgpt_workspace_id must be a TOML list of strings; \
-           comma-separated strings are not supported"
+          "forced_chatgpt_workspace_id must be a single workspace ID \
+           string or a TOML list of strings; comma-separated strings \
+           are not supported. Use `forced_chatgpt_workspace_id = \
+           [\"123e4567-e89b-42d3-a456-426614174000\", \
+           \"123e4567-e89b-42d3-a456-426614174001\"]` instead."
       else Ok [ s ]
   | Some (T.Array items) ->
       if List.for_all (function T.String _ -> true | _ -> false) items then

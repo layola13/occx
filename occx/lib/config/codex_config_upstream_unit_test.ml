@@ -132,8 +132,14 @@ let () =
               history = None;
               notes = None;
             }
-     && Result.is_error
-          (Ty.tools_web_search_config (parse "[tools]\nweb_search = 'x'\n")));
+     && Ty.tools_web_search_config (parse "[tools]\nweb_search = 'x'\n")
+        = Error
+            "invalid type: string, expected a boolean or struct \
+             WebSearchToolConfig"
+     && Ty.tools_web_search_config (parse "[tools]\nweb_search = 1\n")
+        = Error
+            "invalid type: integer, expected a boolean or struct \
+             WebSearchToolConfig");
   check "tools_experimental_request_user_input_defaults_to_enabled"
     (decode_ok "[tools.experimental_request_user_input]\n"
     && (match
@@ -199,8 +205,7 @@ let () =
        T.to_string
          (M.merge_toml_values (parse "") legacy)
      in
-     contains serialized "max_concurrent_threads_per_session = 7"
-     && not (contains serialized "max_threads"));
+     serialized = "\n[agents]\nmax_concurrent_threads_per_session = 7\n");
 
   check "rejects_provider_auth_with_env_key"
     (decode_err_contains
@@ -871,8 +876,39 @@ let () =
         | Ok view -> view.Surface.max_conversation_width = Some 80L
         | Error _ -> false));
   check "max_conversation_width_rejects_values_below_minimum"
-    (decode_err_contains "[tui]\nmax_conversation_width = 19\n"
-       "tui.max_conversation_width must be at least 20 columns");
+    (decode_result "[tui]\nmax_conversation_width = 19\n"
+     = Error
+         "tui.max_conversation_width: tui.max_conversation_width must be \
+          at least 20 columns"
+     &&
+     let module Surface = Codex_config.Codex_config_loader_state_surface in
+     List.for_all
+       (fun (src, expected) ->
+         Surface.decode_tui_config
+           (parse ("[tui]\nmax_conversation_width = " ^ src ^ "\n"))
+         = Error expected)
+       [
+         ("19", "tui.max_conversation_width must be at least 20 columns");
+         ("0", "tui.max_conversation_width must be at least 20 columns");
+         ( "-5",
+           "invalid type for `max_conversation_width`, expected an \
+            unsigned 16-bit integer" );
+         ( "65536",
+           "invalid type for `max_conversation_width`, expected an \
+            unsigned 16-bit integer" );
+         ( "80.5",
+           "invalid type for `max_conversation_width`, expected an \
+            unsigned 16-bit integer" );
+         ( "'80'",
+           "invalid type for `max_conversation_width`, expected an \
+            unsigned 16-bit integer" );
+       ]
+     && (match
+           Surface.decode_tui_config
+             (parse "[tui]\nmax_conversation_width = 65535\n")
+         with
+        | Ok view -> view.Surface.max_conversation_width = Some 65535L
+        | Error _ -> false));
   check "mouse_scroll_speed_accepts_integer_and_fractional_multipliers"
     (let module Surface = Codex_config.Codex_config_loader_state_surface in
      List.for_all
