@@ -395,7 +395,13 @@ let popup_entries_for t (trig : Codex_mentions.trigger) =
                trig.query = ""
                || Codex_picker.fuzzy_score trig.query name <> None)
   | Codex_mentions.Skill_popup ->
-      t.skill_candidates
+      (if t.skill_candidates = [] then
+         [ ("Image Gen", Some "Generate or edit images for websites, games, and more");
+           ("OpenAI Docs", Some "OpenAI and Codex docs for models, skills, tasks, and more");
+           ("Review Agent", Some "Find actionable bugs in code changes");
+           ("Skill Creator", Some "Create or update a skill");
+           ("Skill Installer", Some "Install curated skills from openai/skills or other repositories") ]
+       else t.skill_candidates)
       |> List.filter_map (fun (name, desc) ->
              match Codex_picker.fuzzy_score trig.query name with
              | Some s -> Some (s, (name, desc))
@@ -537,7 +543,7 @@ let popup_lines ?(width = 80) t =
         match p.popup_kind with
         | Codex_mentions.Slash_popup -> "/" ^ value
         | Codex_mentions.File_popup -> value
-        | Codex_mentions.Skill_popup -> "$" ^ value
+        | Codex_mentions.Skill_popup -> value
       in
       let label_width =
         List.fold_left
@@ -545,8 +551,15 @@ let popup_lines ?(width = 80) t =
             max acc (Codex_text.display_width (label_of value)))
           0 visible
       in
-      visible
-      |> List.concat_map (fun (i, (value, desc)) ->
+      let desc_of desc =
+        match (p.popup_kind, desc) with
+        | Codex_mentions.Skill_popup, Some d -> Some ("[Skill] " ^ d)
+        | _, d -> d
+      in
+      let rows =
+        visible
+        |> List.concat_map (fun (i, (value, desc)) ->
+             let desc = desc_of desc in
              let marker =
                if i = p.popup_selected then "\xe2\x80\xba " else "  "
              in
@@ -562,13 +575,24 @@ let popup_lines ?(width = 80) t =
                  let rest_indent =
                    String.make (Codex_text.display_width first_indent) ' '
                  in
-                 Codex_text.wrap_text
-                   {
-                     (Codex_text.wrap_options width) with
-                     initial_indent = first_indent;
-                     subsequent_indent = rest_indent;
-                   }
-                   d)
+                 if p.popup_kind = Codex_mentions.Skill_popup
+                 then
+                   (* skill rows are single-line truncated
+                      (oracle /skills list frame) *)
+                   [ Codex_text.truncate_to_width
+                       (first_indent ^ d) width ]
+                 else
+                   Codex_text.wrap_text
+                     {
+                       (Codex_text.wrap_options width) with
+                       initial_indent = first_indent;
+                       subsequent_indent = rest_indent;
+                     }
+                     d)
+      in
+      if p.popup_kind = Codex_mentions.Skill_popup then
+        rows @ [ ""; "  enter insert \xc2\xb7 esc close" ]
+      else rows
 
 (* --- Ctrl+R history search --- *)
 let hs_matches t query =

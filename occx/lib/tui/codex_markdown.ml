@@ -255,6 +255,41 @@ let parse_inline text =
                (String.sub text (i + 1) (j - i - 1))
              :: acc)
       | _ -> go (i + 1) (span delim :: acc)
+    else if
+      text.[i] = '!' && i + 1 < n && text.[i + 1] = '['
+    then
+      match
+        ( String.index_from_opt text i ']',
+          String.index_from_opt text i ')' )
+      with
+      | Some rb, Some rp
+        when rb + 1 < n && text.[rb + 1] = '(' && rp > rb ->
+          (* image: alt text only in the transcript
+             (oracle link-turn frame); the image itself
+             is a terminal-graphics surface *)
+          let alt = String.sub text (i + 2) (rb - i - 2) in
+          go (rp + 1) (span alt :: acc)
+      | _ -> go (i + 1) (span "!" :: acc)
+    else if text.[i] = '<' then
+      match String.index_from_opt text i '>' with
+      | Some j
+        when j > i + 1
+             && (let inner = String.sub text (i + 1) (j - i - 1) in
+                 String.contains inner ':'
+                 && not (String.contains inner ' ')) ->
+          (* autolink: "url (url)" like a labelled link *)
+          let url = String.sub text (i + 1) (j - i - 1) in
+          let link_style =
+            add Underlined (fg (Indexed 111) default_style)
+          in
+          go (j + 1)
+            (List.rev_append
+               [ span ~style:link_style ~link:url url;
+                 span " (";
+                 span ~style:link_style ~link:url url;
+                 span ")" ]
+               acc)
+      | _ -> go (i + 1) (span "<" :: acc)
     else if text.[i] = '[' then
       match
         ( String.index_from_opt text i ']',
@@ -269,24 +304,79 @@ let parse_inline text =
           let link_style =
             add Underlined (fg (Indexed 111) default_style)
           in
+          let is_web =
+            starts_with url "http://" || starts_with url "https://"
+          in
           let spans =
             if url = "" || url = label then
               [ span ~style:link_style ~link:url label ]
-            else
+            else if is_web then
               [ span ~style:link_style ~link:url label;
                 span " (";
                 span ~style:link_style ~link:url url;
                 span ")" ]
+            else
+              (* workspace file link: label plain,
+                 destination underlined, no OSC 8 *)
+              [ span label; span " (";
+                span ~style:link_style url; span ")" ]
           in
           go (rp + 1) (List.rev_append spans acc)
       | _ -> go (i + 1) (span "[" :: acc)
-    else
-      (* plain run until next special *)
+    else if
+      starts_with (String.sub text i (min 8 (n - i))) "https://"
+      || starts_with (String.sub text i (min 7 (n - i))) "http://"
+    then
+      (* bare URL: underlined + OSC 8, trailing
+         punctuation excluded (hyperlink policy) *)
       let rec run j =
         if j >= n then j
         else
           match text.[j] with
-          | '*' | '_' | '`' | '[' | '~' -> j
+          | ' ' | '\t' | '\n' | '<' | '>' | '"' | '\'' -> j
+          | _ -> run (j + 1)
+      in
+      let stop = run i in
+      let rec trim_end j =
+        if j <= i then j
+        else
+          match text.[j - 1] with
+          | '.' | ',' | ';' | ':' | '!' | '?' -> trim_end (j - 1)
+          | ')' ->
+              let opens =
+                let c = ref 0 in
+                for k = i to j - 1 do
+                  if text.[k] = '(' then incr c
+                  else if text.[k] = ')' then decr c
+                done;
+                !c
+              in
+              if opens < 0 then trim_end (j - 1) else j
+          | _ -> j
+      in
+      let url_end = trim_end stop in
+      let url = String.sub text i (url_end - i) in
+      let link_style =
+        add Underlined (fg (Indexed 111) default_style)
+      in
+      go url_end
+        (span ~style:link_style ~link:url url :: acc)
+    else
+      (* plain run until next special *)
+      let rec run j =
+        if j >= n then j
+        else if
+          j > i
+          && (starts_with
+                (String.sub text j (min 8 (n - j)))
+                "https://"
+              || starts_with
+                   (String.sub text j (min 7 (n - j)))
+                   "http://")
+        then j
+        else
+          match text.[j] with
+          | '*' | '_' | '`' | '[' | '~' | '!' | '<' -> j
           | _ -> run (j + 1)
       in
       let j = run (i + 1) in
@@ -309,19 +399,69 @@ let inline_plain text = line_text (parse_inline text)
 (* Render blocks to styled lines at [width]. *)
 let render ?(width = 80) text =
   let wrap_spans indent spans =
-    (* wrap by plain text, restyle is first-pass: keep spans
-       on one line if fits, else wrap plain and re-parse *)
+    (* wrap by plain text, then map each wrapped line back
+       onto the inline spans by byte offset so link/bold/
+       code styling survives wrapping (oracle link frame:
+       underlined OSC 8 spans split across the wrap) *)
     let plain = line_text spans in
     if Codex_text.display_width indent + Codex_text.display_width plain
        <= width
     then [ span indent :: spans ]
     else
-      Codex_text.wrap_line
-        { (Codex_text.wrap_options width) with
-          initial_indent = indent;
-          subsequent_indent = String.make (String.length indent) ' ' }
-        plain
-      |> List.map (fun l -> [ span l ])
+      let wrapped =
+        Codex_text.wrap_line
+          { (Codex_text.wrap_options width) with
+            initial_indent = indent;
+            subsequent_indent =
+              String.make (String.length indent) ' ' }
+          plain
+      in
+      (* span byte ranges in [plain] *)
+      let ranges =
+        let _, acc =
+          List.fold_left
+            (fun (pos, acc) (sp : span) ->
+              ( pos + String.length sp.text,
+                (pos, pos + String.length sp.text, sp) :: acc ))
+            (0, []) spans
+        in
+        List.rev acc
+      in
+      let slice from upto =
+        ranges
+        |> List.filter_map (fun (a, b, sp) ->
+               let lo = max a from and hi = min b upto in
+               if lo < hi then
+                 Some
+                   { sp with
+                     text =
+                       String.sub sp.text (lo - a) (hi - lo) }
+               else None)
+      in
+      let cursor = ref 0 in
+      wrapped
+      |> List.map (fun line ->
+             let body =
+               if starts_with line indent then
+                 String.sub line (String.length indent)
+                   (String.length line - String.length indent)
+               else line
+             in
+             (* skip spaces the wrapper dropped at the break *)
+             while
+               !cursor < String.length plain
+               && plain.[!cursor] = ' '
+               && (body = "" || body.[0] <> ' ')
+             do
+               incr cursor
+             done;
+             let from = !cursor in
+             let upto = min (String.length plain) (from + String.length body) in
+             cursor := upto;
+             if body = "" then [ span line ]
+             else if String.sub plain from (upto - from) = body
+             then span indent :: slice from upto
+             else [ span line ])
   in
   let render_block = function
     | Blank -> [ [] ]

@@ -743,3 +743,108 @@ New findings / remaining clusters:
   activity/config toggles (146-148,151-154), internal
   dispatch unmeasured (179-182,238-242,247-249,
   251-258,260,262,264,268), mouse/panic (46,47 partial).
+
+## Fix round five (2026-12-24, T7) PTY pass six
+
+Only `occx/lib/tui/` touched; no commit/push/relay.
+PTY acceptance vs oracle 0.164.0-alpha.9, isolated
+homes ~/workspace/occx-scan-home/tui5/ (mock Responses
+127.0.0.1:18713, fake env key, no real login; evidence/
+oracle5*/occx5* text+esc frames). Scenarios: theme,
+keymap (enter/right/search), skills + skills list,
+link/image turn, tall 80x40 blossom, copy Ctrl-O,
+external editor Ctrl-G (no $VISUAL/$EDITOR), vim,
+resume, warning/F2/Ctrl-T. Session id/clock/age and
+Worked-for duration normalised when diffing.
+
+Verdict changes: consistent 52 -> 61, version-drift
+0 -> 1, true-diff 80 -> 70, blocked-live 137
+(total 269; net -10 true-diff).
+Flipped to consistent (9): 52 blossom settled pose,
+54 blossom fade static mark, 67 hyperlink destination
+policy, 68 trusted workspace file links, 69 bare URL
+trailing punctuation, 70 hyperlink wrap remap,
+73 blossom raster coverage, 97 blossom braille raster
+settled, 99 blossom braille pixel fit. Evidence:
+tallwait 80x40 text+esc identical (settled braille ink,
+dim-only runs, stage x=10 60x21); linkturn2 text+esc
+identical modulo warning hint/clock (bare URL OSC 8
+with trailing comma outside, www plain, file link
+label plain + destination underlined/no OSC 8,
+autolink duplicated, image alt paragraph, email plain,
+link spans survive wrap).
+Flipped to version-drift (1): 18 keymap setup.
+Layout/tabs/search/binding column match oracle; the
+only frame diff is catalog size: occx follows upstream
+52baeae visible catalog (165 actions, 8 unbound) vs
+oracle 0.164.0-alpha.9 (154 actions, 6 unbound).
+Per CONTRACT section 7 this is registered drift, not
+rolled back. Keymap capture/conflict detection is
+local; config persistence is root supply below.
+No regressions measured in the re-run scenarios.
+
+Measured same but entry kept true-diff (partial /
+root-supply, not flipped): 20 picker (theme enter/up/
+up2/filter and skills/skills-list text identical;
+resume rows empty until root supplies sessions),
+17 external editor (no-editor error cell identical;
+suspend/re-enter with a real editor not PTY-measured),
+26 images (alt-text paragraph identical; terminal
+graphics surface unmeasured), 27 transcript overlay
+(header/composer retained, warning cell modelled;
+root does not supply warnings yet, so F2 hint/panel/
+overlay warning frame still differs), 16 selection/copy
+(Ctrl-O notices identical modulo warning hint;
+rendered selection itself unmeasured), 43/55
+empty-state/tooltip (blossom settled identical;
+getting-started/tooltip need first-run supply),
+53 blossom replay click (implemented, not PTY-clicked),
+74/75/76/98/100 blossom morph/palette/timing/colour
+(settled phase only measured), 71/87-90 hyperlink
+wide-cell/scroll/clip residuals (unmeasured).
+
+New findings registered this round:
+- Keymap catalog version skew: upstream 52baeae
+  visible actions 165/8 unbound vs oracle 154/6;
+  binding column is max(42, 17 + longest visible
+  label + 2) over filtered rows; tab strip overflow
+  arrows at col 2 and width-3.
+- Warning surface shape: main view hides the warning
+  cell, hint right-aligns "1 warning - f2 to view";
+  F2 opens a bottom warnings panel; Ctrl-T overlay
+  shows the warning cell. All modelled tui-side;
+  root supply is the blocker.
+- Theme picker: 38 embedded+model themes sorted,
+  8-row stateful window (up does not scroll until the
+  selection leaves the window), filter shrinks the
+  panel bottom-anchored, preview diff rows; esc diff
+  residual is theme-specific syntax colours only.
+- Skills: /skills generic picker, List opens the $
+  skill popup with bundled fallback, single-line
+  truncated "[Skill] ..." rows, enter/esc footer.
+- Markdown links: autolink renders "url (url)",
+  image renders alt only, bare https URL underlined +
+  OSC 8 with trailing punctuation excluded, styled
+  spans remapped across wrap.
+
+Root supply pending flips (integrator, outside tui):
+1. options.warnings: supply model-metadata warning
+   when the model is absent from the catalog; flips
+   warning hint/F2 panel/Ctrl-T warning cell (27 and
+   the warning parts of 20/16 frames).
+2. options.resume_sessions + run_slash "resume" <id>
+   actually switching session; flips 20/28.
+3. options.current_theme + run_slash "theme" <name>
+   persisting config theme; completes 20.
+4. run_slash "keymap" "<context>.<action>=<spec>"
+   persisting tui.keymap.* (customized counts,
+   conflict policy); completes 18 beyond drift.
+5. options.first_run / options.tooltip /
+   skill_candidates supply; flips 43/55 tooltip parts.
+Remaining true clusters: elicitation/emoji/update
+(7,21,31), notifications/motion (22,23), bidi (37),
+selection/markdown-copy (16,58,59,77-80), hyperlink/
+image residuals (26,71,87-90,94), mouse/panic
+(46,47), activity/config/internal dispatch
+(146-148,150-154,157,158,179,180,182,238-242,
+247-249,251-258,260,262,264,266,268).

@@ -718,4 +718,92 @@ let () =
             (String.get "!echo \"x $HOME\" # c"))
      in
      Codex_composer.text t = "!echo \"x $HOME\" # c");
+
+  (* --- fix round five: dedicated pickers / warnings /
+     blossom / markdown links --- *)
+  check "theme picker window"
+    (let lines =
+       Codex_picker_surfaces.theme_lines ~filter:""
+         ~selected:13 ~current:"catppuccin-mocha" ()
+     in
+     List.mem "\xe2\x80\xba catppuccin-mocha (current)" lines
+     && List.mem "  base16-eighties-dark" lines
+     && List.hd lines = "");
+  check "theme filter"
+    (Codex_picker_surfaces.theme_filter "nord" = [ "nord" ]);
+  check "keymap catalog counts"
+    (Codex_keymap_catalog.total = 165
+     && Codex_keymap_catalog.unbound_count = 8
+     && List.length Codex_keymap_catalog.common_actions = 21);
+  check "keymap lines header"
+    (let lines =
+       Codex_picker_surfaces.keymap_lines ~width:80 ~height:24
+         ~tab:0 ~filter:"" ~selected:0
+     in
+     List.length lines = 24
+     && List.nth lines 1 = "  Keymap"
+     && List.nth lines 9
+        = "\xe2\x80\xba Global       - Open Agents                unbound");
+  check "keymap search copy"
+    (let lines =
+       Codex_picker_surfaces.keymap_lines ~width:80 ~height:24
+         ~tab:0 ~filter:"copy" ~selected:0
+     in
+     List.exists
+       (fun l -> String.length l > 6
+                 && String.sub l (String.length l - 6) 6 = "ctrl-o")
+       lines);
+  check "resume lines"
+    (let lines =
+       Codex_picker_surfaces.resume_lines ~width:80 ~height:24
+         ~filter:"" ~selected:0
+         [ { Codex_picker_surfaces.resume_id = "a";
+             resume_age = "1h ago";
+             resume_title = "say hi";
+             resume_archived = false } ]
+     in
+     List.length lines = 24
+     && List.nth lines 0 = " Resume a previous session");
+  check "warnings panel"
+    (let lines =
+       Codex_picker_surfaces.warnings_lines ~width:80
+         ~warnings:
+           [ "Model metadata for `gpt-mock` not found. Defaulting to fallback metadata; this can degrade performance and cause issues." ]
+         ~index:0
+     in
+     List.mem "  Warnings \xc2\xb7 1 of 1 \xc2\xb7 Startup" lines);
+  check "warning cell prefix"
+    (Codex_history_render.render_plain ~width:80
+       (Codex_history_cell.Warning { text = "careful" })
+     = [ "\xe2\x9a\xa0 careful" ]);
+  check "blossom stage geometry"
+    (Codex_blossom_render.stage ~screen_width:80
+       ~screen_height:40 ~available_bottom:36
+     = Some (10, 9, 60, 21)
+     && Codex_blossom_render.stage ~screen_width:80
+          ~screen_height:24 ~available_bottom:20
+        = None);
+  check "blossom settled ink"
+    (let lines =
+       Codex_blossom_render.stage_lines ~columns:60 ~rows:21
+         ~phase:0.5
+     in
+     List.length lines = 21
+     && List.exists (fun l -> String.length l > 10) lines);
+  check "markdown autolink and image"
+    (Codex_markdown.inline_plain
+       "see <https://auto.example/x> ![alt](https://e/i.png)"
+     = "see https://auto.example/x (https://auto.example/x) alt");
+  check "markdown bare url trailing comma"
+    (let spans =
+       Codex_markdown.parse_inline
+         "at https://example.com/path_(foo), ok"
+     in
+     List.exists
+       (fun (s : Codex_style.span) ->
+         s.link = Some "https://example.com/path_(foo)")
+       spans);
+  check "markdown file link label plain"
+    (Codex_markdown.inline_plain "[docs](docs/guide.md)"
+     = "docs (docs/guide.md)");
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks

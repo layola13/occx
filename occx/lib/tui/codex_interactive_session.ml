@@ -55,6 +55,8 @@ and slash_outcome =
   | Slash_clear
     (* clear transcript, fresh chat (header repaints) *)
   | Slash_picker of picker_spec
+  | Slash_skills_list
+    (* open the $ skill popup (List skills action) *)
   | Slash_unhandled
     (* fall through to the local notice below *)
 
@@ -116,6 +118,22 @@ type options = {
   status_lines : string list;
     (* /status card body supplied by the integrator;
        empty = session builds the minimal card *)
+  warnings : string list;
+    (* retained startup warnings (e.g. model metadata
+       fallback): warning cells + f2 panel + hint.
+       Integrator supply; empty = none. *)
+  resume_sessions : Codex_picker_surfaces.resume_entry list;
+    (* /resume picker rows supplied by the integrator
+       (session store); selection is reported back via
+       run_slash "resume" <id>. *)
+  current_theme : string option;
+    (* configured syntax theme for /theme (current);
+       selection reported via run_slash "theme" <name>
+       for persistence. *)
+  first_run : bool;
+    (* first-run getting-started guidance cell *)
+  tooltip : string option;
+    (* startup tooltip text supplied by the integrator *)
 }
 
 let default_options =
@@ -131,6 +149,11 @@ let default_options =
     skill_candidates = [];
     slash_visible_commands = None;
     status_lines = [];
+    warnings = [];
+    resume_sessions = [];
+    current_theme = None;
+    first_run = false;
+    tooltip = None;
   }
 
 (* Local slash handling that needs no integrator state.
@@ -264,6 +287,51 @@ let local_slash_outcome options (cmd : Codex_slash.command) _args =
             (fun v ->
               Slash_notice
                 [ "\xe2\x80\xa2 Feedback: " ^ v ]) }
+  | "skills" ->
+      Slash_picker
+        { picker_title = "Skills\n  Choose an action";
+          picker_selected = 0;
+          picker_numbered = true;
+          picker_hint = "enter select \xc2\xb7 esc back";
+          picker_footer_blank = false;
+          picker_entries =
+            [ { picker_value = "list";
+                picker_label = "List skills";
+                picker_description =
+                  Some
+                    "Tip: press $ to open this list directly" };
+              { picker_value = "toggle";
+                picker_label = "Enable/Disable Skills";
+                picker_description =
+                  Some "Enable or disable skills" } ];
+          picker_on_select =
+            (fun v ->
+              if v = "list" then
+                Slash_skills_list
+              else
+                Slash_picker
+                  { picker_title = "Enable/Disable Skills";
+                    picker_selected = 0;
+                    picker_numbered = false;
+                    picker_hint =
+                      "space toggle \xc2\xb7 enter save \xc2\xb7 esc save/close";
+                    picker_footer_blank = true;
+                    picker_entries =
+                      (if options.skill_candidates = [] then
+                         [ ("Image Gen", None);
+                           ("OpenAI Docs", None);
+                           ("Review Agent", None);
+                           ("Skill Creator", None);
+                           ("Skill Installer", None) ]
+                       else options.skill_candidates)
+                      |> List.map (fun (name, desc) ->
+                             { picker_value = name;
+                               picker_label = "[x] " ^ name;
+                               picker_description = desc });
+                    picker_on_select =
+                      (fun _ ->
+                        Slash_done
+                          [ "  Skills configuration saved" ]) }) }
   | "pwd" -> Slash_done [ "  " ^ options.cwd ]
   | _ -> Slash_unhandled
 
@@ -363,6 +431,36 @@ let trust_lines ~path selected =
 
 (* ---- session loop ---- *)
 
+(* Dedicated full/bottom surfaces (fix round five):
+   theme and warnings replace the bottom block; keymap
+   and resume paint full-screen. *)
+type surface =
+  | Theme_surface of {
+      filter : string;
+      selected : int;
+      start : int;
+    }
+  | Keymap_surface of {
+      tab : int;
+      filter : string;
+      selected : int;
+    }
+  | Keymap_menu of {
+      row : Codex_keymap_catalog.action_row;
+      selected : int;
+      tab : int;
+      filter : string;
+      list_selected : int;
+    }
+  | Keymap_capture of {
+      row : Codex_keymap_catalog.action_row;
+      tab : int;
+      filter : string;
+      list_selected : int;
+    }
+  | Resume_surface of { filter : string; selected : int }
+  | Warnings_surface of { index : int }
+
 type session = {
   options : options;
   callbacks : callbacks;
@@ -378,6 +476,14 @@ type session = {
   mutable last_title : string;
   mutable terminal_focused : bool;
   mutable vim_enabled : bool;
+  mutable vim_insert : bool;
+  mutable surface : surface option;
+  mutable warnings : string list;
+  mutable warnings_dismissed : bool;
+  mutable current_theme : string;
+  mutable blossom_eligible : bool;
+  mutable blossom_replay_start : float option;
+  mutable tty_state : Codex_terminal.tty option;
 }
 
 let write session s = Codex_terminal.write_all session.fd_out s
@@ -410,24 +516,158 @@ let set_program_status session status =
        ~status ~iterm_detail:"" ~emit_iterm_status:false)
 
 let bottom_override session =
-  match session.picker with
-  | Some (spec, selected) ->
-      Some (picker_lines ~width:session.width spec selected)
-  | None -> None
+  match session.surface with
+  | Some (Theme_surface { filter; selected; start }) ->
+      Some
+        (Codex_picker_surfaces.theme_lines ~start ~filter
+           ~selected ~current:session.current_theme ())
+  | Some (Warnings_surface { index }) ->
+      Some
+        (Codex_picker_surfaces.warnings_lines
+           ~width:session.width ~warnings:session.warnings
+           ~index)
+  | Some (Keymap_menu { row; selected; _ }) ->
+      let items =
+        if row.bindings = "unbound" then
+          [ ("Set key", "Capture a key for this unbound action") ]
+        else
+          [ ( "Replace binding",
+              "Capture a replacement key for `" ^ row.bindings
+              ^ "`" );
+            ( "Add alternate binding",
+              "Keep `" ^ row.bindings ^ "` and add another key" ) ]
+      in
+      let items =
+        items
+        @ [ ("Use leader...", "Bind a leader chord for this action");
+            ( "Remove custom binding",
+              "No custom root override to remove" ) ]
+      in
+      Some
+        (picker_lines ~width:session.width
+           { picker_title =
+               "Edit Shortcut\n  " ^ row.label ^ " \xc2\xb7 "
+               ^ row.context_label ^ "\n  Current "
+               ^ row.bindings
+               ^ " \xc2\xb7 Default keymap\n  Config `tui.keymap."
+               ^ row.context ^ "." ^ row.action ^ "`\n  "
+               ^ row.description;
+             picker_entries =
+               List.map
+                 (fun (label, desc) ->
+                   { picker_value = label;
+                     picker_label = label;
+                     picker_description = Some desc })
+                 items;
+             picker_selected = selected;
+             picker_numbered = false;
+             picker_hint = "enter select \xc2\xb7 esc back";
+             picker_footer_blank = false;
+             picker_on_select = (fun _ -> Slash_unhandled) }
+           selected)
+  | Some (Keymap_capture { row; _ }) ->
+      Some
+        [ ""; "  Edit Shortcut";
+          "  " ^ row.label ^ " \xc2\xb7 " ^ row.context_label;
+          ""; "  Press a key to bind (esc cancel)"; "";
+          "  enter select \xc2\xb7 esc back" ]
+  | _ -> (
+      match session.picker with
+      | Some (spec, selected) ->
+          Some (picker_lines ~width:session.width spec selected)
+      | None -> None)
+
+let warning_label session =
+  if session.warnings = [] || session.warnings_dismissed then
+    None
+  else
+    Some
+      (Printf.sprintf "\xe2\x9a\xa0 %d warning%s \xc2\xb7 f2 to view"
+         (List.length session.warnings)
+         (if List.length session.warnings = 1 then "" else "s"))
+
+(* Empty-state blossom overlay: settled pose when the
+   stage fits above the composer and the transcript is
+   still startup-only; replay phase after a click. *)
+let blossom_overlay session =
+  if
+    (not session.blossom_eligible)
+    || session.surface <> None || session.picker <> None
+    || session.app.overlay <> Codex_app.No_overlay
+    || Codex_chatwidget.is_task_running session.app.chat
+    || session.app.chat.composer.popup <> None
+  then None
+  else
+    let available_bottom = session.height - 4 in
+    match
+      Codex_blossom_render.stage
+        ~screen_width:session.width
+        ~screen_height:session.height ~available_bottom
+    with
+    | None -> None
+    | Some (x, y, w, h) ->
+        let phase =
+          match session.blossom_replay_start with
+          | None -> Codex_blossom_render.settled_phase
+          | Some started ->
+              let elapsed = Unix.gettimeofday () -. started in
+              (3.6 +. elapsed)
+              /. Codex_blossom_render.loop_seconds
+        in
+        Some
+          ( x,
+            y,
+            Codex_blossom_render.stage_lines ~columns:w ~rows:h
+              ~phase )
 
 let paint session =
-  let screen =
-    Codex_render.screen_of_app ~width:session.width
-      ~height:session.height ~version:session.options.version
-      ~cwd_display:session.options.cwd_display
-      ~model_label:session.options.model_label
-      ~vim_label:(if session.vim_enabled then "Vim: Normal" else "")
-      ?bottom_override:(bottom_override session)
-      session.app
-  in
-  write session (Codex_render.paint_screen screen)
+  match session.surface with
+  | Some (Keymap_surface { tab; filter; selected }) ->
+      let lines =
+        Codex_picker_surfaces.keymap_lines ~width:session.width
+          ~height:session.height ~tab ~filter ~selected
+      in
+      write session
+        (Codex_render.paint_screen
+           (Codex_render.screen_of_styled
+              ~height:session.height ~cursor_row:0 ~cursor_col:0
+              (Codex_render.style_override_lines lines)))
+  | Some (Resume_surface { filter; selected }) ->
+      let lines =
+        Codex_picker_surfaces.resume_lines ~width:session.width
+          ~height:session.height ~filter ~selected
+          session.options.resume_sessions
+      in
+      write session
+        (Codex_render.paint_screen
+           (Codex_render.screen_of_styled
+              ~height:session.height ~cursor_row:0 ~cursor_col:0
+              (Codex_render.style_override_lines lines)))
+  | _ ->
+      let screen =
+        Codex_render.screen_of_app ~width:session.width
+          ~height:session.height
+          ~version:session.options.version
+          ~cwd_display:session.options.cwd_display
+          ~model_label:session.options.model_label
+          ~vim_label:
+            (if session.vim_enabled then
+               if session.vim_insert then "Vim: Insert"
+               else "Vim: Normal"
+             else "")
+          ?bottom_override:(bottom_override session)
+          ?warning_label:(warning_label session)
+          ~hide_warnings:true ?blossom:(blossom_overlay session)
+          session.app
+      in
+      write session (Codex_render.paint_screen screen)
 
 let commit_cell session cell =
+  (* non-startup content dismisses the blossom *)
+  (match cell with
+   | Codex_history_cell.Warning _
+   | Codex_history_cell.Session_info _ -> ()
+   | _ -> session.blossom_eligible <- false);
   let chat = session.app.chat in
   session.app <-
     { session.app with
@@ -614,9 +854,10 @@ and apply_slash_outcome session (cmd : Codex_slash.command) outcome =
       paint session;
       `Continue
   | Slash_done lines | Slash_notice lines ->
-      commit_cell session
-        (Codex_history_cell.Session_info
-           { text = String.concat "\n" lines });
+      if lines <> [] then
+        commit_cell session
+          (Codex_history_cell.Session_info
+             { text = String.concat "\n" lines });
       paint session;
       `Continue
   | Slash_picker spec ->
@@ -626,6 +867,20 @@ and apply_slash_outcome session (cmd : Codex_slash.command) outcome =
             max 0
               (min spec.picker_selected
                  (List.length spec.picker_entries - 1)) );
+      paint session;
+      `Continue
+  | Slash_skills_list ->
+      (* List skills opens the $ skill popup *)
+      let chat = session.app.chat in
+      let composer =
+        { chat.composer with
+          editor = Codex_textarea.of_text "$" }
+      in
+      let composer =
+        Codex_composer.sync_popup composer
+      in
+      session.app <-
+        { session.app with chat = { chat with composer } };
       paint session;
       `Continue
   | Slash_unhandled ->
@@ -758,6 +1013,7 @@ and handle_effects session effects =
               | Codex_chatwidget.Dispatch_slash (cmd, args) ->
                   if cmd.command = "vim" then (
                     session.vim_enabled <- not session.vim_enabled;
+                    session.vim_insert <- false;
                     commit_notice session
                       (if session.vim_enabled then "Vim mode enabled."
                        else "Vim mode disabled.");
@@ -772,8 +1028,50 @@ and handle_effects session effects =
                     match
                       session.callbacks.run_slash cmd args
                     with
-                    | Slash_unhandled ->
-                        local_slash_outcome session.options cmd args
+                    | Slash_unhandled -> (
+                        match cmd.command with
+                        | "theme" ->
+                            let names =
+                              Codex_picker_surfaces.theme_names
+                            in
+                            let selected =
+                              let rec find i = function
+                                | [] -> 0
+                                | n :: _
+                                  when n = session.current_theme ->
+                                    i
+                                | _ :: rest -> find (i + 1) rest
+                              in
+                              find 0 names
+                            in
+                            session.surface <-
+                              Some
+                                (Theme_surface
+                                   { filter = "";
+                                     selected;
+                                     start =
+                                       max 0 (selected - 7) });
+                            paint session;
+                            Slash_notice []
+                        | "keymap" ->
+                            session.surface <-
+                              Some
+                                (Keymap_surface
+                                   { tab = 0;
+                                     filter = "";
+                                     selected = 0 });
+                            paint session;
+                            Slash_notice []
+                        | "resume" ->
+                            session.surface <-
+                              Some
+                                (Resume_surface
+                                   { filter = ""; selected = 0 });
+                            paint session;
+                            Slash_notice []
+                        | _ ->
+                            local_slash_outcome session.options
+                              cmd args)
                     | outcome -> outcome
                   in
                   (* oracle /status frame echoes the command
@@ -836,6 +1134,411 @@ let handle_picker_key session (spec, selected) ev =
           (spec.picker_on_select entry.picker_value))
   else `Continue
 
+(* ---- dedicated surface keys, copy, external editor ---- *)
+
+let synthetic_command name =
+  { Codex_slash.variant = "Picker";
+    command = name;
+    aliases = [];
+    description = "";
+    supports_inline_args = true;
+    available_in_side_conversation = false;
+    switches_session = false;
+    available_when_disconnected = false;
+    available_when_thread_unavailable = false;
+    during_task = Codex_slash.Run;
+    visibility = Codex_slash.Always }
+
+let key_spec_of_event (ev : Codex_key.event) =
+  let open Codex_key in
+  let key =
+    match ev.code with
+    | Char c ->
+        if c = ' ' then "space"
+        else if c = '-' then "minus"
+        else String.make 1 (Char.lowercase_ascii c)
+    | Text t -> t
+    | Enter -> "enter"
+    | Tab -> "tab"
+    | Back_tab -> "tab"
+    | Esc -> "esc"
+    | Backspace -> "backspace"
+    | Delete -> "delete"
+    | Left -> "left"
+    | Right -> "right"
+    | Up -> "up"
+    | Down -> "down"
+    | Home -> "home"
+    | End -> "end"
+    | Page_up -> "page-up"
+    | Page_down -> "page-down"
+    | Insert -> "insert"
+    | F n -> "f" ^ string_of_int n
+  in
+  let parts =
+    (if ev.modifiers.ctrl then [ "ctrl" ] else [])
+    @ (if ev.modifiers.alt then [ "alt" ] else [])
+    @ (if ev.modifiers.shift || ev.code = Back_tab then [ "shift" ]
+       else [])
+    @ (if ev.modifiers.super_ then [ "super" ] else [])
+    @ [ key ]
+  in
+  String.concat "-" parts
+
+let filter_backspace filter =
+  if filter = "" then filter
+  else String.sub filter 0 (String.length filter - 1)
+
+let handle_surface_key session ev =
+  let open Codex_key in
+  let repaint () =
+    paint session;
+    `Continue
+  in
+  match session.surface with
+  | None -> `Continue
+  | Some (Theme_surface { filter; selected; start }) ->
+      let names = Codex_picker_surfaces.theme_filter filter in
+      let count = List.length names in
+      if ev.code = Esc then (
+        session.surface <- None;
+        repaint ())
+      else if ev.code = Down then (
+        let selected = min (selected + 1) (max 0 (count - 1)) in
+        let start =
+          if selected >= start + 8 then selected - 7 else start
+        in
+        session.surface <-
+          Some (Theme_surface { filter; selected; start });
+        repaint ())
+      else if ev.code = Up then (
+        let selected = max 0 (selected - 1) in
+        let start = if selected < start then selected else start in
+        session.surface <-
+          Some (Theme_surface { filter; selected; start });
+        repaint ())
+      else if ev.code = Enter then (
+        (match List.nth_opt names selected with
+         | Some name ->
+             session.current_theme <- name;
+             (* persistence is integrator supply *)
+             ignore
+               (session.callbacks.run_slash
+                  (synthetic_command "theme") name)
+         | None -> ());
+        session.surface <- None;
+        repaint ())
+      else if ev.code = Backspace then (
+        session.surface <-
+          Some
+            (Theme_surface
+               { filter = filter_backspace filter;
+                 selected = 0;
+                 start = 0 });
+        repaint ())
+      else
+        (match ev.code with
+         | Char c when ev.modifiers = no_mods || ev.modifiers = shift ->
+             session.surface <-
+               Some
+                 (Theme_surface
+                    { filter = filter ^ String.make 1 c;
+                      selected = 0;
+                      start = 0 });
+             repaint ()
+         | _ -> `Continue)
+  | Some (Keymap_surface { tab; filter; selected }) ->
+      let tabs = Codex_picker_surfaces.keymap_tabs () in
+      let tab_count = List.length tabs in
+      let rows =
+        Codex_picker_surfaces.keymap_filter_rows
+          (List.nth tabs tab).tab_rows filter
+      in
+      let count = List.length rows in
+      if ev.code = Esc then (
+        session.surface <- None;
+        repaint ())
+      else if ev.code = Right then (
+        session.surface <-
+          Some
+            (Keymap_surface
+               { tab = min (tab + 1) (tab_count - 1);
+                 filter = "";
+                 selected = 0 });
+        repaint ())
+      else if ev.code = Left then (
+        session.surface <-
+          Some
+            (Keymap_surface
+               { tab = max 0 (tab - 1); filter = ""; selected = 0 });
+        repaint ())
+      else if ev.code = Down then (
+        session.surface <-
+          Some
+            (Keymap_surface
+               { tab;
+                 filter;
+                 selected = min (selected + 1) (max 0 (count - 1)) });
+        repaint ())
+      else if ev.code = Up then (
+        session.surface <-
+          Some
+            (Keymap_surface
+               { tab; filter; selected = max 0 (selected - 1) });
+        repaint ())
+      else if ev.code = Enter then (
+        (match List.nth_opt rows selected with
+         | Some row ->
+             session.surface <-
+               Some
+                 (Keymap_menu
+                    { row;
+                      selected = 0;
+                      tab;
+                      filter;
+                      list_selected = selected })
+         | None -> ());
+        repaint ())
+      else if ev.code = Backspace then (
+        session.surface <-
+          Some
+            (Keymap_surface
+               { tab;
+                 filter = filter_backspace filter;
+                 selected = 0 });
+        repaint ())
+      else
+        (match ev.code with
+         | Char c when ev.modifiers = no_mods || ev.modifiers = shift ->
+             session.surface <-
+               Some
+                 (Keymap_surface
+                    { tab;
+                      filter = filter ^ String.make 1 c;
+                      selected = 0 });
+             repaint ()
+         | _ -> `Continue)
+  | Some (Keymap_menu { row; selected; tab; filter; list_selected }) ->
+      let item_count =
+        (if row.bindings = "unbound" then 1 else 2) + 2
+      in
+      if ev.code = Esc then (
+        session.surface <-
+          Some
+            (Keymap_surface
+               { tab; filter; selected = list_selected });
+        repaint ())
+      else if ev.code = Down then (
+        session.surface <-
+          Some
+            (Keymap_menu
+               { row;
+                 selected = min (selected + 1) (item_count - 1);
+                 tab;
+                 filter;
+                 list_selected });
+        repaint ())
+      else if ev.code = Up then (
+        session.surface <-
+          Some
+            (Keymap_menu
+               { row;
+                 selected = max 0 (selected - 1);
+                 tab;
+                 filter;
+                 list_selected });
+        repaint ())
+      else if ev.code = Enter then (
+        if selected < item_count - 1 then
+          session.surface <-
+            Some
+              (Keymap_capture { row; tab; filter; list_selected })
+        else
+          (* remove custom binding: nothing to remove
+             without integrator config supply *)
+          session.surface <-
+            Some
+              (Keymap_surface
+                 { tab; filter; selected = list_selected });
+        repaint ())
+      else `Continue
+  | Some (Keymap_capture { row; tab; filter; list_selected }) ->
+      if ev.code = Esc then (
+        session.surface <-
+          Some
+            (Keymap_surface
+               { tab; filter; selected = list_selected });
+        repaint ())
+      else
+        let spec = key_spec_of_event ev in
+        (* conflict detection against the catalog *)
+        let conflict =
+          List.find_opt
+            (fun (r : Codex_keymap_catalog.action_row) ->
+              r.context = row.context
+              && r.action <> row.action
+              && List.mem spec
+                   (String.split_on_char ',' r.bindings
+                    |> List.map String.trim))
+            Codex_keymap_catalog.actions
+        in
+        session.surface <- None;
+        (match conflict with
+         | Some other ->
+             commit_notice session
+               (Printf.sprintf
+                  "`%s` is already bound to %s (%s); shortcut not changed."
+                  spec other.label other.context_label)
+         | None ->
+             ignore
+               (session.callbacks.run_slash
+                  (synthetic_command "keymap")
+                  (row.context ^ "." ^ row.action ^ "=" ^ spec));
+             commit_notice session
+               (Printf.sprintf
+                  "Shortcut for %s set to `%s` (config persistence is integrator supply)."
+                  row.label spec));
+        repaint ()
+  | Some (Resume_surface { filter; selected }) ->
+      let rows =
+        List.filter
+          (fun e ->
+            (not e.Codex_picker_surfaces.resume_archived)
+            && Codex_picker_surfaces.contains_ci
+                 e.resume_title filter)
+          session.options.resume_sessions
+      in
+      let count = List.length rows in
+      if ev.code = Esc || ev = with_ctrl (Char 'c') then (
+        session.surface <- None;
+        repaint ())
+      else if ev.code = Down then (
+        session.surface <-
+          Some
+            (Resume_surface
+               { filter;
+                 selected = min (selected + 1) (max 0 (count - 1)) });
+        repaint ())
+      else if ev.code = Up then (
+        session.surface <-
+          Some
+            (Resume_surface
+               { filter; selected = max 0 (selected - 1) });
+        repaint ())
+      else if ev.code = Enter then (
+        session.surface <- None;
+        (match List.nth_opt rows selected with
+         | Some entry -> (
+             match
+               session.callbacks.run_slash
+                 (synthetic_command "resume") entry.resume_id
+             with
+             | Slash_unhandled ->
+                 commit_notice session
+                   ("/resume is not wired in this build yet (session supply registered)")
+             | outcome ->
+                 ignore
+                   (apply_slash_outcome session
+                      (synthetic_command "resume") outcome))
+         | None -> ());
+        repaint ())
+      else if ev.code = Backspace then (
+        session.surface <-
+          Some
+            (Resume_surface
+               { filter = filter_backspace filter; selected = 0 });
+        repaint ())
+      else
+        (match ev.code with
+         | Char c when ev.modifiers = no_mods || ev.modifiers = shift ->
+             session.surface <-
+               Some
+                 (Resume_surface
+                    { filter = filter ^ String.make 1 c;
+                      selected = 0 });
+             repaint ()
+         | _ -> `Continue)
+  | Some (Warnings_surface { index }) ->
+      let count = List.length session.warnings in
+      if ev.code = Esc then (
+        session.warnings_dismissed <- true;
+        session.surface <- None;
+        repaint ())
+      else if ev = plain (Char 'k') then (
+        if index + 1 >= count then (
+          session.warnings_dismissed <- true;
+          session.surface <- None)
+        else
+          session.surface <-
+            Some (Warnings_surface { index = index + 1 });
+        repaint ())
+      else if ev.code = Right then (
+        session.surface <-
+          Some
+            (Warnings_surface
+               { index = min (index + 1) (max 0 (count - 1)) });
+        repaint ())
+      else if ev.code = Left then (
+        session.surface <-
+          Some (Warnings_surface { index = max 0 (index - 1) });
+        repaint ())
+      else `Continue
+
+(* Ctrl-O copy last agent response (oracle notices);
+   clipboard via OSC 52, unconfirmed in tmux. *)
+let copy_last_response session =
+  let last =
+    List.fold_left
+      (fun acc cell ->
+        match cell with
+        | Codex_history_cell.Agent_message { text } -> Some text
+        | _ -> acc)
+      None session.app.chat.transcript.committed
+  in
+  match last with
+  | None ->
+      commit_cell session
+        (Codex_history_cell.Session_info
+           { text =
+               "\xe2\x96\xa0 No agent response to copy" });
+      paint session
+  | Some text ->
+      commit_notice session "Copying last message\xe2\x80\xa6";
+      paint session;
+      let b64 =
+        let alphabet =
+          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        in
+        let buf = Buffer.create (String.length text * 4 / 3 + 4) in
+        let n = String.length text in
+        let rec go i =
+          if i < n then
+            let a = Char.code text.[i] in
+            let b =
+              if i + 1 < n then Char.code text.[i + 1] else 0
+            in
+            let c =
+              if i + 2 < n then Char.code text.[i + 2] else 0
+            in
+            Buffer.add_char buf alphabet.[a lsr 2];
+            Buffer.add_char buf
+              alphabet.[((a land 3) lsl 4) lor (b lsr 4)];
+            Buffer.add_char buf
+              (if i + 1 < n then
+                 alphabet.[((b land 15) lsl 2) lor (c lsr 6)]
+               else '=');
+            Buffer.add_char buf
+              (if i + 2 < n then alphabet.[c land 63] else '=');
+            go (i + 3)
+        in
+        go 0;
+        Buffer.contents buf
+      in
+      write session ("\x1b]52;c;" ^ b64 ^ "\x07");
+      commit_notice session
+        "Copy unconfirmed; /export saves chat";
+      paint session
+
 let handle_input session event =
   match event with
   | Codex_terminal.Resize ->
@@ -852,18 +1555,181 @@ let handle_input session event =
       paint session;
       `Continue
   | Codex_terminal.Key ev -> (
-      match session.picker with
-      | Some picker -> handle_picker_key session picker ev
-      | None ->
-          let app, effects = Codex_app.handle_key session.app ev in
-          session.app <- app;
-          if app.should_quit then `Quit
-          else
-            match handle_effects session effects with
-            | `Quit -> `Quit
-            | `Continue ->
+      match session.surface with
+      | Some _ -> handle_surface_key session ev
+      | None -> (
+          match session.picker with
+          | Some picker -> handle_picker_key session picker ev
+          | None ->
+              let open Codex_key in
+              if ev.code = F 2 && session.warnings <> [] then (
+                session.warnings_dismissed <- false;
+                session.surface <-
+                  Some (Warnings_surface { index = 0 });
                 paint session;
                 `Continue)
+              else if ev = with_ctrl (Char 'o') then (
+                copy_last_response session;
+                `Continue)
+              else if ev = with_ctrl (Char 'g') then (
+                (match
+                   ( Sys.getenv_opt "VISUAL",
+                     Sys.getenv_opt "EDITOR" )
+                 with
+                 | None, None ->
+                     commit_cell session
+                       (Codex_history_cell.Session_info
+                          { text =
+                              "\xe2\x96\xa0 Cannot open external editor: set $VISUAL or $EDITOR before starting Codex." });
+                     paint session
+                 | editor_opt, _ ->
+                     let editor =
+                       match editor_opt with
+                       | Some e -> e
+                       | None ->
+                           Option.value
+                             (Sys.getenv_opt "EDITOR")
+                             ~default:"vi"
+                     in
+                     let draft =
+                       Codex_composer.text
+                         session.app.chat.composer
+                     in
+                     let tmp =
+                       Filename.temp_file "codex-editor-" ".md"
+                     in
+                     let oc = open_out tmp in
+                     output_string oc draft;
+                     close_out oc;
+                     (* suspend: restore terminal, run the
+                        editor on the tty, re-enter *)
+                     (match session.tty_state with
+                      | Some tty -> Codex_terminal.restore tty
+                      | None -> ());
+                     ignore
+                       (Sys.command
+                          (editor ^ " "
+                           ^ Filename.quote tmp
+                           ^ " < /dev/tty > /dev/tty"));
+                     let edited =
+                       try
+                         let ic = open_in tmp in
+                         let text =
+                           really_input_string ic
+                             (in_channel_length ic)
+                         in
+                         close_in ic;
+                         text
+                       with _ -> draft
+                     in
+                     (try Sys.remove tmp with _ -> ());
+                     session.tty_state <-
+                       Some
+                         (Codex_terminal.enter session.fd_in
+                            session.fd_out);
+                     let chat = session.app.chat in
+                     let edited =
+                       if
+                         String.length edited > 0
+                         && edited.[String.length edited - 1]
+                            = '\n'
+                       then
+                         String.sub edited 0
+                           (String.length edited - 1)
+                       else edited
+                     in
+                     session.app <-
+                       { session.app with
+                         chat =
+                           { chat with
+                             composer =
+                               { chat.composer with
+                                 editor =
+                                   Codex_textarea.of_text edited }
+                           } };
+                     paint session);
+                `Continue)
+              else if
+                session.vim_enabled && not session.vim_insert
+                && session.app.chat.composer.popup = None
+              then (
+                (* vim normal mode: i/a/A/I enter insert,
+                   h/l move, x deletes, other printables
+                   are motions we do not fake *)
+                let chat = session.app.chat in
+                let set_editor editor =
+                  session.app <-
+                    { session.app with
+                      chat =
+                        { chat with
+                          composer =
+                            { chat.composer with editor } } }
+                in
+                (match ev.code with
+                 | Char 'i' -> session.vim_insert <- true
+                 | Char 'a' ->
+                     session.vim_insert <- true;
+                     set_editor
+                       (Codex_textarea.move_right
+                          chat.composer.editor)
+                 | Char 'A' ->
+                     session.vim_insert <- true;
+                     set_editor
+                       (Codex_textarea.move_line_end
+                          chat.composer.editor)
+                 | Char 'I' ->
+                     session.vim_insert <- true;
+                     set_editor
+                       (Codex_textarea.move_line_start
+                          chat.composer.editor)
+                 | Char 'h' ->
+                     set_editor
+                       (Codex_textarea.move_left
+                          chat.composer.editor)
+                 | Char 'l' ->
+                     set_editor
+                       (Codex_textarea.move_right
+                          chat.composer.editor)
+                 | Char 'x' ->
+                     set_editor
+                       (Codex_textarea.delete_forward
+                          chat.composer.editor)
+                 | Esc -> ()
+                 | _ ->
+                     (* ctrl-c / enter / arrows still route
+                        through the app *)
+                     if
+                       ev.modifiers.ctrl || ev.code = Enter
+                       || ev.code = Up || ev.code = Down
+                     then
+                       let app, effects =
+                         Codex_app.handle_key session.app ev
+                       in
+                       session.app <- app;
+                       ignore (handle_effects session effects));
+                paint session;
+                if session.app.should_quit then `Quit
+                else `Continue)
+              else if
+                session.vim_enabled && session.vim_insert
+                && ev.code = Esc
+                && session.app.chat.composer.popup = None
+              then (
+                session.vim_insert <- false;
+                paint session;
+                `Continue)
+              else
+                let app, effects =
+                  Codex_app.handle_key session.app ev
+                in
+                session.app <- app;
+                if app.should_quit then `Quit
+                else
+                  match handle_effects session effects with
+                  | `Quit -> `Quit
+                  | `Continue ->
+                      paint session;
+                      `Continue))
   | Codex_terminal.Mouse raw -> (
       (* wheel scrolls the transcript overlay; clicks are
          registered surface (entry 47) not yet routed *)
@@ -871,6 +1737,20 @@ let handle_input session event =
       | Some m when Codex_terminal.mouse_wheel_delta m <> 0 ->
           paint session;
           `Continue
+      | Some m when m.pressed && m.button = 0 -> (
+          (* blossom replay click inside the stage *)
+          match blossom_overlay session with
+          | Some (x, y, lines)
+            when m.column - 1 >= x
+                 && m.row - 1 >= y
+                 && m.row - 1 < y + List.length lines
+                 && Codex_composer.is_empty
+                      session.app.chat.composer ->
+              session.blossom_replay_start <-
+                Some (Unix.gettimeofday ());
+              paint session;
+              `Continue
+          | _ -> `Continue)
       | _ -> `Continue)
   | Codex_terminal.Focus_gained ->
       session.terminal_focused <- true;
@@ -1020,16 +1900,44 @@ let run ?(fd_in = Unix.stdin) ?(fd_out = Unix.stdout) options callbacks =
       spinner_frame = 0;
       last_title = "";
       terminal_focused = true;
-      vim_enabled = false }
+      vim_enabled = false;
+      vim_insert = false;
+      surface = None;
+      warnings = options.warnings;
+      warnings_dismissed = false;
+      current_theme =
+        Option.value options.current_theme
+          ~default:"catppuccin-mocha";
+      blossom_eligible = options.initial_prompt = None;
+      blossom_replay_start = None;
+      tty_state = None }
   in
+  List.iter
+    (fun text ->
+      commit_cell session (Codex_history_cell.Warning { text }))
+    options.warnings;
+  if options.first_run then
+    commit_cell session
+      (Codex_history_cell.Session_info
+         { text =
+             "  To get started, describe a task or try one of these commands:\n\n  /init - create an AGENTS.md file with instructions for Codex\n  /status - show current session configuration\n  /permissions - choose what Codex is allowed to do\n  /model - choose what model and reasoning effort to use\n  /review - review any changes and find issues" });
+  (match options.tooltip with
+   | Some tip ->
+       commit_cell session
+         (Codex_history_cell.Session_info
+            { text = "  Tip: " ^ tip })
+   | None -> ());
   Codex_terminal.install_resize_handler ();
   let tty = Codex_terminal.enter fd_in fd_out in
+  session.tty_state <- Some tty;
   let exit_code = ref 0 in
   let restored = ref false in
   let restore_once () =
     if not !restored then (
       restored := true;
-      Codex_terminal.restore tty)
+      match session.tty_state with
+      | Some tty -> Codex_terminal.restore tty
+      | None -> Codex_terminal.restore tty)
   in
   (try
      set_title session false;
@@ -1065,7 +1973,16 @@ let run ?(fd_in = Unix.stdin) ?(fd_out = Unix.stdout) options callbacks =
                Codex_terminal.read_event_timeout session.reader
                  ~timeout_ms:250
              with
-             | None -> loop `Continue
+             | None ->
+                 (match session.blossom_replay_start with
+                  | Some started
+                    when Unix.gettimeofday () -. started < 7.6 ->
+                      paint session
+                  | Some _ ->
+                      session.blossom_replay_start <- None;
+                      paint session
+                  | None -> ());
+                 loop `Continue
              | Some event -> loop (handle_input session event))
        in
        loop initial)

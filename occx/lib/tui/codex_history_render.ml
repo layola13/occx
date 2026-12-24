@@ -264,8 +264,13 @@ let render_cell ?(width = 80) cell =
       wrap_plain ~prefix_style:agent_prefix_style ~width
         agent_prefix text
   | Warning { text } ->
-      wrap_plain ~width agent_prefix text
-      |> List.map (List.map (fun s -> { s with style = fg Yellow s.style }))
+      (* warnings.rs WarningHistoryCell: "⚠ " prefix,
+         bold body, continuation indent (oracle ctrl-t
+         frame) *)
+      wrap_plain ~prefix_style:(bold default_style) ~width
+        "\xe2\x9a\xa0 " text
+      |> List.map
+           (List.map (fun s -> { s with style = bold s.style }))
   | Session_info { text } ->
       (* session/status card body renders verbatim
          (already indented upstream), no cell prefix *)

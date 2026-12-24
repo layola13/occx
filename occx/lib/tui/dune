@@ -179,6 +179,9 @@
   codex_diff_scan_census_peer_orchestration
   codex_integrator_census_stage
   codex_bash_highlight
+  codex_keymap_catalog
+  codex_blossom_render
+  codex_picker_surfaces
   codex_interactive_session))
 
 (executable

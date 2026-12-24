@@ -3568,3 +3568,99 @@ hint state, resume session list, theme/keymap picker
 data or dispatch. Remaining clusters: dedicated
 pickers, blossom/tooltip, hyperlinks/images residual,
 bidi/markdown-copy, internal dispatch unmeasured.
+
+## Differential fix round five (2026-12-24, T7)
+
+Only `occx/lib/tui/` touched; no commit/push/relay.
+PTY pass six vs oracle (evidence
+~/workspace/occx-scan-home/tui5/): consistent
+52 -> 61, version-drift 0 -> 1, true-diff 80 -> 70,
+blocked-live 137 (flips 52,54,67,68,69,70,73,97,99
+to consistent; 18 keymap to version-drift, catalog
+165/8 upstream vs oracle 154/6; full record in
+DIFFERENTIAL_SCAN_VERDICTS.md fix round five).
+Selftest 174 checks ok; dune build
+occx/lib/tui/codex_tui_selftest.exe and
+occx/bin/main.exe pass (main build briefly blocked by
+a concurrent appserver-track syntax error, then green;
+no tui-external files touched).
+
+New modules (semantic names, each <= 2000 lines):
+- codex_keymap_catalog (240): upstream 52baeae
+  visible keymap catalog, 165 actions / 8 unbound,
+  Common order, context tabs; oracle skew registered
+  in the header.
+- codex_blossom_render (225): deterministic
+  empty-state blossom projection/Braille raster,
+  settled phase, static opacity, stage geometry.
+- codex_picker_surfaces (394): pure line builders
+  for theme/keymap/resume/warnings dedicated
+  surfaces.
+Changed: codex_interactive_session (surface state
+machines theme/keymap/menu/capture/resume/warnings,
+/skills local picker, F2 warnings, Ctrl-O copy,
+Ctrl-G external editor, vim modal basics, blossom
+startup/replay, supply options warnings/
+resume_sessions/current_theme/first_run/tooltip;
+callbacks record unchanged, supply reported via
+run_slash synthetic commands), codex_render (warning
+hint label, hide_warnings, blossom overlay, picker
+title/placeholder/hint styling, header scroll under
+picker overrides), codex_history_render (warning
+cell), codex_composer (skill popup fallback/footer/
+truncation), codex_markdown (autolink/image/bare-URL/
+file-link rendering, styled spans across wrap),
+codex_tui_selftest (+13 checks), dune (3 modules).
+
+Root supply checklist (integrator): options.warnings
+(model-metadata warning), options.resume_sessions +
+run_slash "resume" <id> session switch,
+options.current_theme + run_slash "theme" <name>
+config persistence, run_slash "keymap"
+"<context>.<action>=<spec>" tui.keymap.* persistence,
+options.first_run/tooltip/skill_candidates. Until
+then resume/warning/tooltip frames differ by supply,
+not by tui surface; do not flip 20/27/28/43/55.
+
+### ococ overlap candidates (registered only, no replacement this round)
+
+Per the staged instruction, differential convergence
+first; the ococ-overlap replacement scan runs after.
+Candidates for the coordinator summary
+(occx/OCOC-OVERLAP.md), occx tui module <-> ococ
+lib/sqrequest counterpart, verified filenames:
+- codex_interactive_session <-> lib/mini.ml +
+  lib/mini_live.ml (loop/footer/scrollback shape;
+  already copy-style reference, candidate for deeper
+  reuse of the event loop skeleton).
+- codex_terminal / codex_render <-> lib/tui_notty.ml
+  (paint, events, mouse, image protocols).
+- codex_composer / codex_textarea <-> lib/tui_input.ml
+  (editor, draft, selection).
+- codex_picker_surfaces / codex_picker <->
+  lib/tui_dialog.ml + lib/tui_dialogs.ml (picker/
+  dialog surfaces) and lib/fuzzy.ml (filter ranking).
+- approval hybrid surface <-> lib/permission.ml
+  (Once/Always/Reject interaction; user-decided
+  hybrid, replace only the mechanics, keep codex
+  wording/keys).
+- codex_markdown / codex_history_render <->
+  lib/tui_message.ml (markdown/diff rendering kernel;
+  codex table/link constants stay occx-side).
+- codex_text / unicode width modules <->
+  lib/tui_util.ml + lib/unicode_norm.ml (width,
+  grapheme, truncation).
+- codex_theme / theme picker <-> lib/tui_theme.ml +
+  lib/tui_themes.ml (theme tables; opencode theme
+  semantics do not transfer directly).
+- codex_keymap_catalog / key routing <->
+  lib/tui_keybind.ml (binding parsing/conflicts).
+- image rendering <-> lib/tui_graphics.ml +
+  lib/tui_pixel.ml + lib/image_resize.ml.
+- session/resume surfaces <-> lib/session*.ml
+  (session store/search/view; codex rollout format
+  stays occx-side).
+- sqrequest/: no direct tui overlap (TLS/HTTP
+  transport); not applicable to this line.
+No replacement performed this round; each candidate
+needs its own differential re-run after any swap.
