@@ -34,6 +34,8 @@ module Permission = Codex_permission
 
 type context = {
   cwd : string;
+  thread_id : string;
+  codex_home : string;
   config : Cfg.config_toml;
   permission : Permission.session;
   interactive : bool;
@@ -200,6 +202,12 @@ let create ctx =
       view_image_enabled = feature_enabled ctx.config "view_image";
       mcp_servers = List.map mcp_server_input ctx.config.mcp_servers;
     }
+  in
+  let host =
+    Codex_tools.Codex_host_supply.apply_root_supply host
+      (Codex_tools.Codex_host_supply.default_root_supply ~cwd:ctx.cwd
+         ~codex_home:ctx.codex_home ~thread_id:ctx.thread_id
+         ~session_id:ctx.thread_id)
   in
   { host; assembly = Assembly.build host }
 

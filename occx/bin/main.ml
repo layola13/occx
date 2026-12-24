@@ -786,6 +786,8 @@ let run_exec_turn (m : Clap.matches) ~prompt ~cwd ~resume_id ~fork =
         Codex_tools_runtime.create
           {
             Codex_tools_runtime.cwd;
+            thread_id;
+            codex_home = home;
             config;
             permission = Codex_permission.create_session ();
             interactive = false;
@@ -1083,6 +1085,8 @@ let run_app_server (m : Clap.matches) =
                        Codex_tools_runtime.create
                          {
                            Codex_tools_runtime.cwd;
+                           thread_id;
+                           codex_home = home;
                            config;
                            permission =
                              Codex_permission.create_session ();
@@ -1397,6 +1401,8 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
                 Codex_tools_runtime.create
                   {
                     Codex_tools_runtime.cwd;
+                    thread_id;
+                    codex_home = home;
                     config;
                     permission = Codex_permission.create_session ();
                     interactive = true;
