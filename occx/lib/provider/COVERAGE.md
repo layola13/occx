@@ -5136,3 +5136,102 @@ extract_input_transcript from Codex_realtime, and the
 observer stream arm from
 Codex_provider_api_endpoint_realtime_root_semantics; nothing
 replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 14: plugin-materialization + voice media root supply (2026-12-25)
+
+Semantic deepening: five new modules (semantic names, each
+<=2000 lines: codex_provider_plugin_command_manifest_root_
+semantics 1,973, codex_provider_plugin_archive_reconcile_root_
+semantics 1,148, codex_provider_plugin_remote_config_root_
+semantics 497, codex_provider_plugin_store_bundle_root_
+semantics 1,582, codex_provider_voice_media_root_semantics
+692) transcribe the last generic-engine shallow surface,
+66 registry entries (surface_plugin 33 + census_media_plugin
+33).  Command/manifest: rewrite profiles and boundary-aware
+term rewriting, slugify/yaml_string, command migration over
+the real filesystem (recursive .md collection, frontmatter
+description incl. block scalars, README/unsupported-template/
+name-length gates, unique-name drop rule, rendered SKILL.md
+writes, plugin command migration with the 4,000-byte cap and
+migrated-command-skills replacement), legacy + Agent Plugins
+manifest parsing (unknown-field retention, extensions/codex
+extension and overlay application with hooks clearing, schema
+and name gates, typed-field errors), raw->resolved ladder
+(path guards, interface/default-prompt normalization, hooks/
+mcpServers/apps/onboarding resolution), manifest discovery
+(agent root schema recognition, discoverable paths, symlink
+rules) and the manifest cache (digest keys, 128-entry recency,
+64KiB input cap, disabled-cache loaders).  Archive/reconcile:
+tar.gz pack (manifest gate, sorted tree walk, size-limited
+compressed buffer), npm package unpack (250MiB cap, package
+root gate), checked tar extraction (escape/link/unsupported
+rejection, extracted-size cap) over a full DEFLATE inflate
+(stored/fixed/dynamic Huffman) + gzip trailer check, pending
+hook-trust root (workspace gate, entry/link-target read,
+SHA-256 marker), failed-id union, changes-if-no-writes,
+staged hook bundles, pending changes, installed plugins.
+Remote config: for_current_account binding, cached-client
+get-or-init pool descriptor with product-SKU default, test
+fixture cache, scope api/telemetry/display spellings, bundle
+plugin_version, authenticated-request ladder (ensure-auth,
+origin-before-credentials, runtime destination/slot/policy
+gates, same-origin redirects, header merge with credential
+redaction) and signing-key request (AuthenticationRequired
+collapse, catalog timeout + SKU header).  Store/bundle:
+active installation, receipt stage/persist/write/backfill
+(canonicalize, same-release and missing-receipt gates,
+noclobber persist with recheck), install with/without
+version and fallback manifest (resolve/validated/version
+ladders, staged copy with manifest-change rechecks, command
+migration, local fast-path vs detach/replace with backup
+restore, old-version retention), plugin_version_for_source
+(agent default + hashed invalid version), migrate_staged_
+commands agent skip, replace_remote_plugin_root (precondition,
+staging recheck, same-release recovery), cleanup_backup,
+writer-gate try_acquire (permit/closed), uninstall_remote,
+and bundle download/verify/install/extract (injected
+download/verify outcomes; real staging, extraction limits,
+global-marketplace manifest/app overwrite, hook-root
+detection, checkout destination gates, join-error wording).
+Voice media: helper exchanges (initialize/list-devices/set-
+audio-controls with deadlines and unexpected-response
+bail), helper exit-code table, ALSA plugin directory,
+read_message framing over the reused frame codec,
+is_supported package/runtime check, take_speaker_peak swap,
+open_voice_lock (absolute gate, parent creation, 0o600),
+capture set_controls (speaker-first retirement, microphone
+epoch change clears pending + resets processor),
+set_speaker_disabled / set_suppressed epoch transitions with
+exhaustion wording, voice-host list_devices eligibility
+(first 64, bounded stream config, name cap, default marking)
+and render reset / set_render_rate converter ladder.  All 66
+surface_plugin / census_media_plugin generic functions now
+delegate here; both files carry zero generic-engine bodies,
+and no provider module still calls the generic engine.
+Missing remains 0: no registry entry was removed or renamed,
+counts unchanged (33 / 33 delegations; new-module registry
+counts 16 + 9 + 9 + 17 + 15 = 66).
+
+Verification: TMPDIR=~/workspace/.tmp-cache-provider dune
+build -j 2 --build-dir ~/workspace/.build-provider (provider
+selftest target) passes; codex_provider_selftest 285 checks
+pass (7 new command-migration/render, manifest legacy/agent/
+cache, archive/reconcile, remote-config/scope/signing,
+store install/receipt/writer-gate, bundle download/install/
+extract and voice client/protocol/epoch checks, mostly over
+real temp-dir filesystems).  Remaining shallow surface: 0
+registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; live effects that stay decisions over supplied
+state are the bundle HTTP download / archive verification,
+helper-process exchanges, audio-device enumeration inputs
+and runtime-auth resolution outcomes, while filesystem,
+archive, epoch and request-construction semantics are real;
+credential header values cross the JSON boundary redacted.
+Overlap registered only: root supply / entry classification /
+receipt contents / version and name gates reused from
+Codex_provider_plugin_root_semantics, ensure-auth and
+same-origin check from Codex_plugin_fetch, frame codec from
+Codex_webrtc_signaling, gzip compression from Codex_compress,
+SHA-256 from Codex_encoding_utilities; nothing replaced.
+ococ overlap unchanged.

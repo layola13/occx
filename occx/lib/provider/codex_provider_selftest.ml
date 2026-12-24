@@ -6894,6 +6894,1093 @@ let () =
          = Some
              "GitHub OIDC request URL must be HTTPS without user info or fragment"));
 
+  check "plugin command migration and render semantics"
+    (let module T =
+       P.Codex_provider_plugin_command_manifest_root_semantics
+     in
+     let root =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-provider-cmdmig-%d" (Unix.getpid ()))
+     in
+     let mkdirs path =
+       let rec go p =
+         if p <> "/" && p <> "." && not (Sys.file_exists p) then begin
+           go (Filename.dirname p);
+           Unix.mkdir p 0o755
+         end
+       in
+       go path
+     in
+     let write path contents =
+       mkdirs (Filename.dirname path);
+       let oc = open_out_bin path in
+       output_string oc contents;
+       close_out oc
+     in
+     let read path =
+       let ic = open_in_bin path in
+       let buf = Buffer.create 256 in
+       (try
+          while true do
+            Buffer.add_channel buf ic 256
+          done
+        with End_of_file -> ());
+       close_in ic;
+       Buffer.contents buf
+     in
+     let source = Filename.concat root "commands" in
+     let target = Filename.concat root "skills" in
+     write (Filename.concat source "alpha.md")
+       "---\ndescription: Run alpha with Claude\n---\nDo the alpha thing.\n";
+     write (Filename.concat source "sub/beta.md")
+       "---\ndescription: \"Beta command\"\n---\nBeta body $ARGUMENTS\n";
+     write (Filename.concat source "README.md")
+       "---\ndescription: readme\n---\nReadme body\n";
+     write (Filename.concat source "gamma.md") "No frontmatter here.\n";
+     let profile =
+       J.obj
+         [ ("doc_file_name", J.str "CLAUDE.md");
+           ("term_variants", J.arr [ J.str "Claude" ]);
+           ("description_mode", J.str "RequireFrontmatter") ]
+     in
+     T.slugify_name_json ~value:(J.str "Hello, World! Foo--Bar")
+     = J.str "hello-world-foo-bar"
+     && T.slugify_name_json ~value:(J.str "!!!") = J.str "migrated"
+     && T.yaml_string_json ~value:(J.str "a\"b\\c") = J.str "\"a\\\"b\\\\c\""
+     && T.rewrite_terms_json
+          ~content:(J.str "See CLAUDE.md and Claude and claudeX")
+          ~profile
+        = J.str "See AGENTS.md and Codex and claudeX"
+     && (let updated =
+           T.with_case_sensitive_term_variants_json
+             ~term_variants:
+               (J.obj
+                  [ ("self", profile);
+                    ("term_variants", J.arr [ J.str "GPT" ]) ])
+         in
+         J.get "case_sensitive_term_variants" updated
+         = Some (J.arr [ J.str "GPT" ]))
+     && (let missing =
+           T.missing_command_names_with_profile_json
+             ~source_commands:(J.str source) ~target_skills:(J.str target)
+             ~profile
+         in
+         J.get "value" missing
+         = Some (J.arr [ J.str "source-command-alpha" ]))
+     && (let count =
+           T.count_missing_commands_with_profile_json
+             ~source_commands:(J.str source) ~target_skills:(J.str target)
+             ~profile
+         in
+         J.get_int "value" count = Some 1)
+     && (let imported =
+           T.import_commands_with_profile_json ~source_commands:(J.str source)
+             ~target_skills:(J.str target) ~profile
+         in
+         J.get "value" imported
+         = Some (J.arr [ J.str "source-command-alpha" ])
+         && (let skill =
+               read
+                 (Filename.concat target "source-command-alpha/SKILL.md")
+             in
+             String.length skill > 0
+             && (let rec contains i =
+                   i + 13 <= String.length skill
+                   && (String.sub skill i 13 = "Run alpha wit"
+                       || contains (i + 1))
+                 in
+                 contains 0)))
+     && (let again =
+           T.import_commands_with_profile_json ~source_commands:(J.str source)
+             ~target_skills:(J.str target) ~profile
+         in
+         J.get "value" again = Some (J.arr []))
+     && (let plugin_root = Filename.concat root "plugin" in
+         write
+           (Filename.concat plugin_root ".codex-plugin/plugin.json")
+           "{\"name\":\"demo\",\"commands\":\"./commands\"}";
+         write
+           (Filename.concat plugin_root "commands/hello.md")
+           "---\ndescription: Hello command\n---\nSay hello.\n";
+         let migrated =
+           T.migrate_plugin_commands_json ~plugin_root:(J.str plugin_root)
+         in
+         J.get_bool "ok" migrated = Some true
+         && Sys.file_exists
+              (Filename.concat plugin_root
+                 ".codex-plugin/migrated-command-skills/source-command-hello/SKILL.md"))
+     && T.codex_provider_plugin_command_manifest_root_registry_count = 16);
+  check "plugin manifest legacy agent and cache semantics"
+    (let module T =
+       P.Codex_provider_plugin_command_manifest_root_semantics
+     in
+     let root =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-provider-manifest-%d" (Unix.getpid ()))
+     in
+     let mkdirs path =
+       let rec go p =
+         if p <> "/" && p <> "." && not (Sys.file_exists p) then begin
+           go (Filename.dirname p);
+           Unix.mkdir p 0o755
+         end
+       in
+       go path
+     in
+     let write path contents =
+       mkdirs (Filename.dirname path);
+       let oc = open_out_bin path in
+       output_string oc contents;
+       close_out oc
+     in
+     let legacy =
+       T.parse_plugin_manifest_uri_json
+         ~plugin_root:(J.str "/plugins/demo-plugin")
+         ~manifest_path:(J.str "/plugins/demo-plugin/.codex-plugin/plugin.json")
+         ~contents:
+           (J.str
+              "{\"name\":\"\",\"version\":\" 1.2.3 \",\"keywords\":[\"api\"],\
+               \"skills\":\"./skills\",\"mcpServers\":{\"srv\":{}},\
+               \"hooks\":\"./hooks.json\",\"apps\":\"../escape\",\
+               \"interface\":{\"displayName\":\"Demo\",\
+               \"defaultPrompt\":[\"  Summarize   inbox \",\"Two\",\"Three\",\
+               \"Four\"],\"logoDark\":\"./assets/logo-dark.svg\"}}")
+     in
+     let legacy_manifest =
+       Option.value (J.get "value" legacy) ~default:J.Null
+     in
+     J.get_string "name" legacy_manifest = Some "demo-plugin"
+     && J.get_string "version" legacy_manifest = Some "1.2.3"
+     && (match J.get "paths" legacy_manifest with
+         | Some paths ->
+             J.get "skills" paths
+             = Some (J.arr [ J.str "/plugins/demo-plugin/skills" ])
+             && J.get "apps" paths = Some J.Null
+         | None -> false)
+     && (match J.get "interface" legacy_manifest with
+         | Some interface ->
+             J.get "default_prompt" interface
+             = Some
+                 (J.arr
+                    [ J.str "Summarize inbox"; J.str "Two"; J.str "Three" ])
+             && J.get_string "logo_dark" interface
+                = Some "/plugins/demo-plugin/assets/logo-dark.svg"
+         | None -> false)
+     && (let agent =
+           T.parse_agent_plugin_manifest_uri_json
+             ~plugin_root:(J.str "/plugins/portable")
+             ~manifest_path:(J.str "/plugins/portable/plugin.json")
+             ~contents:
+               (J.str
+                  "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\",\
+                   \"name\":\"portable\",\"version\":\" 2.0.0 \",\
+                   \"description\":\"Portable plugin\",\
+                   \"author\":{\"name\":\"Ada\"},\"unknownField\":true,\
+                   \"extensions\":{\"com.openai\":{\"onboardingSkill\":\"onboard\",\
+                   \"interface\":{\"displayName\":\"Portable UI\"}}}}")
+             ~overlay:J.Null
+         in
+         let manifest = Option.value (J.get "value" agent) ~default:J.Null in
+         J.get_bool "ok" agent = Some true
+         && J.get_string "version" manifest = Some "2.0.0"
+         && (match J.get "paths" manifest with
+             | Some paths ->
+                 J.get_string "onboarding_skill" paths
+                 = Some "/plugins/portable/onboard"
+                 && J.get "skills" paths
+                    = Some (J.arr [ J.str "/plugins/portable/skills" ])
+             | None -> false)
+         && (match J.get "interface" manifest with
+             | Some interface ->
+                 J.get_string "display_name" interface = Some "Portable UI"
+             | None -> false))
+     && (let bad_schema =
+           T.parse_agent_plugin_manifest_uri_json
+             ~plugin_root:(J.str "/plugins/portable")
+             ~manifest_path:(J.str "/plugins/portable/plugin.json")
+             ~contents:
+               (J.str
+                  "{\"$schema\":\"https://agent-plugins.org/schemas/9.9.9/plugin.schema.json\",\"name\":\"portable\"}")
+             ~overlay:J.Null
+         in
+         match J.get "error" bad_schema with
+         | Some e ->
+             (match J.get_string "message" e with
+              | Some message ->
+                  String.length message > 20
+                  && String.sub message 0 20 = "unsupported Agent Pl"
+              | None -> false)
+         | None -> false)
+     && (let plugin_root = Filename.concat root "loaded" in
+         write
+           (Filename.concat plugin_root ".codex-plugin/plugin.json")
+           "{\"name\":\"loaded\",\"version\":\"0.1.0\",\"commands\":[\"./commands\",\"./more-commands\"]}";
+         let loaded =
+           T.load_plugin_manifest_with_format_json
+             ~plugin_root:(J.str plugin_root)
+         in
+         J.get_string "format" loaded = Some "Legacy"
+         && T.is_agent_plugin_manifest_json ~plugin_root:(J.str plugin_root)
+            = J.bool false
+         && (let paths =
+               T.load_plugin_command_paths_json
+                 ~plugin_root:(J.str plugin_root)
+             in
+             J.get "value" paths
+             = Some
+                 (J.arr
+                    [ J.str (Filename.concat plugin_root "commands");
+                      J.str (Filename.concat plugin_root "more-commands") ]))
+         && (let from_path =
+               T.load_from_path_json ~plugin_root:(J.str plugin_root)
+                 ~manifest_path:
+                   (J.str
+                      (Filename.concat plugin_root ".codex-plugin/plugin.json"))
+             in
+             J.get_string "format" from_path = Some "Legacy"))
+     && (let agent_root = Filename.concat root "agent-loaded" in
+         write (Filename.concat agent_root "plugin.json")
+           "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\",\"name\":\"agent-loaded\"}";
+         write
+           (Filename.concat agent_root ".codex-plugin/plugin.json")
+           "{\"name\":\"agent-loaded\",\"hooks\":\"./hooks.json\",\"interface\":{\"displayName\":\"Overlay UI\"}}";
+         let loaded =
+           T.load_plugin_manifest_with_format_json
+             ~plugin_root:(J.str agent_root)
+         in
+         J.get_string "format" loaded = Some "AgentPlugin"
+         && T.is_agent_plugin_manifest_json ~plugin_root:(J.str agent_root)
+            = J.bool true
+         && (match J.get "manifest" loaded with
+             | Some manifest -> (
+                 match J.get "paths" manifest with
+                 | Some paths -> J.get "hooks" paths = Some J.Null
+                 | None -> false)
+             | None -> false)));
+  check "plugin bundle archive and reconcile semantics"
+    (let module T =
+       P.Codex_provider_plugin_archive_reconcile_root_semantics
+     in
+     let root =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-provider-archive-%d" (Unix.getpid ()))
+     in
+     let mkdirs path =
+       let rec go p =
+         if p <> "/" && p <> "." && not (Sys.file_exists p) then begin
+           go (Filename.dirname p);
+           Unix.mkdir p 0o755
+         end
+       in
+       go path
+     in
+     let write path contents =
+       mkdirs (Filename.dirname path);
+       let oc = open_out_bin path in
+       output_string oc contents;
+       close_out oc
+     in
+     let read path =
+       let ic = open_in_bin path in
+       let buf = Buffer.create 256 in
+       (try
+          while true do
+            Buffer.add_channel buf ic 256
+          done
+        with End_of_file -> ());
+       close_in ic;
+       Buffer.contents buf
+     in
+     let plugin = Filename.concat root "demo" in
+     write (Filename.concat plugin ".codex-plugin/plugin.json")
+       "{\"name\":\"demo\",\"version\":\"1.0.0\"}";
+     write (Filename.concat plugin "skills/demo/SKILL.md") "# Demo skill\n";
+     write (Filename.concat plugin "package/plugin.json")
+       "{\"name\":\"demo\"}";
+     let packed =
+       T.pack_plugin_bundle_tar_gz_json ~plugin_path:(J.str plugin)
+         ~max_bytes:(J.int (1024 * 1024))
+     in
+     let packed_value = Option.value (J.get "value" packed) ~default:J.Null in
+     J.get_bool "ok" packed = Some true
+     && (let destination = Filename.concat root "extracted" in
+         let unpacked =
+           T.unpack_plugin_bundle_tar_gz_json ~bytes:packed_value
+             ~destination:(J.str destination)
+             ~max_total_bytes:(J.int (1024 * 1024))
+         in
+         J.get_bool "ok" unpacked = Some true
+         && read (Filename.concat destination "skills/demo/SKILL.md")
+            = "# Demo skill\n")
+     && (let too_large =
+           T.pack_plugin_bundle_tar_gz_json ~plugin_path:(J.str plugin)
+             ~max_bytes:(J.int 10)
+         in
+         match J.get "error" too_large with
+         | Some e -> J.get_string "variant" e = Some "ArchiveTooLarge"
+         | None -> false)
+     && (let missing = Filename.concat root "no-manifest" in
+         mkdirs missing;
+         let result =
+           T.pack_plugin_bundle_tar_gz_json ~plugin_path:(J.str missing)
+             ~max_bytes:(J.int 1024)
+         in
+         match J.get "error" result with
+         | Some e -> J.get_string "variant" e = Some "InvalidPluginPath"
+         | None -> false)
+     && (let staging = Filename.concat root "npm-staging" in
+         mkdirs staging;
+         let result =
+           T.unpack_npm_plugin_package_json ~bytes:packed_value
+             ~staging:(J.str staging)
+         in
+         J.get_string "value" result
+         = Some (Filename.concat staging "extracted/package"))
+     && (let evil_tar =
+           T.tar_header "../evil.txt" 4 '0' 0o644 ^ "evil"
+           ^ T.tar_padding 4 ^ String.make 1024 '\x00'
+         in
+         let evil_gz = P.Codex_compress.gzip_compress evil_tar in
+         let result =
+           T.unpack_plugin_bundle_tar_gz_json
+             ~bytes:(J.obj [ ("bytes_base64", J.str (T.base64_encode evil_gz)) ])
+             ~destination:(J.str (Filename.concat root "evil-out"))
+             ~max_total_bytes:(J.int 1024)
+         in
+         match J.get "error" result with
+         | Some e ->
+             J.get_string "variant" e = Some "InvalidBundle"
+             && not (Sys.file_exists (Filename.concat root "evil.txt"))
+         | None -> false)
+     && (let link_tar =
+           T.tar_header "link" 0 '2' 0o777 ^ String.make 1024 '\x00'
+         in
+         let link_gz = P.Codex_compress.gzip_compress link_tar in
+         let result =
+           T.unpack_plugin_bundle_tar_gz_json
+             ~bytes:(J.obj [ ("bytes_base64", J.str (T.base64_encode link_gz)) ])
+             ~destination:(J.str (Filename.concat root "link-out"))
+             ~max_total_bytes:(J.int 1024)
+         in
+         match J.get "error" result with
+         | Some e -> J.get_string "variant" e = Some "InvalidBundle"
+         | None -> false)
+     && (ignore
+           (T.set_reconcile_state_json
+              (J.obj
+                 [ ( "rows",
+                     J.arr
+                       [ J.arr
+                           [ J.str "demo@workspace-directory";
+                             J.obj [ ("id", J.str "remote-1") ] ] ] );
+                   ( "pending_updates",
+                     J.arr
+                       [ J.arr
+                           [ J.str "demo@workspace-directory";
+                             J.obj
+                               [ ("kind", J.str "Install");
+                                 ( "bundle",
+                                   J.obj
+                                     [ ("hook_root", J.str "/hooks/demo") ] )
+                               ] ];
+                         J.arr
+                           [ J.str "other@workspace-directory";
+                             J.obj
+                               [ ("kind", J.str "BackfillReceipt");
+                                 ("remote_id", J.str "remote-2");
+                                 ("version", J.str "1.0.0") ] ] ] );
+                   ( "pending_removals",
+                     J.arr [ J.arr [ J.str "gone@workspace-directory" ] ] );
+                   ( "changes",
+                     J.obj
+                       [ ("failed_ids", J.arr [ J.str "b"; J.str "a" ]);
+                         ("failed_backfill_ids", J.arr [ J.str "a"; J.str "c" ]);
+                         ("receipts_changed", J.bool true) ] ) ]));
+         T.failed_remote_plugin_ids_json ()
+         = J.arr [ J.str "a"; J.str "b"; J.str "c" ]
+         && T.changes_if_no_writes_json () = J.Null
+         && (match T.staged_hook_bundles_json () with
+             | J.Arr [ bundle ] ->
+                 J.get_string "hook_root" bundle = Some "/hooks/demo"
+             | _ -> false)
+         && (match T.pending_changes_json () with
+             | J.Arr changes -> List.length changes = 2
+             | _ -> false)
+         && (match T.installed_plugins_json () with
+             | J.Arr [ row ] -> J.get "item" row <> None
+             | _ -> false))
+     && (ignore
+           (T.set_reconcile_state_json
+              (J.obj
+                 [ ("pending_updates", J.arr []);
+                   ("pending_removals", J.arr []);
+                   ("changes", J.obj [ ("receipts_changed", J.bool false) ]) ]));
+         match T.changes_if_no_writes_json () with
+         | J.Obj _ as changes ->
+             J.get_bool "receipts_changed" changes = Some false
+         | _ -> false)
+     && (let home = Filename.concat root "home" in
+         let base =
+           Filename.concat home "plugins/cache/workspace-directory/demo"
+         in
+         mkdirs (Filename.concat base "1.0.0");
+         write
+           (Filename.concat base ".codex-remote-plugin-install.json")
+           "{\"schema_version\":1,\"remote_plugin_id\":\"remote-1\"}\n";
+         write
+           (Filename.concat base (T.pending_hook_trust_file "remote-1" "1.0.0"))
+           "";
+         T.pending_hook_trust_root_json
+           ~store:(J.obj [ ("codex_home", J.str home) ])
+           ~plugin:(J.str "demo@workspace-directory")
+         = J.str (Filename.concat base "1.0.0")
+         && T.pending_hook_trust_root_json
+              ~store:(J.obj [ ("codex_home", J.str home) ])
+              ~plugin:(J.str "demo@openai-curated-remote")
+            = J.Null)
+     && T.codex_provider_plugin_archive_reconcile_root_registry_count = 9);
+  check "remote plugin config scope and signing request semantics"
+    (let module T = P.Codex_provider_plugin_remote_config_root_semantics in
+     let cache =
+       T.for_test_json
+         ~factory:(J.obj [ ("identity", J.str "factory-14") ])
+         ~clients:J.Null
+     in
+     let config =
+       T.with_cached_clients_json
+         ~chatgpt_base_url:(J.str "https://chatgpt.example/backend")
+         ~product_sku:J.Null ~runtime_auth:J.Null ~cache
+     in
+     J.get_string "product_sku" config = Some "codex"
+     && J.get_bool "clients_cache_hit" config = Some false
+     && (let again =
+           T.with_cached_clients_json
+             ~chatgpt_base_url:(J.str "https://chatgpt.example/backend")
+             ~product_sku:(J.str "codex") ~runtime_auth:J.Null ~cache
+         in
+         J.get_bool "clients_cache_hit" again = Some true)
+     && (let bound = T.for_current_account_json () in
+         match J.get "http_clients" bound with
+         | Some clients -> J.get_bool "account_bound" clients = Some true
+         | None -> false)
+     && (ignore (T.set_scope_json (J.str "Workspace"));
+         T.api_value_json () = J.str "WORKSPACE"
+         && T.telemetry_label_json () = J.str "workspace"
+         && T.marketplace_display_name_json () = J.str "Workspace Directory")
+     && (ignore
+           (T.set_bundle_json
+              (J.obj [ ("plugin_version", J.str "3.2.1") ]));
+         T.plugin_version_json () = J.str "3.2.1")
+     && (let auth =
+           J.obj
+             [ ("uses_codex_backend", J.bool true);
+               ( "auth_headers",
+                 J.obj [ ("Authorization", J.str "Bearer secret-token") ] ) ]
+         in
+         let request =
+           T.authenticated_request_json ~method_:(J.str "GET")
+             ~url:(J.str "https://chatgpt.example/backend/plugins")
+             ~auth
+         in
+         J.get_bool "ok" request = Some true
+         && (match J.get "value" request with
+             | Some value -> (
+                 match J.get "headers" value with
+                 | Some headers ->
+                     J.get_string "Authorization" headers
+                     = Some "<redacted>"
+                 | None -> false)
+             | None -> false)
+         && (let cross =
+               T.authenticated_request_json ~method_:(J.str "GET")
+                 ~url:(J.str "https://evil.example/plugins") ~auth
+             in
+             match J.get "error" cross with
+             | Some e ->
+                 J.get_string "message" e
+                 = Some
+                     "authenticated plugin request must use the configured \
+                      service origin"
+             | None -> false)
+         && (let signing =
+               T.prepare_signing_key_request_json ~config
+                 ~url:(J.str "https://chatgpt.example/backend/keys") ~auth
+             in
+             J.get_bool "ok" signing = Some true
+             && (match J.get "request" signing with
+                 | Some request ->
+                     J.get_int "timeout_secs" request = Some 30
+                     && (match J.get "headers" request with
+                         | Some headers ->
+                             J.get_string "OAI-Product-Sku" headers
+                             = Some "codex"
+                         | None -> false)
+                 | None -> false))
+         && (let denied =
+               T.prepare_signing_key_request_json ~config
+                 ~url:(J.str "https://chatgpt.example/backend/keys")
+                 ~auth:J.Null
+             in
+             match J.get "error" denied with
+             | Some e ->
+                 J.get_string "variant" e = Some "AuthenticationRequired"
+             | None -> false))
+     && T.codex_provider_plugin_remote_config_root_registry_count = 9);
+  check "plugin store install receipt and writer gate semantics"
+    (let module T = P.Codex_provider_plugin_store_bundle_root_semantics in
+     let root =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-provider-store-%d" (Unix.getpid ()))
+     in
+     let mkdirs path =
+       let rec go p =
+         if p <> "/" && p <> "." && not (Sys.file_exists p) then begin
+           go (Filename.dirname p);
+           Unix.mkdir p 0o755
+         end
+       in
+       go path
+     in
+     let write path contents =
+       mkdirs (Filename.dirname path);
+       let oc = open_out_bin path in
+       output_string oc contents;
+       close_out oc
+     in
+     let read path =
+       let ic = open_in_bin path in
+       let buf = Buffer.create 256 in
+       (try
+          while true do
+            Buffer.add_channel buf ic 256
+          done
+        with End_of_file -> ());
+       close_in ic;
+       Buffer.contents buf
+     in
+     let home = Filename.concat root "home" in
+     mkdirs home;
+     ignore (T.set_store_json (J.obj [ ("codex_home", J.str home) ]));
+     let source = Filename.concat root "demo-src" in
+     write (Filename.concat source ".codex-plugin/plugin.json")
+       "{\"name\":\"demo\",\"version\":\"1.2.3\"}";
+     write (Filename.concat source "skills/demo/SKILL.md") "# Demo\n";
+     let installed =
+       T.install_with_version_json ~source_path:(J.str source)
+         ~plugin_id:(J.str "demo@workspace-directory")
+         ~plugin_version:(J.str "2.0.0")
+     in
+     let installed_value =
+       Option.value (J.get "value" installed) ~default:J.Null
+     in
+     let installed_path =
+       Option.value (J.get_string "installed_path" installed_value)
+         ~default:""
+     in
+     J.get_bool "ok" installed = Some true
+     && Sys.file_exists (Filename.concat installed_path "skills/demo/SKILL.md")
+     && (let active =
+           T.store_active_plugin_installation_json
+             ~plugin_id:(J.str "demo@workspace-directory")
+         in
+         J.get_string "root" active = Some installed_path)
+     && (let version =
+           T.plugin_version_for_source_json ~source_path:(J.str source)
+         in
+         J.get_string "value" version = Some "1.2.3")
+     && (let validated =
+           T.validated_install_manifest_json ~source:(J.str source)
+             ~manifest:(J.str "OnDisk")
+             ~plugin_id:(J.str "other@workspace-directory")
+         in
+         J.get_bool "ok" validated = Some false)
+     && (let written =
+           T.write_remote_plugin_id_json
+             ~plugin_id:(J.str "demo@workspace-directory")
+             ~remote_plugin_id:(J.str "remote-demo")
+         in
+         J.get_bool "ok" written = Some true
+         && (let receipt =
+               read
+                 (Filename.concat (Filename.dirname installed_path)
+                    ".codex-remote-plugin-install.json")
+             in
+             String.length receipt > 0
+             && (match J.of_string receipt with
+                 | Ok json ->
+                     J.get_string "remote_plugin_id" json
+                     = Some "remote-demo"
+                 | Error _ -> false)))
+     && (let uninstalled =
+           T.write_remote_plugin_id_json
+             ~plugin_id:(J.str "ghost@workspace-directory")
+             ~remote_plugin_id:(J.str "remote-ghost")
+         in
+         J.get_bool "ok" uninstalled = Some false)
+     && (let fallback_source = Filename.concat root "fallback-src" in
+         write (Filename.concat fallback_source "README.md") "fallback\n";
+         let result =
+           T.install_with_fallback_manifest_json
+             ~source_path:(J.str fallback_source)
+             ~plugin_id:(J.str "fallback@workspace-directory")
+             ~manifest_contents:
+               (J.str "{\"name\":\"fallback\",\"version\":\"0.9.0\"}")
+         in
+         J.get_bool "ok" result = Some true
+         && (match J.get "value" result with
+             | Some value ->
+                 J.get_string "plugin_version" value = Some "0.9.0"
+             | None -> false))
+     && (let backfill_source = Filename.concat root "backfill-src" in
+         write (Filename.concat backfill_source ".codex-plugin/plugin.json")
+           "{\"name\":\"backfill\",\"version\":\"1.0.0\"}";
+         let result =
+           T.install_with_version_and_fallback_manifest_json
+             ~source_path:(J.str backfill_source)
+             ~plugin_id:(J.str "backfill@workspace-directory")
+             ~plugin_version:(J.str "1.0.0")
+             ~manifest_contents:(J.str "{\"name\":\"backfill\"}")
+         in
+         J.get_bool "ok" result = Some true
+         && (let backfilled =
+               T.backfill_remote_plugin_id_json
+                 ~id:(J.str "backfill@workspace-directory")
+                 ~version:(J.str "1.0.0") ~remote_id:(J.str "remote-backfill")
+             in
+             J.get_bool "ok" backfilled = Some true)
+         && (let again =
+               T.backfill_remote_plugin_id_json
+                 ~id:(J.str "backfill@workspace-directory")
+                 ~version:(J.str "1.0.0") ~remote_id:(J.str "remote-backfill")
+             in
+             J.get_bool "ok" again = Some true)
+         && (let changed =
+               T.backfill_remote_plugin_id_json
+                 ~id:(J.str "backfill@workspace-directory")
+                 ~version:(J.str "9.9.9") ~remote_id:(J.str "remote-backfill")
+             in
+             J.get_bool "ok" changed = Some false))
+     && (let staged_root = Filename.concat root "staged-agent" in
+         write (Filename.concat staged_root "plugin.json")
+           "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\",\"name\":\"staged-agent\"}";
+         let migrated =
+           T.migrate_staged_commands_json
+             ~staged_version_root:(J.str staged_root)
+         in
+         J.get_bool "skipped_agent_plugin" migrated = Some true)
+     && (let live =
+           Filename.concat root "replace-live/demo"
+         in
+         let refused =
+           T.replace_remote_plugin_root_json ~live:(J.str live)
+             ~staged:J.Null ~before:(J.obj [ ("kind", J.str "Absent") ])
+         in
+         J.get_bool "ok" refused = Some false
+         && (let directory = Filename.concat root "staged-bundle" in
+             write (Filename.concat directory "entry/1.0.0/plugin.json")
+               "{\"name\":\"demo\"}";
+             let replaced =
+               T.replace_remote_plugin_root_json ~live:(J.str live)
+                 ~staged:
+                   (J.obj
+                      [ ("directory", J.str directory);
+                        ("id", J.str "demo@workspace-directory");
+                        ("remote_id", J.str "remote-demo");
+                        ("version", J.str "1.0.0") ])
+                 ~before:(J.obj [ ("kind", J.str "Absent") ])
+             in
+             J.get_string "variant" replaced = Some "Applied"
+             && Sys.file_exists (Filename.concat live "1.0.0/plugin.json")))
+     && (let backup = Filename.concat root "backup-dir" in
+         write (Filename.concat backup "entry/file.txt") "old";
+         let cleaned = T.cleanup_backup_json ~backup:(J.str backup) in
+         J.get_bool "cleaned" cleaned = Some true
+         && not (Sys.file_exists backup))
+     && (ignore
+           (T.set_gate_json
+              (J.obj
+                 [ ("home", J.str home); ("permit_available", J.bool true);
+                   ("closed", J.bool false) ]));
+         (match T.try_acquire_json () with
+          | J.Obj _ as writer ->
+              J.get_string "codex_home" writer = Some home
+          | _ -> false)
+         && T.try_acquire_json () = J.Null
+         && (ignore
+               (T.set_gate_json
+                  (J.obj
+                     [ ("home", J.str home);
+                       ("permit_available", J.bool true);
+                       ("closed", J.bool true) ]));
+             J.get_bool "ok" (T.try_acquire_json ()) = Some false))
+     && (let removed =
+           T.uninstall_remote_json
+             ~plugin_id:(J.str "fallback@workspace-directory")
+         in
+         J.get_bool "ok" removed = Some true
+         && T.store_active_plugin_installation_json
+              ~plugin_id:(J.str "fallback@workspace-directory")
+            = J.Null)
+     && T.codex_provider_plugin_store_bundle_root_registry_count = 17);
+  check "remote bundle download install and extract semantics"
+    (let module T = P.Codex_provider_plugin_store_bundle_root_semantics in
+     let module A =
+       P.Codex_provider_plugin_archive_reconcile_root_semantics
+     in
+     let root =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-provider-bundle-%d" (Unix.getpid ()))
+     in
+     let mkdirs path =
+       let rec go p =
+         if p <> "/" && p <> "." && not (Sys.file_exists p) then begin
+           go (Filename.dirname p);
+           Unix.mkdir p 0o755
+         end
+       in
+       go path
+     in
+     let write path contents =
+       mkdirs (Filename.dirname path);
+       let oc = open_out_bin path in
+       output_string oc contents;
+       close_out oc
+     in
+     let read path =
+       let ic = open_in_bin path in
+       let buf = Buffer.create 256 in
+       (try
+          while true do
+            Buffer.add_channel buf ic 256
+          done
+        with End_of_file -> ());
+       close_in ic;
+       Buffer.contents buf
+     in
+     let source = Filename.concat root "demo-src" in
+     write (Filename.concat source ".codex-plugin/plugin.json")
+       "{\"name\":\"demo\",\"version\":\"1.0.0\"}";
+     write (Filename.concat source "skills/demo/SKILL.md") "# Demo\n";
+     let packed =
+       A.pack_plugin_bundle_tar_gz_json ~plugin_path:(J.str source)
+         ~max_bytes:(J.int (1024 * 1024))
+     in
+     let packed_value = Option.value (J.get "value" packed) ~default:J.Null in
+     let bundle =
+       J.obj
+         [ ("plugin_id", J.str "demo@openai-curated-remote");
+           ("plugin_version", J.str "3.0.0");
+           ("scope", J.str "Global");
+           ("remote_plugin_id", J.str "remote-demo");
+           ("bundle_download_url", J.str "https://cdn.example/demo.tgz");
+           ("bytes", packed_value) ]
+     in
+     let home = Filename.concat root "home" in
+     mkdirs home;
+     let downloaded =
+       T.download_remote_plugin_bundle_json ~config:(J.obj []) ~auth:J.Null
+         ~bundle
+     in
+     J.get_bool "ok" downloaded = Some true
+     && (let installed =
+           T.download_and_install_remote_plugin_bundle_json
+             ~config:(J.obj []) ~auth:J.Null
+             ~writer:(J.obj [ ("codex_home", J.str home) ])
+             ~bundle
+         in
+         J.get_bool "ok" installed = Some true
+         && (match J.get "result" installed with
+             | Some result -> (
+                 match J.get_string "installed_path" result with
+                 | Some installed_path ->
+                     (match
+                        J.of_string
+                          (read
+                             (Filename.concat installed_path
+                                ".codex-plugin/plugin.json"))
+                      with
+                      | Ok manifest ->
+                          J.get_string "version" manifest = Some "3.0.0"
+                      | Error _ -> false)
+                     && Sys.file_exists
+                          (Filename.concat (Filename.dirname installed_path)
+                             ".codex-remote-plugin-install.json")
+                 | None -> false)
+             | None -> false))
+     && (let destination = Filename.concat root "checkout" in
+         let extracted =
+           T.download_and_extract_remote_plugin_bundle_to_path_json
+             ~config:(J.obj []) ~auth:J.Null ~bundle
+             ~destination:(J.str destination)
+         in
+         J.get_string "value" extracted = Some destination
+         && Sys.file_exists
+              (Filename.concat destination "skills/demo/SKILL.md")
+         && (let again =
+               T.download_and_extract_remote_plugin_bundle_to_path_json
+                 ~config:(J.obj []) ~auth:J.Null ~bundle
+                 ~destination:(J.str destination)
+             in
+             J.get_bool "ok" again = Some false))
+     && (let failed_bundle =
+           J.obj
+             [ ("plugin_id", J.str "demo@openai-curated-remote");
+               ("plugin_version", J.str "3.0.0");
+               ("remote_plugin_id", J.str "remote-demo");
+               ( "download",
+                 J.obj
+                   [ ("variant", J.str "DownloadStatus");
+                     ("error", J.str "status 404") ] ) ]
+         in
+         let result =
+           T.download_remote_plugin_bundle_json ~config:(J.obj [])
+             ~auth:J.Null ~bundle:failed_bundle
+         in
+         match J.get "error" result with
+         | Some e -> J.get_string "variant" e = Some "DownloadStatus"
+         | None -> false));
+  check "voice media client protocol and epoch semantics"
+    (let module T = P.Codex_provider_voice_media_root_semantics in
+     let root =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-provider-voice-%d" (Unix.getpid ()))
+     in
+     let mkdirs path =
+       let rec go p =
+         if p <> "/" && p <> "." && not (Sys.file_exists p) then begin
+           go (Filename.dirname p);
+           Unix.mkdir p 0o755
+         end
+       in
+       go path
+     in
+     let write path contents =
+       mkdirs (Filename.dirname path);
+       let oc = open_out_bin path in
+       output_string oc contents;
+       close_out oc
+     in
+     (match T.from_code_json ~code:(J.int 33) with
+      | J.Obj _ as stage -> J.get_string "variant" stage = Some "Playout"
+      | _ -> false)
+     && T.from_code_json ~code:(J.int 34) = J.Null
+     && (match T.from_code_json ~code:(J.int 39) with
+         | J.Obj _ as stage -> J.get_string "variant" stage = Some "Send"
+         | _ -> false)
+     && T.plugin_directory_json
+          ~candidates:
+            (J.arr [ J.str "/nonexistent-alsa-dir"; J.str "/tmp" ])
+        = J.str "/tmp"
+     && (let frame =
+           match
+             P.Codex_webrtc_signaling.encode_frame
+               P.Codex_webrtc_signaling.Ready
+           with
+           | Ok frame -> frame
+           | Error _ -> ""
+         in
+         let result =
+           T.read_message_json
+             ~reader:
+               (J.obj
+                  [ ( "bytes_base64",
+                      J.str
+                        (P.Codex_provider_plugin_archive_reconcile_root_semantics
+                         .base64_encode frame) ) ])
+         in
+         (match J.get "message" result with
+          | Some message -> J.get_string "type" message = Some "ready"
+          | None -> false)
+         && T.read_message_json ~reader:(J.str "") = J.Null
+         && (let truncated =
+               T.read_message_json
+                 ~reader:(J.str (String.sub frame 0 6))
+             in
+             match J.get "error" truncated with
+             | Some e -> J.get_string "kind" e = Some "UnexpectedEof"
+             | None -> false))
+     && (let package = Filename.concat root "package" in
+         write
+           (Filename.concat package "codex-resources/voice/bin/codex-voice-host")
+           "helper";
+         write
+           (Filename.concat package
+              "codex-resources/voice/lib/libgstreamer-1.0.so.0")
+           "runtime";
+         ignore
+           (T.set_session_state_json
+              (J.obj
+                 [ ("target_os", J.str "linux");
+                   ("package_dir", J.str package);
+                   ("speaker_peak", J.int 1234) ]));
+         T.is_supported_json () = J.bool true
+         && T.take_speaker_peak_json () = J.int 1234
+         && T.take_speaker_peak_json () = J.int 0
+         && (ignore
+               (T.set_session_state_json
+                  (J.obj
+                     [ ("target_os", J.str "windows");
+                       ("target_env", J.str "gnu");
+                       ("package_dir", J.str package) ]));
+             T.is_supported_json () = J.bool false))
+     && (let relative =
+           T.open_voice_lock_json ~path:(J.str "relative/lock")
+         in
+         J.get_bool "ok" relative = Some false
+         && (let lock = Filename.concat root "locks/voice.call" in
+             let opened = T.open_voice_lock_json ~path:(J.str lock) in
+             J.get_bool "ok" opened = Some true
+             && (Unix.stat lock).Unix.st_perm land 0o777 = 0o600))
+     && (ignore
+           (T.set_host_state_json
+              (J.obj
+                 [ ( "response",
+                     J.obj [ ("type", J.str "runtimeReady") ] ) ]));
+         J.get_bool "ok" (T.initialize_runtime_json ()) = Some true
+         && (ignore
+               (T.set_host_state_json
+                  (J.obj
+                     [ ( "response",
+                         J.obj
+                           [ ("type", J.str "deviceList");
+                             ( "devices",
+                               J.arr
+                                 [ J.obj
+                                     [ ("name", J.str "Mic");
+                                       ("channels", J.int 1);
+                                       ("isDefault", J.bool true) ] ] )
+                           ] ) ]));
+             let devices = T.list_devices_json ~kind:(J.str "input") in
+             match J.get "value" devices with
+             | Some value -> (
+                 match J.get "devices" value with
+                 | Some (J.Arr [ device ]) ->
+                     J.get_string "name" device = Some "Mic"
+                 | _ -> false)
+             | None -> false)
+         && (ignore
+               (T.set_host_state_json
+                  (J.obj
+                     [ ( "response",
+                         J.obj [ ("type", J.str "audioControlsApplied") ] )
+                     ]));
+             J.get_bool "ok"
+               (T.set_audio_controls_json
+                  ~controls:
+                    (J.obj
+                       [ ("microphoneMuted", J.bool true);
+                         ("speakerSuppressed", J.bool false) ]))
+             = Some true)
+         && (ignore
+               (T.set_host_state_json
+                  (J.obj
+                     [ ("response", J.obj [ ("type", J.str "ready") ]) ]));
+             J.get_bool "ok" (T.initialize_runtime_json ()) = Some false))
+     && (ignore
+           (T.set_capture_state_json
+              (J.obj
+                 [ ("speaker_epoch", J.int 0);
+                   ("microphone_epoch", J.int 0);
+                   ("pending_len", J.int 3) ]));
+         let result =
+           T.set_controls_json
+             ~controls:
+               (J.obj
+                  [ ("microphoneMuted", J.bool true);
+                    ("speakerSuppressed", J.bool true) ])
+         in
+         match J.get "value" result with
+         | Some state ->
+             J.get_int "speaker_epoch" state = Some 1
+             && J.get_int "microphone_epoch" state = Some 1
+             && J.get_bool "pending_cleared" state = Some true
+             && J.get_int "pending_len" state = Some 0
+         | None -> false)
+     && (ignore
+           (T.set_buffers_state_json
+              (J.obj [ ("speaker_epoch", J.int 1) ]));
+         let result =
+           T.set_speaker_disabled_json ~disabled:(J.bool true)
+         in
+         match J.get "value" result with
+         | Some state -> J.get_int "speaker_epoch" state = Some 1
+         | None -> false)
+     && (ignore
+           (T.set_incoming_state_json (J.obj [ ("epoch", J.int 1) ]));
+         let suppressed =
+           T.set_suppressed_json ~suppressed:(J.bool true)
+         in
+         (match J.get "value" suppressed with
+          | Some state -> J.get_int "epoch" state = Some 1
+          | None -> false)
+         && (let unsuppressed =
+               T.set_suppressed_json ~suppressed:(J.bool false)
+             in
+             match J.get "value" unsuppressed with
+             | Some state -> J.get_int "epoch" state = Some 2
+             | None -> false)
+         && (ignore
+               (T.set_incoming_state_json
+                  (J.obj [ ("epoch", J.int64 Int64.max_int) ]));
+             J.get_bool "ok"
+               (T.set_suppressed_json ~suppressed:(J.bool false))
+             = Some false))
+     && (ignore
+           (T.set_host_state_json
+              (J.obj
+                 [ ("target_os", J.str "linux");
+                   ("default_id", J.str "mic-1");
+                   ( "input_devices",
+                     J.arr
+                       [ J.obj
+                           [ ("id", J.str "mic-1"); ("name", J.str "Mic");
+                             ("channels", J.int 2);
+                             ("sample_rate", J.int 48000);
+                             ("buffer_min", J.int 128);
+                             ("buffer_max", J.int 8192) ];
+                         J.obj
+                           [ ("id", J.str "bad"); ("name", J.str "Bad");
+                             ("channels", J.int 0);
+                             ("sample_rate", J.int 48000);
+                             ("buffer_min", J.int 128);
+                             ("buffer_max", J.int 8192) ];
+                         J.obj
+                           [ ("id", J.str "mic-2");
+                             ("name", J.str "Other Mic");
+                             ("channels", J.int 1);
+                             ("sample_rate", J.int 44100);
+                             ("buffer_min", J.int 128);
+                             ("buffer_max", J.int 8192) ] ] ) ]));
+         let devices = T.voice_host_list_devices_json ~kind:(J.str "input") in
+         match J.get "value" devices with
+         | Some (J.Arr [ first; second ]) ->
+             J.get_bool "is_default" first = Some true
+             && J.get_bool "is_default" second = Some false
+         | _ -> false)
+     && (ignore
+           (T.set_processor_state_json
+              (J.obj
+                 [ ("render_rate", J.int 48000);
+                   ("render_input_len", J.int 10);
+                   ("render_output_len", J.int 20);
+                   ("render_delay", J.int 7) ]));
+         let reset = T.reset_render_json () in
+         J.get_int "render_input_len" reset = Some 0
+         && J.get_int "render_delay" reset = Some 0
+         && (let same = T.set_render_rate_json ~rate:(J.int 48000) in
+             match J.get "value" same with
+             | Some state ->
+                 J.get_bool "render_converter_rebuilt" state = Some false
+             | None -> false)
+         && (let changed = T.set_render_rate_json ~rate:(J.int 44100) in
+             match J.get "value" changed with
+             | Some state ->
+                 J.get_bool "render_converter_rebuilt" state = Some true
+                 && J.get_int "render_rate" state = Some 44100
+             | None -> false))
+     && T.codex_provider_voice_media_root_registry_count = 15);
+
+
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;

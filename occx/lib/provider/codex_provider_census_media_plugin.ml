@@ -7,27 +7,27 @@
    lists, and functions delegate to
    codex_provider_surface_semantics with the literals,
    numeric constants and callee chain transcribed from the
-   upstream body (semantic deepening pass, 2026-12-24). *)
+   upstream body (semantic deepening pass, 2026-12-24).    round 14: function bodies delegate to the plugin command/manifest, archive/reconcile, remote-config, store/bundle and voice-media root semantics modules instead of the generic engine. *)
 
 (* plugin-materialization/src/agent_plugin_manifest.rs: fn parse_agent_plugin_manifest_uri *)
 let parse_agent_plugin_manifest_uri ~plugin_root:plugin_root ~manifest_path:manifest_path ~contents:contents ~overlay:overlay () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/agent_plugin_manifest.rs" ~name:"parse_agent_plugin_manifest_uri" ~params:[("plugin_root", plugin_root); ("manifest_path", manifest_path); ("contents", contents); ("overlay", overlay)] ~literals:["Agent Plugins root `plugin.json` must contain a JSON object"; "ignoring unknown Agent Plugins manifest field"; "extensions"; "ignoring non-object Agent Plugins `extensions` field"; "ignoring non-object Agent Plugins extension"; "version"; "description"; "author"; "homepage"; "repository"; "license"; "Agent Plugins `{field}` must use its declared type when present"] ~numbers:[] ~calls:["compatibility_json_error"; "keys"; "contains"; "as_str"; "retain"; "get"; "is_some_and"; "is_object"; "remove"; "and_then"; "resolve_openai_onboarding_skill"; "map"]
+  Codex_provider_plugin_command_manifest_root_semantics.parse_agent_plugin_manifest_uri_json ~plugin_root ~manifest_path ~contents ~overlay
 
 (* plugin-materialization/src/command_migration.rs: fn with_case_sensitive_term_variants *)
 let with_case_sensitive_term_variants ~term_variants:term_variants () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/command_migration.rs" ~name:"with_case_sensitive_term_variants" ~params:[("term_variants", term_variants)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_plugin_command_manifest_root_semantics.with_case_sensitive_term_variants_json ~term_variants
 
 (* plugin-materialization/src/command_migration/render.rs: fn rewrite_terms *)
 let rewrite_terms ~content:content ~profile:profile () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/command_migration/render.rs" ~name:"rewrite_terms" ~params:[("content", content); ("profile", profile)] ~literals:["AGENTS.md"; "Codex"] ~numbers:[] ~calls:["replace_case_insensitive_with_boundaries"; "replace_with_boundaries"]
+  Codex_provider_plugin_command_manifest_root_semantics.rewrite_terms_json ~content ~profile
 
 (* plugin-materialization/src/command_migration/render.rs: fn slugify_name *)
 let slugify_name ~value:value () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/command_migration/render.rs" ~name:"slugify_name" ~params:[("value", value)] ~literals:["migrated"] ~numbers:[] ~calls:["new"; "chars"; "is_ascii_alphanumeric"; "push"; "to_ascii_lowercase"; "trim_matches"; "to_string"; "is_empty"]
+  Codex_provider_plugin_command_manifest_root_semantics.slugify_name_json ~value
 
 (* plugin-materialization/src/command_migration/render.rs: fn yaml_string *)
 let yaml_string ~value:value () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/command_migration/render.rs" ~name:"yaml_string" ~params:[("value", value)] ~literals:["\\\"{}\\\""; "\\\\\\\\"; "', "] ~numbers:[] ~calls:["replace"]
+  Codex_provider_plugin_command_manifest_root_semantics.yaml_string_json ~value
 
 (* plugin-materialization/src/manifest.rs: struct LoadedPluginManifest *)
 type loaded_plugin_manifest = {
@@ -62,85 +62,85 @@ type uri_plugin_manifest = Codex_json.t
 
 (* plugin-materialization/src/manifest.rs: fn is_agent_plugin_manifest *)
 let is_agent_plugin_manifest ~plugin_root:plugin_root () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/manifest.rs" ~name:"is_agent_plugin_manifest" ~params:[("plugin_root", plugin_root)] ~literals:[] ~numbers:[] ~calls:["load_plugin_manifest_with_format"; "is_some_and"]
+  Codex_provider_plugin_command_manifest_root_semantics.is_agent_plugin_manifest_json ~plugin_root
 
 (* plugin-materialization/src/manifest.rs: fn load_plugin_command_paths *)
 let load_plugin_command_paths ~plugin_root:plugin_root () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/manifest.rs" ~name:"load_plugin_command_paths" ~params:[("plugin_root", plugin_root)] ~literals:["commands"] ~numbers:[] ~calls:["find_plugin_manifest_path"; "read_to_string"; "map_err"; "new"; "from_host_native_path"; "resolve_manifest_paths"; "into_iter"; "map"; "to_abs_path"; "into_path_buf"]
+  Codex_provider_plugin_command_manifest_root_semantics.load_plugin_command_paths_json ~plugin_root
 
 (* plugin-materialization/src/manifest.rs: fn load_plugin_manifest_with_format *)
 let load_plugin_manifest_with_format ~plugin_root:plugin_root () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/manifest.rs" ~name:"load_plugin_manifest_with_format" ~params:[("plugin_root", plugin_root)] ~literals:[] ~numbers:[] ~calls:["disabled"; "load"]
+  Codex_provider_plugin_command_manifest_root_semantics.load_plugin_manifest_with_format_json ~plugin_root
 
 (* plugin-materialization/src/manifest.rs: fn parse_plugin_manifest *)
 let parse_plugin_manifest ~plugin_root:plugin_root ~manifest_path:manifest_path ~contents:contents () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/manifest.rs" ~name:"parse_plugin_manifest" ~params:[("plugin_root", plugin_root); ("manifest_path", manifest_path); ("contents", contents)] ~literals:[] ~numbers:[] ~calls:["parse_resolved_plugin_manifest"; "disabled"]
+  Codex_provider_plugin_command_manifest_root_semantics.parse_plugin_manifest_json ~plugin_root ~manifest_path ~contents
 
 (* plugin-materialization/src/manifest.rs: fn parse_plugin_manifest_uri *)
 let parse_plugin_manifest_uri ~plugin_root:plugin_root ~manifest_path:manifest_path ~contents:contents () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/manifest.rs" ~name:"parse_plugin_manifest_uri" ~params:[("plugin_root", plugin_root); ("manifest_path", manifest_path); ("contents", contents)] ~literals:[] ~numbers:[] ~calls:["parse_resolved_plugin_manifest_uri"]
+  Codex_provider_plugin_command_manifest_root_semantics.parse_plugin_manifest_uri_json ~plugin_root ~manifest_path ~contents
 
 (* plugin-materialization/src/manifest.rs: fn parse_resolved_plugin_manifest_uri *)
 let parse_resolved_plugin_manifest_uri ~plugin_root:plugin_root ~manifest_path:manifest_path ~contents:contents ~overlay:overlay () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/manifest.rs" ~name:"parse_resolved_plugin_manifest_uri" ~params:[("plugin_root", plugin_root); ("manifest_path", manifest_path); ("contents", contents); ("overlay", overlay)] ~literals:[] ~numbers:[] ~calls:["join"; "map_err"; "parse_agent_plugin_manifest_uri"; "parse_legacy_plugin_manifest_uri"]
+  Codex_provider_plugin_command_manifest_root_semantics.parse_resolved_plugin_manifest_uri_json ~plugin_root ~manifest_path ~contents ~overlay
 
 (* plugin-materialization/src/reconcile.rs: fn installed_plugins *)
 let installed_plugins  () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/reconcile.rs" ~name:"installed_plugins" ~params:[] ~literals:[] ~numbers:[] ~calls:["iter"; "map"]
+  Codex_provider_plugin_archive_reconcile_root_semantics.installed_plugins_json ()
 
 (* plugin-materialization/src/remote.rs: const REMOTE_PLUGIN_CATALOG_TIMEOUT *)
 let remote_plugin_catalog_timeout = 100L
 
 (* plugin-materialization/src/remote.rs: fn api_value *)
 let api_value  () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/remote.rs" ~name:"api_value" ~params:[] ~literals:["GLOBAL"; "USER"; "WORKSPACE"] ~numbers:[] ~calls:[]
+  Codex_provider_plugin_remote_config_root_semantics.api_value_json ()
 
 (* plugin-materialization/src/remote.rs: fn authenticated_request *)
 let authenticated_request ~method_:method_ ~url:url ~auth:auth () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/remote.rs" ~name:"authenticated_request" ~params:[("method_", method_); ("url", url); ("auth", auth)] ~literals:[] ~numbers:[] ~calls:["ensure_chatgpt_auth"; "map_err"; "to_string"; "let"; "prepare_authenticated_request"; "headers"]
+  Codex_provider_plugin_remote_config_root_semantics.authenticated_request_json ~method_ ~url ~auth
 
 (* plugin-materialization/src/remote.rs: fn for_test *)
 let for_test ~factory:factory ~clients:clients () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/remote.rs" ~name:"for_test" ~params:[("factory", factory); ("clients", clients)] ~literals:[] ~numbers:[] ~calls:["from"]
+  Codex_provider_plugin_remote_config_root_semantics.for_test_json ~factory ~clients
 
 (* plugin-materialization/src/remote.rs: fn marketplace_display_name *)
 let marketplace_display_name  () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/remote.rs" ~name:"marketplace_display_name" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_plugin_remote_config_root_semantics.marketplace_display_name_json ()
 
 (* plugin-materialization/src/remote.rs: fn telemetry_label *)
 let telemetry_label  () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/remote.rs" ~name:"telemetry_label" ~params:[] ~literals:["marketplace"; "workspace"; "user"] ~numbers:[] ~calls:[]
+  Codex_provider_plugin_remote_config_root_semantics.telemetry_label_json ()
 
 (* plugin-materialization/src/store.rs: fn uninstall_remote *)
 let uninstall_remote ~plugin_id:plugin_id () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"uninstall_remote" ~params:[("plugin_id", plugin_id)] ~literals:[] ~numbers:[] ~calls:["existing_plugin_root"; "staging_dir_for"; "as_path"; "cleanup_backup"; "detach"]
+  Codex_provider_plugin_store_bundle_root_semantics.uninstall_remote_json ~plugin_id
 
 (* realtime-webrtc/src/client.rs: fn initialize_runtime *)
 let initialize_runtime  () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/client.rs" ~name:"initialize_runtime" ~params:[] ~literals:[] ~numbers:[] ~calls:["exchange"]
+  Codex_provider_voice_media_root_semantics.initialize_runtime_json ()
 
 (* realtime-webrtc/src/client.rs: fn list_devices *)
 let list_devices ~kind:kind () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/client.rs" ~name:"list_devices" ~params:[("kind", kind)] ~literals:["unexpected voice helper response"] ~numbers:[] ~calls:["request"]
+  Codex_provider_voice_media_root_semantics.list_devices_json ~kind
 
 (* realtime-webrtc/src/client.rs: fn set_audio_controls *)
 let set_audio_controls ~controls:controls () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/client.rs" ~name:"set_audio_controls" ~params:[("controls", controls)] ~literals:[] ~numbers:[] ~calls:["exchange"]
+  Codex_provider_voice_media_root_semantics.set_audio_controls_json ~controls
 
 (* realtime-webrtc/src/helper_exit.rs: fn from_code *)
 let from_code ~code:code () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/helper_exit.rs" ~name:"from_code" ~params:[("code", code)] ~literals:[] ~numbers:["20"; "21"; "22"; "23"; "24"; "25"; "26"; "27"] ~calls:[]
+  Codex_provider_voice_media_root_semantics.from_code_json ~code
 
 (* realtime-webrtc/src/linux_alsa.rs: const PLUGIN_DIRECTORIES *)
 let plugin_directories = "x86_64"
 
 (* realtime-webrtc/src/linux_alsa.rs: fn plugin_directory *)
 let plugin_directory ~candidates:candidates () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/linux_alsa.rs" ~name:"plugin_directory" ~params:[("candidates", candidates)] ~literals:[] ~numbers:[] ~calls:["iter"; "copied"; "find"; "new"; "is_dir"]
+  Codex_provider_voice_media_root_semantics.plugin_directory_json ~candidates
 
 (* realtime-webrtc/src/protocol.rs: fn read_message *)
 let read_message ~reader:reader () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/protocol.rs" ~name:"read_message" ~params:[("reader", reader)] ~literals:[] ~numbers:["0"; "4"; "1"] ~calls:["read_exact"; "kind"; "decode_frame"; "from_be_bytes"; "to_vec"; "resize"]
+  Codex_provider_voice_media_root_semantics.read_message_json ~reader
 
 (* realtime-webrtc/src/session.rs: struct RealtimeWebrtcSession *)
 type realtime_webrtc_session = Codex_json.t
@@ -155,37 +155,37 @@ let started_realtime_webrtc_session_make ~offer_sdp ~handle () = Codex_json.Obj 
 
 (* realtime-webrtc/src/session.rs: fn is_supported *)
 let is_supported  () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/session.rs" ~name:"is_supported" ~params:[] ~literals:["macos"; "linux"; "msvc"] ~numbers:[] ~calls:["any"; "all"; "current"; "as_ref"; "is_some_and"; "package_has_runtime"; "as_path"]
+  Codex_provider_voice_media_root_semantics.is_supported_json ()
 
 (* realtime-webrtc/src/session.rs: fn take_speaker_peak *)
 let take_speaker_peak  () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/session.rs" ~name:"take_speaker_peak" ~params:[] ~literals:[] ~numbers:["0"] ~calls:["swap"]
+  Codex_provider_voice_media_root_semantics.take_speaker_peak_json ()
 
 (* realtime-webrtc/src/voice_call.rs: fn open_voice_lock *)
 let open_voice_lock ~path:path () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/voice_call.rs" ~name:"open_voice_lock" ~params:[("path", path)] ~literals:["voice lock path must be absolute"] ~numbers:[] ~calls:["is_absolute"; "other"; "parent"; "create_dir_all"; "options"; "read"; "write"; "create"; "truncate"; "cfg"; "mode"; "open"]
+  Codex_provider_voice_media_root_semantics.open_voice_lock_json ~path
 
 (* voice-host/src/audio_track.rs: const SEND_TIMEOUT *)
 let send_timeout = "voice-host/SEND_TIMEOUT"
 
 (* voice-host/src/capture_worker.rs: fn set_controls *)
 let set_controls ~controls:controls () =
-  Codex_provider_surface_semantics.apply ~crate:"voice-host" ~file:"voice-host/src/capture_worker.rs" ~name:"set_controls" ~params:[("controls", controls)] ~literals:[] ~numbers:[] ~calls:["set_speaker_disabled"; "load"; "set_disabled"; "clear"; "reset"; "map_err"]
+  Codex_provider_voice_media_root_semantics.set_controls_json ~controls
 
 (* voice-host/src/device_buffers.rs: const CAPTURE_GAP_TOLERANCE *)
 let capture_gap_tolerance = "voice-host/CAPTURE_GAP_TOLERANCE"
 
 (* voice-host/src/device_buffers.rs: fn set_speaker_disabled *)
 let set_speaker_disabled ~disabled:disabled () =
-  Codex_provider_surface_semantics.apply ~crate:"voice-host" ~file:"voice-host/src/device_buffers.rs" ~name:"set_speaker_disabled" ~params:[("disabled", disabled)] ~literals:[] ~numbers:[] ~calls:["lock"; "unwrap_or_else"; "set_disabled"]
+  Codex_provider_voice_media_root_semantics.set_speaker_disabled_json ~disabled
 
 (* voice-host/src/devices.rs: fn list_devices *)
 let voice_host_list_devices ~kind:kind () =
-  Codex_provider_surface_semantics.apply ~crate:"voice-host" ~file:"voice-host/src/devices.rs" ~name:"list_devices" ~params:[("kind", kind)] ~literals:[] ~numbers:[] ~calls:["default_host"; "device"; "ok"; "and_then"; "id"; "input_devices"; "output_devices"; "map_err"; "eligible_devices"; "device_description"; "map"; "is_some"]
+  Codex_provider_voice_media_root_semantics.voice_host_list_devices_json ~kind
 
 (* voice-host/src/incoming.rs: fn set_suppressed *)
 let set_suppressed ~suppressed:suppressed () =
-  Codex_provider_surface_semantics.apply ~crate:"voice-host" ~file:"voice-host/src/incoming.rs" ~name:"set_suppressed" ~params:[("suppressed", suppressed)] ~literals:["audio epoch exhausted"] ~numbers:["2"; "1"] ~calls:["load"; "store"; "checked_add"; "ok_or"]
+  Codex_provider_voice_media_root_semantics.set_suppressed_json ~suppressed
 
 (* voice-host/src/playback.rs: struct PlaybackPort *)
 type playback_port = Codex_json.t
@@ -207,11 +207,11 @@ let processing_late = "voice processing fell behind"
 
 (* voice-host/src/processing.rs: fn reset_render *)
 let reset_render  () =
-  Codex_provider_surface_semantics.apply ~crate:"voice-host" ~file:"voice-host/src/processing.rs" ~name:"reset_render" ~params:[] ~literals:[] ~numbers:["0"] ~calls:["reset"; "clear"]
+  Codex_provider_voice_media_root_semantics.reset_render_json ()
 
 (* voice-host/src/processing.rs: fn set_render_rate *)
 let set_render_rate ~rate:rate () =
-  Codex_provider_surface_semantics.apply ~crate:"voice-host" ~file:"voice-host/src/processing.rs" ~name:"set_render_rate" ~params:[("rate", rate)] ~literals:[] ~numbers:[] ~calls:["new"; "reset_render"]
+  Codex_provider_voice_media_root_semantics.set_render_rate_json ~rate
 
 (* voice-host/src/transport.rs: enum AnswerOutcome *)
 type answer_outcome =
