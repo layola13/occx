@@ -6469,3 +6469,72 @@ spellings remain an occx read extension; valid/decode_ok
 boolean helpers remain where the exact value is already pinned
 by sibling assertions; async transport / OAuth session manager
 / production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 23 (2026-12-25)
+
+Registry re-verified mechanically against upstream: 640/640
+(upstream 147, requirements 160, loader 92, misc 135, cloud 59,
+model-provider 47), every check name registered exactly once.
+Upstream recount: 639 unique #[test]/#[tokio::test] fns across
+config + cloud-config + model-provider-info + config-schema,
+all registered, plus the rstest-parameterized helper
+removed_settings_have_migration_hints = 640.  Remaining
+unregistered 0, blocked 0.  No new file.
+
+Closed round 22's long-tail item: deny_read pattern validity.
+69 exact pins deepened inside existing checks (34 deny_read
+from_input resolution/rejection, 12 typed-validator text
+validity, 10 plain-[network] ignorance, 13 AbsolutePathBuf
+field resolution).
+
+Production fixes from the deepened pins:
+- FilesystemDenyReadPattern::from_input now runs in
+  prepare_requirements_layer instead of silent lexical
+  resolution: literal patterns resolve against layer base /
+  $HOME and must be glob-directory-clean (metacharacters
+  introduced by base/home facts, and ] { } / backslash in the
+  literal itself, reject with the UnsupportedConfigPath
+  wording); glob patterns resolve only their literal directory
+  prefix (split_glob_pattern, "." for a bare glob) and append
+  the suffix verbatim; missing base/home facts fail the layer
+  with the LegacyAppPathStringError wording ("path `x` is not
+  absolute using POSIX path syntax", "cannot resolve
+  home-relative path `~/x` without an executor home").
+- The typed validator rejects fact-independent deny_read text
+  violations at deserialize (NUL anywhere, glob-directory
+  violations in an absolute literal or absolute glob prefix);
+  relative spellings stay valid there and resolve in the
+  composer.  sqlite_home/log_dir/model_catalog_json NUL
+  spellings reject likewise.
+- AbsolutePathBuf requirements fields (sqlite_home, log_dir,
+  model_catalog_json) deserialize through path_context::resolve:
+  relative spellings without a layer base fail the layer
+  instead of passing through unresolved; home-relative
+  spellings resolve against $HOME; glob characters in a
+  literal path remain ordinary characters.
+- A plain [network] table is an unknown top-level key (serde
+  rename = "network_proxy", alias = "experimental_network"):
+  the typed validator no longer validates it as network
+  requirements, and composition drops it instead of letting it
+  pose as the synthesized [network] mirror / network
+  requirements view.
+
+ococ overlap registration (registration only, no linking):
+deny_read pattern validation, AbsolutePathBuf layer resolution
+and requirements network-alias handling have no verified ococ
+counterpart beyond topic-only overlaps registered in earlier
+rounds; no reuse was available this round.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2
+--force, separate build dir): config_test 241, upstream 147
+(146 consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.  Long tail,
+honestly: Windows-convention deny_read resolution stays with
+the supplied-facts modules (filesystem_constraints /
+loader_state_surface); the native compose path is POSIX, as
+upstream native resolution is on this host; HOME="" is treated
+as no home; valid/decode_ok boolean helpers remain where the
+exact value is already pinned by sibling assertions; async
+transport / OAuth session manager / production-loader timing
+stay with their owning tracks.

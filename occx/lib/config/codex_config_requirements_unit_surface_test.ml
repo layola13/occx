@@ -113,6 +113,29 @@ let composed_err_exact layers expected =
   | Error e -> Req.composition_error_to_string e = expected
   | Ok _ -> false
 
+(* round 23: one Unknown layer with explicit base facts; parse
+   errors name the layer exactly as composition reports them. *)
+let based_layer base_dir contents : Req.requirements_layer_entry =
+  { Req.source = Req.Unknown; contents; base_dir }
+
+let deny_read_composed base_dir pattern =
+  composed_get
+    [ "permissions"; "filesystem"; "deny_read" ]
+    [
+      based_layer base_dir
+        (Printf.sprintf "[permissions.filesystem]\ndeny_read = ['%s']\n"
+           pattern);
+    ]
+
+let deny_read_err_exact base_dir pattern message =
+  composed_err_exact
+    [
+      based_layer base_dir
+        (Printf.sprintf "[permissions.filesystem]\ndeny_read = ['%s']\n"
+           pattern);
+    ]
+    ("failed to parse requirements layer <unspecified>: " ^ message)
+
 let into_get path sourced = T.get_path path (Typed.into_toml sourced)
 
 (* ---------- config_requirements_tests ---------- *)
@@ -611,7 +634,61 @@ let () =
            "`permissions.filesystem` is reserved for requirements-level \
             filesystem constraints and cannot define a profile")
        [ "extends = ':workspace'"; "credentials = {}" ]
-     && valid "[permissions.filesystem]\ndeny_read = ['/home/alice/.ssh']\n");
+     && valid "[permissions.filesystem]\ndeny_read = ['/home/alice/.ssh']\n"
+     (* round 23: fact-independent from_input text validity in the
+        typed validator; relative spellings stay valid here and
+        resolve against layer facts during composition *)
+     && List.for_all
+          (fun (src, message) -> invalid_exact src message)
+          [
+            ( "[permissions.filesystem]\ndeny_read = ['/a/b]c']\n",
+              "unsupported configuration path \"/a/b]c\" using POSIX path \
+               syntax" );
+            ( "[permissions.filesystem]\ndeny_read = ['/a/{x}']\n",
+              "unsupported configuration path \"/a/{x}\" using POSIX path \
+               syntax" );
+            ( "[permissions.filesystem]\ndeny_read = ['/a/b\\c']\n",
+              "unsupported configuration path \"/a/b\\\\c\" using POSIX \
+               path syntax" );
+            ( "[permissions.filesystem]\ndeny_read = ['/a}b/*.key']\n",
+              "unsupported configuration path \"/a}b\" using POSIX path \
+               syntax" );
+            ( "[permissions.filesystem]\ndeny_read = ['/ok', '/a]b']\n",
+              "unsupported configuration path \"/a]b\" using POSIX path \
+               syntax" );
+          ]
+     && List.for_all valid
+          [
+            "[permissions.filesystem]\ndeny_read = ['./private/**/*.txt']\n";
+            "[permissions.filesystem]\ndeny_read = ['~/secret']\n";
+            "[permissions.filesystem]\ndeny_read = ['a]b/key']\n";
+            "[permissions.filesystem]\ndeny_read = ['/a/*.txt']\n";
+            "[permissions.filesystem]\ndeny_read = []\n";
+          ]
+     (* NUL cannot appear in TOML text; construct the table
+        directly, as a JSON-delivered fragment could carry it *)
+     && Typed.validate_requirements_toml
+          (T.Table
+             [
+               ( "permissions",
+                 T.Table
+                   [
+                     ( "filesystem",
+                       T.Table
+                         [
+                           ( "deny_read",
+                             T.Array [ T.String "/a/\x00b" ] );
+                         ] );
+                   ] );
+             ])
+        = Error
+            "unsupported configuration path \"/a/\\0b\" using POSIX path \
+             syntax"
+     && Typed.validate_requirements_toml
+          (T.Table [ ("sqlite_home", T.String "/a/\x00b") ])
+        = Error
+            "unsupported configuration path \"/a/\\0b\" using POSIX path \
+             syntax");
   check "network_requirements_table_cannot_define_a_permission_profile"
     (List.for_all
        (fun field ->
@@ -951,7 +1028,7 @@ let () =
 
   check "deserialize_filesystem_deny_read_glob_requirements"
     (let base = Filename.get_temp_dir_name () in
-     match
+     (match
        Req.compose_requirements ~hostname:None
          [
            {
@@ -967,7 +1044,111 @@ let () =
         = Some (T.Array [ T.String (base ^ "/private/**/*.txt") ])
         && Req.field_source req "permissions"
            = Req.Unknown
-    | _ -> false);
+    | _ -> false)
+     (* round 23: FilesystemDenyReadPattern::from_input exact
+        resolution (literal prefix only for globs, suffix verbatim) *)
+     && List.for_all
+          (fun (base_dir, pattern, expected) ->
+            deny_read_composed base_dir pattern
+            = Some (T.Array [ T.String expected ]))
+          [
+            (Some "/base", "private/key", "/base/private/key");
+            (Some "/base", "./private", "/base/private");
+            (Some "/base", "../shared/key", "/shared/key");
+            (Some "/base/dir", "a/../b", "/base/dir/b");
+            (Some "/base", "", "/base");
+            (Some "/base", ".", "/base");
+            (Some "/base", "*.txt", "/base/*.txt");
+            (Some "/base", "private/*.key", "/base/private/*.key");
+            (Some "/base", "/abs/*.key", "/abs/*.key");
+            (None, "/*.key", "/*.key");
+            (None, "/a/b/", "/a/b");
+            (None, "/a//b", "/a/b");
+            (None, "/a/./b", "/a/b");
+            (None, "/a/../b", "/b");
+            (Some "/base", "~someone/key", "/base/~someone/key");
+            (Some "/base", "a[bc]d", "/base/a[bc]d");
+            (Some "/base", "private/file?.txt", "/base/private/file?.txt");
+          ]
+     (* from_input exact rejections: missing facts, glob syntax in
+        the literal prefix or introduced by base/home facts, and
+        ] { } / backslash in a literal denial *)
+     && List.for_all
+          (fun (base_dir, pattern, message) ->
+            deny_read_err_exact base_dir pattern message)
+          [
+            ( None,
+              "private/key",
+              "path `private/key` is not absolute using POSIX path syntax"
+            );
+            ( None,
+              "*.txt",
+              "path `.` is not absolute using POSIX path syntax" );
+            ( None,
+              "",
+              "path `` is not absolute using POSIX path syntax" );
+            ( Some "/home/sam[1]",
+              "private/key",
+              "unsupported configuration path \
+               \"/home/sam[1]/private/key\" using POSIX path syntax" );
+            ( Some "/home/sam[1]",
+              "private/*.key",
+              "unsupported configuration path \"/home/sam[1]/private\" \
+               using POSIX path syntax" );
+            ( Some "/base",
+              "a]b/key",
+              "unsupported configuration path \"/base/a]b/key\" using \
+               POSIX path syntax" );
+            ( Some "/base",
+              "a{b}/key",
+              "unsupported configuration path \"/base/a{b}/key\" using \
+               POSIX path syntax" );
+            ( Some "/base",
+              "a}b/*.key",
+              "unsupported configuration path \"/base/a}b\" using POSIX \
+               path syntax" );
+            ( None,
+              "/a/b]c",
+              "unsupported configuration path \"/a/b]c\" using POSIX path \
+               syntax" );
+            ( None,
+              "/a/b\\c",
+              "unsupported configuration path \"/a/b\\\\c\" using POSIX \
+               path syntax" );
+            ( Some "/base",
+              "a\\b/*.key",
+              "unsupported configuration path \"/base/a\\\\b\" using POSIX \
+               path syntax" );
+            ( None,
+              "/a/{x,y}/*.txt",
+              "unsupported configuration path \"/a/{x,y}\" using POSIX \
+               path syntax" );
+          ]
+     (* home-relative denials use $HOME exactly; a glob-bearing
+        home rejects literal and glob denials alike *)
+     && (let old_home = Sys.getenv_opt "HOME" in
+         Unix.putenv "HOME" "/home/alice";
+         let resolved =
+           deny_read_composed None "~/secret"
+           = Some (T.Array [ T.String "/home/alice/secret" ])
+           && deny_read_composed None "~"
+              = Some (T.Array [ T.String "/home/alice" ])
+           && deny_read_composed None "~/private/*.key"
+              = Some (T.Array [ T.String "/home/alice/private/*.key" ])
+         in
+         Unix.putenv "HOME" "/home/sam[1]";
+         let rejected =
+           deny_read_err_exact None "~/private/key"
+             "unsupported configuration path \
+              \"/home/sam[1]/private/key\" using POSIX path syntax"
+           && deny_read_err_exact None "~/private/*.key"
+                "unsupported configuration path \
+                 \"/home/sam[1]/private\" using POSIX path syntax"
+         in
+         (match old_home with
+          | Some home -> Unix.putenv "HOME" home
+          | None -> Unix.putenv "HOME" "");
+         resolved && rejected));
   check "deserialize_allowed_approval_policies"
     (match
        Req.decode_requirements ~source:Req.Unknown
@@ -1574,7 +1755,41 @@ let () =
             "[[experimental_network.header_injections]]\n\
              host = 'a.test'\nmethods = []\npath_prefixes = []\n\
              [experimental_network.header_injections.headers]\n";
-          ]);
+          ]
+     (* round 23: serde rename = "network_proxy" with alias
+        "experimental_network" -- a plain [network] table is an
+        unknown top-level key: ignored however ill-typed, never
+        composed into network requirements, and it does not
+        shadow a real network_proxy layer *)
+     && List.for_all valid
+          [
+            "[network]\nenabled = 'yes'\n";
+            "[network]\nhttp_port = 70000\n";
+            "network = 7\n";
+            "network = 'enabled'\n";
+            "[network.domains]\n'a.test' = 'maybe'\n";
+            "[network]\ndomains = {}\nallowed_domains = []\n";
+          ]
+     && composed_get [ "network" ]
+          [ layer "a" "[network]\nenabled = false\n" ]
+        = None
+     && composed_get [ "permissions"; "network" ]
+          [ layer "a" "[network]\nenabled = false\n" ]
+        = None
+     && composed_get [ "network"; "enabled" ]
+          [
+            layer "a"
+              "[network]\nenabled = 'yes'\n[network_proxy]\n\
+               enabled = true\n";
+          ]
+        = Some (T.Boolean true)
+     && composed_get [ "permissions"; "network"; "enabled" ]
+          [
+            layer "a"
+              "[network]\nenabled = false\n[experimental_network]\n\
+               enabled = true\n";
+          ]
+        = Some (T.Boolean true));
   check "permissions_network_requirements_are_preserved_as_constraints_with_source"
     (let contents =
        "[permissions.network]\nenabled = true\n\
@@ -3843,7 +4058,7 @@ let () =
      | _ -> false);
   
   check "relative_paths_resolve_against_their_own_layer_base"
-    (match
+    ((match
        Req.compose_requirements ~hostname:None
          [
            {
@@ -3865,7 +4080,58 @@ let () =
          && T.get "log_dir" req.Req.raw = Some (T.String "/high/high-logs")
          && T.get "model_catalog_json" req.Req.raw
             = Some (T.String "/high/models.json")
-     | _ -> false);
+     | _ -> false)
+     (* round 23: AbsolutePathBuf fields deserialize through
+        path_context::resolve -- relative spellings without a
+        layer base fail the layer exactly, home-relative
+        spellings resolve against $HOME, and glob characters in
+        a literal path are not pattern syntax here *)
+     && List.for_all
+          (fun (contents, message) ->
+            composed_err_exact [ based_layer None contents ]
+              ("failed to parse requirements layer <unspecified>: "
+              ^ message))
+          [
+            ( "sqlite_home = 'state'\n",
+              "path `state` is not absolute using POSIX path syntax" );
+            ( "log_dir = 'logs'\n",
+              "path `logs` is not absolute using POSIX path syntax" );
+            ( "model_catalog_json = 'models.json'\n",
+              "path `models.json` is not absolute using POSIX path syntax"
+            );
+            ( "sqlite_home = ''\n",
+              "path `` is not absolute using POSIX path syntax" );
+            ( "log_dir = './logs'\n",
+              "path `./logs` is not absolute using POSIX path syntax" );
+          ]
+     && List.for_all
+          (fun (key, contents, expected) ->
+            composed_get [ key ] [ based_layer (Some "/base") contents ]
+            = Some (T.String expected))
+          [
+            ("sqlite_home", "sqlite_home = 'state'\n", "/base/state");
+            ("log_dir", "log_dir = '../logs'\n", "/logs");
+            ( "model_catalog_json",
+              "model_catalog_json = '/abs/models.json'\n",
+              "/abs/models.json" );
+            ("sqlite_home", "sqlite_home = '/a/sam[1]'\n", "/a/sam[1]");
+            ("log_dir", "log_dir = '/a/b]c'\n", "/a/b]c");
+            ("sqlite_home", "sqlite_home = '/a//b/'\n", "/a/b");
+          ]
+     && (let old_home = Sys.getenv_opt "HOME" in
+         Unix.putenv "HOME" "/home/alice";
+         let resolved =
+           composed_get [ "sqlite_home" ]
+             [ based_layer None "sqlite_home = '~/state'\n" ]
+           = Some (T.String "/home/alice/state")
+           && composed_get [ "log_dir" ]
+                [ based_layer None "log_dir = '~'\n" ]
+              = Some (T.String "/home/alice")
+         in
+         (match old_home with
+          | Some home -> Unix.putenv "HOME" home
+          | None -> Unix.putenv "HOME" "");
+         resolved));
   check "otel_requirements_compose_exact_values_atomic_exporters_and_metadata"
     (let with_base base (entry : Req.requirements_layer_entry) =
        { entry with base_dir = Some base }

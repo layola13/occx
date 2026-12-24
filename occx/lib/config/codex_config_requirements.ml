@@ -2864,6 +2864,158 @@ let resolve_requirements_path ~base_dir path =
     in
     "/" ^ String.concat "/" segments
 
+(* Rust {:?} string spelling, for UnsupportedConfigPath wording. *)
+let rust_debug_string s =
+  let buf = Buffer.create (String.length s + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | '\x00' -> Buffer.add_string buf "\\0"
+      | c when Char.code c < 0x20 || Char.code c = 0x7f ->
+          Buffer.add_string
+            buf
+            (Printf.sprintf "\\u{%x}" (Char.code c))
+      | c -> Buffer.add_char buf c)
+    s;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+
+let unsupported_config_path path =
+  Printf.sprintf "unsupported configuration path %s using POSIX path syntax"
+    (rust_debug_string path)
+
+let home_relative path =
+  path = "~"
+  || (String.length path > 1 && path.[0] = '~' && path.[1] = '/')
+
+(* PathUri::resolve_config_path_uri under POSIX facts
+   (utils/path-uri config_path.rs + path_context::resolve):
+   validate_config_path_text rejects NUL; home-relative inputs
+   require a home, other relative inputs require a base; the
+   resolved spelling is lexically normalized.  Errors are the
+   LegacyAppPathStringError Display wordings verbatim. *)
+let resolve_config_path ~base_dir path =
+  if String.contains path '\x00' then Error (unsupported_config_path path)
+  else if home_relative path then
+    match Sys.getenv_opt "HOME" with
+    | None | Some "" ->
+        Error
+          (Printf.sprintf
+             "cannot resolve home-relative path `%s` without an executor \
+              home"
+             path)
+    | Some _ -> Ok (resolve_requirements_path ~base_dir path)
+  else if path <> "" && path.[0] = '/' then
+    Ok (resolve_requirements_path ~base_dir path)
+  else
+    match base_dir with
+    | None ->
+        Error
+          (Printf.sprintf
+             "path `%s` is not absolute using POSIX path syntax" path)
+    | Some _ -> Ok (resolve_requirements_path ~base_dir path)
+
+(* validate_glob_directory: a literal directory inserted into a
+   glob must carry no glob metacharacters (star, question mark,
+   brackets, braces); POSIX backslashes would escape the
+   following pattern character. *)
+let validate_glob_directory path =
+  if
+    String.exists
+      (fun c ->
+        c = '*' || c = '?' || c = '[' || c = ']' || c = '{' || c = '}'
+        || c = '\\')
+      path
+  then Error (unsupported_config_path path)
+  else Ok ()
+
+let is_deny_read_glob_metacharacter = function
+  | '*' | '?' | '[' -> true
+  | _ -> false
+
+(* split_glob_pattern (config_requirements.rs, POSIX separators):
+   the literal directory prefix before the first glob segment. *)
+let split_deny_read_glob pattern =
+  let n = String.length pattern in
+  let rec first_glob i =
+    if i >= n then None
+    else if is_deny_read_glob_metacharacter pattern.[i] then Some i
+    else first_glob (i + 1)
+  in
+  match first_glob 0 with
+  | None -> ("", pattern)
+  | Some glob_index -> (
+      let rec last_sep i =
+        if i < 0 then None
+        else if pattern.[i] = '/' then Some i
+        else last_sep (i - 1)
+      in
+      match last_sep (glob_index - 1) with
+      | Some 0 -> ("/", String.sub pattern 1 (n - 1))
+      | Some index ->
+          ( String.sub pattern 0 index,
+            String.sub pattern (index + 1) (n - index - 1) )
+      | None -> ("", pattern))
+
+(* FilesystemDenyReadPattern::from_input (POSIX convention):
+   literal patterns resolve and must be glob-directory-clean
+   (metacharacters introduced by base/home facts reject, as do
+   ] { } and backslashes in the literal itself); glob patterns
+   resolve only their literal directory prefix, which must be
+   glob-directory-clean before the suffix is appended verbatim. *)
+let deny_read_from_input ~base_dir pattern =
+  let ( let* ) = Result.bind in
+  if String.contains pattern '\x00' then
+    Error (unsupported_config_path pattern)
+  else if not (String.exists is_deny_read_glob_metacharacter pattern) then
+    let* resolved = resolve_config_path ~base_dir pattern in
+    let* () = validate_glob_directory resolved in
+    Ok resolved
+  else
+    let directory_prefix, suffix = split_deny_read_glob pattern in
+    let* normalized_prefix =
+      if directory_prefix = "" then resolve_config_path ~base_dir "."
+      else resolve_config_path ~base_dir directory_prefix
+    in
+    let* () = validate_glob_directory normalized_prefix in
+    let normalized =
+      if suffix = "" then normalized_prefix
+      else if normalized_prefix = "/" then "/" ^ suffix
+      else normalized_prefix ^ "/" ^ suffix
+    in
+    if String.contains normalized '\x00' then
+      Error (unsupported_config_path normalized)
+    else Ok normalized
+
+(* Fact-independent deny_read text check for the typed validator:
+   NUL anywhere, and glob-directory violations in an absolute
+   literal / absolute glob prefix, reject exactly as from_input
+   would; relative spellings resolve against layer facts in the
+   composer, so they are not judged here. *)
+let deny_read_text_error pattern =
+  if String.contains pattern '\x00' then
+    Some (unsupported_config_path pattern)
+  else if pattern = "" || pattern.[0] <> '/' then None
+  else if not (String.exists is_deny_read_glob_metacharacter pattern) then
+    let resolved = resolve_requirements_path ~base_dir:None pattern in
+    (match validate_glob_directory resolved with
+     | Error message -> Some message
+     | Ok () -> None)
+  else
+    let directory_prefix, _suffix = split_deny_read_glob pattern in
+    let resolved =
+      resolve_requirements_path ~base_dir:None directory_prefix
+    in
+    (match validate_glob_directory resolved with
+     | Error message -> Some message
+     | Ok () -> None)
+
 (* ComposableRequirementsLayer::from_entry guards, in upstream
    order, plus strip_cloud_auth_requirements, provider auth.cwd
    resolution, resolved-path materialization and the
@@ -4888,8 +5040,27 @@ let validate_permissions_toml value =
       match name with
       | "filesystem" ->
           let* () = require_table "permissions.filesystem" entry in
-          validate_string_list_field "permissions.filesystem" entry
-            "deny_read"
+          let* () =
+            validate_string_list_field "permissions.filesystem" entry
+              "deny_read"
+          in
+          (* FilesystemDenyReadPattern::from_input text validity:
+             fact-independent violations reject at deserialize;
+             relative patterns resolve against layer facts in
+             prepare_requirements_layer. *)
+          (match get "deny_read" entry with
+           | Some (T.Array patterns) ->
+               List.fold_left
+                 (fun acc pattern ->
+                   let* () = acc in
+                   match pattern with
+                   | T.String pattern -> (
+                       match deny_read_text_error pattern with
+                       | Some message -> Error message
+                       | None -> Ok ())
+                   | _ -> Ok ())
+                 (Ok ()) patterns
+           | _ -> Ok ())
       | "network" ->
           validate_network_requirements ~context:"permissions.network" entry
       | "credentials" ->
@@ -5160,6 +5331,13 @@ let validate_requirements_toml raw =
               | _ -> err "invalid type for `%s`, expected a boolean" k)
           | k when List.mem k string_fields -> (
               match value with
+              | T.String s
+                when List.mem k
+                       [ "sqlite_home"; "log_dir"; "model_catalog_json" ]
+                     && String.contains s '\x00' ->
+                  (* AbsolutePathBuf deserialize runs
+                     validate_config_path_text *)
+                  Error (unsupported_config_path s)
               | T.String _ -> Ok ()
               | _ -> err "invalid type for `%s`, expected a string" k)
           | k when List.mem k string_list_fields -> (
@@ -5298,7 +5476,15 @@ let validate_requirements_toml raw =
           | "mcp_servers" -> validate_mcp_servers_map "mcp_servers" value
           | "plugins" -> validate_plugins_requirements value
           | "rules" -> validate_rules_requirements value
-          | "network" -> validate_network_requirements ~context:key value
+          | "network" ->
+              (* serde rename = "network_proxy", alias =
+                 "experimental_network": a plain [network] table is
+                 an unknown top-level key and is ignored, however
+                 ill-typed.  The canonical [network] spelling in a
+                 composed raw table is synthesized by composition,
+                 never read back as requirements input. *)
+              if key = "network" then Ok ()
+              else validate_network_requirements ~context:key value
           | "permissions" -> validate_permissions_toml value
           | "model_providers" -> validate_model_providers value
           | _ -> Ok ())
@@ -5402,6 +5588,11 @@ let prepare_requirements_layer ?hostname layer value =
     match requirements_layer_typed_error value with
     | Some message -> parse_error message
     | None ->
+    (* A plain [network] table is an unknown top-level key
+       (serde rename = "network_proxy"): it does not survive
+       composition, where [network] is the synthesized mirror
+       of the domain-composed network requirements. *)
+    let value = table_remove_key "network" value in
     (* model_providers.<id>.auth.cwd resolves against the layer base *)
     let cwd_result =
       match T.get "model_providers" value with
@@ -5457,21 +5648,32 @@ let prepare_requirements_layer ?hostname layer value =
           if providers = [] then value
           else table_set_key "model_providers" (T.Table providers) value
         in
-        (* materialize_resolved_path_requirements *)
-        let value =
+        (* materialize_resolved_path_requirements: AbsolutePathBuf
+           fields deserialize through path_context::resolve, so a
+           relative spelling without a layer base (or a
+           home-relative spelling without a home) fails the layer
+           instead of passing through unresolved. *)
+        let paths_result =
           List.fold_left
             (fun acc key ->
-              match T.get key acc with
-              | Some (T.String path) ->
-                  table_set_key key
-                    (T.String
-                       (resolve_requirements_path ~base_dir:layer.base_dir
-                          path))
-                    acc
-              | _ -> acc)
-            value
+              match acc with
+              | Error _ as e -> e
+              | Ok acc -> (
+                  match T.get key acc with
+                  | Some (T.String path) -> (
+                      match
+                        resolve_config_path ~base_dir:layer.base_dir path
+                      with
+                      | Ok resolved ->
+                          Ok (table_set_key key (T.String resolved) acc)
+                      | Error message -> Error message)
+                  | _ -> Ok acc))
+            (Ok value)
             [ "sqlite_home"; "log_dir"; "model_catalog_json" ]
         in
+        match paths_result with
+        | Error message -> parse_error message
+        | Ok value ->
         (* materialize_remote_sandbox_config: per-layer hostname
            selection replaces allowed_sandbox_modes and the
            selector table never survives composition *)
@@ -5512,46 +5714,64 @@ let prepare_requirements_layer ?hostname layer value =
               | None -> value)
           | _ -> value
         in
-        (* permissions.filesystem.deny_read patterns resolve
-           against the layer base / $HOME (layer.rs
-           materialization of FilesystemDenyReadPattern) *)
-        let value =
-          match T.get_path [ "permissions"; "filesystem"; "deny_read" ] value with
-          | Some (T.Array patterns) ->
+        (* permissions.filesystem.deny_read patterns deserialize
+           through FilesystemDenyReadPattern::from_input against
+           the layer base / $HOME: invalid patterns (missing
+           base/home facts, glob syntax in the literal prefix or
+           introduced by the facts, NUL) fail the layer with the
+           upstream wording instead of resolving silently. *)
+        let deny_read_result =
+          match
+            T.get_path [ "permissions"; "filesystem"; "deny_read" ] value
+          with
+          | Some (T.Array patterns) -> (
               let resolved =
-                T.Array
-                  (List.map
-                     (function
-                       | T.String pattern ->
-                           T.String
-                             (resolve_requirements_path
-                                ~base_dir:layer.base_dir pattern)
-                       | other -> other)
-                     patterns)
+                List.fold_left
+                  (fun acc pattern ->
+                    match (acc, pattern) with
+                    | (Error _ as e), _ -> e
+                    | Ok acc, T.String pattern -> (
+                        match
+                          deny_read_from_input ~base_dir:layer.base_dir
+                            pattern
+                        with
+                        | Ok resolved -> Ok (acc @ [ T.String resolved ])
+                        | Error message -> Error message)
+                    | Ok acc, other -> Ok (acc @ [ other ]))
+                  (Ok []) patterns
               in
-              (match T.get "permissions" value with
-              | Some permissions ->
-                  let filesystem =
-                    Option.value (T.get "filesystem" permissions)
-                      ~default:(T.Table [])
-                  in
-                  table_set_key "permissions"
-                    (table_set_key "filesystem"
-                       (table_set_key "deny_read" resolved filesystem)
-                       permissions)
-                    value
-              | None -> value)
-          | _ -> value
+              match resolved with
+              | Error _ as e -> e
+              | Ok resolved -> (
+                  match T.get "permissions" value with
+                  | Some permissions ->
+                      let filesystem =
+                        Option.value (T.get "filesystem" permissions)
+                          ~default:(T.Table [])
+                      in
+                      Ok
+                        (table_set_key "permissions"
+                           (table_set_key "filesystem"
+                              (table_set_key "deny_read"
+                                 (T.Array resolved) filesystem)
+                              permissions)
+                           value)
+                  | None -> Ok value))
+          | _ -> Ok value
         in
-        (* feature alias rename overwrites a same-layer [features] *)
-        let value =
-          match T.get "feature_requirements" value with
-          | Some features ->
-              table_set_key "features" features
-                (table_remove_key "feature_requirements" value)
-          | None -> value
-        in
-        Ok value
+        (match deny_read_result with
+         | Error message -> parse_error message
+         | Ok value ->
+             (* feature alias rename overwrites a same-layer
+                [features] *)
+             let value =
+               match T.get "feature_requirements" value with
+               | Some features ->
+                   table_set_key "features" features
+                     (table_remove_key "feature_requirements" value)
+               | None -> value
+             in
+             Ok value)
 
 (* GatewayRequirementsToml::into_requirements (gateway.rs).
    The highest-priority enrollment expands into config_server +
