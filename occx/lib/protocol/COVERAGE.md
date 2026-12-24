@@ -6904,3 +6904,111 @@ sqlite/migration/log surface); nothing reused.
 
 Remaining shallow pins: 0 (rollout 0, state 0,
 app-server-protocol 0).
+
+## Round 27 (2026-12-25) — attribute / impl / field layer census + absent-name surface
+
+Shallow pins were already 0, so this round audited the next
+layer down: pub type/trait/alias/const/static declarations,
+trait + inherent impl blocks, derive/serde/ts/schemars/cfg_attr
+attributes, and pub fields across the owned crates (protocol,
+history, rollout, state, app-server-protocol, prompts, and the
+named utils subcrates).  Lexical census at 52baeae
+(`codex_attribute_impl_field_census.ml`): 1,301 pub structs,
+504 enums, 13 traits, 23 type aliases, 164 consts, 7 statics,
+393 trait impls, 344 inherent impls, 1,826 derive attrs, 2,846
+serde attrs, 2,296 ts attrs, 141 schemars attrs, 1 cfg_attr,
+4,544 pub fields.  Of those declarations, 180 names occurred
+nowhere as an identifier in occx/lib/protocol at round start
+(b21ce32b): 71 structs, 30 enums, 58 consts, 9 type aliases,
+6 traits, 6 statics.  Absent is an upper bound (several were
+bodied under prefixed/inlined names); every one now has an
+exact-name home with its attribute/impl/field semantics:
+
+- `codex_protocol_config_mcp_policy_surface.ml` (841 lines, 9
+  pins): config_types ToolResultLogConfig (serde-default
+  container, 2048), WebSearchFilters/UserLocation(+Type)/Config
+  with From<WebSearchToolConfig>/From<WebSearchLocation>,
+  ShellEnvironmentPolicyFilter, WindowsSandboxProxySettingsMode,
+  TrustLevel, AltScreenMode (rename_all + strum Display +
+  defaults); the whole mcp_policy tree (untagged identity order,
+  tag="match" deny_unknown_fields matcher, manual
+  McpServerRequirement Deserialize exact>command>url,
+  PluginMcpRequirements::is_empty, BTreeMap ordering);
+  mcp_approval_meta key constants + cancellation reason;
+  ENTERPRISE_MANAGED_AUTHORIZATION_EXTENSION_ID.  Matcher
+  evaluation is config-crate upstream, not protocol.
+- `codex_protocol_turn_permission_event_surface.ml` (1,312
+  lines, 16 pins): ResolvedPermissionProfile /
+  EscalationPermissions; raw filesystem seam
+  (RawFileSystemSandboxEntry/Policy, missing-path behavior,
+  FileSystemSandboxPolicyContext, TryFrom conversions incl.
+  lossless raw_path_from_uri); SearchToolCallParams;
+  BASE_INSTRUCTIONS_DEFAULT verbatim (20,751 chars);
+  CodexCachedStr interning + ToolDescriptionPrefixes BTreeMap;
+  CatalogModel/ModelOrigin; InvalidRequestCountry wording;
+  turn_input annotated/injected (raw-vs-wrapped deserialize) /
+  metadata update apply / TurnInputMode / submissions; 26
+  instruction-tag constants; 17 named event payload structs
+  with standalone serde shapes + EventMsg conversions;
+  RetainedSourceId; RolloutEventPayload audio-rejection
+  serialize/deserialize pair; prompts template constants under
+  exact names.
+- `codex_app_server_absent_wire_surface.ml` (1,434 lines, 10
+  pins): v1 LoginApiKeyParams/UserSavedConfig/SandboxSettings/
+  InterruptConversationResponse/Tools (+ ForcedLoginMethod,
+  ForcedChatgptWorkspaceIds into_vec); v2
+  AccountSessionsLogoutParams, FeedbackParams (includeLogs
+  skip-false), AgentMessageDeltaExtension (empty public form),
+  six Guardian*ReviewAction structs (camelCase source label
+  unifiedExec, not core unified_exec), McpServerRefreshParams,
+  ThreadTurnsListPage/ThreadItemsListPage (itemsRevision
+  serde-default), DeferredItemOutput Display,
+  ConfigWriteErrorCode, ThreadRealtimeItemContent camelCase
+  wire + From<core> Frame->TranscriptSegment vs from_persisted,
+  whole thread_list deferred-image surface (untagged
+  input/item/rows, flatten entry/turn, skip rules),
+  SchemaFixtureOptions, MESSAGE_BOARD_CLIENT_NAME /
+  JSONRPC_VERSION.
+- `codex_rollout_state_wrapper_surface.ml` (596 lines, 10
+  pins): RolloutMaintenanceGuard lock (WouldBlock = None,
+  explicit drop), compression trigger + metric-name constants +
+  FailureMetric record shapes/tags, RolloutSearchCandidate/
+  Matches, ConversationItem/ConversationsPage aliases,
+  StateDbHandle, RolloutOrdinalState, RolloutRecorderParams,
+  RolloutPersistenceTelemetry enabled rule, LogSinkQueueConfig,
+  LogWriter/LogWriteFailureReporter/SqlitePoolWriteExt/
+  SqliteWriteQueryExt/PathBufExt/ModelIdKind trait surfaces as
+  module types, DirectionalThreadSpawnEdgeStatus, AclPolicy,
+  ThreadGoalRow try_from_row, BackfillStats, Stage1JobClaim,
+  six *_MIGRATOR statics, GoalStore/MemoryStore/
+  SqliteQueueStore/SqliteReclamationWorker/
+  SqliteQuickCheckManager/NfsDbMigration(+Outcome)/
+  ThreadHistoryDb recover decision, ModelIdStoreFuture,
+  DbTelemetryHandle, ModelFacingIdGeneratorState + RestoreError
+  + id_at over the round-25 Feistel body.
+- `codex_attribute_impl_field_census.ml` (298 lines, 3 pins):
+  per-crate census table + the 180-entry absent registry with
+  owning module per entry.
+
+Production deviations found and fixed in production bodies:
+- EnvironmentMcpPolicy was an opaque `{ emp_wire : J.t }` record
+  in Codex_protocol_types; it is protocol-owned
+  (mcp_policy.rs) and is now the typed matcher tree above.
+- fs_entry_of_json inherited-metadata validation missed the
+  protected-basename check and used invented wording; now
+  deny + no-skip + .git/.agents/.codex/.aws basename with
+  upstream "invalid or unsupported inherited metadata boundary".
+- compression_trigger carried invented Shutdown/Manual
+  variants; upstream RolloutCompressionTrigger is Startup|Rpc
+  only.  Removed (no other occx caller).
+
+ococ overlap registered only (ococ has no codex
+config/mcp-policy/app-server/state wrapper surface; template
+and generator bodies reused are occx's own earlier rounds);
+nothing reused from ococ.
+
+Remaining: absent-name surface 0 (180/180 homed); shallow pins
+0.  Next layers not yet censused: private (non-pub) decls,
+enum variant payloads/discriminants, field types per struct,
+derive-trait sets per type, and cfg(target_os) conditional
+surface.

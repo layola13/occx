@@ -3288,6 +3288,33 @@ let () =
     (Codex_protocol.Codex_state_log_maintenance_surface_semantics
      .check_count
      = 22);
+  List.iter
+    (fun (name, ok) -> check ("config/mcp policy surface: " ^ name) ok)
+    Codex_protocol.Codex_protocol_config_mcp_policy_surface.checks;
+  check "config/mcp policy surface pin count"
+    (Codex_protocol.Codex_protocol_config_mcp_policy_surface.check_count = 9);
+  List.iter
+    (fun (name, ok) ->
+      check ("turn/permission/event surface: " ^ name) ok)
+    Codex_protocol.Codex_protocol_turn_permission_event_surface.checks;
+  check "turn/permission/event surface pin count"
+    (Codex_protocol.Codex_protocol_turn_permission_event_surface.check_count
+     = 16);
+  List.iter
+    (fun (name, ok) -> check ("app server absent wire surface: " ^ name) ok)
+    Codex_protocol.Codex_app_server_absent_wire_surface.checks;
+  check "app server absent wire surface pin count"
+    (Codex_protocol.Codex_app_server_absent_wire_surface.check_count = 10);
+  List.iter
+    (fun (name, ok) -> check ("rollout/state wrapper surface: " ^ name) ok)
+    Codex_protocol.Codex_rollout_state_wrapper_surface.checks;
+  check "rollout/state wrapper surface pin count"
+    (Codex_protocol.Codex_rollout_state_wrapper_surface.check_count = 10);
+  List.iter
+    (fun (name, ok) -> check ("attribute/impl/field census: " ^ name) ok)
+    Codex_protocol.Codex_attribute_impl_field_census.checks;
+  check "attribute/impl/field census pin count"
+    (Codex_protocol.Codex_attribute_impl_field_census.check_count = 3);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

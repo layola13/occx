@@ -4918,11 +4918,15 @@ let environment_plugins_config_default =
   { epg_default = None; epg_plugins = []; epg_invalid_plugin_ids = [] }
 
 (* Owner-managed policy payloads owned by config/network crates
-   upstream (RequirementsExecPolicy, EnvironmentMcpPolicy,
-   EnvironmentNetworkPolicy): named records carrying their wire JSON
-   until those lines type them; not anonymous J.t op payloads. *)
+   upstream (RequirementsExecPolicy, EnvironmentNetworkPolicy):
+   named records carrying their wire JSON until those lines type
+   them; not anonymous J.t op payloads.  EnvironmentMcpPolicy is
+   protocol-owned (protocol/src/mcp_policy.rs) and typed since
+   round 27 in Codex_protocol_config_mcp_policy_surface. *)
 type requirements_exec_policy = { rep_wire : J.t }
-type environment_mcp_policy = { emp_wire : J.t }
+
+type environment_mcp_policy =
+  Codex_protocol_config_mcp_policy_surface.environment_mcp_policy
 type environment_network_policy = { enp_wire : J.t }
 
 type environment_config = {

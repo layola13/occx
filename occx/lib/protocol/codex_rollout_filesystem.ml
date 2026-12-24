@@ -32,14 +32,13 @@ let run_marker_file_name = "rollout-compression.lock"
 let max_concurrent_compression_jobs = 2
 let locked_temp_prefix = "rollout-compress-locked-"
 
-type compression_trigger =
-  | Trigger_startup | Trigger_rpc | Trigger_shutdown | Trigger_manual
+(* RolloutCompressionTrigger (compression.rs): Startup | Rpc only;
+   round 27 removed invented Shutdown/Manual variants. *)
+type compression_trigger = Trigger_startup | Trigger_rpc
 
 let compression_trigger_tag = function
   | Trigger_startup -> "startup"
   | Trigger_rpc -> "rpc"
-  | Trigger_shutdown -> "shutdown"
-  | Trigger_manual -> "manual"
 
 let is_compressed_path p =
   (* compression.rs path::is_compressed_rollout_path: file *name*

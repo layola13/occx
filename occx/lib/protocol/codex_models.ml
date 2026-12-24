@@ -580,13 +580,21 @@ let fs_entry_of_json j =
                        | Some "skip" -> Some Missing_skip
                        | _ -> None
                      in
-                     (* InheritedMetadata validation (permissions.rs TryFrom):
-                        Linux/macOS only, access must be Deny, no skip. *)
+                     (* InheritedMetadata validation (permissions.rs
+                        TryFrom<RawFileSystemSandboxEntry>, round 27):
+                        Linux/macOS only, access must be Deny, no skip,
+                        and the source basename must be a protected
+                        metadata name (.git/.agents/.codex/.aws). *)
                      (match entry_path with
-                      | Fs_special (Special_inherited_metadata _)
+                      | Fs_special (Special_inherited_metadata { source })
                         when entry_access <> Access_deny
-                             || missing_path_behavior <> None ->
-                          Error "inherited metadata boundary must be a deny entry"
+                             || missing_path_behavior <> None
+                             || not
+                                  (List.mem (Filename.basename source)
+                                     [ ".git"; ".agents"; ".codex"; ".aws" ]) ->
+                          Error
+                            "invalid or unsupported inherited metadata \
+                             boundary"
                       | _ ->
                           Ok { entry_path; entry_access; missing_path_behavior }))))
 

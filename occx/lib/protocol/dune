@@ -6,6 +6,7 @@
   codex_path_uri
   codex_ids
   codex_config_types
+  codex_protocol_config_mcp_policy_surface
   codex_models
   codex_approvals
   codex_event_payloads
@@ -184,7 +185,11 @@
   codex_state_log_reclamation_runtime
   codex_state_sqlite_migrations_surface_semantics
   codex_state_sqlite_validation_images_surface_semantics
-  codex_state_log_maintenance_surface_semantics))
+  codex_state_log_maintenance_surface_semantics
+  codex_protocol_turn_permission_event_surface
+  codex_app_server_absent_wire_surface
+  codex_rollout_state_wrapper_surface
+  codex_attribute_impl_field_census))
 
 (executable
  (name codex_protocol_selfcheck)
