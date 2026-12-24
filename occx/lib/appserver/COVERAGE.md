@@ -3133,6 +3133,118 @@ regeneration vs oracle tree; selftest 114 checks pass.
   (526/527/535-542/545/546/549/554, archive subtree
   45/569), rollout core lines (40/595), bespoke abort (80).
 
+## Differential fix round 6 (T8) / pass 7 acceptance
+
+- Schema JSON: bundle assembly rewritten to upstream
+  export.rs shape (root envelope/legacy definitions,
+  definitions.v2 payloads with refs rewritten to
+  #/definitions/v2/..., flat v2 bundle titled
+  CodexAppServerProtocolV2, v1 Initialize allowlist,
+  annotate_schema discriminator/variant titles).  Custom
+  JsonSchema types (AbsolutePathBuf, LegacyAppPathString,
+  ThreadId, AgentPath, ThreadSource, ReasoningEffort,
+  DesktopOnboardingEntrypoint, CodexErrorInfo) emit named
+  $ref definitions; definitions closure expanded
+  (codex_appserver_schema_closure_types, 98 gap-fill types);
+  required sorted, empty properties/required omitted,
+  wrapped descriptions unwrapped, notification Option fields
+  never required, params unit enums {enum,type}, described
+  unit variants split / plain grouped, internal-tag arms
+  without additionalProperties, external arms with
+  additionalProperties:false + inner required/annotations,
+  untagged anyOf unwrapped, skip_serializing_if suppresses
+  defaults/required (codex_appserver_schema_skip_fields, 662
+  keys), named defaults (default_enabled,
+  default_input_modalities), generic substitution, flattened
+  payload merge, macro-enum camelCase wire names
+  (HookEventName, McpAuthStatus oAuth, ThreadGoalStatus,
+  NetworkPolicyRuleAction, ...), envelope params/result/data
+  boolean schema true, trace anyOf W3cTraceContext|null,
+  ExecPolicyAmendment transparent inline, Nullable_<Type>
+  titles.  Stable generation vs oracle alpha.9:
+  oracle-identical JSON 57 -> 225/318; occx 333 files,
+  differing common 90, oracle-only 3 (DynamicToolCallResponse,
+  ThreadItemsListResponse, ThreadTurnsListResponse naming
+  drift), occx-only 18 mostly source-new.  Bundle definitions
+  occx root 88 vs oracle 83, definitions.v2 705 vs 655, flat
+  v2 718 vs 665.  Remaining differences are largely
+  source-new fields/descriptions (ThreadDeleteParams.
+  savedSideChatIds, HooksListParams.threadId,
+  GatewayOAuthLoginResponse shape) plus bundle definition-set
+  residuals; 36/37/319/321/329 stay 真不同.
+- Schema TS: closure BFS export set from payload/envelope/
+  method-arm types, compact ts-rs shapes (one-line structs,
+  internal arms { "type": "wire", fields,}, external
+  tuple/struct arms, untagged unwrapped, flatten
+  intersection), doc comments from raw descriptions,
+  optional fields from skip_serializing_if + params
+  Option/default rules, T_any -> JsonValue with
+  serde_json/JsonValue.ts, named custom imports, imports
+  sorted by path, root+v2 index.ts (export * as v2),
+  namespace extraction from #[ts(export_to = "v2/")] (932
+  types, codex_appserver_schema_ts_namespaces) with explicit
+  root/v2 corrections.  TS files 994 -> 805 vs oracle 748;
+  oracle-identical 89 -> 156; oracle-only 36, occx-only 93.
+  Remaining: namespace mismatches for some macro/closure
+  types, source-new types, oracle duplicate root+v2 files,
+  closure misses (CodexResponseHandoffMode, SessionSource,
+  WebSearchAction, v2/CollaborationModeMask, ...); 593 stays
+  真不同.  Experimental TS filtering not fully verified
+  against oracle experimental count 901.
+- Thread resume/turn guards: live probe (fresh homes, mock
+  Responses SSE on 127.0.0.1:18801, experimentalApi:true;
+  initialize/start plain+ephemeral/turn/read/goal set+get/
+  fork/resume/archive/list/read/unarchive/turn/interrupt/
+  resume missing+ephemeral+override/read/delete) found
+  turn/start on archived-then-unarchived unloaded thread and
+  resume of running ephemeral thread accepted from memory.
+  Fixed: turn/start|steer|interrupt resolve only loaded
+  non-archived threads, else -32600 "thread not found: <id>"
+  (616); resume precedence history > non-empty path >
+  threadId, empty path absent, running+history rejection,
+  empty-history rejection, history instantiates fresh thread
+  ignoring threadId (turn reconstruction from ResponseItems
+  remains 537/549 residual), running ephemeral -> "no rollout
+  found for thread id <id>", archived -> "session <id> is
+  archived. Run `codex unarchive <id>` to unarchive it
+  first.", running stale-path wording (546 flips), paginated
+  stale-path check before archived check, path resume ignores
+  threadId (617); paginated deprecation notice keyed on
+  stored-source paginated + includeTurns, not the resulting
+  thread object (618).  Re-probe: turn2 and resume_ephemeral
+  error code/message match oracle; initialize, goal_set,
+  fork_goal_get, archive, resume_missing, resume_override,
+  delete_fork match in kind.  attachedToThreadId/clientTurnId
+  are source-new drift.  Goal continuation remains divergent:
+  oracle 889 notifications (72 turn/started, 73
+  thread/goal/updated) vs occx 33 (1, 3) in probe window;
+  goal tokensUsed/accounting tied to core runtime (539/554).
+- Daemon: no in-partition change this round; residuals
+  unchanged (32 install/update loop + pid-update-loop worker,
+  416/417 executable identity/blake3, 420 pruning identity,
+  421/424/425/426/427 bootstrap branches/order/manual socket
+  wait/updater eligibility, 432 shutdown ack, 437
+  feature-alias canonicalization, 439 telemetry diagnostics,
+  598 bin dispatch root supply).  Daemon interop was not
+  re-run in round 6; round-5 interop evidence stands.
+- Selftest: 114 -> 130 checks, 0 failures (resume archived/
+  ephemeral/history/stale-path/path precedence, turn arms on
+  unloaded thread, bundle/flat-v2/custom-$ref/TS doc-comment
+  checks).  Isolated build dir ~/.cache/occx-build-t8r6;
+  main binary builds.  Toolchain disappeared once and was
+  restored via occx-toolchain/restore-toolchain.sh (OCaml
+  4.14.1, dune 3.14.0).
+- Verdicts: 一致 418 -> 422, 真不同 38 -> 37 (flip 546;
+  new entries 616-618 fixed same round), 版本漂移 10,
+  blocked-live 149, total 615 -> 618.  Remaining true
+  clusters: schema bundle/TS residuals (36/37/319/321/329/
+  593), daemon install/update/bootstrap/root dispatch (32/
+  416/417/420/421/424-427/432/437/439/598), thread
+  resume/fork/goal inner bodies (40/45/80/526/527/535-542/
+  545/549/554/569/595), rollout core lines (40/595), bespoke
+  abort (80).  ococ overlap register-only; no replacement
+  performed this round.
+
 ### ococ overlap candidates (register only, no replacement)
 
 Per phase instruction: differential convergence first, then

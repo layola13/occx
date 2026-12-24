@@ -442,6 +442,169 @@ let () =
     | Some (J.Array (_ :: _)) -> true
     | _ -> false);
 
+  (* differential fix round 6: resume precedence/guards and
+     turn arms resolving only loaded threads *)
+  let error_message_of lines =
+    List.find_map
+      (fun line ->
+        let json = parse_exn line in
+        match J.find "error" json with
+        | Some error -> J.string_field "message" error
+        | None -> None)
+      lines
+    |> Option.value ~default:"?"
+  in
+  let contains_text needle text =
+    let rec go i =
+      i + String.length needle <= String.length text
+      && (String.sub text i (String.length needle) = needle
+         || go (i + 1))
+    in
+    go 0
+  in
+  let thread_id_of_result result =
+    match J.find "thread" result with
+    | Some thread ->
+        Option.value (J.string_field "id" thread) ~default:""
+    | None -> ""
+  in
+  let session6 = S.create_session test_config in
+  ignore
+    (feed session6
+       {|{"id":600,"method":"initialize","params":{"clientInfo":{"name":"selftest6","version":"0.1"},"capabilities":{"experimentalApi":true,"optOutNotificationMethods":["thread/started"]}}}|});
+  ignore (feed session6 {|{"method":"initialized"}|});
+  let resume_thread =
+    thread_id_of_result
+      (result_of "round6 thread/start" session6
+         {|{"id":601,"method":"thread/start","params":{"cwd":"/tmp"}}|})
+  in
+  ignore
+    (result_of "round6 thread/archive" session6
+       (Printf.sprintf
+          {|{"id":602,"method":"thread/archive","params":{"threadId":"%s"}}|}
+          resume_thread));
+  check_eq "resume archived wording"
+    (Printf.sprintf
+       "session %s is archived. Run `codex unarchive %s` to \
+        unarchive it first."
+       resume_thread resume_thread)
+    (error_message_of
+       (feed session6
+          (Printf.sprintf
+             {|{"id":603,"method":"thread/resume","params":{"threadId":"%s"}}|}
+             resume_thread)));
+  check_eq "turn/start archived thread not found"
+    ("thread not found: " ^ resume_thread)
+    (error_message_of
+       (feed session6
+          (Printf.sprintf
+             {|{"id":604,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"hi"}]}}|}
+             resume_thread)));
+  ignore
+    (result_of "round6 thread/unarchive" session6
+       (Printf.sprintf
+          {|{"id":605,"method":"thread/unarchive","params":{"threadId":"%s"}}|}
+          resume_thread));
+  check_eq "turn/start unloaded thread not found"
+    ("thread not found: " ^ resume_thread)
+    (error_message_of
+       (feed session6
+          (Printf.sprintf
+             {|{"id":606,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"hi"}]}}|}
+             resume_thread)));
+  check_eq "turn/steer unloaded thread not found"
+    ("thread not found: " ^ resume_thread)
+    (error_message_of
+       (feed session6
+          (Printf.sprintf
+             {|{"id":607,"method":"turn/steer","params":{"threadId":"%s","expectedTurnId":"turn-x","input":[{"type":"text","text":"hi"}]}}|}
+             resume_thread)));
+  check_eq "turn/interrupt unloaded thread not found"
+    ("thread not found: " ^ resume_thread)
+    (error_message_of
+       (feed session6
+          (Printf.sprintf
+             {|{"id":608,"method":"turn/interrupt","params":{"threadId":"%s","turnId":"turn-x"}}|}
+             resume_thread)));
+  check_eq "resume unarchived thread"
+    resume_thread
+    (thread_id_of_result
+       (result_of "round6 thread/resume" session6
+          (Printf.sprintf
+             {|{"id":609,"method":"thread/resume","params":{"threadId":"%s","excludeTurns":true}}|}
+             resume_thread)));
+  let ephemeral_thread =
+    thread_id_of_result
+      (result_of "round6 ephemeral thread/start" session6
+         {|{"id":610,"method":"thread/start","params":{"cwd":"/tmp","ephemeral":true}}|})
+  in
+  check_eq "resume ephemeral no rollout"
+    ("no rollout found for thread id " ^ ephemeral_thread)
+    (error_message_of
+       (feed session6
+          (Printf.sprintf
+             {|{"id":611,"method":"thread/resume","params":{"threadId":"%s"}}|}
+             ephemeral_thread)));
+  check_eq "resume running with history rejected"
+    (Printf.sprintf
+       "cannot resume thread %s with history while it is already \
+        running"
+       ephemeral_thread)
+    (error_message_of
+       (feed session6
+          (Printf.sprintf
+             {|{"id":612,"method":"thread/resume","params":{"threadId":"%s","history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}}|}
+             ephemeral_thread)));
+  check_eq "resume empty history rejected" "history must not be empty"
+    (error_message_of
+       (feed session6
+          {|{"id":613,"method":"thread/resume","params":{"threadId":"00000000-0000-4000-8000-000000000000","history":[]}}|}));
+  let history_thread =
+    thread_id_of_result
+      (result_of "round6 history resume" session6
+         {|{"id":614,"method":"thread/resume","params":{"threadId":"00000000-0000-4000-8000-000000000000","history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}}|})
+  in
+  check "resume history instantiates fresh thread"
+    (history_thread <> ""
+    && history_thread <> "00000000-0000-4000-8000-000000000000");
+  let stale_thread =
+    thread_id_of_result
+      (result_of "round6 stale thread/start" session6
+         {|{"id":615,"method":"thread/start","params":{"cwd":"/tmp"}}|})
+  in
+  check "resume running stale path wording"
+    (contains_text
+       (Printf.sprintf
+          "cannot resume running thread %s with stale path: \
+           requested `/tmp/occx-stale-rollout.jsonl`, active `"
+          stale_thread)
+       (error_message_of
+          (feed session6
+             (Printf.sprintf
+                {|{"id":616,"method":"thread/resume","params":{"threadId":"%s","path":"/tmp/occx-stale-rollout.jsonl"}}|}
+                stale_thread))));
+  ignore
+    (result_of "round6 stale thread/archive" session6
+       (Printf.sprintf
+          {|{"id":617,"method":"thread/archive","params":{"threadId":"%s"}}|}
+          stale_thread));
+  ignore
+    (result_of "round6 stale thread/unarchive" session6
+       (Printf.sprintf
+          {|{"id":618,"method":"thread/unarchive","params":{"threadId":"%s"}}|}
+          stale_thread));
+  let stale_rollout =
+    Option.value
+      (Store.find_rollout_path ~codex_home:test_home stale_thread)
+      ~default:""
+  in
+  check_eq "resume by path ignores empty thread id" stale_thread
+    (thread_id_of_result
+       (result_of "round6 path resume" session6
+          (Printf.sprintf
+             {|{"id":619,"method":"thread/resume","params":{"threadId":"","path":"%s","excludeTurns":true}}|}
+             stale_rollout)));
+
   (* ---- fs + command processors ---- *)
   let tmp = Filename.temp_file "occx-fs" ".txt" in
   ignore
@@ -1066,6 +1229,49 @@ for line in sys.stdin:
            || go (i + 1))
      in
      go 0);
+  (* differential fix round 6: bundle/flat-v2 assembly, custom
+     $ref definitions, TS closure/doc comments *)
+  let read_text path =
+    if Sys.file_exists path then
+      let ic = open_in_bin path in
+      let text = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      text
+    else ""
+  in
+  let text_contains needle text =
+    let rec go i =
+      i + String.length needle <= String.length text
+      && (String.sub text i (String.length needle) = needle
+         || go (i + 1))
+    in
+    go 0
+  in
+  check "schema bundle nests v2 definitions"
+    (let text =
+       read_text
+         (Filename.concat schema_dir
+            "codex_app_server_protocol.schemas.json")
+     in
+     text_contains "\"v2\"" text
+     && text_contains "#/definitions/v2/" text);
+  check "schema flat v2 bundle title"
+    (text_contains "\"CodexAppServerProtocolV2\""
+       (read_text
+          (Filename.concat schema_dir
+             "codex_app_server_protocol.v2.schemas.json")));
+  check "schema custom type is named ref"
+    (text_contains "#/definitions/AbsolutePathBuf"
+       (read_text
+          (Filename.concat schema_dir "v2/FsChangedNotification.json")));
+  check "ts closure doc comments emitted"
+    (let text =
+       read_text
+         (Filename.concat (schema_dir ^ "-ts")
+            "v2/ThreadStartParams.ts")
+     in
+     text_contains "/**" text
+     && text_contains "export type ThreadStartParams" text);
   check "daemon pid record path in state dir"
     (Daemon_driver.pid_file_path ~codex_home:test_home
      = Filename.concat

@@ -465,40 +465,229 @@ let handle_thread_resume session id params =
   | Error err ->
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
   | Ok p -> (
-      let loaded =
-        match Store.find session.store p.P.thread_id with
-        | Some _ as found -> found
-        | None -> (
-            (* resume from rollout storage (thread_processor
-               read_stored_thread_for_resume) *)
-            match
-              Store.find_rollout_path
-                ~codex_home:session.config.codex_home p.P.thread_id
-            with
-            | None -> None
-            | Some path -> (
-                match Store.read_rollout_lines path with
-                | Error _ -> None
-                | Ok (lines, _skipped) -> (
-                    match Store.thread_of_rollout_lines lines with
-                    | Error _ -> None
-                    | Ok thread ->
-                        thread.Store.rollout_path <- Some path;
-                        thread.Store.name <-
-                          Store.find_thread_name
-                            ~codex_home:session.config.codex_home
-                            thread.Store.id;
-                        Some (Store.add_thread session.store thread))))
+      (* thread_resume_inner precedence (thread_processor.rs):
+         history > non-empty path > thread_id for a non-running
+         thread; a running thread is rejoined only after its
+         stored rollout is read, so an ephemeral running thread
+         has no rollout to resume and an archived stored thread
+         reports the unarchive wording.  A non-empty path on a
+         running thread is a consistency check against the
+         active rollout path. *)
+      let raw = p.P.raw in
+      let history = J.find "history" raw in
+      let requested_path =
+        match p.P.path with Some "" | None -> None | Some path -> Some path
       in
-      match loaded with
-      | None ->
-          [
-            respond_error id
-              (R.invalid_request
-                 (Printf.sprintf "no rollout found for thread id %s"
-                    p.P.thread_id));
-          ]
-      | Some thread ->
+      let existing = Store.find session.store p.P.thread_id in
+      let no_rollout thread_id =
+        Printf.sprintf "no rollout found for thread id %s" thread_id
+      in
+      let archived_message thread_id =
+        Printf.sprintf
+          "session %s is archived. Run `codex unarchive %s` to \
+           unarchive it first."
+          thread_id thread_id
+      in
+      let normalize_path path =
+        let absolute =
+          if Filename.is_relative path then
+            Filename.concat (Sys.getcwd ()) path
+          else path
+        in
+        let rec go acc = function
+          | [] -> List.rev acc
+          | ("" | ".") :: rest -> go acc rest
+          | ".." :: rest ->
+              go (match acc with _ :: tail -> tail | [] -> []) rest
+          | part :: rest -> go (part :: acc) rest
+        in
+        "/" ^ String.concat "/" (go [] (String.split_on_char '/' absolute))
+      in
+      let path_is_archived path =
+        let archived_root =
+          normalize_path
+            (Filename.concat session.config.codex_home
+               Store.archived_sessions_subdir)
+        in
+        let normalized = normalize_path path in
+        String.length normalized > String.length archived_root
+        && String.sub normalized 0 (String.length archived_root + 1)
+           = archived_root ^ "/"
+      in
+      let load_rollout path =
+        match Store.read_rollout_lines path with
+        | Error _ -> Error (no_rollout p.P.thread_id)
+        | Ok (lines, _skipped) -> (
+            match Store.thread_of_rollout_lines lines with
+            | Error _ -> Error (no_rollout p.P.thread_id)
+            | Ok parsed ->
+                let archived = path_is_archived path in
+                let thread =
+                  match Store.find session.store parsed.Store.id with
+                  | Some existing_thread -> existing_thread
+                  | None ->
+                      if archived then parsed
+                      else Store.add_thread session.store parsed
+                in
+                thread.Store.rollout_path <- Some path;
+                if archived then thread.Store.archived <- true;
+                if thread.Store.name = None then
+                  thread.Store.name <-
+                    Store.find_thread_name
+                      ~codex_home:session.config.codex_home
+                      thread.Store.id;
+                Ok thread)
+      in
+      let candidate =
+        match history with
+        | Some (J.Array items) -> (
+            match existing with
+            | Some thread when thread.Store.loaded ->
+                Error
+                  (Printf.sprintf
+                     "cannot resume thread %s with history while it \
+                      is already running"
+                     thread.Store.id)
+            | _ ->
+                if items = [] then Error "history must not be empty"
+                else
+                  (* InitialHistory::Forked: history instantiates a
+                     fresh thread and ignores thread_id.  Turn
+                     reconstruction from ResponseItems remains the
+                     registered 537/549 inner-body residual. *)
+                  let approval_policy =
+                    match J.find "approvalPolicy" raw with
+                    | Some (J.String _ as policy)
+                    | Some (J.Object _ as policy) ->
+                        policy
+                    | _ -> J.String session.config.approval_policy
+                  in
+                  let sandbox_policy =
+                    match J.string_field "sandbox" raw with
+                    | Some mode -> Store.sandbox_policy_of_mode mode
+                    | None -> session.config.sandbox_policy
+                  in
+                  let thread =
+                    Store.create_thread session.store
+                      ~model:
+                        (match p.P.model with
+                        | Some _ as model -> model
+                        | None -> session.config.default_model)
+                      ~model_provider:
+                        (Option.value
+                           (J.string_field "modelProvider" raw)
+                           ~default:
+                             session.config.default_model_provider)
+                      ~cwd:
+                        (Option.value p.P.cwd
+                           ~default:session.config.cwd)
+                      ~ephemeral:false ~approval_policy
+                      ~approvals_reviewer:
+                        (Option.value
+                           (J.string_field "approvalsReviewer" raw)
+                           ~default:session.config.approvals_reviewer)
+                      ~sandbox_policy
+                      ?originator:(originator_of_session session)
+                      ()
+                  in
+                  thread.Store.rollout_path <-
+                    Store.rollout_path_for
+                      ~codex_home:session.config.codex_home thread;
+                  Ok (thread, false))
+        | Some J.Null | None -> (
+            match existing with
+            | Some thread when thread.Store.loaded ->
+                if thread.Store.ephemeral then
+                  Error (no_rollout thread.Store.id)
+                else if thread.Store.archived then
+                  Error (archived_message thread.Store.id)
+                else (
+                  match requested_path with
+                  | None ->
+                      Ok
+                        ( thread,
+                          thread.Store.history_mode = "paginated" )
+                  | Some requested -> (
+                      let active_path =
+                        match thread.Store.rollout_path with
+                        | Some _ as path -> path
+                        | None ->
+                            Store.find_rollout_path
+                              ~codex_home:session.config.codex_home
+                              thread.Store.id
+                      in
+                      match active_path with
+                      | Some active
+                        when normalize_path requested
+                             <> normalize_path active ->
+                          Error
+                            (Printf.sprintf
+                               "cannot resume running thread %s \
+                                with stale path: requested `%s`, \
+                                active `%s`"
+                               thread.Store.id requested active)
+                      | _ ->
+                          Ok
+                            ( thread,
+                              thread.Store.history_mode = "paginated" )))
+            | _ -> (
+                let path =
+                  match requested_path with
+                  | Some _ as path -> path
+                  | None ->
+                      Store.find_rollout_path
+                        ~codex_home:session.config.codex_home
+                        p.P.thread_id
+                in
+                match path with
+                | None -> Error (no_rollout p.P.thread_id)
+                | Some path -> (
+                    match load_rollout path with
+                    | Error _ as error -> error
+                    | Ok thread ->
+                        if
+                          thread.Store.history_mode = "paginated"
+                          && requested_path <> None
+                        then
+                          match
+                            Store.find_rollout_path
+                              ~codex_home:session.config.codex_home
+                              thread.Store.id
+                          with
+                          | Some current
+                            when normalize_path path
+                                 <> normalize_path current ->
+                              Error
+                                (Printf.sprintf
+                                   "cannot resume paginated thread \
+                                    %s with stale path: requested \
+                                    %s, current %s; omit path and \
+                                    resume by thread id"
+                                   thread.Store.id path current)
+                          | _ ->
+                              if thread.Store.archived then
+                                Error
+                                  (archived_message thread.Store.id)
+                              else if thread.Store.ephemeral then
+                                Error (no_rollout thread.Store.id)
+                              else Ok (thread, true)
+                        else if thread.Store.archived then
+                          Error (archived_message thread.Store.id)
+                        else if thread.Store.ephemeral then
+                          Error (no_rollout thread.Store.id)
+                        else
+                          Ok
+                            ( thread,
+                              thread.Store.history_mode = "paginated" ))))
+        | Some _ ->
+            Error
+              "Invalid request: invalid type: expected a sequence \
+               for field `history`"
+      in
+      match candidate with
+      | Error message ->
+          [ respond_error id (R.invalid_request message) ]
+      | Ok (thread, paginated_resume) ->
           (* overrides restore only on a fresh load; resuming a
              running thread keeps its live snapshot
              (thread_resume_running isolated) *)
@@ -609,7 +798,7 @@ let handle_thread_resume session id params =
           in
           (* paginated full-history hydration deprecation notice
              precedes the response (thread_resume) *)
-          (if include_turns && thread.Store.history_mode = "paginated"
+          (if include_turns && paginated_resume
            then
              server_notification session "deprecationNotice"
                (J.Object
@@ -684,6 +873,23 @@ let thread_status_changed session thread =
          ("status", Store.thread_status_json thread);
        ])
 
+(* turn_processor load_thread resolves only a running thread
+   from ThreadManager; a stored but unloaded (archived or
+   unarchived-not-resumed) thread is "thread not found", never
+   auto-resumed by turn/start|steer|interrupt. *)
+let loaded_thread session thread_id =
+  match Store.find session.store thread_id with
+  | Some thread when thread.Store.loaded && not thread.Store.archived ->
+      Some thread
+  | _ -> None
+
+let thread_not_found id thread_id =
+  [
+    respond_error id
+      (R.invalid_request
+         (Printf.sprintf "thread not found: %s" thread_id));
+  ]
+
 (* turn/start upstream order (turn_processor submission +
    bespoke_event_handling fan-out): response first (turn
    notLoaded, items [], startedAt null), then
@@ -704,13 +910,8 @@ let handle_turn_start session id params =
   | Error err ->
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
   | Ok p -> (
-      match Store.find session.store p.P.thread_id with
-      | None ->
-          [
-            respond_error id
-              (R.invalid_request
-                 (Printf.sprintf "thread not found: %s" p.P.thread_id));
-          ]
+      match loaded_thread session p.P.thread_id with
+      | None -> thread_not_found id p.P.thread_id
       | Some thread ->
           let input_json =
             match params with
@@ -998,7 +1199,7 @@ let handle_turn_steer session id params =
   | Error err ->
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
   | Ok p -> (
-      match Store.find session.store p.P.thread_id with
+      match loaded_thread session p.P.thread_id with
       | Some thread -> (
           match thread.Store.active_turn_id with
           | Some active when active = p.P.expected_turn_id ->
@@ -1041,19 +1242,14 @@ let handle_turn_steer session id params =
                 respond_error id
                   (R.invalid_request "no active turn to steer");
               ])
-      | None ->
-          [
-            respond_error id
-              (R.invalid_request
-                 (Printf.sprintf "thread not found: %s" p.P.thread_id));
-          ])
+      | None -> thread_not_found id p.P.thread_id)
 
 let handle_turn_interrupt session id params =
   match P.turn_interrupt_params_of_json params with
   | Error err ->
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
   | Ok p -> (
-      match Store.find session.store p.P.thread_id with
+      match loaded_thread session p.P.thread_id with
       | Some thread -> (
           match thread.Store.active_turn_id with
           | Some active when active <> p.P.turn_id && p.P.turn_id <> "" ->
@@ -1101,12 +1297,7 @@ let handle_turn_interrupt session id params =
                   respond_error id
                     (R.invalid_request "no active turn to interrupt");
                 ])
-      | None ->
-          [
-            respond_error id
-              (R.invalid_request
-                 (Printf.sprintf "thread not found: %s" p.P.thread_id));
-          ])
+      | None -> thread_not_found id p.P.thread_id)
 
 let handle_model_list session id params =
   let p = P.model_list_params_of_json params in

@@ -1108,37 +1108,37 @@ let type_defs : type_def list =
   Struct_def { name = "FsWriteFileResponse"; key = "app-server-protocol/src/protocol/v2/fs.rs::FsWriteFileResponse"; file = "app-server-protocol/src/protocol/v2/fs.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; fields = [] };
   Struct_def { name = "GcpSetupResponse"; key = "app-server-protocol/src/protocol/v2/gcp.rs::GcpSetupResponse"; file = "app-server-protocol/src/protocol/v2/gcp.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; fields = [] };
   Enum_def { name = "HookEventName"; key = "app-server-protocol/src/protocol/v2/hook.rs::HookEventName"; file = "app-server-protocol/src/protocol/v2/hook.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; tagging = External; variants = [
-      { v_rust = "PreModelRequest"; v_wire = "PreModelRequest"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "PostModelRequest"; v_wire = "PostModelRequest"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "PreToolUse"; v_wire = "PreToolUse"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "PermissionRequest"; v_wire = "PermissionRequest"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "PostToolUse"; v_wire = "PostToolUse"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "PreCompact"; v_wire = "PreCompact"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "PostCompact"; v_wire = "PostCompact"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "SessionStart"; v_wire = "SessionStart"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "SessionEnd"; v_wire = "SessionEnd"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "UserPromptSubmit"; v_wire = "UserPromptSubmit"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "SubagentStart"; v_wire = "SubagentStart"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "SubagentStop"; v_wire = "SubagentStop"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Stop"; v_wire = "Stop"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Interrupt"; v_wire = "Interrupt"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
+      { v_rust = "PreModelRequest"; v_wire = "preModelRequest"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "PostModelRequest"; v_wire = "postModelRequest"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "PreToolUse"; v_wire = "preToolUse"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "PermissionRequest"; v_wire = "permissionRequest"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "PostToolUse"; v_wire = "postToolUse"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "PreCompact"; v_wire = "preCompact"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "PostCompact"; v_wire = "postCompact"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "SessionStart"; v_wire = "sessionStart"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "SessionEnd"; v_wire = "sessionEnd"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "UserPromptSubmit"; v_wire = "userPromptSubmit"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "SubagentStart"; v_wire = "subagentStart"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "SubagentStop"; v_wire = "subagentStop"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Stop"; v_wire = "stop"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Interrupt"; v_wire = "interrupt"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
   Enum_def { name = "HookSource"; key = "app-server-protocol/src/protocol/v2/hook.rs::HookSource"; file = "app-server-protocol/src/protocol/v2/hook.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; tagging = External; variants = [
-      { v_rust = "System"; v_wire = "System"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "User"; v_wire = "User"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Project"; v_wire = "Project"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Mdm"; v_wire = "Mdm"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "SessionFlags"; v_wire = "SessionFlags"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Plugin"; v_wire = "Plugin"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "CloudRequirements"; v_wire = "CloudRequirements"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "CloudManagedConfig"; v_wire = "CloudManagedConfig"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "LegacyManagedConfigFile"; v_wire = "LegacyManagedConfigFile"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "LegacyManagedConfigMdm"; v_wire = "LegacyManagedConfigMdm"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Unknown"; v_wire = "Unknown"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
+      { v_rust = "System"; v_wire = "system"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "User"; v_wire = "user"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Project"; v_wire = "project"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Mdm"; v_wire = "mdm"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "SessionFlags"; v_wire = "sessionFlags"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Plugin"; v_wire = "plugin"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "CloudRequirements"; v_wire = "cloudRequirements"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "CloudManagedConfig"; v_wire = "cloudManagedConfig"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "LegacyManagedConfigFile"; v_wire = "legacyManagedConfigFile"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "LegacyManagedConfigMdm"; v_wire = "legacyManagedConfigMdm"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Unknown"; v_wire = "unknown"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
   Enum_def { name = "HookTrustStatus"; key = "app-server-protocol/src/protocol/v2/hook.rs::HookTrustStatus"; file = "app-server-protocol/src/protocol/v2/hook.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; tagging = External; variants = [
-      { v_rust = "Managed"; v_wire = "Managed"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Untrusted"; v_wire = "Untrusted"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Trusted"; v_wire = "Trusted"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Modified"; v_wire = "Modified"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
+      { v_rust = "Managed"; v_wire = "managed"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Untrusted"; v_wire = "untrusted"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Trusted"; v_wire = "trusted"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Modified"; v_wire = "modified"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
   Enum_def { name = "CollabAgentStatus"; key = "app-server-protocol/src/protocol/v2/item.rs::CollabAgentStatus"; file = "app-server-protocol/src/protocol/v2/item.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; tagging = External; variants = [
       { v_rust = "PendingInit"; v_wire = "pendingInit"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
       { v_rust = "Running"; v_wire = "running"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
@@ -1213,22 +1213,22 @@ let type_defs : type_def list =
       { rust_name = "data"; wire_name = "data"; aliases = []; ty = (T_vec (T_named "app-server-protocol/src/protocol/v2/mcp.rs::McpServerStatus")); requirement = Required; deserialize_with = None; serialize_with = None; with_ = None; skip_serializing_if = None; skip_serializing = false; experimental = None };
       { rust_name = "next_cursor"; wire_name = "nextCursor"; aliases = []; ty = (T_option T_string); requirement = Optional_implicit; deserialize_with = None; serialize_with = None; with_ = None; skip_serializing_if = None; skip_serializing = false; experimental = None } ] };
   Enum_def { name = "McpAuthStatus"; key = "app-server-protocol/src/protocol/v2/mcp.rs::McpAuthStatus"; file = "app-server-protocol/src/protocol/v2/mcp.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; tagging = External; variants = [
-      { v_rust = "Unknown"; v_wire = "Unknown"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Unsupported"; v_wire = "Unsupported"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "NotLoggedIn"; v_wire = "NotLoggedIn"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "BearerToken"; v_wire = "BearerToken"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "OAuth"; v_wire = "OAuth"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
+      { v_rust = "Unknown"; v_wire = "unknown"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Unsupported"; v_wire = "unsupported"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "NotLoggedIn"; v_wire = "notLoggedIn"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "BearerToken"; v_wire = "bearerToken"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "OAuth"; v_wire = "oAuth"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
   Struct_def { name = "McpResourceReadResponse"; key = "app-server-protocol/src/protocol/v2/mcp.rs::McpResourceReadResponse"; file = "app-server-protocol/src/protocol/v2/mcp.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; fields = [
       { rust_name = "contents"; wire_name = "contents"; aliases = []; ty = (T_vec (T_named "protocol/src/mcp.rs::ResourceContent")); requirement = Required; deserialize_with = None; serialize_with = None; with_ = None; skip_serializing_if = None; skip_serializing = false; experimental = None };
       { rust_name = "origin_call_id"; wire_name = "originCallId"; aliases = []; ty = (T_option T_string); requirement = Optional_implicit; deserialize_with = None; serialize_with = None; with_ = None; skip_serializing_if = None; skip_serializing = false; experimental = None } ] };
   Enum_def { name = "McpServerConnectionStatus"; key = "app-server-protocol/src/protocol/v2/mcp.rs::McpServerConnectionStatus"; file = "app-server-protocol/src/protocol/v2/mcp.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; tagging = External; variants = [
-      { v_rust = "NotStarted"; v_wire = "NotStarted"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Starting"; v_wire = "Starting"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Connected"; v_wire = "Connected"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "AuthenticationRequired"; v_wire = "AuthenticationRequired"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Failed"; v_wire = "Failed"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Cancelled"; v_wire = "Cancelled"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Disabled"; v_wire = "Disabled"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
+      { v_rust = "NotStarted"; v_wire = "notStarted"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Starting"; v_wire = "starting"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Connected"; v_wire = "connected"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "AuthenticationRequired"; v_wire = "authenticationRequired"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Failed"; v_wire = "failed"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Cancelled"; v_wire = "cancelled"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Disabled"; v_wire = "disabled"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
   Enum_def { name = "McpServerElicitationAction"; key = "app-server-protocol/src/protocol/v2/mcp.rs::McpServerElicitationAction"; file = "app-server-protocol/src/protocol/v2/mcp.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; tagging = External; variants = [
       { v_rust = "Accept"; v_wire = "accept"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
       { v_rust = "Decline"; v_wire = "decline"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
@@ -1363,9 +1363,9 @@ let type_defs : type_def list =
   Struct_def { name = "ExecPolicyAmendment"; key = "app-server-protocol/src/protocol/v2/permissions.rs::ExecPolicyAmendment"; file = "app-server-protocol/src/protocol/v2/permissions.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; fields = [
       { rust_name = "command"; wire_name = "command"; aliases = []; ty = (T_vec T_string); requirement = Required; deserialize_with = None; serialize_with = None; with_ = None; skip_serializing_if = None; skip_serializing = false; experimental = None } ] };
   Enum_def { name = "FileSystemAccessMode"; key = "app-server-protocol/src/protocol/v2/permissions.rs::FileSystemAccessMode"; file = "app-server-protocol/src/protocol/v2/permissions.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; tagging = External; variants = [
-      { v_rust = "Read"; v_wire = "Read"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Write"; v_wire = "Write"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Deny"; v_wire = "Deny"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
+      { v_rust = "Read"; v_wire = "read"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Write"; v_wire = "write"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Deny"; v_wire = "deny"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
   Enum_def { name = "FileSystemPath"; key = "app-server-protocol/src/protocol/v2/permissions.rs::FileSystemPath"; file = "app-server-protocol/src/protocol/v2/permissions.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; tagging = (Internal "type"); variants = [
       { v_rust = "Path"; v_wire = "path"; v_aliases = []; v_kind = (V_struct [
         { rust_name = "path"; wire_name = "path"; aliases = []; ty = (T_custom "LegacyAppPathString"); requirement = Required; deserialize_with = None; serialize_with = None; with_ = None; skip_serializing_if = None; skip_serializing = false; experimental = None }]); v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
@@ -1398,11 +1398,11 @@ let type_defs : type_def list =
       { rust_name = "host"; wire_name = "host"; aliases = []; ty = T_string; requirement = Required; deserialize_with = None; serialize_with = None; with_ = None; skip_serializing_if = None; skip_serializing = false; experimental = None };
       { rust_name = "action"; wire_name = "action"; aliases = []; ty = (T_named "app-server-protocol/src/protocol/v2/permissions.rs::NetworkPolicyRuleAction"); requirement = Required; deserialize_with = None; serialize_with = None; with_ = None; skip_serializing_if = None; skip_serializing = false; experimental = None } ] };
   Enum_def { name = "NetworkPolicyRuleAction"; key = "app-server-protocol/src/protocol/v2/permissions.rs::NetworkPolicyRuleAction"; file = "app-server-protocol/src/protocol/v2/permissions.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; tagging = External; variants = [
-      { v_rust = "Allow"; v_wire = "Allow"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Deny"; v_wire = "Deny"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
+      { v_rust = "Allow"; v_wire = "allow"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Deny"; v_wire = "deny"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
   Enum_def { name = "PermissionGrantScope"; key = "app-server-protocol/src/protocol/v2/permissions.rs::PermissionGrantScope"; file = "app-server-protocol/src/protocol/v2/permissions.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; tagging = External; variants = [
-      { v_rust = "Turn"; v_wire = "Turn"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = true; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Session"; v_wire = "Session"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
+      { v_rust = "Turn"; v_wire = "turn"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = true; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Session"; v_wire = "session"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
   Struct_def { name = "PermissionProfileListResponse"; key = "app-server-protocol/src/protocol/v2/permissions.rs::PermissionProfileListResponse"; file = "app-server-protocol/src/protocol/v2/permissions.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; fields = [
       { rust_name = "data"; wire_name = "data"; aliases = []; ty = (T_vec (T_named "app-server-protocol/src/protocol/v2/permissions.rs::PermissionProfileSummary")); requirement = Required; deserialize_with = None; serialize_with = None; with_ = None; skip_serializing_if = None; skip_serializing = false; experimental = None };
       { rust_name = "next_cursor"; wire_name = "nextCursor"; aliases = []; ty = (T_option T_string); requirement = Optional_implicit; deserialize_with = None; serialize_with = None; with_ = None; skip_serializing_if = None; skip_serializing = false; experimental = None } ] };
@@ -1964,12 +1964,12 @@ let type_defs : type_def list =
   Struct_def { name = "ThreadGoalSetResponse"; key = "app-server-protocol/src/protocol/v2/thread.rs::ThreadGoalSetResponse"; file = "app-server-protocol/src/protocol/v2/thread.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; fields = [
       { rust_name = "goal"; wire_name = "goal"; aliases = []; ty = (T_named "app-server-protocol/src/protocol/v2/thread.rs::ThreadGoal"); requirement = Required; deserialize_with = None; serialize_with = None; with_ = None; skip_serializing_if = None; skip_serializing = false; experimental = None } ] };
   Enum_def { name = "ThreadGoalStatus"; key = "app-server-protocol/src/protocol/v2/thread.rs::ThreadGoalStatus"; file = "app-server-protocol/src/protocol/v2/thread.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; tagging = External; variants = [
-      { v_rust = "Active"; v_wire = "Active"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Paused"; v_wire = "Paused"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Blocked"; v_wire = "Blocked"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "UsageLimited"; v_wire = "UsageLimited"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "BudgetLimited"; v_wire = "BudgetLimited"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
-      { v_rust = "Complete"; v_wire = "Complete"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
+      { v_rust = "Active"; v_wire = "active"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Paused"; v_wire = "paused"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Blocked"; v_wire = "blocked"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "UsageLimited"; v_wire = "usageLimited"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "BudgetLimited"; v_wire = "budgetLimited"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None };
+      { v_rust = "Complete"; v_wire = "complete"; v_aliases = []; v_kind = V_unit; v_other = false; v_default = false; v_skip_serializing = false; v_experimental = None } ] };
   Struct_def { name = "ThreadGuardianAssessment"; key = "app-server-protocol/src/protocol/v2/thread.rs::ThreadGuardianAssessment"; file = "app-server-protocol/src/protocol/v2/thread.rs"; type_params = []; type_defaults = []; deny_unknown = false; experimental = None; fields = [
       { rust_name = "outcome"; wire_name = "outcome"; aliases = []; ty = (T_named "protocol/src/approvals.rs::GuardianAssessmentOutcome"); requirement = Required; deserialize_with = None; serialize_with = None; with_ = None; skip_serializing_if = None; skip_serializing = false; experimental = None };
       { rust_name = "risk_level"; wire_name = "riskLevel"; aliases = []; ty = (T_named "app-server-protocol/src/protocol/v2/item.rs::GuardianRiskLevel"); requirement = Required; deserialize_with = None; serialize_with = None; with_ = None; skip_serializing_if = None; skip_serializing = false; experimental = None };

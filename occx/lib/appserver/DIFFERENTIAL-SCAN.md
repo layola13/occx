@@ -11,11 +11,11 @@ Head 34a5b8f7; scan total 2,758; this line 577 entries (COVERAGE.md registry 1-5
 
 ## Counts
 
-- 一致 418
-- 真不同 38
+- 一致 422
+- 真不同 37
 - 版本漂移 10
 - blocked-live 149
-- total 615
+- total 618
 
 Fix round 1 (see COVERAGE.md "Differential fix round 1"):
 entries 5, 10, 13, 47, 455, 456, 564 flipped 真不同 -> 一致
@@ -119,6 +119,32 @@ fields/keys, rollout core lines + cursor ordinal (595),
 goal continuation/preview (539/554), daemon update loop +
 root dispatch (32/598), schema bundle/TS/custom JsonSchema
 (36/37/319/321/329/593).
+
+Fix round 6 / pass 7 (see COVERAGE.md "Differential fix round
+6"): schema bundle/flat-v2 assembly, custom JsonSchema named
+definitions, definitions closure, macro-enum wire names,
+skip-serializing/default rules, TS closure/doc comments and
+compact ts-rs shapes.  Stable oracle-identical JSON files
+57 -> 225/318 (occx 333, differing common 90, oracle-only 3
+naming drift, occx-only 18 mostly source-new); TS 994 -> 805
+files, oracle-identical 89 -> 156/748 (oracle-only 36,
+occx-only 93).  Schema entries 36/37/319/321/329/593 stay
+真不同 for remaining bundle definition-set/source-new field
+and TS namespace/closure residuals.  Live JSON-RPC probe
+(fresh homes, mock Responses SSE, experimentalApi): turn/start
+after archive/unarchive and resume of a running ephemeral
+thread now match oracle -32600 wording; resume precedence
+history > non-empty path > threadId, archived-session wording,
+running-history rejection, empty-history rejection,
+history-instantiated fresh thread, running stale-path wording
+(546 flips 真不同 -> 一致) and path resume ignoring empty
+threadId are selftest-verified.  New entries 616-618 fixed
+same round.  Goal continuation remains the major live
+divergence (oracle 72 turn/started + 73 goal/updated in probe
+window vs occx 1 + 3; 539/554 core/root supply).  Daemon
+residuals/root dispatch unchanged this round (32/416/417/
+420/421/424-427/432/437/439/598).  Selftest 130 checks,
+0 failures.  Blocked-live unchanged at 149.
 
 ## True differences, density-sorted (clusters, not 96 independent bugs)
 
@@ -757,7 +783,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 543 | thread resume override restore | state-compare | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 | pass6验收
 | 544 | thread resume running history | jsonrpc-bytes | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 545 | thread resume running isolated | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
-| 546 | thread resume running stale path | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 546 | thread resume running stale path | jsonrpc-bytes | 一致 | E1-selftest stale path wording+E2源码 | pass7验收 |
 | 547 | thread resume mismatch shutdown | state-compare | 一致 | E2源码纯逻辑对照 |
 | 548 | thread resume mismatch warn | state-compare | 一致 | E2源码纯逻辑对照 |
 | 549 | thread resume attach history | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
@@ -827,3 +853,6 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 613 | thread resume tokenUsage goal replay missing | notification-order | 一致 | E1-pass6 resume notifs一致 |
 | 614 | thread revert guards notifications readstate | notification-order | 一致 | E1-pass6 revert三通知+bogus/ephemeral措辞一致 |
 | 615 | thread unarchive active writer wording | jsonrpc-bytes | 一致 | E1-pass6 unarchive loaded措辞一致 |
+| 616 | turn arms accepted stored unloaded thread | jsonrpc-bytes | 一致 | E1-pass7 turn/start archived/unarchived -32600 thread not found与oracle一致,steer/interrupt selftest |
+| 617 | resume ignored ephemeral archived history path precedence | jsonrpc-bytes | 一致 | E1-pass7 ephemeral no rollout与oracle一致,archived/history/path selftest |
+| 618 | paginated resume deprecation keyed on thread object | notification-order | 一致 | E2-stored source paginated+includeTurns, history resume不发notice |
