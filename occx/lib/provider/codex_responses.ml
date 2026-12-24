@@ -596,6 +596,17 @@ let exec_identity ~installation_id ~session_id ~thread_id ~turn_id
            explicit --thread-source overwrite [metadata]. *)
         thread_source = Some "user";
         turn_trigger = Some "exec";
+        (* SandboxMode::default is ReadOnly (protocol
+           config_types.rs) and the Linux platform sandbox is
+           seccomp, so the exec identity carries the default
+           tags (sandbox_tags of the read-only profile) the
+           same way it carries thread_source/turn_trigger.
+           A configured/trusted-project/CLI mode is not the
+           default: root overwrites both labels with
+           with_sandbox_mode / with_sandbox_tags from the
+           resolved permission profile. *)
+        sandbox = Some "seccomp";
+        sandbox_mode = Some "read-only";
         auto_review_enabled = Some false;
         node_repl_auto_review_required = Some false;
         node_repl_disabled = Some false;
@@ -1024,13 +1035,41 @@ let exec_request_headers identity ~beta_features =
       ~thread_id:(Some identity.thread_id)
   @ Codex_auth.default_headers ()
 
-(* One-call exec assembly for the root integrator: request
+(* Base instructions for a model slug at the provider
+   boundary: the bundled catalog template when the slug is
+   known, else the bundled fallback template
+   (models-manager/prompt.md, model_info_from_slug). A config
+   override / inherited instructions / remote catalog template
+   is root supply through assemble_exec_request_supplied. *)
+let base_instructions_for_slug model =
+  match M.bundled_models () with
+  | Ok models -> (
+      match M.find_model models model with
+      | Some info -> (
+          match M.instructions_template info with
+          | Some template -> template
+          | None -> Codex_base_instructions_data.base_instructions)
+      | None -> Codex_base_instructions_data.base_instructions)
+  | Error _ -> Codex_base_instructions_data.base_instructions
+
+let input_has_developer_message input =
+  List.exists
+    (fun item ->
+      J.get_string "type" item = Some "message"
+      && J.get_string "role" item = Some "developer")
+    input
+
+(* One-call exec assembly with explicit input supply: request
    body fields (reasoning summary, client_metadata,
    prompt_cache_key = thread id) plus the full header set.
-   Input items (developer base instructions + context + user)
-   and the tool array remain caller-owned: they come from the
-   session/tools tracks. *)
-let assemble_exec_request ~identity ~model ~input ~tools =
+   [prefix_items] (developer base instructions + skills/
+   permissions + environment context, in injection order) are
+   prepended verbatim; the tool array remains caller-owned
+   (tools track). Root passes the resolved sandbox identity
+   (with_sandbox_mode) and prefix here. *)
+let assemble_exec_request_supplied ~identity ~model ~prefix_items
+    ~input ~tools =
+  let input = prefix_items @ input in
   (* ExecutionMetadata::apply_to (turn_metadata.rs): extra
      model always, reasoning_effort when the request carries
      one (removed when it does not). *)
@@ -1068,3 +1107,21 @@ let assemble_exec_request ~identity ~model ~input ~tools =
     exec_request_headers identity ~beta_features:default_beta_features
   in
   (request, headers)
+
+(* Default exec assembly: when the caller supplied no
+   developer item, the base-instructions developer item is
+   spliced first, as core/client.rs does (the oracle hi body
+   opens developer base + developer skills/permissions +
+   user environment + user). Later rounds already carry the
+   developer item in history, so it is never duplicated.
+   Skills/permissions/environment items and a config
+   base-instructions override remain root supply through
+   assemble_exec_request_supplied. *)
+let assemble_exec_request ~identity ~model ~input ~tools =
+  let prefix_items =
+    if input_has_developer_message input then []
+    else
+      [ developer_message (base_instructions_for_slug model) ]
+  in
+  assemble_exec_request_supplied ~identity ~model ~prefix_items
+    ~input ~tools

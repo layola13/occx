@@ -33,7 +33,11 @@
      attempt that fails before the head after offering h2 is
      retried once offering http/1.1 only, covering servers
      that negotiate h2 but wait for the client preface.
-   URLs with userinfo, socks proxies, and https (or an
+   - socks4/socks5/socks5h proxies are unsupported exactly
+     as upstream (reqwest without the socks feature):
+     connect failure, proxy never dialed, no sqrequest
+     fallback; bare socks:// is dropped to direct.
+   URLs with userinfo and https (or an
    https:// proxy) when openssl is absent fall back to the
    caller's sqrequest engine unchanged. The remaining wire
    deviation is the TLS ClientHello fingerprint (openssl vs
@@ -97,6 +101,14 @@ type route =
   | Direct
   | Http_proxy of H.url_parts
   | Https_proxy of H.url_parts
+  (* socks4/socks5/socks5h proxy: upstream reqwest is built
+     without the socks feature (http-client/Cargo.toml), so
+     Proxy::all rejects the scheme, client build fails with
+     InvalidProxyConfig, and the request surfaces as a
+     connect failure (pass 9 oracle: waiting-for-network,
+     proxy never dialed). Never fall back to sqrequest,
+     whose Bun engine would happily dial socks. *)
+  | Unsupported_proxy
 
 let find_in_path name =
   match Sys.getenv_opt "PATH" with
@@ -136,6 +148,14 @@ let route_of url (u : H.url_parts) =
             Some (Http_proxy proxy)
         | Some ({ H.scheme = "https"; host = Some _; _ } as proxy) ->
             Some (Https_proxy proxy)
+        | Some
+            { H.scheme = "socks4" | "socks5" | "socks5h"; host = Some _; _ } ->
+            Some Unsupported_proxy
+        | Some { H.scheme = "socks"; host = Some _; _ } ->
+            (* bare socks:// is dropped by the env layer
+               upstream (pass 9 oracle: direct, request
+               succeeds, proxy never dialed) *)
+            Some Direct
         | _ -> None)
 
 let parse_applicable url =
@@ -778,6 +798,7 @@ let rec openssl_channel ~host ~port ~route ~alpn
        | Error message ->
            upstream.close ();
            raise (Proxy_connect_failed message))
+  | Unsupported_proxy -> raise Connect_failed
 
 (* After offering [h2; http/1.1], an h2 server speaks first
    (its SETTINGS frame is the server connection preface).
@@ -1113,6 +1134,7 @@ let send_streaming_idle ~idle_timeout_ms ~activity ~fallback req
                             ~head:(build_request_head req u)
                             ~body:req.body req
                             ~on_head:wrapped_on_head wrapped_on_chunk)
+              | "http", Unsupported_proxy -> raise Connect_failed
               | "https", _ ->
                   let alpn =
                     match alpn_mode with

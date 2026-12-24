@@ -13,8 +13,9 @@
    http proxies on both, and https proxies by CONNECT inside
    a TLS channel to the proxy (dialer.rs ProxyEndpoint tls
    arm), credentialled proxies included (the secret never
-   reaches helper argv). Socks proxies fall back to
-   sqrequest (None).
+   reaches helper argv). Socks proxy schemes are
+   unsupported as upstream (tungstenite
+   UnsupportedProxyScheme); bare socks:// drops to direct.
 
    Frames: client masking, fragmentation reassembly,
    ping->pong, close-code reporting. Message-size policy
@@ -46,6 +47,7 @@ type route =
   | Direct
   | Http_proxy of H.url_parts
   | Https_proxy of H.url_parts
+  | Unsupported_proxy
 
 let route_of url (u : H.url_parts) =
   match H.resolve_proxy_route H.Respect_system_proxy url with
@@ -71,6 +73,10 @@ let route_of url (u : H.url_parts) =
             Some (Http_proxy proxy)
         | Some ({ H.scheme = "https"; host = Some _; _ } as proxy) ->
             Some (Https_proxy proxy)
+        | Some
+            { H.scheme = "socks4" | "socks5" | "socks5h"; host = Some _; _ } ->
+            Some Unsupported_proxy
+        | Some { H.scheme = "socks"; host = Some _; _ } -> Some Direct
         | _ -> None)
 
 let applicable url =
@@ -294,6 +300,11 @@ let connect ~url ~headers =
                            ~route:(N.Https_proxy proxy)
                            ~alpn:"http/1.1" (),
                          None )
+                   | ("ws" | "wss"), Unsupported_proxy ->
+                       (* tungstenite ProxyConfig rejects socks
+                          schemes (UnsupportedProxyScheme,
+                          dialer.rs ProxyEndpoint::parse) *)
+                       raise N.Connect_failed
                    | _ -> raise N.Connect_failed
                  in
                  let conn = { channel; buf = ""; closed = None } in

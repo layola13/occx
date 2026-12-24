@@ -3572,3 +3572,76 @@ codex headers stay occx); openssl helper pattern vs
 sqrequest/sq_tls.ml copy-style candidate for a future
 rustls-shaped ClientHello (direct mechanism, fingerprint
 reshaping is the open work under #28/#53).
+
+## Differential fix round 7 + pass 8 (2026-12-24, provider partition)
+
+Verdict counts: total 163, 一致 107, 真不同 5 (net 0),
+版本漂移 12, blocked-live 39. New #162 bundled fallback
+base instructions (models-manager/prompt.md embedded
+verbatim, codex_base_instructions_data; oracle text older,
+版本漂移), #163 proxy CONNECT 407 cadence (h2 downgrade
+retry doubled CONNECTs; fixed, 一致). Native CONNECT
+oracle-shaped through http and https proxies, credentialled
+included, no secret in helper argv; ws/wss proxy dials
+verified locally; ClientHello cipher/sigalg order shaped,
+status_request added, encrypt_then_mac dropped. Supply:
+with_sandbox_mode one-call from config mode string,
+instruction_prefix_items one-call. Build: provider
+selftest 169 checks pass; mock pass 8 counts/wording match
+oracle, hi still user-only input without sandbox tags
+(root supply, #153). Remaining true: #1/#8/#153 root
+supply, #28/#53 TLS ClientHello fingerprint (MLKEM).
+
+## Differential fix round 8 + pass 9 (2026-12-24, provider partition)
+
+Verdict counts: total 164, 一致 108, 真不同 5 (net 0),
+版本漂移 12, blocked-live 39. New #164 socks proxy scheme
+handling (found+fixed, 一致). Build: provider selftest
+171 checks pass (2 new); main.exe in clean 901db8ff
+worktree + provider changes only (build dir under
+~/.cache; /tmp was full). Mock pass 9 (evidence
+~/.cache/occx-t4-pass9): standard matrix counts match
+oracle (1/1/6/1/6/1/30/6/6); hi input now developer base
++ user with sandbox seccomp/read-only matching oracle
+default (remaining: developer skills/permissions, user
+environment, tools 6 vs 9, base text drift #162).
+
+- codex_responses supply defaults: exec_identity carries
+  SandboxMode::default tags seccomp/read-only (root
+  overwrites with with_sandbox_mode/with_sandbox_tags for
+  configured/trusted/CLI modes; pass 9 workspace-write and
+  danger-full-access configs still show the default tags
+  until root calls the override, #153).
+  assemble_exec_request splices the base-instructions
+  developer item first when input has no developer message
+  (bundled catalog template for known slugs, fallback
+  template for unknown, never duplicated on later rounds);
+  assemble_exec_request_supplied takes explicit
+  prefix_items for root supply (config override,
+  skills/permissions/environment).
+- Socks proxies: upstream reqwest is built without the
+  socks feature and tungstenite rejects socks schemes, so
+  socks4/socks5/socks5h env proxies fail to connect with
+  the proxy never dialed and bare socks:// drops to
+  direct (pass 9 oracle verified, 0 requests/60s,
+  waiting-for-network). Native http/ws routes model
+  Unsupported_proxy instead of falling back to sqrequest,
+  whose Bun engine would dial socks; occx pass 9 matches
+  oracle on all four schemes.
+Remaining true: #1/#8/#153 root supply (skills/
+permissions/environment input, tool set, non-default
+sandbox override, warning render, final error event,
+compression + unbounded gates, engine-session binding),
+#28/#53 TLS ClientHello fingerprint (openssl vs rustls,
+no X25519MLKEM768 in OpenSSL 3.0).
+
+## ococ overlap candidates (registered 2026-12-24, fix round 8)
+
+Registered only, nothing replaced. Socks handling is a
+divergence point, not a swap candidate: ococ/sqrequest
+dial socks for opencode, codex upstream rejects socks
+proxy schemes; the provider Unsupported_proxy route must
+stay occx-side even after overlap replacement. Developer
+prefix splice and sandbox-tag defaults are codex
+turn-metadata semantics over the already-registered
+codex_responses/codex_instructions overlap candidates.

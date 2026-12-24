@@ -1527,7 +1527,53 @@ let () =
         = (Some "none", Some "danger-full-access")
      && tags "external-sandbox"
         = (Some "external", Some "external-sandbox")
-     && tags "bogus" = (None, None));
+     && tags "bogus" = (None, None)
+     && identity.R.metadata.R.sandbox = Some "seccomp"
+     && identity.R.metadata.R.sandbox_mode = Some "read-only");
+  check "assemble exec developer prefix supply"
+    (let module R = P.Codex_responses in
+     let identity =
+       R.exec_identity ~installation_id:"inst" ~session_id:"s"
+         ~thread_id:"t" ~turn_id:"turn" ~window_number:0
+         ~context_window_id:"ctx" ~agent_name:"/root"
+     in
+     let roles input =
+       List.map
+         (fun item -> P.Codex_json.get_string "role" item)
+         input
+     in
+     let request, _headers =
+       R.assemble_exec_request ~identity ~model:"gpt-mock"
+         ~input:[ R.user_message "hi" ] ~tools:None
+     in
+     let again, _ =
+       R.assemble_exec_request ~identity ~model:"gpt-mock"
+         ~input:request.R.input ~tools:None
+     in
+     let supplied, _ =
+       R.assemble_exec_request_supplied ~identity ~model:"gpt-mock"
+         ~prefix_items:[] ~input:[ R.user_message "hi" ] ~tools:None
+     in
+     roles request.R.input = [ Some "developer"; Some "user" ]
+     && roles again.R.input = [ Some "developer"; Some "user" ]
+     && roles supplied.R.input = [ Some "user" ]
+     && String.length (R.base_instructions_for_slug "gpt-mock")
+        = 20903);
+  check "socks proxy unsupported route applicability"
+    (let module N = P.Codex_native_http in
+     Unix.putenv "ALL_PROXY" "socks5h://user:pass@127.0.0.1:1080";
+     Unix.putenv "all_proxy" "socks5h://user:pass@127.0.0.1:1080";
+     let http_ok = N.applicable "http://127.0.0.1:18931/v1/responses" in
+     let https_ok =
+       N.applicable "https://127.0.0.1:8443/v1/responses"
+     in
+     let ws_ok =
+       P.Codex_websocket_client.applicable
+         "ws://127.0.0.1:18931/v1/responses"
+     in
+     Unix.putenv "ALL_PROXY" "";
+     Unix.putenv "all_proxy" "";
+     http_ok && https_ok && ws_ok);
   check "unbounded connection retry ladder"
     (let module T = P.Codex_transport in
      let module E = P.Codex_api_error in
