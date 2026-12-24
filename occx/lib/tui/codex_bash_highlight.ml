@@ -20,16 +20,16 @@
 
 open Codex_style
 
-let text_style = fg (Rgb (205, 214, 244)) default_style
-let command_style = fg (Rgb (137, 180, 250)) default_style
-let operator_style = fg (Rgb (148, 226, 213)) default_style
-let string_style = fg (Rgb (166, 227, 161)) default_style
-let variable_style = fg (Rgb (243, 139, 168)) default_style
-let comment_style = fg (Rgb (147, 153, 178)) default_style
+let text_style = fg (Rgb (227, 234, 242)) default_style
+let command_style = fg (Rgb (198, 153, 227)) default_style
+let operator_style = fg (Rgb (233, 174, 126)) default_style
+let string_style = fg (Rgb (145, 208, 118)) default_style
+let variable_style = fg (Rgb (108, 184, 230)) default_style
+let comment_style = fg (Rgb (141, 161, 185)) default_style
 let flag_dash_style = comment_style
 let flag_style = fg (Rgb (235, 160, 172)) default_style
 let number_style = fg (Rgb (250, 179, 135)) default_style
-let keyword_style = fg (Rgb (203, 166, 247)) default_style
+let keyword_style = fg (Rgb (244, 173, 244)) default_style
 
 let keywords =
   [ "if"; "then"; "else"; "elif"; "fi"; "for"; "while";

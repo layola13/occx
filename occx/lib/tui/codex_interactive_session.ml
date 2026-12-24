@@ -294,7 +294,7 @@ let dispatch_local session (cmd : Codex_slash.command) args =
   let local_outcome = local_slash_outcome in
   let open Codex_dispatch_surfaces in
   if List.mem cmd.command gated_unrecognized then (
-    set_composer_text session ("/ " ^ cmd.command);
+    set_composer_text session ("/" ^ cmd.command);
     Slash_notice
       (unrecognized_lines ~width:session.width cmd.command))
   else if cmd.command = "model" && args <> "" then (
@@ -352,7 +352,9 @@ let dispatch_local session (cmd : Codex_slash.command) args =
             Slash_notice []
         | "copy"
           when session.app.chat.transcript.committed <> [] ->
-            session.copy_mode <- true;
+            session.copy_mode <-
+              Codex_copy_mode_surface.begin_copy
+                session.app.chat.transcript.committed;
             paint session;
             Slash_notice []
         | "ps" ->
@@ -913,7 +915,7 @@ and handle_effects session effects =
                    | _ -> ());
                   apply_slash_outcome session cmd outcome
               | Codex_chatwidget.Unrecognized_command name ->
-                  set_composer_text session ("/ " ^ name);
+                  set_composer_text session ("/" ^ name);
                   commit_notice_lines session
                     (Codex_dispatch_surfaces.unrecognized_lines
                        ~width:session.width name);
@@ -1542,6 +1544,16 @@ let handle_input session event =
               Codex_selection_surface.clear session.selection);
         paint session;
         `Continue)
+      else if
+        session.scroll_back > 0
+        && (ev.code = Esc
+            || (ev.code = Enter
+                && Codex_composer.is_empty
+                     session.app.chat.composer))
+      then (
+        session.scroll_back <- 0;
+        paint session;
+        `Continue)
       else if session.browsing then (
         if ev.code = Esc then (
           session.browsing <- false;
@@ -1578,12 +1590,36 @@ let handle_input session event =
                  "\xe2\x96\xa0 Editing previous prompts is unavailable in side conversations." });
         paint session;
         `Continue)
-      else if session.copy_mode then (
+      else if session.copy_mode <> None then (
         let open Codex_key in
-        if ev.code = Esc then session.copy_mode <- false
-        else if ev.code = Enter then (
-          session.copy_mode <- false;
-          copy_last_response session);
+        let state = Option.get session.copy_mode in
+        (match ev.code with
+         | Esc -> session.copy_mode <- None
+         | Up -> session.copy_mode <- Some (Codex_copy_mode_surface.move state (-1))
+         | Down -> session.copy_mode <- Some (Codex_copy_mode_surface.move state 1)
+         | Char 'k' when ev.modifiers = no_mods ->
+             session.copy_mode <- Some (Codex_copy_mode_surface.move state (-1))
+         | Char 'j' when ev.modifiers = no_mods ->
+             session.copy_mode <- Some (Codex_copy_mode_surface.move state 1)
+         | Char 'g' when ev.modifiers = no_mods ->
+             session.copy_mode <- Some (Codex_copy_mode_surface.move_home state)
+         | Char 'G' ->
+             session.copy_mode <- Some (Codex_copy_mode_surface.move_end state)
+         | Enter ->
+             (* Enter copies and stays in copy mode
+                (oracle copyenter2 frame) *)
+             (match Codex_copy_mode_surface.current state with
+              | Some target ->
+                  (match
+                     Codex_terminal.osc52_copy target.payload
+                   with
+                   | Codex_terminal.Copied_osc52 sequence ->
+                       write session sequence
+                   | Codex_terminal.Too_large _ -> ());
+                  session.copy_toast_until <-
+                    Unix.gettimeofday () +. 3.0
+              | None -> ())
+         | _ -> ());
         paint session;
         `Continue)
       else
@@ -1771,6 +1807,12 @@ let handle_input session event =
   | Codex_terminal.Mouse raw -> (
       match Codex_terminal.decode_mouse raw with
       | Some m when Codex_terminal.mouse_wheel_delta m <> 0 ->
+          (* wheel scrolls the transcript one row per notch;
+             follow control + enter/esc latest hint while
+             scrolled (oracle wheel frame) *)
+          let delta = Codex_terminal.mouse_wheel_delta m in
+          session.scroll_back <-
+            max 0 (session.scroll_back - delta);
           paint session;
           `Continue
       | Some m when m.pressed && m.button = 0 -> (

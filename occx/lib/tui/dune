@@ -185,6 +185,7 @@
   codex_session_supply
   codex_elicitation_surface
   codex_selection_surface
+  codex_copy_mode_surface
   codex_dispatch_surfaces
   codex_local_dispatch
   codex_session_state

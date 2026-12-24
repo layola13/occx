@@ -152,12 +152,9 @@ let wrap_line opts text =
   else
     (* textwrap break opportunities after '/': "/analytics."
        may wrap as "/" + "analytics." (oracle experimental
-       picker frame); URLs keep their slashes unbroken *)
+       picker frame); oracle narrow link frame also breaks
+       URLs after '/' ("https://" / "auto.example/x") *)
     let fragments word =
-      if String.length word > 3
-         && (String.sub word 0 4 = "http" || String.sub word 0 4 = "www.")
-      then [ word ]
-      else
         let n = String.length word in
         let rec go i acc =
           if i >= n then List.rev acc

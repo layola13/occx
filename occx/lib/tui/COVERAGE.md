@@ -3785,3 +3785,54 @@ Unchanged from round six, plus: session supply scan
 drag shape <-> tui_input mouse handling. No
 replacement performed; differential convergence
 first per standing instruction.
+
+## Differential fix round eight (2026-12-24, T7)
+
+Only `occx/lib/tui/` touched; no commit/push/relay.
+PTY pass nine vs oracle (evidence
+~/workspace/occx-scan-home/tui8/): consistent
+84 -> 91, version-drift 2, true-diff 46 -> 39,
+blocked-live 137 (flips 26,47,58,59,87,88,89; full
+record in DIFFERENTIAL_SCAN_VERDICTS.md fix round
+eight). Selftest 196 checks ok; dune build
+occx/lib/tui/codex_tui_selftest.exe and occx/bin/main.exe
+pass with --build-dir ~/workspace/occx-scan-home/tui8/build
+(/tmp tmpfs filled by eight concurrent tracks).
+
+New module (semantic name, <= 2000 lines):
+- codex_copy_mode_surface (244): transcript copy-mode
+  targets (whole/code/blockquote/user), navigation,
+  footer, target row spans, reveal-scroll margin rule.
+Changed: codex_render (composer gap row, transcript
+cell spans, explicit scroll + bold-reverse highlight,
+status/warning/hint colours, narrow warning label),
+codex_session_state (copy-mode paint, wheel scroll_back
+with centred follow control, worked-separator blanking
+when scrolled), codex_interactive_session (copy
+begin/nav/Enter-stays, wheel, esc/enter latest,
+unrecognized draft), codex_markdown (block row spans,
+task ☑/☐, blockquote green, colour palette),
+codex_composer + codex_mentions (slash no-matches
+popup, usage/gated popup filter, selected clamp),
+codex_text (URL wrap breaks after '/'),
+codex_bash_highlight (coldark palette),
+codex_session_supply (config toggle initial state),
+codex_session_entry (dispatch toggles, panic backtrace),
+dune (1 module), selftest (+5 checks, status colours).
+
+Root supply checklist (integrator): wire
+request_user_input/MCP elicitation to
+turn_context.request_user_input (flips 7); emit exec
+tool cells + function_call_output feedback (157);
+explicit options supply still wins over tui derivation;
+slash_visible hide usage/gated/daybreak; session
+registry/thread switch + exit token usage + goal
+tokens. Until then those frames differ by supply, not
+by tui surface.
+
+### ococ overlap candidates (registered only)
+
+Unchanged from round seven, plus: copy-mode navigation
+<-> lib/tui_input selection shape; wheel scroll/follow
+<-> lib/mini_live scrollback. No replacement performed;
+differential convergence first per standing instruction.

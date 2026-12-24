@@ -100,6 +100,32 @@ let slash_entries ?debug query =
          if a <> b then compare a b else compare i j)
   |> List.map (fun (_, _, c) -> c)
 
+(* Oracle no-matches popup: shown when the query has no
+   visible prefix match but is a subsequence of a catalog
+   command ("/x", "/upd", "/update") and is not itself an
+   exact catalog command ("/usage" closes the popup);
+   "/xy" shows nothing. PTY tui8 slash probes. *)
+let slash_no_matches query =
+  let q = String.lowercase_ascii query in
+  let subsequence needle hay =
+    let rec go i j =
+      if i >= String.length needle then true
+      else if j >= String.length hay then false
+      else if needle.[i] = hay.[j] then go (i + 1) (j + 1)
+      else go i (j + 1)
+    in
+    go 0 0
+  in
+  let commands = Codex_slash.built_in () in
+  (not
+     (List.exists
+        (fun (c : Codex_slash.command) -> c.command = q)
+        commands))
+  && List.exists
+       (fun (c : Codex_slash.command) ->
+         subsequence q c.command)
+       commands
+
 let slash_picker_items ?debug query =
   slash_entries ?debug query
   |> List.map (fun (c : Codex_slash.command) ->

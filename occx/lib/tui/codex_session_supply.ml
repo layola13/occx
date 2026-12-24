@@ -364,6 +364,28 @@ let feature_enabled name =
 let tooltips_enabled () =
   config_bool "tui" "show_tooltips" <> Some false
 
+(* config-panel toggle initial state from config.toml
+   (oracle /config frame: Tips Off when show_tooltips
+   is false) *)
+let dispatch_toggles () =
+  let bool_or section key default =
+    Option.value (config_bool section key) ~default
+  in
+  [ ("tips", tooltips_enabled ());
+    ("status-line-colors",
+     bool_or "tui" "status_line_use_colors" true);
+    ("notifications",
+     config_string "tui" "notifications" <> Some "false"
+     && config_bool "tui" "notifications" <> Some false);
+    ("start-in-vim", bool_or "tui" "vim_mode_default" false);
+    ("paste-detection",
+     not (bool_or "tui" "disable_paste_burst" false));
+    ("automatic-recaps", bool_or "tui" "auto_recap" true);
+    ("deselect-after-copy",
+     bool_or "tui" "copy_on_select_clear_selection" false);
+    ("animations", bool_or "tui" "animations" true);
+    ("composer-stars", true) ]
+
 (* ---- /mcp + /debug-config surfaces ---- *)
 
 let mcp_server_names () =

@@ -366,6 +366,17 @@ let popup_entries_for t (trig : Codex_mentions.trigger) =
       else
         Codex_mentions.slash_entries trig.query
         |> List.filter (fun (c : Codex_slash.command) ->
+               (* oracle popup hides gated/debug/usage even
+                  when root supplies them (tui8 slash probes:
+                  /us no matches, /usage no popup) *)
+               (not
+                  (List.mem c.command
+                     [ "daybreak"; "apps"; "rc"; "dot";
+                       "persistent"; "voice";
+                       "setup-default-sandbox"; "rollout";
+                       "test-approval"; "debug-m-drop";
+                       "debug-m-update"; "usage" ]))
+               &&
                match t.slash_visible with
                | Some visible -> List.mem c.command visible
                | None ->
@@ -437,7 +448,13 @@ let sync_popup t =
           { t with popup = None }
         else
           let entries = popup_entries_for t trig in
-          if entries = [] then { t with popup = None }
+          if
+            entries = []
+            && not
+                 (trig.kind = Codex_mentions.Slash_popup
+                  && trig.query <> ""
+                  && Codex_mentions.slash_no_matches trig.query)
+          then { t with popup = None }
           else
             let selected, window_start =
               match t.popup with
@@ -445,7 +462,9 @@ let sync_popup t =
                 when p.popup_kind = trig.kind
                      && p.popup_start = trig.start ->
                   let selected =
-                    min p.popup_selected (List.length entries - 1)
+                    max 0
+                      (min p.popup_selected
+                         (List.length entries - 1))
                   in
                   let start =
                     if selected < p.popup_window_start then selected
@@ -556,6 +575,7 @@ let popup_accept t =
 let popup_lines ?(width = 80) t =
   match t.popup with
   | None -> []
+  | Some p when p.popup_entries = [] -> [ "no matches" ]
   | Some p ->
       let n = List.length p.popup_entries in
       let start =

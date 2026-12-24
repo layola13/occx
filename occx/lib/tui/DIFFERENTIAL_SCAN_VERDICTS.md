@@ -1175,3 +1175,121 @@ archive/usage (146-148,150), config internal
 residuals (152,238,240-242), file-change approval
 (157), internal routing (252-254,256-258,260,264,
 266).
+
+## Fix round eight (2026-12-24, T7) PTY pass nine
+
+Only `occx/lib/tui/` touched; no commit/push/relay.
+PTY acceptance vs oracle 0.164.0-alpha.9, isolated
+homes ~/workspace/occx-scan-home/tui8/ (mock Responses
+127.0.0.1:18718, fake env key, no real login; evidence/
+oracle8*/occx8* text+esc frames, ~35 scenarios:
+copynav/copyquote/copyenter2, linknarrow 80/40/120,
+wheelgo, blossomclick 120x40, planask, execgo,
+imagego, cfggo, slashxyz/slashus/slashupd/updatego,
+main/status/model/pickers/turn2/usage/ps/side/escback/
+resume regression). Session id/clock/age and Worked-for
+duration normalised when diffing. Build note: /tmp is a
+512M tmpfs shared by eight tracks and filled during the
+round, so builds used --build-dir
+~/workspace/occx-scan-home/tui8/build; main.exe build
+was transiently blocked by concurrent appserver/cli
+mid-edit states, then green. Selftest 196 checks ok.
+
+Verdict changes: consistent 84 -> 91, version-drift 2,
+true-diff 46 -> 39, blocked-live 137 (total 269;
+net -7 true-diff).
+Flipped to consistent (7): 26 image rendering (inline
+image alt + local image placeholder frame identical),
+47 mouse capture/scroll/click (wheel one row per notch,
+centred follow control, enter/esc latest hint, drag
+selection from round seven, blossom click replay),
+58 markdown copy selection markup (copy-mode whole/
+code/blockquote/user targets, footer label, bold-reverse
+highlight, reveal scroll, Enter copies and stays with
+gap toast), 59 markdown copy quote/table/task
+(blockquote target + green quote body, task ☑/☐
+rendering, table frame identical), 87 hyperlink
+paragraph scroll alignment, 88 hyperlink rows
+prewrapped clip, 89 hyperlink source wrapped projection
+(link turn identical at 80/40/120 incl. URL break after
+'/' and OSC 8 spans).
+No regressions in re-run main/status/model/pickers/
+turn/usage/ps/side/escback/resume/config frames
+(identical modulo session id/clock/age; config panel
+now exact incl. Tips Off from show_tooltips=false).
+
+Measured same but entry kept true-diff (partial /
+root-supply, not flipped): 7 elicitation (oracle plan
+form captured again; occx turn completes without the
+form -- root tools runtime still does not call
+turn_context.request_user_input, tui supply done),
+22 notifications, 23 motion, 31 update (unrecognized
++ no-matches popup now identical; update prompt itself
+unmeasured), 43/53/55 blossom/tooltip (settled pose
+and click replay trigger identical; tooltip pool is
+random/announcement-gated, headless oracle shows no
+tip), 46 panic (restore + backtrace; oracle panic
+frame unmeasured), 71/90 hyperlink wide cells,
+74-76/98/100 blossom morph phases (replay raster
+differs from oracle at matched elapsed times),
+77 markdown copy ancestry depth, 78-80 table grid/
+rectangle/fragment copy, 94 inline vis, 146/147
+activity group join/complete (/ps identical),
+148 archived freeze, 150 composer usage gate
+(/usage identical), 152/238/240/241 config overridden/
+rebuild/adopt/guardian, 157 file-change approval
+(exec_command turn: oracle commits Ran cell, occx
+commits no exec cell -- root/tools supply), 242 pet,
+252-254/256-258/260/264/266 internal routing.
+
+New findings registered this round:
+- Composer gap: one blank row above the composer when
+  no popup/panel occupies it; full-transcript frames
+  scroll one row further than occx did. Copy-mode and
+  scrolled frames reserve the gap/follow row.
+- Copy mode: targets are whole response, code blocks,
+  blockquotes and user messages only (no table/list
+  targets); Enter copies and stays in copy mode with
+  the gap toast; worked separator blanks when the
+  reveal position is not the latest.
+- Slash popup no-matches: shown when the query has no
+  visible prefix match but is a subsequence of a catalog
+  command and not an exact catalog command (/x, /upd,
+  /update show it; /xy and /usage do not). Usage and
+  the gated set are hidden from the popup even when
+  root supplies them. Unrecognized draft is "/name"
+  (displayed "/ name") and retains the no-matches popup.
+- Markdown colours (coldark-dark): bold plain, link
+  underline 186, heading 74, inline code 102/204/204,
+  table header 108/184/230, blockquote green indexed 2,
+  bash highlight palette; status model 74 / path 150;
+  warning hint amber count + bold f2.
+- Config panel toggle initial state derives from
+  config.toml tui-side (tips/status-line-colors/
+  notifications/vim/paste/recaps/animations/deselect).
+- Wheel: one row per notch from the normal latest
+  position; follow control centred in the gap row.
+
+Root supply pending flips (integrator, outside tui;
+tui supply side done and registered):
+1. Wire tools-runtime request_user_input handler to
+   turn_context.request_user_input (plan mode) and
+   MCP elicitation to the same form; flips 7.
+2. Exec/tool cells: root turn runner must emit exec
+   cells (oracle "Ran echo ..." + output) and feed
+   function_call_output back; flips 157 class.
+3. options.warnings/resume_sessions/current_theme/
+   skill_candidates/first_run/tooltip explicit supply
+   (tui derives from CODEX_HOME when empty).
+4. slash_visible: hide usage + gated set + daybreak
+   (tui filters defensively now).
+5. Session registry/thread switch + exit token usage
+   + goal tokens; goal/review/side thread semantics.
+Remaining true clusters: elicitation root wiring (7),
+notifications/motion (22,23), update prompt (31),
+blossom/tooltip/phases (43,53,55,74-76,98,100),
+panic (46), hyperlink wide cells (71,90), markdown
+copy ancestry/table grid (77-80), inline vis (94),
+activity/archive/usage (146-148,150), config internal
+residuals (152,238,240-242), file-change approval
+(157), internal routing (252-254,256-258,260,264,266).

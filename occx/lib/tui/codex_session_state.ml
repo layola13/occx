@@ -218,7 +218,8 @@ type session = {
   mutable cwd_override : string option;
   mutable return_to_config : bool;
   mutable exit_label : string;
-  mutable copy_mode : bool;
+  mutable copy_mode : Codex_copy_mode_surface.state option;
+  mutable scroll_back : int;
   mutable approval_active : bool;
   mutable tty_state : Codex_terminal.tty option;
 }
@@ -409,7 +410,27 @@ let paint session =
            ~height:session.height ~cursor_row:0 ~cursor_col:0
            (Codex_render.style_override_lines lines))
   | _ ->
+      let scrolled =
+        session.scroll_back > 0 && session.surface = None
+        && session.picker = None && session.copy_mode = None
+        && session.turn_started = None
+      in
       let above_composer, hint_blank =
+        if scrolled then
+          let follow =
+            "\xe2\x86\x93 Back to bottom \xc2\xb7 esc"
+          in
+          (* follow control is centred (oracle wheel frame) *)
+          ( [ String.make
+                (max 0
+                   ((session.width
+                     - Codex_text.display_width follow)
+                    / 2))
+                ' '
+              ^ follow;
+              "" ],
+            false )
+        else
         match session.surface with
         | Some (Panel_surface panel)
           when Codex_dispatch_surfaces.is_above panel ->
@@ -482,6 +503,156 @@ let paint session =
         Option.value session.cwd_override
           ~default:session.options.cwd_display
       in
+      let footer_override =
+        if
+          not
+            (Codex_selection_surface.is_empty session.selection)
+        then
+          [ "  ^c copy \xc2\xb7 enter copy & follow \xc2\xb7 esc clear" ]
+        else if session.copy_mode <> None then
+          Codex_copy_mode_surface.footer_lines
+            (Option.get session.copy_mode)
+        else if scrolled then
+          let base = "  enter/esc latest \xc2\xb7 ? shortcuts" in
+          [ (match warning_label session with
+             | None -> base
+             | Some label ->
+                 base
+                 ^ String.make
+                     (max 1
+                        (session.width - 1
+                         - Codex_text.display_width base
+                         - Codex_text.display_width label))
+                     ' '
+                 ^ label) ]
+        else if session.browsing then
+          [ "  Browsing \xc2\xb7 \xe2\x86\x91\xe2\x86\x93/jk scroll \xc2\xb7 \xe2\x86\x90\xe2\x86\x92/hl prompts \xc2\xb7 ^t details \xc2\xb7 \xe2\x86\xb5 rewind \xc2\xb7 esc back" ]
+        else if session.side_mode then
+          [ (let base =
+               " Side from main thread \xc2\xb7 ^/ to switch \xc2\xb7 ^c to close"
+             in
+             match warning_label session with
+             | None -> base
+             | Some label ->
+                 base
+                 ^ String.make
+                     (max 4
+                        (session.width - 1
+                         - Codex_text.display_width base
+                         - Codex_text.display_width label))
+                     ' '
+                 ^ label) ]
+        else []
+      in
+      (* copy-mode reveal scroll + target highlight *)
+      let transcript_scroll, highlight_span, hide_worked_row =
+        match session.copy_mode with
+        | None when scrolled ->
+            let lines, _ =
+              Codex_render.transcript_styled_lines_with_spans
+                ~width:session.width
+                ~version:session.options.version ~cwd_display
+                ~hide_warnings:true
+                ~raw_mode:session.dispatch.raw_mode
+                ~hide_header:session.side_mode session.app
+            in
+            let total = List.length lines in
+            let bottom_lines, _, _ =
+              Codex_render.bottom_block_lines
+                ~width:session.width ~model_label
+                ~cwd_display
+                ?bottom_override:(bottom_override session)
+                ~above_composer ~hint_blank ~footer_override
+                session.app
+            in
+            let avail =
+              max 0
+                (session.height
+                 - min (session.height - 1)
+                     (List.length bottom_lines))
+            in
+            (* scrolled bottom is one row taller than the
+               latest frame; scroll_back counts from the
+               normal latest position *)
+            let latest = max 0 (total - avail - 1) in
+            if session.scroll_back > latest then
+              session.scroll_back <- latest;
+            (Some (latest - session.scroll_back), None, None)
+        | None -> (None, None, None)
+        | Some copy_state ->
+            let lines, cell_spans =
+              Codex_render.transcript_styled_lines_with_spans
+                ~width:session.width
+                ~version:session.options.version ~cwd_display
+                ~hide_warnings:true
+                ~raw_mode:session.dispatch.raw_mode
+                ~hide_header:session.side_mode session.app
+            in
+            let total = List.length lines in
+            let bottom_lines, _, _ =
+              Codex_render.bottom_block_lines
+                ~width:session.width ~model_label
+                ~cwd_display ?bottom_override:(bottom_override session)
+                ~above_composer ~hint_blank ~footer_override
+                session.app
+            in
+            let avail =
+              max 0
+                (session.height
+                 - min (session.height - 1)
+                     (List.length bottom_lines))
+            in
+            (match
+               Codex_copy_mode_surface.span
+                 ~width:session.width ~cell_spans copy_state
+                 session.app.chat.transcript.committed
+             with
+             | None -> (None, None, None)
+             | Some (first, stop) ->
+                 let scroll =
+                   Codex_copy_mode_surface.reveal ~avail ~total
+                     ~first ~stop ~scroll:copy_state.scroll
+                 in
+                 session.copy_mode <-
+                   Some { copy_state with scroll };
+                 let highlight_stop =
+                   match
+                     Codex_copy_mode_surface.current copy_state
+                   with
+                   | Some
+                       { kind =
+                           Codex_copy_mode_surface.Code_block _
+                           | Codex_copy_mode_surface.Blockquote _;
+                         _ } ->
+                       stop - 1
+                   | _ -> stop
+                 in
+                 (* completion/worked separator only shows
+                    at the latest position (oracle copy-down
+                    frame blanks it when scrolled up) *)
+                 let hide_worked_row =
+                   if scroll >= max 0 (total - avail) then None
+                   else
+                     cell_spans
+                     |> List.find_map (fun (i, start, _) ->
+                            match
+                              List.nth_opt
+                                session.app.chat.transcript
+                                  .committed i
+                            with
+                            | Some
+                                (Codex_history_cell.Session_info
+                                   { text })
+                              when String.length text >= 13
+                                   && String.sub text 0 13
+                                      = "  Worked for " ->
+                                Some (start - scroll)
+                            | _ -> None)
+                 in
+                 ( Some scroll,
+                   Some (first, highlight_stop),
+                   hide_worked_row ))
+      in
       let screen =
         Codex_render.screen_of_app ~width:session.width
           ~height:session.height
@@ -512,38 +683,27 @@ let paint session =
              else warning_label session)
           ~hide_warnings:true ?blossom:(blossom_overlay session)
           ~above_composer ~hint_blank
-          ~footer_override:
-            (if
-               not
-                 (Codex_selection_surface.is_empty
-                    session.selection)
-             then
-               [ "  ^c copy \xc2\xb7 enter copy & follow \xc2\xb7 esc clear" ]
-             else if session.copy_mode then
-               [ "  Copy whole response";
-                 "  \xe2\x86\x91/\xe2\x86\x93/j/k select \xc2\xb7 g/G ends \xc2\xb7 enter copy \xc2\xb7 esc close" ]
-             else if session.browsing then
-               [ "  Browsing \xc2\xb7 \xe2\x86\x91\xe2\x86\x93/jk scroll \xc2\xb7 \xe2\x86\x90\xe2\x86\x92/hl prompts \xc2\xb7 ^t details \xc2\xb7 \xe2\x86\xb5 rewind \xc2\xb7 esc back" ]
-             else if session.side_mode then
-               [ (let base =
-                    " Side from main thread \xc2\xb7 ^/ to switch \xc2\xb7 ^c to close"
-                  in
-                  match warning_label session with
-                  | None -> base
-                  | Some label ->
-                      base
-                                            ^ String.make
-                          (max 4
-                             (session.width - 1
-                              - Codex_text.display_width base
-                              - Codex_text.display_width label))
-                          ' ' 
-                      ^ label) ]
-             else [])
+          ~footer_override ?transcript_scroll
+          ?highlight_span
           session.app
+      in
+      let screen =
+        match hide_worked_row with
+        | Some row when row >= 0 && row < session.height ->
+            { screen with
+              Codex_render.screen_lines =
+                List.mapi
+                  (fun i l -> if i = row then "" else l)
+                  screen.Codex_render.screen_lines;
+              screen_styled_lines =
+                List.mapi
+                  (fun i l -> if i = row then "" else l)
+                  screen.Codex_render.screen_styled_lines }
+        | _ -> screen
       in
       paint_screen session screen
 let commit_cell session cell =
+  session.scroll_back <- 0;
   (* non-startup content dismisses the blossom *)
   (match cell with
    | Codex_history_cell.Warning _

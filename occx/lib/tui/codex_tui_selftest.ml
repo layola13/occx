@@ -589,8 +589,8 @@ let () =
   check "styled placeholder dim"
     (contains (List.nth screen.screen_styled_lines 20) "[2m");
   check "styled status theme colors"
-    (contains (List.nth screen.screen_styled_lines 22) "38;5;223"
-     && contains (List.nth screen.screen_styled_lines 22) "38;5;151");
+    (contains (List.nth screen.screen_styled_lines 22) "38;5;74"
+     && contains (List.nth screen.screen_styled_lines 22) "38;5;150");
   check "styled hint key bold"
     (contains (List.nth screen.screen_styled_lines 23) "[1m");
   check "styled paint carries sgr"
@@ -661,9 +661,9 @@ let () =
          (Codex_bash_highlight.highlight_line
             "ls -la | grep foo && echo \"x $HOME\" # c")
      in
-     contains ansi "38;2;137;180;250"
+     contains ansi "38;2;198;153;227"
      && contains ansi "38;2;235;160;172"
-     && contains ansi "38;2;243;139;168"
+     && contains ansi "38;2;108;184;230"
      && Codex_style.line_text
           (Codex_bash_highlight.highlight_line
              "ls -la | grep foo")
@@ -967,4 +967,50 @@ let () =
   check "supply age label"
     (Codex_session_supply.age_label (Unix.gettimeofday () -. 46.0)
      = "46s ago");
+  (* --- fix round eight: copy mode / task / popup --- *)
+  check "copy mode targets and nav"
+    (let open Codex_copy_mode_surface in
+     let cells =
+       [ Codex_history_cell.User
+           { message = "markdown please"; image_count = 0 };
+         Codex_history_cell.Agent_message
+           { text =
+               "# T\n\n```bash\necho hi\n```\n\n> quoted\n" } ]
+     in
+     match begin_copy cells with
+     | Some state ->
+         (current state |> Option.map (fun t -> t.label))
+         = Some "whole response"
+         && (current (move state (-1))
+             |> Option.map (fun t -> t.label))
+            = Some "blockquote"
+         && (current (move state (-2))
+             |> Option.map (fun t -> t.label))
+            = Some "code block"
+         && (current (move_home state)
+             |> Option.map (fun t -> t.payload))
+            = Some "markdown please"
+         && footer_lines state
+            = [ "  Copy whole response"; footer_hint ]
+     | None -> false);
+  check "copy mode reveal scroll"
+    (Codex_copy_mode_surface.reveal ~avail:18 ~total:23
+       ~first:8 ~stop:21 ~scroll:max_int
+     = 6
+     && Codex_copy_mode_surface.reveal ~avail:18 ~total:23
+          ~first:4 ~stop:7 ~scroll:6
+        = 0);
+  check "markdown task items"
+    (Codex_markdown.render_plain ~width:40
+       "- [x] done\n- [ ] open\n"
+     = [ "\xe2\x98\x91 done"; "\xe2\x98\x90 open"; "" ]);
+  check "slash no matches gate"
+    (Codex_mentions.slash_no_matches "upd"
+     && Codex_mentions.slash_no_matches "x"
+     && not (Codex_mentions.slash_no_matches "xy")
+     && not (Codex_mentions.slash_no_matches "usage"));
+  check "wrap breaks url after slash"
+    (Codex_text.wrap_line (Codex_text.wrap_options 38)
+       "(docs/guide.md) and https://auto.example/x end"
+     |> List.hd = "(docs/guide.md) and https://");
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks

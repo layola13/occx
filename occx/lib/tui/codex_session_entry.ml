@@ -190,6 +190,7 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
       blossom_replay_start = None;
       dispatch =
         { Codex_dispatch_surfaces.default_state with
+          toggles = Codex_session_supply.dispatch_toggles ();
           current_theme =
             Option.value options.current_theme
               ~default:"Automatic" };
@@ -200,7 +201,8 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
       cwd_override = None;
       return_to_config = false;
       exit_label = "Session ID";
-      copy_mode = false;
+      copy_mode = None;
+      scroll_back = 0;
       approval_active = false;
       tty_state = None }
   in
@@ -306,7 +308,8 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
         before reporting, then exit nonzero *)
      exit_code := 1;
      restore_once ();
-     Printf.eprintf "codex tui: %s\n" (Printexc.to_string exn));
+     Printf.eprintf "codex tui: %s\n%s" (Printexc.to_string exn)
+       (Printexc.get_backtrace ()));
   restore_once ();
   (match options.session_id with
    | Some id ->

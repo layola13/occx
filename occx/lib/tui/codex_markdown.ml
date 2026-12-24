@@ -222,8 +222,7 @@ let parse_inline text =
       match find_sub "**" (i + 2) with
       | Some j ->
           go (j + 2)
-            (span
-               ~style:(bold (fg (Indexed 211) default_style))
+            (span ~style:(bold default_style)
                (String.sub text (i + 2) (j - i - 2))
              :: acc)
       | None -> go (i + 1) (span "*" :: acc)
@@ -242,7 +241,7 @@ let parse_inline text =
           go (j + 1)
             (span
                ~style:
-                 (fg (Rgb (166, 227, 161)) default_style)
+                 (fg (Rgb (102, 204, 204)) default_style)
                (String.sub text (i + 1) (j - i - 1))
              :: acc)
       | None -> go (i + 1) (span "`" :: acc)
@@ -280,7 +279,7 @@ let parse_inline text =
           (* autolink: "url (url)" like a labelled link *)
           let url = String.sub text (i + 1) (j - i - 1) in
           let link_style =
-            add Underlined (fg (Indexed 111) default_style)
+            add Underlined (fg (Indexed 186) default_style)
           in
           go (j + 1)
             (List.rev_append
@@ -302,7 +301,7 @@ let parse_inline text =
           let label = String.sub text (i + 1) (rb - i - 1) in
           let url = String.sub text (rb + 2) (rp - rb - 2) in
           let link_style =
-            add Underlined (fg (Indexed 111) default_style)
+            add Underlined (fg (Indexed 186) default_style)
           in
           let is_web =
             starts_with url "http://" || starts_with url "https://"
@@ -357,7 +356,7 @@ let parse_inline text =
       let url_end = trim_end stop in
       let url = String.sub text i (url_end - i) in
       let link_style =
-        add Underlined (fg (Indexed 111) default_style)
+        add Underlined (fg (Indexed 186) default_style)
       in
       go url_end
         (span ~style:link_style ~link:url url :: acc)
@@ -397,8 +396,7 @@ let parse_inline text =
 let inline_plain text = line_text (parse_inline text)
 
 (* Render blocks to styled lines at [width]. *)
-let render ?(width = 80) text =
-  let wrap_spans indent spans =
+let wrap_spans ~width indent spans =
     (* wrap by plain text, then map each wrapped line back
        onto the inline spans by byte offset so link/bold/
        code styling survives wrapping (oracle link frame:
@@ -462,17 +460,17 @@ let render ?(width = 80) text =
              else if String.sub plain from (upto - from) = body
              then span indent :: slice from upto
              else [ span line ])
-  in
-  let render_block = function
+
+let render_block ~width = function
     | Blank -> [ [] ]
     | Heading (lvl, t) ->
         let prefix = String.make lvl '#' ^ " " in
         [ [ span
               ~style:
                 (add Underlined
-                   (bold (fg (Indexed 211) default_style)))
+                   (bold (fg (Indexed 74) default_style)))
               (prefix ^ t) ] ]
-    | Paragraph t -> wrap_spans "" (parse_inline t)
+    | Paragraph t -> wrap_spans ~width "" (parse_inline t)
     | Code_block (lang, body) ->
         (match lang with
          | Some ("bash" | "sh" | "shell" | "zsh") ->
@@ -485,14 +483,22 @@ let render ?(width = 80) text =
     | Bullet_list items ->
         List.concat_map
           (fun (depth, t) ->
-            let marker =
-              [ span
-                  ~style:(fg (Indexed 116) default_style)
-                  "\xe2\x80\xa2 " ]
+            (* task items: "- [x] " -> check, "- [ ] " ->
+               box (oracle quote-turn frame) *)
+            let marker_text, t =
+              if starts_with t "[x] " || starts_with t "[X] "
+              then
+                ( "\xe2\x98\x91 ",
+                  String.sub t 4 (String.length t - 4) )
+              else if starts_with t "[ ] " then
+                ( "\xe2\x98\x90 ",
+                  String.sub t 4 (String.length t - 4) )
+              else ("\xe2\x80\xa2 ", t)
             in
+            let marker = [ span marker_text ] in
             let indent = String.make (depth * 2) ' ' in
             (match
-               wrap_spans (indent ^ "  ") (parse_inline t)
+               wrap_spans ~width (indent ^ "  ") (parse_inline t)
              with
              | [] -> []
              | first :: rest ->
@@ -505,15 +511,29 @@ let render ?(width = 80) text =
     | Ordered_list items ->
         List.concat_map
           (fun (num, t) ->
-            wrap_spans (Printf.sprintf "%d. " num) (parse_inline t))
+            wrap_spans ~width (Printf.sprintf "%d. " num) (parse_inline t))
           items
     | Blockquote qs ->
+        (* oracle quote frame: green (indexed 2) quote
+           body, inline bold kept, no italic *)
         List.concat_map
           (fun q ->
-            wrap_spans "> "
+            wrap_spans ~width "> "
               (List.map
-                 (fun s -> { s with style = italic s.style })
-                 (parse_inline q)))
+                 (fun (sp : span) ->
+                   { sp with
+                     style =
+                       fg (Indexed 2)
+                         { sp.style with fg = None } })
+                 (parse_inline q))
+            |> List.map (fun line ->
+                   List.map
+                     (fun (sp : span) ->
+                       if sp.text = "> " then
+                         { sp with
+                           style = fg (Indexed 2) default_style }
+                       else sp)
+                     line))
           qs
     | Horizontal_rule ->
         [ [ span ~style:(dim default_style)
@@ -555,7 +575,7 @@ let render ?(width = 80) text =
                       widths)) ] ]
         in
         render_row header
-          (bold (fg (Rgb (249, 226, 175)) default_style))
+          (bold (fg (Rgb (108, 184, 230)) default_style))
         @ sep table_header_separator_char
         @ (rows
            |> List.mapi (fun i row ->
@@ -563,10 +583,24 @@ let render ?(width = 80) text =
                    else sep table_body_separator_char)
                   @ render_row row default_style)
            |> List.concat)
-  in
-  parse_blocks text |> List.concat_map render_block
+
+let render ?(width = 80) text =
+  parse_blocks text |> List.concat_map (render_block ~width)
 
 let render_plain ?width text = lines_text (render ?width text)
+
+(* Block row spans in rendered coordinates (copy-mode
+   navigation, transcript_view/copy_mode.rs): each parsed
+   block with its [start, stop) rendered rows. *)
+let block_spans ~width text =
+  let _, spans =
+    List.fold_left
+      (fun (row, acc) block ->
+        let height = List.length (render_block ~width block) in
+        (row + height, (block, row, row + height) :: acc))
+      (0, []) (parse_blocks text)
+  in
+  List.rev spans
 
 (* --- code-block syntax highlighting (render/highlight.rs
    surface; syntect replaced by a keyword/string/comment/
