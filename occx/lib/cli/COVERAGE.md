@@ -3782,3 +3782,40 @@ integration bodies were transcribed in earlier
 rounds.  Remaining untranscribed cli surface: none
 known; correctness replay of the 447 stays with the
 differential loop.
+
+## Completeness recheck: assertion arm sequences (2026-12-24)
+
+Independent recount of the 447 upstream unit tests
+(cli/src + exec/src + arg0/src, 52baeae), re-extracting
+every test body and re-counting assert macros per case
+rather than trusting the registry rows.  Verdict: the
+447 cases / 49 files / 977 macros, per-case counts,
+sync/async/paused kinds and 24 gate strings are exact;
+idiom totals (expect-ok 358, expect_err 46, unwrap-ok
+90, unwrap_err 16, is_err 23, is_ok 4) match the rows
+exactly.  Deepened in
+codex_cli_unit_assertion_arm_recheck (682 lines, wired
+into codex_cli_selftest: 565 checks, 0 failures;
+dune build -j 2): explicit arm sequence for all
+447 cases (eq 564, holds 364, snapshot 37, matches 9,
+ne 3), closing the 21 rows whose semantics text was
+truncated inside an arm so kind/order was unrecoverable
+from the row alone; the 4 assert macros in test-helper
+bodies (help_from_args, strict_config_feature_toggle_
+error, assert_detail, isolated_test_home) registered,
+reconciling the src-tree total 981 = 977 + 4 with no
+production assert macro; snapshot forms reconciled
+37 = 24 inline + 7 named + 6 unnamed/variable against
+the 14 .snap files under cli/src (copyable-items
+cfg!(windows) name pair); panic! 42 in 34 bodies as
+match-mismatch arms, 41 Result-returning cases, 5
+zero-assert cases, per-case count distribution pinned.
+File census: all 200 files under upstream cli/ + exec/
++ arg0/ named in occx/lib/cli code or this file, 0
+unmentioned.  Remaining untranscribed cli surface:
+none known; correctness replay of the 447 stays with
+the differential loop.
+
+Reuse: no ococ code carried verbatim; arm sequences are
+upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.
