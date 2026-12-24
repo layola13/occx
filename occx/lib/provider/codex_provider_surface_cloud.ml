@@ -6,7 +6,9 @@
    codex_provider_surface_semantics with the literals,
    numeric constants and callee chain transcribed from
    the upstream body at baseline 52baeae (semantic
-   deepening pass, 2026-12-24). *)
+   deepening pass, 2026-12-24).    round 11: function bodies delegate to the cloud thread /
+   cloud-config bundle / connector-voice-runtime root semantics
+   modules instead of the generic engine. *)
 
 (* cloud-client/src/discovery.rs: enum ThreadSortKey *)
 type thread_sort_key =
@@ -51,11 +53,11 @@ type thread_unread_position =
 
 (* cloud-client/src/discovery.rs: fn discover_thread *)
 let discover_thread ~thread_id:thread_id () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/discovery.rs" ~name:"discover_thread" ~params:[("thread_id", thread_id)] ~literals:[] ~numbers:["5"; "7"] ~calls:["read_thread_payload"; "decode"; "clone"; "map_err"; "is_some_and"; "is_some"; "decode_thread_response"]
+  Codex_provider_cloud_thread_client_root_semantics.discover_thread_json ~thread_id
 
 (* cloud-client/src/discovery.rs: fn move_thread_to_section *)
 let move_thread_to_section ~thread_id:thread_id ~section_id:section_id ~before_thread_id:before_thread_id () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/discovery.rs" ~name:"move_thread_to_section" ~params:[("thread_id", thread_id); ("section_id", section_id); ("before_thread_id", before_thread_id)] ~literals:["/oaiproto.codex_app_server_backend.ThreadService/MoveThreadToSection"] ~numbers:[] ~calls:["trim"; "is_empty"; "mutate"; "decode"; "map_err"]
+  Codex_provider_cloud_thread_client_root_semantics.move_thread_to_section_json ~thread_id ~section_id ~before_thread_id
 
 (* cloud-client/src/environments.rs: struct SavedEnvironment *)
 type saved_environment = {
@@ -66,15 +68,15 @@ type saved_environment = {
 
 (* cloud-client/src/environments.rs: fn read_environment_file *)
 let read_environment_file ~environment_id:environment_id ~root:root ~path:path ~max_bytes:max_bytes () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/environments.rs" ~name:"read_environment_file" ~params:[("environment_id", environment_id); ("root", root); ("path", path); ("max_bytes", max_bytes)] ~literals:["."; ".."; "v1"; "environments"; "file"; "root"; "path"; "x-openai-product-sku"; "codex"] ~numbers:["30"] ~calls:["clone"; "path_segments_mut"; "map_err"; "clear"; "extend"; "query_pairs_mut"; "extend_pairs"; "current"; "get"; "headers"; "header"; "timeout"]
+  Codex_provider_cloud_thread_client_root_semantics.read_environment_file_json ~environment_id ~root ~path ~max_bytes
 
 (* cloud-client/src/environments.rs: fn list_saved_environments *)
 let list_saved_environments  () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/environments.rs" ~name:"list_saved_environments" ~params:[] ~literals:["user"; "workspace"] ~numbers:[] ~calls:["timeout"; "list_saved_environment_scope"; "extend"; "new"; "retain"; "insert"; "clone"; "map_err"]
+  Codex_provider_cloud_thread_client_root_semantics.list_saved_environments_json ()
 
 (* cloud-client/src/fork.rs: fn fork_thread *)
 let fork_thread ~thread_id:thread_id ~last_turn_id:last_turn_id () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/fork.rs" ~name:"fork_thread" ~params:[("thread_id", thread_id); ("last_turn_id", last_turn_id)] ~literals:["deferred_executor"; "/oaiproto.codex_app_server_backend.ThreadService/Fork"] ~numbers:["1"] ~calls:["trim"; "is_empty"; "as_ref"; "is_some_and"; "mutate"; "to_owned"; "into"; "map_err"; "classify_archive_error"; "decode"; "ok"; "and_then"]
+  Codex_provider_cloud_thread_client_root_semantics.fork_thread_json ~thread_id ~last_turn_id
 
 (* cloud-client/src/history.rs: enum HistoryOrder *)
 type history_order =
@@ -133,7 +135,7 @@ type history_item = {
 
 (* cloud-client/src/history.rs: fn list_turns *)
 let list_turns ~request:request () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/history.rs" ~name:"list_turns" ~params:[("request", request)] ~literals:["/oaiproto.codex_app_server_backend.ThreadService/ListTurns"] ~numbers:[] ~calls:["read_unary"; "clone"; "order"; "access"; "decode_page"; "decode"; "try_into"; "map_err"]
+  Codex_provider_cloud_thread_client_root_semantics.list_turns_json ~request
 
 (* cloud-client/src/items.rs: struct ItemLifecycle *)
 type item_lifecycle = {
@@ -179,19 +181,19 @@ type item_status =
 
 (* cloud-client/src/lib.rs: fn model_catalog_is_current *)
 let model_catalog_is_current  () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/lib.rs" ~name:"model_catalog_is_current" ~params:[] ~literals:[] ~numbers:[] ~calls:["network_policy"; "acquire"; "is_ok"]
+  Codex_provider_cloud_thread_client_root_semantics.model_catalog_is_current_json ()
 
 (* cloud-client/src/lib.rs: fn upload_feedback_with_history *)
 let upload_feedback_with_history ~thread_id:thread_id ~classification:classification ~reason:reason () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/lib.rs" ~name:"upload_feedback_with_history" ~params:[("thread_id", thread_id); ("classification", classification); ("reason", reason)] ~literals:["v1"; "/oaiproto.codex_app_server_backend.ThreadService/UploadFeedback"] ~numbers:["32"] ~calls:["trim"; "is_empty"; "mutate"; "to_owned"; "map"; "decode"; "map_err"; "len"; "bytes"; "all"; "is_ascii_hexdigit"]
+  Codex_provider_cloud_thread_client_root_semantics.upload_feedback_with_history_json ~thread_id ~classification ~reason
 
 (* cloud-client/src/lib.rs: fn archive_thread *)
 let archive_thread ~thread_id:thread_id () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/lib.rs" ~name:"archive_thread" ~params:[("thread_id", thread_id)] ~literals:["/oaiproto.codex_app_server_backend.ThreadService/ArchiveThread"] ~numbers:[] ~calls:["trim"; "is_empty"; "mutate"; "to_owned"; "decode"; "map_err"]
+  Codex_provider_cloud_thread_client_root_semantics.archive_thread_json ~thread_id
 
 (* cloud-client/src/lib.rs: fn unarchive_thread *)
 let unarchive_thread ~thread_id:thread_id () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/lib.rs" ~name:"unarchive_thread" ~params:[("thread_id", thread_id)] ~literals:["/oaiproto.codex_app_server_backend.ThreadService/UnarchiveThread"] ~numbers:[] ~calls:["trim"; "is_empty"; "mutate"; "to_owned"; "decode_thread_response"; "map_err"]
+  Codex_provider_cloud_thread_client_root_semantics.unarchive_thread_json ~thread_id
 
 (* cloud-client/src/prewarm.rs: enum EnvironmentSelection *)
 type environment_selection =
@@ -200,15 +202,15 @@ type environment_selection =
 
 (* cloud-client/src/prewarm.rs: fn prewarm_default_thread *)
 let prewarm_default_thread ~model:model ~model_provider:model_provider () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/prewarm.rs" ~name:"prewarm_default_thread" ~params:[("model", model); ("model_provider", model_provider)] ~literals:[] ~numbers:[] ~calls:["prewarm_thread"]
+  Codex_provider_cloud_thread_client_root_semantics.prewarm_default_thread_json ~model ~model_provider
 
 (* cloud-client/src/prewarm.rs: fn prewarm_thread *)
 let prewarm_thread ~model:model ~model_provider:model_provider ~environment:environment () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/prewarm.rs" ~name:"prewarm_thread" ~params:[("model", model); ("model_provider", model_provider); ("environment", environment)] ~literals:[] ~numbers:[] ~calls:["prewarm_thread_with_service_name"]
+  Codex_provider_cloud_thread_client_root_semantics.prewarm_thread_json ~model ~model_provider ~environment
 
 (* cloud-client/src/prewarm.rs: fn prewarm_thread_with_service_name *)
 let prewarm_thread_with_service_name ~model:model ~model_provider:model_provider ~environment:environment ~service_name:service_name ~effort:effort () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/prewarm.rs" ~name:"prewarm_thread_with_service_name" ~params:[("model", model); ("model_provider", model_provider); ("environment", environment); ("service_name", service_name); ("effort", effort)] ~literals:["codex"; "/oaiproto.codex_app_server_backend.ThreadService/Prewarm"] ~numbers:["31"] ~calls:["is_some"; "then_some"; "default"; "to_owned"; "into_iter"; "map"; "collect"; "mutation_response"; "decode"; "map_err"; "new"; "encode"]
+  Codex_provider_cloud_thread_client_root_semantics.prewarm_thread_with_service_name_json ~model ~model_provider ~environment ~service_name ~effort
 
 (* cloud-client/src/realtime.rs: struct RealtimeConnection *)
 type realtime_connection = {
@@ -219,11 +221,11 @@ type realtime_connection = {
 
 (* cloud-client/src/realtime.rs: fn attach_realtime *)
 let attach_realtime ~refreshed:refreshed () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/realtime.rs" ~name:"attach_realtime" ~params:[("refreshed", refreshed)] ~literals:["http"; "ws"; "wss"; "/"; "codex-app-server"; "id"; "cloud-voice-initialize"; "method"; "initialize"; "params"; "clientInfo"; "name"] ~numbers:[] ~calls:["as_ref"; "unwrap_or"; "get"; "clone"; "scheme"; "set_scheme"; "map_err"; "set_path"; "as_str"; "into_client_request"; "headers_mut"; "extend"]
+  Codex_provider_cloud_thread_client_root_semantics.attach_realtime_json ~refreshed
 
 (* cloud-client/src/realtime.rs: fn estimated_server_time *)
 let estimated_server_time  () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/realtime.rs" ~name:"estimated_server_time" ~params:[] ~literals:[] ~numbers:[] ~calls:["elapsed"]
+  Codex_provider_cloud_thread_client_root_semantics.estimated_server_time_json ()
 
 (* cloud-client/src/transcript.rs: struct ItemDelta *)
 type item_delta = {
@@ -257,7 +259,7 @@ type turn_failure = {
 
 (* cloud-client/src/transcript.rs: fn thread_status_for *)
 let thread_status_for ~thread_id:thread_id () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/transcript.rs" ~name:"thread_status_for" ~params:[("thread_id", thread_id)] ~literals:[] ~numbers:[] ~calls:["let"; "notification"; "ok"; "flatten"; "as_deref"; "parse_status"]
+  Codex_provider_cloud_thread_client_root_semantics.thread_status_for_json ~thread_id
 
 (* cloud-client/src/turns.rs: enum SubmissionMode *)
 type submission_mode =
@@ -314,11 +316,11 @@ type mutation_error =
 
 (* cloud-client/src/turns.rs: fn add_user_message *)
 let add_user_message ~request:request () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/turns.rs" ~name:"add_user_message" ~params:[("request", request)] ~literals:["data:"; "skill_file_{index:03}"; "history mentions are rejected by submission validation"; "/oaiproto.codex_app_server_backend.ThreadService/AddUserMessage"] ~numbers:["5"; "03"; "1"; "2"; "3"; "4"] ~calls:["trim"; "is_empty"; "is_some"; "iter"; "any"; "get"; "is_none"; "split_once"; "is_none_or"; "is_some_and"; "eq_ignore_ascii_case"; "then"]
+  Codex_provider_cloud_thread_client_root_semantics.add_user_message_json ~request
 
 (* cloud-client/src/turns.rs: fn interrupt_turn *)
 let interrupt_turn ~request:request () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-client" ~file:"cloud-client/src/turns.rs" ~name:"interrupt_turn" ~params:[("request", request)] ~literals:["/oaiproto.codex_app_server_backend.ThreadService/InterruptTurn"] ~numbers:["1"] ~calls:["trim"; "is_empty"; "mutate"; "clone"; "then_some"; "decode"; "map_err"]
+  Codex_provider_cloud_thread_client_root_semantics.interrupt_turn_json ~request
 
 (* cloud-config/src/backend.rs: enum RetryableFailureKind *)
 type retryable_failure_kind =
@@ -337,19 +339,19 @@ type backend_bundle_client = {
 
 (* cloud-config/src/backend.rs: fn account_check_base_url *)
 let account_check_base_url ~layers:layers ~fedramp:fedramp () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/backend.rs" ~name:"account_check_base_url" ~params:[("layers", layers); ("fedramp", fedramp)] ~literals:[] ~numbers:[] ~calls:["policy_base_url"; "configured_discovery_url"]
+  Codex_provider_cloud_config_bundle_root_semantics.account_check_base_url_json ~layers ~fedramp
 
 (* cloud-config/src/backend.rs: fn policy_client_factory *)
 let policy_client_factory ~url:url ~factory:factory () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/backend.rs" ~name:"policy_client_factory" ~params:[("url", url); ("factory", factory)] ~literals:[] ~numbers:[] ~calls:["new"; "clone"; "config_bundle_url"; "network_policy"; "restrict_to_endpoints"; "parse"; "into_iter"; "collect"; "with_network_policy"]
+  Codex_provider_cloud_config_bundle_root_semantics.policy_client_factory_json ~url ~factory
 
 (* cloud-config/src/backend.rs: fn fetch_bundle *)
 let fetch_bundle ~client:client () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/backend.rs" ~name:"fetch_bundle" ~params:[("client", client)] ~literals:[] ~numbers:[] ~calls:["get_config_bundle"; "map"; "map_err"]
+  Codex_provider_cloud_config_bundle_root_semantics.fetch_bundle_json ~client
 
 (* cloud-config/src/bundle_loader.rs: fn managed_config_auth_manager *)
 let managed_config_auth_manager ~auth:auth ~requirements:requirements () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/bundle_loader.rs" ~name:"managed_config_auth_manager" ~params:[("auth", auth); ("requirements", requirements)] ~literals:[] ~numbers:[] ~calls:["as_ref"; "config_server_auth_manager"; "map"]
+  Codex_provider_cloud_config_bundle_root_semantics.managed_config_auth_manager_json ~auth ~requirements
 
 (* cloud-config/src/bundle_loader.rs: enum ConfigServerLoginMethod *)
 type config_server_login_method =
@@ -358,47 +360,47 @@ type config_server_login_method =
 
 (* cloud-config/src/bundle_loader.rs: fn login_to_config_server_if_missing *)
 let login_to_config_server_if_missing ~auth:auth ~requirements:requirements () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/bundle_loader.rs" ~name:"login_to_config_server_if_missing" ~params:[("auth", auth); ("requirements", requirements)] ~literals:[] ~numbers:[] ~calls:["managed_config_auth_manager"; "start_login_if_missing"; "login"]
+  Codex_provider_cloud_config_bundle_root_semantics.login_to_config_server_if_missing_json ~auth ~requirements
 
 (* cloud-config/src/bundle_loader.rs: fn managed_config_bundle_loader_for_storage *)
 let managed_config_bundle_loader_for_storage ~auth_config:auth_config ~requirements:requirements ~enable_codex_api_key_env:enable_codex_api_key_env ~resolution:resolution () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/bundle_loader.rs" ~name:"managed_config_bundle_loader_for_storage" ~params:[("auth_config", auth_config); ("requirements", requirements); ("enable_codex_api_key_env", enable_codex_api_key_env); ("resolution", resolution)] ~literals:[] ~numbers:["0"] ~calls:["as_ref"; "config_server_bundle_loader"; "clone"; "chatgpt_config_bundle_service_for_storage"; "managed_config_bundle_loader_for_service"]
+  Codex_provider_cloud_config_bundle_root_semantics.managed_config_bundle_loader_for_storage_json ~auth_config ~requirements ~enable_codex_api_key_env ~resolution
 
 (* cloud-config/src/bundle_loader.rs: fn chatgpt_config_bundle_loader *)
 let chatgpt_config_bundle_loader ~auth_manager:auth_manager ~chatgpt_base_url:chatgpt_base_url ~codex_home:codex_home ~http_client_factory:http_client_factory () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/bundle_loader.rs" ~name:"chatgpt_config_bundle_loader" ~params:[("auth_manager", auth_manager); ("chatgpt_base_url", chatgpt_base_url); ("codex_home", codex_home); ("http_client_factory", http_client_factory)] ~literals:[] ~numbers:[] ~calls:["new"; "into"; "let"; "managed_config_bundle_loader_for_service"]
+  Codex_provider_cloud_config_bundle_root_semantics.chatgpt_config_bundle_loader_json ~auth_manager ~chatgpt_base_url ~codex_home ~http_client_factory
 
 (* cloud-config/src/bundle_loader.rs: fn managed_config_bundle_loader_for_service *)
 let managed_config_bundle_loader_for_service ~service:service () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/bundle_loader.rs" ~name:"managed_config_bundle_loader_for_service" ~params:[("service", service)] ~literals:[] ~numbers:[] ~calls:["new"; "clone"; "spawn"; "get_latest"; "refresh_cache_in_background"; "abort_handle"; "from_getter"; "with_ema_policy_snapshots"; "get_latest_snapshot"]
+  Codex_provider_cloud_config_bundle_root_semantics.managed_config_bundle_loader_for_service_json ~service
 
 (* cloud-config/src/bundle_loader.rs: fn chatgpt_config_bundle_loader_for_storage *)
 let chatgpt_config_bundle_loader_for_storage ~auth_config:auth_config ~enable_codex_api_key_env:enable_codex_api_key_env () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/bundle_loader.rs" ~name:"chatgpt_config_bundle_loader_for_storage" ~params:[("auth_config", auth_config); ("enable_codex_api_key_env", enable_codex_api_key_env)] ~literals:[] ~numbers:[] ~calls:["chatgpt_config_bundle_service_for_storage"; "let"; "managed_config_bundle_loader_for_service"]
+  Codex_provider_cloud_config_bundle_root_semantics.chatgpt_config_bundle_loader_for_storage_json ~auth_config ~enable_codex_api_key_env
 
 (* cloud-config/src/bundle_loader.rs: fn chatgpt_config_bundle_loader_for_storage_without_cache *)
 let chatgpt_config_bundle_loader_for_storage_without_cache ~auth_config:auth_config ~enable_codex_api_key_env:enable_codex_api_key_env () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/bundle_loader.rs" ~name:"chatgpt_config_bundle_loader_for_storage_without_cache" ~params:[("auth_config", auth_config); ("enable_codex_api_key_env", enable_codex_api_key_env)] ~literals:[] ~numbers:[] ~calls:["new"; "chatgpt_config_bundle_service_for_storage"; "without_cache"; "from_getter"; "clone"; "load_startup_bundle_with_timeout"]
+  Codex_provider_cloud_config_bundle_root_semantics.chatgpt_config_bundle_loader_for_storage_without_cache_json ~auth_config ~enable_codex_api_key_env
 
 (* cloud-config/src/config_server.rs: fn config_server_bundle_loader *)
 let config_server_bundle_loader ~config:config ~codex_home:codex_home ~routes:routes ~previous:previous () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/config_server.rs" ~name:"config_server_bundle_loader" ~params:[("config", config); ("codex_home", codex_home); ("routes", routes); ("previous", previous)] ~literals:[] ~numbers:[] ~calls:["create_config_server_service"; "let"; "managed_config_bundle_loader_for_service"; "with_config_server_resolution"; "config_server_loader_after_failure"; "clone"; "with_config_server"]
+  Codex_provider_cloud_config_bundle_root_semantics.config_server_bundle_loader_json ~config ~codex_home ~routes ~previous
 
 (* cloud-config/src/config_server.rs: fn ensure_config_server_login *)
 let ensure_config_server_login ~auth:auth ~requirements:requirements ~select_method:select_method () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/config_server.rs" ~name:"ensure_config_server_login" ~params:[("auth", auth); ("requirements", requirements); ("select_method", select_method)] ~literals:[] ~numbers:[] ~calls:["let"; "create_config_server_service"; "map_err"; "ensure_login"]
+  Codex_provider_cloud_config_bundle_root_semantics.ensure_config_server_login_json ~auth ~requirements ~select_method
 
 (* cloud-config/src/config_server.rs: fn login_to_config_server *)
 let login_to_config_server ~auth:auth ~config:config ~method_:method_ ~before_fetch:before_fetch () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/config_server.rs" ~name:"login_to_config_server" ~params:[("auth", auth); ("config", config); ("method_", method_); ("before_fetch", before_fetch)] ~literals:[] ~numbers:[] ~calls:["let"; "create_config_server_service"; "map_err"; "clone"; "login"; "before_fetch"; "apply_policy"; "with_config_server_resolution"]
+  Codex_provider_cloud_config_bundle_root_semantics.login_to_config_server_json ~auth ~config ~method_ ~before_fetch
 
 (* cloud-config/src/config_server.rs: fn anonymous_config_server_bundle_loader *)
 let anonymous_config_server_bundle_loader ~config:config ~codex_home:codex_home ~routes:routes () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/config_server.rs" ~name:"anonymous_config_server_bundle_loader" ~params:[("config", config); ("codex_home", codex_home); ("routes", routes)] ~literals:["Git cannot verify Codex workspace policy using a protected login"] ~numbers:[] ~calls:["resolve_config_server"; "is_some"; "other"; "config_server_service"; "map_err"; "let"; "managed_config_bundle_loader_for_service"; "with_config_server"; "clone"]
+  Codex_provider_cloud_config_bundle_root_semantics.anonymous_config_server_bundle_loader_json ~config ~codex_home ~routes
 
 (* cloud-config/src/config_server.rs: fn config_server_auth_manager *)
 let config_server_auth_manager ~service_config:service_config ~codex_home:codex_home ~routes:routes ~previous:previous () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/config_server.rs" ~name:"config_server_auth_manager" ~params:[("service_config", service_config); ("codex_home", codex_home); ("routes", routes); ("previous", previous)] ~literals:[] ~numbers:[] ~calls:["resolve_config_server"; "config_server_http_client_factory"; "oauth_session_manager"; "explicit_oauth"]
+  Codex_provider_cloud_config_bundle_root_semantics.config_server_auth_manager_json ~service_config ~codex_home ~routes ~previous
 
 (* cloud-config/src/config_source.rs: trait BundleSource *)
 let bundle_source_methods = [ "begin_fetch"; "auth"; "identity"; "get_bundle"; "recover_auth"; "cache_namespace" ]
@@ -406,15 +408,15 @@ type bundle_source = { bundle_source_call : string -> Codex_json.t -> Codex_json
 
 (* cloud-config/src/metrics.rs: fn emit_fetch_attempt_metric *)
 let emit_fetch_attempt_metric ~trigger:trigger ~attempt:attempt ~outcome:outcome ~status_code:status_code () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/metrics.rs" ~name:"emit_fetch_attempt_metric" ~params:[("trigger", trigger); ("attempt", attempt); ("outcome", outcome); ("status_code", status_code)] ~literals:["trigger"; "attempt"; "outcome"; "status_code"] ~numbers:[] ~calls:["to_string"; "status_code_tag"; "emit_metric"]
+  Codex_provider_cloud_config_bundle_root_semantics.emit_fetch_attempt_metric_json ~trigger ~attempt ~outcome ~status_code
 
 (* cloud-config/src/metrics.rs: fn emit_fetch_final_metric *)
 let emit_fetch_final_metric ~trigger:trigger ~outcome:outcome ~reason:reason ~attempt_count:attempt_count ~status_code:status_code ~bundle:bundle () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/metrics.rs" ~name:"emit_fetch_final_metric" ~params:[("trigger", trigger); ("outcome", outcome); ("reason", reason); ("attempt_count", attempt_count); ("status_code", status_code); ("bundle", bundle)] ~literals:["trigger"; "outcome"; "reason"; "attempt_count"; "status_code"; "bundle_shape"] ~numbers:[] ~calls:["to_string"; "status_code_tag"; "emit_metric"; "bundle_shape_tag"]
+  Codex_provider_cloud_config_bundle_root_semantics.emit_fetch_final_metric_json ~trigger ~outcome ~reason ~attempt_count ~status_code ~bundle
 
 (* cloud-config/src/metrics.rs: fn emit_load_metric *)
 let emit_load_metric ~trigger:trigger ~outcome:outcome ~bundle:bundle () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/metrics.rs" ~name:"emit_load_metric" ~params:[("trigger", trigger); ("outcome", outcome); ("bundle", bundle)] ~literals:["trigger"; "outcome"; "bundle_shape"] ~numbers:[] ~calls:["emit_metric"; "to_string"; "bundle_shape_tag"]
+  Codex_provider_cloud_config_bundle_root_semantics.emit_load_metric_json ~trigger ~outcome ~bundle
 
 (* cloud-config/src/service.rs: const CLOUD_CONFIG_BUNDLE_TIMEOUT *)
 let cloud_config_bundle_timeout = 5L
@@ -432,23 +434,23 @@ type cloud_config_bundle_service = {
 
 (* cloud-config/src/service.rs: fn from_source *)
 let from_source ~source:source ~codex_home:codex_home ~timeout:timeout () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/service.rs" ~name:"from_source" ~params:[("source", source); ("codex_home", codex_home); ("timeout", timeout)] ~literals:["/"] ~numbers:[] ~calls:["resolve_path_against_base"; "cache_namespace"; "for_source"; "clone"; "new"; "default"]
+  Codex_provider_cloud_config_bundle_root_semantics.from_source_json ~source ~codex_home ~timeout
 
 (* cloud-config/src/service.rs: fn get_latest *)
 let get_latest  () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/service.rs" ~name:"get_latest" ~params:[] ~literals:[] ~numbers:[] ~calls:["get_latest_snapshot"]
+  Codex_provider_cloud_config_bundle_root_semantics.get_latest_json ()
 
 (* cloud-config/src/service.rs: fn get_latest_snapshot *)
 let get_latest_snapshot  () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/service.rs" ~name:"get_latest_snapshot" ~params:[] ~literals:[] ~numbers:[] ~calls:["latest_snapshot"; "lock"; "clone"]
+  Codex_provider_cloud_config_bundle_root_semantics.get_latest_snapshot_json ()
 
 (* cloud-config/src/service.rs: fn load_startup_bundle_with_timeout *)
 let load_startup_bundle_with_timeout  () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/service.rs" ~name:"load_startup_bundle_with_timeout" ~params:[] ~literals:["codex.cloud_config_bundle.fetch.duration_ms"; "Timed out waiting for cloud config bundle after {}s"; "startup"; "error"; "timed out waiting for cloud config bundle after {}s"; "Cloud config bundle load completed"; "success"; "Cloud config bundle load completed (none)"] ~numbers:[] ~calls:["start_global_timer"; "now"; "timeout"; "load_startup_bundle"; "inspect_err"; "as_secs"; "emit_load_metric"; "map_err"; "new"; "as_ref"; "elapsed"; "as_millis"]
+  Codex_provider_cloud_config_bundle_root_semantics.load_startup_bundle_with_timeout_json ()
 
 (* cloud-config/src/service.rs: fn refresh_cache_in_background *)
 let refresh_cache_in_background  () =
-  Codex_provider_surface_semantics.apply ~crate:"cloud-config" ~file:"cloud-config/src/service.rs" ~name:"refresh_cache_in_background" ~params:[] ~literals:["Timed out refreshing cloud config bundle cache from remote; keeping existing cache"; "refresh"; "error"; "timed out refreshing cloud config bundle"] ~numbers:[] ~calls:["get"; "lock"; "code"; "sleep"; "timeout"; "refresh_cache_once"; "emit_load_metric"; "publish_refresh_result"; "new"]
+  Codex_provider_cloud_config_bundle_root_semantics.refresh_cache_in_background_json ()
 
 (* connectors/src/app_info.rs: struct AppBranding *)
 type app_branding = {
@@ -474,7 +476,7 @@ type app_screenshot = {
 
 (* connectors/src/app_tool_policy.rs: fn apps_config_from_layer_stack *)
 let apps_config_from_layer_stack ~config_layer_stack:config_layer_stack () =
-  Codex_provider_surface_semantics.apply ~crate:"connectors" ~file:"connectors/src/app_tool_policy.rs" ~name:"apps_config_from_layer_stack" ~params:[("config_layer_stack", config_layer_stack)] ~literals:["apps"; "_default"; "enabled"] ~numbers:[] ~calls:["effective_config"; "apps_config_overlays"; "is_empty"; "default"; "for"; "merge_toml_values"; "get"; "and_then"; "as_table_mut"; "is_none"; "entry"; "or_insert"]
+  Codex_provider_connector_voice_runtime_root_semantics.apps_config_from_layer_stack_json ~config_layer_stack
 
 (* connectors/src/connector_runtime/catalog_persistence.rs: type AppsCatalogLoad *)
 type apps_catalog_load = Codex_json.t
@@ -485,11 +487,11 @@ type connector_runtime_payload = { connector_runtime_payload_call : string -> Co
 
 (* connectors/src/connector_runtime/mod.rs: fn shared_tool_list_meta *)
 let shared_tool_list_meta  () =
-  Codex_provider_surface_semantics.apply ~crate:"connectors" ~file:"connectors/src/connector_runtime/mod.rs" ~name:"shared_tool_list_meta" ~params:[] ~literals:[] ~numbers:[] ~calls:["as_ref"; "map"]
+  Codex_provider_connector_voice_runtime_root_semantics.shared_tool_list_meta_json ()
 
 (* connectors/src/connector_runtime/mod.rs: fn shared_tools *)
 let shared_tools  () =
-  Codex_provider_surface_semantics.apply ~crate:"connectors" ~file:"connectors/src/connector_runtime/mod.rs" ~name:"shared_tools" ~params:[] ~literals:[] ~numbers:[] ~calls:["clone"]
+  Codex_provider_connector_voice_runtime_root_semantics.shared_tools_json ()
 
 (* connectors/src/directory_cache.rs: struct ConnectorDirectoryCacheContext *)
 type connector_directory_cache_context = {
@@ -537,42 +539,42 @@ type connector_metadata_store = {
 
 (* connectors/src/snapshot.rs: fn from_plugin_capability_summaries *)
 let from_plugin_capability_summaries ~summaries:summaries () =
-  Codex_provider_surface_semantics.apply ~crate:"connectors" ~file:"connectors/src/snapshot.rs" ~name:"from_plugin_capability_summaries" ~params:[("summaries", summaries)] ~literals:[] ~numbers:[] ~calls:["from_plugin_sources"; "iter"; "map"; "new"]
+  Codex_provider_connector_voice_runtime_root_semantics.from_plugin_capability_summaries_json ~summaries
 
 (* connectors/src/snapshot.rs: fn disabled_connector_ids *)
 let disabled_connector_ids  () =
-  Codex_provider_surface_semantics.apply ~crate:"connectors" ~file:"connectors/src/snapshot.rs" ~name:"disabled_connector_ids" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_connector_voice_runtime_root_semantics.disabled_connector_ids_json ()
 
 (* connectors/src/snapshot.rs: fn plugin_display_names_for_connector_id *)
 let plugin_display_names_for_connector_id ~connector_id:connector_id () =
-  Codex_provider_surface_semantics.apply ~crate:"connectors" ~file:"connectors/src/snapshot.rs" ~name:"plugin_display_names_for_connector_id" ~params:[("connector_id", connector_id)] ~literals:[] ~numbers:[] ~calls:["get"; "map"; "unwrap_or_default"]
+  Codex_provider_connector_voice_runtime_root_semantics.plugin_display_names_for_connector_id_json ~connector_id
 
 (* realtime-webrtc/src/client.rs: fn begin_audio_controls *)
 let begin_audio_controls ~controls:controls () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/client.rs" ~name:"begin_audio_controls" ~params:[("controls", controls)] ~literals:["voice helper input unavailable"; "unexpected voice helper response"] ~numbers:[] ~calls:["writer_sender"; "try_send"; "encode_frame"; "map_err"; "now"; "timeout_at"; "next_response"]
+  Codex_provider_connector_voice_runtime_root_semantics.begin_audio_controls_json ~controls
 
 (* realtime-webrtc/src/protocol.rs: fn into_sdp *)
 let into_sdp  () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/protocol.rs" ~name:"into_sdp" ~params:[] ~literals:[] ~numbers:["0"] ~calls:[]
+  Codex_provider_connector_voice_runtime_root_semantics.into_sdp_json ()
 
 (* realtime-webrtc/src/session.rs: struct RealtimeWebrtcSessionHandle *)
 type realtime_webrtc_session_handle = Codex_json.t
 
 (* realtime-webrtc/src/session.rs: fn set_microphone_muted *)
 let set_microphone_muted ~muted:muted () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/session.rs" ~name:"set_microphone_muted" ~params:[("muted", muted)] ~literals:[] ~numbers:["0"] ~calls:["lock"; "unwrap_or_else"; "send"]
+  Codex_provider_connector_voice_runtime_root_semantics.set_microphone_muted_json ~muted
 
 (* realtime-webrtc/src/session.rs: fn set_speaker_suppressed *)
 let set_speaker_suppressed ~suppressed:suppressed () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/session.rs" ~name:"set_speaker_suppressed" ~params:[("suppressed", suppressed)] ~literals:[] ~numbers:["0"] ~calls:["lock"; "unwrap_or_else"; "send"]
+  Codex_provider_connector_voice_runtime_root_semantics.set_speaker_suppressed_json ~suppressed
 
 (* realtime-webrtc/src/session.rs: fn apply_answer_sdp_with_bootstrap *)
 let apply_answer_sdp_with_bootstrap ~answer:answer ~bootstrap:bootstrap () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/session.rs" ~name:"apply_answer_sdp_with_bootstrap" ~params:[("answer", answer); ("bootstrap", bootstrap)] ~literals:[] ~numbers:[] ~calls:["try_from"; "map_err"; "submit_answer"]
+  Codex_provider_connector_voice_runtime_root_semantics.apply_answer_sdp_with_bootstrap_json ~answer ~bootstrap
 
 (* realtime-webrtc/src/session.rs: fn take_microphone_peak *)
 let take_microphone_peak  () =
-  Codex_provider_surface_semantics.apply ~crate:"realtime-webrtc" ~file:"realtime-webrtc/src/session.rs" ~name:"take_microphone_peak" ~params:[] ~literals:[] ~numbers:["0"] ~calls:["swap"]
+  Codex_provider_connector_voice_runtime_root_semantics.take_microphone_peak_json ()
 
 (* voice-host/src/audio_track.rs: struct EncodedAudio *)
 type encoded_audio = {
@@ -591,11 +593,11 @@ type received_rtp = {
 
 (* voice-host/src/incoming.rs: fn rtp_registry *)
 let rtp_registry ~receive:receive () =
-  Codex_provider_surface_semantics.apply ~crate:"voice-host" ~file:"voice-host/src/incoming.rs" ~name:"rtp_registry" ~params:[("receive", receive)] ~literals:[] ~numbers:[] ~calls:["new"; "with"]
+  Codex_provider_connector_voice_runtime_root_semantics.rtp_registry_json ~receive
 
 (* voice-host/src/incoming.rs: fn into_registry *)
 let into_registry  () =
-  Codex_provider_surface_semantics.apply ~crate:"voice-host" ~file:"voice-host/src/incoming.rs" ~name:"into_registry" ~params:[] ~literals:[] ~numbers:[] ~calls:["rtp_registry"; "receive"]
+  Codex_provider_connector_voice_runtime_root_semantics.into_registry_json ()
 
 (* voice-host/src/playback.rs: struct PlaybackWriter *)
 type playback_writer = {
@@ -605,19 +607,19 @@ type playback_writer = {
 
 (* voice-host/src/playback.rs: fn fail_if_current *)
 let fail_if_current  () =
-  Codex_provider_surface_semantics.apply ~crate:"voice-host" ~file:"voice-host/src/playback.rs" ~name:"fail_if_current" ~params:[] ~literals:[] ~numbers:[] ~calls:["lock"; "unwrap_or_else"; "load"; "store"]
+  Codex_provider_connector_voice_runtime_root_semantics.fail_if_current_json ()
 
 (* voice-host/src/transport.rs: fn apply_answer_with_bootstrap *)
 let apply_answer_with_bootstrap ~sdp:sdp ~bootstrap:bootstrap () =
-  Codex_provider_surface_semantics.apply ~crate:"voice-host" ~file:"voice-host/src/transport.rs" ~name:"apply_answer_with_bootstrap" ~params:[("sdp", sdp); ("bootstrap", bootstrap)] ~literals:[] ~numbers:[] ~calls:["apply_answer"; "send_call_bootstrap"]
+  Codex_provider_connector_voice_runtime_root_semantics.apply_answer_with_bootstrap_json ~sdp ~bootstrap
 
 (* runtime-agent-instance/src/auth.rs: fn auth_owner *)
 let auth_owner  () =
-  Codex_provider_surface_semantics.apply ~crate:"runtime-agent-instance" ~file:"runtime-agent-instance/src/auth.rs" ~name:"auth_owner" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_connector_voice_runtime_root_semantics.auth_owner_json ()
 
 (* runtime-agent-instance/src/auth.rs: fn into_auth_provider *)
 let into_auth_provider ~mode:mode () =
-  Codex_provider_surface_semantics.apply ~crate:"runtime-agent-instance" ~file:"runtime-agent-instance/src/auth.rs" ~name:"into_auth_provider" ~params:[("mode", mode)] ~literals:[] ~numbers:[] ~calls:["new"]
+  Codex_provider_connector_voice_runtime_root_semantics.into_auth_provider_json ~mode
 
 (* runtime-agent-instance/src/binding.rs: struct RuntimeAuthBinding *)
 type runtime_auth_binding = {
@@ -629,11 +631,11 @@ type runtime_auth_binding = {
 
 (* runtime-agent-instance/src/binding.rs: fn uses_credentials *)
 let uses_credentials ~credentials:credentials () =
-  Codex_provider_surface_semantics.apply ~crate:"runtime-agent-instance" ~file:"runtime-agent-instance/src/binding.rs" ~name:"uses_credentials" ~params:[("credentials", credentials)] ~literals:[] ~numbers:[] ~calls:["ptr_eq"]
+  Codex_provider_connector_voice_runtime_root_semantics.uses_credentials_json ~credentials
 
 (* runtime-agent-instance/src/binding.rs: fn auth_with_selection *)
 let auth_with_selection ~selection:selection () =
-  Codex_provider_surface_semantics.apply ~crate:"runtime-agent-instance" ~file:"runtime-agent-instance/src/binding.rs" ~name:"auth_with_selection" ~params:[("selection", selection)] ~literals:[] ~numbers:[] ~calls:["select_auth"]
+  Codex_provider_connector_voice_runtime_root_semantics.auth_with_selection_json ~selection
 
 (* runtime-agent-instance/src/lib.rs: type RuntimeAuthSlot *)
 type runtime_auth_slot = Codex_json.t
@@ -646,11 +648,11 @@ type runtime_auth_manager = {
 
 (* runtime-agent-instance/src/manager.rs: fn for_chatgpt *)
 let for_chatgpt ~credentials:credentials ~installation_id:installation_id ~base_url:base_url ~metadata:metadata () =
-  Codex_provider_surface_semantics.apply ~crate:"runtime-agent-instance" ~file:"runtime-agent-instance/src/manager.rs" ~name:"for_chatgpt" ~params:[("credentials", credentials); ("installation_id", installation_id); ("base_url", base_url); ("metadata", metadata)] ~literals:[] ~numbers:[] ~calls:["from_registration"]
+  Codex_provider_connector_voice_runtime_root_semantics.for_chatgpt_json ~credentials ~installation_id ~base_url ~metadata
 
 (* runtime-agent-instance/src/manager.rs: fn for_codex_with_role *)
 let for_codex_with_role ~credentials:credentials ~chatgpt_base_url:chatgpt_base_url ~installation_id:installation_id ~role:role () =
-  Codex_provider_surface_semantics.apply ~crate:"runtime-agent-instance" ~file:"runtime-agent-instance/src/manager.rs" ~name:"for_codex_with_role" ~params:[("credentials", credentials); ("chatgpt_base_url", chatgpt_base_url); ("installation_id", installation_id); ("role", role)] ~literals:["codex"; "CARGO_PKG_VERSION"] ~numbers:[] ~calls:["for_chatgpt"; "to_owned"; "to_string"]
+  Codex_provider_connector_voice_runtime_root_semantics.for_codex_with_role_json ~credentials ~chatgpt_base_url ~installation_id ~role
 
 (* runtime-agent-instance/src/registration.rs: struct RuntimeRegistrationClient *)
 type runtime_registration_client = {
@@ -678,7 +680,7 @@ type codex_package_manifest = {
 
 (* install-context/src/lib.rs: fn matches_executable_stamp *)
 let matches_executable_stamp ~path:path () =
-  Codex_provider_surface_semantics.apply ~crate:"install-context" ~file:"install-context/src/lib.rs" ~name:"matches_executable_stamp" ~params:[("path", path)] ~literals:[] ~numbers:[] ~calls:["executable_stamp"]
+  Codex_provider_connector_voice_runtime_root_semantics.matches_executable_stamp_json ~path
 
 let codex_provider_surface_cloud_registry = [
   ("cloud-client", "cloud-client/src/discovery.rs", "enum", "ThreadSortKey", "thread_sort_key");

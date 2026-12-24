@@ -5550,6 +5550,434 @@ let () =
          in
          J.get_bool "ok" delegated = Some true));
 
+
+  check "cloud thread activation discovery fork ladders"
+    (let module T = P.Codex_provider_cloud_thread_client_root_semantics in
+     let err_variant j =
+       match J.get "error" j with
+       | Some e -> J.get_string "variant" e
+       | None -> None
+     in
+     err_variant (T.activate_json ~thread_id:(J.str "  "))
+     = Some "InvalidRequest"
+     && J.get_bool "ok" (T.activate_json ~thread_id:(J.str "t1")) = Some true
+     && err_variant
+          (T.activate_json
+             ~thread_id:
+               (J.obj
+                  [
+                    ("thread_id", J.str "t1");
+                    ( "mutate_error",
+                      J.obj
+                        [
+                          ("variant", J.str "OutcomeUnknown");
+                          ( "error",
+                            J.obj
+                              [
+                                ("variant", J.str "Rpc");
+                                ( "details",
+                                  J.obj
+                                    [
+                                      ("errorType", J.str "thread_archived");
+                                      ("threadId", J.str "t1");
+                                    ] );
+                              ] );
+                        ] );
+                  ]))
+        = Some "ThreadArchived"
+     && (let gone =
+           T.discover_thread_json
+             ~thread_id:
+               (J.obj
+                  [
+                    ("thread_id", J.str "t1");
+                    ( "read_error",
+                      J.obj
+                        [ ("variant", J.str "Rpc"); ("code", J.int 5) ] );
+                  ])
+         in
+         J.get_bool "ok" gone = Some true
+         && J.get "value" gone = Some J.Null)
+     && err_variant
+          (T.discover_thread_json
+             ~thread_id:
+               (J.obj
+                  [
+                    ("thread_id", J.str "t1");
+                    ("metadata", J.obj [ ("archived", J.bool false) ]);
+                  ]))
+        = Some "InvalidResponse"
+     && err_variant
+          (T.fork_thread_json ~thread_id:(J.str "t1")
+             ~last_turn_id:(J.str " "))
+        = Some "InvalidRequest"
+     && J.get_string "value"
+          (T.fork_thread_json ~thread_id:(J.str "t1") ~last_turn_id:J.Null)
+        = Some "t1-fork"
+     && T.codex_provider_cloud_thread_client_root_registry_count = 24);
+  check "cloud environments prewarm realtime transcript"
+    (let module T = P.Codex_provider_cloud_thread_client_root_semantics in
+     let entry id name scope_status =
+       J.obj
+         [
+           ( "environment",
+             J.obj [ ("id", J.str id); ("name", J.str name) ] );
+           ("version_revision", J.int 2);
+           ("latest_ready_version_id", J.str "v1");
+           ("status", J.str scope_status);
+         ]
+     in
+     let listed =
+       T.list_saved_environments_with
+         ~state:
+           (J.obj
+              [
+                ( "user_pages",
+                  J.arr
+                    [
+                      J.obj
+                        [
+                          ( "data",
+                            J.arr
+                              [
+                                entry "e1" "Mine" "ready";
+                                entry "asenvcfg_base" "Base" "ready";
+                              ] );
+                        ];
+                    ] );
+                ( "workspace_pages",
+                  J.arr
+                    [
+                      J.obj
+                        [
+                          ( "data",
+                            J.arr
+                              [
+                                entry "e1" "Shared dup" "ready";
+                                entry "e2" "Team" "pending";
+                              ] );
+                        ];
+                    ] );
+              ])
+     in
+     (match J.get "value" listed with
+     | Some (J.Arr [ first; second ]) ->
+         J.get_string "id" first = Some "e1"
+         && J.get_bool "workspace_shared" first = Some false
+         && J.get_string "id" second = Some "e2"
+         && J.get_bool "workspace_shared" second = Some true
+     | _ -> false)
+     && (match
+           J.get "error"
+             (T.read_environment_file_json ~environment_id:(J.str "..")
+                ~root:(J.str "r") ~path:(J.str "p") ~max_bytes:(J.int 10))
+         with
+        | Some e ->
+            J.get_string "variant" e = Some "FilePreviewUnavailable"
+        | None -> false)
+     && (let warm =
+           T.prewarm_thread_json ~model:J.Null ~model_provider:J.Null
+             ~environment:
+               (J.obj
+                  [ ("variant", J.str "Saved"); ("id", J.str "env-1") ])
+         in
+         J.get_bool "ok" warm = Some true
+         && (match J.get "request" warm with
+            | Some request ->
+                J.get "deferred_environment" request = Some (J.bool true)
+            | None -> false))
+     && (match
+           J.get "error"
+             (T.attach_realtime_json
+                ~refreshed:
+                  (J.obj
+                     [
+                       ("account_id", J.str "other");
+                       ( "client",
+                         J.obj [ ("bound_account_id", J.str "mine") ] );
+                     ]))
+         with
+        | Some e -> J.get_string "variant" e = Some "InvalidCredentials"
+        | None -> false)
+     && (let change =
+           T.inventory_change_with
+             ~event:
+               (J.obj
+                  [
+                    ("variant", J.str "Notification");
+                    ("tag", J.int 4);
+                    ("params", J.obj [ ("thread_id", J.str "t9") ]);
+                  ])
+         in
+         J.get_string "variant" change = Some "Archived"
+         && J.get_string "thread_id" change = Some "t9"));
+  check "cloud turn admission and feedback id validation"
+    (let module T = P.Codex_provider_cloud_thread_client_root_semantics in
+     let request mode input =
+       J.obj
+         [
+           ("thread_id", J.str "t1");
+           ("client_user_message_id", J.str "m1");
+           ("mode", J.str mode);
+           ("input", J.arr input);
+         ]
+     in
+     let text =
+       J.obj [ ("variant", J.str "Text"); ("text", J.str "hello") ]
+     in
+     J.get_bool "ok" (T.add_user_message_json ~request:(request "Steer" [ text ]))
+     = Some true
+     && (match
+           J.get "error"
+             (T.add_user_message_json
+                ~request:
+                  (J.obj
+                     [
+                       ("thread_id", J.str "t1");
+                       ("client_user_message_id", J.str "m1");
+                       ("mode", J.str "Queue");
+                       ("model", J.str "gpt-5");
+                       ("input", J.arr [ text ]);
+                     ]))
+         with
+        | Some e -> J.get_string "variant" e = Some "InvalidRequest"
+        | None -> false)
+     && (match
+           J.get "error"
+             (T.add_user_message_json
+                ~request:
+                  (request "Steer"
+                     [
+                       J.obj
+                         [
+                           ("variant", J.str "Image");
+                           ( "image",
+                             J.obj
+                               [
+                                 ("variant", J.str "Url");
+                                 ("value", J.str "https://x/y.png");
+                               ] );
+                         ];
+                     ]))
+         with
+        | Some e -> J.get_string "variant" e = Some "InvalidRequest"
+        | None -> false)
+     && (match
+           J.get "error"
+             (T.upload_feedback_with_history_json ~thread_id:(J.str "t1")
+                ~classification:(J.str "bug") ~reason:J.Null)
+         with
+        | None -> true
+        | Some _ -> false)
+     && (match
+           J.get "error"
+             (T.upload_feedback_with_history_json
+                ~thread_id:
+                  (J.obj
+                     [
+                       ("thread_id", J.str "t1");
+                       ("sentry_event_id", J.str "not-hex");
+                     ])
+                ~classification:(J.str "bug") ~reason:J.Null)
+         with
+        | Some e -> J.get_string "variant" e = Some "OutcomeUnknown"
+        | None -> false));
+  check "cloud config discovery loader selection and sign-in"
+    (let module T = P.Codex_provider_cloud_config_bundle_root_semantics in
+     T.account_check_base_url_json
+       ~layers:
+         (J.obj
+            [
+              ( "requirements",
+                J.obj
+                  [
+                    ( "chatgpt_base_url",
+                      J.obj [ ("value", J.str "https://req.example/") ] );
+                  ] );
+            ])
+       ~fedramp:(J.bool true)
+     = J.str "https://req.example/"
+     && T.account_check_base_url_json ~layers:(J.obj [])
+          ~fedramp:(J.bool true)
+        = J.str "https://gov.chatgpt.com/backend-api/"
+     && (let loader =
+           T.managed_config_bundle_loader_json ~auth_manager:J.Null
+             ~chatgpt_base_url:J.Null ~codex_home:(J.str "/home/x")
+             ~factory:J.Null
+             ~requirements:
+               (J.obj [ ("config_server", J.obj [ ("url", J.str "u") ]) ])
+             ~previous:J.Null
+         in
+         J.get_string "source" loader = Some "config_server")
+     && (match
+           J.get "error"
+             (T.sign_in_json ~manager:(J.obj []) ~attempt:J.Null
+                ~method_:(J.obj [ ("variant", J.str "DeviceCode") ]))
+         with
+        | Some e ->
+            J.get_string "message" e
+            = Some
+                "Device sign-in requires \
+                 config_server.oauth.device_authorization_url"
+        | None -> false)
+     && (match
+           J.get "error"
+             (T.anonymous_config_server_bundle_loader_json
+                ~config:
+                  (J.obj [ ("oauth", J.obj [ ("client_id", J.str "c") ]) ])
+                ~codex_home:(J.str "/home/x") ~routes:J.Null)
+         with
+        | Some e ->
+            J.get_string "message" e
+            = Some
+                "Git cannot verify Codex workspace policy using a \
+                 protected login"
+        | None -> false)
+     && T.codex_provider_cloud_config_bundle_root_registry_count = 31);
+  check "cloud config cache hmac metrics startup refresh"
+    (let module T = P.Codex_provider_cloud_config_bundle_root_semantics in
+     let signature =
+       T.sign_cache_payload_json ~payload_bytes:(J.str "payload")
+     in
+     T.verify_cache_signature_json ~payload_bytes:(J.str "payload")
+       ~signature
+     = J.bool true
+     && T.verify_cache_signature_json ~payload_bytes:(J.str "tampered")
+          ~signature
+        = J.bool false
+     && T.verify_cache_signature_json ~payload_bytes:(J.str "payload")
+          ~signature:(J.str "!!!not-base64!!!")
+        = J.bool false
+     && (let metric =
+           T.emit_fetch_final_metric_json ~trigger:(J.str "startup")
+             ~outcome:(J.str "success") ~reason:(J.str "ok")
+             ~attempt_count:(J.int 2) ~status_code:J.Null
+             ~bundle:
+               (J.obj
+                  [
+                    ( "config_toml",
+                      J.obj
+                        [ ("enterprise_managed", J.arr [ J.obj [] ]) ] );
+                    ( "requirements_toml",
+                      J.obj [ ("enterprise_managed", J.arr []) ] );
+                  ])
+         in
+         J.get_string "metric" metric
+         = Some "codex.cloud_config_bundle.fetch_final"
+         && (match J.get "tags" metric with
+            | Some tags ->
+                J.get_string "bundle_shape" tags
+                = Some "enterprise_config"
+                && J.get_string "status_code" tags = Some "none"
+            | None -> false))
+     && (let timed_out =
+           T.load_startup_bundle_with_timeout_with
+             ~state:(J.obj [ ("timeout", J.bool true) ])
+         in
+         match J.get "error" timed_out with
+         | Some e ->
+             J.get_string "code" e = Some "Timeout"
+             && J.get_string "message" e
+                = Some
+                    "timed out waiting for cloud config bundle after 20s"
+         | None -> false)
+     && (let trace =
+           T.refresh_cache_in_background_with
+             ~state:
+               (J.obj
+                  [
+                    ( "rounds",
+                      J.arr
+                        [
+                          J.obj
+                            [
+                              ("latest_error_code", J.str "Timeout");
+                              ("refresh", J.str "timeout");
+                            ];
+                          J.obj [ ("refresh", J.str "stop") ];
+                        ] );
+                  ])
+         in
+         match J.get "rounds" trace with
+         | Some (J.Arr [ first; second ]) ->
+             J.get_int "sleep_secs" first = Some 5
+             && J.get_int "sleep_secs" second = Some 900
+         | _ -> false));
+  check "connector voice runtime install semantics and delegation"
+    (let module T = P.Codex_provider_connector_voice_runtime_root_semantics in
+     let source =
+       T.from_connector_ids_json ~plugin_id:(J.str "p1")
+         ~plugin_display_name:(J.str "Plugin One")
+         ~connector_ids:
+           (J.arr [ J.str " c1 "; J.str ""; J.str " c1 "; J.str "c2" ])
+     in
+     (match J.get "connector_ids" source with
+     | Some (J.Arr ids) -> List.length ids = 2
+     | _ -> false)
+     && (let snapshot =
+           T.from_plugin_capability_summaries_json
+             ~summaries:
+               (J.arr
+                  [
+                    J.obj
+                      [
+                        ("config_name", J.str "p1");
+                        ("display_name", J.str "Zeta");
+                        ("app_connector_ids", J.arr [ J.str "c1" ]);
+                      ];
+                    J.obj
+                      [
+                        ("config_name", J.str "p2");
+                        ("display_name", J.str "Alpha");
+                        ("app_connector_ids", J.arr [ J.str "c1" ]);
+                      ];
+                  ])
+         in
+         match J.get "plugin_display_names_by_connector_id" snapshot with
+         | Some by_id -> (
+             match J.get "c1" by_id with
+             | Some (J.Arr [ J.Str "Alpha"; J.Str "Zeta" ]) -> true
+             | _ -> false)
+         | None -> false)
+     && (match
+           J.get "error"
+             (T.begin_audio_controls_json
+                ~controls:
+                  (J.obj
+                     [
+                       ("microphone_muted", J.bool true);
+                       ("send_error", J.bool true);
+                     ]))
+         with
+        | Some e ->
+            J.get_string "message" e
+            = Some "voice helper input unavailable"
+        | None -> false)
+     && (match
+           J.get "error"
+             (T.apply_answer_sdp_with_bootstrap_json ~answer:(J.str "")
+                ~bootstrap:J.Null)
+         with
+        | Some e -> J.get_string "variant" e = Some "Failed"
+        | None -> false)
+     && T.matches_executable_stamp_json ~path:(J.obj []) = J.Null
+     && T.codex_provider_connector_voice_runtime_root_registry_count = 33
+     && (let delegated =
+           P.Codex_provider_surface_cloud.discover_thread
+             ~thread_id:(J.str "t1") ()
+         in
+         J.get_bool "ok" delegated = Some true)
+     && (let delegated =
+           P.Codex_provider_census_cloud.verify_cache_signature
+             ~payload_bytes:(J.str "payload")
+             ~signature:
+               (P.Codex_provider_cloud_config_bundle_root_semantics
+                .sign_cache_payload_json ~payload_bytes:(J.str "payload"))
+             ()
+         in
+         delegated = J.bool true));
+
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

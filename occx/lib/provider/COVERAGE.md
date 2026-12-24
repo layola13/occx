@@ -4811,3 +4811,101 @@ from Codex_http_client, originator from Codex_auth, ring buffer
 + request-tag snapshot + attachment content type from
 Codex_sentry_feedback; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 11: cloud thread client + cloud-config bundle + connector/voice/runtime root supply (2026-12-24)
+
+Semantic deepening: three new modules (semantic names, each
+<=2000 lines: codex_provider_cloud_thread_client_root_semantics
+2,000, codex_provider_cloud_config_bundle_root_semantics 1,191,
+codex_provider_connector_voice_runtime_root_semantics 902)
+transcribe the cloud-client / cloud-config / connectors /
+realtime-webrtc / voice-host / runtime-agent-instance /
+install-context shallow surface the generic engine only pinned
+in codex_provider_surface_cloud and
+codex_provider_census_cloud, 88 registry entries (64 + 24;
+24 + 31 + 33 by module).  Cloud thread client: activate
+(trim-empty InvalidRequest, UpdateConfig exclude_turns,
+classify_archive_error ThreadArchived arm, decode/from_settings
+OutcomeUnknown, id match), from_settings full ladder
+(required/nonempty, collaboration mode 1/2, approval
+simple/granular, reviewer, sandbox arms, nullable service_tier,
+profile id), discover_thread (Rpc 5|7 Ok-none, archived/
+discoverable exact pair, unread), move/archive/unarchive/
+read+set name, fork acknowledgement filter (forked_from,
+non-ephemeral, listing_scope absent|1, fresh id) with
+deferred_executor config, environment catalog (scope order,
+page filter revision>1/ready-id/status/default-id/name,
+cursor-repeat failure, id dedupe, 10s timeout) and file
+preview gates (id ./.. rejection, v1 path, sku header, 30s,
+too-large split), list_turns request shape, feedback upload
+(include_logs, consent v1, 32-hex Sentry id), prewarm
+(saved/project/default managed arms, deferred_environment,
+plugins_mcp codex, effort config, tag-31 turns prefix),
+attach_realtime (account-header equality, ws/wss loopback
+split, subprotocol, 64MiB, 150s timeouts, Date-header gate,
+initialize/initialized exchange), estimated server time,
+transcript inventory tags (2/3/4/6/10/19/21/23) and status
+parse, add_user_message validation (Queue override ban,
+substantive-input, text-element ranges, data-URL/file-id image
+arms, mention rejection), wire construction (skill_file_%03d
+Untrusted=1, detail codes, nullable service_tier, mode codes,
+shared access 1), attachment size gate 4MiB-256KiB, admission
+decode (Duplicate/Started/Steered/Queued ladders),
+interrupt_turn.  Cloud-config bundle: discovery URL selection
+(requirements wins, managed-route suppression, packaged/
+enterprise layer skip), policy base URL FedRAMP/default,
+config-bundle URL styles (/wham vs /api/codex vs config-server
+/codex), policy factory endpoint restriction, auth_failure
+Fatal/Auth shape, fetch_bundle error classification
+(Policy/Unauthorized verbatim/Retryable) and response
+flattening, every loader constructor arm (ChatGPT vs
+config-server selection, storage, without-cache getter,
+managed-for-service refresh spawn + EMA snapshots, anonymous
+protected-login verbatim rejection, ensure/login step order),
+sign_in browser/device-code ladder with verbatim errors,
+signed cache (payload bytes, HMAC-SHA256 sign/verify over the
+embedded key copied 1:1 in code only, base64 standard,
+publish-if-current), validate_bundle verbatim messages,
+metric names/tags (status none, bundle_shape sorted join),
+service from_source (namespace cache path, absolute home),
+latest/snapshot, startup timeout ladder (verbatim log/error
+messages, load metric arms), background refresh loop
+(900s/5s-after-timeout intervals, stop on Ok(false), refresh
+timeout publish).  Connectors/voice/runtime: apps config
+overlays (reverse plugin order, _default strip/inheritance,
+merge order, preapproval Approve->Auto), runtime snapshot
+sharing arms, disk-cache pinned snapshot shape, directory
+in-memory/disk promotion, fresh-record expiry/tool gate,
+snapshot construction (trim/dedupe ids, display-name
+provenance sort/dedupe, disabled set), audio-controls
+enqueue/ack ladder (5s deadline, verbatim errors), muted/
+suppressed cell + saturation termination, SDP 64KiB gate,
+peak swap, RTP registry jitter-buffer slot, playback epoch
+gate, answer-bootstrap Ready-only send, runtime auth
+owner/provider/selection/registration shapes (harness codex),
+executable stamp Option equality.  All 88 surface_cloud /
+census_cloud generic functions now delegate here instead of
+the generic engine; both files carry zero generic-engine
+bodies.  Missing remains 0: no registry entry was removed or
+renamed, counts unchanged (64 / 24 delegations).
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider11 (provider
+selftest target, separate build dir because parallel tracks
+held the shared _build lock) passes; codex_provider_selftest
+266 checks pass (6 new cloud-thread / environments-prewarm /
+turn-admission / cloud-config loader / cache-metrics-refresh /
+connector-voice-runtime checks).  Remaining shallow surface:
+226 registered functions in the other surface/census files
+still run through the generic engine as computed plans
+(otel 46, api 42, surface_login 35, plugin 33,
+census_media_plugin 33, census_api 26, surface_backend 11);
+struct/enum field types remain Codex_json.t at the JSON
+boundary; live effects (RPC/HTTP sends, socket dials, spawns,
+sleeps, disk writes, channel sends) remain decisions over
+supplied state, and credential values cross the JSON boundary
+by presence/shape only (account-id header compared, never
+echoed; embedded cache key in code only).  Overlap registered
+only: HMAC-SHA256 reused from Codex_age, TOML merge shape
+mirrors config merge semantics; nothing replaced.  ococ
+overlap unchanged.

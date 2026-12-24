@@ -121,6 +121,9 @@
   codex_provider_surface_backend
   codex_provider_surface_telemetry
   codex_provider_surface_otel
+  codex_provider_cloud_thread_client_root_semantics
+  codex_provider_cloud_config_bundle_root_semantics
+  codex_provider_connector_voice_runtime_root_semantics
   codex_provider_surface_cloud
   codex_provider_surface_plugin
   codex_provider_census_login
