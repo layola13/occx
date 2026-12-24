@@ -365,6 +365,36 @@ let thread_response_tail session (thread : thread_state) =
     ("reasoningEffort", J.Null);
   ]
 
+(* UserInput::Text serializes text_elements (snake_case wire,
+   default []) in ThreadItem userMessage content; client input
+   may omit it or send textElements. *)
+let normalize_user_input = function
+  | J.Array items ->
+      J.Array
+        (List.map
+           (fun item ->
+             match item with
+             | J.Object fields
+               when J.string_field "type" item = Some "text" ->
+                 let elements =
+                   match J.find "text_elements" item with
+                   | Some _ as found -> found
+                   | None -> J.find "textElements" item
+                 in
+                 J.Object
+                   (List.filter
+                      (fun (key, _) ->
+                        key <> "text_elements"
+                        && key <> "textElements")
+                      fields
+                   @ [
+                       ( "text_elements",
+                         Option.value elements ~default:(J.Array []) );
+                     ])
+             | other -> other)
+           items)
+  | other -> other
+
 let originator_of_session session =
   match session.initialized with
   | Some parsed -> Some parsed.P.client_info.P.name
@@ -469,6 +499,39 @@ let handle_thread_resume session id params =
                     p.P.thread_id));
           ]
       | Some thread ->
+          (* overrides restore only on a fresh load; resuming a
+             running thread keeps its live snapshot
+             (thread_resume_running isolated) *)
+          let was_loaded = thread.Store.loaded in
+          if not was_loaded then begin
+            let raw =
+              match params with Some json -> json | None -> J.Object []
+            in
+            (match J.string_field "model" raw with
+            | Some model -> thread.Store.model <- Some model
+            | None -> ());
+            (match J.string_field "modelProvider" raw with
+            | Some provider -> thread.Store.model_provider <- provider
+            | None -> ());
+            (match J.string_field "cwd" raw with
+            | Some cwd -> thread.Store.cwd <- cwd
+            | None -> ());
+            (match J.find "approvalPolicy" raw with
+            | Some (J.String _ as policy) ->
+                thread.Store.approval_policy <- policy
+            | Some (J.Object _ as policy) ->
+                thread.Store.approval_policy <- policy
+            | _ -> ());
+            (match J.string_field "approvalsReviewer" raw with
+            | Some reviewer ->
+                thread.Store.approvals_reviewer <- reviewer
+            | None -> ());
+            match J.string_field "sandbox" raw with
+            | Some mode ->
+                thread.Store.sandbox_policy <-
+                  Store.sandbox_policy_of_mode mode
+            | None -> ()
+          end;
           thread.Store.loaded <- true;
           let include_turns = not p.P.exclude_turns in
           let result =
@@ -560,7 +623,40 @@ let handle_thread_resume session id params =
                     ("details", J.Null);
                   ])
            else [])
-          @ [ respond id result ])
+          @ [ respond id result ]
+          (* restored-usage replay + goal snapshot follow the
+             response (send_thread_token_usage_update_to_
+             connection, emit_resume_goal_snapshot);
+             excludeTurns is the cheap path and skips usage *)
+          @ (if include_turns then
+               match
+                 ( thread.Store.last_token_usage,
+                   List.rev thread.Store.turns )
+               with
+               | Some usage, last :: _ ->
+                   server_notification session
+                     "thread/tokenUsage/updated"
+                     (J.Object
+                        [
+                          ("threadId", J.String thread.Store.id);
+                          ("turnId", J.String last.Store.id);
+                          ("tokenUsage", usage);
+                        ])
+               | _ -> []
+             else [])
+          @ (match thread.Store.goal with
+            | Some goal ->
+                server_notification session "thread/goal/updated"
+                  (J.Object
+                     [
+                       ("threadId", J.String thread.Store.id);
+                       ("turnId", J.Null);
+                       ("goal", Store.goal_json thread.Store.id goal);
+                     ])
+            | None ->
+                server_notification session "thread/goal/cleared"
+                  (J.Object
+                     [ ("threadId", J.String thread.Store.id) ])))
 
 (* Item lifecycle notifications (v2/item.rs
    ItemStarted/CompletedNotification { item, threadId, turnId,
@@ -613,7 +709,7 @@ let handle_turn_start session id params =
           [
             respond_error id
               (R.invalid_request
-                 (Printf.sprintf "thread not loaded: %s" p.P.thread_id));
+                 (Printf.sprintf "thread not found: %s" p.P.thread_id));
           ]
       | Some thread ->
           let input_json =
@@ -646,7 +742,7 @@ let handle_turn_start session id params =
                 ("type", J.String "userMessage");
                 ("id", J.String (fresh_id session "item"));
                 ("clientId", J.opt_string client_turn_id);
-                ("content", input_json);
+                ("content", normalize_user_input input_json);
               ]
           in
           turn.Store.items <- turn.Store.items @ [ user_item ];
@@ -749,6 +845,7 @@ let handle_turn_start session id params =
                 if wire = "thread/tokenUsage/updated" then
                   match J.find "tokenUsage" payload with
                   | Some usage -> (
+                      thread.Store.last_token_usage <- Some usage;
                       match J.find "total" usage with
                       | Some total -> (
                           match J.find "totalTokens" total with
@@ -760,6 +857,24 @@ let handle_turn_start session id params =
                       | None -> ())
                   | None -> ())
               result.Store.trailing_notifications;
+            (* goal progress accounting: tokensUsed tracks the
+               thread total, timeUsedSeconds accrues turn wall
+               time while the goal is active *)
+            (match thread.Store.goal with
+            | Some goal when goal.Store.status = "active" ->
+                thread.Store.goal <-
+                  Some
+                    {
+                      goal with
+                      Store.tokens_used = thread.Store.tokens_used;
+                      time_used_seconds =
+                        goal.Store.time_used_seconds
+                        + Option.value turn.Store.duration_ms
+                            ~default:0
+                          / 1000;
+                      updated_at = Store.now_seconds ();
+                    }
+            | _ -> ());
             ignore
               (Store.persist_thread
                  ~codex_home:session.config.codex_home
@@ -847,6 +962,18 @@ let handle_turn_start session id params =
                 @ item_event session p.P.thread_id turn.Store.id
                     "item/completed" item
                 @ trailing_messages
+                @ (match thread.Store.goal with
+                  | Some goal when goal.Store.status = "active" ->
+                      server_notification session
+                        "thread/goal/updated"
+                        (J.Object
+                           [
+                             ("threadId", J.String p.P.thread_id);
+                             ("turnId", J.String turn.Store.id);
+                             ( "goal",
+                               Store.goal_json p.P.thread_id goal );
+                           ])
+                  | _ -> [])
                 @ server_notification session "thread/readState/changed"
                     (J.Object
                        [
@@ -889,7 +1016,7 @@ let handle_turn_steer session id params =
                     ("type", J.String "userMessage");
                     ("id", J.String (fresh_id session "item"));
                     ("clientId", J.Null);
-                    ("content", input_json);
+                    ("content", normalize_user_input input_json);
                   ]
               in
               (match Store.find_turn thread active with
@@ -918,7 +1045,7 @@ let handle_turn_steer session id params =
           [
             respond_error id
               (R.invalid_request
-                 (Printf.sprintf "thread not loaded: %s" p.P.thread_id));
+                 (Printf.sprintf "thread not found: %s" p.P.thread_id));
           ])
 
 let handle_turn_interrupt session id params =
@@ -978,7 +1105,7 @@ let handle_turn_interrupt session id params =
           [
             respond_error id
               (R.invalid_request
-                 (Printf.sprintf "thread not loaded: %s" p.P.thread_id));
+                 (Printf.sprintf "thread not found: %s" p.P.thread_id));
           ])
 
 let handle_model_list session id params =
@@ -1379,6 +1506,42 @@ let default_entry_options =
    errors are fatal here, matching upstream config-load
    semantics; required-server connect failures likewise. *)
 let make_session (options : entry_options) : (session, string) result =
+  (* session defaults resolve from config.toml when the
+     integrator left them at the built-in defaults
+     (approval_policy/approvals_reviewer/sandbox_mode are
+     config keys; thread/start overrides still win) *)
+  let user_config =
+    match
+      Codex_appserver_config_origins.load_user_layer
+        ~codex_home:options.codex_home
+    with
+    | Some layer -> layer.Codex_appserver_config_origins.value
+    | None -> J.Object []
+  in
+  let approval_policy =
+    if options.approval_policy <> "on-request" then
+      options.approval_policy
+    else
+      Option.value
+        (J.string_field "approval_policy" user_config)
+        ~default:options.approval_policy
+  in
+  let approvals_reviewer =
+    if options.approvals_reviewer <> "user" then
+      options.approvals_reviewer
+    else
+      Option.value
+        (J.string_field "approvals_reviewer" user_config)
+        ~default:options.approvals_reviewer
+  in
+  let sandbox_policy =
+    if options.sandbox_policy <> Store.default_sandbox_policy then
+      options.sandbox_policy
+    else
+      match J.string_field "sandbox_mode" user_config with
+      | Some mode -> Store.sandbox_policy_of_mode mode
+      | None -> options.sandbox_policy
+  in
   let session =
     create_session
       {
@@ -1390,9 +1553,9 @@ let make_session (options : entry_options) : (session, string) result =
         default_model_provider = options.default_model_provider;
         resolved_config = options.resolved_config;
         model_catalog = options.model_catalog;
-        approval_policy = options.approval_policy;
-        approvals_reviewer = options.approvals_reviewer;
-        sandbox_policy = options.sandbox_policy;
+        approval_policy;
+        approvals_reviewer;
+        sandbox_policy;
       }
   in
   match set_mcp_servers session options.mcp_servers with

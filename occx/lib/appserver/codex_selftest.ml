@@ -1027,5 +1027,57 @@ for line in sys.stdin:
           (Filename.concat test_home
              "skills/.system/imagegen/SKILL.md"));
 
+  (* differential fix round 5: schema descriptions + typed
+     notification payloads, daemon pid backend paths/settings *)
+  check "schema descriptions and formats emitted"
+    (let path =
+       Filename.concat schema_dir "v2/AppsListParams.json"
+     in
+     Sys.file_exists path
+     &&
+     let ic = open_in_bin path in
+     let text = really_input_string ic (in_channel_length ic) in
+     close_in ic;
+     let contains needle =
+       let rec go i =
+         i + String.length needle <= String.length text
+         && (String.sub text i (String.length needle) = needle
+             || go (i + 1))
+       in
+       go 0
+     in
+     contains "\"description\""
+     && contains "\"format\": \"uint32\""
+     && contains "\"minimum\": 0.0");
+  check "schema notification payload typed"
+    (let path =
+       Filename.concat schema_dir
+         "v2/ThreadStartedNotification.json"
+     in
+     Sys.file_exists path
+     &&
+     let ic = open_in_bin path in
+     let text = really_input_string ic (in_channel_length ic) in
+     close_in ic;
+     let needle = "#/definitions/Thread" in
+     let rec go i =
+       i + String.length needle <= String.length text
+       && (String.sub text i (String.length needle) = needle
+           || go (i + 1))
+     in
+     go 0);
+  check "daemon pid record path in state dir"
+    (Daemon_driver.pid_file_path ~codex_home:test_home
+     = Filename.concat
+         (Filename.concat test_home "app-server-daemon")
+         "daemon.pid");
+  check "daemon settings defaults"
+    (match Daemon_driver.load_settings ~codex_home:test_home with
+     | Ok settings ->
+         settings.Codex_appserver.Codex_appserver_daemon_pid_backend
+         .update_interval_minutes
+         > 0
+     | Error _ -> false);
+
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

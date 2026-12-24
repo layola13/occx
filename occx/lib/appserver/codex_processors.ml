@@ -1098,6 +1098,57 @@ let dispatch ctx id wire raw_params =
   match wire with
   (* --- thread lifecycle (thread_processor/thread_lifecycle) --- *)
   | "thread/fork" ->
+      (* prediction guards precede thread lookup
+         (thread_fork_inner head, verbatim wordings) *)
+      let prediction =
+        bool_field params "experimentalPredictionMode" = Some true
+      in
+      let has_config_overrides =
+        List.exists
+          (fun key ->
+            match J.find key params with
+            | Some J.Null | None -> false
+            | Some _ -> true)
+          [
+            "useSearchMcp";
+            "model";
+            "modelProvider";
+            "serviceTier";
+            "cwd";
+            "runtimeWorkspaceRoots";
+            "approvalPolicy";
+            "approvalsReviewer";
+            "sandbox";
+            "permissions";
+            "baseInstructions";
+            "developerInstructions";
+          ]
+        ||
+        match J.find "config" params with
+        | Some (J.Object fields) ->
+            List.exists
+              (fun (key, _) -> key <> "thread_unload_delay_secs")
+              fields
+        | _ -> false
+      in
+      if
+        bool_field params "experimentalDisablePredictionMcp"
+        = Some true
+        && not prediction
+      then
+        invalid id
+          "`experimentalDisablePredictionMcp` requires \
+           `experimentalPredictionMode: true`"
+      else if prediction && has_config_overrides then
+        invalid id
+          "`experimentalPredictionMode` cannot be combined with \
+           configuration overrides"
+      else if
+        prediction && bool_field params "ephemeral" <> Some true
+      then
+        invalid id
+          "`experimentalPredictionMode` requires `ephemeral: true`"
+      else
       with_thread_missing ctx id params
         (fun thread_id ->
           Printf.sprintf "no rollout found for thread id %s" thread_id)
@@ -1138,14 +1189,35 @@ let dispatch ctx id wire raw_params =
           then
             invalid id "attachToSource requires a paginated parent"
           else
+          (* config overrides land on the fork's resolved
+             settings (thread_fork_inner override mapping);
+             absent fields inherit the source snapshot *)
           let fork =
-            Store.create_thread ctx.store ~model:thread.Store.model
-              ~model_provider:thread.Store.model_provider
-              ~cwd:thread.Store.cwd ~ephemeral:fork_ephemeral
+            Store.create_thread ctx.store
+              ~model:
+                (match str_field params "model" with
+                | Some _ as model -> model
+                | None -> thread.Store.model)
+              ~model_provider:
+                (Option.value (str_field params "modelProvider")
+                   ~default:thread.Store.model_provider)
+              ~cwd:
+                (Option.value (str_field params "cwd")
+                   ~default:thread.Store.cwd)
+              ~ephemeral:fork_ephemeral
               ~forked_from_id:thread.Store.id
-              ~approval_policy:thread.Store.approval_policy
-              ~approvals_reviewer:thread.Store.approvals_reviewer
-              ~sandbox_policy:thread.Store.sandbox_policy
+              ~approval_policy:
+                (match J.find "approvalPolicy" params with
+                | Some (J.String _ as policy) -> policy
+                | Some (J.Object _ as policy) -> policy
+                | _ -> thread.Store.approval_policy)
+              ~approvals_reviewer:
+                (Option.value (str_field params "approvalsReviewer")
+                   ~default:thread.Store.approvals_reviewer)
+              ~sandbox_policy:
+                (match str_field params "sandbox" with
+                | Some mode -> Store.sandbox_policy_of_mode mode
+                | None -> thread.Store.sandbox_policy)
               ~history_mode:thread.Store.history_mode
               ?originator:thread.Store.originator ()
           in
@@ -1160,14 +1232,29 @@ let dispatch ctx id wire raw_params =
           (* fork preview starts empty (new thread summary);
              name carries over *)
           fork.Store.name <- thread.Store.name;
+          (* goal snapshot inherits only on deferGoalContinuation
+             (thread_fork_goal inherit_thread_goal_snapshot:
+             verbatim copy retargeted at the fork) *)
+          let inherited_goal =
+            if
+              bool_field params "deferGoalContinuation" = Some true
+              && not fork_ephemeral
+            then begin
+              fork.Store.goal <- thread.Store.goal;
+              thread.Store.goal <> None
+            end
+            else false
+          in
           fork.Store.rollout_path <-
             Store.rollout_path_for ~codex_home:ctx.codex_home fork;
-          ignore
-            (Store.persist_thread ~codex_home:ctx.codex_home
-               ~cli_version:ctx.cli_version
-               ~originator:
-                 (Option.value ctx.originator ~default:"codex_cli_rs")
-               fork);
+          if not fork_ephemeral then
+            ignore
+              (Store.persist_thread ~codex_home:ctx.codex_home
+                 ~cli_version:ctx.cli_version
+                 ~originator:
+                   (Option.value ctx.originator
+                      ~default:"codex_cli_rs")
+                 fork);
           (* paginated full-history deprecation precedes the
              response; response precedes thread/started *)
           (if
@@ -1210,59 +1297,206 @@ let dispatch ctx id wire raw_params =
                     ("reasoningEffort", J.Null);
                     ("multiAgentMode", J.String "explicitRequestOnly");
                   ]))
-          @ ctx.notify "thread/started"
-              (J.Object [ ("thread", thread_json ctx fork) ]))
+          (* thread/started follows the response unless the fork
+             attaches to its source; prediction forks are
+             internal and announce nothing.  An inherited goal
+             snapshot follows thread/started. *)
+          @ (if
+               prediction
+               || bool_field params "attachToSource" = Some true
+             then []
+             else
+               ctx.notify "thread/started"
+                 (J.Object [ ("thread", thread_json ctx fork) ]))
+          @ (if inherited_goal then
+               match fork.Store.goal with
+               | Some goal ->
+                   ctx.notify "thread/goal/updated"
+                     (J.Object
+                        [
+                          ("threadId", J.String fork.Store.id);
+                          ("turnId", J.Null);
+                          ( "goal",
+                            Store.goal_json fork.Store.id goal );
+                        ])
+               | None -> []
+             else []))
   | "thread/archive" ->
       with_thread_missing ctx id params
         (fun thread_id ->
           Printf.sprintf "no rollout found for thread id %s" thread_id)
         (fun thread ->
-          (* materialize before archiving, then move the rollout
-             under archived_sessions/; response precedes the
-             thread/archived notification *)
-          ignore
-            (Store.persist_thread ~codex_home:ctx.codex_home
-               ~cli_version:ctx.cli_version
-               ~originator:
-                 (Option.value ctx.originator ~default:"codex_cli_rs")
-               thread);
-          thread.Store.archived <- true;
-          thread.Store.loaded <- false;
-          Store.move_rollout ~codex_home:ctx.codex_home thread
-            ~archived:true;
-          (* prepare_thread_for_archive unloads the thread:
-             thread/status/changed (notLoaded) precedes the
-             response, thread/archived follows it *)
-          ctx.notify "thread/status/changed"
-            (J.Object
-               [
-                 ("threadId", J.String thread.Store.id);
-                 ("status", Store.thread_status_json thread);
-               ])
-          @ empty id
-          @ ctx.notify "thread/archived"
-              (J.Object [ ("threadId", J.String thread.Store.id) ]))
+          (* read_thread(include_archived=false) on the root: an
+             already-archived root is "no rollout found" *)
+          if thread.Store.archived then
+            invalid id
+              (Printf.sprintf "no rollout found for thread id %s"
+                 thread.Store.id)
+          else begin
+            (* spawn subtree (list_agent_subtree_thread_ids):
+               descendants via parentThreadId, already-archived
+               descendants skipped, descendant tail reversed in
+               the archive set (thread_archive_response) *)
+            let all =
+              Store.list_threads ctx.store ~archived:false
+              @ Store.list_threads ctx.store ~archived:true
+            in
+            let rec descendants frontier acc =
+              let children =
+                List.filter
+                  (fun other ->
+                    match other.Store.parent_thread_id with
+                    | Some parent -> List.mem parent frontier
+                    | None -> false)
+                  all
+                |> List.filter (fun other ->
+                       not (List.mem other.Store.id acc))
+              in
+              if children = [] then acc
+              else
+                descendants
+                  (List.map (fun c -> c.Store.id) children)
+                  (acc @ List.map (fun c -> c.Store.id) children)
+            in
+            let descendant_ids =
+              descendants [ thread.Store.id ] []
+            in
+            let archive_ids =
+              thread.Store.id
+              :: List.rev
+                   (List.filter
+                      (fun descendant_id ->
+                        match Store.find ctx.store descendant_id with
+                        | Some descendant ->
+                            not descendant.Store.archived
+                        | None -> false)
+                      descendant_ids)
+            in
+            (* materialize before archiving, then move rollouts
+               under archived_sessions/; prepare unloads each
+               (status/changed notLoaded, root then descendants
+               reversed), response precedes thread/archived
+               per archived id *)
+            let prepare target =
+              ignore
+                (Store.persist_thread ~codex_home:ctx.codex_home
+                   ~cli_version:ctx.cli_version
+                   ~originator:
+                     (Option.value ctx.originator
+                        ~default:"codex_cli_rs")
+                   target);
+              target.Store.loaded <- false;
+              ctx.notify "thread/status/changed"
+                (J.Object
+                   [
+                     ("threadId", J.String target.Store.id);
+                     ("status", Store.thread_status_json target);
+                   ])
+            in
+            let prepare_messages =
+              prepare thread
+              @ List.concat_map
+                  (fun descendant_id ->
+                    match Store.find ctx.store descendant_id with
+                    | Some descendant -> prepare descendant
+                    | None -> [])
+                  (List.rev descendant_ids)
+            in
+            List.iter
+              (fun archive_id ->
+                match Store.find ctx.store archive_id with
+                | Some target ->
+                    target.Store.archived <- true;
+                    Store.move_rollout ~codex_home:ctx.codex_home
+                      target ~archived:true
+                | None -> ())
+              archive_ids;
+            prepare_messages @ empty id
+            @ List.concat_map
+                (fun archive_id ->
+                  ctx.notify "thread/archived"
+                    (J.Object [ ("threadId", J.String archive_id) ]))
+                archive_ids
+          end)
   | "thread/unarchive" ->
       with_thread_missing ctx id params
         (fun thread_id ->
           Printf.sprintf "no archived rollout found for thread id %s"
             thread_id)
         (fun thread ->
-          thread.Store.archived <- false;
-          thread.Store.loaded <- false;
-          Store.move_rollout ~codex_home:ctx.codex_home thread
-            ~archived:false;
-          (* restored thread is notLoaded until resumed, turns
-             not hydrated in the unarchive response *)
-          ok id
-            (J.Object
-               [
-                 ( "thread",
-                   Store.thread_json ~cli_version:ctx.cli_version
-                     ~include_turns:false thread );
-               ])
-          @ ctx.notify "thread/unarchived"
-              (J.Object [ ("threadId", J.String thread.Store.id) ]))
+          if not thread.Store.archived && thread.Store.loaded then
+            (* unarchive_threads: a loaded thread still holds the
+               rollout writer (thread_store_mutation_error) *)
+            invalid id
+              (Printf.sprintf
+                 "thread %s already has an active writer"
+                 thread.Store.id)
+          else if not thread.Store.archived then
+            invalid id
+              (Printf.sprintf
+                 "no archived rollout found for thread id %s"
+                 thread.Store.id)
+          else begin
+            (* unarchive_threads restores the spawn subtree:
+               archived descendants come back with the root,
+               one thread/unarchived per restored id after the
+               response (thread_unarchive_response) *)
+            let all =
+              Store.list_threads ctx.store ~archived:false
+              @ Store.list_threads ctx.store ~archived:true
+            in
+            let rec descendants frontier acc =
+              let children =
+                List.filter
+                  (fun other ->
+                    match other.Store.parent_thread_id with
+                    | Some parent -> List.mem parent frontier
+                    | None -> false)
+                  all
+                |> List.filter (fun other ->
+                       not (List.mem other.Store.id acc))
+              in
+              if children = [] then acc
+              else
+                descendants
+                  (List.map (fun c -> c.Store.id) children)
+                  (acc @ List.map (fun c -> c.Store.id) children)
+            in
+            let restored_ids =
+              thread.Store.id
+              :: List.filter
+                   (fun descendant_id ->
+                     match Store.find ctx.store descendant_id with
+                     | Some descendant -> descendant.Store.archived
+                     | None -> false)
+                   (descendants [ thread.Store.id ] [])
+            in
+            List.iter
+              (fun restored_id ->
+                match Store.find ctx.store restored_id with
+                | Some target ->
+                    target.Store.archived <- false;
+                    target.Store.loaded <- false;
+                    Store.move_rollout ~codex_home:ctx.codex_home
+                      target ~archived:false
+                | None -> ())
+              restored_ids;
+            (* restored thread is notLoaded until resumed, turns
+               not hydrated in the unarchive response *)
+            ok id
+              (J.Object
+                 [
+                   ( "thread",
+                     Store.thread_json ~cli_version:ctx.cli_version
+                       ~include_turns:false thread );
+                 ])
+            @ List.concat_map
+                (fun restored_id ->
+                  ctx.notify "thread/unarchived"
+                    (J.Object
+                       [ ("threadId", J.String restored_id) ]))
+                restored_ids
+          end)
   | "thread/delete" ->
       with_thread_missing ctx id params
         (fun thread_id ->
@@ -1289,10 +1523,21 @@ let dispatch ctx id wire raw_params =
                   references it"
                  thread.Store.id)
           else begin
+            (* delete unloads first: status/changed (notLoaded)
+               precedes the response, thread/deleted follows *)
+            thread.Store.loaded <- false;
+            let status_message =
+              ctx.notify "thread/status/changed"
+                (J.Object
+                   [
+                     ("threadId", J.String thread.Store.id);
+                     ("status", Store.thread_status_json thread);
+                   ])
+            in
             Store.delete_thread_projection ~codex_home:ctx.codex_home
               thread;
             ignore (Store.remove ctx.store thread.Store.id);
-            empty id
+            status_message @ empty id
             @ ctx.notify "thread/deleted"
                 (J.Object [ ("threadId", J.String thread.Store.id) ])
           end)
@@ -1975,13 +2220,112 @@ let dispatch ctx id wire raw_params =
       empty id
   | "thread/revert" ->
       with_thread ctx id params (fun thread ->
-          (match int_field params "numTurns" with
-          | Some n ->
-              let keep = max 0 (List.length thread.Store.turns - n) in
-              thread.Store.turns <-
-                List.filteri (fun i _ -> i < keep) thread.Store.turns
-          | None -> ());
-          ok id (J.Object [ ("thread", thread_json ctx thread) ]))
+          (* thread_revert_response: ephemeral + paginated guards,
+             shutdown drain (status notLoaded), receipt retire
+             when firstUnread lies in the reverted suffix, store
+             truncation before beforeTurnId, reload (status idle);
+             response carries itemsBackwardsCursor *)
+          if thread.Store.ephemeral then
+            invalid id
+              "ephemeral threads do not support thread/revert"
+          else if thread.Store.history_mode <> "paginated" then
+            invalid id
+              "thread/revert only supports paginated threads"
+          else
+            match str_field params "beforeTurnId" with
+            | None -> invalid id "missing field `beforeTurnId`"
+            | Some before_turn_id -> (
+                let rec split acc = function
+                  | [] -> None
+                  | (turn : Store.turn) :: rest ->
+                      if turn.Store.id = before_turn_id then
+                        Some (List.rev acc, turn :: rest)
+                      else split (turn :: acc) rest
+                in
+                match split [] thread.Store.turns with
+                | None ->
+                    (* reload still happens upstream: status
+                       notLoaded then idle around the error *)
+                    thread.Store.loaded <- false;
+                    let not_loaded =
+                      ctx.notify "thread/status/changed"
+                        (J.Object
+                           [
+                             ("threadId", J.String thread.Store.id);
+                             ( "status",
+                               Store.thread_status_json thread );
+                           ])
+                    in
+                    thread.Store.loaded <- true;
+                    not_loaded
+                    @ ctx.notify "thread/status/changed"
+                        (J.Object
+                           [
+                             ("threadId", J.String thread.Store.id);
+                             ( "status",
+                               Store.thread_status_json thread );
+                           ])
+                    @ invalid id
+                        (Printf.sprintf "turn not found: %s"
+                           before_turn_id)
+                | Some (kept, reverted) ->
+                    thread.Store.loaded <- false;
+                    let not_loaded =
+                      ctx.notify "thread/status/changed"
+                        (J.Object
+                           [
+                             ("threadId", J.String thread.Store.id);
+                             ( "status",
+                               Store.thread_status_json thread );
+                           ])
+                    in
+                    thread.Store.turns <- kept;
+                    thread.Store.persisted_turns <-
+                      min thread.Store.persisted_turns
+                        (List.length kept);
+                    let receipt_retired =
+                      match thread.Store.read_first_unread with
+                      | Some unread -> (
+                          match J.string_field "turnId" unread with
+                          | Some unread_turn
+                            when List.exists
+                                   (fun (turn : Store.turn) ->
+                                     turn.Store.id = unread_turn)
+                                   reverted ->
+                              thread.Store.read_first_unread <- None;
+                              thread.Store.read_revision <-
+                                Store.uuid_v7 ();
+                              true
+                          | _ -> false)
+                      | None -> false
+                    in
+                    (* rollout-file truncation rides the rollout
+                       core-lines cluster (entry 595) *)
+                    thread.Store.loaded <- true;
+                    not_loaded
+                    @ (if receipt_retired then
+                         ctx.notify "thread/readState/changed"
+                           (J.Object
+                              [
+                                ( "threadId",
+                                  J.String thread.Store.id );
+                                ( "readState",
+                                  Store.read_state_json thread );
+                              ])
+                       else [])
+                    @ ctx.notify "thread/status/changed"
+                        (J.Object
+                           [
+                             ("threadId", J.String thread.Store.id);
+                             ( "status",
+                               Store.thread_status_json thread );
+                           ])
+                    @ ok id
+                        (J.Object
+                           [
+                             ("thread", thread_json ctx thread);
+                             ("itemsBackwardsCursor", J.Null);
+                           ])))
   | "thread/timeline/list" ->
       with_thread ctx id params (fun _ ->
           ok id (J.Object [ ("data", J.Array []); ("nextCursor", J.Null) ]))

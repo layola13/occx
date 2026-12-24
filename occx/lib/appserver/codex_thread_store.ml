@@ -62,8 +62,8 @@ type thread = {
   id : string;
   session_id : string;
   mutable name : string option;
-  model : string option;
-  model_provider : string;
+  mutable model : string option;
+  mutable model_provider : string;
   mutable cwd : string;
   ephemeral : bool;
   created_at : int;
@@ -108,6 +108,9 @@ type thread = {
   (* state_5.threads.tokens_used projection: total tokens from
      thread/tokenUsage/updated (state runtime upsert). *)
   mutable tokens_used : int;
+  (* Last thread/tokenUsage/updated payload (tokenUsage object)
+     for resume/fork restored-usage replay. *)
+  mutable last_token_usage : J.t option;
   (* turns inherited by fork: present in memory, never
      re-persisted or projected into this thread's rollout/
      history (fork rollout is session_meta + settings only,
@@ -359,6 +362,7 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       read_revision = "initial:" ^ id;
       git_info = J.Null;
       tokens_used = 0;
+      last_token_usage = None;
       inherited_turns = 0;
     }
 
@@ -1361,6 +1365,7 @@ let thread_of_rollout_lines lines : (thread, string) result =
               read_revision = "initial:" ^ id;
               git_info = J.Null;
               tokens_used = 0;
+      last_token_usage = None;
               inherited_turns = 0;
             }
           in

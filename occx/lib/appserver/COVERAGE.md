@@ -3046,3 +3046,171 @@ schema descriptions/bundle/TS byte precision, thread
 resume/fork/revert inner bodies (525-568 passim), config
 reload scopes, rollout core lines, archive trailing async
 notifications.
+
+## Differential fix round 5 (T8) / pass 6 acceptance
+
+Live evidence: pass-6 JSON-RPC script oracle
+0.164.0-alpha.9 vs occx (fresh CODEX_HOMEs, mock Responses
+SSE, normalized uuid/time/home; remaining diffs are
+source-new drift fields attachedToThreadId /
+daybreakProgramPropagationEnrolled / clientTurnId /
+itemsRevision, config source-new keys, rollout cursor
+ordinal tied to entry 595); daemon interop with managed-bin
+symlinks (oracle start -> occx version/stop; occx start /
+alreadyRunning / restart / stop / notRunning); schema
+regeneration vs oracle tree; selftest 114 checks pass.
+
+- Thread: config.toml approval/sandbox/reviewer defaults
+  overlay in make_session when integrator leaves built-ins
+  (606); turn-arm missing-thread wording `thread not found`
+  (607); fork prediction guards before lookup + config
+  overrides + ephemeral no-persist + prediction/attach
+  suppress thread/started + deferGoalContinuation goal
+  inherit/notify (608, 551); archive already-archived error
+  + spawn-subtree archive, unarchive subtree restore +
+  active-writer wording (609, 615; 45/569 subtree inner
+  order still registered true pending descendant live
+  probe); delete status/changed notLoaded before response
+  (610); userMessage text_elements normalization (611);
+  resume fresh-load overrides only, running resume keeps
+  live snapshot, tokenUsage + goal snapshot replay after
+  response (613, 543); goal accounting tokens/time +
+  goal/updated on turn completion (continuation loop,
+  preview=objective, budget transitions remain 539/554);
+  thread/revert ephemeral/paginated guards, beforeTurnId
+  existence (`turn not found`), truncation, receipt retire
+  when firstUnread in reverted suffix, status notLoaded ->
+  readState/changed -> status idle, itemsBackwardsCursor
+  (614; rollout-file truncation rides 595).
+- Daemon: new codex_appserver_daemon_pid_backend (settings
+  load/save merge+validation+load-for-stop, package-root
+  dedicated/legacy selection, managed bin, JSON pid records
+  with Linux bootId/startTicks identity, reservation +
+  operation locks, detached spawn argv/env, stderr log/tail,
+  stop-with-grace, diagnostics + child_failure labels) and
+  codex_appserver_daemon_control_client (unix websocket
+  probe/control RPC/remote enable-disable/shutdown ack);
+  lifecycle driver rewritten around them (start/restart/
+  stop/version/bootstrap/update/remote set, prepare local
+  package install, updater eligibility, bootstrapped basis,
+  ensure-remote-started, try-restart-if-running, release
+  pruning, manual-update request).  Interop verified live
+  (612, 419, 422, 423).  Residuals: update download/install
+  loop + pid-update-loop worker dispatch, executable
+  identity/blake3 (IfBinaryOrVersionChanged -> Always),
+  feature-alias canonicalization, managed update-policy
+  source, manual-update replacement/retry, prepare Replace
+  mode/digest validation, pruning mount/running identity,
+  remote connecting-status wait.  Root dispatch still only
+  start/restart/stop/version (598).
+- Schema: doc-comment descriptions transcribed 1:1
+  (2381 entries, codex_appserver_schema_descriptions_*
+  a_to_f/f_to_r/r_to_t/t_to_z) and applied with schemars
+  merge rules ($ref -> allOf wrapper); format/minimum
+  (uint/int, 0.0/1.0), serde-default values where
+  type-determinable, additionalProperties:false for
+  deny_unknown + internally-tagged arms, arm title
+  Variant+Type and tag title Variant+Type+Tag, params
+  internally-tagged enums, typed notification payload
+  descriptors for 89 payload types
+  (codex_appserver_schema_notification_payloads, 589).
+  Oracle-identical JSON files 30 -> 57/318; occx 333 files
+  (18 source-new), oracle-only 3 (DynamicToolCallResponse,
+  ThreadItemsListResponse, ThreadTurnsListResponse naming).
+  Remaining: custom JsonSchema definitions (AbsolutePathBuf
+  etc. still inline string in places), definitions closure
+  for generic/T_custom refs (ThreadStartedNotification
+  definitions 18 vs oracle 60), bundle assembly, TS set
+  994 vs source 851/oracle 748 + doc comments
+  (36/37/319/321/329/593).
+- Verdicts: 一致 393 -> 418, 真不同 53 -> 38 (15 flips:
+  16, 18, 182, 419, 422, 423, 525, 532, 543, 551, 566, 567,
+  568, 589, 597; new entries 606-615 fixed same round),
+  版本漂移 10, blocked-live 149, total 605 -> 615.
+  Remaining true clusters: daemon install/update loop +
+  bootstrap/remote root dispatch, schema bundle/TS/custom
+  definitions, thread resume/fork/goal inner bodies
+  (526/527/535-542/545/546/549/554, archive subtree
+  45/569), rollout core lines (40/595), bespoke abort (80).
+
+### ococ overlap candidates (register only, no replacement)
+
+Per phase instruction: differential convergence first, then
+ococ-overlap scan replacing with verified ococ code and
+rerunning acceptance.  Candidates in this line (occx module
+<-> ococ lib/sqrequest counterpart; overlap degree +
+caution that ococ encodes opencode semantics, not codex
+wire semantics):
+
+- codex_json.ml <-> lib/json.ml, lib/message_json.ml (high:
+  JSON value/parse/print; wire escaping/order must re-verify)
+- codex_rpc.ml / codex_server.ml / codex_processors.ml <->
+  lib/browser_rpc.ml, lib/server_handlers.ml,
+  lib/server_events.ml (partial: dispatch/session shape)
+- codex_transport.ml + daemon control client websocket
+  framing <-> lib/websocket.ml, lib/http_server.ml,
+  lib/server_sse.ml, lib/pty_socket.ml (high for framing)
+- codex_thread_store.ml sqlite projection <-> 
+  lib/sqlite_store.ml (partial: CLI/sqlite access pattern)
+- thread store/session persistence, preview/title/search/
+  usage projections <-> lib/session.ml, lib/session_store.ml,
+  lib/session_search.ml, lib/session_usage.ml,
+  lib/session_view.ml (partial, semantics differ)
+- codex_appserver_config_origins.ml <-> lib/config.ml,
+  lib/config_load.ml, lib/config_model.ml,
+  lib/config_update.ml, lib/config_watch.ml,
+  lib/config_wire.ml, lib/jsonc_edit.ml (partial; config
+  track owns most of this surface)
+- codex_mcp.ml / codex_mcp_client.ml <-> lib/mcp.ml,
+  lib/mcp_remote.ml, lib/mcp_resilience.ml (partial)
+- account/oauth/feedback semantics <-> lib/auth_login.ml,
+  lib/auth_models.ml, lib/credential.ml,
+  lib/credential_chain.ml (partial)
+- system skills installer/list <-> lib/skill_builtins.ml,
+  lib/skill_discovery.ml (partial)
+- catalog registry <-> lib/catalog_fetch.ml,
+  lib/catalog_marshal.ml, lib/catalog_snapshot.ml (partial)
+- core turn adapter/provider request path <->
+  lib/ai_http_runtime.ml, lib/ai_request_transport.ml,
+  lib/http_engine.ml, lib/sqrequest.ml,
+  sqrequest/sqrequest.ml (already companion-based)
+- fs/glob processors <-> lib/tool_glob.ml, lib/fs_search.ml,
+  lib/fs_util.ml, lib/fuzzy.ml (partial)
+- command exec/process/turn execution <-> lib/pty.ml,
+  lib/background_jobs.ml, lib/agent.ml, lib/ai_loop.ml,
+  lib/run_cmd.ml, lib/tool_bash.ml (partial)
+- goal accounting/continuation <-> lib/goal.ml,
+  lib/goal_wire.ml (partial; codex goal drain semantics
+  differ)
+- daemon pid backend process/lock handling <->
+  lib/keyed_mutex.ml, lib/shutdown_deadline.ml,
+  lib/background_jobs.ml (low/partial; no direct pid-record
+  counterpart found)
+- schema generation <-> lib/codemode_schema.ml,
+  lib/schema_contracts.ml, lib/tool_schema_projection.ml
+  (low/partial; schemars/ts-rs shapes are codex-specific)
+
+### Root-supply pending flips (coordinator)
+
+- Bin dispatch daemon bootstrap/update/enable-remote-control/
+  disable-remote-control to lifecycle driver run_command /
+  run_command_with_features (598; driver arms selftest/live
+  ready).
+- Bin dispatch daemon pid-update-loop worker + update-from-cli
+  replace flow (32 manual-update worker depends on it).
+- CLI feature overrides (--enable/--disable/-c features.*)
+  into daemon start/restart run_command_with_features.
+- Resolved approval/sandbox/reviewer/model/provider config
+  (CLI overrides + managed requirements) into appserver
+  entry options; in-partition config.toml overlay covers
+  defaults only.
+- Sqrequest companion installed beside occx binary (live
+  turns need OCCX_SQREQUEST_PATH otherwise).
+- Managed requirements source for daemon update policy
+  (features.daemon_updates) + guardian/MCP refresh on config
+  reload scopes.
+- Core goal continuation runtime (async drain, budget/status
+  transitions, preview/title derivation) for 539/554.
+- Rollout core lines ownership (turn_context/world_state/
+  response_item/token_usage_record inventory) for 40/595,
+  incl. revert rollout truncation + cursor ordinals.

@@ -25,17 +25,24 @@
      initialize id 1, title "Codex App Server Daemon",
      CONTROL_SOCKET_RESPONSE_TIMEOUT 2s, parse_version_from_
      user_agent splits on '/' then whitespace.
-   - Paths: socket $CODEX_HOME/app-server-control/
-     app-server-control.sock, managed binary $CODEX_HOME/
-     packages/app-server-daemon/current/bin/codex, pid file
-     beside the socket.
+   - Paths (fix round 5, pid backend): socket $CODEX_HOME/
+     app-server-control/app-server-control.sock; state dir
+     $CODEX_HOME/app-server-daemon (settings.json, daemon.lock,
+     daemon.pid / daemon-updater.pid JSON pid records);
+     package root packages/app-server-daemon (dedicated) or
+     packages/standalone (legacy), managed bin current/bin/codex
+     (packaged) or current/codex (legacy).
 
-   Scope note: managed install/update machinery (downloading
-   or copying a release into packages/app-server-daemon) is
-   the install track; start/restart here require the managed
-   binary to exist and otherwise report the upstream-shaped
-   error naming the missing path.  Bootstrap/update/remote-control arms landed in fix round 4
-   (root dispatch still routes only the four lifecycle arms).
+   Scope note: fix round 5 landed the pid backend, control
+   client, settings merge/validation, operation lock,
+   start/restart/stop/version/bootstrap/update/remote-control
+   flows, updater eligibility, try-restart-if-running, release
+   pruning and manual-update request in-partition.  Residuals:
+   update download/install loop + pid-update-loop worker
+   dispatch (root), executable-identity/blake3, feature-alias
+   canonicalization, managed update policy source.  Root
+   dispatch still routes only start/restart/stop/version
+   (entry 598).
 
    Integrator wiring (root-owned, bin/main): dispatch
    app-server daemon {start,restart,stop,version} to
@@ -62,373 +69,139 @@ let socket_path ~codex_home =
     (Filename.concat codex_home "app-server-control")
     "app-server-control.sock"
 
-let managed_codex_path ~codex_home =
-  Filename.concat
-    (Filename.concat
-       (Filename.concat
-          (Filename.concat codex_home "packages")
-          "app-server-daemon")
-       "current")
-    (Filename.concat "bin" "codex")
+module Pid_backend = Codex_appserver_daemon_pid_backend
+module Control_client = Codex_appserver_daemon_control_client
 
-let pid_file_path ~codex_home =
-  Filename.concat
-    (Filename.concat codex_home "app-server-control")
-    "app-server.pid"
+(* upstream package-root selection (dedicated vs legacy
+   standalone) and pid-record location live in the pid backend *)
+let managed_codex_path = Pid_backend.managed_codex_bin
+let pid_file_path = Pid_backend.pid_file
+
+let probe = Control_client.probe
+let write_all = Control_client.write_all
+let control_rpc = Control_client.control_rpc
+let remote_control_rpc = Control_client.remote_control_rpc
+let request_shutdown = Control_client.request_shutdown
+
+type settings = Pid_backend.settings
+
+let load_settings = Pid_backend.load_settings
+let load_settings_for_stop = Pid_backend.load_settings_for_stop
+let save_settings = Pid_backend.save_settings
 
 (* ---------- websocket client probe (client.rs) ---------- *)
 
-let base64_encode input =
-  let alphabet =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-  in
-  let buf = Buffer.create ((String.length input + 2) / 3 * 4) in
-  let n = String.length input in
-  let rec loop i =
-    if i < n then begin
-      let a = Char.code input.[i] in
-      let b = if i + 1 < n then Char.code input.[i + 1] else 0 in
-      let c = if i + 2 < n then Char.code input.[i + 2] else 0 in
-      Buffer.add_char buf alphabet.[a lsr 2];
-      Buffer.add_char buf alphabet.[((a land 3) lsl 4) lor (b lsr 4)];
-      Buffer.add_char buf
-        (if i + 1 < n then
-           alphabet.[((b land 15) lsl 2) lor (c lsr 6)]
-         else '=');
-      Buffer.add_char buf
-        (if i + 2 < n then alphabet.[c land 63] else '=');
-      loop (i + 3)
-    end
-  in
-  loop 0;
-  Buffer.contents buf
+(* ---------- daemon context ---------- *)
 
-let read_exact fd buf offset length =
-  let rec loop got =
-    if got >= length then true
-    else
-      match Unix.read fd buf (offset + got) (length - got) with
-      | 0 -> false
-      | n -> loop (got + n)
-      | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> false
-      | exception Unix.Unix_error (Unix.EWOULDBLOCK, _, _) -> false
-  in
-  loop 0
+type daemon = {
+  codex_home : string;
+  cli_version : string;
+  socket : string;
+  managed_bin : string;
+}
 
-let write_all fd text =
-  let bytes = Bytes.of_string text in
-  let rec loop sent =
-    if sent < Bytes.length bytes then
-      let n =
-        Unix.write fd bytes sent (Bytes.length bytes - sent)
-      in
-      loop (sent + n)
-  in
-  loop 0
+let make_daemon ~codex_home ~cli_version =
+  {
+    codex_home;
+    cli_version;
+    socket = socket_path ~codex_home;
+    managed_bin = Pid_backend.managed_codex_bin ~codex_home;
+  }
 
-(* client frame: FIN + text, masked (RFC 6455 client side) *)
-let send_text_frame fd payload =
-  let len = String.length payload in
-  let mask = Bytes.of_string "\x12\x34\x56\x78" in
-  let header =
-    if len < 126 then
-      Bytes.of_string
-        (String.make 1 '\x81' ^ String.make 1 (Char.chr (0x80 lor len)))
-    else if len < 65536 then
-      let b = Bytes.create 4 in
-      Bytes.set b 0 '\x81';
-      Bytes.set b 1 '\xfe';
-      Bytes.set b 2 (Char.chr (len lsr 8));
-      Bytes.set b 3 (Char.chr (len land 0xff));
-      b
-    else
-      let b = Bytes.create 10 in
-      Bytes.set b 0 '\x81';
-      Bytes.set b 1 '\xff';
-      for i = 0 to 7 do
-        Bytes.set b (2 + i)
-          (Char.chr ((len lsr (8 * (7 - i))) land 0xff))
-      done;
-      b
-  in
-  let masked = Bytes.of_string payload in
-  Bytes.iteri
-    (fun i c ->
-      Bytes.set masked i
-        (Char.chr
-           (Char.code c
-           lxor Char.code (Bytes.get mask (i mod 4)))))
-    masked;
-  ignore (Unix.write fd header 0 (Bytes.length header));
-  ignore (Unix.write fd mask 0 4);
-  ignore (Unix.write fd masked 0 (Bytes.length masked))
+let backend_paths daemon settings =
+  {
+    Pid_backend.codex_bin = daemon.managed_bin;
+    pid_file = Pid_backend.pid_file ~codex_home:daemon.codex_home;
+    feature_overrides = settings.Pid_backend.feature_overrides;
+    kind =
+      Pid_backend.App_server
+        { remote_control_enabled = settings.Pid_backend.remote_control_enabled };
+  }
 
-let read_text_frame fd : string option =
-  let header = Bytes.create 2 in
-  if not (read_exact fd header 0 2) then None
+let updater_backend daemon _settings =
+  {
+    Pid_backend.codex_bin = daemon.managed_bin;
+    pid_file =
+      Pid_backend.update_pid_file ~codex_home:daemon.codex_home;
+    feature_overrides = [];
+    kind = Pid_backend.Update_loop { restore_release = None };
+  }
+
+let running_backend daemon settings =
+  match
+    Pid_backend.is_starting_or_running
+      (backend_paths daemon settings)
+  with
+  | Ok true -> Ok (Some (backend_paths daemon settings))
+  | Ok false -> Ok None
+  | Error _ as error -> error
+
+let ensure_managed_codex_bin daemon =
+  if Pid_backend.is_file daemon.managed_bin then Ok ()
   else
-    let opcode = Char.code (Bytes.get header 0) land 0x0f in
-    let masked = Char.code (Bytes.get header 1) land 0x80 <> 0 in
-    let len0 = Char.code (Bytes.get header 1) land 0x7f in
-    let len =
-      if len0 < 126 then len0
-      else if len0 = 126 then begin
-        let ext = Bytes.create 2 in
-        if read_exact fd ext 0 2 then
-          (Char.code (Bytes.get ext 0) lsl 8)
-          lor Char.code (Bytes.get ext 1)
-        else -1
-      end
-      else begin
-        let ext = Bytes.create 8 in
-        if read_exact fd ext 0 8 then
-          let acc = ref 0 in
-          Bytes.iter
-            (fun c -> acc := (!acc lsl 8) lor Char.code c)
-            ext;
-          !acc
-        else -1
-      end
-    in
-    if len < 0 then None
-    else
-      let mask =
-        if masked then begin
-          let m = Bytes.create 4 in
-          if read_exact fd m 0 4 then Some m else None
-        end
-        else Some (Bytes.create 0)
-      in
-      match mask with
-      | None -> None
-      | Some mask ->
-          let payload = Bytes.create len in
-          if len > 0 && not (read_exact fd payload 0 len) then None
-          else begin
-            if masked then
-              Bytes.iteri
-                (fun i c ->
-                  Bytes.set payload i
-                    (Char.chr
-                       (Char.code c
-                       lxor Char.code (Bytes.get mask (i mod 4)))))
-                payload;
-            if opcode = 1 || opcode = 2 then
-              Some (Bytes.to_string payload)
-            else None
-          end
+    Error
+      (Printf.sprintf
+         "daemon executable not found at %s; run `codex \
+          app-server daemon update --from-cli` from a complete \
+          CLI package to repair and pin the daemon"
+         daemon.managed_bin)
 
-type probe_error =
-  | Connect_failed of string (* OS error wording *)
-  | Probe_failed of string
+let managed_version_best_effort daemon =
+  match Pid_backend.managed_codex_version daemon.managed_bin with
+  | Ok version -> Some version
+  | Error _ -> None
 
-let os_error_wording = function
-  | Unix.ENOENT -> "No such file or directory (os error 2)"
-  | Unix.ECONNREFUSED -> "Connection refused (os error 111)"
-  | Unix.EACCES -> "Permission denied (os error 13)"
-  | err -> Unix.error_message err
-
-let parse_version_from_user_agent user_agent =
-  match String.index_opt user_agent '/' with
-  | None -> Error "app-server user-agent omitted version separator"
-  | Some i ->
-      let rest =
-        String.sub user_agent (i + 1)
-          (String.length user_agent - i - 1)
-      in
-      let version =
-        match String.index_opt rest ' ' with
-        | Some j -> String.sub rest 0 j
-        | None -> rest
-      in
-      if version = "" then
-        Error "app-server user-agent omitted version"
-      else Ok version
-
-(* client::probe: connect, ws upgrade ws://localhost/,
-   initialize id 1, initialized notification, close. *)
-let probe ~cli_version socket : (string, probe_error) result =
-  let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
-  Unix.setsockopt_float fd Unix.SO_RCVTIMEO 2.0;
-  Unix.setsockopt_float fd Unix.SO_SNDTIMEO 2.0;
-  let finish result =
-    (try Unix.close fd with _ -> ());
-    result
-  in
-  match Unix.connect fd (Unix.ADDR_UNIX socket) with
-  | exception Unix.Unix_error (err, _, _) ->
-      finish (Error (Connect_failed (os_error_wording err)))
-  | () -> (
-      let key =
-        base64_encode
-          (String.init 16 (fun i -> Char.chr (0x41 + i)))
-      in
-      write_all fd
-        (Printf.sprintf
-           "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: \
-            websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: \
-            %s\r\nSec-WebSocket-Version: 13\r\n\r\n"
-           key);
-      (* read upgrade response headers *)
-      let buf = Buffer.create 512 in
-      let byte = Bytes.create 1 in
-      let rec read_headers () =
-        let contents = Buffer.contents buf in
-        if
-          String.length contents >= 4
-          && String.sub contents (String.length contents - 4) 4
-             = "\r\n\r\n"
-        then contents
-        else if Buffer.length buf > 16384 then contents
-        else
-          match Unix.read fd byte 0 1 with
-          | 0 -> contents
-          | _ ->
-              Buffer.add_bytes buf byte;
-              read_headers ()
-          | exception Unix.Unix_error _ -> contents
-      in
-      let headers = read_headers () in
-      if
-        not
-          (String.length headers >= 12
-          && String.sub headers 9 3 = "101")
-      then
-        finish
-          (Error
-             (Probe_failed
-                (Printf.sprintf "failed to upgrade %s" socket)))
-      else begin
-        let initialize =
-          J.to_string
-            (J.Object
-               [
-                 ("id", J.int 1);
-                 ("method", J.String "initialize");
-                 ( "params",
-                   J.Object
-                     [
-                       ( "clientInfo",
-                         J.Object
-                           [
-                             ( "name",
-                               J.String "codex_app_server_daemon" );
-                             ( "title",
-                               J.String "Codex App Server Daemon" );
-                             ("version", J.String cli_version);
-                           ] );
-                     ] );
-               ])
-        in
-        send_text_frame fd initialize;
-        let rec await_response () =
-          match read_text_frame fd with
-          | None ->
-              Error
-                (Probe_failed
-                   "app-server closed the control socket")
-          | Some payload -> (
-              match J.parse payload with
-              | Ok json when J.find "id" json = Some (J.Number "1") -> (
-                  match J.find "result" json with
-                  | Some result -> (
-                      match J.string_field "userAgent" result with
-                      | Some user_agent -> (
-                          match
-                            parse_version_from_user_agent user_agent
-                          with
-                          | Ok version -> Ok version
-                          | Error message ->
-                              Error (Probe_failed message))
-                      | None ->
-                          Error
-                            (Probe_failed
-                               "failed to parse initialize response"))
-                  | None ->
-                      Error
-                        (Probe_failed
-                           "failed to parse initialize response"))
-              | _ -> await_response ())
-        in
-        let result = await_response () in
-        (match result with
-        | Ok _ ->
-            send_text_frame fd
-              (J.to_string
-                 (J.Object
-                    [ ("method", J.String "initialized") ]))
-        | Error _ -> ());
-        finish result
-      end)
-
-(* ---------- lifecycle commands ---------- *)
-
-let lifecycle_outcome ~codex_home ~cli_version ~status ~backend
-    ~app_server_version =
+let output_json daemon ~status ~backend ~pid ~app_server_version =
   let output : Daemon.lifecycle_output =
     {
       status;
       backend;
-      pid = None;
-      managed_codex_path = managed_codex_path ~codex_home;
-      managed_codex_version = None;
-      socket_path = socket_path ~codex_home;
-      cli_version = Some cli_version;
+      pid;
+      managed_codex_path = daemon.managed_bin;
+      managed_codex_version = managed_version_best_effort daemon;
+      socket_path = daemon.socket;
+      cli_version = Some daemon.cli_version;
       app_server_version;
     }
   in
-  {
-    stdout = J.to_string (Daemon.lifecycle_output_json output) ^ "\n";
-    stderr = "";
-    exit_code = 0;
-  }
+  J.to_string (Daemon.lifecycle_output_json output) ^ "\n"
 
 let error_outcome message =
   { stdout = ""; stderr = "Error: " ^ message ^ "\n"; exit_code = 1 }
 
-let read_pid ~codex_home =
-  try
-    let ic = open_in (pid_file_path ~codex_home) in
-    let line = input_line ic in
-    close_in ic;
-    int_of_string_opt (String.trim line)
-  with _ -> None
+let json_outcome fields =
+  {
+    stdout = J.to_string (J.Object fields) ^ "\n";
+    stderr = "";
+    exit_code = 0;
+  }
 
-let pid_alive pid =
-  try
-    Unix.kill pid 0;
-    true
-  with Unix.Unix_error (Unix.ESRCH, _, _) -> false
-  | Unix.Unix_error (Unix.EPERM, _, _) -> true
-  | _ -> false
+let unmanaged_error =
+  "app server is running but is not managed by codex app-server \
+   daemon"
 
-let managed_running ~codex_home =
-  match read_pid ~codex_home with
-  | Some pid -> pid_alive pid
-  | None -> false
+(* operation lock: daemon.lock flock, wait grace max + 75s *)
+let acquire_operation_lock daemon =
+  Pid_backend.acquire_lock_file
+    (Pid_backend.operation_lock_file ~codex_home:daemon.codex_home)
+    ~timeout_seconds:375.0
+    ~timeout_message:
+      (Printf.sprintf "timed out waiting for daemon operation lock %s"
+         (Pid_backend.operation_lock_file
+            ~codex_home:daemon.codex_home))
 
-let stop_managed ~codex_home =
-  match read_pid ~codex_home with
-  | Some pid when pid_alive pid ->
-      (try Unix.kill pid Sys.sigterm with _ -> ());
-      let deadline = Unix.gettimeofday () +. 10.0 in
-      while pid_alive pid && Unix.gettimeofday () < deadline do
-        Unix.sleepf 0.05
-      done;
-      if pid_alive pid then
-        (try Unix.kill pid Sys.sigkill with _ -> ());
-      (try Unix.unlink (pid_file_path ~codex_home) with _ -> ());
-      (try Unix.unlink (socket_path ~codex_home) with _ -> ())
-  | _ -> ()
+let with_operation_lock daemon f =
+  match acquire_operation_lock daemon with
+  | Error message -> error_outcome message
+  | Ok lock_fd ->
+      let outcome =
+        try f () with exn -> error_outcome (Printexc.to_string exn)
+      in
+      Unix.close lock_fd;
+      outcome
 
-(* prepare_install::prepare (InstallMode::Missing) failure
-   wordings, verbatim: an existing but incomplete [current]
-   selection goes through ensure_managed_codex_bin; no selection
-   and no complete local CLI package (install-context
-   CodexPackageLayout::from_exe: exe under bin/ or resources/
-   with codex-package.json at the package root) is the
-   standalone-installer error.  Installing from a complete
-   local package is the install machinery (blocked-live). *)
+(* ---------- prepare_install (Missing mode) ---------- *)
+
 let local_package_dir () =
   let exe = Sys.executable_name in
   let exe =
@@ -449,330 +222,1426 @@ let local_package_dir () =
       Some dir
   | _ -> None
 
-let prepare_missing_error ~codex_home =
-  let managed = managed_codex_path ~codex_home in
-  let current =
+let platform_target () =
+  let machine =
+    try
+      let ic = Unix.open_process_args_in "uname" [| "uname"; "-m" |] in
+      let line = try input_line ic with End_of_file -> "" in
+      ignore (Unix.close_process_in ic);
+      String.trim line
+    with _ -> "x86_64"
+  in
+  machine ^ "-unknown-linux-gnu"
+
+let rec copy_tree source destination =
+  Pid_backend.mkdir_p destination;
+  Array.iter
+    (fun entry ->
+      let from = Filename.concat source entry in
+      let into = Filename.concat destination entry in
+      match (Unix.lstat from).Unix.st_kind with
+      | Unix.S_DIR -> copy_tree from into
+      | Unix.S_LNK ->
+          let target = Unix.readlink from in
+          (try Unix.symlink target into with _ -> ())
+      | Unix.S_REG ->
+          let ic = open_in_bin from in
+          let oc = open_out_bin into in
+          let buffer = Bytes.create 65536 in
+          let rec pump () =
+            let read = input ic buffer 0 (Bytes.length buffer) in
+            if read > 0 then begin
+              output oc buffer 0 read;
+              pump ()
+            end
+          in
+          pump ();
+          close_in ic;
+          close_out oc;
+          Unix.chmod into (Unix.stat from).Unix.st_perm
+      | _ -> ())
+    (Sys.readdir source)
+
+let stable_version version =
+  let components = String.split_on_char '.' version in
+  List.length components = 3
+  && List.for_all
+       (fun component ->
+         component <> ""
+         && String.for_all (fun c -> c >= '0' && c <= '9') component)
+       components
+
+(* prepare (InstallMode::Missing): no-op when a selection or a
+   running daemon already exists; otherwise install the local
+   CLI package into packages/app-server-daemon/releases and
+   select it as current. *)
+let prepare_install daemon settings =
+  let root =
     Filename.concat
-      (Filename.concat
-         (Filename.concat codex_home "packages")
-         "app-server-daemon")
-      "current"
+      (Filename.concat daemon.codex_home "packages")
+      "app-server-daemon"
   in
-  let current_exists =
-    match Unix.lstat current with
-    | _ -> true
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
-    | exception Unix.Unix_error _ -> true
+  let previous_root =
+    Pid_backend.package_root ~codex_home:daemon.codex_home
   in
-  if current_exists then
-    Printf.sprintf
-      "daemon executable not found at %s; run `codex app-server \
-       daemon update --from-cli` from a complete CLI package to \
-       repair and pin the daemon"
-      managed
+  let probe_ok =
+    Result.is_ok (probe ~cli_version:daemon.cli_version daemon.socket)
+  in
+  let backend_running =
+    match running_backend daemon settings with
+    | Ok (Some _) -> true
+    | _ -> false
+  in
+  if previous_root <> root || backend_running || probe_ok then
+    Ok ()
+  else if Pid_backend.present (Filename.concat root "current") then
+    ensure_managed_codex_bin daemon
   else
     match local_package_dir () with
-    | Some _ ->
-        "daemon package installation from the local CLI package \
-         is not yet implemented"
     | None ->
-        "this CLI has no complete local package; install a \
-         packaged Codex CLI or use the standalone installer"
+        Error
+          "this CLI has no complete local package; install a \
+           packaged Codex CLI or use the standalone installer"
+    | Some source -> (
+        let manifest_path =
+          Filename.concat source "codex-package.json"
+        in
+        let manifest =
+          try
+            let ic = open_in_bin manifest_path in
+            let text =
+              really_input_string ic (in_channel_length ic)
+            in
+            close_in ic;
+            (match J.parse text with
+            | Ok json -> Ok json
+            | Error _ -> Error "invalid codex-package.json")
+          with exn -> Error (Printexc.to_string exn)
+        in
+        match manifest with
+        | Error message -> Error message
+        | Ok manifest ->
+            let version =
+              Option.value (J.string_field "version" manifest)
+                ~default:""
+            in
+            let target = platform_target () in
+            let entrypoint = "bin/codex" in
+            if
+              J.string_field "target" manifest <> Some target
+              || J.string_field "entrypoint" manifest
+                 <> Some entrypoint
+            then
+              Error
+                "the CLI package does not match this platform or \
+                 executable"
+            else begin
+              prerr_endline
+                (Printf.sprintf
+                   "Installing daemon from CLI version %s into %s..."
+                   version root);
+              let releases = Filename.concat root "releases" in
+              Pid_backend.mkdir_p releases;
+              let name =
+                if stable_version version then
+                  version ^ "-" ^ target
+                else "local-" ^ version ^ "-" ^ target
+              in
+              let release = Filename.concat releases name in
+              if not (Sys.file_exists release) then begin
+                let stage =
+                  Filename.concat releases
+                    (".staging." ^ string_of_int (Unix.getpid ()))
+                in
+                copy_tree source stage;
+                if
+                  not
+                    (Pid_backend.present
+                       (Filename.concat stage "codex"))
+                then
+                  (try
+                     Unix.symlink "bin/codex"
+                       (Filename.concat stage "codex")
+                   with _ -> ());
+                Unix.rename stage release
+              end;
+              (* select current -> releases/<name> *)
+              let current = Filename.concat root "current" in
+              (try Unix.unlink current with _ -> ());
+              Unix.symlink
+                (Filename.concat "releases" name)
+                current;
+              if stable_version version then begin
+                let oc =
+                  open_out_bin
+                    (Filename.concat root "auto-update-version")
+                in
+                output_string oc name;
+                close_out oc
+              end;
+              Ok ()
+            end)
 
-let start_managed ~codex_home ~cli_version =
-  let managed = managed_codex_path ~codex_home in
-  if not (Sys.file_exists managed) then
-    Error (prepare_missing_error ~codex_home)
-  else begin
-    let control_dir =
-      Filename.concat codex_home "app-server-control"
-    in
-    (try Unix.mkdir control_dir 0o755 with _ -> ());
-    (try Unix.unlink (socket_path ~codex_home) with _ -> ());
-    let log_path = Filename.concat control_dir "app-server.log" in
-    let log_fd =
-      Unix.openfile log_path
-        [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND ]
-        0o644
-    in
-    let devnull =
-      Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0
-    in
-    let env =
-      Array.append (Unix.environment ())
-        [| "CODEX_HOME=" ^ codex_home |]
-    in
-    let pid =
-      Unix.create_process_env managed
-        [|
-          managed;
-          "app-server";
-          "--listen";
-          "unix://" ^ socket_path ~codex_home;
-        |]
-        env devnull log_fd log_fd
-    in
-    Unix.close log_fd;
-    Unix.close devnull;
-    let oc = open_out (pid_file_path ~codex_home) in
-    output_string oc (string_of_int pid ^ "\n");
-    close_out oc;
-    (* wait_until_ready: probe until START_TIMEOUT *)
-    let deadline = Unix.gettimeofday () +. 30.0 in
-    let rec wait_ready () =
-      match probe ~cli_version (socket_path ~codex_home) with
-      | Ok version -> Ok version
-      | Error _ ->
-          if Unix.gettimeofday () >= deadline then
-            Error
-              (Printf.sprintf
-                 "app server did not become ready on %s"
-                 (socket_path ~codex_home))
-          else begin
-            Unix.sleepf 0.1;
-            wait_ready ()
-          end
-    in
-    wait_ready ()
-  end
+(* ---------- updater eligibility (ensure_managed_updater) ---------- *)
 
-(* settings.json (settings.rs DaemonSettings): merged on
-   enable/disable-remote-control, pretty JSON, unknown fields
-   preserved. *)
-let settings_path ~codex_home =
-  Filename.concat
-    (Filename.concat codex_home "app-server-daemon")
-    "settings.json"
+let update_policy_allowed _daemon =
+  (* managed requirements feature daemon_updates; no managed
+     requirements source is wired in-partition, default true *)
+  Ok true
 
-let read_settings ~codex_home =
-  try
-    let ic = open_in_bin (settings_path ~codex_home) in
-    let text = really_input_string ic (in_channel_length ic) in
-    close_in ic;
-    match J.parse text with
-    | Ok (J.Object fields) -> fields
-    | _ -> []
-  with _ -> []
-
-let write_settings ~codex_home fields =
-  let dir = Filename.concat codex_home "app-server-daemon" in
-  (try Unix.mkdir dir 0o755 with _ -> ());
-  let oc = open_out_bin (settings_path ~codex_home) in
-  output_string oc "{\n";
-  let rec emit = function
-    | [] -> ()
-    | [ (key, value) ] ->
-        output_string oc
-          (Printf.sprintf "  %s: %s\n" (J.to_string (J.String key))
-             (J.to_string value))
-    | (key, value) :: rest ->
-        output_string oc
-          (Printf.sprintf "  %s: %s,\n" (J.to_string (J.String key))
-             (J.to_string value));
-        emit rest
+let ensure_managed_updater daemon settings =
+  let updater = updater_backend daemon settings in
+  let stop_updater () =
+    match Pid_backend.stop updater with
+    | Ok () -> Ok false
+    | Error _ as error -> error
   in
-  emit fields;
-  output_string oc "}";
-  close_out oc
+  match update_policy_allowed daemon with
+  | Error _ as error -> error
+  | Ok policy_allowed ->
+      if (not settings.Pid_backend.auto_update_enabled) || not policy_allowed
+      then stop_updater ()
+      else if
+        not
+          (Pid_backend.is_stable_standalone_release
+             ~codex_home:daemon.codex_home daemon.managed_bin)
+      then
+        if
+          Pid_backend.has_latest_selection_marker
+            ~codex_home:daemon.codex_home
+        then Ok false
+        else stop_updater ()
+      else
+        match
+          Pid_backend.resolved_managed_codex_bin daemon.managed_bin
+        with
+        | Error _ ->
+            if
+              Pid_backend.has_latest_selection_marker
+                ~codex_home:daemon.codex_home
+            then Ok false
+            else stop_updater ()
+        | Ok codex_bin ->
+            if
+              not (Pid_backend.supports_daemon_update_loop codex_bin)
+            then
+              if
+                Pid_backend.has_latest_selection_marker
+                  ~codex_home:daemon.codex_home
+              then Ok false
+              else stop_updater ()
+            else
+              let worker =
+                { updater with Pid_backend.codex_bin = codex_bin }
+              in
+              match Pid_backend.start worker with
+              | Ok _ -> Ok true
+              | Error _ as error -> error
 
-let json_outcome fields =
-  {
-    stdout = J.to_string (J.Object fields) ^ "\n";
-    stderr = "";
-    exit_code = 0;
-  }
+let is_bootstrapped daemon settings =
+  let preconditions =
+    settings.Pid_backend.auto_update_enabled
+    && Result.value (update_policy_allowed daemon) ~default:false
+    && Pid_backend.is_stable_standalone_release
+         ~codex_home:daemon.codex_home daemon.managed_bin
+    && Pid_backend.supports_daemon_update_loop daemon.managed_bin
+  in
+  if not preconditions then
+    match running_backend daemon settings with
+    | Ok backend -> Ok (backend <> None)
+    | Error _ as error -> error
+  else
+    Pid_backend.is_starting_or_running
+      (updater_backend daemon settings)
+
+(* ---------- readiness (wait_until_ready) ---------- *)
+
+let wait_until_ready daemon backend =
+  let deadline = Unix.gettimeofday () +. 30.0 in
+  let rec loop () =
+    match probe ~cli_version:daemon.cli_version daemon.socket with
+    | Ok version -> Ok version
+    | Error _ ->
+        let exited =
+          match backend with
+          | Some backend -> (
+              match Pid_backend.running_record backend with
+              | Ok None -> true
+              | _ -> false)
+          | None -> false
+        in
+        if exited || Unix.gettimeofday () >= deadline then
+          let context =
+            Printf.sprintf "app server did not become ready on %s"
+              daemon.socket
+          in
+          let context =
+            context
+            ^ Printf.sprintf
+                "\n\nDaemon used app-server:\n  path: %s\n  \
+                 version: %s"
+                daemon.managed_bin
+                (Option.value (managed_version_best_effort daemon)
+                   ~default:"unknown")
+          in
+          let context =
+            match backend with
+            | Some backend ->
+                fst
+                  (Pid_backend.append_stderr_log_tail_context
+                     backend context)
+            | None -> context
+          in
+          Error context
+        else begin
+          Unix.sleepf 0.05;
+          loop ()
+        end
+  in
+  loop ()
+
+(* ---------- lifecycle flows (lib.rs) ---------- *)
+
+let start_daemon daemon feature_overrides =
+  match load_settings ~codex_home:daemon.codex_home with
+  | Error message -> error_outcome message
+  | Ok settings -> (
+      let settings =
+        if feature_overrides = [] then settings
+        else { settings with Pid_backend.feature_overrides }
+      in
+      match probe ~cli_version:daemon.cli_version daemon.socket with
+      | Ok version ->
+          let backend =
+            match running_backend daemon settings with
+            | Ok (Some _) -> Some Daemon.Backend_pid
+            | _ -> None
+          in
+          if backend <> None then
+            ignore (ensure_managed_updater daemon settings);
+          {
+            stdout =
+              output_json daemon
+                ~status:Daemon.Status_already_running ~backend
+                ~pid:None ~app_server_version:(Some version);
+            stderr = "";
+            exit_code = 0;
+          }
+      | Error _ -> (
+          match running_backend daemon settings with
+          | Ok (Some backend) -> (
+              match wait_until_ready daemon (Some backend) with
+              | Ok version ->
+                  ignore (ensure_managed_updater daemon settings);
+                  {
+                    stdout =
+                      output_json daemon
+                        ~status:Daemon.Status_already_running
+                        ~backend:(Some Daemon.Backend_pid) ~pid:None
+                        ~app_server_version:(Some version);
+                    stderr = "";
+                    exit_code = 0;
+                  }
+              | Error message -> error_outcome message)
+          | _ -> (
+              match prepare_install daemon settings with
+              | Error message -> error_outcome message
+              | Ok () ->
+                  let daemon =
+                    {
+                      daemon with
+                      managed_bin =
+                        Pid_backend.managed_codex_bin
+                          ~codex_home:daemon.codex_home;
+                    }
+                  in
+                  match ensure_managed_codex_bin daemon with
+                  | Error message -> error_outcome message
+                  | Ok () ->
+                      let save_result =
+                        if feature_overrides = [] then Ok ()
+                        else
+                          save_settings
+                            ~codex_home:daemon.codex_home settings
+                      in
+                      (match save_result with
+                      | Error message -> error_outcome message
+                      | Ok () -> (
+                          let backend =
+                            backend_paths daemon settings
+                          in
+                          match Pid_backend.start backend with
+                          | Error message -> error_outcome message
+                          | Ok pid -> (
+                              match
+                                wait_until_ready daemon
+                                  (Some backend)
+                              with
+                              | Error message ->
+                                  error_outcome message
+                              | Ok version ->
+                                  (match
+                                     ensure_managed_updater daemon
+                                       settings
+                                   with
+                                  | Ok _ -> ()
+                                  | Error message ->
+                                      prerr_endline
+                                        (Printf.sprintf
+                                           "warning: failed to \
+                                            ensure managed updater \
+                                            after app-server start: \
+                                            %s"
+                                           message));
+                                  {
+                                    stdout =
+                                      output_json daemon
+                                        ~status:Daemon.Status_started
+                                        ~backend:
+                                          (Some Daemon.Backend_pid)
+                                        ~pid
+                                        ~app_server_version:
+                                          (Some version);
+                                    stderr = "";
+                                    exit_code = 0;
+                                  }))))))
+
+let restart_with_settings daemon settings =
+  let probe_ok =
+    Result.is_ok (probe ~cli_version:daemon.cli_version daemon.socket)
+  in
+  match running_backend daemon settings with
+  | Ok None when probe_ok -> error_outcome unmanaged_error
+  | _ -> (
+      match prepare_install daemon settings with
+      | Error message -> error_outcome message
+      | Ok () ->
+          let daemon =
+            {
+              daemon with
+              managed_bin =
+                Pid_backend.managed_codex_bin
+                  ~codex_home:daemon.codex_home;
+            }
+          in
+          if not settings.Pid_backend.auto_update_enabled then
+            ignore
+              (Pid_backend.stop (updater_backend daemon settings));
+          match ensure_managed_codex_bin daemon with
+          | Error message -> error_outcome message
+          | Ok () -> (
+              let stop_result =
+                match running_backend daemon settings with
+                | Ok (Some backend) ->
+                    Pid_backend.stop_with_grace backend
+                      ~grace_seconds:
+                        settings.Pid_backend.shutdown_grace_seconds
+                | _ -> Ok ()
+              in
+              match stop_result with
+              | Error message -> error_outcome message
+              | Ok () -> (
+                  let save_result =
+                    match load_settings ~codex_home:daemon.codex_home with
+                    | Ok current when current = settings -> Ok ()
+                    | _ ->
+                        save_settings ~codex_home:daemon.codex_home
+                          settings
+                  in
+                  match save_result with
+                  | Error message -> error_outcome message
+                  | Ok () -> (
+                      let backend = backend_paths daemon settings in
+                      match Pid_backend.start backend with
+                      | Error message -> error_outcome message
+                      | Ok pid -> (
+                          match
+                            wait_until_ready daemon (Some backend)
+                          with
+                          | Error message -> error_outcome message
+                          | Ok version ->
+                              (match
+                                 ensure_managed_updater daemon
+                                   settings
+                               with
+                              | Ok _ -> ()
+                              | Error message ->
+                                  prerr_endline
+                                    (Printf.sprintf
+                                       "warning: failed to ensure \
+                                        managed updater after \
+                                        app-server restart: %s"
+                                       message));
+                              {
+                                stdout =
+                                  output_json daemon
+                                    ~status:Daemon.Status_restarted
+                                    ~backend:(Some Daemon.Backend_pid)
+                                    ~pid
+                                    ~app_server_version:(Some version);
+                                stderr = "";
+                                exit_code = 0;
+                              })))))
+
+(* launch.rs feature merge: caller overrides over saved;
+   restart replaces saved aliases of the same canonical key *)
+let merge_feature_overrides saved caller =
+  let merged =
+    List.filter
+      (fun (name, _) -> not (List.mem_assoc name caller))
+      saved
+    @ caller
+  in
+  List.sort (fun (a, _) (b, _) -> String.compare a b) merged
+
+let restart_daemon daemon feature_overrides =
+  match load_settings ~codex_home:daemon.codex_home with
+  | Error message -> error_outcome message
+  | Ok settings ->
+      let settings =
+        {
+          settings with
+          Pid_backend.feature_overrides =
+            merge_feature_overrides settings.Pid_backend.feature_overrides
+              feature_overrides;
+        }
+      in
+      restart_with_settings daemon settings
+
+let stop_daemon daemon =
+  let settings =
+    load_settings_for_stop ~codex_home:daemon.codex_home
+  in
+  match running_backend daemon settings with
+  | Ok (Some backend) -> (
+      match
+        Pid_backend.stop_with_grace backend
+          ~grace_seconds:settings.Pid_backend.shutdown_grace_seconds
+      with
+      | Error message -> error_outcome message
+      | Ok () ->
+          {
+            stdout =
+              output_json daemon ~status:Daemon.Status_stopped
+                ~backend:(Some Daemon.Backend_pid) ~pid:None
+                ~app_server_version:None;
+            stderr = "";
+            exit_code = 0;
+          })
+  | _ ->
+      if
+        Result.is_ok
+          (probe ~cli_version:daemon.cli_version daemon.socket)
+      then error_outcome unmanaged_error
+      else
+        {
+          stdout =
+            output_json daemon ~status:Daemon.Status_not_running
+              ~backend:None ~pid:None ~app_server_version:None;
+          stderr = "";
+          exit_code = 0;
+        }
+
+let version_daemon daemon =
+  match load_settings ~codex_home:daemon.codex_home with
+  | Error message -> error_outcome message
+  | Ok settings -> (
+      match probe ~cli_version:daemon.cli_version daemon.socket with
+      | Ok version ->
+          let backend =
+            match running_backend daemon settings with
+            | Ok (Some _) -> Some Daemon.Backend_pid
+            | _ -> None
+          in
+          {
+            stdout =
+              output_json daemon ~status:Daemon.Status_running
+                ~backend ~pid:None
+                ~app_server_version:(Some version);
+            stderr = "";
+            exit_code = 0;
+          }
+      | Error (Control_client.Connect_failed cause) ->
+          error_outcome
+            (Printf.sprintf
+               "failed to connect to %s\n\nCaused by:\n    %s"
+               daemon.socket cause)
+      | Error (Control_client.Probe_failed message) -> error_outcome message)
+
+(* ---------- bootstrap / remote control ---------- *)
+
+let bootstrap_locked daemon ~remote_control_enabled =
+  match load_settings ~codex_home:daemon.codex_home with
+  | Error message -> error_outcome message
+  | Ok loaded ->
+      let settings = { loaded with remote_control_enabled } in
+      let probe_ok =
+        Result.is_ok
+          (probe ~cli_version:daemon.cli_version daemon.socket)
+      in
+      (match running_backend daemon settings with
+      | Ok None when probe_ok -> error_outcome unmanaged_error
+      | _ -> (
+          match prepare_install daemon settings with
+          | Error message -> error_outcome message
+          | Ok () ->
+              let daemon =
+                {
+                  daemon with
+                  managed_bin =
+                    Pid_backend.managed_codex_bin
+                      ~codex_home:daemon.codex_home;
+                }
+              in
+              (match ensure_managed_codex_bin daemon with
+              | Error message -> error_outcome message
+              | Ok () -> (
+                  match
+                    save_settings ~codex_home:daemon.codex_home
+                      settings
+                  with
+                  | Error message -> error_outcome message
+                  | Ok () -> (
+                      ignore
+                        (Pid_backend.stop
+                           (updater_backend daemon settings));
+                      (* stale manual-update rendezvous socket *)
+                      let manual_socket =
+                        Pid_backend.manual_update_socket_path
+                          ~codex_home:daemon.codex_home
+                      in
+                      (match Unix.lstat manual_socket with
+                      | stats
+                        when stats.Unix.st_kind = Unix.S_SOCK
+                             || stats.Unix.st_kind = Unix.S_LNK ->
+                          (try Unix.unlink manual_socket with _ -> ())
+                      | _ -> ()
+                      | exception Unix.Unix_error _ -> ());
+                      let stop_result =
+                        match running_backend daemon settings with
+                        | Ok (Some backend) ->
+                            Pid_backend.stop_with_grace backend
+                              ~grace_seconds:
+                                settings.Pid_backend.shutdown_grace_seconds
+                        | _ -> Ok ()
+                      in
+                      match stop_result with
+                      | Error message -> error_outcome message
+                      | Ok () -> (
+                          let backend =
+                            backend_paths daemon settings
+                          in
+                          match Pid_backend.start backend with
+                          | Error message -> error_outcome message
+                          | Ok _pid -> (
+                              match
+                                wait_until_ready daemon
+                                  (Some backend)
+                              with
+                              | Error message ->
+                                  error_outcome message
+                              | Ok version -> (
+                                  match
+                                    ensure_managed_updater daemon
+                                      settings
+                                  with
+                                  | Error message ->
+                                      error_outcome message
+                                  | Ok auto_update_enabled ->
+                                      (* manual socket wait *)
+                                      let wait_result =
+                                        if
+                                          auto_update_enabled
+                                          && Pid_backend
+                                             .supports_daemon_command
+                                               daemon.managed_bin
+                                               [ "update"; "--help" ]
+                                        then
+                                          let updater =
+                                            updater_backend daemon
+                                              settings
+                                          in
+                                          let deadline =
+                                            Unix.gettimeofday ()
+                                            +. 30.0
+                                          in
+                                          let rec wait () =
+                                            let running =
+                                              match
+                                                Pid_backend
+                                                .is_starting_or_running
+                                                  updater
+                                              with
+                                              | Ok value -> value
+                                              | Error _ -> false
+                                            in
+                                            let socket_present =
+                                              try
+                                                (Unix.stat
+                                                   manual_socket)
+                                                  .Unix.st_kind
+                                                = Unix.S_SOCK
+                                              with _ -> false
+                                            in
+                                            if
+                                              running
+                                              && socket_present
+                                            then Ok ()
+                                            else if
+                                              (not running)
+                                              || Unix.gettimeofday ()
+                                                 >= deadline
+                                            then
+                                              let reason =
+                                                if running then
+                                                  "timed out"
+                                                else "exited"
+                                              in
+                                              let context =
+                                                Printf.sprintf
+                                                  "daemon updater %s \
+                                                   before becoming \
+                                                   ready on %s"
+                                                  reason
+                                                  manual_socket
+                                              in
+                                              Error
+                                                (fst
+                                                   (Pid_backend
+                                                    .append_stderr_log_tail_context
+                                                      updater context))
+                                            else begin
+                                              Unix.sleepf 0.05;
+                                              wait ()
+                                            end
+                                          in
+                                          wait ()
+                                        else Ok ()
+                                      in
+                                      match wait_result with
+                                      | Error message ->
+                                          error_outcome message
+                                      | Ok () ->
+                                          json_outcome
+                                            [
+                                              ( "status",
+                                                J.String
+                                                  "bootstrapped" );
+                                              ( "backend",
+                                                J.String "pid" );
+                                              ( "autoUpdateEnabled",
+                                                J.Bool
+                                                  auto_update_enabled
+                                              );
+                                              ( "remoteControlEnabled",
+                                                J.Bool
+                                                  settings
+                                                    .remote_control_enabled
+                                              );
+                                              ( "managedCodexPath",
+                                                J.String
+                                                  daemon.managed_bin
+                                              );
+                                              ( "managedCodexVersion",
+                                                match
+                                                  managed_version_best_effort
+                                                    daemon
+                                                with
+                                                | Some version ->
+                                                    J.String version
+                                                | None -> J.Null );
+                                              ( "socketPath",
+                                                J.String daemon.socket
+                                              );
+                                              ( "cliVersion",
+                                                J.String
+                                                  daemon.cli_version );
+                                              ( "appServerVersion",
+                                                J.String version );
+                                            ]))))))))
+
+let set_remote_control_locked daemon enable =
+  match load_settings ~codex_home:daemon.codex_home with
+  | Error message -> error_outcome message
+  | Ok previous -> (
+      let backend =
+        match running_backend daemon previous with
+        | Ok backend -> backend
+        | Error _ -> None
+      in
+      if
+        backend = None
+        && Result.is_ok
+             (probe ~cli_version:daemon.cli_version daemon.socket)
+      then error_outcome unmanaged_error
+      else if previous.Pid_backend.remote_control_enabled = enable then
+        (* already: wait ready + RPC the live daemon *)
+        let version_result =
+          match backend with
+          | Some backend -> wait_until_ready daemon (Some backend)
+          | None -> Ok ""
+        in
+        (match version_result with
+        | Error message -> error_outcome message
+        | Ok version -> (
+            let rpc_result =
+              if backend = None then Ok J.Null
+              else
+                remote_control_rpc ~cli_version:daemon.cli_version
+                  daemon.socket enable
+            in
+            match rpc_result with
+            | Error message -> error_outcome message
+            | Ok _ ->
+                json_outcome
+                  ([
+                     ( "status",
+                       J.String
+                         (if enable then "alreadyEnabled"
+                          else "alreadyDisabled") );
+                   ]
+                  @ (if backend <> None then
+                       [ ("backend", J.String "pid") ]
+                     else [])
+                  @ [
+                      ("remoteControlEnabled", J.Bool enable);
+                      ("socketPath", J.String daemon.socket);
+                      ("cliVersion", J.String daemon.cli_version);
+                    ]
+                  @
+                  if backend <> None then
+                    [ ("appServerVersion", J.String version) ]
+                  else [])))
+      else
+        (* change: ensure bin, save, restart the managed daemon *)
+        let ensure_result =
+          if backend <> None then ensure_managed_codex_bin daemon
+          else Ok ()
+        in
+        match ensure_result with
+        | Error message -> error_outcome message
+        | Ok () -> (
+            let settings =
+              { previous with Pid_backend.remote_control_enabled = enable }
+            in
+            match
+              save_settings ~codex_home:daemon.codex_home settings
+            with
+            | Error message -> error_outcome message
+            | Ok () -> (
+                match backend with
+                | None ->
+                    json_outcome
+                      [
+                        ( "status",
+                          J.String
+                            (if enable then "enabled"
+                             else "disabled") );
+                        ("remoteControlEnabled", J.Bool enable);
+                        ("socketPath", J.String daemon.socket);
+                        ("cliVersion", J.String daemon.cli_version);
+                      ]
+                | Some running -> (
+                    match
+                      Pid_backend.stop_with_grace running
+                        ~grace_seconds:
+                          settings.Pid_backend.shutdown_grace_seconds
+                    with
+                    | Error message -> error_outcome message
+                    | Ok () -> (
+                        let backend =
+                          backend_paths daemon settings
+                        in
+                        match Pid_backend.start backend with
+                        | Error message -> error_outcome message
+                        | Ok _ -> (
+                            match
+                              wait_until_ready daemon (Some backend)
+                            with
+                            | Error message -> error_outcome message
+                            | Ok version ->
+                                (match
+                                   ensure_managed_updater daemon
+                                     settings
+                                 with
+                                | Ok _ -> ()
+                                | Error message ->
+                                    prerr_endline
+                                      (Printf.sprintf
+                                         "warning: failed to ensure \
+                                          managed updater after \
+                                          remote-control change: %s"
+                                         message));
+                                json_outcome
+                                  [
+                                    ( "status",
+                                      J.String
+                                        (if enable then "enabled"
+                                         else "disabled") );
+                                    ("backend", J.String "pid");
+                                    ( "remoteControlEnabled",
+                                      J.Bool enable );
+                                    ( "socketPath",
+                                      J.String daemon.socket );
+                                    ( "cliVersion",
+                                      J.String daemon.cli_version );
+                                    ( "appServerVersion",
+                                      J.String version );
+                                  ]))))))
+
+(* ---------- manual update (manual_update.rs request) ---------- *)
+
+let update_unsupported daemon =
+  let running_version =
+    match probe ~cli_version:daemon.cli_version daemon.socket with
+    | Ok version -> Some version
+    | Error _ -> None
+  in
+  json_outcome
+    [
+      ("status", J.String "unsupported");
+      ("managedCodexPath", J.String daemon.managed_bin);
+      ( "installedVersion",
+        match managed_version_best_effort daemon with
+        | Some version -> J.String version
+        | None -> J.Null );
+      ( "runningVersion",
+        match running_version with
+        | Some version -> J.String version
+        | None -> J.Null );
+      ( "message",
+        J.String
+          "This command requires a daemon package selected from \
+           its managed releases directory." );
+    ]
+
+let manual_update_supported daemon =
+  Pid_backend.is_stable_standalone_release
+    ~codex_home:daemon.codex_home daemon.managed_bin
+  ||
+  (* is_managed_release: current resolves into releases/ and
+     the bin inside it *)
+  let root = Pid_backend.package_root ~codex_home:daemon.codex_home in
+  match
+    ( (try
+         Some
+           (Unix.realpath (Filename.concat root "releases"))
+       with _ -> None),
+      (try Some (Unix.realpath (Filename.concat root "current"))
+       with _ -> None) )
+  with
+  | Some releases, Some release ->
+      Filename.dirname release = releases
+      && Pid_backend.is_file daemon.managed_bin
+  | _ -> false
+
+let manual_update_request daemon =
+  let socket =
+    Pid_backend.manual_update_socket_path
+      ~codex_home:daemon.codex_home
+  in
+  let connect () =
+    let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+    Unix.setsockopt_float fd Unix.SO_RCVTIMEO 30.0;
+    match Unix.connect fd (Unix.ADDR_UNIX socket) with
+    | () -> Some fd
+    | exception Unix.Unix_error _ ->
+        Unix.close fd;
+        None
+  in
+  let exchange fd =
+    write_all fd "update\n";
+    let buffer = Buffer.create 4096 in
+    let chunk = Bytes.create 4096 in
+    let rec read_all () =
+      if Buffer.length buffer >= 16 * 1024 then ()
+      else
+        match Unix.read fd chunk 0 (Bytes.length chunk) with
+        | 0 -> ()
+        | read ->
+            Buffer.add_subbytes buffer chunk 0 read;
+            read_all ()
+        | exception Unix.Unix_error _ -> ()
+    in
+    read_all ();
+    Unix.close fd;
+    Buffer.contents buffer
+  in
+  let outcome_of_response response =
+    match J.parse response with
+    | Ok (J.Object fields) -> (
+        (* Result<UpdateOutput, String> wire: Ok object or
+           Err string *)
+        match List.assoc_opt "status" fields with
+        | Some _ ->
+            {
+              stdout = J.to_string (J.Object fields) ^ "\n";
+              stderr = "";
+              exit_code = 0;
+            }
+        | None -> error_outcome response)
+    | Ok (J.String message) -> error_outcome message
+    | _ ->
+        error_outcome "invalid response from daemon updater"
+  in
+  match connect () with
+  | Some fd ->
+      let response = exchange fd in
+      if response = "" then
+        error_outcome "daemon updater disconnected before responding"
+      else outcome_of_response response
+  | None ->
+      if not (manual_update_supported daemon) then
+        update_unsupported daemon
+      else
+        (* start a one-shot updater worker from this exe and
+           wait for its manual socket (30s) *)
+        with_operation_lock daemon (fun () ->
+            match load_settings ~codex_home:daemon.codex_home with
+            | Error message -> error_outcome message
+            | Ok settings ->
+                let running =
+                  match running_backend daemon settings with
+                  | Ok backend -> backend
+                  | Error _ -> None
+                in
+                if
+                  running = None
+                  && Result.is_ok
+                       (probe ~cli_version:daemon.cli_version
+                          daemon.socket)
+                then update_unsupported daemon
+                else begin
+                  ignore
+                    (Pid_backend.stop
+                       (updater_backend daemon settings));
+                  let worker =
+                    {
+                      Pid_backend.codex_bin = Sys.executable_name;
+                      pid_file =
+                        Pid_backend.update_pid_file
+                          ~codex_home:daemon.codex_home;
+                      feature_overrides = [];
+                      kind =
+                        Pid_backend.Update_loop
+                          { restore_release = None };
+                    }
+                  in
+                  match Pid_backend.start worker with
+                  | Error message -> error_outcome message
+                  | Ok _ ->
+                      let deadline = Unix.gettimeofday () +. 30.0 in
+                      let rec wait () =
+                        match connect () with
+                        | Some fd ->
+                            let response = exchange fd in
+                            if response = "" then
+                              error_outcome
+                                "daemon updater disconnected \
+                                 before responding"
+                            else outcome_of_response response
+                        | None ->
+                            if Unix.gettimeofday () >= deadline
+                            then
+                              error_outcome
+                                "timed out waiting for the daemon \
+                                 updater to accept a manual request"
+                            else begin
+                              Unix.sleepf 0.05;
+                              wait ()
+                            end
+                      in
+                      wait ()
+                end)
+
+(* ---------- try_restart_if_running + pruning gate ---------- *)
+
+type restart_mode =
+  | Always
+  | If_version_changed
+  | If_binary_or_version_changed
+
+type restart_outcome =
+  | Busy
+  | Not_ready
+  | Already_current
+  | Restarted
+  | Not_running
+
+let restart_decision mode probe_version managed_version =
+  match probe_version with
+  | None -> `Not_ready
+  | Some running -> (
+      match mode with
+      | Always -> `Restart
+      | If_version_changed | If_binary_or_version_changed ->
+          if Some running = managed_version then `Already_current
+          else `Restart)
+
+(* release_pruning::prune, gated by the caller on root suffix
+   + install lock + selection recheck *)
+let prune_releases daemon settings =
+  let root =
+    Filename.concat
+      (Filename.concat daemon.codex_home "packages")
+      "app-server-daemon"
+  in
+  let releases = Filename.concat root "releases" in
+  let current = Filename.concat root "current" in
+  let selected =
+    try Unix.realpath current with _ -> ""
+  in
+  let history =
+    try
+      let ic = open_in_bin (Filename.concat root "selection-history") in
+      let text = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      text
+    with _ -> ""
+  in
+  let history_lines = String.split_on_char '\n' history in
+  let previous =
+    match history_lines with _ :: previous :: _ -> previous | _ -> ""
+  in
+  let identity =
+    try
+      let stats = Unix.lstat current in
+      Printf.sprintf "%d %d %d.000000000" stats.Unix.st_dev
+        stats.Unix.st_ino (int_of_float stats.Unix.st_ctime)
+    with _ -> ""
+  in
+  let expected_history =
+    Printf.sprintf "%s\n%s\n%s\n" (Filename.basename selected)
+      previous identity
+  in
+  if
+    selected = "" || history <> expected_history
+    || Filename.dirname selected
+       <> (try Unix.realpath releases with _ -> releases)
+  then Error "invalid or stale daemon selection"
+  else
+    let server = backend_paths daemon settings in
+    let updater = updater_backend daemon settings in
+    let worker_running backend =
+      match Pid_backend.is_starting_or_running backend with
+      | Ok value -> value
+      | Error _ -> false
+    in
+    if
+      (not (worker_running server))
+      && Result.is_ok
+           (probe ~cli_version:daemon.cli_version daemon.socket)
+    then Error "unmanaged daemon"
+    else if worker_running server || worker_running updater then
+      (* running executable identity unknown in-partition *)
+      Error "unknown running package"
+    else begin
+      let caller =
+        try Unix.realpath Sys.executable_name with _ -> ""
+      in
+      Array.iter
+        (fun entry ->
+          let path = Filename.concat releases entry in
+          if
+            path <> selected && entry <> previous
+            && not (Pid_backend.starts_with (path ^ "/") caller)
+          then
+            let manifest =
+              try
+                let ic =
+                  open_in_bin
+                    (Filename.concat path "codex-package.json")
+                in
+                let text =
+                  really_input_string ic (in_channel_length ic)
+                in
+                close_in ic;
+                match J.parse text with
+                | Ok json -> Some json
+                | Error _ -> None
+              with _ -> None
+            in
+            match manifest with
+            | Some manifest ->
+                let version =
+                  Option.value (J.string_field "version" manifest)
+                    ~default:""
+                in
+                let target =
+                  Option.value (J.string_field "target" manifest)
+                    ~default:""
+                in
+                let entrypoint =
+                  Option.value
+                    (J.string_field "entrypoint" manifest)
+                    ~default:""
+                in
+                let managed_name =
+                  entry = version ^ "-" ^ target
+                  || (Pid_backend.starts_with "local-" entry
+                     && Pid_backend.ends_with ("-" ^ target) entry)
+                in
+                if
+                  managed_name
+                  && (entrypoint = "bin/codex"
+                     || entrypoint = "bin/codex.exe")
+                  && Pid_backend.is_file
+                       (Filename.concat path entrypoint)
+                then begin
+                  let retired =
+                    Filename.concat releases
+                      (".retired."
+                      ^ string_of_int (Unix.getpid ()))
+                  in
+                  Pid_backend.mkdir_p retired;
+                  Unix.rename path
+                    (Filename.concat retired "release");
+                  let rec remove_tree target_path =
+                    match (Unix.lstat target_path).Unix.st_kind with
+                    | Unix.S_DIR ->
+                        Array.iter
+                          (fun child ->
+                            remove_tree
+                              (Filename.concat target_path child))
+                          (Sys.readdir target_path);
+                        Unix.rmdir target_path
+                    | _ -> Unix.unlink target_path
+                  in
+                  remove_tree retired
+                end
+            | None -> ())
+        (try Sys.readdir releases with _ -> [||]);
+      Ok ()
+    end
+
+let try_restart_if_running daemon ~mode ~managed_codex_bin
+    ~package_root =
+  (* try-lock only: Busy when another lifecycle op holds it *)
+  let lock_path =
+    Pid_backend.operation_lock_file ~codex_home:daemon.codex_home
+  in
+  Pid_backend.mkdir_p (Filename.dirname lock_path);
+  let lock_fd =
+    Unix.openfile lock_path [ Unix.O_CREAT; Unix.O_WRONLY ] 0o644
+  in
+  if not (Pid_backend.try_lock lock_fd) then begin
+    Unix.close lock_fd;
+    Ok Busy
+  end
+  else
+    let finish result =
+      Unix.close lock_fd;
+      result
+    in
+    match load_settings ~codex_home:daemon.codex_home with
+    | Error message -> finish (Error message)
+    | Ok settings -> (
+        let selection_current () =
+          Pid_backend.is_stable_standalone_release
+            ~codex_home:daemon.codex_home daemon.managed_bin
+          &&
+          match
+            Pid_backend.resolved_managed_codex_bin daemon.managed_bin
+          with
+          | Ok resolved -> resolved = managed_codex_bin
+          | Error _ -> false
+        in
+        match running_backend daemon settings with
+        | Ok (Some backend) ->
+            let probe_version =
+              match
+                probe ~cli_version:daemon.cli_version daemon.socket
+              with
+              | Ok version -> Some version
+              | Error _ -> None
+            in
+            if not (selection_current ()) then
+              finish (Ok Already_current)
+            else
+              let managed_version =
+                match probe_version with
+                | Some _ -> (
+                    match
+                      Pid_backend.managed_codex_version
+                        managed_codex_bin
+                    with
+                    | Ok version -> Some version
+                    | Error _ -> None)
+                | None -> None
+              in
+              (* executable identity unavailable: binary-or-version
+                 resolves to Always *)
+              let mode =
+                match mode with
+                | If_binary_or_version_changed -> Always
+                | other -> other
+              in
+              (match
+                 restart_decision mode probe_version managed_version
+               with
+              | `Not_ready ->
+                  Pid_backend.diagnostic_event "daemon_not_ready"
+                    (J.Object []);
+                  finish (Ok Not_ready)
+              | `Already_current -> finish (Ok Already_current)
+              | `Restart -> (
+                  Pid_backend.diagnostic_event "restart_requested"
+                    (J.Object
+                       [
+                         ( "shutdownGraceSeconds",
+                           J.int settings.Pid_backend.shutdown_grace_seconds );
+                       ]);
+                  let started = Unix.gettimeofday () in
+                  let shutdown =
+                    Pid_backend.diagnostic_result "shutdown" started
+                      (Pid_backend.stop_with_grace backend
+                         ~grace_seconds:
+                           settings.Pid_backend.shutdown_grace_seconds)
+                  in
+                  match shutdown with
+                  | Error message -> finish (Error message)
+                  | Ok () -> (
+                      let replacement =
+                        {
+                          (backend_paths daemon settings) with
+                          Pid_backend.codex_bin = managed_codex_bin;
+                        }
+                      in
+                      let started = Unix.gettimeofday () in
+                      let launch =
+                        Pid_backend.diagnostic_result
+                          "replacement_launch" started
+                          (Pid_backend.start replacement)
+                      in
+                      match launch with
+                      | Error message -> finish (Error message)
+                      | Ok _ -> (
+                          let started = Unix.gettimeofday () in
+                          let readiness =
+                            Pid_backend.diagnostic_result "readiness"
+                              started
+                              (wait_until_ready daemon
+                                 (Some replacement))
+                          in
+                          match readiness with
+                          | Error message -> finish (Error message)
+                          | Ok _ ->
+                              (* pruning gate: dedicated root,
+                                 install lock, selection recheck;
+                                 failure is debug-only *)
+                              if
+                                Filename.basename package_root
+                                = "app-server-daemon"
+                                && selection_current ()
+                              then begin
+                                let install_lock_path =
+                                  Filename.concat package_root
+                                    ".install.lock"
+                                in
+                                match
+                                  Pid_backend.acquire_lock_file
+                                    install_lock_path
+                                    ~timeout_seconds:10.0
+                                    ~timeout_message:
+                                      "install lock timeout"
+                                with
+                                | Ok install_fd ->
+                                    if selection_current () then
+                                      ignore
+                                        (prune_releases daemon
+                                           settings);
+                                    Unix.close install_fd
+                                | Error _ -> ()
+                              end;
+                              finish (Ok Restarted)))))
+        | Ok None ->
+            if
+              Result.is_ok
+                (probe ~cli_version:daemon.cli_version daemon.socket)
+            then finish (Error unmanaged_error)
+            else begin
+              Pid_backend.diagnostic_event "daemon_not_running"
+                (J.Object []);
+              finish (Ok Not_running)
+            end
+        | Error message -> finish (Error message))
+
+(* ---------- entry points ---------- *)
+
+let run_command_with_features ~codex_home ~cli_version
+    ~feature_overrides command : outcome =
+  let daemon = make_daemon ~codex_home ~cli_version in
+  match command with
+  | Version -> version_daemon daemon
+  | Update -> manual_update_request daemon
+  | Start ->
+      with_operation_lock daemon (fun () ->
+          start_daemon daemon feature_overrides)
+  | Restart ->
+      with_operation_lock daemon (fun () ->
+          restart_daemon daemon feature_overrides)
+  | Stop -> with_operation_lock daemon (fun () -> stop_daemon daemon)
+  | Bootstrap ->
+      with_operation_lock daemon (fun () ->
+          bootstrap_locked daemon ~remote_control_enabled:false)
+  | Enable_remote_control ->
+      with_operation_lock daemon (fun () ->
+          set_remote_control_locked daemon true)
+  | Disable_remote_control ->
+      with_operation_lock daemon (fun () ->
+          set_remote_control_locked daemon false)
 
 let run_command ~codex_home ~cli_version command : outcome =
-  let socket = socket_path ~codex_home in
-  match command with
-  | Version -> (
-      match probe ~cli_version socket with
-      | Ok version ->
-          lifecycle_outcome ~codex_home ~cli_version
-            ~status:Daemon.Status_running
-            ~backend:
-              (if managed_running ~codex_home then
-                 Some Daemon.Backend_pid
-               else None)
-            ~app_server_version:(Some version)
-      | Error (Connect_failed cause) ->
-          error_outcome
-            (Printf.sprintf "failed to connect to %s\n\nCaused by:\n    %s"
-               socket cause)
-      | Error (Probe_failed message) -> error_outcome message)
-  | Stop ->
-      if managed_running ~codex_home then begin
-        stop_managed ~codex_home;
-        lifecycle_outcome ~codex_home ~cli_version
-          ~status:Daemon.Status_stopped
-          ~backend:(Some Daemon.Backend_pid)
-          ~app_server_version:None
-      end
-      else if Result.is_ok (probe ~cli_version socket) then
-        error_outcome
-          "app server is running but is not managed by codex \
-           app-server daemon"
-      else
-        lifecycle_outcome ~codex_home ~cli_version
-          ~status:Daemon.Status_not_running ~backend:None
-          ~app_server_version:None
-  | Start -> (
-      match probe ~cli_version socket with
-      | Ok version ->
-          lifecycle_outcome ~codex_home ~cli_version
-            ~status:Daemon.Status_already_running
-            ~backend:
-              (if managed_running ~codex_home then
-                 Some Daemon.Backend_pid
-               else None)
-            ~app_server_version:(Some version)
-      | Error _ -> (
-          match start_managed ~codex_home ~cli_version with
-          | Ok version ->
-              lifecycle_outcome ~codex_home ~cli_version
-                ~status:Daemon.Status_started
-                ~backend:(Some Daemon.Backend_pid)
-                ~app_server_version:(Some version)
-          | Error message -> error_outcome message))
-  | Bootstrap -> (
-      (* bootstrap_locked: prepare_install first (missing package
-         wording verbatim), then start and report
-         BootstrapOutput; auto_update_enabled from settings
-         updater.autoUpdateEnabled (default true) *)
-      match probe ~cli_version socket with
-      | Ok version ->
-          let settings = read_settings ~codex_home in
-          let auto_update =
-            match List.assoc_opt "updater" settings with
-            | Some updater -> (
-                match J.bool_field "autoUpdateEnabled" updater with
-                | Some value -> value
-                | None -> true)
-            | None -> true
+  run_command_with_features ~codex_home ~cli_version
+    ~feature_overrides:[] command
+
+(* launch.rs start_with_features / restart_with_features *)
+let start_with_features ~codex_home ~cli_version features =
+  let daemon = make_daemon ~codex_home ~cli_version in
+  with_operation_lock daemon (fun () ->
+      match load_settings ~codex_home with
+      | Error message -> error_outcome message
+      | Ok settings ->
+          let overrides =
+            merge_feature_overrides settings.Pid_backend.feature_overrides
+              features
           in
-          let remote_enabled =
-            match List.assoc_opt "remoteControlEnabled" settings with
-            | Some (J.Bool value) -> value
-            | _ -> false
-          in
-          json_outcome
-            [
-              ("status", J.String "bootstrapped");
-              ("backend", J.String "pid");
-              ("autoUpdateEnabled", J.Bool auto_update);
-              ("remoteControlEnabled", J.Bool remote_enabled);
-              ( "managedCodexPath",
-                J.String (managed_codex_path ~codex_home) );
-              ("managedCodexVersion", J.Null);
-              ("socketPath", J.String socket);
-              ("cliVersion", J.String cli_version);
-              ("appServerVersion", J.String version);
-            ]
-      | Error _ -> (
-          match start_managed ~codex_home ~cli_version with
-          | Ok _version ->
-              (* recurse once now that the daemon answers *)
-              let settings = read_settings ~codex_home in
-              let remote_enabled =
-                match
-                  List.assoc_opt "remoteControlEnabled" settings
-                with
-                | Some (J.Bool value) -> value
-                | _ -> false
+          start_daemon daemon overrides)
+
+let restart_with_features ~codex_home ~cli_version features =
+  let daemon = make_daemon ~codex_home ~cli_version in
+  with_operation_lock daemon (fun () ->
+      match load_settings ~codex_home with
+      | Error message -> error_outcome message
+      | Ok settings -> (
+          match running_backend daemon settings with
+          | Ok None ->
+              error_outcome
+                "no running managed daemon; rerun the command to \
+                 check the current server"
+          | _ ->
+              let overrides =
+                merge_feature_overrides settings.Pid_backend.feature_overrides
+                  features
               in
-              json_outcome
-                [
-                  ("status", J.String "bootstrapped");
-                  ("backend", J.String "pid");
-                  ("autoUpdateEnabled", J.Bool true);
-                  ("remoteControlEnabled", J.Bool remote_enabled);
-                  ( "managedCodexPath",
-                    J.String (managed_codex_path ~codex_home) );
-                  ("managedCodexVersion", J.Null);
-                  ("socketPath", J.String socket);
-                  ("cliVersion", J.String cli_version);
-                  ("appServerVersion", J.String _version);
-                ]
-          | Error message -> error_outcome message))
-  | Update ->
-      (* manual_update::unsupported when no daemon package is
-         selected from the managed releases directory; the
-         download/install machinery itself is blocked-live *)
-      let running_version =
-        match probe ~cli_version socket with
-        | Ok version -> Some version
-        | Error _ -> None
-      in
-      json_outcome
-        [
-          ("status", J.String "unsupported");
-          ( "managedCodexPath",
-            J.String (managed_codex_path ~codex_home) );
-          ("installedVersion", J.Null);
-          ( "runningVersion",
-            match running_version with
-            | Some version -> J.String version
-            | None -> J.Null );
-          ( "message",
-            J.String
-              "This command requires a daemon package selected \
-               from its managed releases directory." );
-        ]
-  | Enable_remote_control | Disable_remote_control ->
-      let enable = command = Enable_remote_control in
-      let settings = read_settings ~codex_home in
-      let previous =
-        match List.assoc_opt "remoteControlEnabled" settings with
-        | Some (J.Bool value) -> Some value
-        | _ -> None
-      in
-      let fields =
-        if List.mem_assoc "remoteControlEnabled" settings then
-          List.map
-            (fun (key, value) ->
-              if key = "remoteControlEnabled" then
-                (key, J.Bool enable)
-              else (key, value))
-            settings
-        else settings @ [ ("remoteControlEnabled", J.Bool enable) ]
-      in
-      write_settings ~codex_home fields;
-      let status =
-        match (enable, previous) with
-        | true, Some true -> "alreadyEnabled"
-        | true, _ -> "enabled"
-        | false, Some false -> "alreadyDisabled"
-        | false, _ -> "disabled"
-      in
-      let app_server_version =
-        match probe ~cli_version socket with
-        | Ok version -> Some version
-        | Error _ -> None
-      in
-      json_outcome
-        ([
-           ("status", J.String status);
-         ]
-        @ (match app_server_version with
-           | Some _ -> [ ("backend", J.String "pid") ]
-           | None -> [])
-        @ [
-            ("remoteControlEnabled", J.Bool enable);
-            ("socketPath", J.String socket);
-            ("cliVersion", J.String cli_version);
-          ]
-        @ (match app_server_version with
-           | Some version -> [ ("appServerVersion", J.String version) ]
-           | None -> []))
-  | Restart ->
-      let was_running = managed_running ~codex_home in
-      if was_running then stop_managed ~codex_home;
-      (match start_managed ~codex_home ~cli_version with
-      | Ok version ->
-          lifecycle_outcome ~codex_home ~cli_version
-            ~status:
-              (if was_running then Daemon.Status_restarted
-               else Daemon.Status_started)
-            ~backend:(Some Daemon.Backend_pid)
-            ~app_server_version:(Some version)
-      | Error message -> error_outcome message)
+              if overrides = settings.Pid_backend.feature_overrides then
+                start_daemon daemon overrides
+              else
+                restart_with_settings daemon
+                  { settings with Pid_backend.feature_overrides = overrides }))
+
+(* ensure_remote_control_started branch (421): bootstrapped
+   daemons enable + start with empty overrides, else
+   bootstrap with remote control on *)
+let ensure_remote_control_started ~codex_home ~cli_version =
+  let daemon = make_daemon ~codex_home ~cli_version in
+  with_operation_lock daemon (fun () ->
+      match load_settings ~codex_home with
+      | Error message -> error_outcome message
+      | Ok settings -> (
+          match is_bootstrapped daemon settings with
+          | Ok true ->
+              ignore (set_remote_control_locked daemon true);
+              start_daemon daemon []
+          | _ ->
+              bootstrap_locked daemon ~remote_control_enabled:true))
