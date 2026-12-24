@@ -687,7 +687,7 @@ let utf8_codepoints s =
   in
   go 0 []
 
-let fold_case s = String.lowercase_ascii s
+let fold_case s = Codex_config_unicode.lowercase_string s
 
 let env_pattern_matches pattern name =
   let pattern = Array.of_list (utf8_codepoints (fold_case pattern)) in
@@ -746,7 +746,7 @@ let validate_shell_environment_policy_toml policy =
         let rec go seen = function
           | [] -> Ok ()
           | (pattern, _) :: rest ->
-              let folded = String.lowercase_ascii pattern in
+              let folded = Codex_config_unicode.lowercase_string pattern in
               if List.mem folded seen then
                 Error
                   (Printf.sprintf

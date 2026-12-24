@@ -339,6 +339,65 @@ let project_root_markers_validated layers merged =
            (Codex_config_toml_types.unexpected value))
         None
 
+(* resolve_relative_paths_in_config_toml: AbsolutePathBuf fields
+   resolve against the layer file's directory, preserving unknown
+   keys. *)
+let resolve_layer_paths base_dir value =
+  let normalize path =
+    let absolute = String.starts_with ~prefix:"/" path in
+    let parts = String.split_on_char '/' path in
+    let rec go acc = function
+      | [] -> List.rev acc
+      | ("" | ".") :: rest -> go acc rest
+      | ".." :: rest -> (
+          match acc with _ :: acc' -> go acc' rest | [] -> go acc rest)
+      | part :: rest -> go (part :: acc) rest
+    in
+    (if absolute then "/" else "") ^ String.concat "/" (go [] parts)
+  in
+  let resolve path =
+    if String.starts_with ~prefix:"/" path then normalize path
+    else if String.starts_with ~prefix:"~/" path then
+      normalize
+        (Filename.concat
+           (try Sys.getenv "HOME" with Not_found -> "~")
+           (String.sub path 2 (String.length path - 2)))
+    else normalize (Filename.concat base_dir path)
+  in
+  let path_fields =
+    [
+      "model_instructions_file";
+      "model_catalog_json";
+      "js_repl_node_path";
+      "experimental_compact_prompt_file";
+      "sqlite_home";
+      "log_dir";
+    ]
+  in
+  match value with
+  | T.Table entries ->
+      T.Table
+        (List.map
+           (fun (k, v) ->
+             if List.mem k path_fields then
+               match v with
+               | T.String path -> (k, T.String (resolve path))
+               | _ -> (k, v)
+             else if k = "js_repl_node_module_dirs" then
+               match v with
+               | T.Array xs ->
+                   ( k,
+                     T.Array
+                       (List.map
+                          (function
+                            | T.String path -> T.String (resolve path)
+                            | other -> other)
+                          xs) )
+               | _ -> (k, v)
+             else (k, v))
+           entries)
+  | _ -> value
+
 let load_file_layer source path =
   match read_file path with
   | Error e -> Error e
@@ -346,7 +405,11 @@ let load_file_layer source path =
   | Ok (Some contents) -> (
       match parse_layer ~path contents with
       | Error e -> Error e
-      | Ok v -> Ok (Some (L.make_layer ~raw_toml:contents source v)))
+      | Ok v ->
+          Ok
+            (Some
+               (L.make_layer ~raw_toml:contents source
+                  (resolve_layer_paths (Filename.dirname path) v))))
 
 let resolve_profile_v2_config_path codex_home profile_name =
   Filename.concat codex_home (profile_name ^ config_profile_v2_suffix)
@@ -1461,7 +1524,7 @@ let validate_enabled_layers layers =
               let rec go seen = function
                 | [] -> Ok ()
                 | (pattern, _) :: rest ->
-                    let folded = String.lowercase_ascii pattern in
+                    let folded = Codex_config_unicode.lowercase_string pattern in
                     if List.mem folded seen then
                       Error
                         (Printf.sprintf
@@ -1583,19 +1646,38 @@ let load options =
   let add layer = layers := L.insert_layer_by_precedence !layers layer in
   (* packaged defaults *)
   let* () =
-    match T.parse packaged_defaults_toml with
-    | Ok v ->
-        add
-          (L.make_layer ~raw_toml:packaged_defaults_toml
-             (L.Packaged_defaults
-                {
-                  file =
-                    Option.value options.packaged_defaults_path
-                      ~default:"defaults.toml";
-                })
-             v);
-        Ok ()
-    | Error e -> Error e.message
+    (* An explicit packaged-defaults path is read (loader/mod.rs);
+       a missing explicit file is an error, not the embedded
+       defaults.  Without a path the embedded defaults.toml is
+       the layer. *)
+    let contents_result =
+      match options.packaged_defaults_path with
+      | None -> Ok packaged_defaults_toml
+      | Some path -> (
+          match read_file path with
+          | Ok (Some contents) -> Ok contents
+          | Ok None ->
+              Error
+                (Printf.sprintf
+                   "packaged defaults config file %s not found" path)
+          | Error e -> Error e)
+    in
+    match contents_result with
+    | Error e -> Error e
+    | Ok contents -> (
+        match T.parse contents with
+        | Ok v ->
+            add
+              (L.make_layer ~raw_toml:contents
+                 (L.Packaged_defaults
+                    {
+                      file =
+                        Option.value options.packaged_defaults_path
+                          ~default:"defaults.toml";
+                    })
+                 v);
+            Ok ()
+        | Error e -> Error e.message)
   in
   (* MDM managed preferences are macOS-only upstream (loader/macos.rs,
      inert on Linux); enterprise cloud bundle layers are transcribed in
@@ -1869,6 +1951,22 @@ let load options =
   let derived_project_trust_key = !derived_project_trust_key in
   if session <> [] then
     add (L.make_layer L.Session_flags session_value);
+  (* Legacy managed_config.toml is also a config layer on top
+     (precedence 40, loader/layer_io.rs), in addition to its
+     requirements reinterpretation below. *)
+  let* () =
+    match
+      load_file_layer
+        (L.Legacy_managed_config_toml_from_file
+           { file = options.legacy_managed_config_path })
+        options.legacy_managed_config_path
+    with
+    | Ok (Some layer) ->
+        add layer;
+        Ok ()
+    | Ok None -> Ok ()
+    | Error e -> Error e
+  in
   (* Requirements: system requirements.toml (lowest), caller bundle
      layers, legacy managed_config.toml reinterpretation (highest of
      the local sources; MDM is macOS-only) compose via
@@ -1975,13 +2073,32 @@ let load options =
             | None -> go rest
             | Some contents -> (
                 let path =
-                  L.format_config_layer_source layer.name L.config_toml_file
+                  Option.value (config_path_for_layer layer)
+                    ~default:
+                      (L.format_config_layer_source layer.name
+                         L.config_toml_file)
                 in
-                match
-                  D.unknown_field_error ~path ~contents layer.config
-                with
-                | Some e -> Error (D.format_config_error e contents)
-                | None -> go rest))
+                (* strict_config.rs: typed decode errors take
+                   precedence over ignored fields, per layer (a
+                   packaged status_line_provider is stripped from
+                   the effective config but still validated). *)
+                match Codex_config_toml_types.decode layer.config with
+                | Error e ->
+                    Error
+                      (D.format_config_error
+                         {
+                           D.path;
+                           range =
+                             D.value_range_for_key_path contents e.path;
+                           message = e.message;
+                         }
+                         contents)
+                | Ok _ -> (
+                    match
+                      D.unknown_field_error ~path ~contents layer.config
+                    with
+                    | Some e -> Error (D.format_config_error e contents)
+                    | None -> go rest)))
       in
       go layers
   in
@@ -2001,6 +2118,21 @@ let load options =
     (match D.ignored_config_warning fields with
     | Some w -> [ w ]
     | None -> [])
+    @ (if
+         List.exists
+           (fun (layer : L.config_layer) ->
+             (match layer.name with
+              | L.User _ | L.Project _ -> true
+              | _ -> false)
+             && not (L.is_disabled layer)
+             && T.get_path [ "features"; "multi_agent" ] layer.config
+                <> None)
+           layers
+       then
+         [
+           "`[features].multi_agent` is deprecated. It still controls the V1 fallback.";
+         ]
+       else [])
     @ requirement_warnings
   in
   match Codex_config_toml_types.decode effective with

@@ -306,8 +306,8 @@ let rec merge_at_path path base overlay =
                 ( normalize_keys normalize_host base_entries,
                   normalize_keys normalize_host overlay_entries )
               else if is_shell_environment_filters_path path then
-                ( normalize_keys String.lowercase_ascii base_entries,
-                  normalize_keys String.lowercase_ascii overlay_entries )
+                ( normalize_keys Codex_config_unicode.lowercase_string base_entries,
+                  normalize_keys Codex_config_unicode.lowercase_string overlay_entries )
               else (base_entries, overlay_entries)
             in
             let base_entries =

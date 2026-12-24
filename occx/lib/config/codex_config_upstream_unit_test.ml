@@ -1,0 +1,1996 @@
+(* Upstream unit-test semantic pins for the config line.
+
+   Selection (main paths + true-diff clusters, not the full 566
+   config-crate tests): config_toml_tests, merge_tests,
+   strict_config_tests, types_tests, shell_environment_policy_tests,
+   permissions_toml_tests, fingerprint_tests, mcp_types_tests,
+   marketplace_edit tests, loader layer_precedence / layer_selection /
+   diagnostics tests.  Each upstream test fn is registered once with
+   a verdict (consistent / drift / true / blocked); consistent and
+   drift entries carry an executable check below pinning the same
+   input -> output/state/error semantics (not the Rust test shape).
+   Drift = occx follows source 52baeae where the oracle binary is
+   older.  Blocked entries name the missing surface in COVERAGE.md. *)
+
+module T = Codex_config.Codex_toml
+module Ty = Codex_config.Codex_config_toml_types
+module M = Codex_config.Codex_config_merge
+module L = Codex_config.Codex_config_loader
+module LS = Codex_config.Codex_config_layer_source
+module D = Codex_config.Codex_config_diagnostics
+module Mcp = Codex_config.Codex_config_mcp
+module Ext = Codex_config.Codex_config_extensions
+module Shell = Codex_config.Codex_config_path_and_shell_env
+module Tui = Codex_config.Codex_config_tui
+module Edit = Codex_config.Codex_toml_edit
+module State = Codex_config.Codex_config_layer_stack_state
+
+let results : (string, bool) Hashtbl.t = Hashtbl.create 192
+
+let check name ok =
+  Hashtbl.replace results name ok;
+  if not ok then Printf.printf "FAIL %s\n%!" name
+
+let contains hay needle =
+  let n = String.length hay and m = String.length needle in
+  let rec go i = i + m <= n && (String.sub hay i m = needle || go (i + 1)) in
+  m = 0 || go 0
+
+let parse src = match T.parse src with Ok v -> v | Error e -> failwith e.message
+
+let rec canon = function
+  | T.Table entries ->
+      T.Table
+        (List.sort
+           (fun (a, _) (b, _) -> String.compare a b)
+           (List.map (fun (k, v) -> (k, canon v)) entries))
+  | T.Array xs -> T.Array (List.map canon xs)
+  | v -> v
+
+let toml_eq a b = canon a = canon b
+let merge_eq base overlay expected =
+  toml_eq (M.merge_toml_values (parse base) (parse overlay)) (parse expected)
+
+let cli_eq overrides expected =
+  toml_eq (M.build_cli_overrides_layer overrides) (parse expected)
+
+let decode_result src =
+  match T.parse src with
+  | Error e -> Error e.message
+  | Ok v -> (
+      match Ty.decode v with
+      | Ok cfg -> Ok cfg
+      | Error e -> Error (String.concat "." e.Ty.path ^ ": " ^ e.Ty.message))
+
+let decode_ok src = Result.is_ok (decode_result src)
+
+let decode_err_contains src needle =
+  match decode_result src with Error e -> contains e needle | Ok _ -> false
+
+let raw_get path src =
+  match decode_result src with
+  | Ok cfg -> T.get_path path cfg.Ty.raw
+  | Error _ -> None
+
+let mcp_result src =
+  match T.parse src with
+  | Error e -> Error e.message
+  | Ok v -> Mcp.decode_mcp_server "s" v
+
+let mcp_ok src = Result.is_ok (mcp_result src)
+
+let mcp_err_contains src needle =
+  match mcp_result src with Error e -> contains e needle | Ok _ -> false
+
+(* ---------- config_toml_tests ---------- *)
+
+let () =
+  check "parses_bundled_skills_config"
+    (let src =
+       "[skills]\ninclude_instructions = false\nmax_context_tokens = 1200\n\
+        [skills.bundled]\nenabled = false\n"
+     in
+     let skills =
+       Ext.decode_skills_config (Option.get (T.get "skills" (parse src)))
+     in
+     decode_ok src && skills.Ext.bundled_enabled = Some false
+     && skills.Ext.include_instructions = Some false
+     && skills.Ext.max_context_tokens = Some 1200
+     && skills.Ext.config = []
+     && not (decode_ok "[skills]\nmax_context_tokens = 0\n"));
+  check "tools_web_search_true_deserializes_to_none"
+    (decode_ok "[tools]\nweb_search = true\n");
+  check "tools_web_search_false_deserializes_to_none"
+    (decode_ok "[tools]\nweb_search = false\n");
+  check "tools_experimental_request_user_input_defaults_to_enabled"
+    (decode_ok "[tools.experimental_request_user_input]\n"
+    && raw_get [ "tools"; "experimental_request_user_input" ]
+         "[tools.experimental_request_user_input]\n"
+       = Some (T.Table []));
+  check "tools_experimental_request_user_input_can_be_disabled"
+    (raw_get
+       [ "tools"; "experimental_request_user_input"; "enabled" ]
+       "[tools.experimental_request_user_input]\nenabled = false\n"
+     = Some (T.Boolean false));
+  check "legacy_agent_job_max_runtime_seconds_is_accepted_as_noop"
+    (raw_get [ "agents"; "job_max_runtime_seconds" ]
+       "[agents]\njob_max_runtime_seconds = 900\n"
+     = Some (T.Integer 900L));
+  check "agents_max_threads_alias_matches_canonical_config"
+    (merge_eq "" "[agents]\nmax_threads = 7\n"
+       "[agents]\nmax_concurrent_threads_per_session = 7\n"
+    && decode_ok "[agents]\nmax_threads = 7\n");
+  check "rejects_provider_auth_with_env_key"
+    (decode_err_contains
+       "[model_providers.corp]\nname = \"Corp\"\nenv_key = \"CORP_TOKEN\"\n\
+        [model_providers.corp.auth]\ncommand = \"print-token\"\n"
+       "provider auth cannot be combined with env_key");
+  check "rejects_provider_aws_for_custom_provider"
+    (decode_err_contains
+       "[model_providers.custom]\nname = \"Custom Provider\"\n\
+        [model_providers.custom.aws]\nprofile = \"codex-bedrock\"\n"
+       "provider aws is only supported for `amazon-bedrock`");
+  check "accepts_amazon_bedrock_aws_profile_override"
+    (let src =
+       "[model_providers.amazon-bedrock.aws]\nprofile = \"codex-bedrock\"\n\
+        region = \"us-west-2\"\n"
+     in
+     decode_ok src
+     && raw_get [ "model_providers"; "amazon-bedrock"; "aws"; "profile" ] src
+        = Some (T.String "codex-bedrock")
+     && raw_get [ "model_providers"; "amazon-bedrock"; "aws"; "region" ] src
+        = Some (T.String "us-west-2"));
+  check "config_toml_rejects_unsupported_amazon_bedrock_overrides"
+    (decode_err_contains
+       "model_provider = \"amazon-bedrock\"\n\
+        [model_providers.amazon-bedrock]\nname = \"Custom Bedrock\"\n\
+        requires_openai_auth = true\nsupports_websockets = true\n"
+       "only supports changing `base_url`, `auth`, `http_headers`, \
+        `aws.profile`, `aws.region`, `aws.credential_export`, and \
+        `aws.auth_refresh`");
+  check "config_toml_deserializes_auto_review_policy"
+    (raw_get [ "auto_review"; "policy" ]
+       "[auto_review]\npolicy = \"Use the user-configured guardian policy.\"\n"
+     = Some (T.String "Use the user-configured guardian policy."));
+  check "desktop_toml_round_trips_opaque_nested_values"
+    (let src =
+       "[desktop]\nappearanceTheme = \"dark\"\nselected-avatar-id = \"codex\"\n\
+        recentViews = [\"threads\", \"settings\"]\n[desktop.workspace]\n\
+        collapsed = true\nwidth = 320\npane = { selected = \"console\", \
+        expanded = false }\n"
+     in
+     decode_ok src
+     && raw_get [ "desktop"; "appearanceTheme" ] src
+        = Some (T.String "dark")
+     && toml_eq (parse (T.to_string (parse src))) (parse src));
+  check "otel_headers_helper_interval_must_be_positive"
+    (not
+       (decode_ok
+          "[otel]\nheaders_helper = 'helper'\n\
+           headers_helper_refresh_interval_ms = 0\n")
+    && raw_get [ "otel"; "headers_helper_refresh_interval_ms" ]
+         "[otel]\nheaders_helper = 'helper'\n\
+          headers_helper_refresh_interval_ms = 900000\n"
+       = Some (T.Integer 900000L))
+
+(* ---------- merge_tests ---------- *)
+
+let () =
+  check "merge_toml_values_normalizes_legacy_key_from_base_layer"
+    (merge_eq "[memories]\nno_memories_if_mcp_or_web_search = false\n"
+       "[memories]\ndisable_on_external_context = true\n"
+       "[memories]\ndisable_on_external_context = true\n");
+  check "merge_toml_values_normalizes_legacy_key_from_overlay_layer"
+    (merge_eq "[memories]\ndisable_on_external_context = false\n"
+       "[memories]\nno_memories_if_mcp_or_web_search = true\n"
+       "[memories]\ndisable_on_external_context = true\n");
+  check "merge_toml_values_prefers_canonical_key_when_one_layer_has_both_names"
+    (merge_eq ""
+       "[memories]\ndisable_on_external_context = true\n\
+        no_memories_if_mcp_or_web_search = false\n"
+       "[memories]\ndisable_on_external_context = true\n");
+  check "merge_toml_values_normalizes_legacy_agents_key_across_layers"
+    (merge_eq "[agents]\nmax_threads = 4\n"
+       "[agents]\nmax_concurrent_threads_per_session = 7\n"
+       "[agents]\nmax_concurrent_threads_per_session = 7\n");
+  check "merge_toml_values_normalizes_legacy_agents_key_from_overlay"
+    (merge_eq "[agents]\nmax_concurrent_threads_per_session = 4\n"
+       "[agents]\nmax_threads = 7\n"
+       "[agents]\nmax_concurrent_threads_per_session = 7\n");
+  check "merge_multi_agent_v2_table_preserves_legacy_boolean_toggle"
+    (List.for_all
+       (fun path ->
+         merge_eq
+           (Printf.sprintf "[%s]\nmulti_agent_v2 = true\n" path)
+           (Printf.sprintf
+              "[%s.multi_agent_v2]\nsubagent_usage_hint_text = \"Delegate \
+               carefully.\"\n"
+              path)
+           (Printf.sprintf
+              "[%s.multi_agent_v2]\nenabled = true\n\
+               subagent_usage_hint_text = \"Delegate carefully.\"\n"
+              path))
+       [ "features"; "profiles.work.features" ]);
+  check "merge_multi_agent_v2_boolean_preserves_existing_feature_table"
+    (List.for_all
+       (fun path ->
+         merge_eq
+           (Printf.sprintf
+              "[%s.multi_agent_v2]\nenabled = true\n\
+               subagent_usage_hint_text = \"Delegate carefully.\"\n"
+              path)
+           (Printf.sprintf "[%s]\nmulti_agent_v2 = false\n" path)
+           (Printf.sprintf
+              "[%s.multi_agent_v2]\nenabled = false\n\
+               subagent_usage_hint_text = \"Delegate carefully.\"\n"
+              path))
+       [ "features"; "profiles.work.features" ]);
+  check "merge_multi_agent_v2_compatibility_excludes_opaque_desktop_paths"
+    (merge_eq "[desktop.features.multi_agent_v2]\nenabled = true\n"
+       "[desktop.features]\nmulti_agent_v2 = false\n"
+       "[desktop.features]\nmulti_agent_v2 = false\n"
+    && merge_eq "[desktop.features]\nmulti_agent_v2 = true\n"
+         "[desktop.features.multi_agent_v2]\ncustom = true\n"
+         "[desktop.features.multi_agent_v2]\ncustom = true\n");
+  check "multi_agent_v2_cli_overrides_preserve_boolean_and_nested_configuration"
+    (List.for_all
+       (fun path ->
+         let instructions =
+           ( path ^ ".multi_agent_v2.subagent_usage_hint_text",
+             T.String "Delegate carefully." )
+         in
+         let enabled = (path ^ ".multi_agent_v2", T.Boolean true) in
+         let table =
+           ( path ^ ".multi_agent_v2",
+             parse "subagent_usage_hint_text = \"Delegate carefully.\"\n" )
+         in
+         let expected =
+           Printf.sprintf
+             "[%s.multi_agent_v2]\nenabled = true\n\
+              subagent_usage_hint_text = \"Delegate carefully.\"\n"
+             path
+         in
+         List.for_all
+           (fun ov -> cli_eq ov expected)
+           [
+             [ enabled; instructions ];
+             [ instructions; enabled ];
+             [ enabled; table ];
+             [ table; enabled ];
+           ])
+       [ "features"; "profiles.work.features" ]);
+  check "boolean_overrides_preserve_nested_option"
+    (List.for_all
+       (fun (feature, toggle, option) ->
+         List.for_all
+           (fun path ->
+             List.for_all
+               (fun enabled ->
+                 let toggle_ov =
+                   (path ^ "." ^ feature, T.Boolean enabled)
+                 in
+                 let nested =
+                   (path ^ "." ^ feature ^ "." ^ option, T.Boolean true)
+                 in
+                 let expected =
+                   Printf.sprintf "[%s.%s]\n%s = %b\n%s = true\n" path
+                     feature toggle enabled option
+                 in
+                 cli_eq [ toggle_ov; nested ] expected
+                 && cli_eq [ nested; toggle_ov ] expected
+                 && merge_eq
+                      (Printf.sprintf "[%s]\n%s = %b\n" path feature enabled)
+                      (Printf.sprintf "[%s.%s]\n%s = true\n" path feature
+                         option)
+                      expected
+                 && merge_eq
+                      (Printf.sprintf "[%s.%s]\n%s = true\n" path feature
+                         option)
+                      (Printf.sprintf "[%s]\n%s = %b\n" path feature enabled)
+                      expected)
+               [ true; false ])
+           [ "features"; "profiles.work.features" ])
+       [
+         ("code_mode", "enabled", "experimental_show_cell_overhead");
+         ("guardianv2", "enabled", "async_elastic_budgeting");
+         ("send_message_to_user_async", "root_agent", "subagents");
+       ]);
+  check "structured_feature_overrides_preserve_disabled_state_and_settings"
+    (List.for_all
+       (fun (feature, key, value) ->
+         List.for_all
+           (fun path ->
+             let disabled = (path ^ "." ^ feature, T.Boolean false) in
+             let setting =
+               (path ^ "." ^ feature ^ "." ^ key, T.String value)
+             in
+             let expected =
+               Printf.sprintf "[%s.%s]\nenabled = false\n%s = \"%s\"\n" path
+                 feature key value
+             in
+             cli_eq [ disabled; setting ] expected
+             && cli_eq [ setting; disabled ] expected
+             && merge_eq
+                  (Printf.sprintf "[%s]\n%s = false\n" path feature)
+                  (Printf.sprintf "[%s.%s]\n%s = \"%s\"\n" path feature key
+                     value)
+                  expected
+             && merge_eq
+                  (Printf.sprintf "[%s.%s]\n%s = \"%s\"\n" path feature key
+                     value)
+                  (Printf.sprintf "[%s]\n%s = false\n" path feature)
+                  expected)
+           [ "features"; "profiles.work.features" ])
+       [
+         ("sleep_tool", "mode", "always_on");
+         ("runtime_agent_instances", "mode", "assertion_only");
+         ("guardianv3", "reviewer.retrieval_instructions", "Check revocations.");
+       ]);
+  check "network_proxy_feature_overrides_preserve_credential_broker_configuration"
+    (let enabled = ("features.network_proxy", T.Boolean true) in
+     let broker =
+       ("features.network_proxy.credential_broker", T.Boolean true)
+     in
+     let expected =
+       "[features.network_proxy]\nenabled = true\ncredential_broker = true\n"
+     in
+     cli_eq [ enabled; broker ] expected
+     && cli_eq [ broker; enabled ] expected
+     && merge_eq "[features]\nnetwork_proxy = true\n"
+          "[features.network_proxy]\ncredential_broker = true\n" expected);
+  check "higher_priority_credential_provider_replaces_overlapping_sources"
+    (List.for_all
+       (fun (path, base_source, overlay_source, keep_default) ->
+         let default_provider =
+           Printf.sprintf
+             "[%s.network_proxy.credentials.default]\nenv = ['%s']\n\
+              url_prefixes = ['https://default.example']\n"
+             path base_source
+         in
+         let base =
+           default_provider
+           ^ Printf.sprintf
+               "[%s.network_proxy.credentials.shared]\nenv = \
+                ['SHARED_TOKEN']\npatterns = ['shared_[a-z]+']\n"
+               path
+         in
+         let overlay =
+           Printf.sprintf
+             "[%s.network_proxy.credentials.override]\nenv = ['%s']\n\
+              url_prefixes = ['https://override.example']\n\
+              [%s.network_proxy.credentials.shared]\n\
+              url_prefixes = ['https://shared.example']\n"
+             path overlay_source path
+         in
+         let expected =
+           (if keep_default then default_provider else "")
+           ^ Printf.sprintf
+               "[%s.network_proxy.credentials.override]\nenv = ['%s']\n\
+                url_prefixes = ['https://override.example']\n\
+                [%s.network_proxy.credentials.shared]\nenv = \
+                ['SHARED_TOKEN']\npatterns = ['shared_[a-z]+']\n\
+                url_prefixes = ['https://shared.example']\n"
+               path overlay_source path
+         in
+         merge_eq base overlay expected)
+       [
+         ("features", "VENDOR_TOKEN", "VENDOR_TOKEN", false);
+         ("profiles.work.features", "VENDOR_TOKEN", "VENDOR_TOKEN", false);
+         ("features", "vendor_token", "VENDOR_TOKEN", true);
+       ]);
+  check "credential_provider_remapping_preserves_inherited_settings"
+    (let base =
+       "[features.network_proxy.credentials.a]\nenv = [\"OLD_AUTH\"]\n\
+        patterns = [\"acme_[a-z]{24}\"]\nurl_prefixes = \
+        [\"https://a.example\"]\nauth = [\"token\"]\n\
+        [features.network_proxy.credentials.b]\nenv = [\"OTHER_AUTH\"]\n\
+        patterns = [\"other_[a-z]{24}\"]\nurl_prefixes = \
+        [\"https://b.example\"]\nauth = [\"bearer\"]\n"
+     in
+     List.for_all
+       (fun new_a ->
+         merge_eq base
+           (Printf.sprintf
+              "[features.network_proxy.credentials.a]\nenv = ['%s']\n\
+               [features.network_proxy.credentials.b]\nenv = ['OLD_AUTH']\n"
+              new_a)
+           (Printf.sprintf
+              "[features.network_proxy.credentials.a]\nenv = [\"%s\"]\n\
+               patterns = [\"acme_[a-z]{24}\"]\nurl_prefixes = \
+               [\"https://a.example\"]\nauth = [\"token\"]\n\
+               [features.network_proxy.credentials.b]\nenv = [\"OLD_AUTH\"]\n\
+               patterns = [\"other_[a-z]{24}\"]\nurl_prefixes = \
+               [\"https://b.example\"]\nauth = [\"bearer\"]\n"
+              new_a))
+       [ "NEW_AUTH"; "OTHER_AUTH" ]);
+  check "multi_agent_v2_cli_compatibility_excludes_opaque_desktop_paths"
+    (let path = "desktop.features.multi_agent_v2" in
+     let enabled = (path, T.Boolean true) in
+     let table = (path, parse "custom = true\n") in
+     cli_eq [ enabled; table ] "[desktop.features.multi_agent_v2]\ncustom = true\n"
+     && cli_eq [ table; enabled ] "[desktop.features]\nmulti_agent_v2 = true\n");
+  check "merge_toml_values_normalizes_permission_network_domains_before_overlaying"
+    (merge_eq
+       "[permissions.dev.network.domains]\n\"example.com\" = \"deny\"\n"
+       "[permissions.dev.network.domains]\n\"EXAMPLE.COM\" = \"allow\"\n"
+       "[permissions.dev.network.domains]\n\"example.com\" = \"allow\"\n");
+  check "shell_environment_policy_legacy_array_overlay_replaces_legacy_array"
+    (merge_eq
+       "[shell_environment_policy]\nexclude = [\"LOW_*\", \"SHARED_*\"]\n"
+       "[shell_environment_policy]\nexclude = [\"HIGH_*\"]\n"
+       "[shell_environment_policy]\nexclude = [\"HIGH_*\"]\n");
+  check "shell_environment_policy_set_overlay_preserves_case_distinct_keys"
+    (let merged =
+       M.merge_toml_values
+         (parse
+            "[shell_environment_policy.set]\nstripe_api_key = \"stale\"\n\
+             stripe_host = \"stale.example\"\nfoo = \"lowercase\"\n")
+         (parse
+            "[shell_environment_policy.set]\nSTRIPE_API_KEY = \"trusted\"\n\
+             STRIPE_HOST = \"trusted.example\"\nFOO = \"uppercase\"\n")
+     in
+     match T.get_path [ "shell_environment_policy"; "set" ] merged with
+     | Some (T.Table entries) ->
+         List.length entries = 6
+         && List.assoc_opt "foo" entries = Some (T.String "lowercase")
+         && List.assoc_opt "FOO" entries = Some (T.String "uppercase")
+     | _ -> false);
+  check "later_credential_provider_preserves_case_distinct_environment_overrides"
+    (let merged =
+       List.fold_left M.merge_toml_values
+         (parse
+            "[shell_environment_policy.set]\nstripe_api_key = 'stale'\n\
+             stripe_host = 'stale.example'\n")
+         (List.map parse
+            [
+              "[shell_environment_policy.set]\nSTRIPE_API_KEY = 'previous'\n\
+               STRIPE_HOST = 'previous.example'\n";
+              "[shell_environment_policy.set]\nstripe_api_key = 'trusted'\n\
+               stripe_host = 'current.example'\n";
+              "[features.network_proxy.credentials.stripe]\n\
+               env = ['STRIPE_API_KEY']\nurl_prefix_from_env = 'STRIPE_HOST'\n";
+            ])
+     in
+     match T.get_path [ "shell_environment_policy"; "set" ] merged with
+     | Some set ->
+         toml_eq set
+           (parse
+              "stripe_api_key = 'trusted'\nstripe_host = 'current.example'\n\
+               STRIPE_API_KEY = 'previous'\n\
+               STRIPE_HOST = 'previous.example'\n")
+     | None -> false);
+  check "shell_environment_policy_filters_overlay_merges_by_key_case_insensitively"
+    (merge_eq
+       "[shell_environment_policy.filters]\n\"FLIP_*\" = \"exclude\"\n\
+        \"KEEP_*\" = \"include\"\n"
+       "[shell_environment_policy.filters]\n\"ADD_*\" = \"exclude\"\n\
+        \"flip_*\" = \"include\"\n"
+       "[shell_environment_policy.filters]\n\"add_*\" = \"exclude\"\n\
+        \"flip_*\" = \"include\"\n\"keep_*\" = \"include\"\n");
+  check "shell_environment_policy_filters_overlay_merges_unicode_keys_case_insensitively"
+    (merge_eq
+       "[shell_environment_policy.filters]\n\"СЕКРЕТ_*\" = \"exclude\"\n"
+       "[shell_environment_policy.filters]\n\"секрет_*\" = \"include\"\n"
+       "[shell_environment_policy.filters]\n\"секрет_*\" = \"include\"\n");
+  check "shell_environment_policy_filters_replace_lower_legacy_filter_fields"
+    (merge_eq
+       "[shell_environment_policy]\ninherit = \"core\"\n\
+        exclude = [\"FLIP_TO_INCLUDE\", \"KEEP_EXCLUDED\"]\n\
+        include_only = [\"FLIP_TO_EXCLUDE\", \"KEEP_INCLUDED\"]\n"
+       "[shell_environment_policy.filters]\n\"ADD_INCLUDED\" = \"include\"\n\
+        \"FLIP_TO_EXCLUDE\" = \"exclude\"\n\"FLIP_TO_INCLUDE\" = \"include\"\n"
+       "[shell_environment_policy]\ninherit = \"core\"\n\
+        [shell_environment_policy.filters]\n\"ADD_INCLUDED\" = \"include\"\n\
+        \"FLIP_TO_EXCLUDE\" = \"exclude\"\n\"FLIP_TO_INCLUDE\" = \"include\"\n");
+  check "shell_environment_policy_legacy_arrays_replace_lower_filters"
+    (merge_eq
+       "[shell_environment_policy]\ninherit = \"core\"\n\
+        [shell_environment_policy.filters]\n\"FLIP_TO_EXCLUDE\" = \"include\"\n\
+        \"LOW_EXCLUDED\" = \"exclude\"\n\"KEEP_INCLUDED\" = \"include\"\n"
+       "[shell_environment_policy]\nexclude = [\"FLIP_TO_EXCLUDE\", \
+        \"HIGH_EXCLUDED\"]\n"
+       "[shell_environment_policy]\ninherit = \"core\"\n\
+        exclude = [\"FLIP_TO_EXCLUDE\", \"HIGH_EXCLUDED\"]\n");
+  check "empty_shell_environment_filter_representations_replace_the_other_form"
+    (merge_eq
+       "[shell_environment_policy]\nexclude = [\"AWS_*\"]\n\
+        include_only = [\"PATH\"]\n"
+       "[shell_environment_policy.filters]\n"
+       "[shell_environment_policy.filters]\n"
+    && merge_eq
+         "[shell_environment_policy.filters]\n\"AWS_*\" = \"include\"\n"
+         "[shell_environment_policy]\nexclude = []\n"
+         "[shell_environment_policy]\nexclude = []\n");
+  check "sparse_overlay_preserves_unvisited_base_aliases"
+    (merge_eq
+       "[memories]\nno_memories_if_mcp_or_web_search = false\n\
+        [agents]\nmax_threads = 2\n"
+       "[agents]\nmax_depth = 3\n"
+       "[memories]\nno_memories_if_mcp_or_web_search = false\n\
+        [agents]\nmax_concurrent_threads_per_session = 2\nmax_depth = 3\n")
+
+(* ---------- strict_config_tests ---------- *)
+
+let strict_error contents =
+  D.unknown_field_error ~path:"/tmp/config.toml" ~contents (parse contents)
+
+let () =
+  check "ignored_toml_field_errors_accept_non_file_source_names"
+    (let contents = "\nmodel = \"gpt-5\"\nunknown_key = true" in
+     match
+       D.unknown_field_error
+         ~path:"com.openai.codex:config_toml_base64" ~contents
+         (parse contents)
+     with
+     | Some e ->
+         e.D.path = "com.openai.codex:config_toml_base64"
+         && e.D.message = "unknown configuration field `unknown_key`"
+         && e.D.range.D.start = { D.line = 3; column = 1 }
+         && e.D.range.D.end_ = { D.line = 3; column = 11 }
+     | None -> false);
+  check "type_errors_take_precedence_over_ignored_fields"
+    (decode_err_contains
+       "\nmodel_context_window = \"wide\"\nunknown_key = true"
+       "invalid type: string \"wide\", expected i64");
+  check "strict_config_rejects_unknown_feature_key"
+    (match strict_error "\n[features]\nfoo = true" with
+     | Some e ->
+         e.D.message = "unknown configuration field `features.foo`"
+         && e.D.range.D.start = { D.line = 3; column = 1 }
+         && e.D.range.D.end_ = { D.line = 3; column = 3 }
+     | None -> false);
+  check "strict_config_rejects_unknown_tui_key"
+    (match strict_error "\n[tui]\nbogus_key_xyz = 1" with
+     | Some e ->
+         e.D.message = "unknown configuration field `tui.bogus_key_xyz`"
+         && e.D.range.D.start = { D.line = 3; column = 1 }
+         && e.D.range.D.end_ = { D.line = 3; column = 13 }
+     | None -> false);
+  check "strict_config_accepts_tui_notification_settings"
+    (List.for_all
+       (fun contents -> strict_error contents = None)
+       [
+         "[tui]\nnotifications = false\n";
+         "[tui]\nnotification_method = \"bel\"\n";
+         "[tui]\nnotification_condition = \"always\"\n";
+       ]);
+  check "strict_config_accepts_tool_registry_config"
+    (List.for_all
+       (fun contents -> strict_error contents = None)
+       [
+         "[features.tool_registry]\nerror_on_tool_collisions = true\n";
+         "[profiles.work.features.tool_registry]\n\
+          error_on_tool_collisions = true\n";
+         "[features.tool_registry]\nturn_metadata_includes_tool_info = true\n";
+         "[profiles.work.features.tool_registry]\n\
+          turn_metadata_includes_tool_info = true\n";
+       ]
+    && strict_error "[features.tool_registry]\nunknown = true\n" <> None);
+  check "strict_config_rejects_unknown_profile_feature_key"
+    (match strict_error "\n[profiles.work.features]\nfoo = true" with
+     | Some e ->
+         e.D.message
+         = "unknown configuration field `profiles.work.features.foo`"
+         && e.D.range.D.start = { D.line = 3; column = 1 }
+     | None -> false);
+  check "strict_config_accepts_opaque_desktop_keys"
+    (strict_error
+       "\n[desktop]\nappearanceTheme = \"dark\"\n[desktop.workspace]\n\
+        collapsed = true"
+     = None);
+  check "checks_merged_config_and_ignores_disabled_layers"
+    (let fields =
+       List.map
+         (fun p -> ("enterprise-managed (Defaults, cfg)", p))
+         (D.unknown_field_paths
+            (parse
+               "[model_providers.custom]\nname = \"Custom\"\n\
+                wire_api = \"responses\"\nunknown_timeout = 1\n\
+                [model_providers.custom.http_headers]\n\
+                custom_header = \"accepted\"\n"))
+       @ List.map
+           (fun p -> ("session-flags", p))
+           (D.unknown_field_paths
+              (parse
+                 "[model_providers.custom]\nunknown_timeout = 42\n\
+                  [profiles.work.features]\ninclude_view_image_tool = false\n"))
+     in
+     D.ignored_config_warning fields
+     = Some
+         "Codex is ignoring 3 unrecognized configuration settings. Check \
+          for typos or deprecated settings.\n  enterprise-managed \
+          (Defaults, cfg): `model_providers.custom.unknown_timeout` is \
+          ignored.\n  session-flags: \
+          `model_providers.custom.unknown_timeout` is ignored.\n  \
+          session-flags: `profiles.work.features.include_view_image_tool` \
+          is ignored. Use [features].view_image to configure the image \
+          tool.");
+  check "removed_settings_have_migration_hints"
+    (D.ignored_config_warning
+       [ ("session-flags", [ "windows"; "sandbox_private_desktop" ]) ]
+     = Some
+         "Codex is ignoring 1 unrecognized configuration setting. Check \
+          for typos or deprecated settings.\n  session-flags: \
+          `windows.sandbox_private_desktop` is ignored. Remove \
+          windows.sandbox_private_desktop; legacy Windows sandboxes \
+          always use a private desktop."
+    && D.ignored_config_warning
+         [
+           ("session-flags", [ "auto_review"; "experimental_policy_template" ]);
+           ("session-flags", [ "auto_review"; "extra_policy" ]);
+         ]
+       = Some
+           "Codex is ignoring 2 unrecognized configuration settings. \
+            Check for typos or deprecated settings.\n  session-flags: \
+            `auto_review.experimental_policy_template` is ignored. Remove \
+            auto_review.experimental_policy_template from config.toml.\n  \
+            session-flags: `auto_review.extra_policy` is ignored. To \
+            enforce additional Guardian rules, set guardian_extra_policy \
+            in managed requirements.toml.")
+
+(* ---------- types_tests ---------- *)
+
+let () =
+  check "plugin_activation_inherits_defaults_without_explicit_enablement"
+    (List.for_all
+       (fun default_enabled ->
+         let default_config =
+           match default_enabled with
+           | None -> ""
+           | Some b -> Printf.sprintf "[_default]\nenabled = %b\n" b
+         in
+         let src =
+           default_config
+           ^ "[\"empty@market\"]\n[\"mcp@market\".mcp_servers.example]\n\
+              enabled = false\n[\"approval@market\".mcp_servers.example]\n\
+              default_tools_approval_mode = \"approve\"\n\
+              [\"enabled@market\"]\nenabled = true\n\
+              [\"disabled@market\"]\nenabled = false\n\
+              [\"remote@market\"]\nremote_plugin_id = \"remote-plugin-123\"\n\
+              release_id = \"plugin-release-123\"\nauto_provision = true\n"
+         in
+         let plugins = parse src in
+         List.map (Ext.plugins_explicit_enabled plugins)
+           [
+             "empty@market";
+             "mcp@market";
+             "approval@market";
+             "enabled@market";
+             "disabled@market";
+             "remote@market";
+           ]
+         = [ None; None; None; Some true; Some false; None ]
+         && List.map (Ext.plugins_allows_plugin plugins)
+              [
+                "missing@market";
+                "empty@market";
+                "mcp@market";
+                "approval@market";
+                "enabled@market";
+                "disabled@market";
+                "remote@market";
+              ]
+            = (match default_enabled with
+               | None | Some true ->
+                   [ true; true; true; true; true; false; true ]
+               | Some false ->
+                   [ false; false; false; false; true; false; false ])
+         && decode_ok ("[plugins]\n" ^ ""))
+       [ None; Some false; Some true ]);
+  check "max_conversation_width_is_optional_and_accepts_columns"
+    (decode_ok "[tui]\n"
+    && raw_get [ "tui"; "max_conversation_width" ]
+         "[tui]\nmax_conversation_width = 80\n"
+       = Some (T.Integer 80L));
+  check "max_conversation_width_rejects_values_below_minimum"
+    (decode_err_contains "[tui]\nmax_conversation_width = 19\n"
+       "tui.max_conversation_width must be at least 20 columns");
+  check "mouse_scroll_speed_accepts_integer_and_fractional_multipliers"
+    (List.for_all
+       (fun (src, expected) ->
+         decode_ok ("[tui]\nmouse_scroll_speed = " ^ src ^ "\n")
+         && Tui.validate_mouse_scroll_speed (Some expected) = Ok (Some expected))
+       [ ("1", 1.0); ("0.5", 0.5); ("3.0", 3.0) ]);
+  check "mouse_scroll_speed_rejects_nonpositive_and_nonfinite_values"
+    (List.for_all
+       (fun src ->
+         decode_err_contains
+           ("[tui]\nmouse_scroll_speed = " ^ src ^ "\n")
+           "tui.mouse_scroll_speed must be a finite positive number")
+       [ "0"; "-0.5"; "nan"; "inf"; "-inf" ]);
+  check "deserialize_skill_config_with_name_selector"
+    (let skills =
+       Ext.decode_skills_config
+         (parse "config = [{ name = \"github:yeet\", enabled = false }]\n")
+     in
+     match skills.Ext.config with
+     | [ entry ] ->
+         entry.Ext.name = Some "github:yeet" && entry.Ext.path = None
+         && not entry.Ext.enabled
+     | _ -> false);
+  check "deserialize_skill_config_with_path_selector"
+    (let path = "/tmp/skills/demo/SKILL.md" in
+     let skills =
+       Ext.decode_skills_config
+         (parse
+            (Printf.sprintf
+               "config = [{ path = \"%s\", enabled = false }]\n" path))
+     in
+     match skills.Ext.config with
+     | [ entry ] ->
+         entry.Ext.path = Some path && entry.Ext.name = None
+         && not entry.Ext.enabled
+     | _ -> false);
+  check "memories_config_clamps_count_limits_to_nonzero_values"
+    (let cfg =
+       Ext.memories_config_of_toml
+         (parse
+            "max_raw_memories_for_consolidation = 0\n\
+             max_rollouts_per_startup = 0\n")
+     in
+     cfg.Ext.max_raw_memories_for_consolidation = 1
+     && cfg.Ext.max_rollouts_per_startup = 1
+     && cfg = { (Ext.memories_config_of_toml (parse "")) with
+                Ext.max_raw_memories_for_consolidation = 1;
+                max_rollouts_per_startup = 1 });
+  check "memories_config_clamps_rate_limit_remaining_threshold"
+    ((Ext.memories_config_of_toml
+        (parse "min_rate_limit_remaining_percent = 101\n"))
+       .Ext.min_rate_limit_remaining_percent
+     = 100L
+    && (Ext.memories_config_of_toml
+          (parse "min_rate_limit_remaining_percent = -1\n"))
+         .Ext.min_rate_limit_remaining_percent
+       = 0L);
+  check "memories_version_selects_pipeline_without_changing_other_defaults"
+    ((Ext.memories_config_of_toml (parse "")).Ext.version = "v1"
+    && (Ext.memories_config_of_toml (parse "version = \"v2\"\n")).Ext.version
+       = "v2"
+    && not (decode_ok "[memories]\nversion = \"v3\"\n"));
+  check "rendering_preferences_default_individually_and_ignore_animation_switch"
+    (List.for_all
+       (fun key ->
+         let src =
+           Printf.sprintf "[tui]\nanimations = false\n[tui.rendering]\n%s = false\n"
+             key
+         in
+         decode_ok src
+         &&
+         let rendering =
+           Tui.decode_tui_rendering
+             (Option.get (T.get_path [ "tui"; "rendering" ] (parse src)))
+         in
+         rendering
+         = {
+             Tui.mermaid = key <> "mermaid";
+             math = key <> "math";
+             tables = key <> "tables";
+             lists = key <> "lists";
+           })
+       [ "mermaid"; "math"; "tables"; "lists" ])
+
+(* ---------- shell_environment_policy_tests ---------- *)
+
+let shell_policy src =
+  match decode_result ("[shell_environment_policy]\n" ^ src) with
+  | Ok cfg -> Some cfg.Ty.shell_environment_policy
+  | Error _ -> None
+
+let () =
+  check "shell_environment_policy_accepts_legacy_lists_or_filters"
+    (let legacy =
+       shell_policy
+         "exclude = [\"LEGACY_*\", \"SHARED_*\"]\n\
+          include_only = [\"PATH\", \"HOME\"]\n"
+     in
+     let filtered =
+       shell_policy
+         "[shell_environment_policy.filters]\n\"FLIP_TO_EXCLUDE\" = \
+          \"exclude\"\n\"FLIP_TO_INCLUDE\" = \"include\"\n"
+     in
+     (match legacy with
+      | Some p ->
+          p.Ty.exclude = Some [ "LEGACY_*"; "SHARED_*" ]
+          && p.Ty.include_only = Some [ "PATH"; "HOME" ]
+      | None -> false)
+     &&
+     match filtered with
+     | Some p ->
+         let converted =
+           Shell.shell_environment_policy_of_toml
+             {
+               Shell.inherit_ = None;
+               ignore_default_excludes = None;
+               exclude = None;
+               set = None;
+               include_only = None;
+               filters =
+                 Option.map
+                   (List.map (fun (k, v) ->
+                        ( k,
+                          if v = "include" then Shell.Filter_include
+                          else Shell.Filter_exclude )))
+                   p.Ty.filters;
+               experimental_use_profile = None;
+             }
+         in
+         converted.Shell.policy_exclude = [ "FLIP_TO_EXCLUDE" ]
+         && converted.Shell.policy_include_only = [ "FLIP_TO_INCLUDE" ]
+     | None -> false);
+  check "shell_environment_policy_rejects_mixed_legacy_lists_and_filters"
+    (not
+       (decode_ok
+          "[shell_environment_policy]\nexclude = [\"LEGACY_*\"]\n\
+           [shell_environment_policy.filters]\n\"CANONICAL_*\" = \"include\"\n"));
+  check "shell_environment_policy_rejects_case_variant_filters_within_layer"
+    (not
+       (decode_ok
+          "[shell_environment_policy.filters]\n\"AWS_*\" = \"exclude\"\n\
+           \"aws_*\" = \"include\"\n"));
+  check "shell_environment_policy_rejects_unicode_case_variant_filters_within_layer"
+    (not
+       (decode_ok
+          "[shell_environment_policy.filters]\n\"СЕКРЕТ_*\" = \"exclude\"\n\
+           \"секрет_*\" = \"include\"\n"))
+
+(* ---------- permissions_toml_tests ---------- *)
+
+let signing =
+  "version = 2\n[actions.aws.aws_sigv4]\n\
+   placeholder_access_key_id = \"MASKEDACCESSKEY\"\nregion = \"us-east-1\"\n\
+   service = \"s3\"\naccess_key_id = { env_var = \"PROXY_ACCESS_KEY\" }\n\
+   secret_access_key = { file = \"/trusted/aws-secret\" }\n\
+   session_token = { env_var = \"PROXY_SESSION_TOKEN\" }\n\
+   [[actions.substitute.inject_request_headers]]\nname = \"x-api-key\"\n\
+   secret_env_var = \"PROXY_API_KEY\"\nplaceholder = \"dummy-key\"\n\
+   [actions.body.body_secret_substitution]\nport = 443\n\
+   max_body_bytes = 1024\nreplacements = [{ placeholder = \
+   \"codex-secret-0123456789abcdef\", secret = { env_var = \"BODY_SECRET\" } }]\n\
+   [hooks.bucket]\nhost = \"bucket.s3.amazonaws.com\"\nschemes = [\"https\"]\n\
+   ports = [443]\nmethods = [\"PUT\"]\npath_prefixes = [\"/workspace/\"]\n\
+   action = [\"substitute\", \"body\", \"aws\"]\n"
+
+let replace_all src needle replacement =
+  let buf = Buffer.create (String.length src) in
+  let n = String.length src and m = String.length needle in
+  let rec go i =
+    if i + m <= n && String.sub src i m = needle then begin
+      Buffer.add_string buf replacement;
+      go (i + m)
+    end
+    else if i < n then begin
+      Buffer.add_char buf src.[i];
+      go (i + 1)
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+let mitm_config mitm =
+  let nested =
+    replace_all
+      (replace_all mitm "[[actions."
+         "[[permissions.test.network.mitm.actions.")
+      "[actions." "[permissions.test.network.mitm.actions."
+  in
+  "[permissions.test.network.mitm]\n"
+  ^ replace_all nested "[hooks." "[permissions.test.network.mitm.hooks."
+
+let () =
+  check "resolves_native_signing_and_substitution_actions_from_toml"
+    (decode_ok (mitm_config signing));
+  check "scoped_rules_reject_rollback_to_the_legacy_format"
+    (let unversioned =
+       let prefix = "version = 2\n" in
+       String.sub signing (String.length prefix)
+         (String.length signing - String.length prefix)
+     in
+     not (decode_ok (mitm_config unversioned)));
+  check "profile_and_managed_requirements_reject_misspelled_mitm_matchers"
+    (decode_ok (mitm_config signing)
+    && List.for_all
+         (fun (key, value) ->
+           decode_err_contains
+             (mitm_config signing ^ key ^ " = " ^ value ^ "\n")
+             (Printf.sprintf "unknown field `%s`" key))
+         [
+           ("header", "{ x-tenant = [\"allowed\"] }");
+           ("port", "[443]");
+           ("scheme", "[\"https\"]");
+         ]);
+  check "rejects_misspelled_header_placeholder"
+    (let src =
+       mitm_config
+         (let needle = "placeholder = \"dummy-key\"" in
+          let i = ref 0 in
+          while
+            !i + String.length needle <= String.length signing
+            && String.sub signing !i (String.length needle) <> needle
+          do
+            incr i
+          done;
+          String.sub signing 0 !i
+          ^ "unknown_placeholder = \"dummy-key\""
+          ^ String.sub signing
+              (!i + String.length needle)
+              (String.length signing - !i - String.length needle))
+     in
+     decode_err_contains src "unknown field `unknown_placeholder`");
+  check "rejects_multiple_signing_actions_and_unknown_signing_parameters"
+    (not
+       (decode_ok
+          (mitm_config
+             (let src = signing in
+              let needle = "action = [\"substitute\", \"body\", \"aws\"]" in
+              let i = ref 0 in
+              while
+                !i + String.length needle <= String.length src
+                && String.sub src !i (String.length needle) <> needle
+              do
+                incr i
+              done;
+              String.sub src 0 !i ^ "action = [\"aws\", \"aws\"]"
+              ^ String.sub src (!i + String.length needle)
+                  (String.length src - !i - String.length needle))))
+    && not
+         (decode_ok
+            (mitm_config
+               (signing ^ "" |> fun src ->
+                let needle = "region = \"us-east-1\"" in
+                let i = ref 0 in
+                while
+                  !i + String.length needle <= String.length src
+                  && String.sub src !i (String.length needle) <> needle
+                do
+                  incr i
+                done;
+                String.sub src 0 (!i + String.length needle)
+                ^ "\nallow_unsigned_payload = true"
+                ^ String.sub src (!i + String.length needle)
+                    (String.length src - !i - String.length needle)))));
+  check "config_toml_deserializes_permission_profiles"
+    (let src =
+       "default_permissions = \"dev\"\n[permissions.dev]\n\
+        description = \"Day-to-day workspace access.\"\n\
+        [permissions.dev.workspace_roots]\n\"~/code/openai\" = true\n\
+        \"~/code/ignored\" = false\n[permissions.dev.filesystem]\n\
+        \":minimal\" = \"read\"\n\"/tmp/secret.env\" = \"deny\"\n\
+        [permissions.dev.filesystem.\":workspace_roots\"]\n\".\" = \"write\"\n\
+        \"docs\" = \"read\"\n[permissions.dev.network]\nenabled = true\n\
+        proxy_url = \"http://127.0.0.1:43128\"\nenable_socks5 = false\n\
+        transparent_tcp = false\nallow_upstream_proxy = false\nmode = \"full\"\n\
+        [permissions.dev.network.domains]\n\"openai.com\" = \"allow\"\n\
+        [permissions.dev.network.mitm.hooks.github_write]\n\
+        host = \"api.github.com\"\nmethods = [\"POST\", \"PUT\"]\n\
+        path_prefixes = [\"/repos/openai/\"]\naction = [\"strip_auth\"]\n\
+        [permissions.dev.network.mitm.actions.strip_auth]\n\
+        strip_request_headers = [\"authorization\"]\n"
+     in
+     decode_ok src
+     && raw_get [ "default_permissions" ] src = Some (T.String "dev")
+     && raw_get [ "permissions"; "dev"; "network"; "mode" ] src
+        = Some (T.String "full"));
+  check "config_toml_rejects_empty_mitm_action_reference_list"
+    (decode_err_contains
+       "default_permissions = \"workspace\"\n\
+        [permissions.workspace.network.mitm.hooks.github_write]\n\
+        host = \"api.github.com\"\nmethods = [\"POST\"]\n\
+        path_prefixes = [\"/repos/openai/\"]\naction = []\n\
+        [permissions.workspace.network.mitm.actions.strip_auth]\n\
+        strip_request_headers = [\"authorization\"]\n"
+       "action must not be empty");
+  check "config_toml_rejects_empty_mitm_action_definition"
+    (decode_err_contains
+       "default_permissions = \"workspace\"\n\
+        [permissions.workspace.network.mitm.hooks.github_write]\n\
+        host = \"api.github.com\"\nmethods = [\"POST\"]\n\
+        path_prefixes = [\"/repos/openai/\"]\naction = [\"strip_auth\"]\n\
+        [permissions.workspace.network.mitm.actions.strip_auth]\n"
+       "must define at least one operation")
+
+(* ---------- fingerprint_tests ---------- *)
+
+let () =
+  check "fingerprint_preserves_nested_key_order_independence_and_existing_hash"
+    (List.for_all
+       (fun src ->
+         State.version_for_toml (parse src)
+         = "sha256:a5e4c8fbdbc75d185b0f2b5291bfb2de10e8c523d6c89248876fd78a97c83176")
+       [
+         "rows = [{ z = 2, a = 1 }, { z = 4, a = 3 }]\n[nested]\n\
+          z = \"text\"\na = true\n";
+         "rows = [{ a = 1, z = 2 }, { a = 3, z = 4 }]\n[nested]\n\
+          a = true\nz = \"text\"\n";
+       ])
+
+(* ---------- mcp_types_tests ---------- *)
+
+let stdio_of cfg =
+  match cfg.Mcp.transport with
+  | Mcp.Stdio { command; args; env; env_vars; cwd } ->
+      Some (command, args, env, env_vars, cwd)
+  | Mcp.Streamable_http _ -> None
+
+let http_of cfg =
+  match cfg.Mcp.transport with
+  | Mcp.Streamable_http
+      { url; bearer_token_env_var; http_headers; env_http_headers;
+        http_headers_helper; http_headers_helper_env_vars } ->
+      Some
+        ( url,
+          bearer_token_env_var,
+          http_headers,
+          env_http_headers,
+          http_headers_helper,
+          http_headers_helper_env_vars )
+  | Mcp.Stdio _ -> None
+
+let () =
+  check "app_tool_approval_restrictions_never_weaken_either_policy"
+    (let modes =
+       [ Ty.Approval_approve; Ty.Approval_auto; Ty.Approval_writes;
+         Ty.Approval_prompt ]
+     in
+     let expected =
+       [
+         [ Ty.Approval_approve; Ty.Approval_auto; Ty.Approval_writes;
+           Ty.Approval_prompt ];
+         [ Ty.Approval_auto; Ty.Approval_auto; Ty.Approval_prompt;
+           Ty.Approval_prompt ];
+         [ Ty.Approval_writes; Ty.Approval_prompt; Ty.Approval_writes;
+           Ty.Approval_prompt ];
+         [ Ty.Approval_prompt; Ty.Approval_prompt; Ty.Approval_prompt;
+           Ty.Approval_prompt ];
+       ]
+     in
+     List.map
+       (fun parent -> List.map (Ty.app_tool_approval_restrict_to parent) modes)
+       modes
+     = expected);
+  check "deserialize_stdio_command_server_config"
+    (match mcp_result "command = \"echo\"\n" with
+     | Ok cfg ->
+         stdio_of cfg = Some ("echo", [], None, [], None)
+         && cfg.Mcp.enabled && not cfg.Mcp.required
+         && cfg.Mcp.omit_tools_from = None
+         && cfg.Mcp.enabled_tools = None && cfg.Mcp.disabled_tools = None
+     | Error _ -> false);
+  check "deserialize_stdio_command_server_config_with_args"
+    (match mcp_result "command = \"echo\"\nargs = [\"hello\", \"world\"]\n" with
+     | Ok cfg ->
+         stdio_of cfg = Some ("echo", [ "hello"; "world" ], None, [], None)
+         && cfg.Mcp.enabled
+     | Error _ -> false);
+  check "deserialize_remote_stdio_server_accepts_foreign_absolute_cwd"
+    (match
+       mcp_result
+         "command = \"echo\"\nenvironment_id = \"remote\"\n\
+          cwd = 'C:\\Users\\openai\\share'\n"
+     with
+     | Ok cfg -> (
+         match stdio_of cfg with
+         | Some (_, _, _, _, Some cwd) -> cwd = "C:\\Users\\openai\\share"
+         | _ -> false)
+     | Error _ -> false);
+  check "deserialize_stdio_command_server_config_with_arg_with_args_and_env"
+    (match
+       mcp_result
+         "command = \"echo\"\nargs = [\"hello\", \"world\"]\n\
+          env = { \"FOO\" = \"BAR\" }\n"
+     with
+     | Ok cfg ->
+         stdio_of cfg
+         = Some
+             ("echo", [ "hello"; "world" ], Some [ ("FOO", "BAR") ], [], None)
+     | Error _ -> false);
+  check "deserialize_stdio_command_server_config_with_env_vars"
+    (match mcp_result "command = \"echo\"\nenv_vars = [\"FOO\", \"BAR\"]\n" with
+     | Ok cfg -> (
+         match stdio_of cfg with
+         | Some (_, _, _, env_vars, _) ->
+             List.map Mcp.env_var_name env_vars = [ "FOO"; "BAR" ]
+         | None -> false)
+     | Error _ -> false);
+  check "deserialize_stdio_command_server_config_with_env_var_sources"
+    (match
+       mcp_result
+         "command = \"echo\"\nenv_vars = [\"LEGACY_TOKEN\", \
+          { name = \"LOCAL_TOKEN\", source = \"local\" }, \
+          { name = \"REMOTE_TOKEN\", source = \"remote\" }]\n"
+     with
+     | Ok cfg -> (
+         match stdio_of cfg with
+         | Some (_, _, _, env_vars, _) ->
+             env_vars
+             = [
+                 Mcp.Env_name "LEGACY_TOKEN";
+                 Mcp.Env_config { name = "LOCAL_TOKEN"; source = Some "local" };
+                 Mcp.Env_config
+                   { name = "REMOTE_TOKEN"; source = Some "remote" };
+               ]
+         | None -> false)
+     | Error _ -> false);
+  check "deserialize_stdio_command_server_config_rejects_unknown_env_var_source"
+    (mcp_err_contains
+       "command = \"echo\"\nenv_vars = [{ name = \"TOKEN\", source = \
+        \"elsewhere\" }]\n"
+       "unsupported env_vars source `elsewhere`");
+  check "deserialize_stdio_command_server_config_with_cwd"
+    (match mcp_result "command = \"echo\"\ncwd = \"/tmp\"\n" with
+     | Ok cfg -> stdio_of cfg = Some ("echo", [], None, [], Some "/tmp")
+     | Error _ -> false);
+  check "deserialize_disabled_server_config"
+    (match mcp_result "command = \"echo\"\nenabled = false\n" with
+     | Ok cfg -> not cfg.Mcp.enabled && not cfg.Mcp.required
+     | Error _ -> false);
+  check "deserialize_required_server_config"
+    (match mcp_result "command = \"echo\"\nrequired = true\n" with
+     | Ok cfg -> cfg.Mcp.required
+     | Error _ -> false);
+  check "deserialize_streamable_http_server_config"
+    (match mcp_result "url = \"https://example.com/mcp\"\n" with
+     | Ok cfg ->
+         http_of cfg
+         = Some ("https://example.com/mcp", None, None, None, None, None)
+         && cfg.Mcp.enabled
+     | Error _ -> false);
+  check "deserialize_streamable_http_server_config_with_env_var"
+    (match
+       mcp_result
+         "url = \"https://example.com/mcp\"\n\
+          bearer_token_env_var = \"GITHUB_TOKEN\"\n"
+     with
+     | Ok cfg -> (
+         match http_of cfg with
+         | Some (_, Some "GITHUB_TOKEN", None, None, None, None) -> true
+         | _ -> false)
+     | Error _ -> false);
+  check "deserialize_streamable_http_server_config_with_headers"
+    (match
+       mcp_result
+         "url = \"https://example.com/mcp\"\n\
+          http_headers = { \"X-Foo\" = \"bar\" }\n\
+          env_http_headers = { \"X-Token\" = \"TOKEN_ENV\" }\n\
+          http_headers_helper = \"auth-cli headers\"\n\
+          http_headers_helper_env_vars = [\"HTTPS_PROXY\"]\n"
+     with
+     | Ok cfg -> (
+         match http_of cfg with
+         | Some
+             ( _,
+               None,
+               Some [ ("X-Foo", "bar") ],
+               Some [ ("X-Token", "TOKEN_ENV") ],
+               Some helper,
+               Some [ "HTTPS_PROXY" ] ) ->
+             helper.Mcp.command = "auth-cli headers"
+         | _ -> false)
+     | Error _ -> false);
+  check "rejects_http_headers_helper_outside_local_http_servers"
+    (List.for_all
+       (fun src -> not (mcp_ok src))
+       [
+         "command = \"server\"\nhttp_headers_helper = \"auth-cli headers\"\n";
+         "url = \"https://example.com/mcp\"\nhttp_headers_helper = \"  \"\n";
+         "url = \"https://example.com/mcp\"\nenvironment_id = \"remote\"\n\
+          http_headers_helper = \"auth-cli headers\"\n";
+       ]);
+  check "deserialize_streamable_http_server_config_with_oauth_resource"
+    (match
+       mcp_result
+         "url = \"https://example.com/mcp\"\n\
+          oauth_resource = \"https://api.example.com\"\n"
+     with
+     | Ok cfg -> cfg.Mcp.oauth_resource = Some "https://api.example.com"
+     | Error _ -> false);
+  check "deserialize_streamable_http_server_config_with_oauth_client_id"
+    (match
+       mcp_result
+         "url = \"https://example.com/mcp\"\n[oauth]\n\
+          client_id = \"eci-prd-pub-codex-123\"\n\
+          callback_url = \"http://127.0.0.1/callback/registered\"\n\
+          callback_port = 9876\n"
+     with
+     | Ok cfg -> (
+         match cfg.Mcp.oauth with
+         | Some oauth ->
+             oauth.Mcp.client_id = Some "eci-prd-pub-codex-123"
+             && oauth.Mcp.callback_url
+                = Some "http://127.0.0.1/callback/registered"
+             && oauth.Mcp.callback_port = Some 9876
+         | None -> false)
+     | Error _ -> false);
+  check "oauth_client_secret_round_trips_without_debug_disclosure"
+    (match
+       mcp_result
+         "url = \"https://example.com/mcp\"\n[oauth]\n\
+          client_id = \"confidential-client\"\nclient_secret = \"x\"\n"
+     with
+     | Ok cfg -> (
+         match cfg.Mcp.oauth with
+         | Some oauth ->
+             oauth.Mcp.client_id = Some "confidential-client"
+             && oauth.Mcp.client_secret = Some "x"
+         | None -> false)
+     | Error _ -> false);
+  check "oauth_client_secret_requires_nonempty_secret_and_client_id"
+    (List.for_all
+       (fun (oauth, expected) ->
+         mcp_err_contains
+           ("url = \"https://example.com/mcp\"\n[oauth]\n" ^ oauth)
+           expected)
+       [
+         ( "client_id = \"client\"\nclient_secret = \"\"\n",
+           "oauth.client_secret must not be empty" );
+         ( "client_id = \"client\"\nclient_secret = \" \\t\"\n",
+           "oauth.client_secret must not be empty" );
+         ( "client_secret = \"x\"\n",
+           "oauth.client_secret requires oauth.client_id" );
+         ( "client_id = \"\"\nclient_secret = \"x\"\n",
+           "oauth.client_secret requires oauth.client_id" );
+         ( "client_id = \" \\t\"\nclient_secret = \"x\"\n",
+           "oauth.client_secret requires oauth.client_id" );
+       ]);
+  check "oauth_callback_port_prefers_server_port_over_global_port"
+    (match
+       mcp_result
+         "url = \"https://example.com/mcp\"\n[oauth]\ncallback_port = 9876\n"
+     with
+     | Ok cfg -> (
+         match cfg.Mcp.oauth with
+         | Some oauth -> oauth.Mcp.callback_port = Some 9876
+         | None -> false)
+     | Error _ -> false);
+  check "oauth_callback_port_falls_back_to_global_port"
+    (match mcp_result "url = \"https://example.com/mcp\"\n" with
+     | Ok cfg -> cfg.Mcp.oauth = None
+     | Error _ -> false);
+  check "deserialize_server_config_with_tool_filters"
+    (match
+       mcp_result
+         "command = \"echo\"\nenabled_tools = [\"allowed\"]\n\
+          disabled_tools = [\"blocked\"]\n"
+     with
+     | Ok cfg ->
+         cfg.Mcp.enabled_tools = Some [ "allowed" ]
+         && cfg.Mcp.disabled_tools = Some [ "blocked" ]
+     | Error _ -> false);
+  check "deserialize_server_config_with_parallel_tool_calls"
+    (match
+       mcp_result "command = \"echo\"\nsupports_parallel_tool_calls = true\n"
+     with
+     | Ok cfg -> cfg.Mcp.supports_parallel_tool_calls
+     | Error _ -> false);
+  check "serialize_round_trips_server_config_with_omitted_tool_exposure_surfaces"
+    (List.for_all
+       (fun surfaces ->
+         let rendered =
+           String.concat ", " (List.map (Printf.sprintf "\"%s\"") surfaces)
+         in
+         match
+           mcp_result
+             (Printf.sprintf "command = \"echo\"\nomit_tools_from = [%s]\n"
+                rendered)
+         with
+         | Ok cfg -> cfg.Mcp.omit_tools_from = Some surfaces
+         | Error _ -> false)
+       [
+         [];
+         [ "code_mode" ];
+         [ "deferred" ];
+         [ "direct" ];
+         [ "code_mode"; "deferred" ];
+         [ "code_mode"; "direct" ];
+         [ "deferred"; "direct" ];
+         [ "code_mode"; "deferred"; "direct" ];
+       ]);
+  check "deserialize_server_config_with_default_tool_approval_mode"
+    (match
+       mcp_result
+         "command = \"echo\"\ndefault_tools_approval_mode = \"approve\"\n\
+          [tools.search]\napproval_mode = \"prompt\"\n\
+          output_token_limit = 30000\n"
+     with
+     | Ok cfg ->
+         cfg.Mcp.default_tools_approval_mode = Some Ty.Approval_approve
+         && List.assoc_opt "search" cfg.Mcp.tools
+            = Some
+                {
+                  Mcp.approval_mode = Some Ty.Approval_prompt;
+                  output_token_limit = Some 30000;
+                }
+     | Error _ -> false);
+  check "deserialize_rejects_nonpositive_mcp_tool_output_limits"
+    (List.for_all
+       (fun limit ->
+         mcp_err_contains
+           (Printf.sprintf
+              "command = \"echo\"\n[tools.search]\noutput_token_limit = %d\n"
+              limit)
+           "output_token_limit")
+       [ 0; -1 ]);
+  check "serialize_round_trips_server_config_with_parallel_tool_calls"
+    (match
+       mcp_result
+         "command = \"echo\"\nsupports_parallel_tool_calls = true\n\
+          tool_timeout_sec = 2.0\n"
+     with
+     | Ok cfg ->
+         cfg.Mcp.supports_parallel_tool_calls
+         && cfg.Mcp.tool_timeout_sec = Some 2.0
+     | Error _ -> false);
+  check "deserialize_rejects_command_and_url"
+    (not (mcp_ok "command = \"echo\"\nurl = \"https://example.com\"\n"));
+  check "deserialize_rejects_env_for_http_transport"
+    (not
+       (mcp_ok "url = \"https://example.com\"\nenv = { \"FOO\" = \"BAR\" }\n"));
+  check "deserialize_rejects_headers_for_stdio"
+    (not
+       (mcp_ok
+          "command = \"echo\"\nhttp_headers = { \"X-Foo\" = \"bar\" }\n")
+    && not
+         (mcp_ok
+            "command = \"echo\"\nenv_http_headers = { \"X-Foo\" = \"BAR_ENV\" }\n")
+    && mcp_err_contains
+         "command = \"echo\"\noauth = { client_id = \"eci-prd-pub-codex-123\" }\n"
+         "oauth is not supported for stdio"
+    && mcp_err_contains
+         "command = \"echo\"\noauth_resource = \"https://api.example.com\"\n"
+         "oauth_resource is not supported for stdio");
+  check "deserialize_rejects_inline_bearer_token_field"
+    (mcp_err_contains
+       "url = \"https://example.com\"\nbearer_token = \"x\"\n"
+       "bearer_token is not supported");
+  check "mcp_servers_toml_parses_per_tool_approval_overrides"
+    (match
+       decode_result
+         "[mcp_servers.docs]\ncommand = \"docs-server\"\nname = \"Docs\"\n\
+          default_tools_approval_mode = \"prompt\"\n\
+          [mcp_servers.docs.tools.search]\napproval_mode = \"approve\"\n"
+     with
+     | Ok cfg -> (
+         match
+           List.find_opt (fun (s : Ty.mcp_server_config) -> s.Ty.name = "docs") cfg.Ty.mcp_servers
+         with
+         | Some server ->
+             server.Ty.default_tools_approval_mode = Some Ty.Approval_prompt
+         | None -> false)
+     | Error _ -> false);
+  check "mcp_servers_toml_ignores_unknown_server_fields"
+    (match
+       mcp_result "command = \"docs-server\"\ntrust_level = \"trusted\"\n"
+     with
+     | Ok cfg ->
+         stdio_of cfg = Some ("docs-server", [], None, [], None)
+         && cfg.Mcp.environment_id = "local" && cfg.Mcp.enabled
+         && not cfg.Mcp.required && cfg.Mcp.tools = []
+     | Error _ -> false);
+  check "mcp_servers_toml_parses_tool_approval_override_for_reserved_name"
+    (match
+       mcp_result
+         "command = \"docs-server\"\n[tools.command]\n\
+          approval_mode = \"approve\"\n"
+     with
+     | Ok cfg ->
+         List.assoc_opt "command" cfg.Mcp.tools
+         = Some
+             { Mcp.approval_mode = Some Ty.Approval_approve;
+               output_token_limit = None }
+     | Error _ -> false)
+
+(* ---------- marketplace_edit tests ---------- *)
+
+let tmp_counter = ref 0
+
+let make_tmp () =
+  incr tmp_counter;
+  let dir =
+    Printf.sprintf "%s/occx-config-unit-%d-%d" (Filename.get_temp_dir_name ())
+      (Unix.getpid ()) !tmp_counter
+  in
+  Unix.mkdir dir 0o755;
+  dir
+
+let write_file path contents =
+  let oc = open_out_bin path in
+  output_string oc contents;
+  close_out oc
+
+let read_file path =
+  let ic = open_in_bin path in
+  let contents = really_input_string ic (in_channel_length ic) in
+  close_in ic;
+  contents
+
+let marketplace_update source_type source ref_name =
+  {
+    Edit.source_type;
+    source;
+    ref_name;
+    sparse_paths = [];
+  }
+
+let () =
+  check "record_user_marketplace_omits_runtime_update_metadata"
+    (let home = make_tmp () in
+     match
+       Edit.record_user_marketplace ~codex_home:home ~marketplace_name:"debug"
+         (marketplace_update "git" "https://github.com/owner/repo.git"
+            (Some "main"))
+     with
+     | Error _ -> false
+     | Ok () ->
+         let config = parse (read_file (home ^ "/config.toml")) in
+         T.get_path [ "marketplaces"; "debug"; "source_type" ] config
+         = Some (T.String "git")
+         && T.get_path [ "marketplaces"; "debug"; "source" ] config
+            = Some (T.String "https://github.com/owner/repo.git")
+         && T.get_path [ "marketplaces"; "debug"; "ref" ] config
+            = Some (T.String "main")
+         && T.get_path [ "marketplaces"; "debug"; "last_updated" ] config
+            = None
+         && T.get_path [ "marketplaces"; "debug"; "last_revision" ] config
+            = None);
+  check "readding_a_marketplace_keeps_auto_update_only_for_the_same_source"
+    (let home = make_tmp () in
+     let original = "https://example.com/team.git" in
+     let existing =
+       Printf.sprintf
+         "marketplaces = { team = { source_type = \"git\", source = \"%s\", \
+          auto_update = true } }"
+         original
+     in
+     List.for_all
+       (fun (source, expected) ->
+         write_file (home ^ "/config.toml") existing;
+         match
+           Edit.record_user_marketplace ~codex_home:home
+             ~marketplace_name:"team"
+             (marketplace_update "git" source None)
+         with
+         | Error _ -> false
+         | Ok () ->
+             T.get_path [ "marketplaces"; "team"; "auto_update" ]
+               (parse (read_file (home ^ "/config.toml")))
+             = expected)
+       [ (original, Some (T.Boolean true));
+         ("https://example.com/other.git", None) ]);
+  check "readding_a_local_marketplace_keeps_auto_update_for_an_equivalent_path"
+    (let home = make_tmp () in
+     let catalog = home ^ "/catalog" in
+     Unix.mkdir catalog 0o755;
+     let alias = catalog ^ "/../catalog" in
+     write_file (home ^ "/config.toml")
+       (Printf.sprintf
+          "[marketplaces.team]\nsource_type = 'local'\nsource = '%s'\n\
+           auto_update = true\n"
+          alias);
+     match
+       Edit.record_user_marketplace ~codex_home:home ~marketplace_name:"team"
+         (marketplace_update "local" catalog None)
+     with
+     | Error _ -> false
+     | Ok () ->
+         T.get_path [ "marketplaces"; "team"; "auto_update" ]
+           (parse (read_file (home ^ "/config.toml")))
+         = Some (T.Boolean true));
+  check "remove_user_marketplace_removes_requested_entry"
+    (let home = make_tmp () in
+     let update =
+       marketplace_update "git" "https://github.com/owner/repo.git"
+         (Some "main")
+     in
+     ignore
+       (Edit.record_user_marketplace ~codex_home:home
+          ~marketplace_name:"debug" update);
+     ignore
+       (Edit.record_user_marketplace ~codex_home:home
+          ~marketplace_name:"other" update);
+     match
+       Edit.remove_user_marketplace ~codex_home:home ~marketplace_name:"debug"
+     with
+     | Ok true -> (
+         match
+           T.get "marketplaces" (parse (read_file (home ^ "/config.toml")))
+         with
+         | Some (T.Table entries) ->
+             List.length entries = 1 && List.mem_assoc "other" entries
+         | _ -> false)
+     | _ -> false);
+  check "remove_user_marketplace_returns_false_when_missing"
+    (let home = make_tmp () in
+     Edit.remove_user_marketplace ~codex_home:home ~marketplace_name:"debug"
+     = Ok false);
+  check "remove_user_marketplace_config_reports_case_mismatch"
+    (let home = make_tmp () in
+     ignore
+       (Edit.record_user_marketplace ~codex_home:home
+          ~marketplace_name:"debug"
+          (marketplace_update "git" "https://github.com/owner/repo.git"
+             (Some "main")));
+     Edit.remove_user_marketplace_config ~codex_home:home
+       ~marketplace_name:"Debug"
+     = Ok (Edit.Name_case_mismatch { configured_name = "debug" }));
+  check "remove_user_marketplace_config_removes_inline_table_entry"
+    (let home = make_tmp () in
+     write_file (home ^ "/config.toml")
+       "marketplaces = {\n  debug = { source_type = \"git\", source = \
+        \"https://github.com/owner/repo.git\" },\n  other = { source_type = \
+        \"local\", source = \"/tmp/marketplace\" },\n}\n";
+     match
+       Edit.remove_user_marketplace_config ~codex_home:home
+         ~marketplace_name:"debug"
+     with
+     | Ok Edit.Removed -> (
+         match
+           T.get "marketplaces" (parse (read_file (home ^ "/config.toml")))
+         with
+         | Some (T.Table entries) ->
+             List.length entries = 1 && List.mem_assoc "other" entries
+         | _ -> false)
+     | _ -> false)
+
+(* ---------- loader tests ---------- *)
+
+let load_in home ?cwd ?profile ?(session = []) ?packaged ?(strict = false)
+    ?(ignore_user = false) ?(ignore_project = false) () =
+  let options =
+    {
+      (L.default_options ~codex_home:home) with
+      L.cwd;
+      profile;
+      session_overrides = session;
+      packaged_defaults_path = packaged;
+      strict_config = strict;
+      ignore_user_config = ignore_user;
+      ignore_project_config = ignore_project;
+      system_config_path = home ^ "/system.toml";
+      system_requirements_path = home ^ "/requirements.toml";
+      legacy_managed_config_path = home ^ "/managed_config.toml";
+    }
+  in
+  L.load options
+
+let effective_get result path =
+  match result with
+  | Ok loaded -> T.get_path path loaded.L.effective
+  | Error _ -> None
+
+let () =
+  check "merges_managed_config_layer_on_top"
+    (let home = make_tmp () in
+     write_file (home ^ "/config.toml") "foo = 1\n[nested]\nvalue = \"base\"\n";
+     write_file (home ^ "/managed_config.toml")
+       "foo = 2\n[nested]\nvalue = \"managed_config\"\nextra = true\n";
+     let result = load_in home () in
+     effective_get result [ "foo" ] = Some (T.Integer 2L)
+     && effective_get result [ "nested"; "value" ]
+        = Some (T.String "managed_config")
+     && effective_get result [ "nested"; "extra" ] = Some (T.Boolean true));
+  check "managed_goal_token_budget_overrides_user_config"
+    (let home = make_tmp () in
+     write_file (home ^ "/config.toml")
+       "[goals]\nmax_goal_token_budget = 20000\n";
+     write_file (home ^ "/managed_config.toml")
+       "[goals]\nmax_goal_token_budget = 5000\n";
+     effective_get (load_in home ()) [ "goals"; "max_goal_token_budget" ]
+     = Some (T.Integer 5000L));
+  check "returns_packaged_defaults_when_other_layers_are_missing"
+    (let home = make_tmp () in
+     match load_in home () with
+     | Error _ -> false
+     | Ok loaded ->
+         let user_layers =
+           List.filter
+             (fun layer ->
+               match layer.LS.name with LS.User _ -> true | _ -> false)
+             loaded.L.layers
+         in
+         let packaged =
+           List.find_opt
+             (fun layer ->
+               match layer.LS.name with
+               | LS.Packaged_defaults _ -> true
+               | _ -> false)
+             loaded.L.layers
+         in
+         let system_count =
+           List.length
+             (List.filter
+                (fun layer ->
+                  match layer.LS.name with LS.System _ -> true | _ -> false)
+                loaded.L.layers)
+         in
+         (match user_layers with
+          | [ layer ] -> layer.LS.config = T.Table []
+          | _ -> false)
+         && (match packaged with
+             | Some layer -> toml_eq loaded.L.effective layer.LS.config
+             | None -> false)
+         && system_count = 1);
+  check "selected_user_config_file_layers_over_base_user_config"
+    (let home = make_tmp () in
+     write_file (home ^ "/config.toml")
+       "model = \"gpt-main\"\napproval_policy = \"on-request\"\n";
+     write_file (home ^ "/work.config.toml") "model = \"gpt-work\"\n";
+     let result = load_in home ~profile:"work" () in
+     effective_get result [ "model" ] = Some (T.String "gpt-work")
+     && effective_get result [ "approval_policy" ]
+        = Some (T.String "on-request")
+     &&
+     match result with
+     | Ok loaded ->
+         List.length
+           (List.filter
+              (fun layer ->
+                match layer.LS.name with LS.User _ -> true | _ -> false)
+              loaded.L.layers)
+         = 2
+     | Error _ -> false);
+  check "top_level_allow_managed_hooks_only_in_user_config_does_not_enable_requirements_policy"
+    (let home = make_tmp () in
+     write_file (home ^ "/config.toml") "allow_managed_hooks_only = true\n";
+     match load_in home () with
+     | Ok loaded -> loaded.L.requirements = None
+     | Error _ -> false);
+  check "hooks_allow_managed_hooks_only_in_user_config_does_not_enable_requirements_policy"
+    (let home = make_tmp () in
+     write_file (home ^ "/config.toml")
+       "[hooks]\nallow_managed_hooks_only = true\n[[hooks.PreToolUse]]\n\
+        matcher = \"^Bash$\"\n[[hooks.PreToolUse.hooks]]\ntype = \"command\"\n\
+        command = \"python3 /tmp/user-hook.py\"\n";
+     match load_in home () with
+     | Ok loaded ->
+         loaded.L.requirements = None
+         && T.get "hooks" loaded.L.effective <> None
+     | Error _ -> false);
+  check "packaged_status_line_provider_is_ignored_but_strictly_validated"
+    (let home = make_tmp () in
+     let packaged = home ^ "/defaults.toml" in
+     write_file packaged "[tui]\nstatus_line_provider = 42\n";
+     (match load_in home ~packaged () with
+      | Ok loaded -> T.get "tui" loaded.L.effective = None
+      | Error _ -> false)
+     &&
+     match load_in home ~packaged ~strict:true () with
+     | Error e -> contains e packaged && contains e "42"
+     | Ok _ -> false);
+  check "packaged_defaults_have_lower_precedence_than_existing_config_layers"
+    (let home = make_tmp () in
+     let packaged = home ^ "/packaged-defaults.toml" in
+     write_file packaged
+       "model = \"packaged-model\"\nreview_model = \"packaged-review\"\n\
+        model_context_window = 120000\n";
+     write_file (home ^ "/system.toml")
+       "model = \"system-model\"\nreview_model = \"system-review\"\n";
+     write_file (home ^ "/config.toml") "model = \"user-model\"\n";
+     let result =
+       load_in home ~packaged
+         ~session:[ ("model", T.String "session-model") ]
+         ()
+     in
+     effective_get result [ "model" ] = Some (T.String "session-model")
+     && effective_get result [ "review_model" ]
+        = Some (T.String "system-review")
+     && effective_get result [ "model_context_window" ]
+        = Some (T.Integer 120000L));
+  check "missing_packaged_defaults_file_returns_an_error"
+    (let home = make_tmp () in
+     let packaged = home ^ "/packaged-defaults.toml" in
+     match load_in home ~packaged () with
+     | Error e ->
+         e = Printf.sprintf "packaged defaults config file %s not found" packaged
+     | Ok _ -> false);
+  check "ensure_resolve_relative_paths_in_config_toml_preserves_all_fields"
+    (let home = make_tmp () in
+     write_file (home ^ "/some_file.md") "instructions\n";
+     write_file (home ^ "/config.toml")
+       "model_instructions_file = \"./some_file.md\"\nmodel = \"gpt-1000\"\n\
+        foo = \"xyzzy\"\n";
+     let result = load_in home () in
+     effective_get result [ "model_instructions_file" ]
+     = Some (T.String (home ^ "/some_file.md"))
+     && effective_get result [ "model" ] = Some (T.String "gpt-1000")
+     && effective_get result [ "foo" ] = Some (T.String "xyzzy"));
+  check "ignore_user_config_keeps_empty_user_layer"
+    (let home = make_tmp () in
+     write_file (home ^ "/config.toml")
+       "model = \"from-user-config\"\ninvalid = [";
+     match load_in home ~ignore_user:true () with
+     | Ok loaded ->
+         T.get "model" loaded.L.effective = None
+         && List.exists
+              (fun layer ->
+                match layer.LS.name with
+                | LS.User _ -> layer.LS.config = T.Table []
+                | _ -> false)
+              loaded.L.layers
+     | Error _ -> false);
+  check "ignore_project_config_skips_project_discovery"
+    (let home = make_tmp () in
+     let workspace = make_tmp () in
+     Unix.mkdir (workspace ^ "/.git") 0o755;
+     Unix.mkdir (workspace ^ "/.codex") 0o755;
+     write_file (workspace ^ "/.codex/config.toml")
+       "model = \"from-project\"\ninvalid = [";
+     let result =
+       load_in home ~cwd:workspace ~ignore_project:true
+         ~session:[ ("model", T.String "from-session") ]
+         ()
+     in
+     effective_get result [ "model" ] = Some (T.String "from-session")
+     &&
+     match result with
+     | Ok loaded ->
+         List.for_all
+           (fun layer ->
+             match layer.LS.name with LS.Project _ -> false | _ -> true)
+           loaded.L.layers
+     | Error _ -> false);
+  check "profile_v2_rejects_matching_legacy_profile_in_base_user_config"
+    (List.for_all
+       (fun (base, conflict) ->
+         let home = make_tmp () in
+         write_file (home ^ "/config.toml") base;
+         write_file (home ^ "/work.config.toml") "model = \"gpt-work-v2\"\n";
+         match load_in home ~profile:"work" () with
+         | Error e ->
+             contains e "--profile `work` cannot be used"
+             && contains e "/config.toml" && contains e "/work.config.toml"
+             && contains e conflict
+             && contains e
+                  "https://developers.openai.com/codex/config-advanced#profiles"
+         | Ok _ -> false)
+       [
+         ("model = \"gpt-main\"\n[profiles.work]\nmodel = \"gpt-work\"\n",
+          "[profiles.work]");
+         ("profile = \"work\"\nmodel = \"gpt-main\"\n", "profile = \"work\"");
+       ]);
+  check "profile_v2_allows_unrelated_legacy_profiles_in_base_user_config"
+    (let home = make_tmp () in
+     write_file (home ^ "/config.toml")
+       "model = \"gpt-main\"\n[profiles.dev]\nmodel = \"gpt-dev\"\n";
+     write_file (home ^ "/work.config.toml") "model = \"gpt-work-v2\"\n";
+     Result.is_ok (load_in home ~profile:"work" ()));
+  check "returns_config_error_for_invalid_user_config_toml"
+    (let home = make_tmp () in
+     write_file (home ^ "/config.toml") "model = \"gpt-4\"\ninvalid = [";
+     match load_in home ~cwd:home () with
+     | Error e -> contains e (home ^ "/config.toml")
+     | Ok _ -> false);
+  check "returns_config_error_for_invalid_managed_config_toml"
+    (let home = make_tmp () in
+     write_file (home ^ "/managed_config.toml")
+       "model = \"gpt-4\"\ninvalid = [";
+     match load_in home ~cwd:home () with
+     | Error e -> contains e (home ^ "/managed_config.toml")
+     | Ok _ -> false);
+  check "strict_config_points_to_unknown_nested_key"
+    (match
+       strict_error "[mcp_servers.local]\ncommand = \"echo\"\nunknown_key = true"
+     with
+     | Some e ->
+         e.D.message
+         = "unknown configuration field `mcp_servers.local.unknown_key`"
+         && e.D.range.D.start = { D.line = 3; column = 1 }
+     | None -> false);
+  check "schema_error_points_to_feature_value"
+    (let home = make_tmp () in
+     write_file (home ^ "/config.toml")
+       "[features]\ncollaboration_modes = \"true\"";
+     match load_in home ~strict:true () with
+     | Error e -> contains e "collaboration_modes" || contains e "\"true\""
+     | Ok _ -> false);
+  check "multi_agent_warns_for_explicit_user_and_project_settings"
+    (List.for_all
+       (fun (user, project, session, warn) ->
+         let home = make_tmp () in
+         let workspace = make_tmp () in
+         Unix.mkdir (workspace ^ "/.codex") 0o755;
+         write_file (home ^ "/config.toml")
+           (Printf.sprintf "[projects.\"%s\"]\ntrust_level = 'trusted'\n%s"
+              workspace user);
+         write_file (workspace ^ "/.codex/config.toml") project;
+         match load_in home ~cwd:workspace ~session () with
+         | Ok loaded ->
+             T.get_path [ "features"; "multi_agent" ] loaded.L.effective
+             = Some (T.Boolean false)
+             && List.exists
+                  (fun w ->
+                    contains w
+                      "`[features].multi_agent` is deprecated. It still \
+                       controls the V1 fallback.")
+                  loaded.L.warnings
+                = warn
+         | Error _ -> false)
+       [
+         ("", "", [ ("features.multi_agent", T.Boolean false) ], false);
+         ("[features]\nmulti_agent = false\n", "", [], true);
+         ( "",
+           "[features]\nmulti_agent = true\n",
+           [ ("features.multi_agent", T.Boolean false) ],
+           true );
+       ])
+
+(* ---------- verdict registry ---------- *)
+
+type verdict = Consistent | Drift | True_diff | Blocked
+
+let registry : (string * verdict) list =
+  let c names = List.map (fun n -> (n, Consistent)) names in
+  let b names = List.map (fun n -> (n, Blocked)) names in
+  c
+    [
+      "parses_bundled_skills_config";
+      "tools_web_search_true_deserializes_to_none";
+      "tools_web_search_false_deserializes_to_none";
+      "tools_experimental_request_user_input_defaults_to_enabled";
+      "tools_experimental_request_user_input_can_be_disabled";
+      "legacy_agent_job_max_runtime_seconds_is_accepted_as_noop";
+      "agents_max_threads_alias_matches_canonical_config";
+      "rejects_provider_auth_with_env_key";
+      "rejects_provider_aws_for_custom_provider";
+      "accepts_amazon_bedrock_aws_profile_override";
+      "config_toml_rejects_unsupported_amazon_bedrock_overrides";
+      "config_toml_deserializes_auto_review_policy";
+      "desktop_toml_round_trips_opaque_nested_values";
+      "otel_headers_helper_interval_must_be_positive";
+      "merge_toml_values_normalizes_legacy_key_from_base_layer";
+      "merge_toml_values_normalizes_legacy_key_from_overlay_layer";
+      "merge_toml_values_prefers_canonical_key_when_one_layer_has_both_names";
+      "merge_toml_values_normalizes_legacy_agents_key_across_layers";
+      "merge_toml_values_normalizes_legacy_agents_key_from_overlay";
+      "merge_multi_agent_v2_table_preserves_legacy_boolean_toggle";
+      "merge_multi_agent_v2_boolean_preserves_existing_feature_table";
+      "merge_multi_agent_v2_compatibility_excludes_opaque_desktop_paths";
+      "multi_agent_v2_cli_overrides_preserve_boolean_and_nested_configuration";
+      "boolean_overrides_preserve_nested_option";
+      "structured_feature_overrides_preserve_disabled_state_and_settings";
+      "network_proxy_feature_overrides_preserve_credential_broker_configuration";
+      "higher_priority_credential_provider_replaces_overlapping_sources";
+      "credential_provider_remapping_preserves_inherited_settings";
+      "multi_agent_v2_cli_compatibility_excludes_opaque_desktop_paths";
+      "merge_toml_values_normalizes_permission_network_domains_before_overlaying";
+      "shell_environment_policy_legacy_array_overlay_replaces_legacy_array";
+      "shell_environment_policy_set_overlay_preserves_case_distinct_keys";
+      "later_credential_provider_preserves_case_distinct_environment_overrides";
+      "shell_environment_policy_filters_overlay_merges_by_key_case_insensitively";
+      "shell_environment_policy_filters_overlay_merges_unicode_keys_case_insensitively";
+      "shell_environment_policy_filters_replace_lower_legacy_filter_fields";
+      "shell_environment_policy_legacy_arrays_replace_lower_filters";
+      "empty_shell_environment_filter_representations_replace_the_other_form";
+      "sparse_overlay_preserves_unvisited_base_aliases";
+      "ignored_toml_field_errors_accept_non_file_source_names";
+      "type_errors_take_precedence_over_ignored_fields";
+      "strict_config_rejects_unknown_feature_key";
+      "strict_config_rejects_unknown_tui_key";
+      "strict_config_accepts_tui_notification_settings";
+      "strict_config_accepts_tool_registry_config";
+      "strict_config_rejects_unknown_profile_feature_key";
+      "strict_config_accepts_opaque_desktop_keys";
+      "checks_merged_config_and_ignores_disabled_layers";
+      "removed_settings_have_migration_hints";
+      "plugin_activation_inherits_defaults_without_explicit_enablement";
+      "max_conversation_width_is_optional_and_accepts_columns";
+      "mouse_scroll_speed_accepts_integer_and_fractional_multipliers";
+      "mouse_scroll_speed_rejects_nonpositive_and_nonfinite_values";
+      "deserialize_skill_config_with_name_selector";
+      "deserialize_skill_config_with_path_selector";
+      "memories_config_clamps_count_limits_to_nonzero_values";
+      "memories_config_clamps_rate_limit_remaining_threshold";
+      "memories_version_selects_pipeline_without_changing_other_defaults";
+      "rendering_preferences_default_individually_and_ignore_animation_switch";
+      "shell_environment_policy_accepts_legacy_lists_or_filters";
+      "shell_environment_policy_rejects_mixed_legacy_lists_and_filters";
+      "shell_environment_policy_rejects_case_variant_filters_within_layer";
+      "shell_environment_policy_rejects_unicode_case_variant_filters_within_layer";
+      "resolves_native_signing_and_substitution_actions_from_toml";
+      "scoped_rules_reject_rollback_to_the_legacy_format";
+      "profile_and_managed_requirements_reject_misspelled_mitm_matchers";
+      "rejects_misspelled_header_placeholder";
+      "rejects_multiple_signing_actions_and_unknown_signing_parameters";
+      "config_toml_deserializes_permission_profiles";
+      "config_toml_rejects_empty_mitm_action_reference_list";
+      "config_toml_rejects_empty_mitm_action_definition";
+      "fingerprint_preserves_nested_key_order_independence_and_existing_hash";
+      "app_tool_approval_restrictions_never_weaken_either_policy";
+      "deserialize_stdio_command_server_config";
+      "deserialize_stdio_command_server_config_with_args";
+      "deserialize_remote_stdio_server_accepts_foreign_absolute_cwd";
+      "deserialize_stdio_command_server_config_with_arg_with_args_and_env";
+      "deserialize_stdio_command_server_config_with_env_vars";
+      "deserialize_stdio_command_server_config_with_env_var_sources";
+      "deserialize_stdio_command_server_config_rejects_unknown_env_var_source";
+      "deserialize_stdio_command_server_config_with_cwd";
+      "deserialize_disabled_server_config";
+      "deserialize_required_server_config";
+      "deserialize_streamable_http_server_config";
+      "deserialize_streamable_http_server_config_with_env_var";
+      "deserialize_streamable_http_server_config_with_headers";
+      "rejects_http_headers_helper_outside_local_http_servers";
+      "deserialize_streamable_http_server_config_with_oauth_resource";
+      "deserialize_streamable_http_server_config_with_oauth_client_id";
+      "oauth_client_secret_round_trips_without_debug_disclosure";
+      "oauth_client_secret_requires_nonempty_secret_and_client_id";
+      "oauth_callback_port_prefers_server_port_over_global_port";
+      "oauth_callback_port_falls_back_to_global_port";
+      "deserialize_server_config_with_tool_filters";
+      "deserialize_server_config_with_parallel_tool_calls";
+      "serialize_round_trips_server_config_with_omitted_tool_exposure_surfaces";
+      "deserialize_server_config_with_default_tool_approval_mode";
+      "deserialize_rejects_nonpositive_mcp_tool_output_limits";
+      "serialize_round_trips_server_config_with_parallel_tool_calls";
+      "deserialize_rejects_command_and_url";
+      "deserialize_rejects_env_for_http_transport";
+      "deserialize_rejects_headers_for_stdio";
+      "deserialize_rejects_inline_bearer_token_field";
+      "mcp_servers_toml_parses_per_tool_approval_overrides";
+      "mcp_servers_toml_ignores_unknown_server_fields";
+      "mcp_servers_toml_parses_tool_approval_override_for_reserved_name";
+      "record_user_marketplace_omits_runtime_update_metadata";
+      "readding_a_marketplace_keeps_auto_update_only_for_the_same_source";
+      "readding_a_local_marketplace_keeps_auto_update_for_an_equivalent_path";
+      "remove_user_marketplace_removes_requested_entry";
+      "remove_user_marketplace_returns_false_when_missing";
+      "remove_user_marketplace_config_reports_case_mismatch";
+      "remove_user_marketplace_config_removes_inline_table_entry";
+      "merges_managed_config_layer_on_top";
+      "managed_goal_token_budget_overrides_user_config";
+      "returns_packaged_defaults_when_other_layers_are_missing";
+      "selected_user_config_file_layers_over_base_user_config";
+      "top_level_allow_managed_hooks_only_in_user_config_does_not_enable_requirements_policy";
+      "hooks_allow_managed_hooks_only_in_user_config_does_not_enable_requirements_policy";
+      "packaged_status_line_provider_is_ignored_but_strictly_validated";
+      "packaged_defaults_have_lower_precedence_than_existing_config_layers";
+      "missing_packaged_defaults_file_returns_an_error";
+      "ensure_resolve_relative_paths_in_config_toml_preserves_all_fields";
+      "ignore_user_config_keeps_empty_user_layer";
+      "ignore_project_config_skips_project_discovery";
+      "profile_v2_rejects_matching_legacy_profile_in_base_user_config";
+      "profile_v2_allows_unrelated_legacy_profiles_in_base_user_config";
+      "returns_config_error_for_invalid_user_config_toml";
+      "returns_config_error_for_invalid_managed_config_toml";
+      "strict_config_points_to_unknown_nested_key";
+      "schema_error_points_to_feature_value";
+      "multi_agent_warns_for_explicit_user_and_project_settings";
+    ]
+  @ [ ("max_conversation_width_rejects_values_below_minimum", Drift) ]
+  @ b
+      [
+        "generic_validation_does_not_apply_config_toml_tui_fields";
+        "wrapped_config_toml_still_rejects_unknown_feature_key";
+        "sandbox_policy_must_precede_workspace_announcements";
+        "managed_network_unknown_fields_are_reported_for_each_spelling";
+        "includes_thread_config_layers_in_stack";
+        "local_layer_projection_preserves_override_blockers_and_cloud_position";
+        "local_layers_keep_raw_paths_order_and_legacy_requirements";
+        "memory_preference_preserves_siblings_and_checks_policy_on_reload";
+        "ignore_rules_marks_config_stack_for_exec_policy_rule_skip";
+        "windows_codex_system_dir_uses_expected_suffix";
+        "windows_system_config_toml_file_uses_expected_suffix";
+        "default_windows_managed_config_is_ignored_with_warning";
+        "windows_local_managed_configuration_ignores_legacy_file_but_detects_requirements";
+        "project_diagnostic_uses_the_current_file_and_ignores_its_provider";
+      ]
+
+let () =
+  let count v =
+    List.length (List.filter (fun (_, verdict) -> verdict = v) registry)
+  in
+  let failures =
+    List.filter
+      (fun (name, verdict) ->
+        match verdict with
+        | Consistent | Drift -> Hashtbl.find_opt results name <> Some true
+        | True_diff -> Hashtbl.find_opt results name = Some true
+        | Blocked -> Hashtbl.mem results name)
+      registry
+  in
+  Printf.printf
+    "%d upstream unit cases: %d consistent, %d drift, %d true, %d blocked; \
+     %d checks executed, %d failures\n%!"
+    (List.length registry) (count Consistent) (count Drift)
+    (count True_diff) (count Blocked) (Hashtbl.length results)
+    (List.length failures);
+  List.iter (fun (name, _) -> Printf.printf "REGISTRY FAIL %s\n%!" name) failures;
+  if failures <> [] then exit 1

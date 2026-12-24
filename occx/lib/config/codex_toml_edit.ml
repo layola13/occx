@@ -1693,10 +1693,50 @@ let upsert_marketplace_text text name update =
            [ "marketplaces"; name; "sparse_paths" ]
            (T.Array (List.map (fun s -> T.String s) update.sparse_paths)))
   in
-  match keep_auto_update with
-  | Some v ->
-      fst (set_value text [ "marketplaces"; name; "auto_update" ] v)
-  | None -> text
+  let text =
+    match keep_auto_update with
+    | Some v ->
+        fst (set_value text [ "marketplaces"; name; "auto_update" ] v)
+    | None -> text
+  in
+  (* Inline [marketplaces = { ... }] documents: section surgery
+     above cannot splice the entry, so rewrite the entry value
+     when the result does not carry the intended state. *)
+  let intended_auto = keep_auto_update in
+  let actual = get_value text [ "marketplaces"; name ] in
+  let state_ok =
+    match actual with
+    | Some (T.Table entry) ->
+        List.assoc_opt "source_type" entry = Some (T.String update.source_type)
+        && List.assoc_opt "source" entry = Some (T.String update.source)
+        && List.assoc_opt "auto_update" entry = intended_auto
+        && List.assoc_opt "ref" entry
+           = Option.map (fun r -> T.String r) update.ref_name
+    | _ -> false
+  in
+  if state_ok then text
+  else
+    let entry =
+      T.Table
+        ((match keep_auto_update with
+          | Some v -> [ ("auto_update", v) ]
+          | None -> [])
+        @ [
+            ("source_type", T.String update.source_type);
+            ("source", T.String update.source);
+          ]
+        @ (match update.ref_name with
+           | Some r -> [ ("ref", T.String r) ]
+           | None -> [])
+        @
+        if update.sparse_paths = [] then []
+        else
+          [
+            ( "sparse_paths",
+              T.Array (List.map (fun s -> T.String s) update.sparse_paths) );
+          ])
+    in
+    fst (set_value text [ "marketplaces"; name ] entry)
 
 let record_user_marketplace ~codex_home ~marketplace_name update =
   let config_path = Filename.concat codex_home config_toml_file in
@@ -1713,6 +1753,20 @@ let remove_marketplace_text text name =
   | Some (T.Table entries) ->
       if List.mem_assoc name entries then
         let text, _ = remove_table text [ "marketplaces"; name ] in
+        (* Inline [marketplaces = { ... }]: rewrite the table value
+           without the entry when section surgery left it in place. *)
+        let text =
+          match get_value text [ "marketplaces"; name ] with
+          | None -> text
+          | Some _ ->
+              let remaining =
+                List.filter (fun (k, _) -> k <> name) entries
+              in
+              if remaining = [] then
+                fst (remove_key text [ "marketplaces" ])
+              else
+                fst (set_value text [ "marketplaces" ] (T.Table remaining))
+        in
         (* removing the last marketplace removes [marketplaces] *)
         let text =
           match get_value text [ "marketplaces" ] with

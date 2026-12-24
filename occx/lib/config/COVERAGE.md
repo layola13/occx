@@ -4560,3 +4560,157 @@ changed is the otel tls precedence arm (cfg-289).
 - ococ overlap (round 15, registered only): callback id
   reuses in-library sha256 (tls_crypto) + new base64url
   encoder (auth_claims has decoder only); no replacement.
+
+## Fix round 16 / seventeenth-pass acceptance (2026-12-24, HEAD 4512af83)
+
+Frozen list = pass-16 true-diff 13 (cfg-13/263 mcp, cfg-26 login
+status, cfg-146/147 CODEX_HOME, cfg-259/266 config/read, cfg-63
+marketplace, cfg-181 doctor, cfg-10 provider, cfg-14 regex_lite,
+cfg-15/165 hybrid approval).  Root fix15 wired mcp add
+callback_url + store_disabled and doctor supply: binary re-probe
+shows callback_url persisted byte-identical with the OAuth
+callback URL line, and mcp login/logout unknown-server errors
+single-prefixed (gate bare-error flip landed).  Remaining on
+those arms: login hint still printed for example.com (discovery
+Unsupported must suppress it, cfg-13), mcp list Auth column
+Unknown without trailing newline vs oracle Unsupported
+(cfg-263), CODEX_HOME-missing mcp list still rc0 bare (cfg-146/
+147; features arm now rc1 but bare message, oracle anyhow chain).
+
+Pinned failing case first (self-check 241, red then green), one
+root cluster at a time, fixed in library (cfg-291 consistent,
+cfg-292 drift):
+
+- Fresh scan: 51-case bootstrap decode sweep (approval/sandbox/
+  model/verbosity/history/projects/shell-env/features/tui/keymap/
+  hooks/agents/memories/skills/mcp-servers/providers/otel/
+  analytics/feedback/windows/notice/tool_suggest/profiles/
+  personality/web_search/file_opener/login/store/reviewer/
+  sandbox-write/permissions/apps arms) oracle vs library decode.
+  40+ arms already byte-exact in library; binary mcp list does
+  not run bootstrap validation at all (invalid config rc0 vs
+  oracle rc1 "failed to load bootstrap configuration") -- root
+  consumption, counted under cfg-263, supply below.
+- cfg-291 approval: unknown-variant list omitted the on-failure
+  alias (string + table forms; earlier cfg-02/cfg-282 drift note
+  was wrong -- source serde lists aliases, oracle agrees).
+  Table form now also: variant name in message, exactly-1-element
+  arms (0 / more than 1), unit-variant table values accepted
+  (non-table "expected table, found <kind>"), granular scalar
+  "expected struct GranularApprovalConfig".
+- cfg-291 agents: max_threads alias type errors reported
+  agents.max_threads; oracle reports the canonical
+  agents.max_concurrent_threads_per_session.  Alias path mapped.
+- cfg-291 apps: _default errors stopped at [apps]; oracle
+  reports apps._default.<field> (named AppsDefaultConfig field,
+  own field set: enabled/approvals_reviewer/destructive_enabled/
+  open_world_enabled/default_tools_approval_mode; unknown keys
+  ignored) while named apps stay flatten-buffered at [apps].
+  New FApps check; _default scalar = struct AppsDefaultConfig.
+- cfg-292 drift (source-newer, not copied-old): oracle ignores
+  marketplaces.x auto_update type and skills catalog_layout
+  variant at bootstrap; source validates both, library follows
+  source.
+
+Self-check 241 checks, 0 failures (240 + 1 composite).
+Verdict counts: 226 consistent / 22 drift / 13 true /
+31 blocked = 292 (was 225/21/13/31 = 290).  True-diff held at
+13: callback + gate-prefix flips landed at the binary but their
+entries keep residual root arms (hint/Auth/bootstrap/CODEX_HOME),
+so no entry flips this pass.  No regressions: full config
+selftest green; re-probed consistent decode arms (51-case sweep)
+unchanged apart from the three fixed clusters.
+
+### Root consumption supply list, round 16 (pending flips)
+
+- cfg-263 bootstrap: mcp list/get/add/login/logout (and plugin/
+  marketplace/features arms) must run loader bootstrap validation
+  before dispatch and print the rendered chain
+  (Codex_config_loader.load / diagnostics bootstrap_rendered,
+  "Error: failed to load bootstrap configuration" + Caused by:
+  <message> in `<path>`), exit 1.  Library decode already
+  byte-exact on the 51-case sweep; binary currently rc0.
+- cfg-13: login hint only when discovery support is not
+  Unsupported (example.com = no hint); callback/store arms done.
+- cfg-263: mcp list/get Auth column from discovery outcome
+  (Unsupported for plain http example.com) via
+  mcp_auth_status_decision / mcp_list_text_of_config, with
+  trailing newline.
+- cfg-146/147: resolve_codex_home_for_command on mcp/plugin/
+  marketplace/login arms (missing CODEX_HOME rc1 anyhow chain);
+  features arm prints the chain, not the bare message.
+- cfg-63: marketplace outcome/json supply from round 15 still
+  pending root consumption (invalid-manifest arm already matches).
+- cfg-259/266: config_read_parts over Loader.load layers
+  including the system layer (round 15, unchanged).
+- cfg-26: login_status_decision_of_config + auth.json serde
+  location (round 15, unchanged).
+- ococ overlap (round 16, registered only): no new overlap;
+  decode fixes reuse in-library field-check machinery.
+
+## Upstream unit-test semantic scan (2026-12-24, user redirect)
+
+Semantic 1:1 against upstream unit assertions (input ->
+output/state/error), not test-shape copying.  Selected subset by
+main path + true-diff clusters: config_toml_tests (14),
+merge_tests (25), strict_config_tests (14), types_tests (11),
+shell_environment_policy_tests (4), permissions_toml_tests (8),
+fingerprint_tests (1), mcp_types_tests (34), marketplace_edit
+tests (7), loader layer_precedence (14) + layer_selection (9) +
+diagnostics (6) = 147 cases, registered per-case in
+`codex_config_upstream_unit_test.ml` (second dune test in this
+directory).  Verdicts: 132 consistent / 1 drift
+(max_conversation_width >= 20, source-newer, cfg-268) / 0 true /
+14 blocked; 133 checks executed, 0 failures.  Full config
+selftest still 241/241 (no regressions).
+
+Initial run: 17 failures, fixed by root cluster in-library
+(cfg-293): strict unknown-field paths (tui notification flatten
+fields accepted, features.tool_registry subfields checked,
+warning fields sorted); mouse_scroll_speed finite-positive and
+status_line_provider shape decode validation; Unicode lowercase
+for shell-environment filter keys (merge, decode, loader --
+Cyrillic duplicates now rejected/merged); mcp env_vars source
+validation and per-tool output_token_limit positivity; mitm
+deny_unknown_fields (hook/action/aws_sigv4/inject-header);
+marketplace inline-table upsert/remove (auto_update only kept
+for the same source, inline entry removal); loader reads an
+explicit packaged-defaults file (missing explicit file errors
+`packaged defaults config file <path> not found`), legacy
+managed_config.toml also loads as the precedence-40 config
+layer, strict mode typed-decodes each layer (type errors before
+ignored fields; packaged status_line_provider validated though
+stripped from effective), relative AbsolutePathBuf fields
+resolve against the layer directory, explicit user/project
+`features.multi_agent` emits the deprecation warning; memories
+clamp/defaults and plugins allows_plugin supplied in
+codex_config_extensions.
+
+### Blocked / root supply list (cfg-294, 14 cases)
+
+- generic_validation_does_not_apply_config_toml_tui_fields,
+  wrapped_config_toml_still_rejects_unknown_feature_key:
+  type-level generic/Box forms, no distinct occx surface.
+- sandbox_policy_must_precede_workspace_announcements,
+  managed_network_unknown_fields_are_reported_for_each_spelling:
+  requirements unknown-field warning assembly missing
+  (ignored_config_warning covers config layers only).
+- includes_thread_config_layers_in_stack: thread layer supply
+  exists (codex_config_thread_scoped_config) but loader options
+  do not consume a thread config loader; root/loader wiring.
+- local_layer_projection_preserves_override_blockers_and_cloud_position,
+  local_layers_keep_raw_paths_order_and_legacy_requirements:
+  LocalConfigLayers projection / cloud insertion index surface
+  not in the loader.
+- memory_preference_preserves_siblings_and_checks_policy_on_reload:
+  use_memories loader override + reload policy check missing.
+- ignore_rules_marks_config_stack_for_exec_policy_rule_skip:
+  loader option missing (flag exists in layer_stack_state).
+- project_diagnostic_uses_the_current_file_and_ignores_its_provider:
+  first_layer_config_error_from_entries re-read surface missing.
+- windows_* layer selection (4): platform-blocked on Linux.
+
+- ococ overlap (registered only): Unicode lowercase tables in
+  ococ lib/unicode_norm.ml are not linked into this library;
+  codex_config_unicode.lowercase_string covers the scripts
+  config keys carry.  No replacement made.

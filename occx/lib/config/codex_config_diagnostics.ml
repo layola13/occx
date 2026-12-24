@@ -87,10 +87,26 @@ let unknown_field_paths value =
       in
       let feature_paths prefix = function
         | Some (T.Table fs) ->
-            List.filter_map
-              (fun (k, _) ->
-                if F.is_known_feature_key k then None
-                else Some (prefix @ [ k ]))
+            List.concat_map
+              (fun (k, v) ->
+                if not (F.is_known_feature_key k) then [ prefix @ [ k ] ]
+                else if k = "tool_registry" then
+                  (* ToolRegistryConfigToml fixed fields *)
+                  match v with
+                  | T.Table fields ->
+                      List.filter_map
+                        (fun (sub, _) ->
+                          if
+                            List.mem sub
+                              [
+                                "error_on_tool_collisions";
+                                "turn_metadata_includes_tool_info";
+                              ]
+                          then None
+                          else Some (prefix @ [ k; sub ]))
+                        fields
+                  | _ -> []
+                else [])
               fs
         | _ -> []
       in
@@ -145,6 +161,11 @@ let unknown_field_paths value =
         let check_table prefix struct_name value =
           let known =
             Codex_config_upstream_surface_inventory.struct_field_names struct_name
+            @
+            (* Tui flattens TuiNotificationSettings *)
+            if struct_name = "Tui" then
+              [ "notifications"; "notification_method"; "notification_condition" ]
+            else []
           in
           if known = [] then []
           else
@@ -210,7 +231,9 @@ let unknown_field_paths value =
                 projects
           | _ -> [])
       in
-      top @ features @ profile_paths @ nested
+      List.sort
+        (fun a b -> String.compare (String.concat "." a) (String.concat "." b))
+        (top @ features @ profile_paths @ nested)
   | _ -> []
 
 (* span_for_toml_key_path: locate the key span for [path] in the

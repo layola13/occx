@@ -202,6 +202,105 @@ let skill_rules_of_config (skills : skills_config) =
       | None, None -> None)
     skills.config
 
+(* ---------- memories / plugins activation (types.rs) ---------- *)
+
+(* MemoriesConfig::from(MemoriesToml): defaults applied, count and
+   percent limits clamped (types.rs).  Input is the raw [memories]
+   table (already decode-validated); version is "v1"/"v2". *)
+type memories_config = {
+  version : string;
+  dual_write : bool;
+  disable_on_external_context : bool;
+  generate_memories : bool;
+  use_memories : bool;
+  dedicated_tools : bool;
+  max_raw_memories_for_consolidation : int;
+  max_unused_days : int64;
+  max_rollout_age_days : int64;
+  max_rollouts_per_startup : int;
+  min_rollout_idle_hours : int64;
+  min_rate_limit_remaining_percent : int64;
+  extract_model : string option;
+  consolidation_model : string option;
+  consolidation_service_tier : string;
+}
+
+let memories_config_of_toml raw =
+  let bool_or key default =
+    match T.get key raw with Some (T.Boolean b) -> b | _ -> default
+  in
+  let int_or key default =
+    match T.get key raw with
+    | Some (T.Integer i) -> Int64.to_int i
+    | _ -> default
+  in
+  let i64_or key default =
+    match T.get key raw with Some (T.Integer i) -> i | _ -> default
+  in
+  let clamp lo hi v = max lo (min hi v) in
+  let clamp64 lo hi v = max lo (min hi v) in
+  {
+    version =
+      (match T.get "version" raw with
+       | Some (T.String ("v1" | "v2" as v)) -> v
+       | _ -> "v1");
+    dual_write = bool_or "dual_write" false;
+    disable_on_external_context =
+      (match T.get "disable_on_external_context" raw with
+       | Some (T.Boolean b) -> b
+       | _ -> bool_or "no_memories_if_mcp_or_web_search" false);
+    generate_memories = bool_or "generate_memories" true;
+    use_memories = bool_or "use_memories" true;
+    dedicated_tools = bool_or "dedicated_tools" false;
+    max_raw_memories_for_consolidation =
+      clamp 1 4096 (int_or "max_raw_memories_for_consolidation" 256);
+    max_unused_days = clamp64 0L 365L (i64_or "max_unused_days" 30L);
+    max_rollout_age_days =
+      clamp64 0L 90L (i64_or "max_rollout_age_days" 10L);
+    max_rollouts_per_startup =
+      clamp 1 128 (int_or "max_rollouts_per_startup" 2);
+    min_rollout_idle_hours =
+      clamp64 1L 48L (i64_or "min_rollout_idle_hours" 6L);
+    min_rate_limit_remaining_percent =
+      clamp64 0L 100L (i64_or "min_rate_limit_remaining_percent" 25L);
+    extract_model =
+      (match T.get "extract_model" raw with
+       | Some (T.String s) -> Some s
+       | _ -> None);
+    consolidation_model =
+      (match T.get "consolidation_model" raw with
+       | Some (T.String s) -> Some s
+       | _ -> None);
+    consolidation_service_tier =
+      (match T.get "consolidation_service_tier" raw with
+       | Some (T.String s) -> s
+       | _ -> "default");
+  }
+
+(* PluginsConfigToml::allows_plugin (types.rs): an explicit per-plugin
+   [enabled] wins; otherwise [_default].enabled; otherwise allowed.
+   Input is the raw [plugins] table. *)
+let plugins_allows_plugin raw plugin_id =
+  let enabled_of table =
+    match T.get "enabled" table with
+    | Some (T.Boolean b) -> Some b
+    | _ -> None
+  in
+  match Option.bind (T.get plugin_id raw) enabled_of with
+  | Some b -> b
+  | None -> (
+      match Option.bind (T.get "_default" raw) enabled_of with
+      | Some b -> b
+      | None -> true)
+
+let plugins_explicit_enabled raw plugin_id =
+  match T.get plugin_id raw with
+  | Some table -> (
+      match T.get "enabled" table with
+      | Some (T.Boolean b) -> Some b
+      | _ -> None)
+  | None -> None
+
 (* ---------- guardian ---------- *)
 
 type guardian_policy_snapshot = {

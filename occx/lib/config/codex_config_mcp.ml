@@ -241,13 +241,17 @@ let decode_env_vars raw =
         | T.String s :: rest -> go (Env_name s :: acc) rest
         | (T.Table _ as t) :: rest -> (
             match T.get "name" t with
-            | Some (T.String name) ->
-                let source =
-                  match T.get "source" t with
-                  | Some (T.String s) -> Some s
-                  | _ -> None
-                in
-                go (Env_config { name; source } :: acc) rest
+            | Some (T.String name) -> (
+                match T.get "source" t with
+                | Some (T.String ("local" | "remote" as source)) ->
+                    go
+                      (Env_config { name; source = Some source } :: acc)
+                      rest
+                | Some (T.String source) ->
+                    Error
+                      (Printf.sprintf
+                         "unsupported env_vars source `%s`" source)
+                | _ -> go (Env_config { name; source = None } :: acc) rest)
             | _ -> Error "missing field `name`")
         | v :: _ ->
             Error
@@ -328,12 +332,19 @@ let decode_tools raw =
               | Some (T.String s) -> Ty.app_tool_approval_of_string s
               | _ -> None
             in
-            let output_token_limit =
-              match T.get "output_token_limit" t with
-              | Some (T.Integer i) -> Some (Int64.to_int i)
-              | _ -> None
-            in
-            go ((name, { approval_mode; output_token_limit }) :: acc) rest
+            (match T.get "output_token_limit" t with
+            | Some (T.Integer i) when i <= 0L ->
+                Error
+                  (Printf.sprintf
+                     "invalid value: integer `%Ld`, expected                       output_token_limit to be a positive integer"
+                     i)
+            | output_token_limit_value ->
+                let output_token_limit =
+                  match output_token_limit_value with
+                  | Some (T.Integer i) -> Some (Int64.to_int i)
+                  | _ -> None
+                in
+                go ((name, { approval_mode; output_token_limit }) :: acc) rest)
         | (name, v) :: _ ->
             Error
               (Printf.sprintf

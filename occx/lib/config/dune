@@ -95,3 +95,8 @@
  (name codex_config_test)
  (modules codex_config_test)
  (libraries codex_config unix str))
+
+(test
+ (name codex_config_upstream_unit_test)
+ (modules codex_config_upstream_unit_test)
+ (libraries codex_config unix str))

@@ -8416,3 +8416,84 @@ let combining_class cp =
   | Some (cls, _) -> cls
   | None -> 0
 
+
+(* Unicode lowercase (Rust str::to_lowercase semantics for the
+   scripts config keys realistically carry: ASCII, Latin-1 and
+   Latin Extended-A pairs, Greek, Cyrillic, Armenian, Georgian,
+   fullwidth; special cases İ/Kelvin/Angstrom).  Used for
+   case-insensitive shell-environment filter keys
+   (shell_environment_policy.rs / merge.rs), where ASCII-only
+   folding missed e.g. Cyrillic duplicates. *)
+let lowercase_codepoint cp =
+  if cp >= 0x41 && cp <= 0x5a then [ cp + 32 ]
+  else if cp = 0x130 then [ 0x69; 0x307 ]
+  else if cp = 0x212a then [ 0x6b ]
+  else if cp = 0x212b then [ 0xe5 ]
+  else if cp >= 0xc0 && cp <= 0xde && cp <> 0xd7 then [ cp + 32 ]
+  else if cp >= 0x100 && cp <= 0x12e && cp mod 2 = 0 then [ cp + 1 ]
+  else if cp >= 0x132 && cp <= 0x136 && cp mod 2 = 0 then [ cp + 1 ]
+  else if cp >= 0x139 && cp <= 0x147 && cp mod 2 = 1 then [ cp + 1 ]
+  else if cp >= 0x14a && cp <= 0x176 && cp mod 2 = 0 then [ cp + 1 ]
+  else if cp = 0x178 then [ 0xff ]
+  else if cp >= 0x179 && cp <= 0x17d && cp mod 2 = 1 then [ cp + 1 ]
+  else if cp >= 0x391 && cp <= 0x3a1 then [ cp + 32 ]
+  else if cp >= 0x3a3 && cp <= 0x3ab then [ cp + 32 ]
+  else if cp >= 0x400 && cp <= 0x40f then [ cp + 80 ]
+  else if cp >= 0x410 && cp <= 0x42f then [ cp + 32 ]
+  else if cp >= 0x531 && cp <= 0x556 then [ cp + 48 ]
+  else if cp >= 0x10a0 && cp <= 0x10c5 then [ cp + 48 ]
+  else if cp >= 0xff21 && cp <= 0xff3a then [ cp + 32 ]
+  else [ cp ]
+
+let lowercase_string s =
+  let buf = Buffer.create (String.length s) in
+  let n = String.length s in
+  let rec go i =
+    if i < n then begin
+      let b = Char.code s.[i] in
+      let len, cp =
+        if b < 0x80 then (1, b)
+        else if b >= 0xf0 && i + 3 < n then
+          ( 4,
+            ((b land 0x07) lsl 18)
+            lor ((Char.code s.[i + 1] land 0x3f) lsl 12)
+            lor ((Char.code s.[i + 2] land 0x3f) lsl 6)
+            lor (Char.code s.[i + 3] land 0x3f) )
+        else if b >= 0xe0 && i + 2 < n then
+          ( 3,
+            ((b land 0x0f) lsl 12)
+            lor ((Char.code s.[i + 1] land 0x3f) lsl 6)
+            lor (Char.code s.[i + 2] land 0x3f) )
+        else if b >= 0xc0 && i + 1 < n then
+          (2, ((b land 0x1f) lsl 6) lor (Char.code s.[i + 1] land 0x3f))
+        else (1, b)
+      in
+      if len = 1 && b >= 0x80 then Buffer.add_char buf s.[i]
+      else
+        List.iter
+          (fun cp ->
+            if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
+            else if cp < 0x800 then begin
+              Buffer.add_char buf (Char.chr (0xc0 lor (cp lsr 6)));
+              Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3f)))
+            end
+            else if cp < 0x10000 then begin
+              Buffer.add_char buf (Char.chr (0xe0 lor (cp lsr 12)));
+              Buffer.add_char buf
+                (Char.chr (0x80 lor ((cp lsr 6) land 0x3f)));
+              Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3f)))
+            end
+            else begin
+              Buffer.add_char buf (Char.chr (0xf0 lor (cp lsr 18)));
+              Buffer.add_char buf
+                (Char.chr (0x80 lor ((cp lsr 12) land 0x3f)));
+              Buffer.add_char buf
+                (Char.chr (0x80 lor ((cp lsr 6) land 0x3f)));
+              Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3f)))
+            end)
+          (lowercase_codepoint cp);
+      go (i + len)
+    end
+  in
+  go 0;
+  Buffer.contents buf

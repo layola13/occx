@@ -3917,5 +3917,52 @@ code_mode = { enabled = true }
             ( [ "otel"; "exporter"; "headers"; "x" ],
               "invalid type: integer `5`, expected a string" ));
 
+  (* pass 17 scan, new coverage (51-case bootstrap decode sweep,
+     oracle-probed): approval variant list carries the on-failure
+     alias in both string and table forms; agents max_threads
+     alias errors report the canonical field path; apps._default
+     is a named struct (full path, AppsDefaultConfig fields)
+     while named apps stay flatten-buffered at [apps]. *)
+  check "pass17 approval alias list, agents alias path, apps default"
+    (let err src =
+       match T.parse src with
+       | Error _ -> None
+       | Ok v -> (
+           match Ty.decode v with
+           | Ok _ -> None
+           | Error e -> Some (e.Ty.path, e.Ty.message))
+     in
+     let approval_msg =
+       "unknown variant `bogus`, expected one of `untrusted`, \
+        `on-failure`, `on-request`, `granular`, `never`"
+     in
+     err "approval_policy = \"bogus\"\n"
+     = Some ([ "approval_policy" ], approval_msg)
+     && err "[approval_policy]\nbogus = {}\n"
+        = Some ([ "approval_policy" ], approval_msg)
+     && err "[approval_policy]\nbogus = {}\nnever = {}\n"
+        = Some
+            ( [ "approval_policy" ],
+              "wanted exactly 1 element, more than 1 element" )
+     && err "[profiles.p]\napproval_policy = \"bogus\"\n"
+        = Some ([ "profiles"; "p"; "approval_policy" ], approval_msg)
+     && err "[agents]\nmax_threads = \"x\"\n"
+        = Some
+            ( [ "agents"; "max_concurrent_threads_per_session" ],
+              "invalid type: string \"x\", expected usize" )
+     && err "[apps._default]\nenabled = \"yes\"\n"
+        = Some
+            ( [ "apps"; "_default"; "enabled" ],
+              "invalid type: string \"yes\", expected a boolean" )
+     && err "[apps]\n_default = 5\n"
+        = Some
+            ( [ "apps"; "_default" ],
+              "invalid type: integer `5`, expected struct \
+               AppsDefaultConfig" )
+     && err "[apps._default.tools.y]\nenabled = \"yes\"\n" = None
+     && err "[apps.x]\nenabled = \"yes\"\n"
+        = Some
+            ( [ "apps" ], "invalid type: string \"yes\", expected a boolean" ));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

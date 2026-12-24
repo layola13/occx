@@ -603,21 +603,26 @@ type config_toml = {
 }
 
 (* AskForApproval at an arbitrary path (top level and
-   [profiles.<name>]); variant list follows source (on-failure
-   is an accepted alias, not listed -- cfg-02 drift) *)
+   [profiles.<name>]); serde's unknown-variant list carries the
+   on-failure alias ahead of on-request in both the string and
+   the externally-tagged table form (oracle-probed, pass 17) *)
+let approval_variant_names =
+  [ "untrusted"; "on-failure"; "on-request"; "granular"; "never" ]
+
 let decode_approval_value path value =
   match value with
   | T.String "untrusted" -> Ok Unless_trusted
   | T.String ("on-request" | "on-failure") -> Ok On_request
   | T.String "never" -> Ok Never
-  | T.String s ->
-      unknown_variant path s
-        [ "untrusted"; "on-request"; "granular"; "never" ]
+  | T.String s -> unknown_variant path s approval_variant_names
   | T.Table entries ->
       (* granular table form: { granular = { sandbox_approval = ..., ... } }
          is how serde represents the externally-tagged variant in TOML *)
-      (match List.assoc_opt "granular" entries with
-       | Some (T.Table g) ->
+      (match entries with
+       | [] -> err path "wanted exactly 1 element, found 0 elements"
+       | _ :: _ :: _ ->
+           err path "wanted exactly 1 element, more than 1 element"
+       | [ ("granular", T.Table g) ] ->
            (* GranularApprovalConfig (protocol.rs): sandbox_approval,
               rules and mcp_elicitations are required (serde missing
               field, reported in struct order at approval_policy);
@@ -650,10 +655,29 @@ let decode_approval_value path value =
                   request_permissions;
                   mcp_elicitations;
                 })
-       | _ ->
-           err path
-             "unknown variant, expected `untrusted`, `on-request`, \
-              `granular` or `never`")
+       | [ ("granular", v) ] ->
+           invalid_type path v "struct GranularApprovalConfig"
+       | [ (("untrusted" | "on-failure" | "on-request" | "never") as k, v) ]
+         -> (
+           match v with
+           | T.Table _ ->
+               Ok
+                 (match k with
+                  | "untrusted" -> Unless_trusted
+                  | "never" -> Never
+                  | _ -> On_request)
+           | _ ->
+               err path
+                 (Printf.sprintf "expected table, found %s"
+                    (match v with
+                     | T.Integer _ -> "integer"
+                     | T.Float _ -> "float"
+                     | T.Boolean _ -> "boolean"
+                     | T.String _ -> "string"
+                     | T.Array _ -> "array"
+                     | T.Datetime _ -> "datetime"
+                     | T.Table _ -> "table")))
+       | [ (k, _) ] -> unknown_variant path k approval_variant_names)
   | _ -> invalid_unit_variant path
 
 let decode_approval_policy root =
@@ -2076,7 +2100,7 @@ let decode_shell_environment_policy root =
                         ]
                         value [ "include"; "exclude" ]
                     else
-                      let folded = String.lowercase_ascii pattern in
+                      let folded = Codex_config_unicode.lowercase_string pattern in
                       if List.mem folded seen then
                         err [ "shell_environment_policy"; "filters" ]
                           (Printf.sprintf
@@ -2141,6 +2165,8 @@ type field_check =
   | FThreadStore
   | FKeymap
   | FConversationWidth
+  | FMouseScrollSpeed
+  | FStatusLineProvider
   | FTableReq of string * string list * (string * field_check) list
   | FArrayTableReq of string * string list * (string * field_check) list
   | FEnumMap of string list
@@ -2158,6 +2184,7 @@ type field_check =
   | FMapOfReq of string * string list * (string * field_check) list
   | FAgentsRoles of
       (string * field_check) list * (string * field_check) list
+  | FApps of (string * field_check) list * (string * field_check) list
 
 let parent_path path =
   match List.rev path with _ :: rest -> List.rev rest | [] -> []
@@ -2201,6 +2228,33 @@ let rec check_value path check value =
       invalid_type path v ("a nonzero " ^ expected)
   | FFloat, (T.Float _ | T.Integer _) -> Ok ()
   | FFloat, v -> invalid_type path v "f64"
+  | FMouseScrollSpeed, (T.Float _ | T.Integer _) ->
+      let speed =
+        match value with
+        | T.Float f -> f
+        | T.Integer i -> Int64.to_float i
+        | _ -> 0.0
+      in
+      if (not (Float.is_finite speed)) || speed <= 0.0 then
+        err path "tui.mouse_scroll_speed must be a finite positive number"
+      else Ok ()
+  | FMouseScrollSpeed, v -> invalid_type path v "f64"
+  | FStatusLineProvider, T.String _ -> Ok ()
+  | FStatusLineProvider, T.Table fields ->
+      if
+        List.length fields = 2
+        && (match List.assoc_opt "server" fields with
+            | Some (T.String _) -> true
+            | _ -> false)
+        && (match List.assoc_opt "tool" fields with
+            | Some (T.String _) -> true
+            | _ -> false)
+      then Ok ()
+      else
+        err path
+          "invalid type: map, expected struct StatusLineProviderSelection"
+  | FStatusLineProvider, v ->
+      invalid_type path v "enum StatusLineSelection"
   | FEnum variants, T.String s ->
       if List.mem s variants then Ok ()
       else unknown_variant path s variants
@@ -2260,13 +2314,36 @@ let rec check_value path check value =
          agents path itself *)
       check_map_values path entries (fun k v ->
           match List.assoc_opt k known with
-          | Some check -> check_value (path @ [ k ]) check v
+          | Some check ->
+              (* serde alias max_threads reports the canonical
+                 field name in the error path (oracle-probed) *)
+              let segment =
+                if k = "max_threads" then
+                  "max_concurrent_threads_per_session"
+                else k
+              in
+              check_value (path @ [ segment ]) check v
           | None -> (
               match v with
               | T.Table inner ->
                   check_table_fields_flat path role_fields inner
               | _ -> invalid_type path v "struct AgentRoleToml"))
   | FAgentsRoles _, v -> invalid_type path v "struct AgentsToml"
+  | FApps (default_fields, app_fields), T.Table entries ->
+      (* AppsConfigToml: _default is a named AppsDefaultConfig
+         field (full error path); per-app entries are flatten
+         (errors stop at [apps]).  Unknown _default keys are
+         ignored, matching serde without deny_unknown_fields. *)
+      check_map_values path entries (fun k v ->
+          if k = "_default" then
+            check_value (path @ [ k ])
+              (FTable ("AppsDefaultConfig", default_fields))
+              v
+          else
+            match v with
+            | T.Table inner -> check_table_fields_flat path app_fields inner
+            | _ -> invalid_type path v "struct AppConfig")
+  | FApps _, v -> invalid_type path v "a map"
   | FArrayOfTable name, T.Array xs ->
       let rec go = function
         | [] -> Ok ()
@@ -2916,6 +2993,90 @@ and check_mitm path entries =
             | None -> Ok ())
         | _ -> Ok ())
   in
+  (* deny_unknown_fields on hook/action structs (permissions_toml.rs) *)
+  let unknown_field_error =
+    let check_unknown known entries =
+      List.find_map
+        (fun (k, _) ->
+          if List.mem k known then None
+          else
+            Some
+              (Printf.sprintf "unknown field `%s`, expected one of %s" k
+                 (String.concat ", "
+                    (List.map (Printf.sprintf "`%s`") known))))
+        entries
+    in
+    let hook_fields =
+      [
+        "schemes"; "ports"; "host"; "methods"; "path_prefixes"; "query";
+        "headers"; "body"; "action";
+      ]
+    in
+    let action_fields =
+      [
+        "body_secret_substitution"; "aws_sigv4"; "strip_request_headers";
+        "inject_request_headers";
+      ]
+    in
+    let aws_fields =
+      [
+        "placeholder_access_key_id"; "region"; "service"; "access_key_id";
+        "secret_access_key"; "session_token"; "port"; "max_body_bytes";
+      ]
+    in
+    let inject_fields =
+      [ "placeholder"; "name"; "secret_env_var"; "secret_file"; "prefix" ]
+    in
+    let from_hooks =
+      List.find_map
+        (fun (_, hook) ->
+          match hook with
+          | T.Table inner -> check_unknown hook_fields inner
+          | _ -> None)
+        hooks
+    in
+    match from_hooks with
+    | Some _ as e -> e
+    | None ->
+        List.find_map
+          (fun (_, action) ->
+            match action with
+            | T.Table inner -> (
+                match check_unknown action_fields inner with
+                | Some _ as e -> e
+                | None -> (
+                    match List.assoc_opt "aws_sigv4" inner with
+                    | Some (T.Table aws) -> (
+                        match check_unknown aws_fields aws with
+                        | Some _ as e -> e
+                        | None ->
+                            List.find_map
+                              (fun header ->
+                                match header with
+                                | T.Table h -> check_unknown inject_fields h
+                                | _ -> None)
+                              (match
+                                 List.assoc_opt "inject_request_headers" inner
+                               with
+                              | Some (T.Array xs) -> xs
+                              | _ -> []))
+                    | _ ->
+                        List.find_map
+                          (fun header ->
+                            match header with
+                            | T.Table h -> check_unknown inject_fields h
+                            | _ -> None)
+                          (match
+                             List.assoc_opt "inject_request_headers" inner
+                           with
+                          | Some (T.Array xs) -> xs
+                          | _ -> [])))
+            | _ -> None)
+          actions
+  in
+  match unknown_field_error with
+  | Some message -> err path message
+  | None -> (
   match shape_check with
   | Error _ as e -> e
   | Ok () -> (
@@ -3028,7 +3189,7 @@ and check_mitm path entries =
                 in
                 match hook_error with
                 | Some message -> err path message
-                | None -> Ok ())
+                | None -> Ok ()))
 
 and check_permission_profile path entries =
   let access_modes = [ "read"; "write"; "deny"; "none" ] in
@@ -3152,13 +3313,13 @@ let tui_fields =
     ("collapse_turn_details", FBool);
     ("max_conversation_width", FConversationWidth);
     ("sidebar_width_percent", FInt "u8");
-    ("mouse_scroll_speed", FFloat);
+    ("mouse_scroll_speed", FMouseScrollSpeed);
     ("copy_on_select", FEnum [ "auto"; "always"; "never" ]);
     ("copy_on_select_clear_selection", FBool);
     ("right_click_paste", FEnum [ "auto"; "on"; "off" ]);
     ("alternate_screen", FEnum [ "auto"; "always"; "never" ]);
     ("status_line", FStringList);
-    ("status_line_provider", FAny);
+    ("status_line_provider", FStatusLineProvider);
     ("status_line_use_colors", FBool);
     ("terminal_title", FStringList);
     ("theme", FString);
@@ -3523,8 +3684,16 @@ let remaining_field_checks : (string * field_check) list =
     ( "feedback",
       FTable ("FeedbackConfigToml", [ ("enabled", FBool) ]) );
     ( "apps",
-      FFlattenMapOf
-        ( "AppConfig",
+      FApps
+        ( [
+            ("enabled", FBool);
+            ( "approvals_reviewer",
+              FEnum [ "user"; "auto_review"; "guardian_subagent" ] );
+            ("destructive_enabled", FBool);
+            ("open_world_enabled", FBool);
+            ( "default_tools_approval_mode",
+              FEnum [ "auto"; "prompt"; "writes"; "approve" ] );
+          ],
           [
             ("enabled", FBool);
             ( "omit_tools_from",
