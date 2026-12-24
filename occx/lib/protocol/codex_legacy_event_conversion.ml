@@ -299,9 +299,10 @@ let user_message_as_legacy_event item =
       ( "image_order",
         vec_skip_empty (List.rev !image_order) );
       ( "local_images",
-        vec_skip_empty
-          (List.map J.str
-             (user_message_local_image_paths item)) );
+        some
+          (J.Array
+             (List.map J.str
+                (user_message_local_image_paths item))) );
       ( "local_image_details",
         vec_skip_empty
           (user_message_local_image_details item) );
@@ -317,11 +318,12 @@ let user_message_as_legacy_event item =
       ( "audio_order",
         vec_skip_empty (user_message_audio_order item) );
       ( "local_audio",
-        vec_skip_empty
-          (List.map J.str
-             (user_message_local_audio_paths item)) );
+        some
+          (J.Array
+             (List.map J.str
+                (user_message_local_audio_paths item))) );
       ( "text_elements",
-        vec_skip_empty (user_message_text_elements item) )
+        some (J.Array (user_message_text_elements item)) )
     ]
 
 (* AgentMessageItem: one event per text part, unless

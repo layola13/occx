@@ -3042,6 +3042,13 @@ let () =
     Codex_protocol.Codex_model_byte_surface_semantics.checks;
   check "model byte surface pin count"
     (Codex_protocol.Codex_model_byte_surface_semantics.check_count = 105);
+  List.iter
+    (fun (name, ok) ->
+      check ("protocol event byte surface: " ^ name) ok)
+    Codex_protocol.Codex_protocol_event_byte_surface_semantics.checks;
+  check "protocol event byte surface pin count"
+    (Codex_protocol.Codex_protocol_event_byte_surface_semantics.check_count
+     = 64);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

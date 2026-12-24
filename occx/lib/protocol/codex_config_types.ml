@@ -277,6 +277,14 @@ let granular_of_json j =
     mcp_elicitations = J.bool_or j "mcp_elicitations" false;
   }
 
+(* GranularApprovalConfig accessors (protocol.rs): each flag is
+   field-driven, no cross-flag implication. *)
+let granular_allows_sandbox_approval g = g.sandbox_approval
+let granular_allows_rules_approval g = g.rules
+let granular_allows_skill_approval g = g.skill_approval
+let granular_allows_request_permissions g = g.request_permissions
+let granular_allows_mcp_elicitations g = g.mcp_elicitations
+
 let ask_for_approval_to_json = function
   | Unless_trusted -> J.String "untrusted"
   | On_request -> J.String "on-request"
@@ -386,3 +394,28 @@ let is_path_under ~root path =
 let writable_root_is_path_writable wr path =
   is_path_under ~root:wr.root path
   && not (List.exists (fun sub -> is_path_under ~root:sub path) wr.read_only_subpaths)
+
+(* SandboxPolicy constructors + access flags (protocol.rs).
+   has_full_disk_read_access is unconditionally true upstream:
+   every legacy policy can read the whole disk. *)
+let sandbox_policy_new_read_only_policy () =
+  Read_only { network_access = false }
+
+let sandbox_policy_new_workspace_write_policy () =
+  Workspace_write
+    { writable_roots = [];
+      network_access = false;
+      exclude_tmpdir_env_var = false;
+      exclude_slash_tmp = false }
+
+let sandbox_policy_has_full_disk_read_access _policy = true
+
+let sandbox_policy_has_full_disk_write_access = function
+  | Danger_full_access | External_sandbox _ -> true
+  | Read_only _ | Workspace_write _ -> false
+
+let sandbox_policy_has_full_network_access = function
+  | Danger_full_access -> true
+  | External_sandbox { network_access } -> network_access = Network_enabled
+  | Read_only { network_access } -> network_access
+  | Workspace_write { network_access; _ } -> network_access

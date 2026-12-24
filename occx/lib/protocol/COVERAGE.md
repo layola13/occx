@@ -5273,3 +5273,44 @@ emitted; ReasoningEffort open-string JsonSchema
 added to Codex_response_item_content_projection
 (custom-tool name is Option upstream); test_model fixture
 presence fields back to None.
+
+## Completeness deepening round 2: protocol event byte surface (2026-12-24)
+
+Registry re-verified name-by-name against upstream 52baeae:
+1,564 unit-test cases across the six registry modules
+(protocol 399, rollout/history 243, state 267,
+app-server-protocol 393, prompts/utils 262), 0 missing,
+0 duplicates; remaining unregistered 0 confirmed.
+
+Shallow pins deepened: all 64 Registered_semantics cases
+from protocol/src/protocol.rs are now executable semantic
+1:1 pins in codex_protocol_event_byte_surface_semantics
+(1,155 lines), run by codex_protocol_selfcheck
+(293 -> 358 checks incl. pin-count, all green, dune -j 2),
+and flipped to Already_pinned in
+codex_protocol_crate_unit_test_registry (protocol
+Registered_semantics 236 -> 172; total Already_pinned
+214 -> 278, Registered_semantics 1,350 -> 1,286).
+
+Production-body deviations the pins exposed, fixed 1:1:
+legacy flat dynamic_tools in SessionMeta decode group by
+namespace in first-seen order with defer_loading defaulting
+to not exposeToContext (canonical/legacy mixing rejected,
+normalize_dynamic_tool_specs); unknown history_mode
+rejected instead of silently legacy; TurnContextItem split
+file_system_sandbox_policy honoured under the legacy
+policy's enforcement + network (present permission_profile
+wins outright; malformed split path falls back to
+restricted-empty so legacy grants are not regained);
+ItemStartedEvent started_at_ms required on decode; typed
+SessionSource restriction_product / matches_product_
+restriction; typed InterAgentCommunication new/new_encrypted/
+set_turn_id_if_missing/to_response_input_item (commentary
+phase, id+passthrough cleared)/to_model_input_item envelope;
+typed SandboxPolicy constructors + full-disk read/write/
+network flags and GranularApprovalConfig field-driven
+accessors; SandboxPolicy::get_writable_roots_with_cwd
+(explicit roots + cwd + /tmp + $TMPDIR, existence-based
+metadata subpaths, .codex protected-when-missing only for
+cwd); legacy user-message event always emits
+local_images/local_audio/text_elements (no skip-empty).

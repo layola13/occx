@@ -625,6 +625,52 @@ let sandbox_policy_has_full_network_access = function
   | Config.External_sandbox { network_access } ->
       network_access = Config.Network_enabled
 
+(* SandboxPolicy::get_writable_roots_with_cwd (protocol.rs):
+   WorkspaceWrite only; explicit roots, then cwd, then /tmp on
+   Unix unless excluded, then $TMPDIR unless excluded (upstream
+   reads the env var on every platform despite the macOS comment).
+   Each root's read-only subpaths are the existence-based default
+   metadata subpaths, .codex protected even when missing only for
+   the cwd root. *)
+let sandbox_policy_get_writable_roots_with_cwd probe sandbox_policy cwd =
+  match sandbox_policy with
+  | Config.Danger_full_access | Config.External_sandbox _
+  | Config.Read_only _ ->
+      []
+  | Config.Workspace_write
+      { writable_roots; exclude_tmpdir_env_var; exclude_slash_tmp; _ } ->
+      let roots = ref writable_roots in
+      if is_absolute cwd then roots := !roots @ [ cwd ];
+      if (not exclude_slash_tmp) && probe.probe_is_dir "/tmp" then
+        roots := !roots @ [ "/tmp" ];
+      if not exclude_tmpdir_env_var then (
+        match Sys.getenv_opt "TMPDIR" with
+        | Some tmpdir when tmpdir <> "" && is_absolute tmpdir ->
+            roots := !roots @ [ tmpdir ]
+        | _ -> ());
+      List.map
+        (fun root ->
+          { Enforcement.wr_root = root;
+            wr_read_only_subpaths =
+              default_read_only_subpaths_for_writable_root probe root
+                (is_absolute cwd && root = cwd);
+            wr_protected_entries = [];
+            wr_protected_metadata_names = [] })
+        !roots
+
+let writable_root_is_path_writable (root : Enforcement.writable_root) path =
+  let under root path =
+    path = root
+    || (String.length path > String.length root
+        && String.sub path 0 (String.length root) = root
+        && (root = "/" || path.[String.length root] = '/'))
+  in
+  under root.wr_root path
+  && not
+       (List.exists
+          (fun sub -> under sub path)
+          root.wr_read_only_subpaths)
+
 let network_sandbox_policy_of_sandbox_policy sandbox_policy =
   if sandbox_policy_has_full_network_access sandbox_policy then
     Models.Network_enabled

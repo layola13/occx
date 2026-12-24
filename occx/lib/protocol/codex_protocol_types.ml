@@ -608,6 +608,37 @@ let session_source_from_startup_arg value =
        | "unknown" -> Source_unknown
        | _ -> Source_custom normalized)
 
+(* Product (protocol.rs): restriction product of a session source.
+   Non-subagent built-in sources default to Codex; subagent and
+   internal sources do not guess a product; custom sources map by
+   case-insensitive exact name only. *)
+type product = Product_chatgpt | Product_codex | Product_atlas
+
+let product_to_string = function
+  | Product_chatgpt -> "chatgpt"
+  | Product_codex -> "codex"
+  | Product_atlas -> "atlas"
+
+let product_of_session_source_name value =
+  match String.lowercase_ascii (J.rust_trim value) with
+  | "chatgpt" -> Some Product_chatgpt
+  | "codex" -> Some Product_codex
+  | "atlas" -> Some Product_atlas
+  | _ -> None
+
+let session_source_restriction_product = function
+  | Source_cli | Source_vscode | Source_exec | Source_mcp | Source_unknown ->
+      Some Product_codex
+  | Source_custom name -> product_of_session_source_name name
+  | Source_internal _ | Source_sub_agent _ -> None
+
+let session_source_matches_product_restriction source restriction =
+  restriction = []
+  ||
+  match session_source_restriction_product source with
+  | Some product -> List.mem product restriction
+  | None -> false
+
 (* ThreadSource (protocol.rs): plain string, Feature passthrough *)
 type thread_source =
   | Thread_user
@@ -886,6 +917,86 @@ let dynamic_tool_spec_of_json j =
   | None -> Error "dynamic_tool_spec: missing type"
 
 
+(* dynamic_tools.rs normalize_dynamic_tool_specs: legacy flat
+   SessionMeta shape ({namespace?, name, ..., exposeToContext?},
+   no type tag) groups by namespace in first-seen order;
+   defer_loading defaults to not expose_to_context, then false.
+   Mixing canonical (type-tagged) and legacy entries is an error. *)
+let dynamic_tool_has_legacy_fields j =
+  J.find "namespace" j <> None
+  || J.find "exposeToContext" j <> None
+  || J.opt_string j "type" = None
+
+let normalize_dynamic_tool_specs values =
+  let has_legacy =
+    List.exists
+      (fun v ->
+        dynamic_tool_has_legacy_fields v
+        ||
+        match J.opt_array v "tools" with
+        | Some tools -> List.exists dynamic_tool_has_legacy_fields tools
+        | None -> false)
+      values
+  in
+  let has_canonical =
+    List.exists (fun v -> J.opt_string v "type" <> None) values
+  in
+  if has_legacy && has_canonical then
+    Error
+      "dynamic tools must use either canonical or legacy format consistently"
+  else if not has_legacy then
+    let rec go acc = function
+      | [] -> Ok (List.rev acc)
+      | v :: rest -> (
+          match dynamic_tool_spec_of_json v with
+          | Ok spec -> go (spec :: acc) rest
+          | Error e -> Error e)
+    in
+    go [] values
+  else
+    let legacy_function j =
+      let base = dynamic_function_of_json j in
+      let defer_loading =
+        match J.opt_bool j "deferLoading" with
+        | Some b -> b
+        | None -> (
+            match J.opt_bool j "exposeToContext" with
+            | Some visible -> not visible
+            | None -> false)
+      in
+      { base with defer_loading }
+    in
+    let rec group acc = function
+      | [] -> List.rev acc
+      | j :: rest -> (
+          let fn = legacy_function j in
+          match J.opt_string j "namespace" with
+          | None -> group (Dynamic_function fn :: acc) rest
+          | Some namespace ->
+              if
+                List.exists
+                  (function
+                    | Dynamic_namespace ns -> ns.name = namespace | _ -> false)
+                  acc
+              then
+                group
+                  (List.map
+                     (function
+                       | Dynamic_namespace ns when ns.name = namespace ->
+                           Dynamic_namespace
+                             { ns with tools = ns.tools @ [ fn ] }
+                       | other -> other)
+                     acc)
+                  rest
+              else
+                group
+                  (Dynamic_namespace
+                     { name = namespace; description = ""; tools = [ fn ] }
+                   :: acc)
+                  rest)
+    in
+    Ok (group [] values)
+
 (* SelectedCapabilityRoot (capabilities.rs, camelCase; location
    tag="type" camelCase, environmentId rename) *)
 type capability_root_location =
@@ -1089,16 +1200,22 @@ let session_meta_of_json j =
             | Ok v -> Some v
             | Error _ -> None)
       in
-      let dynamic_tools =
+      let dynamic_tools_result =
         match J.opt_array j "dynamic_tools" with
-        | None -> None
-        | Some xs ->
-            Some
-              (List.filter_map
-                 (fun x ->
-                   match dynamic_tool_spec_of_json x with Ok v -> Some v | Error _ -> None)
-                 xs)
+        | None -> Ok None
+        | Some xs -> (
+            match normalize_dynamic_tool_specs xs with
+            | Ok specs -> Ok (Some specs)
+            | Error e -> Error e)
       in
+      let history_mode_result =
+        match J.opt_string j "history_mode" with
+        | Some s -> thread_history_mode_of_string s
+        | None -> Ok History_legacy
+      in
+      (match (dynamic_tools_result, history_mode_result) with
+       | Error e, _ | _, Error e -> Error e
+       | Ok dynamic_tools, Ok history_mode ->
       Ok
         {
           account_scoped = J.bool_or j "account_scoped" false;
@@ -1143,13 +1260,7 @@ let session_meta_of_json j =
                 | Ok v -> Some v | Error _ -> None)
               (J.array_or j "selected_capability_roots");
           memory_mode = J.opt_string j "memory_mode";
-          history_mode =
-            (match J.opt_string j "history_mode" with
-             | Some s -> (
-                 match thread_history_mode_of_string s with
-                 | Ok v -> v
-                 | Error _ -> History_legacy)
-             | None -> History_legacy);
+          history_mode;
           history_base =
             (match J.find "history_base" j with
              | Some (J.Object _ as h) ->
@@ -1169,7 +1280,7 @@ let session_meta_of_json j =
             (match J.find "context_window" j with
              | Some cw -> P.session_context_window_of_json cw
              | None -> None);
-        }
+        })
   | _ -> Error "session_meta: missing field `id`"
 
 (* SessionMetaLine: meta flattened + optional git *)
@@ -1382,17 +1493,71 @@ let turn_context_item_of_json j =
     | Some v -> (
         match Models.permission_profile_of_json v with Ok p -> Some p | Error _ -> None)
   in
-  (* protocol.rs TurnContextItem Deserialize: (None, Some(sandbox_policy))
-     normalizes via from_legacy_sandbox_policy_for_cwd *)
+  (* protocol.rs TurnContextItem Deserialize: a present
+     permission_profile wins outright; otherwise sandbox_policy is
+     required and the split file_system_sandbox_policy (when
+     present) supplies the filesystem policy under the legacy
+     policy's enforcement + network. A malformed split policy
+     (e.g. a path that is not a valid PathUri / absolute path)
+     falls back to a restricted empty policy so historical split
+     rules never regain legacy grants. *)
+  let cwd = Option.value (J.opt_string j "cwd") ~default:"" in
+  let raw_path_valid path =
+    (* path_uri_from_raw: absolute native path, else PathUri *)
+    (String.length path > 0 && path.[0] = '/')
+    || (match String.index_opt path ':' with
+        | Some i ->
+            i > 0
+            && String.length path > i + 2
+            && String.sub path (i + 1) 2 = "//"
+            && path.[i + 3] <> '/'
+        | None -> false)
+  in
+  let split_file_system_policy =
+    match J.find "file_system_sandbox_policy" j with
+    | None | Some J.Null -> None
+    | Some v -> (
+        match Models.fs_policy_of_json v with
+        | Ok policy
+          when List.for_all
+                 (fun (e : Models.file_system_sandbox_entry) ->
+                   match e.entry_path with
+                   | Models.Fs_path path -> raw_path_valid path
+                   | Models.Fs_glob_pattern _ | Models.Fs_special _ -> true)
+                 policy.fs_entries ->
+            Some (Ok policy)
+        | Ok _ | Error _ -> Some (Error "malformed split policy"))
+  in
   let permission_profile =
     match (permission_profile, J.find "sandbox_policy" j) with
     | None, Some v -> (
         match Cfg.sandbox_policy_of_json v with
-        | Ok legacy ->
-            Some
-              (permission_profile_of_legacy_sandbox_policy
-                 ~cwd:(Option.value (J.opt_string j "cwd") ~default:"")
-                 legacy)
+        | Ok legacy -> (
+            match split_file_system_policy with
+            | None ->
+                Some
+                  (permission_profile_of_legacy_sandbox_policy ~cwd legacy)
+            | Some split ->
+                let file_system =
+                  match split with
+                  | Ok policy -> policy
+                  | Error _ -> Models.fs_policy_restricted []
+                in
+                let enforcement =
+                  match legacy with
+                  | Cfg.Danger_full_access -> Models.Enforce_disabled
+                  | Cfg.External_sandbox _ -> Models.Enforce_external
+                  | Cfg.Read_only _ | Cfg.Workspace_write _ ->
+                      Models.Enforce_managed
+                in
+                let network =
+                  if Cfg.sandbox_policy_has_full_network_access legacy then
+                    Models.Network_enabled
+                  else Models.Network_restricted
+                in
+                Some
+                  (Models.permission_profile_from_runtime_permissions_with_enforcement
+                     enforcement file_system network))
         | Error _ -> None)
     | profile, _ -> profile
   in
@@ -1504,6 +1669,76 @@ let inter_agent_communication_of_json j =
          | _ -> None);
       trigger_turn = J.bool_or j "trigger_turn" false;
     }
+
+(* InterAgentCommunication constructors + conversions (protocol.rs).
+   to_response_input_item clears id/passthrough and JSON-serializes
+   the communication into an assistant commentary OutputText;
+   to_model_input_item renders an AgentMessage envelope (NEW_TASK
+   when trigger_turn, else MESSAGE; encrypted payloads get the
+   Message Type / Task name / Sender header plus the encrypted
+   part, plaintext is the bare content). *)
+let inter_agent_communication_new ~author ~recipient ~other_recipients
+    ~content ~trigger_turn =
+  { id = None;
+    author;
+    recipient;
+    other_recipients;
+    content;
+    encrypted_content = None;
+    passthrough = None;
+    trigger_turn }
+
+let inter_agent_communication_new_encrypted ~author ~recipient
+    ~other_recipients ~encrypted_content ~trigger_turn =
+  { id = None;
+    author;
+    recipient;
+    other_recipients;
+    content = "";
+    encrypted_content = Some encrypted_content;
+    passthrough = None;
+    trigger_turn }
+
+let inter_agent_communication_set_turn_id_if_missing c turn_id =
+  { c with
+    passthrough =
+      Models.passthrough_set_turn_id_if_missing c.passthrough turn_id }
+
+let inter_agent_communication_to_response_input_item c =
+  let stripped = { c with id = None; passthrough = None } in
+  ( "assistant",
+    [ Models.Output_text
+        { text = J.to_string (inter_agent_communication_to_json stripped);
+          annotations = None;
+          logprobs = None } ],
+    Some Models.Phase_commentary )
+
+let inter_agent_communication_render_model_input_item c message_type =
+  let content =
+    match c.encrypted_content with
+    | Some encrypted_content ->
+        [ Models.Agent_input_text
+            { text =
+                Printf.sprintf
+                  "Message Type: %s\nTask name: %s\nSender: %s\nPayload:\n"
+                  message_type c.recipient c.author };
+          Models.Agent_encrypted_content { encrypted_content } ]
+    | None -> [ Models.Agent_input_text { text = c.content } ]
+  in
+  Models.Agent_message
+    { id = c.id;
+      author = c.author;
+      recipient = c.recipient;
+      content;
+      passthrough = c.passthrough }
+
+let inter_agent_communication_to_model_input_item_as_message c =
+  inter_agent_communication_render_model_input_item c "MESSAGE"
+
+let inter_agent_communication_to_model_input_item c =
+  if c.trigger_turn then
+    inter_agent_communication_render_model_input_item c "NEW_TASK"
+  else inter_agent_communication_to_model_input_item_as_message c
 
 (* ---------- Event / EventMsg (protocol.rs, tag="type", snake_case;
    TurnStarted wire "task_started" alias "turn_started",
@@ -4203,7 +4438,12 @@ let event_msg_of_json j =
   | Some "raw_response_item" -> Ok (RawResponseItem_event (raw_response_item_event_of_json j))
   | Some "raw_response_completed" -> Ok (RawResponseCompleted_event (raw_response_completed_event_of_json j))
   | Some "private_session_event" -> Ok (PrivateSessionEvent_event (private_session_event_of_json j))
-  | Some "item_started" -> Ok (ItemStarted_event (item_started_event_of_json j))
+  | Some "item_started" -> (
+      (* ItemStartedEvent.started_at_ms has no serde default *)
+      match J.find "started_at_ms" j with
+      | Some v when J.as_int64 v <> None ->
+          Ok (ItemStarted_event (item_started_event_of_json j))
+      | _ -> Error "item_started: missing field `started_at_ms`")
   | Some "item_completed" -> Ok (ItemCompleted_event (item_completed_event_of_json j))
   | Some "hook_started" -> Ok (HookStarted_event (hook_started_event_of_json j))
   | Some "hook_completed" -> Ok (HookCompleted_event (hook_completed_event_of_json j))

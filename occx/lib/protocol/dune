@@ -128,7 +128,8 @@
   codex_pubfn_residual_state_threads
   codex_pubfn_residual_appserver_utils
   codex_pubfn_residual_registry
-  codex_model_byte_surface_semantics))
+  codex_model_byte_surface_semantics
+  codex_protocol_event_byte_surface_semantics))
 
 (executable
  (name codex_protocol_selfcheck)
