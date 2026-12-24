@@ -115,6 +115,8 @@
   codex_boundary_goldens_adoption
   codex_provider_clearance_census
   codex_provider_surface_semantics
+  codex_provider_otel_session_metrics_root_semantics
+  codex_provider_api_endpoint_realtime_root_semantics
   codex_provider_surface_login
   codex_provider_surface_api
   codex_provider_surface_http

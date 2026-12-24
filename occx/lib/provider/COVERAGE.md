@@ -4909,3 +4909,124 @@ echoed; embedded cache key in code only).  Overlap registered
 only: HMAC-SHA256 reused from Codex_age, TOML merge shape
 mirrors config merge semantics; nothing replaced.  ococ
 overlap unchanged.
+
+## Completeness deepening round 12: otel session/metrics + api endpoint/realtime root supply (2026-12-24)
+
+Semantic deepening: two new modules (semantic names, each
+<=2000 lines: codex_provider_otel_session_metrics_root_semantics
+1,985, codex_provider_api_endpoint_realtime_root_semantics
+1,090) transcribe the otel / codex-api / codex-client
+root-supply shallow surface the generic engine only pinned in
+codex_provider_surface_otel and codex_provider_surface_api, 88
+registry entries (46 + 42).  Otel: auth-storage observation
+mutation (phase, secure-error cause walk with io-kind
+classification reused from Codex_analytics_events_traces,
+save failure, load/save/delete outcomes over record_attempt
+secure-store clearing), SessionTelemetry builders (SSE-delta
+suppression, tool-result log config, auth-env, app-server
+client, model/slug, inference request, sanitized metrics
+service name reusing Codex_string_truncation, bounded product
+SKU with unknown mapping to "other", metrics attachment with
+and without metadata tags, MetricsClient::new validation
+ladder, provider metrics adoption, skill user id),
+log_tool_result_with_tags (log-output vs error split,
+exec_command paired counters with success/product_sku tags,
+then tool_result_with_tags counters), global metrics install
+(buffered drain), start_global_timer ExporterDisabled arm,
+Statsig settings managed-policy gate, buffered global
+operation/duration admission (16 tags, 1024 metadata bytes,
+instrument validation plus 255-byte/alphabetic SDK guard, tag
+validation, Startup 256-pair retention, Ready/Disabled arms),
+catalog endpoint scoping and lookup recording slots,
+MetricsConfig builders (factory, resource attributes
+suppressed for Statsig/None, export interval, runtime
+reader), process-start once compare-exchange with bounded
+originator, responses-api summary projection, OTLP gRPC TLS
+(host extraction verbatim error, CA read, mTLS pair ladder),
+Tokio flavor probe, OtelProvider http-traces/http-metrics
+scope ladder (verbatim unsupported-exporter error, no-signal
+tracestate clear + noop tracer, span/resource validation,
+per-signal headers-helper applicability, Statsig resolution
+with header presence only), logger/tracing/reloadable layers
+with log/trace export filters (trace-safe prefix, h2/tokio/
+runtime span exclusion), multi-agent spawned/lifecycle/
+stop-accepted trace events and bounded counters (error-kind
+and abort-reason snake_case, caller root/subagent split).
+Api: image-error into_parts, images/session telemetry
+attachment, memory summarize encode arm, models raw URL
+override + ETag, realtime call creation (AVAS validation,
+backend JSON vs exact multipart body, id removal,
+intent/architecture query shaping, SDP/Location call-id
+decoding reused from Codex_realtime), realtime writer sends
+(session history, audio parser split, conversation item /
+function-call output / handoff / standalone handoff with
+realtime-v2 unreachable wordings, response-create,
+session-update normalization, frameless 500-byte chunking,
+close swap, payload closed ladder with policy denial),
+next_event pending/closed/read-error/close/binary ladder
+with exact active-transcript updates, transcript tail and
+completed-transcript draining (open-role rposition, byte
+threshold, flushed user inputs), client builders, WebRTC
+sideband connect (URL normalization, call-id path/query
+split, session-id header, merge precedence, initialize
+ladder, retry loop with policy/session-ended
+short-circuits), sideband transport simulation (32-deep
+channels, 1MiB bound, drain-on-shutdown, write ladder with
+verbatim oversize/non-text errors), close_sideband_input,
+responses stream_request_with_observer (encode arm, observer
+bytes, session/subagent headers, private tool-results raw
+splice within the 15MiB budget, 307/308 redirect restart
+without private results), responses websocket
+uses_url_host/is_closed, probe_handshake and
+connect_with_connector (URL scheme mapping, merge
+precedence, TLS stage classification, request-id header
+copy, reasoning/server-model presence, immediate-close
+1005 arm), probe before_upgrade, session
+stream_encoded_json_with (prepare Build arm, idle deadline),
+current-user usage (64KiB limit, exact period/amount
+grammar, explicit-null limit, ties-to-even percent over
+u128-range nanos), provider error parsing reusing
+Codex_api_error::parse_terminal_provider_error overlaid
+with cyber context binding (fallback daybreak_blue_v1,
+ambiguous/response-id rules), cyber refusal take_pending /
+handle_error (conflict reset, pending match ladder, advisory
+3s hold, unsafe-to-retry fallback clear), into_api_error,
+request-telemetry retry wrapper (should_retry arms, backoff,
+per-attempt telemetry trace), codex-client SSE pump (data
+forward, error/close/timeout arms verbatim).  All 88
+surface_otel / surface_api generic functions now delegate
+here instead of the generic engine; both files carry zero
+generic-engine bodies.  Missing remains 0: no registry entry
+was removed or renamed, counts unchanged (181 / 99
+in the two surface files; 46 / 42 delegations).
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider12 (provider
+selftest target, separate build dir because parallel tracks
+held the shared _build lock) passes; codex_provider_selftest
+272 checks pass (6 new otel auth/session, global/buffered/
+catalog/process, provider/subagent/tool-result, api
+endpoint/realtime-call, realtime writer/events/transcript,
+responses/probe/usage/error/telemetry checks).  Remaining
+shallow surface: 138 registered functions in the other
+surface/census files still run through the generic engine as
+computed plans (surface_login 35, surface_plugin 33,
+census_media_plugin 33, census_api 26, surface_backend 11);
+struct/enum field types remain Codex_json.t at the JSON
+boundary; live effects (exporter SDK construction, HTTP
+sends, socket dials, spawns, sleeps, disk reads) remain
+decisions over supplied state, process-global metrics/
+buffered/catalog/process-start state is real module state
+unless supplied state overrides it, and credential values
+cross the JSON boundary by presence/shape only (embedded
+Statsig API key represented by header presence, never by
+value; SDP bodies carried as request bodies, never logged).
+Overlap registered only: sanitize_metric_tag_value reused
+from Codex_string_truncation, secure_error_kind reused from
+Codex_analytics_events_traces, realtime outbound/session/
+call-id/chunking reused from Codex_realtime,
+parse_terminal_provider_error reused from Codex_api_error;
+bounded_product_sku transcribed here because the analytics
+copy drops unknown SKUs where upstream maps them to "other"
+and the shallow copy sits after this module in dune order;
+nothing replaced.  ococ overlap unchanged.

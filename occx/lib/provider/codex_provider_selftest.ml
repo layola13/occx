@@ -5977,6 +5977,511 @@ let () =
          in
          delegated = J.bool true));
 
+  check "otel auth storage and session builders semantics"
+    (let module T = P.Codex_provider_otel_session_metrics_root_semantics in
+     let attempt =
+       T.record_load_attempt_json ~store:(J.str "direct_keyring")
+         ~result:
+           (J.obj
+              [ ("ok", J.bool false);
+                ( "self",
+                  J.obj
+                    [ ("secure_error", J.str "none");
+                      ("selected_store", J.str "direct_keyring") ] ) ])
+     in
+     J.get_string "secure_outcome" attempt = Some "error"
+     && J.get_string "secure_error" attempt = Some "other"
+     && J.get_string "outcome" attempt = Some "error"
+     && (let secure =
+           P.Codex_provider_surface_otel.record_secure_error
+             ~error:(J.obj [ ("kind", J.str "WouldBlock") ]) ()
+         in
+         J.get_string "secure_error" secure = Some "locked")
+     && (let sku = T.with_product_sku_json ~product_sku:(J.str "unknown-sku") in
+         match J.get "metadata" sku with
+         | Some metadata -> J.get_string "product_sku" metadata = Some "other"
+         | None -> false)
+     && (let named =
+           T.with_metrics_service_name_json ~service_name:(J.str "bad value!")
+         in
+         match J.get "metadata" named with
+         | Some metadata -> J.get_string "service_name" metadata = Some "bad_value"
+         | None -> false)
+     && (let attached =
+           T.with_metrics_without_metadata_tags_json ~metrics:(J.obj [])
+         in
+         J.get_bool "metrics_use_metadata_tags" attached = Some false)
+     && T.codex_provider_otel_session_metrics_root_registry_count = 46);
+  check "otel global buffered catalog process semantics"
+    (let module T = P.Codex_provider_otel_session_metrics_root_semantics in
+     let buffered =
+       T.record_global_operation_json ~count_name:(J.str "codex.op")
+         ~duration_name:(J.str "codex.op.duration") ~duration:(J.int 5)
+         ~tags:
+           (J.obj
+              [ ("buffered_state", J.obj [ ("variant", J.str "Startup") ]) ])
+     in
+     J.get_string "disposition" buffered = Some "buffered"
+     && (let invalid =
+           T.record_global_duration_json ~duration_name:(J.str "1bad")
+             ~duration:(J.int 5) ~tags:(J.arr [])
+         in
+         match J.get "error" invalid with
+         | Some e -> J.get_string "variant" e = Some "InvalidMetricName"
+         | None -> false)
+     && (let timer =
+           T.start_global_timer_json
+             ~name:(J.obj [ ("name", J.str "x"); ("global", J.Null) ])
+             ~tags:(J.arr [])
+         in
+         match J.get "error" timer with
+         | Some e -> J.get_string "variant" e = Some "ExporterDisabled"
+         | None -> false)
+     && (let scoped =
+           T.scope_with_endpoint_json
+             ~endpoint:
+               (J.obj
+                  [ ("endpoint", J.str "https://models.example");
+                    ("purpose", J.str "thread_start") ])
+             ~future:(J.str "done")
+         in
+         J.get_string "dispatch_target" scoped = Some "configured"
+         && J.get_string "value" scoped = Some "done")
+     && (let started =
+           T.record_process_start_once_json
+             ~metrics:(J.obj [ ("already_recorded", J.bool true) ])
+             ~originator:(J.str "mystery")
+         in
+         J.get_bool "value" started = Some false)
+     && (let summary =
+           T.responses_api_summary_with
+             ~state:
+               (J.obj
+                  [ ("responses_api_overhead_ms", J.int 7);
+                    ( "tool_calls",
+                      J.obj [ ("count", J.int 3); ("duration_ms", J.int 9) ] ) ])
+         in
+         J.get_int "responses_api_overhead_ms" summary = Some 7
+         && (match J.get "tool_calls" summary with
+            | Some totals -> J.get_int "count" totals = Some 0
+            | None -> false))
+     && (let suppressed =
+           T.with_resource_attributes_json
+             ~attributes:
+               (J.obj
+                  [ ( "self",
+                      J.obj
+                        [ ("exporter", J.str "statsig");
+                          ( "resource_attributes",
+                            J.obj [ ("a", J.str "b") ] ) ] ) ])
+         in
+         match J.get "resource_attributes" suppressed with
+         | Some attrs -> J.get_string "a" attrs = Some "b"
+         | None -> false));
+  check "otel provider subagent tool-result semantics"
+    (let module T = P.Codex_provider_otel_session_metrics_root_semantics in
+     let rejected =
+       T.try_new_http_traces_json
+         ~settings:
+           (J.obj
+              [ ("exporter", J.str "otlp_http");
+                ("trace_exporter", J.str "none");
+                ("metrics_exporter", J.str "none") ])
+     in
+     (match J.get "error" rejected with
+     | Some e ->
+         J.get_string "message" e
+         = Some "configured exporter is not supported by this provider"
+     | None -> false)
+     && (let metrics =
+           T.try_new_http_metrics_json
+             ~settings:
+               (J.obj
+                  [ ("exporter", J.str "none");
+                    ("trace_exporter", J.str "none");
+                    ("metrics_exporter", J.str "statsig");
+                    ("environment", J.str "prod");
+                    ("service_name", J.str "codex");
+                    ("service_version", J.str "1") ])
+         in
+         match J.get "value" metrics with
+         | Some value -> (
+             match J.get "metrics" value with
+             | Some config ->
+                 J.get_string "resolved_exporter" config = Some "otlp_http"
+                 && J.get_bool "statsig_api_key_header_present" config
+                    = Some true
+             | None -> false)
+         | None -> false)
+     && T.log_export_filter_json ~meta:(J.str "codex_otel.log_only")
+        = J.bool true
+     && T.log_export_filter_json ~meta:(J.str "codex_otel.trace_safe")
+        = J.bool false
+     && (let lifecycle =
+           T.record_multi_agent_turn_lifecycle_json ~turn_id:(J.str "t1")
+             ~turn_kind:(J.str "regular")
+             ~status:
+               (J.obj
+                  [ ("variant", J.str "Failed");
+                    ("error", J.str "ContextWindowExceeded");
+                    ( "self",
+                      J.obj
+                        [ ("metrics", J.obj []);
+                          ( "metadata",
+                            J.obj
+                              [ ("conversation_id", J.str "c1");
+                                ("product_sku", J.str "codex");
+                                ("originator", J.str "codex_cli_rs") ] ) ] ) ])
+         in
+         match J.get "counter" lifecycle with
+         | Some counter -> (
+             match J.get "tags" counter with
+             | Some (J.Arr tags) ->
+                 List.mem
+                   (J.arr [ J.str "error_kind"; J.str "context_window_exceeded" ])
+                   tags
+             | _ -> false)
+         | None -> false)
+     && (let logged =
+           T.log_tool_result_with_tags_json
+             ~tool_name:(J.obj [ ("name", J.str "exec_command") ])
+             ~call_id:(J.str "call1") ~arguments:(J.str "{}")
+             ~extra_tags:(J.arr []) ~extra_trace_fields:(J.arr [])
+             ~f:
+               (J.obj
+                  [ ( "result",
+                      J.obj [ ("ok", J.bool true); ("value", J.int 1) ] );
+                    ("duration_ms", J.int 42);
+                    ( "self",
+                      J.obj
+                        [ ( "metadata",
+                            J.obj [ ("product_sku", J.str "codex") ] ) ] ) ])
+             ~log_output:
+               (J.obj [ ("output", J.str "done"); ("success", J.bool true) ])
+         in
+         match J.get "exec_counters" logged with
+         | Some (J.Arr [ first; _ ]) -> J.get_int "inc" first = Some 42
+         | _ -> false)
+     && (let tls =
+           T.build_grpc_tls_config_json
+             ~endpoint:(J.str "https://example.com:4317")
+             ~tls_config:(J.obj [])
+             ~tls:(J.obj [ ("client_certificate", J.str "/tmp/cert.pem") ])
+         in
+         match J.get "error" tls with
+         | Some e ->
+             J.get_string "message" e
+             = Some
+                 "client_certificate and client_private_key must both be \
+                  provided for mTLS"
+         | None -> false));
+  check "api endpoint and realtime call semantics"
+    (let module T = P.Codex_provider_api_endpoint_realtime_root_semantics in
+     let models =
+       T.list_models_raw_json
+         ~request_url:
+           (J.obj
+              [ ("request_url", J.str "https://x/models");
+                ( "response",
+                  J.obj
+                    [ ("body", J.str "[]");
+                      ("headers", J.arr [ J.arr [ J.str "etag"; J.str "abc" ] ]) ]
+                ) ])
+         ~extra_headers:(J.arr []) ~response_body_limit_bytes:J.Null
+     in
+     (match J.get "value" models with
+     | Some (J.Arr [ J.Str "[]"; J.Str "abc" ]) -> true
+     | _ -> false)
+     && (let call =
+           T.create_with_session_and_headers_json ~sdp:(J.str "offer")
+             ~session_config:
+               (J.obj
+                  [ ("event_parser", J.str "v1");
+                    ("instructions", J.str "hi");
+                    ("session_id", J.str "sess_1");
+                    ( "provider",
+                      J.obj [ ("base_url", J.str "https://api.openai.com/v1") ] )
+                  ])
+             ~extra_headers:(J.arr [])
+         in
+         match J.get "value" call with
+         | Some value -> (
+             match J.get "request" value with
+             | Some request ->
+                 let url =
+                   Option.value (J.get_string "url" request) ~default:""
+                 in
+                 let body =
+                   Option.value (J.get_string "body" request) ~default:""
+                 in
+                 String.length url > 0
+                 && (let rec contains i =
+                       i + 18 <= String.length url
+                       && (String.sub url i 18 = "intent=quicksilver"
+                          || contains (i + 1))
+                     in
+                     contains 0)
+                 && (let rec contains i =
+                       i + 8 <= String.length body
+                       && (String.sub body i 8 = "sess_1\"" || contains (i + 1))
+                     in
+                     not (contains 0))
+             | None -> false)
+         | None -> false)
+     && (let rejected =
+           T.create_with_session_json ~sdp:(J.str "offer")
+             ~session_config:
+               (J.obj
+                  [ ("event_parser", J.str "realtime_v2");
+                    ("instructions", J.str "hi") ])
+         in
+         match J.get "error" rejected with
+         | Some e ->
+             J.get_string "message" e
+             = Some "AVAS realtime calls require realtime v1 or v3"
+         | None -> false)
+     && (let summarized =
+           T.summarize_input_json
+             ~input:(J.obj [ ("encode_error", J.str "boom") ])
+             ~extra_headers:(J.arr [])
+         in
+         match J.get "error" summarized with
+         | Some e ->
+             J.get_string "message" e
+             = Some "failed to encode memory summarize input: boom"
+         | None -> false)
+     && T.codex_provider_api_endpoint_realtime_root_registry_count = 42);
+  check "api realtime writer events transcript semantics"
+    (let module T = P.Codex_provider_api_endpoint_realtime_root_semantics in
+     let audio =
+       T.send_audio_frame_json
+         ~frame:
+           (J.obj
+              [ ("data", J.str "AAA=");
+                ("event_parser", J.str "frameless_bidi") ])
+     in
+     (match J.get "frames" audio with
+     | Some (J.Arr [ J.Str frame ]) ->
+         String.length frame > 0
+         && (let needle = "input_audio.append" in
+             let rec contains i =
+               i + String.length needle <= String.length frame
+               && (String.sub frame i (String.length needle) = needle
+                  || contains (i + 1))
+             in
+             contains 0)
+     | _ -> false)
+     && (let handoff =
+           T.send_conversation_handoff_append_json
+             ~handoff_id:
+               (J.obj
+                  [ ("handoff_id", J.str "h1");
+                    ("event_parser", J.str "realtime_v2") ])
+             ~output_text:(J.str "done")
+         in
+         match J.get "error" handoff with
+         | Some e ->
+             J.get_string "message" e
+             = Some "realtime v2 does not send conversation handoff output"
+         | None -> false)
+     && (let chunked =
+           T.send_conversation_item_create_json
+             ~text:
+               (J.obj
+                  [ ("text", J.str (String.make 501 'x'));
+                    ("event_parser", J.str "frameless_bidi") ])
+             ~role:(J.str "user")
+         in
+         match J.get "frames" chunked with
+         | Some (J.Arr frames) -> List.length frames = 2
+         | _ -> false)
+     && (let next =
+           T.next_event_with
+             ~state:
+               (J.obj
+                  [ ("event_parser", J.str "v1");
+                    ( "messages",
+                      J.arr
+                        [ J.obj [ ("kind", J.str "ping") ];
+                          J.obj
+                            [ ("kind", J.str "text");
+                              ( "text",
+                                J.str
+                                  "{\"type\":\"session.updated\",\"session\":{\"id\":\"sess_1\"}}" )
+                            ] ] ) ])
+         in
+         match J.get "value" next with
+         | Some value -> J.get_string "variant" value = Some "SessionUpdated"
+         | None -> false)
+     && (let completed =
+           T.take_completed_transcript_json
+             ~event:
+               (J.obj
+                  [ ("variant", J.str "OutputTranscriptDone");
+                    ("event_parser", J.str "frameless_bidi");
+                    ( "transcript_state",
+                      J.obj
+                        [ ( "entries",
+                            J.arr
+                              [ J.obj
+                                  [ ("role", J.str "user");
+                                    ("text", J.str "hello") ];
+                                J.obj
+                                  [ ("role", J.str "assistant");
+                                    ("text", J.str "hi") ] ] );
+                          ("new_input_entry", J.bool true) ] ) ])
+             ~threshold:(J.int 1)
+         in
+         match J.get "entries" completed with
+         | Some (J.Arr entries) -> List.length entries = 2
+         | _ -> false)
+     && (let sideband =
+           T.from_sideband_json
+             ~transport:
+               (J.obj
+                  [ ( "commands",
+                      J.arr
+                        [ J.obj
+                            [ ("kind", J.str "send_binary") ] ] ) ])
+             ~event_parser:(J.str "v1")
+         in
+         match J.get "write_trace" sideband with
+         | Some (J.Arr [ first ]) ->
+             J.get_string "error" first = Some "sideband requires JSON text"
+         | _ -> false));
+  check "api responses probe usage error telemetry semantics"
+    (let module T = P.Codex_provider_api_endpoint_realtime_root_semantics in
+     let streamed =
+       T.stream_request_with_observer_json
+         ~request:
+           (J.str
+              "{\"input\":[{\"internal_chat_message_metadata_passthrough\":{\"executed_tool_calls\":[{\"name\":\"f\",\"arguments\":\"{}\"}]}}]}")
+         ~options:
+           (J.obj
+              [ ("session_id", J.str "s1");
+                ("thread_id", J.str "t1");
+                ("session_source", J.obj [ ("sub_agent", J.str "review") ]);
+                ( "tool_results",
+                  J.arr
+                    [ J.obj
+                        [ ("item", J.int 0);
+                          ("call", J.int 0);
+                          ("body", J.obj [ ("x", J.int 1) ]) ] ] ) ])
+         ~on_encoded:J.Null
+     in
+     (match J.get "value" streamed with
+     | Some value ->
+         let final_body =
+           Option.value (J.get_string "final_body" value) ~default:""
+         in
+         let needle = "\"tool_result\":{\"x\":1}" in
+         let rec contains i =
+           i + String.length needle <= String.length final_body
+           && (String.sub final_body i (String.length needle) = needle
+              || contains (i + 1))
+         in
+         contains 0
+     | None -> false)
+     && (let probe =
+           T.probe_handshake_json
+             ~http_client_factory:
+               (J.obj
+                  [ ( "provider",
+                      J.obj
+                        [ ("base_url", J.str "https://api.openai.com/v1");
+                          ("headers", J.arr []) ] );
+                    ( "connect",
+                      J.obj
+                        [ ("status", J.int 101);
+                          ( "headers",
+                            J.arr
+                              [ J.arr [ J.str "x-request-id"; J.str "req1" ];
+                                J.arr [ J.str "x-reasoning-included"; J.str "1" ];
+                                J.arr [ J.str "openai-model"; J.str "gpt-x" ] ]
+                          );
+                          ( "immediate_close",
+                            J.obj
+                              [ ("kind", J.str "close");
+                                ( "frame",
+                                  J.obj
+                                    [ ("code", J.int 1000);
+                                      ("reason", J.str "bye") ] ) ] ) ] ) ])
+             ~extra_headers:(J.arr []) ~default_headers:(J.arr [])
+             ~immediate_close_timeout:(J.int 100)
+         in
+         match J.get "value" probe with
+         | Some value ->
+             J.get_bool "reasoning_included" value = Some true
+             && J.get_bool "server_model_present" value = Some true
+             && (match J.get "immediate_close" value with
+                | Some close -> J.get_string "code" close = Some "1000"
+                | None -> false)
+         | None -> false)
+     && (let usage =
+           T.get_current_user_usage_json
+             ~transport:
+               (J.obj
+                  [ ( "response",
+                      J.obj
+                        [ ( "body",
+                            J.str
+                              "{\"reached\":false,\"usage_periods\":[{\"period\":\"month\",\"period_start\":100,\"period_end\":200,\"current_usage_amount\":{\"amount\":\"1.00\",\"unit\":\"usd\"},\"effective_usage_limit\":{\"amount\":\"8.00\",\"unit\":\"usd\"}}]}" )
+                        ] ) ])
+             ~provider:(J.obj []) ~auth:J.Null
+             ~request_url:(J.str "https://x/usage/me")
+         in
+         match J.get "value" usage with
+         | Some value ->
+             J.get_int "used_percent" value = Some 12
+             && J.get_int "resets_at" value = Some 200
+         | None -> false)
+     && (let parsed =
+           T.parse_http_provider_error_json
+             ~body:
+               (J.obj
+                  [ ( "error",
+                      J.obj
+                        [ ("code", J.str "cyber_policy");
+                          ("message", J.str "blocked");
+                          ( "codex_cyber_fallback",
+                            J.str "daybreak_blue_v1" ) ] );
+                    ("response_id", J.str "resp_1") ])
+             ~status:(J.int 400)
+         in
+         J.get_string "variant" parsed = Some "CyberPolicy"
+         && (match J.get "context" parsed with
+            | Some context ->
+                J.get_string "fallback" context = Some "daybreak_blue_v1"
+                && J.get_string "response_id" context = Some "resp_1"
+            | None -> false))
+     && (let retried =
+           T.run_with_request_telemetry_json
+             ~policy:
+               (J.obj
+                  [ ("max_attempts", J.int 1);
+                    ("base_delay_ms", J.int 10);
+                    ("retry_429", J.bool true);
+                    ( "attempts",
+                      J.arr
+                        [ J.obj
+                            [ ( "error",
+                                J.obj
+                                  [ ("kind", J.str "Http");
+                                    ("status", J.int 429) ] ) ];
+                          J.obj [ ("status", J.int 200) ] ] ) ])
+             ~telemetry:(J.obj []) ~make_request:J.Null
+         in
+         J.get_int "attempts_used" retried = Some 2)
+     && (let sse =
+           P.Codex_provider_surface_api.sse_stream
+             ~stream:
+               (J.arr
+                  [ J.obj [ ("kind", J.str "data"); ("data", J.str "hello") ];
+                    J.obj [ ("kind", J.str "close") ] ])
+             ~idle_timeout:(J.int 1000) ~tx:(J.obj []) ()
+         in
+         J.get_string "disposition" sse = Some "closed"));
+
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
