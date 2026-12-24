@@ -10955,6 +10955,322 @@ let () =
 
 
 
+  check "round28 guardian v3 housekeeper route sampler transport"
+    (let module H = Codex_guardian_v3_housekeeper_semantics in
+     let module B = Codex_guardian_v3_board_inbox_semantics in
+     let appended = ref [] in
+     let upserted = ref [] in
+     let board_base =
+       { B.board_identity = "root1";
+         B.board_storage_namespace = Some "guardian";
+         B.board_with_json_search = (fun _ -> Error (B.Other_codex_err "x"));
+         B.board_append =
+           (fun _root request ->
+             appended := request :: !appended;
+             Ok
+               { B.post_message_id = "post1";
+                 B.post_channel_name =
+                   request.B.append_destination_channel });
+         B.board_read_post_texts_by_id = (fun _ _ -> Ok []);
+         B.board_channel_description = (fun _ _ -> Ok None) }
+     in
+     let reply_text =
+       "{\"routes\":[{\"id\":0,\"channels\":[\"topic\"]}],\"descriptions\":[{\"channel\":\"topic\",\"description\":\"summary\"}]}"
+     in
+     let pending () =
+       { H.pending_events =
+           ref
+             [ H.Event_output_item_done
+                 (H.sampler_item ~role:(Some "assistant")
+                    ~content:[ ("output_text", reply_text) ] "message");
+               H.Event_completed (Some true) ];
+         H.pending_interrupt = ref (Some (fun _ -> ()));
+         H.pending_headers = []; H.pending_metadata = [];
+         H.pending_reused_socket = false; H.pending_via_websocket = false }
+     in
+     let resolved =
+       { H.resolved_api_provider = "provider"; H.resolved_api_auth = "auth";
+         H.resolved_runtime_id = None; H.resolved_auth_revision = Some 1;
+         H.resolved_auth_owner = None;
+         H.resolved_auth_generation = Some 1;
+         H.resolved_network_policy = "policy";
+         H.resolved_retry_max_attempts = ref 3 }
+     in
+     let transport_host =
+       { H.transport_provider_auth_command = false;
+         H.transport_supports_websockets = false;
+         H.transport_websocket_connect_timeout_ms = 1000;
+         H.transport_request_auth_owner = (fun () -> None);
+         H.transport_auth_manager_recovery = (fun () -> None);
+         H.transport_resolve_request = (fun () -> Ok resolved);
+         H.transport_auth_change_generation = (fun _ -> Some 1);
+         H.transport_new_connector = (fun () -> Ok "connector");
+         H.transport_connector_with_account_binding =
+           (fun connector _ -> Some connector);
+         H.transport_connect_websocket = (fun _ _ -> Error (H.Api_other "ws"));
+         H.transport_http_stream = (fun _ _ -> Ok (pending ()));
+         H.transport_sleep_until_ms = (fun _ -> ());
+         H.transport_now_ms = (fun () -> 0);
+         H.transport_new_turn_id = (fun () -> "turn1") }
+     in
+     let config =
+       { H.config_guardian_v3 = None; H.config_feature_shadow = true;
+         H.config_feature_v2 = true; H.config_feature_agent_identity = false;
+         H.config_approval_policy = Codex_approval.On_request;
+         H.config_approvals_reviewer =
+           Codex_guardian_review.Reviewer_auto_review;
+         H.config_ephemeral = false; H.config_sqlite = "sqlite";
+         H.config_model_provider_openai = true;
+         H.config_service_tier = None; H.config_originator = "test" }
+     in
+     match
+       H.transport_new transport_host config ~auth_context_present:true
+         ~routing:"routing"
+     with
+     | Error _ -> false
+     | Ok transport ->
+         let attempt = H.transport_start_batch transport in
+         let retry_ok =
+           H.transport_retry_after_failure transport attempt
+             (Some (H.Api_status (429, None)))
+           && !(attempt.H.attempt_transport_retries) = 1
+           && not
+                (H.transport_retry_after_failure transport attempt
+                   (Some (H.Api_status (400, None))))
+         in
+         let parent =
+           { H.parent_alive = (fun () -> true);
+             H.parent_telemetry_counter = (fun _ _ _ -> ());
+             H.parent_telemetry_histogram = (fun _ _ _ _ -> ());
+             H.parent_next_item_id = (fun prefix -> prefix ^ "1");
+             H.parent_session_id = "session1";
+             H.parent_thread_id = "root1" }
+         in
+         let sampler =
+           H.housekeeper_sampler_new ~parent ~config
+             ~model:
+               { H.model_slug = "gpt-5.6-luna";
+                 H.model_use_responses_lite = false;
+                 H.model_input_limit = 100_000 }
+             ~transport ~routing_instructions:None
+             ~new_conversation_id:(fun () -> "conv1")
+             ~estimate_tokens:(fun item ->
+               10
+               + List.fold_left
+                   (fun acc (_, text) -> acc + String.length text / 4)
+                   0 item.H.item_content)
+         in
+         let delivery = B.live_delivery_new "root1" in
+         let board =
+           { H.hk_board_base = board_base;
+             H.hk_list_channels =
+               (fun _ _ _ ->
+                 Ok { H.page_channels = []; H.page_next_cursor = None });
+             H.hk_upsert_channel =
+               (fun _ name description ->
+                 upserted := (name, description) :: !upserted;
+                 Ok ()) }
+         in
+         (match
+            H.housekeeper_new ~board ~delivery ~parent_thread_id:"root1"
+              ~sampler H.housekeeper_config_default
+          with
+         | Error _ -> false
+         | Ok housekeeper ->
+             let position ordinal byte =
+               { B.position_thread_id = "root1";
+                 B.end_ordinal_exclusive = ordinal;
+                 B.end_byte_offset = byte }
+             in
+             let result =
+               H.housekeeper_route_next housekeeper
+                 { H.route_now_ms = (fun () -> 0);
+                   H.route_account_changed_ready = false;
+                   H.route_warn = (fun _ -> ());
+                   H.route_warn_skipped = (fun _ _ -> ()) }
+                 ~snapshot_thread_id:"root1" ~snapshot_start:(position 0 0)
+                 ~snapshot_end:(position 1 10)
+                 ~originals:
+                   [ { H.hk_ordinal = 0;
+                       H.hk_original_json = "{\"type\":\"message\"}";
+                       H.hk_end = position 1 10 } ]
+                 ~cancellation:
+                   (Codex_guardian_v3_actor_evidence_shadow_semantics
+                    .cancellation_token_new ())
+             in
+             H.deepened_count = 23 && not H.platform_verified && retry_ok
+             && result = Ok 1
+             && !upserted = [ ("topic", "summary") ]
+             && List.length !appended = 1
+             && (List.hd !appended).B.append_destination_channel = "topic"
+             && (H.housekeeper_cursor housekeeper).B.cursor_position
+                  .B.end_ordinal_exclusive
+                = 1
+             && List.length !(sampler.H.sampler_batches) = 1
+             && H.batch_interruption_to_string B.Batch_timeout
+                = "housekeeping deadline expired"
+             && String.length (B.json_to_string (H.routing_schema ())) > 100));
+
+  check "round28 guardian v3 persistent replies verdict observe"
+    (let module P = Codex_guardian_v3_host_persistent_semantics in
+     let module A = Codex_guardian_v3_actor_evidence_shadow_semantics in
+     match P.replies_new ~actor_path:"/root" (A.cancellation_token_new ()) with
+     | Error _ -> false
+     | Ok replies ->
+         let received = ref [] in
+         let guard =
+           P.replies_register_mail replies ~review_id:"r1"
+             ~message_id:"m1" ~threshold:None ~transcript:None
+             ~reply:(fun outcome ->
+               received := outcome :: !received;
+               true)
+         in
+         let submitted =
+           P.replies_submit replies
+             "{\"review_id\":\"r1\",\"assessment\":{\"outcome\":\"allow\"}}"
+         in
+         let unknown =
+           P.replies_submit replies
+             "{\"review_id\":\"r1\",\"assessment\":{\"outcome\":\"allow\"}}"
+         in
+         P.pending_drop guard;
+         let _guard2 =
+           P.replies_register_mail replies ~review_id:"r2"
+             ~message_id:"m2" ~threshold:None ~transcript:None
+             ~reply:(fun outcome ->
+               received := outcome :: !received;
+               true)
+         in
+         P.replies_observe_event replies
+           (P.Observe_raw_agent_message
+              { raw_author = "/root/review"; raw_id = Some "m2";
+                raw_event_id = "turn9" })
+           (ref []);
+         P.replies_observe_event replies
+           (P.Observe_turn_complete
+              { complete_turn_id = "turn9"; complete_error = None })
+           (ref []);
+         P.deepened_count = 46 && not P.platform_verified
+         && replies.P.replies_recipient = "/root/guardian"
+         && submitted = Ok ()
+         && unknown
+            = Error
+                "Unknown or completed review_id. Use the exact ID from a \
+                 pending review_request."
+         && !received
+            = [ P.Outcome_completed_none;
+                P.Outcome_completed_response "{\"outcome\":\"allow\"}" ]
+         && P.replies_tool_name replies = ("guardian_board", "submit_verdict")
+         && P.replies_supports_parallel_tool_calls replies
+         && (P.replies_spec replies).P.spec_name = "submit_verdict"
+         && (match P.persistent_retrieval None with
+            | A.Retrieval_persistent_shadow text ->
+                String.length text > 100
+            | _ -> false));
+
+  check "round28 guardian v3 host install enabled wake route"
+    (let module P = Codex_guardian_v3_host_persistent_semantics in
+     let module H = Codex_guardian_v3_housekeeper_semantics in
+     let module A = Codex_guardian_v3_actor_evidence_shadow_semantics in
+     let module B = Codex_guardian_v3_board_inbox_semantics in
+     let actor_host =
+       { A.host_manager_upgrade = (fun () -> Some "manager");
+         A.host_get_thread = (fun _ -> Error "none");
+         A.host_prepare_review_prewarm = (fun _ _ -> Error "none");
+         A.host_conversation_start =
+           (fun ~binding:_ ~shadow:_ ~kind:_ ~snapshot:_ -> Error "none");
+         A.host_estimate_item_tokens = (fun _ -> 1);
+         A.host_fork_snapshot = (fun id -> id);
+         A.host_new_inbox_id = (fun () -> "inbox1");
+         A.host_thread_has_shutdown_status = (fun _ -> false);
+         A.host_thread_wait_until_terminated_ready = (fun _ -> false);
+         A.host_replies_of_thread = (fun _ -> None);
+         A.host_debug_log = (fun _ _ -> ()) }
+     in
+     let activate_env =
+       { P.activate_thread_store =
+           { A.store_read_original_history = (fun _ _ -> Error "none") };
+         P.activate_flush_thread = (fun _ -> Ok ());
+         P.activate_open_board_file = (fun _ _ _ -> Error "none");
+         P.activate_open_board_memory = (fun _ _ _ -> Error "none");
+         P.activate_read_only_handle =
+           (fun board -> board.H.hk_board_base);
+         P.activate_housekeeper_new = (fun _ _ _ _ -> Error (A.Error_other "x"));
+         P.activate_original_json = (fun _ -> "{}");
+         P.activate_route_env =
+           { H.route_now_ms = (fun () -> 0);
+             H.route_account_changed_ready = false;
+             H.route_warn = (fun _ -> ());
+             H.route_warn_skipped = (fun _ _ -> ()) };
+         P.activate_warn = (fun _ _ -> ());
+         P.activate_debug = (fun _ _ -> ());
+         P.activate_intake_guard_drop = (fun _ -> ()) }
+     in
+     let registry = P.registry_new () in
+     let host =
+       P.install_shadow registry ~manager_alive:(fun () -> true)
+         ~board_host:(fun root -> root) ~actor_host
+         ~start_shadow:(fun _ _ -> ()) ~activate_env
+     in
+     let config in_memory =
+       { H.config_guardian_v3 =
+           Some
+             { H.gv3_config_default with
+               H.cfg_message_board_in_memory = in_memory };
+         H.config_feature_shadow = true; H.config_feature_v2 = true;
+         H.config_feature_agent_identity = false;
+         H.config_approval_policy = Codex_approval.On_request;
+         H.config_approvals_reviewer =
+           Codex_guardian_review.Reviewer_auto_review;
+         H.config_ephemeral = false; H.config_sqlite = "sqlite";
+         H.config_model_provider_openai = true;
+         H.config_service_tier = None; H.config_originator = "test" }
+     in
+     let slots = P.thread_slots_new () in
+     P.host_on_thread_start host
+       { P.start_config = config None;
+         P.start_session_source_internal = false;
+         P.start_thread_level = "root1"; P.start_session_level = "root1";
+         P.start_thread_slots = slots; P.start_extension_metrics = None };
+     let deliveries = ref [] in
+     let tree = P.host_tree_delivery deliveries "root1" in
+     let tree_reused = P.host_tree_delivery deliveries "root1" in
+     let board =
+       { B.board_identity = "root1"; B.board_storage_namespace = Some "guardian";
+         B.board_with_json_search = (fun _ -> Error (B.Other_codex_err "x"));
+         B.board_append = (fun _ _ -> Error "none");
+         B.board_read_post_texts_by_id = (fun _ _ -> Ok []);
+         B.board_channel_description = (fun _ _ -> Ok None) }
+     in
+     let wake = ref [] in
+     let worker =
+       { P.worker_shadow = true; P.worker_reader = board;
+         P.worker_wake = wake;
+         P.worker_lifetime =
+           A.reviewer_tasks_new (A.cancellation_token_new ());
+         P.worker_process =
+           (fun () ->
+             let entries = !wake in
+             wake := [];
+             List.iter (Option.iter (fun done_ -> done_ ())) entries) }
+     in
+     slots.P.slot_worker <- Some worker;
+     P.host_on_item_completed slots ~is_user_message:true;
+     let coalesced = List.length !wake = 1 in
+     wake := [];
+     List.length registry.P.registry_thread_contributors = 1
+     && List.length registry.P.registry_config_contributors = 1
+     && P.host_enabled host (config None)
+     && not (P.host_enabled host (config (Some false)))
+     && (P.board_settings_live (config (Some true))).P.settings_storage
+        = P.Storage_memory
+     && slots.P.slot_enrollment <> None
+     && tree == tree_reused && coalesced
+     && P.route_pending_history slots = Ok ()
+     && P.route_pending_history (P.thread_slots_new ())
+        = Error A.Evidence_unavailable);
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

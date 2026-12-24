@@ -5695,3 +5695,61 @@ shadow code.  Build: TMPDIR=~/workspace/.tmp-cache dune build
 selftest 378 checks, all pass (375 + 3 new).  Remaining
 guardian-v3: host, housekeeper family, persistent; next sweep
 candidates guardian-v2 async_scorer and core guardian.
+
+## Completeness deepening round 28: guardian-v3 host/housekeeper/persistent (2026-12-25)
+
+Census at d7902028 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Rounds 26-27 left guardian-v3's host.rs,
+housekeeper.rs, housekeeper_sampler.rs, housekeeper_transport.rs
+and persistent.rs named by no sandbox module beyond type shapes.
+Deepened 69 bodies semantic 1:1 in two modules (each <= 2,000
+lines, semantic names): codex_guardian_v3_housekeeper_semantics.ml
+(1,919 lines, 23 bodies: housekeeper 7 new/cursor/route_next with
+catalog paging, batch byte accounting, route/description
+validation, shadow-size preflight, append+acknowledge ordering,
+routing_schema, BatchInterruption during/Display, check_active;
+sampler 10 prompt/fixed-token accounting, account_changed,
+telemetry recorders, longest-fitting-prefix sample search,
+sample_reply retained-history eviction + retry loop, request
+metadata stripping, read_response retain/invalid arms, commit;
+transport 6 PendingResponse drop, new owner/auth-scope selection,
+start_batch, retry_after_failure 401-recovery/5xx/429/retryable
+table with MAX_SAMPLING_RETRIES=2, stream owner checkpoints,
+guardian headers/metadata, socket reuse, websocket cooldown and
+hard-error arms, HTTP fallback, retry_after) and
+codex_guardian_v3_host_persistent_semantics.ml (1,216 lines, 46
+bodies: persistent 28 retrieval rules, render budget/prefix,
+PreparedAssessment arms, Pending drop, ShadowMail review
+encrypted/budget/register-before-send/acceptance arms, Replies
+name/new/verdict_spec/register/submit with raw-assessment slicing,
+mark_delivered, fail/stopped_outcome, observe_event/observe,
+session_failure, transcript latest_for_mail ordering, has_unread/
+unread, ToolExecutor arms; host 18 install/install_shadow
+contributor registration, enabled shadow gate incl. in-memory
+board requirement, message_board_in_memory, BoardSettings live/new
+storage+retrieval selection, route_pending_history wake-and-wait,
+tree_delivery reuse/replace, reviewer, activate cursor/board/
+publication/worker intake loop with flush-live-only, snapshot
+skip arms, lazy housekeeper + shadow size, drain, metrics/warn on
+failure, thread start/ready/stop and turn start/item/stop/abort
+contributors, wake_worker coalescing).  That completes every
+production file of ext/guardian-v3.  Production deviations: none
+found in the overlapped surface (round-26/27 board/inbox/actor
+pins re-verified against these callers; the typed
+BatchInterruption is preserved in the new module where round 26's
+append delegate kept only the context string).  Host effects
+(thread manager/store, board storage, model catalog, provider
+auth, websocket/HTTP streaming, telemetry, clocks, uuid, tracing)
+enter as injected inputs; no platform arms,
+platform_verified = false.  Approximations in module headers
+(synchronous async boundary, capacity-1 wake queue drained by
+route_pending_history/task wait, account-changed ready flag, Weak
+alive flags, explicit _drop, string identities, typed error
+projections, host-supplied original JSON text).  ococ overlap
+registered only: no ococ guardian-v3 host/housekeeper/persistent
+code.  Build: TMPDIR=~/workspace/.tmp-cache dune build -j2
+--build-dir ~/workspace/.build-sandbox selftest exe green;
+selftest 381 checks, all pass (378 + 3 new).  Remaining
+guardian-v3: none; next sweep candidates guardian-v2
+async_scorer and core guardian.  No commit/push (integrator).
