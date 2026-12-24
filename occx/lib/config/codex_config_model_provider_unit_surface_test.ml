@@ -341,26 +341,34 @@ let () =
      && not provider.P.include_internal_metadata);
 
   check "test_deserialize_azure_model_provider_toml"
-    (same_provider
-       (provider_ok
-          "name = \"Azure\"\nbase_url = \
-           \"https://xxxxx.openai.azure.com/openai\"\nenv_key = \
-           \"AZURE_OPENAI_API_KEY\"\nquery_params = { api-version = \
-           \"2025-04-01-preview\" }")
+    (let provider =
+       provider_ok
+         "name = \"Azure\"\nbase_url = \
+          \"https://xxxxx.openai.azure.com/openai\"\nenv_key = \
+          \"AZURE_OPENAI_API_KEY\"\nquery_params = { api-version = \
+          \"2025-04-01-preview\" }"
+     in
+     same_provider provider
        {
          P.default_provider with
          name = "Azure";
          base_url = Some "https://xxxxx.openai.azure.com/openai";
          env_key = Some "AZURE_OPENAI_API_KEY";
          query_params = Some [ ("api-version", "2025-04-01-preview") ];
-       });
+       }
+     &&
+     match P.decode_provider (P.provider_to_toml_value provider) with
+     | Ok round_trip -> same_provider round_trip provider
+     | Error _ -> false);
   check "test_deserialize_example_model_provider_toml"
-    (same_provider
-       (provider_ok
-          "name = \"Example\"\nbase_url = \"https://example.com\"\nenv_key \
-           = \"API_KEY\"\nhttp_headers = { \"X-Example-Header\" = \
-           \"example-value\" }\nenv_http_headers = { \"X-Example-Env-Header\" \
-           = \"EXAMPLE_ENV_VAR\" }\nsupports_standalone_web_search = true")
+    (let provider =
+       provider_ok
+         "name = \"Example\"\nbase_url = \"https://example.com\"\nenv_key \
+          = \"API_KEY\"\nhttp_headers = { \"X-Example-Header\" = \
+          \"example-value\" }\nenv_http_headers = { \"X-Example-Env-Header\" \
+          = \"EXAMPLE_ENV_VAR\" }\nsupports_standalone_web_search = true"
+     in
+     same_provider provider
        {
          P.default_provider with
          name = "Example";
@@ -370,7 +378,11 @@ let () =
          env_http_headers =
            Some [ ("X-Example-Env-Header", "EXAMPLE_ENV_VAR") ];
          supports_standalone_web_search = true;
-       });
+       }
+     &&
+     match P.decode_provider (P.provider_to_toml_value provider) with
+     | Ok round_trip -> same_provider round_trip provider
+     | Error _ -> false);
   check "test_deserialize_chat_wire_api_shows_helpful_error"
     (match
        decode_provider
@@ -513,13 +525,17 @@ let () =
      && not p.P.supports_standalone_web_search);
   check "test_amazon_bedrock_providers_add_mantle_client_agent_header"
     (List.for_all
-       (fun p ->
-         List.assoc_opt "x-amzn-mantle-client-agent"
-           (P.to_api_provider p None).P.api_headers
-         = Some "codex")
+       (fun (p, expected_name) ->
+         p.P.name = expected_name
+         && List.assoc_opt "x-amzn-mantle-client-agent"
+              (P.to_api_provider p None).P.api_headers
+            = Some "codex"
+         && p.P.http_headers
+            = Some [ ("x-amzn-mantle-client-agent", "codex") ])
        [
-         P.create_amazon_bedrock_provider None;
-         P.create_amazon_bedrock_runtime_provider None;
+         (P.create_amazon_bedrock_provider None, "Amazon Bedrock");
+         ( P.create_amazon_bedrock_runtime_provider None,
+           "Amazon Bedrock Runtime" );
        ]);
   check "test_built_in_model_providers_include_amazon_bedrock_endpoints"
     (let providers = builtins () in
@@ -550,7 +566,14 @@ let () =
          base_url = Some "https://example.com/v1";
        }
      in
-     merge [ ("custom", custom) ] = Ok (builtins () @ [ ("custom", custom) ]));
+     match merge [ ("custom", custom) ] with
+     | Ok merged ->
+         List.assoc_opt "custom" merged = Some custom
+         && List.length merged = List.length (builtins ()) + 1
+         && List.for_all
+              (fun (id, provider) -> List.assoc_opt id merged = Some provider)
+              (builtins ())
+     | Error _ -> false);
   check "test_merge_configured_model_providers_applies_amazon_bedrock_aws_override"
     (let aws : P.model_provider_aws_auth_info =
        {

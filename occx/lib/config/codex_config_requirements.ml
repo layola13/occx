@@ -366,6 +366,68 @@ let decode_requirements ~source raw =
               providers
         | _ -> None
       in
+      (* validate_model_providers (config_toml.rs) on the composed
+         definitions: reserved built-in IDs, aws placement, non-empty
+         name, gcp credential_file.  Per-layer fragments are decoded
+         without model_providers, so incomplete fragments still merge. *)
+      let provider_error =
+        match T.get "model_providers" raw with
+        | Some (T.Table providers) ->
+            List.find_map
+              (fun (id, provider) ->
+                let bedrock =
+                  id = "amazon-bedrock" || id = "amazon-bedrock-runtime"
+                in
+                let fields =
+                  match provider with T.Table f -> f | _ -> []
+                in
+                let has k = List.mem_assoc k fields in
+                let name =
+                  match List.assoc_opt "name" fields with
+                  | Some (T.String n) -> n
+                  | _ -> ""
+                in
+                if
+                  id = "openai"
+                  && List.exists (fun (k, _) -> k <> "model_catalog_url") fields
+                  || List.mem id [ "ollama"; "lmstudio" ]
+                then
+                  Some
+                    (Printf.sprintf
+                       "model_providers contains reserved built-in provider \
+                        IDs: `%s`. Built-in providers cannot be overridden. \
+                        Rename your custom provider (for example, \
+                        `openai-custom`)."
+                       id)
+                else if (not bedrock) && has "aws" then
+                  Some
+                    (Printf.sprintf
+                       "model_providers.%s: provider aws is only supported \
+                        for `amazon-bedrock` or `amazon-bedrock-runtime`"
+                       id)
+                else if
+                  (not bedrock) && id <> "gcp" && id <> "openai"
+                  && String.trim name = ""
+                then
+                  Some
+                    (Printf.sprintf
+                       "model_providers.%s: provider name must not be empty"
+                       id)
+                else if
+                  id = "gcp"
+                  &&
+                  match List.assoc_opt "credential_file" fields with
+                  | Some (T.String path) -> Filename.is_relative path
+                  | Some _ -> true
+                  | None -> false
+                then
+                  Some
+                    "model_providers.gcp: provider credential_file must be \
+                     an absolute path"
+                else None)
+              providers
+        | _ -> None
+      in
       let approval_policy_error =
         match T.get "allowed_approval_policies" raw with
         | Some (T.Array entries) ->
@@ -393,13 +455,16 @@ let decode_requirements ~source raw =
               entries
         | _ -> None
       in
-      (match (unknown, provider_auth_error, approval_policy_error) with
-      | Some (k, _), _, _ ->
+      (match
+         (unknown, provider_auth_error, provider_error, approval_policy_error)
+       with
+      | Some (k, _), _, _, _ ->
           Error
             (Printf.sprintf "unknown field `%s` in requirements.toml" k)
-      | None, Some message, _ -> Error message
-      | None, None, Some message -> Error message
-      | None, None, None ->
+      | None, Some message, _, _ -> Error message
+      | None, None, Some message, _ -> Error message
+      | None, None, None, Some message -> Error message
+      | None, None, None, None ->
           let get k = T.get k raw in
           let bool_opt k =
             match get k with Some (T.Boolean b) -> Some b | _ -> None
@@ -2238,9 +2303,67 @@ let validate_permissions_requirements raw =
             else None
         | _ -> None
       in
-      match (network_error, credentials_error, filesystem_error) with
-      | Some e, _, _ | _, Some e, _ | _, _, Some e -> Error e
-      | None, None, None -> Ok ())
+      (* NetworkMitmTomlUnchecked deny_unknown_fields: only
+         version/hooks/actions may appear under a profile's
+         network.mitm, in requirements as in config. *)
+      let mitm_error =
+        match permissions with
+        | T.Table profiles ->
+            List.find_map
+              (fun (_profile, profile) ->
+                match T.get_path [ "network"; "mitm" ] profile with
+                | Some (T.Table entries) -> (
+                    (* NetworkMitmHookToml also deny_unknown_fields *)
+                    let hook_unknown =
+                      match List.assoc_opt "hooks" entries with
+                      | Some (T.Table hooks) ->
+                          List.find_map
+                            (fun (_name, hook) ->
+                              match hook with
+                              | T.Table fields -> (
+                                  match
+                                    List.find_opt
+                                      (fun (k, _) ->
+                                        not
+                                          (List.mem k
+                                             [
+                                               "schemes";
+                                               "ports";
+                                               "host";
+                                               "methods";
+                                               "path_prefixes";
+                                               "query";
+                                               "headers";
+                                               "body";
+                                               "action";
+                                             ]))
+                                      fields
+                                  with
+                                  | Some (k, _) -> Some k
+                                  | None -> None)
+                              | _ -> None)
+                            hooks
+                      | _ -> None
+                    in
+                    match
+                      ( List.find_opt
+                          (fun (k, _) ->
+                            not (List.mem k [ "version"; "hooks"; "actions" ]))
+                          entries,
+                        hook_unknown )
+                    with
+                    | Some (k, _), _ | None, Some k ->
+                        Some (Printf.sprintf "unknown field `%s`" k)
+                    | None, None -> None)
+                | _ -> None)
+              profiles
+        | _ -> None
+      in
+      match (network_error, credentials_error, filesystem_error, mitm_error) with
+      | Some e, _, _, _ | _, Some e, _, _ | _, _, Some e, _
+      | _, _, _, Some e ->
+          Error e
+      | None, None, None, None -> Ok ())
   | _ -> Ok ()
 
 (* profile_ancestry (permissions_toml.rs): selected profile to root,

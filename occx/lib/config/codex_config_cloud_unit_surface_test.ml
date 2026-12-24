@@ -1003,6 +1003,8 @@ let () =
        eligible_service home [ retryable (Some 500) ]
      in
      C.service_load_startup service = Ok (Some test_bundle)
+     && !requests = 0
+     && C.service_get_latest service = Ok (Some test_bundle)
      && !requests = 0);
   check "get_bundle_without_cache_ignores_and_preserves_valid_cache"
     (let home = temp_home () in
@@ -1038,8 +1040,15 @@ let () =
   check "get_bundle_ignores_cache_for_different_auth_identity"
     (let home = temp_home () in
      seed_cache home test_bundle;
-     let replacement =
-       bundle_with_requirements "allowed_approval_policies = ['on-request']"
+     let replacement : C.cloud_config_bundle =
+       {
+         C.config_enterprise_managed = [];
+         requirements_enterprise_managed =
+           [
+             req_fragment "req_2" "Replacement requirements"
+               "allowed_approval_policies = [\"on-request\"]";
+           ];
+       }
      in
      let service, requests, _, _, _ =
        make_service ~home
@@ -1049,7 +1058,8 @@ let () =
      (* the primed cache belongs to another identity: the fetched
         replacement wins, not the cached original *)
      C.service_load_startup service = Ok (Some replacement)
-     && replacement <> test_bundle && !requests = 1);
+     && replacement <> test_bundle && !requests = 1
+     && C.service_get_latest service = Ok (Some replacement));
 
   check "get_bundle_times_out"
     (let home = temp_home () in
@@ -1339,21 +1349,33 @@ let () =
       C.policy_observe_remote_bundle first.C.service_policy C.empty_bundle
       = None));
   check "dropping_loader_cancels_in_flight_startup_and_refresh"
-    ((* cancellation surface: after retire, staged writes and new
-        observations are discarded; refresh with no auth stops *)
+    ((* both starts_from_cache arms: after retire (loader drop), staged
+        writes and new observations are discarded, so an in-flight
+        startup/refresh fetch cannot publish *)
+     List.for_all
+       (fun starts_from_cache ->
+         let home = temp_home () in
+         if starts_from_cache then seed_cache home test_bundle;
+         let service, _, _, _, _ =
+           eligible_service home [ Ok test_bundle ]
+         in
+         (not starts_from_cache
+          || C.service_load_startup service = Ok (Some test_bundle))
+         &&
+         (C.policy_retire service.C.service_policy;
+          C.policy_observe_remote_bundle service.C.service_policy
+            C.empty_bundle
+          = None
+          && C.policy_observe_remote_bundle service.C.service_policy
+               test_bundle
+             = None))
+       [ false; true ]
+     &&
      let home = temp_home () in
      let service, _, _, _, _ =
        make_service ~home ~auth:None ~responses:[ Ok test_bundle ] ()
      in
-     not (C.service_refresh_once service)
-     &&
-     let service2, _, _, _, _ = eligible_service home [ Ok test_bundle ] in
-     C.service_get_latest service2 = Ok (Some test_bundle)
-     &&
-     (C.policy_retire service2.C.service_policy;
-      C.policy_observe_remote_bundle service2.C.service_policy
-        C.empty_bundle
-      = None));
+     not (C.service_refresh_once service));
   check "refresh_can_clear_preserve_and_restore_the_latest_bundle"
     (let home = temp_home () in
      let invalid =

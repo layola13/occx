@@ -335,9 +335,9 @@ let validate_browser_use value =
       "origins";
     ]
   in
-  let* () =
-    validate_unknown_fields ~context:"browser_use" fields value
-  in
+  let _ = fields in
+  (* BrowserUseRequirementsToml has no deny_unknown_fields: unknown
+     subtables (e.g. [browser_use.iab]) are ignored, not rejected. *)
   let* () =
     List.fold_left
       (fun acc key ->
@@ -382,7 +382,11 @@ let validate_browser_use value =
             (fun acc item ->
               let* () = acc in
               match (get "name" item, get "value" item) with
-              | Some (T.String name), Some (T.String _) when name <> "" ->
+              | Some (T.String name), Some (T.String _)
+                when name <> ""
+                     && List.for_all
+                          (fun (k, _) -> k = "name" || k = "value")
+                          (entries_of item) ->
                   Ok ()
               | _ ->
                   err
@@ -753,8 +757,12 @@ let value_is_empty key value =
           | "default_origin_policy" -> entries_of v = []
           | "origins" ->
               List.for_all (fun (_, p) -> entries_of p = []) (entries_of v)
-          | "extension" -> entries_of v = []
-          | _ -> false)
+          | "extension" -> get "request_headers" v = None
+          | "allow_webmcp" | "bypass_network_sandbox_policy"
+          | "allow_history_access" | "disable_auto_review"
+          | "allow_global_persistent_approval" ->
+              false
+          | _ -> true (* unknown subtables are ignored upstream *))
         entries
   | "computer_use", T.Table entries ->
       List.for_all
@@ -921,6 +929,29 @@ let merge_unset_fields sourced ~source other =
             None
         | ("gateway" | "remote_sandbox_config"), _ -> None
         | "application", _ -> Some (k, normalize_application_value v)
+        | "browser_use", T.Table entries ->
+            (* typed decode drops unknown browser_use subtables and
+               unknown extension keys *)
+            Some
+              ( k,
+                T.Table
+                  (List.filter_map
+                     (fun (bk, bv) ->
+                       match bk with
+                       | "extension" ->
+                           Some
+                             ( bk,
+                               T.Table
+                                 (List.filter
+                                    (fun (ek, _) -> ek = "request_headers")
+                                    (entries_of bv)) )
+                       | "allow_webmcp" | "bypass_network_sandbox_policy"
+                       | "allow_history_access" | "disable_auto_review"
+                       | "allow_global_persistent_approval"
+                       | "default_origin_policy" | "origins" ->
+                           Some (bk, bv)
+                       | _ -> None)
+                     entries) )
         | _ -> Some (k, v))
       (entries_of other)
   in
@@ -1490,12 +1521,18 @@ let decode_mcp_identity _server_name value =
       match (get "command" identity, get "url" identity) with
       | Some (T.String command), None ->
           if keys = [ "command" ] then Ok (Legacy_command command)
-          else err "unknown field in mcp identity"
+          else (match List.find_opt (fun k -> k <> "command" && k <> "url") keys with
+           | Some k -> err "unknown field `%s` in mcp identity" k
+           | None -> err "unknown field in mcp identity")
       | None, Some (T.String url) ->
           if keys = [ "url" ] then Ok (Legacy_url url)
-          else err "unknown field in mcp identity"
+          else (match List.find_opt (fun k -> k <> "command" && k <> "url") keys with
+           | Some k -> err "unknown field `%s` in mcp identity" k
+           | None -> err "unknown field in mcp identity")
       | Some (T.Table _ as matcher), None ->
-          if keys <> [ "command" ] then err "unknown field in mcp identity"
+          if keys <> [ "command" ] then (match List.find_opt (fun k -> k <> "command" && k <> "url") keys with
+           | Some k -> err "unknown field `%s` in mcp identity" k
+           | None -> err "unknown field in mcp identity")
           else
             let* () =
               validate_unknown_fields ~context:"identity.command"
@@ -1520,7 +1557,9 @@ let decode_mcp_identity _server_name value =
                 err
                   "identity.command matcher requires executable and args")
       | None, Some (T.Table _ as matcher) ->
-          if keys <> [ "url" ] then err "unknown field in mcp identity"
+          if keys <> [ "url" ] then (match List.find_opt (fun k -> k <> "command" && k <> "url") keys with
+           | Some k -> err "unknown field `%s` in mcp identity" k
+           | None -> err "unknown field in mcp identity")
           else
             let* m = decode_value_matcher "identity.url" matcher in
             Ok (Matcher_url m)

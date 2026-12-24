@@ -771,7 +771,7 @@ let forced_chatgpt_workspaces config =
 let validate_bedrock_auth_command config =
   match T.get_path [ "model_providers"; "amazon-bedrock"; "auth"; "command" ] config with
   | Some (T.String command) when String.trim command = "" ->
-      err "amazon bedrock auth command must not be empty"
+      err "model_providers.amazon-bedrock: provider auth.command must not be empty"
   | _ -> Ok ()
 
 let validate_gcp_credential_file config =

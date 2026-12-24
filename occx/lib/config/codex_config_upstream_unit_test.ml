@@ -112,10 +112,18 @@ let () =
        <> Ok None);
   check "tools_web_search_false_deserializes_to_none"
     (decode_ok "[tools]\nweb_search = false\n"
-    && Ty.tools_web_search_config (parse "[tools]\nweb_search = false\n")
-       = Ok None
-    && Result.is_error
-         (Ty.tools_web_search_config (parse "[tools]\nweb_search = 'x'\n")));
+     && Ty.tools_toml_of_raw (parse "[tools]\nweb_search = false\n")
+        = Ok
+            {
+              Ty.web_search = None;
+              experimental_request_user_input = None;
+              update_plan = None;
+              image_generation_storage = None;
+              history = None;
+              notes = None;
+            }
+     && Result.is_error
+          (Ty.tools_web_search_config (parse "[tools]\nweb_search = 'x'\n")));
   check "tools_experimental_request_user_input_defaults_to_enabled"
     (decode_ok "[tools.experimental_request_user_input]\n"
     && (match
@@ -1098,16 +1106,40 @@ let () =
      && contains signing "version = 2");
   check "profile_and_managed_requirements_reject_misspelled_mitm_matchers"
     (decode_ok (mitm_config signing)
-    && List.for_all
-         (fun (key, value) ->
-           decode_err_contains
-             (mitm_config signing ^ key ^ " = " ^ value ^ "\n")
-             (Printf.sprintf "unknown field `%s`" key))
-         [
-           ("header", "{ x-tenant = [\"allowed\"] }");
-           ("port", "[443]");
-           ("scheme", "[\"https\"]");
-         ]);
+     && Result.is_ok
+          (Req.compose_requirements ~hostname:None
+             [
+               {
+                 Req.source = Req.Unknown;
+                 contents = mitm_config signing;
+                 base_dir = None;
+               };
+             ])
+     && List.for_all
+          (fun (key, value) ->
+            let input = mitm_config signing ^ key ^ " = " ^ value ^ "\n" in
+            decode_err_contains input
+              (Printf.sprintf "unknown field `%s`" key)
+            &&
+            match
+              Req.compose_requirements ~hostname:None
+                [
+                  {
+                    Req.source = Req.Unknown;
+                    contents = input;
+                    base_dir = None;
+                  };
+                ]
+            with
+            | Error e ->
+                contains (Req.composition_error_to_string e)
+                  (Printf.sprintf "unknown field `%s`" key)
+            | Ok _ -> false)
+          [
+            ("header", "{ x-tenant = [\"allowed\"] }");
+            ("port", "[443]");
+            ("scheme", "[\"https\"]");
+          ]);
   check "rejects_misspelled_header_placeholder"
     (let src =
        mitm_config
@@ -1333,10 +1365,10 @@ let () =
          "command = \"echo\"\nenvironment_id = \"remote\"\n\
           cwd = 'C:\\Users\\openai\\share'\n"
      with
-     | Ok cfg -> (
-         match stdio_of cfg with
-         | Some (_, _, _, _, Some cwd) -> cwd = "C:\\Users\\openai\\share"
-         | _ -> false)
+     | Ok cfg ->
+         stdio_of cfg
+         = Some ("echo", [], None, [], Some "C:\\Users\\openai\\share")
+         && cfg.Mcp.environment_id = "remote"
      | Error _ -> false);
   check "deserialize_stdio_command_server_config_with_arg_with_args_and_env"
     (match
@@ -1383,9 +1415,12 @@ let () =
        "unsupported env_vars source `elsewhere`");
   check "deserialize_stdio_command_server_config_with_cwd"
     (match mcp_result "command = \"echo\"\ncwd = \"/tmp\"\n" with
-     | Ok cfg -> stdio_of cfg = Some ("echo", [], None, [], Some "/tmp")
+     | Ok cfg ->
+         stdio_of cfg = Some ("echo", [], None, [], Some "/tmp")
+         && cfg.Mcp.enabled
+         && cfg.Mcp.omit_tools_from = None
+         && cfg.Mcp.environment_id = "local"
      | Error _ -> false);
-  
   check "deserialize_disabled_server_config"
     (match mcp_result "command = \"echo\"\nenabled = false\n" with
      | Ok cfg ->
@@ -1583,7 +1618,20 @@ let () =
              (Printf.sprintf "command = \"echo\"\nomit_tools_from = [%s]\n"
                 rendered)
          with
-         | Ok cfg -> cfg.Mcp.omit_tools_from = Some surfaces
+         | Ok cfg ->
+             cfg.Mcp.omit_tools_from = Some surfaces
+             &&
+             let serialized =
+               T.to_string (Mcp.mcp_server_to_toml_value cfg)
+             in
+             contains serialized
+               (Printf.sprintf "omit_tools_from = [%s]" rendered)
+             &&
+             (match mcp_result serialized with
+              | Ok round_tripped ->
+                  round_tripped.Mcp.omit_tools_from = Some surfaces
+                  && stdio_of round_tripped = stdio_of cfg
+              | Error _ -> false)
          | Error _ -> false)
        [
          [];
@@ -2066,7 +2114,9 @@ let () =
       | Error _ -> false)
      &&
      match load_in home ~packaged ~strict:true () with
-     | Error e -> contains e packaged && contains e "42"
+     | Error e ->
+         contains e packaged && contains e "status_line_provider"
+         && (contains e "line 2" || contains e ":2" || contains e "2:")
      | Ok _ -> false);
   check "packaged_defaults_have_lower_precedence_than_existing_config_layers"
     (let home = make_tmp () in
@@ -2181,8 +2231,9 @@ let () =
      write_file (home ^ "/config.toml")
        "model = \"gpt-main\"\n[profiles.dev]\nmodel = \"gpt-dev\"\n";
      write_file (home ^ "/work.config.toml") "model = \"gpt-work-v2\"\n";
-     Result.is_ok (load_in home ~profile:"work" ()));
-  
+     let result = load_in home ~profile:"work" () in
+     Result.is_ok result
+     && effective_get result [ "model" ] = Some (T.String "gpt-work-v2"));
   check "returns_config_error_for_invalid_user_config_toml"
     (let home = make_tmp () in
      let contents = "model = \"gpt-4\"\ninvalid = [" in
@@ -2200,7 +2251,9 @@ let () =
      write_file (home ^ "/managed_config.toml")
        "model = \"gpt-4\"\ninvalid = [";
      match load_in home ~cwd:home () with
-     | Error e -> contains e (home ^ "/managed_config.toml")
+     | Error e ->
+         contains e (home ^ "/managed_config.toml")
+         && contains e "invalid"
      | Ok _ -> false);
   check "strict_config_points_to_unknown_nested_key"
     (match

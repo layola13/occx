@@ -258,14 +258,21 @@ let () =
        (fun field ->
          invalid_contains
            ("[permissions.filesystem]\n" ^ field ^ "\n")
-           "permissions.filesystem` is reserved")
-       [ "extends = ':workspace'"; "credentials = {}" ]);
+           "`permissions.filesystem` is reserved for requirements-level \
+            filesystem constraints and cannot define a profile")
+       [ "extends = ':workspace'"; "credentials = {}" ]
+     && valid "[permissions.filesystem]\ndeny_read = ['/home/alice/.ssh']\n");
   check "network_requirements_table_cannot_define_a_permission_profile"
     (List.for_all
        (fun field ->
          invalid_contains
            ("[permissions.network]\n" ^ field ^ "\n")
-           "permissions.network` in requirements.toml is reserved")
+           "`permissions.network` in requirements.toml is reserved for \
+            shared network constraints; rename the managed profile (for \
+            example, to `network-access`) and update \
+            `default_permissions`, `allowed_permission_profiles`, and \
+            `extends`; check saved session profile references. Profiles \
+            named `network` in config.toml remain valid")
        [
          "";
          "description = 'network profile'";
@@ -423,16 +430,36 @@ let () =
         | Some v -> v.Typed.reviewer_default = "user"
         | None -> false));
   check "deserialize_filesystem_deny_read_requirements"
-    (composed_get
-       [ "permissions"; "filesystem"; "deny_read" ]
-       [
-         layer "a"
-           "[permissions.filesystem]\ndeny_read = ['/home/alice/.gitconfig', \
-            '/home/alice/.ssh']\n";
-       ]
+    (let contents =
+       "[permissions.filesystem]\n\
+        deny_read = ['/home/alice/.gitconfig', '/home/alice/.ssh']\n"
+     in
+     composed_get [ "permissions"; "filesystem"; "deny_read" ]
+       [ layer "a" contents ]
      = Some
          (T.Array
-            [ T.String "/home/alice/.gitconfig"; T.String "/home/alice/.ssh" ]));
+            [ T.String "/home/alice/.gitconfig"; T.String "/home/alice/.ssh" ])
+     && (match
+           compose
+             [
+               {
+                 Req.source = Req.Unknown;
+                 contents;
+                 base_dir = None;
+               };
+             ]
+         with
+        | Ok (Some req) ->
+            Req.field_source req "permissions" = Req.Unknown
+            && T.get_path [ "permissions"; "filesystem"; "deny_read" ]
+                 req.Req.raw
+               = Some
+                   (T.Array
+                      [
+                        T.String "/home/alice/.gitconfig";
+                        T.String "/home/alice/.ssh";
+                      ])
+        | _ -> false));
 
   check "deserialize_filesystem_deny_read_glob_requirements"
     (let base = Filename.get_temp_dir_name () in
@@ -815,15 +842,42 @@ let () =
             = Some "/enterprise/hooks"
      | None -> false);
   check "network_proxy_and_experimental_network_are_equivalent_aliases"
-    (valid
-       "[network_proxy]\nenabled = true\n[network_proxy.domains]\n\
-        'api.example.com' = 'allow'\n"
-    && valid
-         "[experimental_network]\nenabled = true\n\
-          [experimental_network.domains]\n'api.example.com' = 'allow'\n"
-    && not
-         (valid "[network_proxy]\n[experimental_network]\n"));
-  
+    (let spelling table =
+       Printf.sprintf
+         "[%s]\nenabled = true\nmanaged_allowed_domains_only = true\n\
+          [%s.domains]\n'api.example.com' = 'allow'\n"
+         table table
+     in
+     (* both spellings decode to the same canonical network table *)
+     composed_get [ "permissions"; "network" ]
+       [ layer "a" (spelling "network_proxy") ]
+     = composed_get [ "permissions"; "network" ]
+         [ layer "a" (spelling "experimental_network") ]
+     && composed_get
+          [ "permissions"; "network"; "domains"; "api.example.com" ]
+          [ layer "a" (spelling "experimental_network") ]
+        = Some (T.String "allow")
+     && List.for_all
+          (fun table ->
+            (* dual spelling with equivalent IPv6 denied domains agrees *)
+            composed_ok
+              [
+                layer "a"
+                  (Printf.sprintf
+                     "[%s]\ndenied_domains = ['2001:db8::1']\n\
+                      [permissions.network]\n\
+                      denied_domains = ['2001:0db8:0:0:0:0:0:1']\n"
+                     table);
+              ]
+            && List.for_all
+                 (fun values ->
+                   not
+                     (valid
+                        (Printf.sprintf "[network_proxy]\n%s\n\
+                                         [experimental_network]\n%s\n"
+                           values values)))
+                 [ ""; "enabled = true" ])
+          [ "network_proxy"; "experimental_network" ]);
   check "permissions_network_requirements_are_preserved_as_constraints_with_source"
     (let contents =
        "[permissions.network]\nenabled = true\n\
@@ -1024,13 +1078,13 @@ let () =
         contains e "broken_rule" && contains e "invalid regex `[`"
     | Ok () -> false);
   check "deserialize_plugin_mcp_server_requirements"
-    (let raw =
-       parse
-         "[plugins.'sample@test'.mcp_servers.sample.identity]\n\
-          command = 'sample-mcp'\n\
-          [plugins.'remote@test'.mcp_servers.remote.identity]\n\
-          url = 'https://example.com/mcp'\n"
+    (let contents =
+       "[plugins.'sample@test'.mcp_servers.sample.identity]\n\
+        command = 'sample-mcp'\n\
+        [plugins.'remote@test'.mcp_servers.remote.identity]\n\
+        url = 'https://example.com/mcp'\n"
      in
+     let raw = parse contents in
      Result.is_ok (Typed.validate_mcp_requirements ~source:Req.Unknown raw)
      && Typed.decode_mcp_identity "sample"
           (Option.get
@@ -1043,18 +1097,52 @@ let () =
              (T.get_path
                 [ "plugins"; "remote@test"; "mcp_servers"; "remote" ]
                 raw))
-        = Ok (Typed.Legacy_url "https://example.com/mcp"));
+        = Ok (Typed.Legacy_url "https://example.com/mcp")
+     && (match
+           compose
+             [ { Req.source = Req.Unknown; contents; base_dir = None } ]
+         with
+        | Ok (Some req) -> Req.field_source req "plugins" = Req.Unknown
+        | _ -> false));
   check "deserialize_plugin_mcp_server_matcher_requirement"
     (let raw =
        parse
-         "[plugins.'sample@test'.mcp_servers.s.identity]\n\
-          url = { match = 'prefix', value = 'https://example.com/' }\n"
+         "[plugins.'sample@test'.mcp_servers.internal_proxy.identity]\n\
+          command = { executable = 'company-cli', args = [\
+          { match = 'exact', value = 'mcp' },\
+          { match = 'regex', expression = '^https://[a-z]+\\.example\\.com$' }] }\n"
      in
      Result.is_ok (Typed.validate_mcp_requirements ~source:Req.Unknown raw)
-     && Typed.decode_mcp_identity "s"
+     && Typed.decode_mcp_identity "internal_proxy"
           (Option.get
-             (T.get_path [ "plugins"; "sample@test"; "mcp_servers"; "s" ] raw))
-        = Ok (Typed.Matcher_url (Typed.Prefix "https://example.com/")));
+             (T.get_path
+                [ "plugins"; "sample@test"; "mcp_servers"; "internal_proxy" ]
+                raw))
+        = Ok
+            (Typed.Matcher_command
+               {
+                 executable = "company-cli";
+                 args =
+                   [
+                     Typed.Exact "mcp";
+                     Typed.Regex "^https://[a-z]+\\.example\\.com$";
+                   ];
+               })
+     && (match
+           compose
+             [
+               {
+                 Req.source = Req.Unknown;
+                 contents =
+                   "[plugins.'sample@test'.mcp_servers.internal_proxy.\
+                    identity]\ncommand = { executable = 'company-cli', \
+                    args = [{ match = 'exact', value = 'mcp' }] }\n";
+                 base_dir = None;
+               };
+             ]
+         with
+        | Ok (Some req) -> Req.field_source req "plugins" = Req.Unknown
+        | _ -> false));
   check "invalid_plugin_mcp_server_regex_reports_plugin_and_server_name"
     (match
        Typed.validate_mcp_requirements ~source:Req.Unknown
@@ -1291,6 +1379,12 @@ let () =
           src
         = Some (T.String "approve")
      && get [ "apps"; "connector_123123"; "enabled" ] src = None
+     && get
+          [ "apps"; "connector_123123"; "tools"; "calendar/list_events";
+            "analytics_result_source" ]
+          src
+        = None
+     && not (empty src)
      && not
           (valid "[apps.gmail.tools.search]\napproval_mode = 'maybe'\n"));
   check "app_tool_result_source_requirements_parse_and_merge"
@@ -1699,13 +1793,20 @@ let () =
        ]);
   check "matcher_identity_rejects_unknown_fields"
     (List.for_all
-       (fun contents -> Result.is_error (identity contents))
+       (fun contents ->
+         match identity contents with
+         | Error e -> contains e "unknown field `unknown`"
+         | Ok _ -> false)
        [
          "[identity]\nunknown = 'value'\n\
           command = { executable = 'company-cli', args = [] }\n";
          "[identity]\ncommand = { executable = 'company-cli', args = [], \
           unknown = 'value' }\n";
-       ]);
+       ]
+     && Result.is_ok
+          (identity
+             "[identity]\ncommand = { executable = 'company-cli', \
+              args = [] }\n"));
   check "identity_requirement_keeps_ignoring_unrelated_sibling_fields"
     (identity "unrelated = 'ignored'\n[identity]\ncommand = 'company-cli'\n"
      = Ok (Typed.Legacy_command "company-cli"))
@@ -1717,16 +1818,31 @@ let exec_rules src =
 
 let () =
   check "parses_single_prefix_rule_from_raw_toml"
-    (match
-       exec_rules
-         "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
-          decision = 'forbidden' }]\n"
-     with
-    | Ok [ rule ] -> rule.Typed.pattern = [ "rm" ]
-    | _ -> false);
-
-
-
+    (exec_rules
+       "[rules]\nprefix_rules = [{ pattern = [{ token = 'rm' }], \
+        decision = 'forbidden' }]\n"
+     = Ok
+         [
+           {
+             Typed.pattern = [ "rm" ];
+             decision = "forbidden";
+             justification = None;
+           };
+         ]
+     && Typed.decode_exec_policy_toml
+          (parse
+             "prefix_rules = [{ pattern = [{ token = 'rm' }], \
+              decision = 'forbidden' }]\n")
+        = Ok
+            [
+              {
+                Typed.canonical_matching = false;
+                toml_pattern =
+                  [ { Typed.token = Some "rm"; any_of = None } ];
+                toml_decision = Some "forbidden";
+                toml_justification = None;
+              };
+            ]);
 
   check "parses_multiple_prefix_rules_from_raw_toml"
     (Typed.decode_exec_policy_toml
@@ -2074,11 +2190,31 @@ let () =
           'b.test' = 'deny'\n";
        ]);
   check "empty_network_allowlist_clears_inherited_allows"
-    (composed_ok
-       [
-         layer "low" "[permissions.network]\nallowed_domains = ['a.example.com']\n";
-         layer "high" "[permissions.network]\nallowed_domains = []\n";
-       ]);
+    (List.for_all
+       (fun table ->
+         let layers =
+           [
+             layer "low"
+               (Printf.sprintf
+                  "[%s]\nallowed_domains = ['inherited.test']\n\
+                   denied_domains = ['blocked.test']\n"
+                  table);
+             layer "high"
+               (Printf.sprintf "[%s]\nallowed_domains = []\n" table);
+           ]
+         in
+         composed_get
+           [ "permissions"; "network"; "domains"; "blocked.test" ]
+           layers
+         = Some (T.String "deny")
+         && composed_get
+              [ "permissions"; "network"; "domains"; "inherited.test" ]
+              layers
+            = None
+         && composed_get [ "permissions"; "network"; "allowed_domains" ]
+              layers
+            = None)
+       [ "experimental_network"; "permissions.network" ]);
 
   check "network_surfaces_in_one_layer_must_agree"
     (List.for_all

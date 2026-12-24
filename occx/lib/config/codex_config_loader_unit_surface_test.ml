@@ -232,16 +232,24 @@ let () =
            "cannot mix `filters` with legacy `exclude` or `include_only`"
      | Ok () -> false);
   check "disabled_layers_do_not_validate_shell_environment_policy"
-    (Result.is_ok
+    (let contents =
+       "[shell_environment_policy]\nexclude = ['LEGACY_*']\n\
+        [shell_environment_policy.filters]\n'CANONICAL_*' = 'include'\n"
+     in
+     Result.is_ok
        (Surface.validate_layers_shell_policy
           [
             State.layer_entry_disabled
-              (user "/home/config.toml" None)
-              (parse
-                 "[shell_environment_policy]\nexclude = ['A']\n\
-                  [shell_environment_policy.filters]\nB = 'exclude'\n")
-              "untrusted";
-          ]));
+              (LS.Project { dot_codex_folder = "/untrusted/.codex" })
+              (parse contents) "project is untrusted";
+          ])
+     && Result.is_error
+          (Surface.validate_layers_shell_policy
+             [
+               entry
+                 (LS.Project { dot_codex_folder = "/untrusted/.codex" })
+                 contents;
+             ]));
 
   check "enabled_layers_only_validate_representation_sensitive_shell_policy_fields"
     (List.for_all
@@ -1978,14 +1986,20 @@ let () =
     (let current = ref (Error "initial load failed") in
      let loader = Surface.bundle_loader_from_getter (fun () -> !current) in
      let cloned = Surface.bundle_getter_clone loader in
+     let bundle =
+       "[config_toml.enterprise_managed]\n\
+        id = 'managed'\nname = 'Managed'\n\
+        contents = 'model = \"managed\"'\n"
+     in
      Surface.bundle_getter_get loader = Error "initial load failed"
-     && (current := Ok (Some "bundle");
-         Surface.bundle_getter_get cloned = Ok (Some "bundle"))
+     && (current := Ok (Some bundle);
+         Surface.bundle_getter_get cloned = Ok (Some bundle)
+         && Surface.bundle_getter_get loader = Ok (Some bundle))
      && Surface.bundle_getter_get (Surface.bundle_loader_default ())
         = Ok None
      && (current := Ok None;
-         Surface.bundle_getter_get loader = Ok None));
-  
+         Surface.bundle_getter_get loader = Ok None
+         && Surface.bundle_getter_get cloned = Ok None));
   check "bundle_layers_preserve_enterprise_managed_bucket_order"
     (let bundle : Cloud.cloud_config_bundle =
        {
@@ -2151,19 +2165,22 @@ let () =
               ]
      | Error _ -> false);
   check "strict_layers_reject_unknown_config_fields"
-    (let home = make_tmp () in
-     Result.is_error
-       (load_in home ~strict:true
-          ~extra_requirements:
-            [
-              {
-                Req.source =
-                  Req.Enterprise_managed { id = "cloud"; name = "Cloud" };
-                contents = "bogus_field = 1\n";
-                base_dir = None;
-              };
-            ]
-          ()));
+    (match
+       Cloud.cloud_config_layers_from_fragments_with_base ~strict:true
+         ~base_dir:"/base" ~home:"/home/alice"
+         [
+           {
+             Cloud.id = "strict";
+             name = "Strict layer";
+             contents = "unknown_key = true\n";
+           };
+         ]
+     with
+     | Error
+         (Cloud.Fragment_invalid { fragment; message }) ->
+         fragment = "Strict layer (strict)"
+         && message = "unknown configuration field `unknown_key`"
+     | _ -> false);
   check "strict_layers_reject_forged_mcp_upstream_urls"
     (match
        Surface.strict_cloud_layer_check
@@ -2334,22 +2351,46 @@ let () =
     | _ -> false);
   check "load_config_layers_includes_cloud_config_bundle"
     (let home = make_tmp () in
+     let source =
+       Req.Enterprise_managed { id = "req_1"; name = "Base requirements" }
+     in
      match
        load_in home
          ~extra_requirements:
            [
              {
-               Req.source =
-                 Req.Enterprise_managed { id = "cloud"; name = "Cloud" };
-               contents = "allowed_approval_policies = ['on-request']\n";
+               Req.source;
+               contents = "allowed_approval_policies = [\"never\"]\n";
                base_dir = None;
              };
            ]
          ()
      with
-    | Ok loaded -> loaded.Loader.requirements <> None
-    | Error _ -> false);
-  
+     | Ok loaded -> (
+         match (loaded.Loader.requirements, loaded.Loader.constrained) with
+         | Some req, Some constrained ->
+             req.Req.allowed_approval_policies = Some [ "never" ]
+             && Req.field_source req "allowed_approval_policies" = source
+             &&
+             (match
+                Req.constrained_can_set
+                  constrained.Req.approval_policy.Req.constrained
+                  Ty.On_request
+              with
+              | Error
+                  (Req.Invalid_value
+                     {
+                       field_name;
+                       candidate;
+                       allowed;
+                       requirement_source;
+                     }) ->
+                  field_name = "approval_policy"
+                  && candidate = "OnRequest" && allowed = "[Never]"
+                  && requirement_source = source
+              | _ -> false)
+         | _ -> false)
+     | Error _ -> false);
   check "load_config_layers_inserts_cloud_config_between_system_and_user"
     (let system =
        entry (LS.System { file = "/system.toml" })
@@ -2377,21 +2418,49 @@ let () =
           ]);
   check "load_config_layers_includes_cloud_hook_requirements"
     (let home = make_tmp () in
+     let managed_dir = home ^ "/managed-hooks" in
+     mkdir_p managed_dir;
+     let contents =
+       Printf.sprintf
+         "[hooks]\nmanaged_dir = '%s'\n\n[[hooks.PreToolUse]]\n\
+          matcher = '^Bash$'\n\n[[hooks.PreToolUse.hooks]]\n\
+          type = 'command'\ncommand = 'python3 %s/pre.py'\n\
+          timeout = 10\nstatusMessage = 'checking'\n"
+         managed_dir managed_dir
+     in
+     let source =
+       Req.Enterprise_managed { id = "req_1"; name = "Base requirements" }
+     in
      match
        load_in home
          ~extra_requirements:
-           [
-             {
-               Req.source =
-                 Req.Enterprise_managed { id = "cloud"; name = "Cloud" };
-               contents = "[hooks]\nmanaged_dir = '/enterprise/hooks'\n";
-               base_dir = None;
-             };
-           ]
+           [ { Req.source; contents; base_dir = None } ]
          ()
      with
-    | Ok loaded -> loaded.Loader.requirements <> None
-    | Error _ -> false);
+     | Ok loaded -> (
+         match loaded.Loader.requirements with
+         | Some req ->
+             Req.field_source req "hooks" = source
+             && T.get_path [ "hooks"; "managed_dir" ] req.Req.raw
+                = Some (T.String managed_dir)
+             && (match T.get_path [ "hooks"; "PreToolUse" ] req.Req.raw with
+                | Some (T.Array [ group ]) ->
+                    T.get "matcher" group = Some (T.String "^Bash$")
+                    &&
+                    (match T.get "hooks" group with
+                     | Some (T.Array [ handler ]) ->
+                         T.get "type" handler = Some (T.String "command")
+                         && T.get "command" handler
+                            = Some
+                                (T.String
+                                   ("python3 " ^ managed_dir ^ "/pre.py"))
+                         && T.get "timeout" handler = Some (T.Integer 10L)
+                         && T.get "statusMessage" handler
+                            = Some (T.String "checking")
+                     | _ -> false)
+                | _ -> false)
+         | None -> false)
+     | Error _ -> false);
 
   check "load_config_layers_resolves_relative_bundle_requirements_paths_against_codex_home"
     (let home = make_tmp () in

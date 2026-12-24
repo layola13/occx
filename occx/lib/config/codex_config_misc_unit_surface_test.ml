@@ -505,18 +505,26 @@ let () =
              "[application.storage]\ndefault_project_parent = '/srv'\n"));
 
   check "storage_requirements_reject_relative_paths_and_non_path_values"
-    (not
-       (valid
-          "[application.storage]\ndefault_project_parent = 'relative'\n")
-    && not
-         (valid "[application.storage]\ndefault_project_parent = 42\n"));
+    (List.for_all
+       (fun contents -> not (valid contents))
+       [
+         "[application.storage]\ndefault_project_parent = 'relative'\n";
+         "[application.storage]\nprojectless_workspace_root = 'relative'\n";
+         "[application.storage]\ndefault_project_parent = false\n";
+         "[application.storage]\ndefault_project_parent = '${HOME}/Codex'\n";
+       ]
+     && valid
+          "[application.storage]\ndefault_project_parent = '/srv/codex'\n");
   check "storage_requirements_reject_unknown_keys"
-    (match
-       Typed.validate_requirements_toml
-         (parse "[application.storage]\nbogus = '/srv'\n")
-     with
-    | Error e -> contains e "unknown field `bogus`"
-    | Ok () -> false);
+    (List.for_all
+       (fun key ->
+         match
+           Typed.validate_requirements_toml
+             (parse ("[application.storage]\n" ^ key ^ " = 'ignored'\n"))
+         with
+         | Error e -> contains e ("unknown field `" ^ key ^ "`")
+         | Ok () -> false)
+       [ "default_project_parrent"; "projectless_workspace_rot" ]);
 
   check "cloud_storage_layers_preserve_independent_fields_and_precedence"
     (let layer id contents : Req.requirements_layer_entry =
@@ -734,12 +742,17 @@ let () =
        ]);
 
   check "webmcp_requirements_reject_non_booleans"
-    (match
-       Typed.validate_requirements_toml
-         (parse "[browser_use]\nallow_webmcp = 'yes'\n")
-     with
-    | Error e -> contains e "allow_webmcp"
-    | Ok () -> false);
+    (List.for_all
+       (fun value ->
+         match
+           Typed.validate_requirements_toml
+             (parse ("[browser_use]\nallow_webmcp = " ^ value ^ "\n"))
+         with
+         | Error e -> contains e "allow_webmcp"
+         | Ok () -> false)
+       [ "\"true\""; "1"; "[]" ]
+     && valid "[browser_use]\nallow_webmcp = true\n"
+     && valid "[browser_use]\nallow_webmcp = false\n");
 
   check "extension_headers_preserve_templates_and_explicit_disablement"
     (let empty_src = "[browser_use.extension]\nrequest_headers = []\n" in
@@ -764,16 +777,39 @@ let () =
                    ];
                ]));
   check "extension_headers_reject_malformed_entries"
-    (not
-       (valid
-          "[[browser_use.extension.request_headers]]\nname = ''\n\
-           value = 'x'\n"));
+    (List.for_all
+       (fun value ->
+         not
+           (valid
+              ("[browser_use.extension]\nrequest_headers = " ^ value
+             ^ "\n")))
+       [
+         "true";
+         "[{ name = 'x-test' }]";
+         "[{ name = 'x-test', value = 1 }]";
+         "[{ name = 'x-test', value = 'ok', typo = true }]";
+       ]
+     && valid
+          "[browser_use.extension]\n\
+           request_headers = [{ name = 'x-test', value = 'ok' }]\n");
   check "extension_headers_remain_scoped_to_extension"
-    (empty "[browser_use.extension]\n"
-    && not
-         (empty
-            "[[browser_use.extension.request_headers]]\nname = 'x-a'\n\
-             value = '1'\n"));
+    (let extension =
+       "[browser_use.extension]\n\
+        request_headers = [{ name = 'x-extension', \
+        value = '{{session_id}}' }]\n"
+     in
+     let other =
+       "[browser_use.iab]\n\
+        request_headers = [{ name = 'x-iab', value = 'future' }]\n"
+     in
+     valid extension && valid other
+     && T.get_path [ "browser_use"; "extension"; "request_headers" ]
+          (parse (extension ^ other))
+        = T.get_path [ "browser_use"; "extension"; "request_headers" ]
+            (parse extension)
+     && merge_unset (extension ^ other) "" = merge_unset extension ""
+     && empty other && empty "[browser_use.extension]\n"
+     && not (empty extension));
   check "request_header_debug_redacts_values_in_parent_requirements"
     (let requirements =
        parse
@@ -882,9 +918,17 @@ let () =
      | None -> false));
 
   check "custom_provider_still_rejects_aws_auth"
-    (not
-       (Surface.bedrock_provider_valid ~provider_id:"custom"
-          ~aws_profile:(Some "work")))
+    (match
+       Ty.decode
+         (parse
+            "[model_providers.custom]\nname = 'Custom'\n\
+             [model_providers.custom.aws]\nregion = 'us-west-2'\n")
+     with
+     | Error e ->
+         contains e.Ty.message
+           "provider aws is only supported for `amazon-bedrock` or \
+            `amazon-bedrock-runtime`"
+     | Ok _ -> false)
 
 (* ---------- guardian ---------- *)
 
@@ -1394,11 +1438,23 @@ let () =
          && List.assoc_opt "statusMessage" fields = Some Hooks.Json_null
      | _ -> false);
   check "hook_failure_policy_rejects_unknown_values"
-    (Result.is_error
-       (Surface.validate_hook_events
-          (parse
-             "[[PreToolUse]]\n[[PreToolUse.hooks]]\ntype = 'command'\n\
-              command = 'echo'\nonFailure = 'explode'\n")))
+    (List.for_all
+       (fun handler ->
+         Result.is_error
+           (Surface.validate_hook_events
+              (parse
+                 ("[[PreToolUse]]\n[[PreToolUse.hooks]]\n" ^ handler))))
+       [
+         "type = 'command'\ncommand = 'echo hello'\nonFailure = 'deny'\n";
+         "type = 'mcp_tool'\nserver = 'scanner'\ntool = 'check'\n\
+          onFailure = 'deny'\n";
+       ]
+     && Result.is_ok
+          (Surface.validate_hook_events
+             (parse
+                "[[PreToolUse]]\n[[PreToolUse.hooks]]\n\
+                 type = 'command'\ncommand = 'echo hello'\n\
+                 onFailure = 'block'\n")))
 
 (* ---------- skills ---------- *)
 
@@ -1466,24 +1522,41 @@ let () =
      not (Surface.skill_enabled rules ~path:"/skills/a" ~name:"a")
      && Surface.skill_enabled rules ~path:"/skills/b" ~name:"b");
   check "later_name_rule_reenables_path_disabled_skill"
-    (let rules =
+    (let path = "/reenable-by-name/SKILL.md" in
+     let rules =
        Surface.skill_rules_from_layers
          (skill_layers
-            "[[skills.config]]\npath = '/skills/a'\nenabled = false\n\
-             [[skills.config]]\nname = 'a'\nenabled = true\n"
+            (Printf.sprintf
+               "[[skills.config]]\npath = '%s'\nenabled = false\n\
+                [[skills.config]]\nname = 'demo'\nenabled = true\n"
+               path)
             "")
      in
-     Surface.skill_enabled rules ~path:"/skills/a" ~name:"a");
+     rules
+     = [
+         { Ext.selector = Ext.By_path path; enabled = false };
+         { Ext.selector = Ext.By_name "demo"; enabled = true };
+       ]
+     && Surface.skill_enabled rules ~path ~name:"demo");
   check "later_path_rule_reenables_one_skill_disabled_by_name"
-    (let rules =
+    (let first = "/reenable-by-path/first/SKILL.md" in
+     let second = "/reenable-by-path/second/SKILL.md" in
+     let rules =
        Surface.skill_rules_from_layers
          (skill_layers
-            "[[skills.config]]\nname = 'a'\nenabled = false\n\
-             [[skills.config]]\npath = '/skills/a'\nenabled = true\n"
+            (Printf.sprintf
+               "[[skills.config]]\nname = 'demo'\nenabled = false\n\
+                [[skills.config]]\npath = '%s'\nenabled = true\n"
+               first)
             "")
      in
-     Surface.skill_enabled rules ~path:"/skills/a" ~name:"a"
-     && not (Surface.skill_enabled rules ~path:"/skills/other" ~name:"a"));
+     rules
+     = [
+         { Ext.selector = Ext.By_name "demo"; enabled = false };
+         { Ext.selector = Ext.By_path first; enabled = true };
+       ]
+     && Surface.skill_enabled rules ~path:first ~name:"demo"
+     && not (Surface.skill_enabled rules ~path:second ~name:"demo"));
   check "catalog_layout_can_override_a_grouped_lower_layer_with_legacy"
     (Surface.catalog_layout_from_layers
        (skill_layers "[skills]\ncatalog_layout = 'grouped'\n"
@@ -1706,13 +1779,13 @@ let () =
        "open_transcript"
      = Some (Tui.Many [ "ctrl-t"; "ctrl-x ctrl-t" ]));
   check "rejects_chords_longer_than_two_strokes"
-    (match Tui.normalize_keybinding_spec "ctrl-x ctrl-s ctrl-q" with
-    | Error e -> contains e "at most 2 strokes"
-    | Ok _ -> false);
+    (match Tui.normalize_keybinding_spec "ctrl-x ctrl-s ctrl-t" with
+     | Error e -> contains e "at most 2 strokes"
+     | Ok _ -> false);
   check "rejects_an_invalid_second_chord_stroke"
-    (match Tui.normalize_keybinding_spec "ctrl-x boguskey123" with
-    | Error e -> contains e "unknown key"
-    | Ok _ -> false);
+    (match Tui.normalize_keybinding_spec "ctrl-x ctrl-unknown" with
+     | Error e -> contains e "unknown key"
+     | Ok _ -> false);
   check "preserves_keybinding_validation_errors_when_deserializing_toml"
     (List.for_all
        (fun invalid ->
@@ -1886,13 +1959,19 @@ let () =
          ("danger-full-access", "windows", "disabled", "danger-full-access");
        ]);
   check "thread_unload_delay_requires_nonnegative_seconds"
-    (Result.is_ok
-       (Surface.validate_thread_unload_delay
-          (parse "thread_unload_delay_secs = 30\n"))
-    && Result.is_error
-         (Surface.validate_thread_unload_delay
-            (parse "thread_unload_delay_secs = -1\n")));
-  
+    (List.for_all
+       (fun value ->
+         match
+           Surface.validate_thread_unload_delay
+             (parse ("thread_unload_delay_secs = " ^ value ^ "\n"))
+         with
+         | Error e -> contains e "thread_unload_delay_secs"
+         | Ok () -> false)
+       [ "-1"; "1.5"; "\"60\"" ]
+     && Result.is_ok
+          (Surface.validate_thread_unload_delay
+             (parse "thread_unload_delay_secs = 60\n"))
+     && Result.is_ok (Surface.validate_thread_unload_delay (parse "")));
 
   check "forced_chatgpt_workspace_id_accepts_string_list"
     (Surface.forced_chatgpt_workspaces
@@ -1922,10 +2001,15 @@ let () =
         && contains e "comma-separated strings are not supported"
     | Ok _ -> false);
   check "amazon_bedrock_auth_command_must_not_be_empty"
-    (Result.is_error
-       (Surface.validate_bedrock_auth_command
-          (parse
-             "[model_providers.amazon-bedrock.auth]\ncommand = ''\n")));
+    (match
+       Surface.validate_bedrock_auth_command
+         (parse "[model_providers.amazon-bedrock.auth]\ncommand = '   '\n")
+     with
+     | Error e ->
+         e
+         = "model_providers.amazon-bedrock: provider auth.command must \
+            not be empty"
+     | Ok () -> false);
 
   check "gcp_provider_accepts_partial_endpoint_and_auth_overrides"
     (let config =
@@ -1945,10 +2029,26 @@ let () =
      | None -> false);
 
   check "gcp_provider_rejects_relative_credential_file"
-    (Result.is_error
-       (Surface.validate_gcp_credential_file
-          (parse
-             "[model_providers.gcp.auth]\ncredential_file = 'creds.json'\n")))
+    (List.for_all
+       (fun credential_file ->
+         match
+           Ty.decode
+             (parse
+                (Printf.sprintf
+                   "[model_providers.gcp]\ncredential_file = '%s'\n"
+                   credential_file))
+         with
+         | Error e ->
+             contains e.Ty.message
+               "model_providers.gcp: provider credential_file must be an \
+                absolute path"
+         | Ok _ -> false)
+       [ ""; "adc.json"; "../adc.json" ]
+     && Result.is_ok
+          (Ty.decode
+             (parse
+                "[model_providers.gcp]\n\
+                 credential_file = '/home/alice/adc.json'\n")))
 
 (* ---------- ema / header helper / provider / path / permission ---------- *)
 
@@ -2410,11 +2510,40 @@ let () =
              | _ -> false)
      | _ -> false);
   check "required_provider_definitions_are_validated_without_local_defaults"
-    (Result.is_error (Surface.validate_required_provider (parse ""))
-    && Result.is_ok
-         (Surface.validate_required_provider
-            (parse "base_url = 'https://example.com'\n")));
-  
+    (let required_local =
+       "model_provider = 'gateway'\n\
+        [model_providers.gateway]\nname = 'Managed gateway'\n\
+        base_url = 'https://gateway.example.test/v1'\n\
+        requires_openai_auth = true\n\
+        [model_providers.gateway.http_headers]\nX-Managed = 'yes'\n"
+     in
+     (* the local definition itself is valid; it cannot repair an
+        invalid required (requirements) definition *)
+     Result.is_ok (Ty.decode (parse required_local))
+     && List.for_all
+          (fun (invalid, needle) ->
+            match
+              Req.compose_requirements ~hostname:None
+                [
+                  {
+                    Req.source = Req.Unknown;
+                    contents = invalid;
+                    base_dir = None;
+                  };
+                ]
+            with
+            | Error e -> contains (Req.composition_error_to_string e) needle
+            | Ok _ -> false)
+          [
+            ( "[model_providers.gateway]\n\
+               base_url = 'https://example.test'\n",
+              "provider name must not be empty" );
+            ( "[model_providers.openai]\nname = 'Reserved'\n",
+              "reserved built-in provider" );
+            ( "[model_providers.gateway]\nname = 'Gateway'\n\
+               [model_providers.gateway.aws]\nregion = 'us-east-1'\n",
+              "provider aws is only supported" );
+          ]);
   check "composition_applies_each_layers_base_and_home_to_policy"
     (let module Fs = Codex_config.Codex_config_filesystem_constraints in
      let first =

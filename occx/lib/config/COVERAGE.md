@@ -5487,3 +5487,85 @@ surfaces); root consumption of some surfaces stays cli/root; the
 weakest remaining pin by body ratio is the async
 policy-fetch credential replacement test, whose decision semantics
 are pinned through the injected config-server surface.
+
+## Completeness deepening round 10 (2026-12-24)
+
+Registry recheck against upstream 52baeae (scripted): 637/637
+upstream test fns matched by name in pins, plus the 3 test_case-only
+registrations = 640/640 (upstream 147, requirements 160, loader 92,
+misc 135, cloud 59, model-provider 47); remaining unregistered 0,
+blocked 0, duplicates 0.
+
+45 shallow pins deepened to upstream assertion semantics, targeted
+at pins whose input/expected values were invented rather than the
+upstream literals: requirements 10 (plugin MCP command matcher exact
+executable/args + plugins source, network_proxy/experimental_network
+canonical equality + dual-spelling IPv6 agreement + duplicate-alias
+rejection both forms, single prefix rule full raw+expanded shape,
+empty allowlist clearing both tables with exact surviving deny,
+network/filesystem reserved-profile full error text, filesystem
+deny_read exact list + source, apps tool approval with absent
+enabled/analytics fields, plugin MCP identities + source, matcher
+identity unknown-field naming), misc 15 (extension headers scoped
+to extension with iab ignored + combined=extension, malformed
+header entries all four upstream forms, required provider
+definitions validated without local defaults x3, bedrock auth
+whitespace command exact error, webmcp non-booleans x3, storage
+unknown misspellings x2 + relative/non-path x4, thread unload delay
+-1/1.5/"60", gcp relative credential_file x3 at the upstream path,
+custom provider aws exact error, hook onFailure deny for command +
+mcp_tool, skills later-path/later-name exact demo rules, chord
+stroke exact inputs x2), upstream 8 (invalid managed config exact
+contents, packaged status_line_provider strict line, mitm
+misspelled matchers in both config and requirements, omitted tool
+exposure serialization + round-trip x8, remote stdio foreign cwd
+full tuple + environment, tools web_search=false full ToolsToml
+defaults, profile-v2 legacy profiles effective model, stdio cwd
+full defaults), loader 5 (cloud hook requirements exact
+matcher/handler/timeout/statusMessage + enterprise source, cloud
+bundle never + can_set exact ConstraintError + source, strict cloud
+layer exact fragment identity + message, disabled-layer shell
+policy upstream contents with enabled-layer contrast, getter
+latest across clones with managed fragment + default), cloud 3
+(cache identity replacement exact req_2 fragment, dropping loader
+both starts-from-cache arms, valid cache zero requests + latest),
+model-provider 4 (merge custom provider preserving builtins,
+bedrock mantle header both providers with names, azure/example
+deserialize + serialization round-trip).
+
+Production fixes from the deepened pins:
+- BrowserUseRequirementsToml has no deny_unknown_fields upstream:
+  unknown subtables (browser_use.iab) are now ignored by validation,
+  is_empty, and merge_unset normalization instead of rejected or
+  retained; RequestHeaderToml entries are deny-unknown-fields
+  (typo key rejected).
+- decode_requirements validates composed model_providers
+  (validate_model_providers semantics): reserved built-in IDs
+  (openai override / ollama / lmstudio), aws only on
+  amazon-bedrock(-runtime), non-empty provider name, gcp
+  credential_file absolute.  Per-layer fragments still decode
+  without providers, so incomplete fragments merge first.
+- validate_permissions_requirements rejects unknown fields under a
+  profile's network.mitm (version/hooks/actions only) and under
+  mitm hooks (schemes/ports/host/methods/path_prefixes/query/
+  headers/body/action only), matching NetworkMitmTomlUnchecked /
+  NetworkMitmHookToml deny_unknown_fields in requirements too.
+- MCP identity unknown-field errors name the field
+  (unknown field `unknown`); bedrock auth command error is the
+  upstream "model_providers.amazon-bedrock: provider auth.command
+  must not be empty".
+
+ococ overlap registration (registration only, no linking): the
+deepened surfaces (browser-use extension headers, required provider
+validation, mitm matcher fields, cloud hook requirements) have no
+ococ counterpart beyond the topic-only overlaps registered in
+rounds 7-9; no verified-code reuse was available this round.
+
+Build + tests green (TMPDIR in workspace, dune build -j 2, separate
+build dir): config_test 241, upstream 147 (146 consistent / 1
+drift / 0 blocked), requirements 160/160, loader 92/92, misc
+135/135, cloud 59/59, model-provider 47/47.  Remaining: 0
+unregistered, 0 blocked.  Long tail, honestly: async transport /
+OAuth session manager / production-loader timing stay with their
+owning tracks (decision semantics pinned through injected
+surfaces); root consumption of some surfaces stays cli/root.
