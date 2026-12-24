@@ -6,7 +6,7 @@
    codex_provider_surface_semantics with the literals,
    numeric constants and callee chain transcribed from
    the upstream body at baseline 52baeae (semantic
-   deepening pass, 2026-12-24). *)
+   deepening pass, 2026-12-24).    round 13: function bodies delegate to the login/workspace/oauth root semantics module instead of the generic engine. *)
 
 (* login/src/auth/account_grant.rs: struct AccountOAuthGrant *)
 type account_o_auth_grant = {
@@ -101,7 +101,7 @@ type saved_account_workspace_loader = { saved_account_workspace_loader_call : st
 
 (* login/src/auth/manager/saved_accounts.rs: fn source_auth *)
 let source_auth  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager/saved_accounts.rs" ~name:"source_auth" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_login_workspace_oauth_root_semantics.source_auth_json ()
 
 (* login/src/auth/manager/saved_accounts.rs: fn safe_to_auto_logout *)
 let safe_to_auto_logout  () =
@@ -130,7 +130,7 @@ type workspace_routing_resolver = { workspace_routing_resolver_call : string -> 
 
 (* login/src/auth/manager/workspace_routing.rs: fn set_workspace_routing_resolver *)
 let set_workspace_routing_resolver ~resolver:resolver () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager/workspace_routing.rs" ~name:"set_workspace_routing_resolver" ~params:[("resolver", resolver)] ~literals:[] ~numbers:[] ~calls:["set"; "is_ok"]
+  Codex_provider_login_workspace_oauth_root_semantics.set_workspace_routing_resolver_json ~resolver
 
 (* login/src/auth/manager/workspace_switching.rs: fn managed_account_session_id *)
 let managed_account_session_id  () =
@@ -138,15 +138,15 @@ let managed_account_session_id  () =
 
 (* login/src/auth/manager/workspace_switching.rs: fn switch_workspace *)
 let switch_workspace ~session_id:session_id ~workspace_id:workspace_id () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager/workspace_switching.rs" ~name:"switch_workspace" ~params:[("session_id", session_id); ("workspace_id", workspace_id)] ~literals:["Authentication is unavailable"; "Authentication is missing a user identity"; "Only the active managed account session can be switched"; "Authentication changed during workspace switching"] ~numbers:[] ~calls:["validate_workspace_switch"; "auth"; "acquire"; "map_err"; "auth_cached"; "other"; "current_auth_json"; "ok_or_else"; "as_ref"; "as_deref"; "filter"; "is_empty"]
+  Codex_provider_login_workspace_oauth_root_semantics.switch_workspace_json ~session_id ~workspace_id
 
 (* login/src/auth/manager/workspace_switching.rs: fn rollback_workspace_switch *)
 let rollback_workspace_switch ~switched:switched () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/manager/workspace_switching.rs" ~name:"rollback_workspace_switch" ~params:[("switched", switched)] ~literals:["Account credentials changed"; "Missing selected credentials"; "Missing previous workspace"; "Missing selected user"] ~numbers:[] ~calls:["acquire"; "map_err"; "has_external_auth"; "load_account_grant"; "as_ref"; "new"; "ok_or_else"; "other"; "and_then"; "as_deref"; "exchange_workspace_token"; "replace_if_current"]
+  Codex_provider_login_workspace_oauth_root_semantics.rollback_workspace_switch_json ~switched
 
 (* login/src/auth/storage.rs: fn as_record *)
 let as_record  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage.rs" ~name:"as_record" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_login_workspace_oauth_root_semantics.as_record_json ()
 
 (* login/src/auth/storage.rs: struct AgentIdentityAuthRecord *)
 type agent_identity_auth_record = {
@@ -162,7 +162,7 @@ type agent_identity_auth_record = {
 
 (* login/src/auth/storage.rs: fn from_agent_identity_jwt *)
 let from_agent_identity_jwt ~jwt:jwt () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage.rs" ~name:"from_agent_identity_jwt" ~params:[("jwt", jwt)] ~literals:["failed to decode agent identity JWT"] ~numbers:[] ~calls:["decode_agent_identity_jwt"; "map_err"; "with_context"; "into"]
+  Codex_provider_login_workspace_oauth_root_semantics.from_agent_identity_jwt_json ~jwt
 
 (* login/src/auth/storage_commit.rs: struct SavedAccountPolicy *)
 type saved_account_policy = {
@@ -172,11 +172,11 @@ type saved_account_policy = {
 
 (* login/src/auth/storage_commit.rs: fn set_enabled *)
 let set_enabled ~enabled:enabled () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth/storage_commit.rs" ~name:"set_enabled" ~params:[("enabled", enabled)] ~literals:[] ~numbers:[] ~calls:["write"; "unwrap_or_else"]
+  Codex_provider_login_workspace_oauth_root_semantics.set_enabled_json ~enabled
 
 (* login/src/auth_env_telemetry.rs: fn to_otel_metadata *)
 let to_otel_metadata  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/auth_env_telemetry.rs" ~name:"to_otel_metadata" ~params:[] ~literals:[] ~numbers:[] ~calls:["clone"]
+  Codex_provider_login_workspace_oauth_root_semantics.to_otel_metadata_json ()
 
 (* login/src/oauth/authorization.rs: struct AuthorizationRequest *)
 type authorization_request = {
@@ -239,11 +239,11 @@ type device_authorization_error =
 
 (* login/src/oauth/device.rs: fn authorize_device *)
 let authorize_device ~factory:factory ~options:options ~present:present () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth/device.rs" ~name:"authorize_device" ~params:[("factory", factory); ("options", options); ("present", present)] ~literals:["Invalid device authorization URL"; "Invalid OAuth token URL"; "resource"; "Device authorization request failed"; "device verification URL"; "Device authorization failed"] ~numbers:[] ~calls:["new"; "to_owned"; "set_device_authorization_url"; "map_err"; "other"; "set_token_uri"; "new_without_redirects_or_request_logging"; "clone"; "network_policy"; "acquire"; "permit_for"; "device_authorization_url"]
+  Codex_provider_login_workspace_oauth_root_semantics.authorize_device_json ~factory ~options ~present
 
 (* login/src/oauth/diagnostics.rs: fn redact_error_url *)
 let redact_error_url ~err:err () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth/diagnostics.rs" ~name:"redact_error_url" ~params:[("err", err)] ~literals:[] ~numbers:[] ~calls:["url_mut"; "redact_sensitive_url_parts"]
+  Codex_provider_login_workspace_oauth_root_semantics.redact_error_url_json ~err
 
 (* login/src/oauth/error.rs: enum OAuthError *)
 type o_auth_error =
@@ -267,15 +267,15 @@ type o_auth_session_manager = {
 
 (* login/src/oauth_session.rs: fn begin_request *)
 let begin_request  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session.rs" ~name:"begin_request" ~params:[] ~literals:[] ~numbers:[] ~calls:["new"; "clone"]
+  Codex_provider_login_workspace_oauth_root_semantics.begin_request_json ()
 
 (* login/src/oauth_session.rs: fn resolve_access_token *)
 let resolve_access_token  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session.rs" ~name:"resolve_access_token" ~params:[] ~literals:[] ~numbers:[] ~calls:["resolve_with_browser"]
+  Codex_provider_login_workspace_oauth_root_semantics.resolve_access_token_json ()
 
 (* login/src/oauth_session.rs: fn refresh_access_token *)
 let refresh_access_token ~rejected_access_token:rejected_access_token () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session.rs" ~name:"refresh_access_token" ~params:[("rejected_access_token", rejected_access_token)] ~literals:[] ~numbers:[] ~calls:["resolve_with_browser"; "to_owned"]
+  Codex_provider_login_workspace_oauth_root_semantics.refresh_access_token_json ~rejected_access_token
 
 (* login/src/oauth_session_login.rs: struct OAuthLoginAttempt *)
 type o_auth_login_attempt = {
@@ -305,15 +305,15 @@ type o_auth_login_control = {
 
 (* login/src/oauth_session_login.rs: fn for_runtime *)
 let for_runtime ~runtime:runtime () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_login.rs" ~name:"for_runtime" ~params:[("runtime", runtime)] ~literals:[] ~numbers:[] ~calls:["for_host"; "http_client_factory"]
+  Codex_provider_login_workspace_oauth_root_semantics.for_runtime_json ~runtime
 
 (* login/src/oauth_session_login.rs: fn subscribe_oauth_session_status *)
 let subscribe_oauth_session_status ~runtime:runtime () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_login.rs" ~name:"subscribe_oauth_session_status" ~params:[("runtime", runtime)] ~literals:[] ~numbers:[] ~calls:["for_runtime"; "subscribe"]
+  Codex_provider_login_workspace_oauth_root_semantics.subscribe_oauth_session_status_json ~runtime
 
 (* login/src/oauth_session_login.rs: fn try_start_login *)
 let try_start_login  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_login.rs" ~name:"try_start_login" ~params:[] ~literals:[] ~numbers:[] ~calls:["try_lock_login"; "credential_id"]
+  Codex_provider_login_workspace_oauth_root_semantics.try_start_login_json ()
 
 (* login/src/oauth_session_login.rs: fn start_login_if_missing *)
 let start_login_if_missing  () =
@@ -333,19 +333,19 @@ let shares_credentials_with ~config:config () =
 
 (* login/src/oauth_session_login.rs: fn snapshot_status *)
 let snapshot_status  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_login.rs" ~name:"snapshot_status" ~params:[] ~literals:[] ~numbers:[] ~calls:["send_if_modified"; "as_ref"; "is_some_and"; "send"; "clone"]
+  Codex_provider_login_workspace_oauth_root_semantics.snapshot_status_json ()
 
 (* login/src/oauth_session_login.rs: fn login_with_browser *)
 let login_with_browser ~cancel:cancel ~open_browser:open_browser () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_login.rs" ~name:"login_with_browser" ~params:[("cancel", cancel); ("open_browser", open_browser)] ~literals:[] ~numbers:[] ~calls:["try_start_login"; "login_with_method"; "fn"]
+  Codex_provider_login_workspace_oauth_root_semantics.login_with_browser_json ~cancel ~open_browser
 
 (* login/src/oauth_session_login.rs: fn login_with_device_code *)
 let login_with_device_code ~cancel:cancel ~present:present () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_login.rs" ~name:"login_with_device_code" ~params:[("cancel", cancel); ("present", present)] ~literals:[] ~numbers:[] ~calls:["try_start_login"; "login_with_device_code"]
+  Codex_provider_login_workspace_oauth_root_semantics.login_with_device_code_json ~cancel ~present
 
 (* login/src/oauth_session_login.rs: fn replace_login *)
 let replace_login ~validate:validate () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_login.rs" ~name:"replace_login" ~params:[("validate", validate)] ~literals:["No replacement OAuth grant"; "Saved OAuth grant changed during sign-in"] ~numbers:["1"; "0"] ~calls:["default"; "new"; "clone"; "channel"; "try_clone"; "load_token_async"; "validate"; "load_token"; "ok_or_else"; "other"; "lock_cached_token"; "lock_credentials"]
+  Codex_provider_login_workspace_oauth_root_semantics.replace_login_json ~validate
 
 (* login/src/oauth_session_request.rs: struct OAuthRequestCredentials *)
 type o_auth_request_credentials = {
@@ -361,7 +361,7 @@ type o_auth_session_binding = {
 
 (* login/src/oauth_session_request.rs: fn resolve_bound_access_token *)
 let resolve_bound_access_token  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/oauth_session_request.rs" ~name:"resolve_bound_access_token" ~params:[] ~literals:[] ~numbers:[] ~calls:["resolve_credentials_with_browser"]
+  Codex_provider_login_workspace_oauth_root_semantics.resolve_bound_access_token_json ()
 
 (* login/src/outbound_proxy.rs: struct AuthRouteConfig *)
 type auth_route_config = {
@@ -396,11 +396,11 @@ let application_network_policy  () =
 
 (* login/src/server.rs: fn block_until_done_with_callback_result *)
 let block_until_done_with_callback_result  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/server.rs" ~name:"block_until_done_with_callback_result" ~params:[] ~literals:["login server thread panicked: {err:?}"] ~numbers:[] ~calls:["map_err"; "other"]
+  Codex_provider_login_workspace_oauth_root_semantics.block_until_done_with_callback_result_json ()
 
 (* login/src/server.rs: fn cancel_handle *)
 let cancel_handle  () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/server.rs" ~name:"cancel_handle" ~params:[] ~literals:[] ~numbers:[] ~calls:["clone"]
+  Codex_provider_login_workspace_oauth_root_semantics.cancel_handle_json ()
 
 (* login/src/server.rs: struct ShutdownHandle *)
 type shutdown_handle = {
@@ -411,7 +411,7 @@ type shutdown_handle = {
 
 (* login/src/server.rs: fn persist_tokens_async *)
 let persist_tokens_async ~opts:opts ~api_key:api_key ~exchanged:exchanged () =
-  Codex_provider_surface_semantics.apply ~crate:"login" ~file:"login/src/server.rs" ~name:"persist_tokens_async" ~params:[("opts", opts); ("api_key", api_key); ("exchanged", exchanged)] ~literals:["Missing workspace in the new login"; "This login cannot be added to the saved accounts"; "chatgpt_account_id"; "persist task failed: {e}"] ~numbers:[] ~calls:["clone"; "as_ref"; "map"; "parse_chatgpt_jwt_claims"; "map_err"; "as_deref"; "ok_or_else"; "other"; "is_none"; "new"; "load"; "current"]
+  Codex_provider_login_workspace_oauth_root_semantics.persist_tokens_async_json ~opts ~api_key ~exchanged
 
 (* login/src/token_data.rs: struct AccountOAuthProvenance *)
 type account_o_auth_provenance = {
@@ -439,7 +439,7 @@ let parse_chatgpt_account_user_id ~jwt:jwt ~account_id:account_id () =
 
 (* model-provider/src/amazon_bedrock/catalog.rs: fn static_model_catalog *)
 let static_model_catalog  () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/amazon_bedrock/catalog.rs" ~name:"static_model_catalog" ~params:[] ~literals:["GPT-6.3 Astra"; "GPT-6.2 Sol"; "GPT-6.2 Astra"; "GPT-6.1 Terra"; "GPT-6.1 Sol"; "GPT-6-Astra"; "GPT-6 Sol"; "GPT-6 Luna"; "GPT-5.6 Sol"; "GPT-5.6 Terra"; "GPT-5.6 Luna"; "GPT-5.5"] ~numbers:["6.3"; "0"; "6.2"; "1"; "2"; "6.1"; "3"; "4"] ~calls:["bedrock_model"; "bundled_openai_model"; "gpt_5_bedrock_model"; "normalize_bundled_bedrock_catalog"]
+  Codex_provider_login_workspace_oauth_root_semantics.static_model_catalog_json ()
 
 (* model-provider/src/amazon_bedrock/credential_export.rs: struct AwsCredentialExport *)
 type aws_credential_export = {
@@ -461,7 +461,7 @@ type amazon_bedrock_model_provider = {
 
 (* model-provider/src/amazon_bedrock/region.rs: fn resolve_amazon_bedrock_region *)
 let resolve_amazon_bedrock_region ~provider_info:provider_info ~auth_manager:auth_manager () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/amazon_bedrock/region.rs" ~name:"resolve_amazon_bedrock_region" ~params:[("provider_info", provider_info); ("auth_manager", auth_manager)] ~literals:[] ~numbers:[] ~calls:["new"; "managed_auth"; "clone"; "with_network_policy"; "network_policy"; "for_current_account"; "resolve_region"; "auth_source"; "as_ref"]
+  Codex_provider_login_workspace_oauth_root_semantics.resolve_amazon_bedrock_region_json ~provider_info ~auth_manager
 
 (* model-provider/src/auth.rs: struct ProviderAuthContext *)
 type provider_auth_context = {
@@ -596,7 +596,7 @@ type open_ai_models_endpoint = {
 
 (* model-provider/src/models_endpoint.rs: fn with_runtime_auth *)
 let with_runtime_auth ~runtime_auth:runtime_auth () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/models_endpoint.rs" ~name:"with_runtime_auth" ~params:[("runtime_auth", runtime_auth)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_login_workspace_oauth_root_semantics.with_runtime_auth_json ~runtime_auth
 
 (* model-provider/src/provider.rs: type ProviderAccountResult *)
 type provider_account_result = Codex_json.t
@@ -617,7 +617,7 @@ let create_model_provider_with_runtime ~provider_info:provider_info ~auth_manage
 
 (* model-provider/src/provider.rs: fn runtime_model_provider *)
 let runtime_model_provider ~info:info ~credentials:credentials ~runtime:runtime () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/provider.rs" ~name:"runtime_model_provider" ~params:[("info", info); ("credentials", credentials); ("runtime", runtime)] ~literals:[] ~numbers:[] ~calls:["new"; "clone"]
+  Codex_provider_login_workspace_oauth_root_semantics.runtime_model_provider_json ~info ~credentials ~runtime
 
 (* model-provider/src/request_setup.rs: fn resolve_request_auth *)
 let resolve_request_auth ~info:info ~manager:manager ~runtime:runtime ~scope:scope ~destination:destination () =
@@ -646,15 +646,15 @@ let http_transport ~endpoint:endpoint () =
 
 (* model-provider/src/runtime_auth.rs: fn select_runtime_auth *)
 let select_runtime_auth ~manager:manager ~headers:headers () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/runtime_auth.rs" ~name:"select_runtime_auth" ~params:[("manager", manager); ("headers", headers)] ~literals:[] ~numbers:[] ~calls:["resource_selection"; "map_err"; "auth_with_selection"]
+  Codex_provider_login_workspace_oauth_root_semantics.select_runtime_auth_json ~manager ~headers
 
 (* model-provider/src/runtime_auth.rs: fn select_runtime_auth_for *)
 let select_runtime_auth_for ~binding:binding ~auth:auth ~headers:headers () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/runtime_auth.rs" ~name:"select_runtime_auth_for" ~params:[("binding", binding); ("auth", auth); ("headers", headers)] ~literals:[] ~numbers:[] ~calls:["resource_selection"; "map_err"; "auth_for"]
+  Codex_provider_login_workspace_oauth_root_semantics.select_runtime_auth_for_json ~binding ~auth ~headers
 
 (* model-provider/src/runtime_auth.rs: fn select_runtime_auth_for_source *)
 let select_runtime_auth_for_source ~manager:manager ~source_generation:source_generation ~headers:headers () =
-  Codex_provider_surface_semantics.apply ~crate:"model-provider" ~file:"model-provider/src/runtime_auth.rs" ~name:"select_runtime_auth_for_source" ~params:[("manager", manager); ("source_generation", source_generation); ("headers", headers)] ~literals:[] ~numbers:[] ~calls:["clone"; "resource_selection"; "finish_runtime_selection"; "auth_for_source"; "map_err"]
+  Codex_provider_login_workspace_oauth_root_semantics.select_runtime_auth_for_source_json ~manager ~source_generation ~headers
 
 (* model-provider/src/shared_state.rs: struct ModelProviderSharedState *)
 type model_provider_shared_state = {
@@ -799,19 +799,19 @@ type model_catalog_settings = {
 
 (* models-manager/src/manager.rs: fn new_with_cache *)
 let new_with_cache ~cache:cache ~endpoint_client:endpoint_client ~auth_manager:auth_manager () =
-  Codex_provider_surface_semantics.apply ~crate:"models-manager" ~file:"models-manager/src/manager.rs" ~name:"new_with_cache" ~params:[("cache", cache); ("endpoint_client", endpoint_client); ("auth_manager", auth_manager)] ~literals:[] ~numbers:[] ~calls:["with_settings"; "with_cache"]
+  Codex_provider_login_workspace_oauth_root_semantics.new_with_cache_json ~cache ~endpoint_client ~auth_manager
 
 (* models-manager/src/manager.rs: fn with_settings *)
 let with_settings ~settings:settings ~endpoint_client:endpoint_client ~auth_manager:auth_manager () =
-  Codex_provider_surface_semantics.apply ~crate:"models-manager" ~file:"models-manager/src/manager.rs" ~name:"with_settings" ~params:[("settings", settings); ("endpoint_client", endpoint_client); ("auth_manager", auth_manager)] ~literals:[] ~numbers:[] ~calls:["new"; "bundled"; "now"; "client_version_to_whole"; "identity"; "to_vec"]
+  Codex_provider_login_workspace_oauth_root_semantics.with_settings_json ~settings ~endpoint_client ~auth_manager
 
 (* models-manager/src/manager.rs: fn with_provider_catalog *)
 let with_provider_catalog  () =
-  Codex_provider_surface_semantics.apply ~crate:"models-manager" ~file:"models-manager/src/manager.rs" ~name:"with_provider_catalog" ~params:[] ~literals:[] ~numbers:[] ~calls:["new"; "get_mut"; "clear"]
+  Codex_provider_login_workspace_oauth_root_semantics.with_provider_catalog_json ()
 
 (* models-manager/src/originator.rs: fn from_originator *)
 let from_originator ~originator:originator () =
-  Codex_provider_surface_semantics.apply ~crate:"models-manager" ~file:"models-manager/src/originator.rs" ~name:"from_originator" ~params:[("originator", originator)] ~literals:["codex_work_cca"; "codex_work_web"; "codex_work_desktop"; "codex_work_mobile"; "chatgpt_cca"; "orbit_cca"; "orbit_cca_web"; "orbit_cca_desktop"; "orbit_cca_mobile"] ~numbers:[] ~calls:[]
+  Codex_provider_login_workspace_oauth_root_semantics.from_originator_json ~originator
 
 let codex_provider_surface_login_registry = [
   ("login", "login/src/auth/account_grant.rs", "struct", "AccountOAuthGrant", "account_o_auth_grant");

@@ -6482,6 +6482,418 @@ let () =
          in
          J.get_string "disposition" sse = Some "closed"));
 
+  check "login workspace switch and rollback semantics"
+    (let module T = P.Codex_provider_login_workspace_oauth_root_semantics in
+     let snapshot =
+       J.obj
+         [ ( "tokens",
+             J.obj
+               [ ("access_token", J.str "old-access");
+                 ("refresh_token", J.str "refresh");
+                 ("login_owner_id", J.str "session-1");
+                 ("account_id", J.str "ws-old");
+                 ( "id_token",
+                   J.obj
+                     [ ("chatgpt_user_id", J.str "user-1");
+                       ("email", J.str "u@example.com") ] ) ] );
+           ("last_refresh", J.str "2026-12-24T00:00:00Z") ]
+     in
+     let state =
+       J.obj
+         [ ("self", J.obj [ ("snapshot", snapshot) ]);
+           ("value", J.str "session-1") ]
+     in
+     let switched =
+       T.switch_workspace_json ~session_id:state
+         ~workspace_id:(J.str "ws-new")
+     in
+     J.get_bool "ok" switched = Some true
+     && (match J.get "selected" switched with
+         | Some selected -> (
+             match J.get "tokens" selected with
+             | Some tokens ->
+                 J.get_string "account_id" tokens = Some "ws-new"
+                 && J.get_bool "access_token_present" tokens = Some true
+                 && J.get "access_token" tokens = None
+             | None -> false)
+         | None -> false)
+     && (match J.get "accounts" switched with
+         | Some (J.Arr [ account ]) ->
+             J.get_string "id" account = Some "session-1"
+             && J.get_string "workspace_id" account = Some "ws-new"
+         | _ -> false)
+     && (let same =
+           T.switch_workspace_json ~session_id:state
+             ~workspace_id:(J.str "ws-old")
+         in
+         J.get_bool "exchanged" same = Some false)
+     && (let denied =
+           T.switch_workspace_json ~session_id:state
+             ~workspace_id:(J.str "  ")
+         in
+         match J.get "error" denied with
+         | Some e ->
+             J.get_string "kind" e = Some "InvalidInput"
+             && J.get_string "message" e
+                = Some "accountId must not be empty"
+         | None -> false)
+     && (let rolled =
+           T.rollback_workspace_switch_json
+             ~switched:
+               (J.obj
+                  [ ( "selected",
+                      J.obj
+                        [ ( "tokens",
+                            J.obj
+                              [ ("account_id", J.str "ws-new");
+                                ( "id_token",
+                                  J.obj
+                                    [ ("chatgpt_user_id", J.str "user-1") ]
+                                ) ] ) ] );
+                    ( "previous",
+                      J.obj
+                        [ ( "tokens",
+                            J.obj [ ("account_id", J.str "ws-old") ] ) ] ) ])
+         in
+         J.get_bool "ok" rolled = Some true
+         && J.get_string "restored_workspace" rolled = Some "ws-old")
+     && T.codex_provider_login_workspace_oauth_root_registry_count = 35);
+  check "device oauth session replace and persist semantics"
+    (let module T = P.Codex_provider_login_workspace_oauth_root_semantics in
+     let device =
+       T.authorize_device_json ~factory:(J.obj [])
+         ~options:
+           (J.obj
+              [ ("device_url", J.str "https://auth.example/device");
+                ("token_url", J.str "https://auth.example/token");
+                ("client_id", J.str "client");
+                ("scopes", J.arr [ J.str "openid" ]);
+                ("resource", J.str "https://api.example");
+                ( "authorization",
+                  J.obj
+                    [ ("user_code", J.str "ABCD-1234");
+                      ( "verification_uri",
+                        J.str "https://auth.example/activate" ) ] );
+                ("poll", J.obj [ ("server_error", J.str "expired_token") ]) ])
+         ~present:(J.obj [])
+     in
+     (match J.get "error" device with
+      | Some e -> (
+          J.get_string "kind" e = Some "TimedOut"
+          &&
+          match J.get "device_error" e with
+          | Some d -> J.get_string "variant" d = Some "Expired"
+          | None -> false)
+      | None -> false)
+     && (let redacted =
+           T.redact_error_url_json
+             ~err:
+               (J.obj
+                  [ ( "url",
+                      J.str
+                        "https://user:pass@auth.example/cb?code=secret&next=/home#frag" )
+                  ])
+         in
+         J.get_string "url" redacted
+         = Some "https://auth.example/cb?code=%3Credacted%3E&next=%2Fhome")
+     && (let replaced =
+           T.replace_login_json
+             ~validate:
+               (J.obj
+                  [ ( "previous",
+                      J.obj [ ("authorization_id", J.str "auth-1") ] );
+                    ( "current",
+                      J.obj [ ("authorization_id", J.str "auth-1") ] );
+                    ("result", J.str "done") ])
+         in
+         J.get_bool "ok" replaced = Some true
+         && J.get_string "published_status" replaced = Some "Succeeded")
+     && (let changed =
+           T.replace_login_json
+             ~validate:
+               (J.obj
+                  [ ( "previous",
+                      J.obj [ ("authorization_id", J.str "auth-1") ] );
+                    ( "current",
+                      J.obj [ ("authorization_id", J.str "auth-2") ] ) ])
+         in
+         match J.get "error" changed with
+         | Some e ->
+             J.get_string "message" e
+             = Some "Saved OAuth grant changed during sign-in"
+         | None -> false));
+  check "bedrock catalog runtime auth and models manager semantics"
+    (let module T = P.Codex_provider_login_workspace_oauth_root_semantics in
+     let catalog = T.static_model_catalog_json () in
+     (match J.get "models" catalog with
+      | Some (J.Arr models) ->
+          List.length models = 12
+          && J.get_string "slug" (List.hd models)
+             = Some "openai.gpt-6.3-astra"
+          && J.get_bool "use_responses_lite" (List.hd models) = Some false
+          && (let last = List.nth models 11 in
+              J.get_string "slug" last = Some "openai.gpt-5.5"
+              && J.get_int "context_window" last = Some 272000)
+          && (let astra = List.nth models 5 in
+              match J.get "service_tiers" astra with
+              | Some (J.Arr [ tier ]) ->
+                  J.get_string "id" tier = Some "ultrafast"
+              | _ -> false)
+      | _ -> false)
+     && (let selected =
+           T.select_runtime_auth_json ~manager:(J.obj [])
+             ~headers:
+               (J.obj
+                  [ ("headers", J.obj [ ("openai-organization", J.str "org-1") ]) ])
+         in
+         J.get_bool "ok" selected = Some true
+         &&
+         match J.get "selection" selected with
+         | Some s -> J.get_string "organization_id" s = Some "org-1"
+         | None -> false)
+     && (let invalid =
+           T.select_runtime_auth_for_source_json ~manager:(J.obj [])
+             ~source_generation:(J.int 7)
+             ~headers:
+               (J.obj
+                  [ ("headers", J.obj [ ("openai-project", J.int 3) ]) ])
+         in
+         match J.get "error" invalid with
+         | Some e ->
+             J.get_string "variant" e = Some "InvalidResourceSelection"
+             && J.get_string "field" e = Some "openai-project"
+         | None -> false)
+     && (let manager =
+           T.new_with_cache_json ~cache:(J.obj [])
+             ~endpoint_client:
+               (J.obj [ ("identity", J.str "endpoint-1") ])
+             ~auth_manager:J.Null
+         in
+         match J.get "remote_models" manager with
+         | Some remote -> (
+             match J.get "entry" remote with
+             | Some entry ->
+                 J.get_string "identity" entry = Some "endpoint-1"
+                 && (match J.get "models" entry with
+                     | Some (J.Arr models) -> List.length models > 0
+                     | _ -> false)
+             | None -> false)
+         | None -> false)
+     && (let originator =
+           T.from_originator_json ~originator:(J.str "orbit_cca_mobile")
+         in
+         J.get_string "variant" originator = Some "OrbitMobile")
+     && T.from_originator_json ~originator:(J.str "unknown") = J.Null);
+  check "secrets spiffe agent identity and stdin semantics"
+    (let module T =
+       P.Codex_provider_backend_identity_realtime_protocol_root_semantics
+     in
+     let manager =
+       T.new_with_keyring_store_and_namespace_json
+         ~codex_home:(J.str "/tmp/codex-home") ~backend_kind:(J.str "local")
+         ~keyring_store:(J.obj []) ~namespace:(J.str "GatewayOAuth")
+     in
+     (match J.get "backend" manager with
+      | Some backend ->
+          J.get_string "namespace_file" backend = Some "gateway_oauth.age"
+          && (match J.get_string "keyring_account" backend with
+              | Some account ->
+                  String.length account > 8
+                  && String.sub account (String.length account - 14) 14
+                     = "|gateway-oauth"
+              | None -> false)
+      | None -> false)
+     && (let env =
+           T.from_chatgpt_base_url_json
+             ~chatgpt_base_url:(J.str "https://chatgpt-staging.com/backend-api")
+         in
+         match J.get "value" env with
+         | Some v -> J.get_string "variant" v = Some "Staging"
+         | None -> false)
+     && (let jwks =
+           T.fetch_agent_identity_jwks_json ~client:(J.obj [])
+             ~agent_identity_jwt_base_url:
+               (J.obj
+                  [ ("value", J.str "https://chatgpt.com/backend-api");
+                    ( "response",
+                      J.obj
+                        [ ("status", J.int 503);
+                          ("body", J.str "{}") ] ) ])
+         in
+         J.get_string "error" jwks
+         = Some "agent identity JWKS endpoint returned an error")
+     && T.codex_provider_backend_identity_realtime_protocol_root_registry_count
+        = 37);
+  check "backend builders thread usage and frameless session semantics"
+    (let module T =
+       P.Codex_provider_backend_identity_realtime_protocol_root_semantics
+     in
+     let client =
+       T.with_user_agent_json
+         ~ua:
+           (J.obj
+              [ ("value", J.str "codex/1.0");
+                ( "self",
+                  J.obj [ ("base_url", J.str "https://chatgpt.com") ] ) ])
+     in
+     J.get_string "user_agent" client = Some "codex/1.0"
+     && (let bad =
+           T.with_user_agent_json ~ua:(J.str "bad\x01agent")
+         in
+         J.get "user_agent" bad = Some J.Null)
+     && (let usage =
+           T.get_thread_usage_json
+             ~thread_id:
+               (J.obj
+                  [ ("value", J.str "thread-2");
+                    ( "threads",
+                      J.arr
+                        [ J.obj [ ("thread_id", J.str "thread-1") ];
+                          J.obj
+                            [ ("thread_id", J.str "thread-2");
+                              ("tokens", J.int 42) ] ] ) ])
+         in
+         match J.get "value" usage with
+         | Some row -> J.get_int "tokens" row = Some 42
+         | None -> false)
+     && (let missing =
+           T.get_thread_usage_json ~thread_id:(J.str "thread-9")
+         in
+         J.get_string "error" missing
+         = Some "thread usage response omitted requested thread")
+     && (let telemetry =
+           T.codex_api_auth_header_telemetry_json
+             ~auth:
+               (J.obj
+                  [ ( "headers",
+                      J.arr
+                        [ J.arr [ J.str "Authorization"; J.str "Bearer x" ] ]
+                    ) ])
+         in
+         match J.get "value" telemetry with
+         | Some v ->
+             J.get_bool "attached" v = Some true
+             && J.get_string "name" v = Some "authorization"
+         | None -> false)
+     && (let message =
+           T.delegation_context_append_message_json
+             ~delegation_item_id:(J.str "item-1") ~text:(J.str "hello")
+             ~channel:(J.str "commentary")
+         in
+         J.get_string "type" message = Some "delegation.context.append"
+         && J.get_string "channel" message = Some "commentary")
+     && (let session =
+           T.session_json_json ~model:(J.str "gpt-realtime")
+             ~instructions:(J.str "be brief")
+             ~initial_items:
+               (J.arr
+                  [ J.obj
+                      [ ("role", J.str "assistant");
+                        ("text", J.str "hi") ] ])
+             ~delegation_ack_filler:(J.bool true)
+         in
+         J.get_string "model" session = Some "gpt-realtime"
+         &&
+         match J.get "initial_items" session with
+         | Some (J.Arr [ item ]) -> (
+             match J.get "content" item with
+             | Some (J.Arr [ content ]) ->
+                 J.get_string "type" content = Some "output_text"
+             | _ -> false)
+         | _ -> false)
+     && (let update =
+           T.session_update_session_json ~instructions:(J.str "go")
+         in
+         J.get_string "type" update = Some "quicksilver"
+         && J.get "id" update = None));
+  check "realtime parsers engine timing cyber and github oidc semantics"
+    (let module T =
+       P.Codex_provider_backend_identity_realtime_protocol_root_semantics
+     in
+     let v1 =
+       T.parse_realtime_event_v1_json
+         ~payload:
+           (J.str
+              "{\"type\":\"conversation.output_audio.delta\",\"delta\":\"AA==\",\"sample_rate\":24000,\"channels\":\"bad\",\"num_channels\":1}")
+     in
+     v1 = J.Null
+     && (let v2 =
+           T.parse_realtime_event_v2_json
+             ~payload:
+               (J.str
+                  "{\"type\":\"response.output_audio.delta\",\"delta\":\"AA==\"}")
+         in
+         J.get_string "variant" v2 = Some "AudioOut"
+         && J.get_int "sample_rate" v2 = Some 24000
+         && J.get_int "num_channels" v2 = Some 1)
+     && (let frameless =
+           T.parse_frameless_bidi_event_json
+             ~payload:
+               (J.str
+                  "{\"type\":\"turn.done\",\"turn\":{\"role\":\"assistant\",\"transcript\":\"done\"}}")
+         in
+         J.get_string "variant" frameless = Some "OutputTranscriptDone"
+         && J.get_string "text" frameless = Some "done")
+     && (let payload =
+           T.parse_realtime_payload_json ~payload:(J.str "not json")
+             ~parser_name:(J.str "realtime v2")
+         in
+         J.get_string "debug" payload
+         = Some "failed to parse realtime v2 event")
+     && (let tracker =
+           J.obj
+             [ ( "tracker",
+                 J.obj
+                   [ ("response_count", J.int 1);
+                     ("completed_count", J.int 1);
+                     ( "completed",
+                       J.obj
+                         [ ("response_id", J.str "resp-1");
+                           ("timing", J.obj [ ("ttft_ms", J.int 5) ]) ] );
+                     ("pre_visible_count", J.int 2);
+                     ( "pre_visible",
+                       J.obj
+                         [ ("response_id", J.str "resp-1");
+                           ("timing", J.obj []) ] ) ] );
+               ("value", J.str "resp-1") ]
+         in
+         let taken = T.take_for_response_json ~response_id:tracker in
+         J.get_string "response_id" taken = Some "resp-1"
+         && J.get "pre_visible" taken = Some J.Null)
+     && (let poll =
+           T.poll_timeout_json
+             ~idle_timeout:
+               (J.obj
+                  [ ("duration_ms", J.int 300000);
+                    ( "pending",
+                      J.obj
+                        [ ("deadline_ms", J.int 1000);
+                          ("now_ms", J.int 400) ] ) ])
+         in
+         J.get_int "duration_ms" poll = Some 600)
+     && (let oidc =
+           T.from_stdin_json
+             ~request_url:
+               (J.obj
+                  [ ( "value",
+                      J.str
+                        "https://token.actions.githubusercontent.com/x?audience=old&foo=bar" );
+                    ("reads", J.arr [ J.str "abc.def\n" ]) ])
+             ~audience:(J.str "codex")
+         in
+         J.get_bool "ok" oidc = Some true
+         && J.get_string "request_url" oidc
+            = Some
+                "https://token.actions.githubusercontent.com/x?foo=bar&audience=codex")
+     && (let bad =
+           T.from_stdin_json
+             ~request_url:(J.str "http://example.com/x?audience=old")
+             ~audience:(J.str "codex")
+         in
+         J.get_string "error" bad
+         = Some
+             "GitHub OIDC request URL must be HTTPS without user info or fragment"));
+
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;

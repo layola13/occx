@@ -6,7 +6,7 @@
    codex_provider_surface_semantics with the literals,
    numeric constants and callee chain transcribed from
    the upstream body at baseline 52baeae (semantic
-   deepening pass, 2026-12-24). *)
+   deepening pass, 2026-12-24).    round 13: remaining function bodies delegate to the backend/identity/realtime-protocol root semantics module instead of the generic engine. *)
 
 (* backend-client/src/client.rs: fn from_base_url *)
 let from_base_url ~base_url:base_url () =
@@ -286,11 +286,11 @@ type secrets_manager = {
 
 (* secrets/src/lib.rs: fn new_with_keyring_store *)
 let new_with_keyring_store ~codex_home:codex_home ~backend_kind:backend_kind ~keyring_store:keyring_store () =
-  Codex_provider_surface_semantics.apply ~crate:"secrets" ~file:"secrets/src/lib.rs" ~name:"new_with_keyring_store" ~params:[("codex_home", codex_home); ("backend_kind", backend_kind); ("keyring_store", keyring_store)] ~literals:[] ~numbers:[] ~calls:["new"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.new_with_keyring_store_json ~codex_home ~backend_kind ~keyring_store
 
 (* secrets/src/lib.rs: fn new_with_keyring_store_and_namespace *)
 let new_with_keyring_store_and_namespace ~codex_home:codex_home ~backend_kind:backend_kind ~keyring_store:keyring_store ~namespace:namespace () =
-  Codex_provider_surface_semantics.apply ~crate:"secrets" ~file:"secrets/src/lib.rs" ~name:"new_with_keyring_store_and_namespace" ~params:[("codex_home", codex_home); ("backend_kind", backend_kind); ("keyring_store", keyring_store); ("namespace", namespace)] ~literals:[] ~numbers:[] ~calls:["new"; "new_with_namespace"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.new_with_keyring_store_and_namespace_json ~codex_home ~backend_kind ~keyring_store ~namespace
 
 (* secrets/src/sanitizer.rs: fn redact_command_history *)
 let redact_command_history ~text:text () =
@@ -386,7 +386,7 @@ type spiffe_workload_api = {
 
 (* workload-identity/src/spiffe.rs: fn fetch_assertion *)
 let fetch_assertion  () =
-  Codex_provider_surface_semantics.apply ~crate:"workload-identity" ~file:"workload-identity/src/spiffe.rs" ~name:"fetch_assertion" ~params:[] ~literals:["workload.spiffe.io"; "true"; "/SpiffeWorkloadAPI/FetchJWTSVID"] ~numbers:[] ~calls:["timeout"; "connect"; "map_err"; "new"; "ready"; "clone"; "as_ref"; "map"; "unwrap_or_default"; "metadata_mut"; "insert"; "from_static"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.fetch_assertion_json ()
 
 (* agent-identity/src/lib.rs: enum ChatGptEnvironment *)
 type chat_gpt_environment =
@@ -395,7 +395,7 @@ type chat_gpt_environment =
 
 (* agent-identity/src/lib.rs: fn from_chatgpt_base_url *)
 let from_chatgpt_base_url ~chatgpt_base_url:chatgpt_base_url () =
-  Codex_provider_surface_semantics.apply ~crate:"agent-identity" ~file:"agent-identity/src/lib.rs" ~name:"from_chatgpt_base_url" ~params:[("chatgpt_base_url", chatgpt_base_url)] ~literals:["chatgpt_base_url"; "/backend-api"; "/codex"; "/backend-api/codex"; "Agent Identity only supports production and staging ChatGPT environments"; "chatgpt-staging.com"; ".chatgpt-staging.com"] ~numbers:["443"] ~calls:["validate_endpoint_url"; "map_err"; "host_str"; "unwrap_or_default"; "is_allowed_chatgpt_host"; "port_or_known_default"; "query"; "is_none"; "path"; "trim_end_matches"; "ends_with"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.from_chatgpt_base_url_json ~chatgpt_base_url
 
 (* agent-identity/src/lib.rs: struct GeneratedAgentKeyMaterial *)
 type generated_agent_key_material = {
@@ -427,19 +427,19 @@ type agent_identity_registration_http_error = {
 
 (* agent-identity/src/lib.rs: fn fetch_agent_identity_jwks *)
 let fetch_agent_identity_jwks ~client:client ~agent_identity_jwt_base_url:agent_identity_jwt_base_url () =
-  Codex_provider_surface_semantics.apply ~crate:"agent-identity" ~file:"agent-identity/src/lib.rs" ~name:"fetch_agent_identity_jwks" ~params:[("client", client); ("agent_identity_jwt_base_url", agent_identity_jwt_base_url)] ~literals:["failed to request agent identity JWKS"; "agent identity JWKS endpoint returned an error"; "failed to decode agent identity JWKS"] ~numbers:[] ~calls:["get"; "agent_identity_jwks_url"; "timeout"; "send"; "context"; "error_for_status"; "json"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.fetch_agent_identity_jwks_json ~client ~agent_identity_jwt_base_url
 
 (* agent-identity/src/lib.rs: fn public_key_ssh_from_private_key_pkcs8_base64 *)
 let public_key_ssh_from_private_key_pkcs8_base64 ~private_key_pkcs8_base64:private_key_pkcs8_base64 () =
-  Codex_provider_surface_semantics.apply ~crate:"agent-identity" ~file:"agent-identity/src/lib.rs" ~name:"public_key_ssh_from_private_key_pkcs8_base64" ~params:[("private_key_pkcs8_base64", private_key_pkcs8_base64)] ~literals:[] ~numbers:[] ~calls:["signing_key_from_private_key_pkcs8_base64"; "encode_ssh_ed25519_public_key"; "verifying_key"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.public_key_ssh_from_private_key_pkcs8_base64_json ~private_key_pkcs8_base64
 
 (* agent-identity/src/lib.rs: fn verifying_key_from_private_key_pkcs8_base64 *)
 let verifying_key_from_private_key_pkcs8_base64 ~private_key_pkcs8_base64:private_key_pkcs8_base64 () =
-  Codex_provider_surface_semantics.apply ~crate:"agent-identity" ~file:"agent-identity/src/lib.rs" ~name:"verifying_key_from_private_key_pkcs8_base64" ~params:[("private_key_pkcs8_base64", private_key_pkcs8_base64)] ~literals:[] ~numbers:[] ~calls:["signing_key_from_private_key_pkcs8_base64"; "verifying_key"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.verifying_key_from_private_key_pkcs8_base64_json ~private_key_pkcs8_base64
 
 (* agent-identity/src/lib.rs: fn curve25519_secret_key_from_private_key_pkcs8_base64 *)
 let curve25519_secret_key_from_private_key_pkcs8_base64 ~private_key_pkcs8_base64:private_key_pkcs8_base64 () =
-  Codex_provider_surface_semantics.apply ~crate:"agent-identity" ~file:"agent-identity/src/lib.rs" ~name:"curve25519_secret_key_from_private_key_pkcs8_base64" ~params:[("private_key_pkcs8_base64", private_key_pkcs8_base64)] ~literals:[] ~numbers:[] ~calls:["signing_key_from_private_key_pkcs8_base64"; "curve25519_secret_key_from_signing_key"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.curve25519_secret_key_from_private_key_pkcs8_base64_json ~private_key_pkcs8_base64
 
 (* responses-api-proxy/src/auth.rs: trait SubjectTokenSource *)
 let subject_token_source_methods = [ "subject_token" ]
@@ -479,7 +479,7 @@ type exchange_dump = {
 
 (* responses-api-proxy/src/dump.rs: fn tee_response_body *)
 let tee_response_body ~status:status ~headers:headers ~response_body:response_body () =
-  Codex_provider_surface_semantics.apply ~crate:"responses-api-proxy" ~file:"responses-api-proxy/src/dump.rs" ~name:"tee_response_body" ~params:[("status", status); ("headers", headers); ("response_body", response_body)] ~literals:[] ~numbers:[] ~calls:["iter"; "map"; "collect"; "new"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.tee_response_body_json ~status ~headers ~response_body
 
 (* responses-api-proxy/src/dump.rs: struct ResponseBodyDump *)
 type response_body_dump = {
@@ -493,11 +493,11 @@ type response_body_dump = {
 
 (* responses-api-proxy/src/read_api_key.rs: fn read_auth_header_from_stdin *)
 let read_auth_header_from_stdin  () =
-  Codex_provider_surface_semantics.apply ~crate:"responses-api-proxy" ~file:"responses-api-proxy/src/read_api_key.rs" ~name:"read_auth_header_from_stdin" ~params:[] ~literals:[] ~numbers:[] ~calls:["read_api_key_with"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.read_auth_header_from_stdin_json ()
 
 (* responses-api-proxy/src/read_api_key.rs: fn read_from_stdin *)
 let read_from_stdin ~buffer:buffer () =
-  Codex_provider_surface_semantics.apply ~crate:"responses-api-proxy" ~file:"responses-api-proxy/src/read_api_key.rs" ~name:"read_from_stdin" ~params:[("buffer", buffer)] ~literals:[] ~numbers:[] ~calls:["stdin"; "read_from_stdin"; "mlock"; "read"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.read_from_stdin_json ~buffer
 
 let codex_provider_surface_backend_registry = [
   ("backend-client", "backend-client/src/client.rs", "fn", "from_base_url", "from_base_url");

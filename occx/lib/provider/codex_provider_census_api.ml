@@ -7,23 +7,23 @@
    lists, and functions delegate to
    codex_provider_surface_semantics with the literals,
    numeric constants and callee chain transcribed from the
-   upstream body (semantic deepening pass, 2026-12-24). *)
+   upstream body (semantic deepening pass, 2026-12-24).    round 13: function bodies delegate to the backend/identity/realtime-protocol root semantics module instead of the generic engine. *)
 
 (* backend-client/src/client.rs: fn with_chatgpt_account_id *)
 let with_chatgpt_account_id ~account_id:account_id () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client.rs" ~name:"with_chatgpt_account_id" ~params:[("account_id", account_id)] ~literals:[] ~numbers:[] ~calls:["into"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.with_chatgpt_account_id_json ~account_id
 
 (* backend-client/src/client.rs: fn with_fedramp_routing_header *)
 let with_fedramp_routing_header  () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client.rs" ~name:"with_fedramp_routing_header" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.with_fedramp_routing_header_json ()
 
 (* backend-client/src/client.rs: fn with_path_style *)
 let with_path_style ~style:style () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client.rs" ~name:"with_path_style" ~params:[("style", style)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.with_path_style_json ~style
 
 (* backend-client/src/client.rs: fn with_user_agent *)
 let with_user_agent ~ua:ua () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client.rs" ~name:"with_user_agent" ~params:[("ua", ua)] ~literals:[] ~numbers:[] ~calls:["from_str"; "into"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.with_user_agent_json ~ua
 
 (* backend-client/src/client/analytics.rs: enum AnalyticsResponse *)
 type analytics_response =
@@ -54,7 +54,7 @@ let task_credits_make ~value () = value
 
 (* backend-client/src/client/thread_usage.rs: fn get_thread_usage *)
 let get_thread_usage ~thread_id:thread_id () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/thread_usage.rs" ~name:"get_thread_usage" ~params:[("thread_id", thread_id)] ~literals:["thread usage response omitted requested thread"] ~numbers:[] ~calls:["get_threads_usage"; "into_iter"; "find"; "ok_or_else"; "from"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.get_thread_usage_json ~thread_id
 
 (* backend-client/src/types.rs: struct CodexUserSettingsResponse *)
 type codex_user_settings_response = {
@@ -64,7 +64,7 @@ let codex_user_settings_response_make ~commit_attribution_enabled () = Codex_jso
 
 (* backend-client/src/types.rs: fn is_government_workspace *)
 let is_government_workspace  () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/types.rs" ~name:"is_government_workspace" ~params:[] ~literals:["https://gov.chatgpt.com"] ~numbers:[] ~calls:["as_deref"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.is_government_workspace_json ()
 
 (* codex-api/src/auth.rs: struct AuthHeaderTelemetry *)
 type auth_header_telemetry = {
@@ -79,7 +79,7 @@ type auth_provider = { auth_provider_call : string -> Codex_json.t -> Codex_json
 
 (* codex-api/src/auth.rs: fn auth_header_telemetry *)
 let codex_api_auth_header_telemetry ~auth:auth () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/auth.rs" ~name:"auth_header_telemetry" ~params:[("auth", auth)] ~literals:[] ~numbers:[] ~calls:["auth_header_telemetry"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.codex_api_auth_header_telemetry_json ~auth
 
 (* codex-api/src/common.rs: struct MemorySummarizeInput *)
 type memory_summarize_input = {
@@ -194,7 +194,7 @@ let text_format_type_variants = ["JsonSchema"]
 
 (* codex-api/src/common.rs: fn as_raw_value *)
 let as_raw_value  () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/common.rs" ~name:"as_raw_value" ~params:[] ~literals:[] ~numbers:["0"] ~calls:[]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.as_raw_value_json ()
 
 (* codex-api/src/common.rs: fn response_create_client_metadata *)
 let response_create_client_metadata ~client_metadata:client_metadata ~trace:trace () =
@@ -218,23 +218,23 @@ let models_client_make ~session () = Codex_json.Obj [("session", session)]
 
 (* codex-api/src/endpoint/realtime_websocket/methods.rs: fn with_auth *)
 let with_auth ~auth:auth () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods.rs" ~name:"with_auth" ~params:[("auth", auth)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.with_auth_json ~auth
 
 (* codex-api/src/endpoint/realtime_websocket/methods_frameless_bidi.rs: fn delegation_context_append_message *)
 let delegation_context_append_message ~delegation_item_id:delegation_item_id ~text:text ~channel:channel () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods_frameless_bidi.rs" ~name:"delegation_context_append_message" ~params:[("delegation_item_id", delegation_item_id); ("text", text); ("channel", channel)] ~literals:[] ~numbers:[] ~calls:["input_text_content"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.delegation_context_append_message_json ~delegation_item_id ~text ~channel
 
 (* codex-api/src/endpoint/realtime_websocket/methods_frameless_bidi.rs: fn session_context_append_message *)
 let session_context_append_message ~text:text ~channel:channel () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods_frameless_bidi.rs" ~name:"session_context_append_message" ~params:[("text", text); ("channel", channel)] ~literals:[] ~numbers:[] ~calls:["input_text_content"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.session_context_append_message_json ~text ~channel
 
 (* codex-api/src/endpoint/realtime_websocket/methods_frameless_bidi.rs: fn session_json *)
 let session_json ~model:model ~instructions:instructions ~initial_items:initial_items ~delegation_ack_filler:delegation_ack_filler () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods_frameless_bidi.rs" ~name:"session_json" ~params:[("model", model); ("instructions", instructions); ("initial_items", initial_items); ("delegation_ack_filler", delegation_ack_filler)] ~literals:["instructions"; "delegation"; "type"; "client"; "model"; "ack_filler"; "initial_items"; "input_text"; "output_text"; "message"; "role"; "content"] ~numbers:[] ~calls:["is_empty"; "into_iter"; "map"; "collect"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.session_json_json ~model ~instructions ~initial_items ~delegation_ack_filler
 
 (* codex-api/src/endpoint/realtime_websocket/methods_v1.rs: fn session_update_session *)
 let session_update_session ~instructions:instructions () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/methods_v1.rs" ~name:"session_update_session" ~params:[("instructions", instructions)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.session_update_session_json ~instructions
 
 (* codex-api/src/endpoint/realtime_websocket/protocol.rs: enum AudioFormatType *)
 type audio_format_type =
@@ -436,35 +436,35 @@ let turn_detection_type_variants = ["ServerVad"]
 
 (* codex-api/src/endpoint/realtime_websocket/protocol_common.rs: fn parse_realtime_payload *)
 let parse_realtime_payload ~payload:payload ~parser_name:parser_name () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/protocol_common.rs" ~name:"parse_realtime_payload" ~params:[("payload", payload); ("parser_name", parser_name)] ~literals:["failed to parse {parser_name} event"; "type"; "received {parser_name} event without type field"] ~numbers:[] ~calls:["from_str"; "get"; "and_then"; "to_string"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.parse_realtime_payload_json ~payload ~parser_name
 
 (* codex-api/src/endpoint/realtime_websocket/protocol_common.rs: fn parse_session_updated_event *)
 let parse_session_updated_event ~parsed:parsed () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/protocol_common.rs" ~name:"parse_session_updated_event" ~params:[("parsed", parsed)] ~literals:["session"; "id"; "instructions"] ~numbers:[] ~calls:["get"; "and_then"; "map"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.parse_session_updated_event_json ~parsed
 
 (* codex-api/src/endpoint/realtime_websocket/protocol_common.rs: fn parse_transcript_delta_event *)
 let parse_transcript_delta_event ~parsed:parsed ~field:field () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/protocol_common.rs" ~name:"parse_transcript_delta_event" ~params:[("parsed", parsed); ("field", field)] ~literals:[] ~numbers:[] ~calls:["get"; "and_then"; "map"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.parse_transcript_delta_event_json ~parsed ~field
 
 (* codex-api/src/endpoint/realtime_websocket/protocol_common.rs: fn parse_transcript_done_event *)
 let parse_transcript_done_event ~parsed:parsed ~field:field () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/protocol_common.rs" ~name:"parse_transcript_done_event" ~params:[("parsed", parsed); ("field", field)] ~literals:[] ~numbers:[] ~calls:["get"; "and_then"; "map"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.parse_transcript_done_event_json ~parsed ~field
 
 (* codex-api/src/endpoint/realtime_websocket/protocol_frameless_bidi.rs: fn parse_frameless_bidi_event *)
 let parse_frameless_bidi_event ~payload:payload () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/protocol_frameless_bidi.rs" ~name:"parse_frameless_bidi_event" ~params:[("payload", payload)] ~literals:["frameless bidi"; "session.started"; "session.updated"; "output_audio.delta"; "input_transcript.added"; "output_transcript.added"; "turn.done"; "delegation.created"; "error"; "received unsupported frameless bidi event type"] ~numbers:[] ~calls:["let"; "parse_realtime_payload"; "as_str"; "parse_session_updated_event"; "parse_output_audio_delta"; "parse_transcript_item"; "map"; "parse_turn_done"; "parse_delegation_created"; "parse_error_event"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.parse_frameless_bidi_event_json ~payload
 
 (* codex-api/src/endpoint/realtime_websocket/protocol_v1.rs: fn parse_realtime_event_v1 *)
 let parse_realtime_event_v1 ~payload:payload () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/protocol_v1.rs" ~name:"parse_realtime_event_v1" ~params:[("payload", payload)] ~literals:["realtime v1"; "session.updated"; "conversation.output_audio.delta"; "delta"; "data"; "sample_rate"; "channels"; "num_channels"; "samples_per_channel"; "conversation.input_transcript.delta"; "conversation.item.input_audio_transcription.delta"; "conversation.input_transcript.turn_marked"] ~numbers:[] ~calls:["let"; "parse_realtime_payload"; "as_str"; "parse_session_updated_event"; "get"; "and_then"; "or_else"; "map"; "try_from"; "ok"; "parse_transcript_delta_event"; "parse_transcript_done_event"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.parse_realtime_event_v1_json ~payload
 
 (* codex-api/src/endpoint/realtime_websocket/protocol_v2.rs: fn parse_realtime_event_v2 *)
 let parse_realtime_event_v2 ~payload:payload () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/realtime_websocket/protocol_v2.rs" ~name:"parse_realtime_event_v2" ~params:[("payload", payload)] ~literals:["realtime v2"; "session.updated"; "response.output_audio.delta"; "response.audio.delta"; "conversation.item.input_audio_transcription.delta"; "delta"; "conversation.item.input_audio_transcription.completed"; "transcript"; "response.output_text.delta"; "response.output_audio_transcript.delta"; "response.output_text.done"; "text"] ~numbers:[] ~calls:["let"; "parse_realtime_payload"; "as_str"; "parse_session_updated_event"; "parse_output_audio_delta_event"; "parse_transcript_delta_event"; "map"; "parse_transcript_done_event"; "get"; "and_then"; "cloned"; "parse_conversation_item_done_event"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.parse_realtime_event_v2_json ~payload
 
 (* codex-api/src/endpoint/responses.rs: fn stream_request *)
 let stream_request ~request:request ~options:options () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/endpoint/responses.rs" ~name:"stream_request" ~params:[("request", request); ("options", options)] ~literals:[] ~numbers:[] ~calls:["stream_request_with_observer"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.stream_request_json ~request ~options
 
 (* codex-api/src/engine_timing.rs: struct ResponseEngineTimingTracker *)
 type response_engine_timing_tracker = {
@@ -478,15 +478,15 @@ let response_engine_timing_tracker_make ~response_count ~completed_count ~comple
 
 (* codex-api/src/engine_timing.rs: fn record_response *)
 let record_response  () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/engine_timing.rs" ~name:"record_response" ~params:[] ~literals:[] ~numbers:["1"] ~calls:[]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.record_response_json ()
 
 (* codex-api/src/engine_timing.rs: fn record_timing *)
 let record_timing ~timing:timing () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/engine_timing.rs" ~name:"record_timing" ~params:[("timing", timing)] ~literals:[] ~numbers:["1"] ~calls:["clone"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.record_timing_json ~timing
 
 (* codex-api/src/engine_timing.rs: fn take_for_response *)
 let take_for_response ~response_id:response_id () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/engine_timing.rs" ~name:"take_for_response" ~params:[("response_id", response_id)] ~literals:[] ~numbers:["1"] ~calls:["take"; "filter"; "is_none"; "to_owned"; "map"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.take_for_response_json ~response_id
 
 (* codex-api/src/error.rs: const STRONG_SESSION_REQUIRED *)
 let strong_session_required = "daybreak_red_strong_session_required"
@@ -515,7 +515,7 @@ let search_query_make ~q ~ption ~recency ~domains () = Codex_json.Obj [("q", q);
 
 (* codex-api/src/sse/cyber_refusal.rs: fn poll_timeout *)
 let poll_timeout ~idle_timeout:idle_timeout () =
-  Codex_provider_surface_semantics.apply ~crate:"codex-api" ~file:"codex-api/src/sse/cyber_refusal.rs" ~name:"poll_timeout" ~params:[("idle_timeout", idle_timeout)] ~literals:[] ~numbers:[] ~calls:["min"; "saturating_duration_since"; "now"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.poll_timeout_json ~idle_timeout
 
 (* codex-api/src/sse/responses.rs: struct ResponsesStreamEvent *)
 type responses_stream_event = {
@@ -802,7 +802,7 @@ let token_request_timeout = "responses-api-proxy/TOKEN_REQUEST_TIMEOUT"
 
 (* responses-api-proxy/src/github_oidc.rs: fn from_stdin *)
 let from_stdin ~request_url:request_url ~audience:audience () =
-  Codex_provider_surface_semantics.apply ~crate:"responses-api-proxy" ~file:"responses-api-proxy/src/github_oidc.rs" ~name:"from_stdin" ~params:[("request_url", request_url); ("audience", audience)] ~literals:["invalid GitHub OIDC request URL"; "https"; "GitHub OIDC request URL must be HTTPS without user info or fragment"; "audience"] ~numbers:[] ~calls:["parse"; "map_err"; "scheme"; "host_str"; "is_none"; "username"; "is_empty"; "password"; "is_some"; "fragment"; "query_pairs"; "filter"]
+  Codex_provider_backend_identity_realtime_protocol_root_semantics.from_stdin_json ~request_url ~audience
 
 let codex_provider_census_api_registry =
   [

@@ -146,7 +146,9 @@
   codex_provider_auth_manager_root_semantics
   codex_provider_auth_storage_provider_root_semantics
   codex_provider_analytics_client_root_semantics
-  codex_provider_feedback_metrics_root_semantics))
+  codex_provider_feedback_metrics_root_semantics
+  codex_provider_login_workspace_oauth_root_semantics
+  codex_provider_backend_identity_realtime_protocol_root_semantics))
 
 (executable
  (name codex_provider_selftest)

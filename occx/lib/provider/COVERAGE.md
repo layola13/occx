@@ -5030,3 +5030,109 @@ bounded_product_sku transcribed here because the analytics
 copy drops unknown SKUs where upstream maps them to "other"
 and the shallow copy sits after this module in dune order;
 nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 13: login/workspace/oauth + backend/identity/realtime-protocol root supply (2026-12-24)
+
+Semantic deepening: two new modules (semantic names, each
+<=2000 lines: codex_provider_login_workspace_oauth_root_semantics
+1,757, codex_provider_backend_identity_realtime_protocol_root_semantics
+1,589) transcribe the login / model-provider / models-manager
+and backend / secrets / workload-identity / agent-identity /
+responses-api-proxy / codex-api census root-supply shallow
+surface the generic engine only pinned in
+codex_provider_surface_login, codex_provider_surface_backend
+and codex_provider_census_api, 72 registry entries
+(35 + 11 + 26).  Login: saved-account source auth, workspace
+routing resolver OnceLock assertion, workspace switch
+(validate ladder twice around the refresh lock, snapshot /
+user / managed-session gates, same-workspace short circuit,
+exchange endpoint/body/timeout with status and claims gates,
+allowed-workspace recheck, external-auth interruption,
+conditional replace, accounts projection) and rollback
+(grant equality, missing credential/workspace/user gates,
+exchange back, reload even on replace failure), agent-identity
+as_record and JWT-to-record conversion, saved-account policy
+decision cell, auth-env telemetry projection, device
+authorization (URL gates, network-policy permits, scope/
+resource shaping, grant-error classification, user-code
+control rejection, verification-URL gate, prompt, polling
+denied/expired/basic/unknown classification), OAuth error-URL
+redaction (userinfo/fragment clear, sensitive query keys),
+OAuth session begin/resolve/refresh, gateway login control
+(for_runtime, status subscription, try_start_login lock,
+snapshot_status expiry downgrade with broadcast, browser and
+device-code login with endpoint gate, replace_login candidate
+isolation and same-authorization rotation guard), bound-token
+resolution, login server completion/cancel and token
+persistence (add-account membership gates over exchanged JWT
+claims, provenance, originator scope, AuthDotJson assembly,
+save dispatch, spawn-blocking wording), static Bedrock
+catalog (12 bundled-derived models in priority order, GPT-5.5
+context-window arm, Mantle normalization), Bedrock region
+resolution wiring, models-endpoint runtime-auth builder,
+configured runtime provider construction, runtime-auth
+selection (organization/project resource selection with
+invalid-header gate, error mapping, detached source arm),
+models-manager construction (cache settings, bundled seed,
+catalog entry, provider-catalog clearing) and originator
+classification.  Backend/identity/protocol: SecretsManager
+construction (local backend, namespace file and keyring
+account derivation), SPIFFE fetch_assertion (10s timeout,
+reconnect, metadata, FetchJWTSVID path, status-code-only
+rejection, single-SVID selection with assertion validation
+and audience/subject binding), ChatGPT environment
+classification, agent-identity JWKS fetch ladder, Ed25519
+SSH/verifying-key/Curve25519 derivation from PKCS#8, response
+dump tee with header redaction, stdin auth-header reading
+(Bearer buffer, short reads, newline/EOF, buffer-full, key
+charset) and single-read EINTR retry, backend client builders
+(account id, FedRAMP flag, path style, user-agent validity),
+single-thread usage lookup, government-workspace predicate,
+auth-header telemetry, raw-value accessor, realtime auth
+builder, frameless context-append messages and session JSON,
+v1 session-update shape, realtime payload/session/transcript
+parsing and frameless/v1/v2 event parsers with exact field
+fallbacks and u32/u16 width gates, stream_request observer
+delegation, engine-timing record/take gates, cyber poll
+timeout, GitHub OIDC from_stdin (URL gate, audience
+replacement preserving other pairs, request-auth reading).
+All 72 surface_login / surface_backend / census_api generic
+functions now delegate here instead of the generic engine;
+all three files carry zero generic-engine bodies.  Missing
+remains 0: no registry entry was removed or renamed, counts
+unchanged (35 / 11 / 26 delegations).
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider13 (provider
+selftest target, separate build dir because parallel tracks
+held the shared _build lock) passes; codex_provider_selftest
+278 checks pass (6 new login workspace switch/rollback,
+device/oauth-session/replace, bedrock catalog/runtime-auth/
+models-manager, secrets/spiffe/agent-identity/stdin, backend
+builders/thread-usage/frameless-session, realtime parsers/
+engine-timing/cyber/github-oidc checks).  Remaining shallow
+surface: 66 registered functions in the other surface/census
+files still run through the generic engine as computed plans
+(surface_plugin 33, census_media_plugin 33); struct/enum
+field types remain Codex_json.t at the JSON boundary; live
+effects (HTTP sends, socket dials, stdin reads, spawns,
+sleeps, disk writes, lock acquisition) remain decisions over
+supplied state, process-global resolver/policy/status/
+shutdown/engine-timing state is real module state unless
+supplied state overrides it, and credential values cross the
+JSON boundary by presence/shape only (exchanged and snapshot
+tokens, agent private keys, Curve25519 secrets, SPIFFE
+assertions, stdin tokens and auth headers are never echoed
+by value).  Overlap registered only: agent-identity JWT
+decoding, environment classification, JWKS URL, PKCS#8 seed
+extraction, SSH encoding and Curve25519 derivation reused
+from Codex_agent_identity, URL validation and ChatGPT host
+classification from Codex_http_client, ChatGPT JWT claims and
+state generation from Codex_auth, bundled catalog from
+Codex_models_data with Mantle normalization reused from
+Codex_provider_auth_storage_provider_root_semantics, secrets
+namespace/account derivation from Codex_secrets_local,
+extract_input_transcript from Codex_realtime, and the
+observer stream arm from
+Codex_provider_api_endpoint_realtime_root_semantics; nothing
+replaced.  ococ overlap unchanged.
