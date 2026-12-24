@@ -3227,5 +3227,9 @@ let () =
         ok)
     (Unit_test_environment_configuration_surface
      .unit_environment_configuration_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check ("unit test network surface: " ^ name) ok)
+    (Unit_test_network_surface.unit_network_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

@@ -4737,3 +4737,64 @@ unit-test surface); environment/configuration data
 is upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.  Values deliberately not
 copied, only keys, sections, env names and forms.
+
+## Completeness deepening round 18: unit-test network surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow network surface of the 447 unit
+tests (cli/src 357 + exec/src 76 + arg0/src 14),
+previously pinned by assertion arms, outcome ontology,
+failure channels, filesystem fixture, process lifecycle,
+JSON surface and environment/configuration (round 17),
+while the 424 live tests got the network surface in
+round 14 -- the unit analogue was missing.
+Independently re-extracted from upstream 52baeae bodies
+(string/comment/raw-string aware; extracted (file, name)
+set equals the assertion registry exactly, 447 cases,
+no duplicates): 216 entries in 61 cases (cli 213/58,
+exec 3/3, arg0 none; max 20), 386 cases naming no
+in-body network peer, and only 14 standing up or talking
+to a real peer -- 47 carry Url_literal entries alone.
+Wiremock peer is 4 cases against 90 live server starts:
+Server_start/Mock_given/Respond_with/Mount 4 each, equal
+in every case (mount server 3, proxy 1; 1 wiremock::
+qualified chain); Matcher 8/4 (method:GET 2, HEAD/any,
+path bundle + path:format, header:authorization +
+header:chatgpt-account-id); Template_new 10/4 (200 x5,
+407 x2; 7 bound in the version-probe table, 1 dynamic:
+response respond_with) and Response_builder 6/2
+(set_body_json 2, string/bytes/insert_header:Location/
+set_delay:secs:6); Mock_expect 1, Received_requests 2,
+Server_verify 1, Server_uri 5/4.  Raw sockets 9 cases:
+Socket_bind 9 all TcpListener 127.0.0.1:0 (bare 5, std 3,
+tokio 1), Socket_local_addr 9 same cases,
+Socket_configure 4 set_nonblocking(true), Socket_accept
+8/7 of which 4 are the error-asserted WouldBlock
+no-connect proof, Respond_once 4/2, Socket_io 5/2,
+Client_request 2; zero census TcpStream, UnixListener/
+Stream, UdpSocket, reqwest, hyper, connect/accept_async,
+mount_as_scoped, start_mock/sse_server.  Raw_http 8/4
+(responses 404 x3, 405 x2, 401; request:HEAD/GET) and
+Status_code 3/1.  Url_literal 115/57 scheme://host only
+(39 distinct; https 65, unix 14, http 12, ws 11, wss 8,
+stdio/codex 2, ftp 1; example-shaped 56, loopback 14,
+empty 11, dynamic {..} 10, .sock 7; 11 in 4 cases carry
+userinfo -- flagged, userinfo stripped, unlike live).
+Deepened in codex_cli_unit_test_network_surface
+(1,038 lines, typed kind variants, wired into
+codex_cli_selftest: 942 checks, 0 failures;
+dune build -j 2, isolated build dir +
+TMPDIR=~/workspace/.tmp-cache).  Goldens pin exact set
+equality against the assertion registry, every aggregate
+and per-area split, given/respond/mount and bind/
+local-addr identities, overlaps and detail shapes (no
+detail carries userinfo).  Remaining untranscribed cli
+surface: none known; correctness replay of the 447 stays
+with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex unit-test
+surface); network-surface data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.  Header
+values, bodies, URL paths and userinfo deliberately
+not copied, only header keys and URL hosts.
