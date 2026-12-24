@@ -79,6 +79,9 @@
   codex_ryu_float_rendering_body
   codex_crate_goldens_body
   codex_file_search_watcher_body
+  codex_file_system_effect
+  codex_cargo_bin_effect
+  codex_file_watcher_effect
   codex_utils_text_body
   codex_stream_parser_body
   codex_tcp_tunnel_uds_body
@@ -129,7 +132,7 @@
  (libraries unix threads)
  (foreign_stubs
   (language c)
-  (names codex_pty_stubs)
+  (names codex_pty_stubs codex_unix_effect_stubs)
   (flags -Wall -fPIC)))
 
 (test

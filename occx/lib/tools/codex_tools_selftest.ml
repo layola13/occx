@@ -1245,7 +1245,7 @@ let () =
          (contains log_text "elicitation-reply");
        (try Unix.kill pid Sys.sigterm with _ -> ());
        ignore (Unix.waitpid [] pid);
-       (* https is explicit host-injection failure, not a downgrade *)
+       (* https to a dead port: explicit startup error, no downgrade *)
        let https_assembly =
          Assembly.build
            {
@@ -1261,7 +1261,7 @@ let () =
        in
        check "https mcp startup error explicit"
          (match List.assoc_opt "secure" https_assembly.Assembly.startup_errors with
-          | Some message -> contains message "host injection"
+          | Some message -> message <> ""
           | None -> false);
        https_assembly.Assembly.close ())
 
@@ -1395,9 +1395,15 @@ let () =
           | Error _ -> true
           | Ok _ -> false)
    | Error _ -> check "http parse url" false);
-  check "http https unsupported scheme"
+  check "https parse url default port"
     (match Http.parse_url "https://example.com/mcp" with
-     | Error (Http.Unsupported_scheme "https") -> true
+     | Ok parsed ->
+         parsed.scheme = "https" && parsed.port = 443
+         && parsed.origin = "https://example.com:443"
+     | Error _ -> false);
+  check "http unsupported scheme"
+    (match Http.parse_url "ftp://example.com/mcp" with
+     | Error (Http.Unsupported_scheme "ftp") -> true
      | _ -> false)
 
 
@@ -5404,6 +5410,356 @@ let () =
       ("controll", "control"); ("roll", "roll");
       ("generously", "generous");
     ]
+
+
+(* ---- fix round 10: catalog env hash / fs effect /
+   cargo_bin effect / git effect / watcher effect /
+   https MCP ---- *)
+
+let temp_dir prefix =
+  let dir = Filename.temp_file prefix "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o755;
+  dir
+
+let write_text path text =
+  let oc = open_out_bin path in
+  output_string oc text;
+  close_out oc
+
+let () =
+  let module Catalog = Codex_tools.Codex_mcp_catalog_cache_body in
+  (* Rust DefaultHasher (SipHash-1-3, zero keys) over the
+     derived-Hash byte stream of Option<OsString>; vectors
+     computed by an independent implementation. *)
+  check "catalog env hash none"
+    (Catalog.env_value_hash None = 0xbd60acb658c79e45L);
+  check "catalog env hash empty"
+    (Catalog.env_value_hash (Some "") = 0x8934f5f0a51fbffaL);
+  check "catalog env hash abc"
+    (Catalog.env_value_hash (Some "abc") = 0x13b86b641a8e0bdaL);
+  check "catalog env hash hello"
+    (Catalog.env_value_hash (Some "hello world")
+     = 0x1f349f857a265d16L);
+  check "catalog env hash long"
+    (Catalog.env_value_hash (Some (String.make 40 'x'))
+     = 0x2fd99c5cf1e609fL);
+  check "siphash13 empty"
+    (Catalog.siphash13_zero_key "" = 0xd1fba762150c532cL);
+  check "siphash13 binary"
+    (Catalog.siphash13_zero_key "abc\xff" = 0xef09e0f4895a251dL)
+
+let () =
+  let module Fs = Codex_tools.Codex_file_system_effect in
+  let module Body = Codex_tools.Codex_file_system_body in
+  let root = temp_dir "occx-fs10" in
+  let nested = Filename.concat root "a/b/c" in
+  Unix.mkdir (Filename.concat root "a") 0o755;
+  Unix.mkdir (Filename.concat root "a/b") 0o755;
+  Unix.mkdir nested 0o755;
+  write_text (Filename.concat root ".git-marker") "";
+  write_text (Filename.concat (Filename.concat root "a") "Cargo.toml") "";
+  check "fs find_up nearest"
+    (Fs.find_nearest_ancestor_with_markers ~start:nested
+       ~markers:[ ".git-marker"; "Cargo.toml" ]
+       ~policy:Body.Propagate
+     = Ok (Some (Filename.concat root "a")));
+  check "fs find_up none"
+    (Fs.find_nearest_ancestor_with_markers ~start:nested
+       ~markers:[ "no-such-marker-xyz" ] ~policy:Body.Ignore
+     = Ok None);
+  check "fs find_up absolute marker invalid"
+    (match
+       Fs.find_nearest_ancestor_with_markers ~start:nested
+         ~markers:[ "/etc/passwd" ] ~policy:Body.Ignore
+     with
+     | Error e -> e.Fs.kind = "InvalidInput"
+     | Ok _ -> false);
+  check "fs is_nfs local false" (Fs.is_nfs root = Ok false);
+  let logs_path = Filename.concat root "logs/inner" in
+  let logs = Fs.local_logs_new logs_path in
+  check "local_logs initialize" (Fs.local_logs_initialize logs = Ok ());
+  check "local_logs mode 0700"
+    ((Unix.stat logs_path).Unix.st_perm land 0o777 = 0o700);
+  check "local_logs initialize idempotent"
+    (Fs.local_logs_initialize logs = Ok ());
+  Fs.local_logs_close logs;
+  let fs = Fs.local_file_system () in
+  let sandbox =
+    Body.context_from_permission_profile
+      ~permissions:Body.Exec_disabled ~cwd:root
+  in
+  let restricted =
+    Fs.accessor_new fs ~sandbox ~has_full_disk_read:false
+  in
+  let unrestricted = Fs.accessor_unrestricted fs in
+  check "accessor watch restricted none"
+    (Fs.accessor_watch_missing restricted
+       ~missing:[ Filename.concat root "nope" ] ~present:None
+     = Ok None);
+  check "accessor cache keys differ"
+    (Fs.accessor_cache_key restricted
+     <> Fs.accessor_cache_key unrestricted);
+  check "accessor read text"
+    (Fs.accessor_read_file_text unrestricted
+       (Filename.concat root ".git-marker")
+     = Ok "");
+  check "accessor metadata batch per-entry"
+    (match
+       Fs.accessor_get_metadata_batch unrestricted
+         [ root; Filename.concat root "missing-xyz" ]
+         ~follow_symlinks:true
+     with
+     | Ok [ Ok _; Error _ ] -> true
+     | _ -> false);
+  Fs.drop_file_system fs;
+  check "accessor watch dropped none"
+    (Fs.accessor_watch_missing unrestricted
+       ~missing:[ Filename.concat root "nope" ] ~present:None
+     = Ok None)
+
+let () =
+  let module Cargo = Codex_tools.Codex_cargo_bin_effect in
+  let dir = temp_dir "occx-cargo10" in
+  (match Cargo.cargo_bin "occx-nonexistent-bin-xyz" with
+   | Error e ->
+       let message = Cargo.error_message e in
+       check "cargo_bin fallback wording"
+         (contains message "assert_cmd fallback failed: Cause: "
+          && contains message "Cargo command not found: ")
+   | Ok _ -> check "cargo_bin fallback wording" false);
+  let tool = Filename.concat dir "my-tool" in
+  write_text tool "#!/bin/sh\n";
+  Unix.putenv "CARGO_BIN_EXE_my_tool" tool;
+  check "cargo_bin env underscore key"
+    (Cargo.cargo_bin "my-tool" = Ok tool);
+  Unix.putenv "CARGO_BIN_EXE_my_tool" "relative/path";
+  check "cargo_bin env relative rejected"
+    (match Cargo.cargo_bin "my-tool" with
+     | Error e ->
+         contains (Cargo.error_message e) "does not exist"
+     | Ok _ -> false);
+  Unix.putenv "CARGO_BIN_EXE_my_tool" "";
+  let script = Filename.concat dir "script.sh" in
+  check "write_executable ok"
+    (Cargo.write_executable script "#!/bin/sh\necho hi\n" = Ok ());
+  check "write_executable mode 0755"
+    ((Unix.stat script).Unix.st_perm land 0o777 = 0o755);
+  Unix.chmod script 0o751;
+  let copy = Filename.concat dir "script-copy.sh" in
+  check "copy_executable ok" (Cargo.copy_executable script copy = Ok ());
+  check "copy_executable preserves mode"
+    ((Unix.stat copy).Unix.st_perm land 0o777 = 0o751);
+  check "normalize runfile path"
+    (Cargo.normalize_runfile_path "a/./b/../c" = "a/c")
+
+let () =
+  let module Git = Codex_tools.Codex_git_process_effect in
+  let dir = temp_dir "occx-git10" in
+  check "git bad cwd none"
+    (Git.spawn_git ~cwd:"/no-such-dir-xyz" ~env:[||]
+       [ "status" ] ~timeout_secs:5 = None);
+  let scrubbed =
+    Git.scrubbed_env
+      [
+        ("OPENAI_IDENTITY_TOKEN_FILE", "/secret/path");
+        ("openai_spiffe_id", "spiffe://x");
+        ("CODEX_GUARDIAN_DECISIONS_API_KEY", "k");
+        ("OCCX_KEEP_ME", "1");
+      ]
+  in
+  check "git env scrub names"
+    (Array.mem "OCCX_KEEP_ME=1" scrubbed
+     && not
+          (Array.exists
+             (fun entry ->
+               let lower = String.lowercase_ascii entry in
+               contains lower "openai_identity_token_file="
+               || contains lower "openai_spiffe_id="
+               || contains lower
+                    "codex_guardian_decisions_api_key=")
+             scrubbed));
+  (match
+     Git.spawn_git ~cwd:dir ~env:(Git.scrubbed_env [])
+       [ "-c"; "alias.x=!kill -TERM $PPID"; "x" ] ~timeout_secs:5
+   with
+   | Some output ->
+       check "git signal status none" (output.Git.status_code = None);
+       check_eq "git signal display" "signal: 15 (SIGTERM)"
+         output.Git.status_display
+   | None -> check "git signal spawn" false);
+  let started = Unix.gettimeofday () in
+  (match
+     Git.spawn_git ~cwd:dir ~env:(Git.scrubbed_env [])
+       [ "-c"; "alias.x=!sleep 30"; "x" ] ~timeout_secs:1
+   with
+   | Some _ -> check "git timeout none" false
+   | None ->
+       (* timeout collapses to None after killing the group *)
+       check "git timeout prompt"
+         (Unix.gettimeofday () -. started < 10.0))
+
+let () =
+  let module Watcher = Codex_tools.Codex_file_watcher_effect in
+  let module WBody = Codex_tools.Codex_file_search_watcher_body in
+  let dir = temp_dir "occx-watch10" in
+  let file = Filename.concat dir "watched.txt" in
+  write_text file "one";
+  (match Watcher.new_watcher () with
+   | Error _ -> check "watcher create" false
+   | Ok watcher ->
+       let subscriber, receiver = Watcher.add_subscriber watcher in
+       let registration =
+         Watcher.register_paths watcher subscriber
+           [ { WBody.wp_path = file; wp_recursive = false } ]
+       in
+       check "watcher register succeeded" registration.Watcher.succeeded;
+       Unix.sleepf 0.05;
+       write_text file "two";
+       (match Watcher.receiver_recv_timeout receiver 3.0 with
+        | Some (Some paths) ->
+            check "watcher change event" (List.mem file paths)
+        | _ -> check "watcher change event" false);
+       let missing = Filename.concat dir "later.txt" in
+       let registration2 =
+         Watcher.register_paths watcher subscriber
+           [ { WBody.wp_path = missing; wp_recursive = false } ]
+       in
+       check "watcher missing register" registration2.Watcher.succeeded;
+       Unix.sleepf 0.05;
+       write_text missing "born";
+       let rec await_missing tries =
+         if tries = 0 then false
+         else
+           match Watcher.receiver_recv_timeout receiver 1.0 with
+           | Some (Some paths) ->
+               List.mem missing paths || await_missing (tries - 1)
+           | _ -> await_missing (tries - 1)
+       in
+       check "watcher missing created event" (await_missing 3);
+       Watcher.unregister_paths watcher registration;
+       Watcher.unregister_paths watcher registration2;
+       Watcher.remove_subscriber watcher subscriber;
+       check "watcher receiver closed"
+         (Watcher.receiver_recv_timeout receiver 0.5 = Some None);
+       Watcher.close_watcher watcher);
+  let dir2 = temp_dir "occx-missing10" in
+  let target = Filename.concat dir2 "skills" in
+  (match Watcher.watch_missing ~missing:[ target ] ~present:None with
+   | Ok (Some poll) ->
+       check "watch_missing quiet" (not (poll ()));
+       Unix.mkdir target 0o755;
+       let rec await_poll tries =
+         poll ()
+         || (tries > 0 && (Unix.sleepf 0.1; await_poll (tries - 1)))
+       in
+       check "watch_missing invalidated" (await_poll 30)
+   | _ -> check "watch_missing armed" false);
+  check "watch_missing already present rejected"
+    (Watcher.watch_missing ~missing:[ dir2 ] ~present:None = Ok None);
+  check "watch_missing empty rejected"
+    (Watcher.watch_missing ~missing:[] ~present:None = Ok None)
+
+let () =
+  let module Http = Codex_tools.Codex_mcp_http_client in
+  let dir = temp_dir "occx-https10" in
+  let cert = Filename.concat dir "cert.pem" in
+  let key = Filename.concat dir "key.pem" in
+  let port_file = Filename.concat dir "port" in
+  let server_script = Filename.concat dir "server.py" in
+  write_text server_script
+    "import ssl, json, sys\n\
+     from http.server import BaseHTTPRequestHandler, HTTPServer\n\
+     class H(BaseHTTPRequestHandler):\n\
+     \    def log_message(self, *a): pass\n\
+     \    def do_GET(self): self.send_response(405); self.end_headers()\n\
+     \    def do_DELETE(self): self.send_response(200); self.end_headers()\n\
+     \    def do_POST(self):\n\
+     \        body = self.rfile.read(int(self.headers.get('Content-Length', 0)))\n\
+     \        req = json.loads(body or b'{}')\n\
+     \        method = req.get('method', '')\n\
+     \        if 'id' not in req:\n\
+     \            self.send_response(202); self.end_headers(); return\n\
+     \        if method == 'initialize':\n\
+     \            result = {'protocolVersion': '2025-06-18', 'capabilities': {}, 'serverInfo': {'name': 'tls-mock', 'version': '1'}}\n\
+     \        elif method == 'tools/list':\n\
+     \            result = {'tools': [{'name': 'echo', 'description': 'echo', 'inputSchema': {'type': 'object'}}]}\n\
+     \        else:\n\
+     \            result = {}\n\
+     \        payload = json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': result}).encode()\n\
+     \        self.send_response(200)\n\
+     \        self.send_header('Content-Type', 'application/json')\n\
+     \        self.send_header('Content-Length', str(len(payload)))\n\
+     \        self.send_header('Mcp-Session-Id', 'tls-sess')\n\
+     \        self.end_headers()\n\
+     \        self.wfile.write(payload)\n\
+     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)\n\
+     ctx.load_cert_chain(sys.argv[1], sys.argv[2])\n\
+     srv = HTTPServer(('127.0.0.1', 0), H)\n\
+     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)\n\
+     open(sys.argv[3], 'w').write(str(srv.server_address[1]))\n\
+     srv.serve_forever()\n";
+  let openssl_rc =
+    Sys.command
+      (Printf.sprintf
+         "openssl req -x509 -newkey rsa:2048 -keyout %s -out %s \
+          -days 1 -nodes -subj /CN=localhost -addext \
+          subjectAltName=DNS:localhost,IP:127.0.0.1 2>/dev/null"
+         key cert)
+  in
+  check "https cert generated" (openssl_rc = 0);
+  let pid =
+    Unix.create_process "python3"
+      [| "python3"; server_script; cert; key; port_file |]
+      Unix.stdin Unix.stdout Unix.stderr
+  in
+  let rec await_port tries =
+    if Sys.file_exists port_file then
+      let ic = open_in port_file in
+      let text = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      int_of_string (String.trim text)
+    else if tries = 0 then 0
+    else begin
+      Unix.sleepf 0.1;
+      await_port (tries - 1)
+    end
+  in
+  let port = await_port 50 in
+  check "https mock listening" (port > 0);
+  let url = Printf.sprintf "https://127.0.0.1:%d/mcp" port in
+  Unix.putenv "CODEX_CA_CERTIFICATE" "";
+  (match Http.connect (Http.server_config ~url ()) with
+   | Ok client ->
+       check "https untrusted rejected" false;
+       Http.terminate client
+   | Error _ -> check "https untrusted rejected" true);
+  Unix.putenv "CODEX_CA_CERTIFICATE" cert;
+  (match Http.connect (Http.server_config ~url ()) with
+   | Error error ->
+       check ("https connect: " ^ Http.error_to_string error) false
+   | Ok client ->
+       check "https session" (Http.session_id client = Some "tls-sess");
+       (match Http.list_tools client () with
+        | Ok tools ->
+            check "https tools listed"
+              (contains (Json.to_string (Json.Array tools)) "\"echo\"")
+        | Error error ->
+            check ("https tools: " ^ Http.error_to_string error) false);
+       Http.terminate client);
+  Unix.putenv "CODEX_CA_CERTIFICATE"
+    (Filename.concat dir "no-such-ca.pem");
+  (match Http.connect (Http.server_config ~url ()) with
+   | Ok client ->
+       check "https bad ca rejected" false;
+       Http.terminate client
+   | Error error ->
+       check "https bad ca wording"
+         (contains (Http.error_to_string error)
+            "Failed to read CA certificate file"));
+  Unix.putenv "CODEX_CA_CERTIFICATE" "";
+  (try Unix.kill pid Sys.sigterm with _ -> ());
+  ignore (Unix.waitpid [] pid)
 
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"

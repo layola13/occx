@@ -1,5 +1,127 @@
 # T5 tools differential scan verdicts (pass 1, 2026-12-23)
 
+## Fix round 10 / pass 11 (2026-12-24, T5 tools partition only)
+
+Counts after this round: 一致 298 / 版本漂移 12 /
+真不同 52 / blocked-live 36 / total 398.  Flips
+真不同 -> 一致: 10 (8 file-watcher backend, 70
+cargo-bin/runfiles effect, 101 git spawn/kill-tree/
+timeout, 131 find-up, 133 nfs, 134 local logs lock,
+135 environment accessor, 238 fs notify effect,
+327 catalog cache identity, 393 https MCP TLS).
+No new entries.  Selftest 954 -> 1002/1002 (build
+--build-dir /tmp/occx-build-tools10).  No
+commit/push/relay.  Evidence: upstream source
+52baeae + Rust std/core hash sources (doc.rust-lang
+.org) + assert_cmd 2.1.2 (Cargo.lock pin, docs.rs)
++ live local effects (inotify, flock, statfs,
+openssl s_client against a python TLS mock MCP
+server with a generated CA).  Oracle live surfaces
+for these remain unreachable from the CLI;
+source+effect-verified, not live-probed.
+
+Fixed: (393) https MCP transport landed in
+codex_mcp_http_client.ml: transport abstraction
+(plain socket | openssl s_client subprocess),
+strict verification (-verify_return_error,
+-verify_hostname / -verify_ip for IP SANs, SNI for
+DNS names, ALPN http/1.1, TLS 1.2 floor, rustls
+cipher suites), custom CA per custom_ca.rs
+(CODEX_CA_CERTIFICATE > SSL_CERT_FILE, empty =
+unset, bundle added to system roots, upstream
+read/load error wordings before any traffic).
+Credentials travel only over the child stdin pipe;
+stderr drained for diagnostics only.  Selftest:
+untrusted self-signed rejected, custom-CA
+initialize + tools/list + session ok, unreadable
+CA wording.  Proxy CONNECT (27/239) still open.
+(327) env value hash closed: DefaultHasher =
+SipHasher13 zero keys with no integer write methods
+(core/hash/sip.rs), so derived Hash of
+Option<OsString> is disc_i64_le ++ (len_usize_le ++
+bytes)?; siphash13 copy-style reused from sandbox
+line (overlap registered in code), 6 independent
+vectors asserted; values never stored/logged.
+(8/238) new codex_file_watcher_effect.ml (792
+lines): inotify backend + reader thread, all
+routing via the transcribed watcher body (dedupe,
+fallback actual path, changed-path mapping,
+excluded roots, ref-count transitions, coalescing,
+throttle/debounce); recursive subdir watches,
+new-subtree arming; exec-server missing_watch
+transcribed too (64-path caps, ancestor watches
+armed before verification, symlink/non-local-fs
+rejection via statfs magics ext4/XFS/btrfs/tmpfs/
+overlay, mount-table invalidation, ASCII-casefold/
+non-ASCII event matching).  (131/133/134/135) new
+codex_file_system_effect.ml (~430 lines): find-up
+lexical probe order + policy + absolute-marker
+InvalidInput, is_nfs via statfs f_type, local_logs
+0700 recursive create + flock shared NB + dev/ino
+verify + retryable init, environment accessor
+(identity key, Weak-drop simulation, watch gate,
+forwarded ops incl. UTF-8 text validation and
+per-entry metadata batch).  (70) new
+codex_cargo_bin_effect.ml (~330 lines): env keys
+incl. dash->underscore, runfiles manifest parsing
+(escapes, dir fallback) + rlocation, assert_cmd
+2.1.2 fallback (target dir/deps pop, exact
+"Cause: Cargo command not found" wording -- prior
+body's "binary not found" was fabricated, bypassed),
+write_executable via /bin/sh printf child +
+chmod 0755, copy_executable via /bin/cp child +
+source mode reapplied (prior body plan "mode 0755,
+preserve nothing" was a defect, corrected in
+codex_approval_network_process_utils_body.ml).
+(101) git effect defects found and fixed: env
+scrub list was a fabricated API-key set -- now the
+real 9 non-inheritable names (shell_environment.rs,
+case-insensitive, caller overrides scrubbed too,
+reusing Codex_shell_spawn_environment); setsid ->
+setpgid process_group(0); spawn failure exit-127
+impostor -> CLOEXEC error pipe -> None; signal
+exit status_code 128+n -> None with Rust
+ExitStatus display "signal: N (SIGNAME)" (OCaml
+signal numbers mapped to OS).  New C stubs
+codex_unix_effect_stubs.c (setpgid/statfs/flock/
+inotify) registered in dune with the 3 modules.
+
+Held (evidence updated, still 真不同): root-owned
+wiring unchanged (bin/ still does not consume
+dispatch_model_call_output_json/mcp_call_meta/
+multi_agent_host/goal_thread_id/content_items,
+rechecked pass 11); proxy CONNECT/TLS/cookie
+(27/239), tree-sitter grammar not vendored
+(12/97/246/373/375/377/378), miniz byte identity
+(34/98/248/385), goals SQLite (24/240/391),
+shell snapshot (10), exec-server RPC (25),
+plugin bundle (32/245), starlark (170/171),
+git remotes/baseline (119/120/124/126),
+code-mode/V8 (19/20/281), guardian/elicitation
+(21/23), image/audio (31/241), goldens drift
+(37/39), unicode residuals (379; 381 tui),
+398 cross-partition.  Remaining main clusters
+(真不同 52): root wiring, proxy, tree-sitter,
+miniz, and the effect clusters above.
+
+Root supply list (unchanged): dispatch_model_call_
+output_json consumption; multi_agent_host +
+feature/depth gate; web_search config; mcp_call_meta;
+request_user_input exec gate; goals thread/store;
+CLI subcommands/guardian/code-mode/exec-server
+wiring; OAuth login/store + EMA exchange effect
+execution behind the verified decisions.  New
+supply: watcher/fs/cargo-bin effects and https MCP
+are callable from tools partition; root may wire
+watch_missing_fn from codex_file_watcher_effect.
+
+ococ overlap candidates: sandbox siphash13 (now
+copy-style duplicated in catalog body, registered),
+sqrequest sq_tls pure-OCaml TLS vs openssl
+subprocess transport (registered, not replaced),
+tui codex_nucleo_fold, ococ unicode_norm/
+fuzzy_accents, sandbox windows dangerous section.
+
 ## Fix round 9 / pass 10 (2026-12-24, T5 tools partition only)
 
 Counts after this round: 一致 288 / 版本漂移 12 /
@@ -1067,7 +1189,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 5 | tool search BM25 ranking | 一致 | none-known | pass10: exact bm25 2.3.2 transcription (occurrence embeddings, fxhash32 token index, corpus-occurrence idf, duplicate query terms, no positive filter; upstream HashSet tie order nondeterministic, corpus order representative); tokenizer deunicode+lowercase+UAX29 words; doctest vectors in selftest |
 | 6 | file-search nucleo scores + indices | 一致 | nucleo score tables approximated; indices exact | pass9: nucleo normalize exact crate table (DATA1/2/3 incl. generate_table DATA1-prefix defect + unreachable DATA2 tail, codex_nucleo_normalize_body) + char_class exact property definition + needle/haystack conditional folding; selftest vectors, flip
 | 7 | file-search name-bonus ranking | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 8 | file-watcher routing + fallback watches | 真不同 | backend event coalescing is OS-dependent | source+binary: known deviation "backend event coalescing is OS-dependent"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 8 | file-watcher routing + fallback watches | 一致 | backend event coalescing is OS-dependent | pass11: inotify backend in codex_file_watcher_effect.ml; routing/coalescing/throttle/debounce via transcribed body; selftest change+missing-created events |
 | 9 | fuzzy-match subsequence score | 一致 | fold tables partial (Latin/Greek/Cyrillic) | pass9: fold_char lowercase Unicode 17 delta (Garay/Tje vectors); Rust 1.99.1 Unicode version unverified, U17 working assumption recorded in delta header, flip
 | 10 | shell snapshot capture + replay | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 11 | shell literal extraction | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
@@ -1129,7 +1251,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 67 | async backoff jitter bounds | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 68 | network domain effective entries | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 69 | environment network policy wire shape | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
-| 70 | cargo-bin env + runfiles resolution | 真不同 | host-injection | pass7: cargo-bin error wording verified; env/runfiles resolution host effect open |
+| 70 | cargo-bin env + runfiles resolution | 一致 | host-injection | pass11: codex_cargo_bin_effect.ml env/runfiles/assert_cmd-2.1.2 fallback/write+copy executable; selftest wording+modes |
 | 71 | git root discovery capacity + join | 一致 | none-known | pass4: git_repo_root ancestor .git probe implemented in codex_git_process_effect, selftest real repo |
 | 72 | json-equality structural compare | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 73 | sandbox summary labels | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
@@ -1160,7 +1282,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 98 | miniz deflate byte identity | 真不同 | byte-identity | pass5: validity fixed (see 34), miniz byte identity still not claimed |
 | 99 | live effect wiring end to end | 真不同 | integrator-owned | source+binary: known deviation "integrator-owned"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 100 | git tooling error wording | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 101 | git process spawn/kill-tree/timeout | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 101 | git process spawn/kill-tree/timeout | 一致 | host-injection | pass11: real 9-name env scrub, setpgid, spawn-fail None, signal status None+display, timeout group kill; selftest |
 | 102 | git operations argv + 128 mapping | 一致 | none-known | pass4: run_git argv prefixes + 128 mapping implemented (ensure/resolve_head), selftest real repo incl. outside/unborn |
 | 103 | decode git path ansi-c gate | 一致 | none-known | pass5: decode_git_path_wired selftest (unquoted passthrough, quoted tab escape, trailing junk None, invalid UTF-8 None) |
 | 104 | git config override env encoding | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
@@ -1190,11 +1312,11 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 128 | exec permission profile serde tagging | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 129 | sandbox context wire legacy cwd rule | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
 | 130 | executor fs trait defaults | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 131 | find-up lexical probe order + policy | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 131 | find-up lexical probe order + policy | 一致 | host-injection | pass11: codex_file_system_effect.ml lexical probe order+policy+absolute-marker InvalidInput; selftest |
 | 132 | metadata batch bounds + fallback order | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 133 | nfs detection linux/macos | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
-| 134 | local logs dir deferred init lock | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
-| 135 | environment accessor key + watch gate | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 133 | nfs detection linux/macos | 一致 | host-injection | pass11: statfs f_type via C stub + is_nfs_linux; selftest local false |
+| 134 | local logs dir deferred init lock | 一致 | host-injection | pass11: 0700 recursive create, flock shared NB, dev/ino verify, retryable; selftest |
+| 135 | environment accessor key + watch gate | 一致 | none-known | pass11: accessor key/watch gate/forwarded ops in codex_file_system_effect.ml; selftest restricted+dropped |
 | 136 | ansi tab expansion + line warning | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 137 | ansi parse error panic wording | 一致 | none-known | pass7: ansi panic log wordings verified; selftest 777/777 |
 | 138 | thread context id allocation | 一致 | none-known | pass5: uuid v7 layout/timestamp bits selftest; allocation shape source-consistent |
@@ -1297,7 +1419,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 235 | marketplace host pattern compile | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 236 | git apply patterns full grammar | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 237 | effect wiring git spawn | 一致 | none-known | pass4: git spawn effect landed (own process group, env scrub, timeout kill-tree), selftest real repo |
-| 238 | effect wiring filesystem notify | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 238 | effect wiring filesystem notify | 一致 | host-injection | pass11: inotify notify effect + missing_watch transcription; selftest invalidation |
 | 239 | effect wiring http tls proxy | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 240 | effect wiring sqlite goals | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 241 | effect wiring image audio codecs | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
@@ -1386,7 +1508,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 324 | catalog equality ordering | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 325 | tool catalog cache acceptance and ttl | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 326 | tool catalog cache generations | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 327 | tool catalog cache identity vetoes | 真不同 | fingerprint-verify | pass10: vetoes/identity/field-order/tags re-verified exact vs tool_catalog_cache.rs; residual DefaultHasher Option<OsString> value-hash encoding unverified, stays 真不同 |
+| 327 | tool catalog cache identity vetoes | 一致 | fingerprint-verify | pass11: DefaultHasher Option<OsString> byte stream verified vs core/hash/sip.rs; siphash13 vectors asserted |
 | 328 | mcp server key identity | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 329 | oauth storage disabled gate | 一致 | none-known | pass6: oauth storage gate harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 330 | stored token usability and status | 一致 | none-known | pass6: token usability/status harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
@@ -1452,7 +1574,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 390 | request_user_input root gate in exec | 真不同 | root-owned | pass4: assembly registers message_user/request_user_input with oracle unavailable-in-Default wording, root sets enabled=interactive so exec hides it (unsupported call) |
 | 391 | goals root thread/store + sqlite persistence | 真不同 | root-owned | pass4: goals tools registered (goals namespace per source; oracle plain = drift), in-memory store; root must pass goal_thread_id+store, sqlite state DB not wired |
 | 392 | HTTP standalone GET stream notifications | 一致 | none-known | pass5: GET stream held open on reader thread, SSE notification/request dispatch + reply POST; mock HTTP selftest notification received; chunked split-prefix boundary 397 |
-| 393 | https MCP TLS transport | 真不同 | host-injection | pass4: http MCP effect landed; https fails explicitly (TLS is reqwest host injection), no silent downgrade |
+| 393 | https MCP TLS transport | 一致 | host-injection | pass11: openssl s_client TLS transport, strict verify, custom CA policy/wordings; selftest TLS mock MCP |
 | 394 | MCP _meta progressToken/call metadata | 真不同 | root-call-meta | pass5: progressToken=id-1 injected stdio+HTTP post-initialize, _meta first field, call-meta merge order + host.mcp_call_meta callback; root supplies callId/turn-metadata/thread/session/window/item |
 | 395 | MCP structuredContent number literal preservation | 一致 | none-known | pass6: structuredContent literal harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 396 | regex-lite error Display parity | 一致 | none-known | pass10: regex-lite 0.1.8 hir/parse.rs transcribed -- bare static ERR_* messages, ASCII perl/boundary/fold, no \p/set-ops/nested classes, u flag no-op, U/R allowed; 36 selftest vectors |

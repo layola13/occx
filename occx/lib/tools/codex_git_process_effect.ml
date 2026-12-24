@@ -14,22 +14,20 @@
    recent_commits, default branch), status.rs
    (worktree_status argv + parser).
 
-   Env scrub: non-inheritable variables are removed before
-   spawn (same list shape as the MCP stdio client). *)
+   Env scrub: protocol shell_environment
+   NON_INHERITABLE_ENV_VARS removed case-insensitively
+   before spawn, including caller-supplied overrides
+   (scrub_non_inheritable_env_vars).  Fix round 10:
+   the round-3 list was an invented API-key set; the
+   upstream nine names are reused from
+   Codex_shell_spawn_environment. *)
 
 module Body = Codex_git_utils_body
+module Spawn_env = Codex_shell_spawn_environment
 
-let non_inheritable_env =
-  [
-    "CODEX_API_KEY";
-    "CODEX_ACCESS_TOKEN";
-    "OPENAI_API_KEY";
-    "ANTHROPIC_API_KEY";
-    "AWS_SECRET_ACCESS_KEY";
-    "AWS_SESSION_TOKEN";
-    "GITHUB_TOKEN";
-    "GH_TOKEN";
-  ]
+external setpgid_self : unit -> unit = "codex_setpgid_self"
+
+let non_inheritable_env = Spawn_env.non_inheritable_env_vars
 
 let scrubbed_env extra =
   let base =
@@ -38,7 +36,7 @@ let scrubbed_env extra =
            match String.index_opt entry '=' with
            | Some eq ->
                let name = String.sub entry 0 eq in
-               if List.mem name non_inheritable_env then None
+               if Spawn_env.is_non_inheritable_env_var name then None
                else
                  Some
                    ( name,
@@ -52,27 +50,66 @@ let scrubbed_env extra =
         (name, value) :: List.filter (fun (n, _) -> n <> name) acc)
       base extra
   in
+  let merged =
+    List.filter
+      (fun (name, _) ->
+        not (Spawn_env.is_non_inheritable_env_var name))
+      merged
+  in
   Array.of_list (List.map (fun (n, v) -> n ^ "=" ^ v) merged)
 
 type git_output = {
   status_code : int option;
+  status_display : string;
   stdout : string;
   stderr : string;
 }
 
-(* Spawn git in its own session/process group; on timeout
-   kill the whole group (kill-tree-on-drop).  Spawn failure
-   collapses to None, per git_process.rs. *)
+(* Rust ExitStatus Display on unix: "exit status: N" or
+   "signal: N (SIGNAME)"; code() is None on signal. *)
+let os_signal signal =
+  let table =
+    [
+      (Sys.sighup, 1, "SIGHUP");
+      (Sys.sigint, 2, "SIGINT");
+      (Sys.sigquit, 3, "SIGQUIT");
+      (Sys.sigill, 4, "SIGILL");
+      (Sys.sigabrt, 6, "SIGABRT");
+      (Sys.sigbus, 7, "SIGBUS");
+      (Sys.sigfpe, 8, "SIGFPE");
+      (Sys.sigkill, 9, "SIGKILL");
+      (Sys.sigsegv, 11, "SIGSEGV");
+      (Sys.sigpipe, 13, "SIGPIPE");
+      (Sys.sigalrm, 14, "SIGALRM");
+      (Sys.sigterm, 15, "SIGTERM");
+    ]
+  in
+  match
+    List.find_opt (fun (ocaml_signal, _, _) -> ocaml_signal = signal)
+      table
+  with
+  | Some (_, number, name) -> (number, name)
+  | None -> (signal, Printf.sprintf "signal %d" signal)
+
+(* Spawn git in its own process group (process_group(0):
+   setpgid, same session -- not setsid); on timeout kill
+   the whole group (kill-tree-on-drop + kill_on_drop).
+   Spawn failure (bad cwd, missing git) collapses to
+   None via a CLOEXEC error pipe, per git_process.rs
+   spawn().ok()? -- not an exit-127 output. *)
 let spawn_git ~cwd ~env args ~timeout_secs =
   let stdout_r, stdout_w = Unix.pipe () in
   let stderr_r, stderr_w = Unix.pipe () in
+  let error_r, error_w = Unix.pipe () in
   Unix.set_close_on_exec stdout_r;
   Unix.set_close_on_exec stderr_r;
+  Unix.set_close_on_exec error_r;
+  Unix.set_close_on_exec error_w;
   match Unix.fork () with
   | 0 ->
       (* child *)
       (try
-         ignore (Unix.setsid ());
+         setpgid_self ();
          Unix.chdir cwd;
          let devnull = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
          Unix.dup2 devnull Unix.stdin;
@@ -82,68 +119,97 @@ let spawn_git ~cwd ~env args ~timeout_secs =
          Unix.close stdout_w;
          Unix.close stderr_r;
          Unix.close stderr_w;
+         Unix.close error_r;
          Unix.execvpe "git" (Array.of_list ("git" :: args)) env
-       with _ -> ());
+       with Unix.Unix_error (err, _, _) ->
+         let byte = Bytes.make 1 (Char.chr (Obj.magic err land 0xff)) in
+         (try ignore (Unix.write error_w byte 0 1) with _ -> ()));
       Unix._exit 127
   | pid ->
       Unix.close stdout_w;
       Unix.close stderr_w;
-      let deadline = Unix.gettimeofday () +. float_of_int timeout_secs in
-      let out_buffer = Buffer.create 4096 in
-      let err_buffer = Buffer.create 1024 in
-      let chunk = Bytes.create 8192 in
-      let open_fds = ref [ (stdout_r, out_buffer); (stderr_r, err_buffer) ] in
-      let timed_out = ref false in
-      while !open_fds <> [] do
-        let remaining = deadline -. Unix.gettimeofday () in
-        if remaining <= 0.0 then begin
-          timed_out := true;
-          open_fds := []
-        end
-        else
-          match
-            Unix.select (List.map fst !open_fds) [] [] remaining
-          with
-          | [], _, _ ->
-              timed_out := true;
-              open_fds := []
-          | ready, _, _ ->
-              open_fds :=
-                List.filter
-                  (fun (fd, buffer) ->
-                    if not (List.mem fd ready) then true
-                    else
-                      try
-                        let read = Unix.read fd chunk 0 (Bytes.length chunk) in
-                        if read = 0 then false
-                        else begin
-                          Buffer.add_subbytes buffer chunk 0 read;
-                          true
-                        end
-                      with Unix.Unix_error (Unix.EINTR, _, _) -> true)
-                  !open_fds
-      done;
-      Unix.close stdout_r;
-      Unix.close stderr_r;
-      if !timed_out then begin
-        (try Unix.kill (-pid) Sys.sigkill with _ -> ());
+      Unix.close error_w;
+      let spawn_failed =
+        let byte = Bytes.create 1 in
+        try Unix.read error_r byte 0 1 > 0 with _ -> false
+      in
+      Unix.close error_r;
+      if spawn_failed then begin
+        Unix.close stdout_r;
+        Unix.close stderr_r;
         (try ignore (Unix.waitpid [] pid) with _ -> ());
         None
       end
-      else
-        let _, status = Unix.waitpid [] pid in
-        let status_code =
-          match status with
-          | Unix.WEXITED code -> Some code
-          | Unix.WSIGNALED signal -> Some (128 + signal)
-          | Unix.WSTOPPED _ -> None
+      else begin
+        let deadline =
+          Unix.gettimeofday () +. float_of_int timeout_secs
         in
-        Some
-          {
-            status_code;
-            stdout = Buffer.contents out_buffer;
-            stderr = Buffer.contents err_buffer;
-          }
+        let out_buffer = Buffer.create 4096 in
+        let err_buffer = Buffer.create 1024 in
+        let chunk = Bytes.create 8192 in
+        let open_fds =
+          ref [ (stdout_r, out_buffer); (stderr_r, err_buffer) ]
+        in
+        let timed_out = ref false in
+        while !open_fds <> [] do
+          let remaining = deadline -. Unix.gettimeofday () in
+          if remaining <= 0.0 then begin
+            timed_out := true;
+            open_fds := []
+          end
+          else
+            match
+              Unix.select (List.map fst !open_fds) [] [] remaining
+            with
+            | [], _, _ ->
+                timed_out := true;
+                open_fds := []
+            | ready, _, _ ->
+                open_fds :=
+                  List.filter
+                    (fun (fd, buffer) ->
+                      if not (List.mem fd ready) then true
+                      else
+                        try
+                          let read =
+                            Unix.read fd chunk 0 (Bytes.length chunk)
+                          in
+                          if read = 0 then false
+                          else begin
+                            Buffer.add_subbytes buffer chunk 0 read;
+                            true
+                          end
+                        with Unix.Unix_error (Unix.EINTR, _, _) ->
+                          true)
+                    !open_fds
+        done;
+        Unix.close stdout_r;
+        Unix.close stderr_r;
+        if !timed_out then begin
+          (try Unix.kill (-pid) Sys.sigkill with _ -> ());
+          (try ignore (Unix.waitpid [] pid) with _ -> ());
+          None
+        end
+        else
+          let _, status = Unix.waitpid [] pid in
+          let status_code, status_display =
+            match status with
+            | Unix.WEXITED code ->
+                (Some code, Printf.sprintf "exit status: %d" code)
+            | Unix.WSIGNALED signal ->
+                let os_number, name = os_signal signal in
+                ( None,
+                  Printf.sprintf "signal: %d (%s)" os_number name )
+            | Unix.WSTOPPED _ -> (None, "stopped")
+          in
+          Some
+            {
+              status_code;
+              status_display;
+              stdout = Buffer.contents out_buffer;
+              stderr = Buffer.contents err_buffer;
+            }
+      end
 
 let utf8_valid text =
   let len = String.length text in
@@ -191,10 +257,7 @@ let run_git ~cwd ?(env = []) ?(config_overrides = [])
           (Body.Git_command
              {
                command = Body.build_command_string argv;
-               status_display =
-                 (match output.status_code with
-                  | Some code -> Printf.sprintf "exit status: %d" code
-                  | None -> "signal");
+               status_display = output.status_display;
                status_code = output.status_code;
                stderr = Body.trim output.stderr;
              })

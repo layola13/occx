@@ -68,10 +68,7 @@ type error =
 
 let error_to_string = function
   | Unsupported_scheme scheme ->
-      Printf.sprintf
-        "MCP HTTP transport for scheme %s is not wired in the tools \
-         partition (TLS is host injection)"
-        scheme
+      Printf.sprintf "unsupported MCP server url scheme: %s" scheme
   | Invalid_url url -> Printf.sprintf "invalid MCP server url: %s" url
   | Connect_error message -> message
   | Handshake_timeout secs -> Rmcp.handshake_timeout_message secs
@@ -96,11 +93,14 @@ let error_to_string = function
 (* ---- URL parsing (http only; userinfo/query preserved) ---- *)
 
 type parsed_url = {
+  scheme : string;
   host : string;
   port : int;
   path_query : string;
   origin : string;
 }
+
+let default_port scheme = if scheme = "https" then 443 else 80
 
 let starts_with prefix s =
   let lp = String.length prefix in
@@ -120,7 +120,8 @@ let parse_url url =
   | None -> Error (Invalid_url url)
   | Some i ->
       let scheme = String.lowercase_ascii (String.sub url 0 i) in
-      if scheme <> "http" then Error (Unsupported_scheme scheme)
+      if scheme <> "http" && scheme <> "https" then
+        Error (Unsupported_scheme scheme)
       else
         let rest = String.sub url (i + 3) (String.length url - i - 3) in
         let authority, path_query =
@@ -155,7 +156,7 @@ let parse_url url =
                     int_of_string_opt
                       (String.sub host_port (close + 2)
                          (String.length host_port - close - 2))
-                  else Some 80
+                  else Some (default_port scheme)
                 in
                 (host, port)
             | None -> (host_port, None)
@@ -166,18 +167,19 @@ let parse_url url =
                   int_of_string_opt
                     (String.sub host_port (colon + 1)
                        (String.length host_port - colon - 1)) )
-            | None -> (host_port, Some 80)
+            | None -> (host_port, Some (default_port scheme))
         in
         (match (host, port) with
          | "", _ | _, None -> Error (Invalid_url url)
          | host, Some port ->
              Ok
                {
+                 scheme;
                  host;
                  port;
                  path_query;
                  origin =
-                   Printf.sprintf "http://%s"
+                   Printf.sprintf "%s://%s" scheme
                      (if String.contains host ':' then
                         Printf.sprintf "[%s]:%d" host port
                       else Printf.sprintf "%s:%d" host port);
@@ -284,6 +286,245 @@ let connect_socket parsed ~deadline =
               (Connect_error
                  (Printf.sprintf "failed to connect to MCP server %s: %s"
                     parsed.origin (Unix.error_message err)))))
+
+
+(* ---- transport: plain socket or TLS subprocess ---- *)
+
+type transport = {
+  read_fd : Unix.file_descr;
+  write_fd : Unix.file_descr;
+  close_transport : unit -> unit;
+  stderr_text : unit -> string;
+}
+
+let ca_cert_hint =
+  "If you set CODEX_CA_CERTIFICATE or SSL_CERT_FILE, ensure it \
+   points to a PEM file containing one or more CERTIFICATE \
+   blocks, or unset it to use system roots."
+
+(* custom_ca.rs: CODEX_CA_CERTIFICATE takes precedence
+   over SSL_CERT_FILE; empty values are unset; the bundle
+   is added to system roots; unreadable or certificate-
+   free bundles fail before any network traffic with the
+   upstream wording. *)
+let custom_ca_file () =
+  let selected =
+    List.find_map
+      (fun name ->
+        match Sys.getenv_opt name with
+        | Some path when path <> "" -> Some (name, path)
+        | _ -> None)
+      [ "CODEX_CA_CERTIFICATE"; "SSL_CERT_FILE" ]
+  in
+  match selected with
+  | None -> Ok None
+  | Some (env_name, path) -> (
+      let contents =
+        try
+          let ic = open_in_bin path in
+          let text =
+            really_input_string ic (in_channel_length ic)
+          in
+          close_in ic;
+          Ok text
+        with Sys_error message -> Error message
+      in
+      match contents with
+      | Error message ->
+          Error
+            (Connect_error
+               (Printf.sprintf
+                  "Failed to read CA certificate file %s selected \
+                   by %s: %s. %s"
+                  path env_name message ca_cert_hint))
+      | Ok text ->
+          let has_certificate =
+            let needle = "-----BEGIN CERTIFICATE-----" in
+            let rec go i =
+              i + String.length needle <= String.length text
+              && (String.sub text i (String.length needle) = needle
+                  || go (i + 1))
+            in
+            go 0
+          in
+          if has_certificate then Ok (Some path)
+          else
+            Error
+              (Connect_error
+                 (Printf.sprintf
+                    "Failed to load CA certificates from %s \
+                     selected by %s: no CERTIFICATE blocks found. \
+                     %s"
+                    path env_name ca_cert_hint)))
+
+let is_ip_literal host =
+  let ipv4 =
+    String.split_on_char '.' host
+    |> List.for_all (fun part ->
+           part <> ""
+           && String.for_all
+                (fun c -> c >= '0' && c <= '9')
+                part)
+  in
+  ipv4 || String.contains host ':'
+
+(* https: openssl s_client as the TLS transport.
+   Verification is strict: -verify_return_error with
+   hostname checking, system roots (-CApath) plus the
+   custom CA bundle when configured, SNI for DNS names,
+   ALPN http/1.1, TLS 1.2 floor (rustls supports
+   1.2/1.3 only) and rustls's cipher suites.  The
+   request (which may carry credentials) travels only
+   over the child's stdin pipe, never argv or logs;
+   stderr is drained for error reporting only. *)
+let connect_tls parsed =
+  match custom_ca_file () with
+  | Error error -> Error (`Failed error)
+  | Ok ca_file ->
+      let args = ref [ "s_client" ] in
+      let add arg = args := !args @ [ arg ] in
+      add "-connect";
+      add
+        (if String.contains parsed.host ':' then
+           Printf.sprintf "[%s]:%d" parsed.host parsed.port
+         else Printf.sprintf "%s:%d" parsed.host parsed.port);
+      if not (is_ip_literal parsed.host) then begin
+        add "-servername";
+        add parsed.host
+      end;
+      (* openssl checks IP SANs only via -verify_ip *)
+      if is_ip_literal parsed.host then add "-verify_ip"
+      else add "-verify_hostname";
+      add parsed.host;
+      add "-verify_return_error";
+      add "-alpn";
+      add "http/1.1";
+      add "-min_protocol";
+      add "TLSv1.2";
+      add "-ciphersuites";
+      add
+        "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:\
+         TLS_CHACHA20_POLY1305_SHA256";
+      add "-cipher";
+      add
+        "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-\
+         SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-\
+         AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:\
+         ECDHE-RSA-CHACHA20-POLY1305";
+      (match ca_file with
+       | Some path ->
+           add "-CAfile";
+           add path
+       | None -> ());
+      if Sys.file_exists "/etc/ssl/certs" then begin
+        add "-CApath";
+        add "/etc/ssl/certs"
+      end;
+      add "-quiet";
+      let stdin_r, stdin_w = Unix.pipe () in
+      let stdout_r, stdout_w = Unix.pipe () in
+      let stderr_r, stderr_w = Unix.pipe () in
+      Unix.set_close_on_exec stdin_w;
+      Unix.set_close_on_exec stdout_r;
+      Unix.set_close_on_exec stderr_r;
+      (match Unix.fork () with
+       | 0 ->
+           (try
+              Unix.dup2 stdin_r Unix.stdin;
+              Unix.dup2 stdout_w Unix.stdout;
+              Unix.dup2 stderr_w Unix.stderr;
+              List.iter Unix.close
+                [ stdin_r; stdin_w; stdout_r; stdout_w; stderr_r;
+                  stderr_w ];
+              Unix.execvp "openssl"
+                (Array.of_list ("openssl" :: !args))
+            with _ -> ());
+           Unix._exit 127
+       | pid ->
+           Unix.close stdin_r;
+           Unix.close stdout_w;
+           Unix.close stderr_w;
+           let stderr_buffer = Buffer.create 1024 in
+           let stderr_mutex = Mutex.create () in
+           ignore
+             (Thread.create
+                (fun () ->
+                  let chunk = Bytes.create 4096 in
+                  let rec drain () =
+                    match
+                      try
+                        Unix.read stderr_r chunk 0
+                          (Bytes.length chunk)
+                      with _ -> 0
+                    with
+                    | 0 -> Unix.close stderr_r
+                    | read ->
+                        Mutex.lock stderr_mutex;
+                        if Buffer.length stderr_buffer < 65536 then
+                          Buffer.add_subbytes stderr_buffer chunk 0
+                            read;
+                        Mutex.unlock stderr_mutex;
+                        drain ()
+                  in
+                  drain ())
+                ());
+           let closed = ref false in
+           Ok
+             {
+               read_fd = stdout_r;
+               write_fd = stdin_w;
+               stderr_text =
+                 (fun () ->
+                   Mutex.lock stderr_mutex;
+                   let text = Buffer.contents stderr_buffer in
+                   Mutex.unlock stderr_mutex;
+                   text);
+               close_transport =
+                 (fun () ->
+                   if not !closed then begin
+                     closed := true;
+                     (try Unix.close stdin_w with _ -> ());
+                     (try Unix.close stdout_r with _ -> ());
+                     (try Unix.kill pid Sys.sigterm with _ -> ());
+                     (try ignore (Unix.waitpid [] pid) with _ -> ())
+                   end);
+             })
+
+let connect_transport parsed ~deadline =
+  if parsed.scheme = "https" then connect_tls parsed
+  else
+    match connect_socket parsed ~deadline with
+    | Error e -> Error e
+    | Ok fd ->
+        let closed = ref false in
+        Ok
+          {
+            read_fd = fd;
+            write_fd = fd;
+            stderr_text = (fun () -> "");
+            close_transport =
+              (fun () ->
+                if not !closed then begin
+                  closed := true;
+                  try Unix.close fd with _ -> ()
+                end);
+          }
+
+(* Last meaningful TLS stderr line, for connect errors.
+   Never contains request data (openssl diagnostics). *)
+let tls_error_detail transport =
+  let lines =
+    String.split_on_char '
+' (transport.stderr_text ())
+    |> List.map trim
+    |> List.filter (fun line ->
+           line <> ""
+           && not (starts_with "depth=" line)
+           && not (starts_with "verify return:" line))
+  in
+  match List.rev lines with
+  | [] -> "TLS handshake failed"
+  | line :: _ -> line
 
 let write_all_fd fd text ~deadline =
   let bytes = Bytes.of_string text in
@@ -540,7 +781,7 @@ type client = {
   on_notification : string -> Json.t -> unit;
   on_server_request :
     string -> Json.t -> Stdio.server_request_outcome;
-  mutable get_stream_fd : Unix.file_descr option;
+  mutable get_stream_transport : transport option;
 }
 
 let initialize_result client = client.initialize_result
@@ -587,12 +828,13 @@ let max_redirect_hops = 10
    307/308 preserve; MCP posts only follow for GET/DELETE
    and 307/308 in practice, upstream policy mode Legacy). *)
 let rec http_exchange client ~method_ ~headers ~body ~deadline ~hops =
-  match connect_socket client.parsed ~deadline with
+  match connect_transport client.parsed ~deadline with
   | Error `Timeout -> Error `Timeout
   | Error (`Failed error) -> Error (`Failed error)
-  | Ok fd ->
+  | Ok transport ->
       let host_header =
-        if client.parsed.port = 80 then client.parsed.host
+        if client.parsed.port = default_port client.parsed.scheme then
+          client.parsed.host
         else Printf.sprintf "%s:%d" client.parsed.host client.parsed.port
       in
       let request =
@@ -613,20 +855,25 @@ let rec http_exchange client ~method_ ~headers ~body ~deadline ~hops =
         Buffer.contents buffer
       in
       let result =
-        match write_all_fd fd request ~deadline with
+        match write_all_fd transport.write_fd request ~deadline with
         | Error `Timeout -> Error `Timeout
         | Error (`Failed message) -> Error (`Failed (Connect_error message))
         | Ok () -> (
-            match read_all_fd fd ~deadline with
+            match read_all_fd transport.read_fd ~deadline with
             | Error `Timeout -> Error `Timeout
             | Error (`Failed message) ->
                 Error (`Failed (Connect_error message))
             | Ok raw -> (
-                match parse_response raw with
-                | Error error -> Error (`Failed error)
-                | Ok response -> Ok response))
+                if raw = "" then
+                  Error
+                    (`Failed
+                       (Connect_error (tls_error_detail transport)))
+                else
+                  match parse_response raw with
+                  | Error error -> Error (`Failed error)
+                  | Ok response -> Ok response))
       in
-      Unix.close fd;
+      transport.close_transport ();
       (match result with
        | Ok response
          when List.mem response.status [ 301; 302; 303; 307; 308 ]
@@ -984,11 +1231,10 @@ let delete_session client =
 let terminate client =
   if not client.closed then begin
     client.closed <- true;
-    (match client.get_stream_fd with
-     | Some fd ->
-         client.get_stream_fd <- None;
-         (try Unix.shutdown fd Unix.SHUTDOWN_ALL with _ -> ());
-         (try Unix.close fd with _ -> ())
+    (match client.get_stream_transport with
+     | Some transport ->
+         client.get_stream_transport <- None;
+         transport.close_transport ()
      | None -> ());
     ignore (delete_session client)
   end
@@ -1151,11 +1397,12 @@ let get_stream_probe client =
     | None -> headers
   in
   let deadline = Unix.gettimeofday () +. 5.0 in
-  match connect_socket client.parsed ~deadline with
+  match connect_transport client.parsed ~deadline with
   | Error _ -> ()
-  | Ok fd ->
+  | Ok transport ->
       let host_header =
-        if client.parsed.port = 80 then client.parsed.host
+        if client.parsed.port = default_port client.parsed.scheme then
+          client.parsed.host
         else Printf.sprintf "%s:%d" client.parsed.host client.parsed.port
       in
       let request =
@@ -1168,12 +1415,14 @@ let get_stream_probe client =
         Buffer.add_string buffer "connection: close\r\n\r\n";
         Buffer.contents buffer
       in
-      (match write_all_fd fd request ~deadline with
+      (match write_all_fd transport.write_fd request ~deadline with
        | Ok () ->
-           client.get_stream_fd <- Some fd;
+           client.get_stream_transport <- Some transport;
            ignore
-             (Thread.create (fun () -> get_stream_thread client fd) ())
-       | Error _ -> Unix.close fd)
+             (Thread.create
+                (fun () -> get_stream_thread client transport.read_fd)
+                ())
+       | Error _ -> transport.close_transport ())
 
 let connect ?(startup_timeout_secs = Rmcp.default_startup_timeout_secs)
     ?(client_version = "0.164.0-alpha.9")
@@ -1197,7 +1446,7 @@ let connect ?(startup_timeout_secs = Rmcp.default_startup_timeout_secs)
           initialize_result = None;
           on_notification;
           on_server_request;
-          get_stream_fd = None;
+          get_stream_transport = None;
         }
       in
       let params =

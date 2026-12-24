@@ -1,5 +1,24 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Differential fix round 10 / pass 11 (2026-12-24,
+tools partition only, no commit/push/relay):
+verdicts 398 = 一致 298 / 漂移 12 / 真不同 52 /
+blocked-live 36.  Flips: 8/238 watcher inotify
+effect + missing_watch, 70 cargo-bin/runfiles
+effect, 101 git spawn/scrub/signal fixes,
+131/133/134/135 fs effect (find-up/nfs/local-logs/
+accessor), 327 catalog env value hash, 393 https
+MCP TLS (openssl subprocess, custom CA).  New:
+codex_file_watcher_effect.ml,
+codex_file_system_effect.ml,
+codex_cargo_bin_effect.ml,
+codex_unix_effect_stubs.c.  Selftest 954 ->
+1002/1002.  Held: root wiring, proxy CONNECT,
+tree-sitter, miniz, goals sqlite, starlark,
+code-mode/V8, guardian, image.  See
+DIFFERENTIAL_SCAN_VERDICTS.md fix-round-10
+section for evidence.
+
 Differential fix round 9 / pass 10 (2026-12-24,
 tools partition only, no commit/push/relay):
 verdicts 398 = 一致 288 / 漂移 12 / 真不同 62 /

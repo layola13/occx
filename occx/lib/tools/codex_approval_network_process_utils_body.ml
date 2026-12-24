@@ -621,11 +621,15 @@ let normalize_runfile_path path =
 (* copy_executable / write_executable (unix) plans. *)
 let write_executable_mode = 0o755
 
+(* executable.rs (fix round 10 correction): Linux copies
+   in a /bin/cp child, then re-applies the SOURCE
+   permissions (fs::copy semantics against umask) -- not
+   a fixed 0o755. *)
 let copy_executable_steps =
   [
-    "read source bytes";
-    "write destination with mode 0o755 (unix)";
-    "preserve nothing else (no timestamps/owner)";
+    "linux: /bin/cp -- source destination in a child process";
+    "re-apply source permissions to destination";
+    "non-linux: fs::copy";
   ]
 
 (* ---------- utils/git-discovery ---------- *)

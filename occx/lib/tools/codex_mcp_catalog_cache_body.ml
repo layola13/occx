@@ -570,3 +570,117 @@ let stdio_fingerprint_fields =
   [ "command"; "args"; "env"; "env_vars"; "cwd"; "environment_id";
     "preferred_protocol_version"; "elicitation_capability";
     "client_mcp_extensions" ]
+
+(* ---- env value hash (fix round 10, entry 327) ----
+
+   tool_catalog_cache.rs hashes each env var name into the
+   SHA-1 fingerprint, then (host-fallback HTTP and stdio)
+   the DefaultHasher finish() of std::env::var_os(name)
+   as little-endian bytes.  Encoding chain, verified
+   against Rust std/core sources:
+   - DefaultHasher::new() is SipHasher13 with keys 0/0;
+     its Hasher impl defines NO integer write methods
+     (core/hash/sip.rs note), so every write_* is the
+     default to_ne_bytes byte stream (little-endian on
+     x86_64/aarch64).
+   - Option<T> derives Hash; derive(Hash) for enums
+     hashes discriminant_value(self), whose type for a
+     non-repr enum is isize: None = 0, Some = 1, each
+     write_i64 (8 bytes LE).
+   - OsString Hash delegates to OsStr, which hashes
+     as_encoded_bytes() as [u8]: slice Hash writes the
+     length first (usize, write_usize, 8 bytes LE on
+     64-bit), then hash_slice bytes verbatim.
+   So the hashed byte stream is
+     disc_i64_le ++ (len_usize_le ++ value_bytes)?.
+   SipHash-1-3 below is copy-style reused from the
+   sandbox line's codex_differential_goldens
+   siphash13_zero_key (registered overlap, unchanged
+   algorithm); the value itself is never stored or
+   logged, only its hash enters the fingerprint. *)
+
+let siphash13_zero_key (data : string) : int64 =
+  let open Int64 in
+  let rotl x b =
+    logor (shift_left x b) (shift_right_logical x (64 - b))
+  in
+  let v0 = ref 0x736f6d6570736575L in
+  let v1 = ref 0x646f72616e646f6dL in
+  let v2 = ref 0x6c7967656e657261L in
+  let v3 = ref 0x7465646279746573L in
+  let sipround () =
+    v0 := add !v0 !v1;
+    v1 := rotl !v1 13;
+    v1 := logxor !v1 !v0;
+    v0 := rotl !v0 32;
+    v2 := add !v2 !v3;
+    v3 := rotl !v3 16;
+    v3 := logxor !v3 !v2;
+    v0 := add !v0 !v3;
+    v3 := rotl !v3 21;
+    v3 := logxor !v3 !v0;
+    v2 := add !v2 !v1;
+    v1 := rotl !v1 17;
+    v1 := logxor !v1 !v2;
+    v2 := rotl !v2 32
+  in
+  let len = String.length data in
+  let rec blocks i =
+    if i + 8 <= len then begin
+      let m = ref 0L in
+      for j = 7 downto 0 do
+        m :=
+          logor (shift_left !m 8)
+            (of_int (Char.code data.[i + j]))
+      done;
+      v3 := logxor !v3 !m;
+      sipround ();
+      v0 := logxor !v0 !m;
+      blocks (i + 8)
+    end
+    else i
+  in
+  let rem_start = blocks 0 in
+  let last = ref (shift_left (of_int (len land 0xff)) 56) in
+  for j = len - 1 downto rem_start do
+    last :=
+      logor !last
+        (shift_left (of_int (Char.code data.[j]))
+           (8 * (j - rem_start)))
+  done;
+  v3 := logxor !v3 !last;
+  sipround ();
+  v0 := logxor !v0 !last;
+  v2 := logxor !v2 0xffL;
+  sipround ();
+  sipround ();
+  sipround ();
+  logxor (logxor !v0 !v1) (logxor !v2 !v3)
+
+let i64_le_bytes value =
+  String.init 8 (fun i ->
+      Char.chr
+        (Int64.to_int
+           (Int64.logand
+              (Int64.shift_right_logical value (8 * i))
+              0xffL)))
+
+(* DefaultHasher finish() over Option<OsString>. *)
+let env_value_hash (value : string option) : int64 =
+  let stream =
+    match value with
+    | None -> i64_le_bytes 0L
+    | Some bytes ->
+        i64_le_bytes 1L
+        ^ i64_le_bytes (Int64.of_int (String.length bytes))
+        ^ bytes
+  in
+  siphash13_zero_key stream
+
+(* The exact fingerprint update for one env var:
+   name bytes, then (when the value is hashed) the
+   8-byte little-endian DefaultHasher finish. *)
+let env_var_fingerprint_part ~name ~value ~hash_value =
+  if hash_value then
+    name ^ i64_le_bytes (env_value_hash value)
+  else name
