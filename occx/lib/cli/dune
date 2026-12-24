@@ -63,6 +63,7 @@
   codex_cli_live_test_helper_async_time_surface
   codex_cli_live_test_helper_filesystem_surface
   codex_cli_live_test_helper_json_surface
+  codex_cli_live_test_helper_network_surface
   codex_cli_subcommand_driver codex_cli_parse)
  (foreign_stubs (language c) (names codex_arg0_stubs codex_doctor_stubs))
  (libraries unix))

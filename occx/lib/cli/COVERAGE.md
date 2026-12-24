@@ -5490,3 +5490,108 @@ overlap found to register (ococ has no codex live-test
 surface); helper JSON-surface data is upstream
 semantics copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.
+
+## Completeness deepening round 29: live-test helper-body network / mock-server surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Round 14 transcribed
+the network / mock-server surface of the 424 live case
+bodies and rounds 20/22/24/26/27/28 the helper
+definitions, imports, attributes and helper-body
+async/time, filesystem-fixture and JSON surfaces, but no
+round extracted the network peer the 141 helper fns
+themselves stand up -- the registry-reload, worktree,
+OAuth-mount and daybreak scenario builders where most
+mock servers are actually mounted.  Independently
+re-extracted from upstream 52baeae over all 67 live-test
+.rs files (string/comment/raw-string aware, nested fn
+bodies excluded from their parent; the fn census
+reconciles exactly 565 = 424 cases + 141 helpers, the
+row set equals the round-20 Helper_fn set and the
+round-28 rows on file/name/line with async agreement,
+and the same extractor over case bodies reproduces
+round 14 entry for entry -- all 424 cases, 1,426
+entries, zero sequence diffs): 319 entries in 31
+helpers, 110 standing up no network peer in-body.
+Async-led, like the JSON surface: 25 of 55 async
+helpers carry entries against 6 of 86 sync.  Domains
+integration 255/20, exec 38/7, doctor 16/3, support
+10/1; 39 files define helpers, 18 carry entries; max
+81 in assert_pat_registry_reload, then
+worktree_start_and_fork 51 and mount_oauth 18 -- the
+three mock-mounting builders hold 150 of the 319.
+Server_start 13/11 (MockServer::start 9,
+responses::start_mock_server 4; no start_sse_server /
+builder / streaming in helpers).  Sockets: bind 2
+(TcpListener literal 127.0.0.1:0, tokio::net::
+UnixListener socket_path), accept 3 all listener,
+handshake 5/2 (accept_async 2, websocket.send
+Message::Text 3 all in respond_to_queue_request),
+local_addr 1; zero census Socket_connect,
+Requests_query, Raw_http, reqwest, hyper, UdpSocket,
+peer_addr, TcpStream, UnixStream -- helpers accept
+and relay, they never dial or hand-write HTTP.
+Mock_given / Respond_with / Mount 25 each in the same
+12 helpers, equal in every helper; respond heads
+ResponseTemplate::new 18 + wiremock:: 2, closure:move
+3, bindings responses/response; Template_new 24/11.
+Matcher 65/12 (path 25, method 22,
+header:authorization 11, header:chatgpt-account-id 5,
+closure 1 -- the mount_oauth .and(move |request:
+&wiremock::Request| ..) arm, the move form of round
+14's closure matcher, found by independent .and census
+-- query_param:scope 1; 11 wiremock::matchers::
+qualified; decomposes 25 given heads + 40 .and).
+Response_builder 23/11 (set_body_json 17,
+set_body_string 2, insert_header x-request-id /
+www-authenticate / content-type, set_delay
+Duration::from_secs).  Mount_helper only 4/4
+(responses::mount_sse_once 2, mount_sse_sequence 1,
+fixture.mount_oauth 1; 3 in exec) -- helpers implement
+mounts directly instead of calling the mount helpers
+cases use.  Mock_expect 10/5 (1 x6, 0, 1.., 2,
+expected_requests), Mock_priority 10/2.  Server_verify
+4/2, Server_reset 3/2 all plain server (case resets
+were all fixture.server), Received_requests 12/7.
+Request_inspect 35/16 (uri:server 12, uri:self.server
+3, uri:model 2, body:request 6, url.path:request 5 +
+url.path:r 2, message_input_texts:user 1,
+body_json:request 1; zero headers/header/method/
+request query_pairs).  Sse_event 15/4, all exec and
+all responses::-qualified.  Url_literal 15/9, 7
+distinct (http://127.0.0.1:9 x8, github.com 2,
+chatgpt.com, unix 2, ws 1, bare http://; doctor holds
+7).  Outside the taxonomy, counted:
+authorization_url.query_pairs() 2, query_pairs_mut()
+1, Url::parse 2, form_urlencoded::parse 2,
+libc::socketpair 2, RemoteAppServerClient::connect 1,
+websocket.next() 4, app_server_control_socket_path 2,
+prepare_private_socket_directory 1, socket_test_home
+1, wiremock::Request type mentions 4/3, 18 string
+.expect("..") non-mock expects.  Deepened in
+codex_cli_live_test_helper_network_surface (987 lines,
+typed kind/domain variants, wired into
+codex_cli_selftest; selftest total 1,305 + 25 = 1,330
+checks, 0 failures; dune build -j 2, isolated build
+dir + TMPDIR=~/workspace/.tmp-cache, main build dir
+locked by a sibling track).  Goldens pin every
+aggregate, the exact round-20/round-28 row-set
+equality and async agreement, per-domain splits, the
+given/respond/mount identity, overlaps and detail
+shapes.
+
+Recheck of round 14 against this extractor (registered,
+round 14 not rewritten): its 1,426 entries reproduce
+exactly, entry for entry in all 424 cases, zero
+sequence diffs -- no漏登记 found this round; the one
+form added to the extractor, the .and(move |..|)
+closure matcher, occurs only in the mount_oauth
+helper.  No production deviation found this round.
+Remaining untranscribed cli surface: none known; live
+replay of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper network-surface data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.
