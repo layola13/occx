@@ -13543,6 +13543,108 @@ let () =
           (fun (a : Se23_core.serde_attr) -> a.keys <> [])
           Se23_core.all_attrs)
 
+
+(* ---- round 24 cfg attribute semantics ---- *)
+module Cfg24_core = Codex_tools.Codex_core_cfg_semantics
+module Cfg24_mcp = Codex_tools.Codex_mcp_cfg_semantics
+module Cfg24_rmcp = Codex_tools.Codex_rmcp_client_cfg_semantics
+module Cfg24_cm = Codex_tools.Codex_code_mode_cfg_semantics
+module Cfg24_tools = Codex_tools.Codex_tools_cfg_semantics
+
+let () =
+  check "cfg24 bodied occurrences total 543"
+    (Cfg24_core.bodied_occurrences + Cfg24_mcp.bodied_occurrences
+     + Cfg24_rmcp.bodied_occurrences + Cfg24_cm.bodied_occurrences
+     + Cfg24_tools.bodied_occurrences = 543
+     && List.length Cfg24_core.all_gates = 121
+     && List.length Cfg24_mcp.all_gates = 48
+     && List.length Cfg24_rmcp.all_gates = 168
+     && List.length Cfg24_cm.all_gates = 54
+     && List.length Cfg24_tools.all_gates = 152);
+  check "cfg24 kind combinator predicate totals"
+    (Cfg24_core.count_kind "module" Cfg24_core.all_gates
+     + Cfg24_mcp.count_kind "module" Cfg24_mcp.all_gates
+     + Cfg24_rmcp.count_kind "module" Cfg24_rmcp.all_gates
+     + Cfg24_cm.count_kind "module" Cfg24_cm.all_gates
+     + Cfg24_tools.count_kind "module" Cfg24_tools.all_gates = 222
+     && Cfg24_core.count_kind "fn" Cfg24_core.all_gates
+        + Cfg24_mcp.count_kind "fn" Cfg24_mcp.all_gates
+        + Cfg24_rmcp.count_kind "fn" Cfg24_rmcp.all_gates
+        + Cfg24_cm.count_kind "fn" Cfg24_cm.all_gates
+        + Cfg24_tools.count_kind "fn" Cfg24_tools.all_gates = 120
+     && Cfg24_core.count_kind "inner" Cfg24_core.all_gates
+        + Cfg24_mcp.count_kind "inner" Cfg24_mcp.all_gates
+        + Cfg24_rmcp.count_kind "inner" Cfg24_rmcp.all_gates
+        + Cfg24_cm.count_kind "inner" Cfg24_cm.all_gates
+        + Cfg24_tools.count_kind "inner" Cfg24_tools.all_gates = 29
+     && Cfg24_core.total_predicates + Cfg24_mcp.total_predicates
+        + Cfg24_rmcp.total_predicates + Cfg24_cm.total_predicates
+        + Cfg24_tools.total_predicates = 558
+     && Cfg24_core.count_predicate "test" Cfg24_core.all_gates
+        + Cfg24_mcp.count_predicate "test" Cfg24_mcp.all_gates
+        + Cfg24_rmcp.count_predicate "test" Cfg24_rmcp.all_gates
+        + Cfg24_cm.count_predicate "test" Cfg24_cm.all_gates
+        + Cfg24_tools.count_predicate "test" Cfg24_tools.all_gates = 277
+     && Cfg24_core.count_combinator "not" Cfg24_core.all_gates
+        + Cfg24_mcp.count_combinator "not" Cfg24_mcp.all_gates
+        + Cfg24_rmcp.count_combinator "not" Cfg24_rmcp.all_gates
+        + Cfg24_cm.count_combinator "not" Cfg24_cm.all_gates
+        + Cfg24_tools.count_combinator "not" Cfg24_tools.all_gates = 37);
+  check "cfg24 nested all any eval verbatim"
+    (let gate =
+       Cfg24_rmcp.RmcpClientSrcParentSocket.cfg_tests ()
+     in
+     gate.header
+     = "#[cfg(all(test, any(target_os = \"linux\", \
+        target_os = \"macos\")))]"
+     && gate.predicates
+        = [ "test"; "target_os = \"linux\"";
+            "target_os = \"macos\"" ]
+     && gate.combinator = "all" && gate.owner_kind = "module"
+     && gate.owner = "mod tests;"
+     && Cfg24_rmcp.is_test_gate gate
+     && Cfg24_rmcp.is_platform_gate gate
+     && Cfg24_rmcp.eval
+          ~predicate:(fun p ->
+            p = "test" || p = "target_os = \"macos\"")
+          gate
+     && not
+          (Cfg24_rmcp.eval
+             ~predicate:(fun p -> p = "target_os = \"linux\"")
+             gate)
+     && Cfg24_rmcp.run
+          ~check:(fun (g : Cfg24_rmcp.cfg_gate) ->
+            Cfg24_rmcp.has_predicate "test" g)
+          gate);
+  check "cfg24 inner unix and compile_error not-any eval"
+    (let inner =
+       Cfg24_rmcp.RmcpClientTestsProcessGroupCleanup
+       .cfg_process_group_cleanup_inner ()
+     in
+     let compile_error =
+       Cfg24_tools.GitUtilsSrcPlatform.cfg_compile_error_codex ()
+     in
+     inner.header = "#![cfg(unix)]"
+     && inner.owner_kind = "inner"
+     && inner.owner = "rmcp-client/tests/process_group_cleanup.rs"
+     && Cfg24_rmcp.eval ~predicate:(fun p -> p = "unix") inner
+     && not (Cfg24_rmcp.eval ~predicate:(fun _ -> false) inner)
+     && compile_error.condition = "not(any(unix, windows))"
+     && compile_error.predicates = [ "unix"; "windows" ]
+     && not
+          (Cfg24_tools.eval ~predicate:(fun p -> p = "unix")
+             compile_error)
+     && Cfg24_tools.eval ~predicate:(fun _ -> false) compile_error
+     && List.for_all
+          (fun (g : Cfg24_tools.cfg_gate) ->
+            g.source <> "" && g.header <> "" && g.predicates <> []
+            && g.owner <> "")
+          Cfg24_tools.all_gates
+     && List.for_all
+          (fun (g : Cfg24_core.cfg_gate) -> g.predicates <> [])
+          Cfg24_core.all_gates)
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

@@ -1,5 +1,72 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 24 (2026-12-25, tools
+line): named/fn/non-fn/impl/module-declaration/
+re-export/derive/serde layers are closed, so the next
+sibling-attribute layer opened -- #[cfg(...)] and
+#![cfg(...)] gates, the conditional-compilation
+surface each owning-crate module, fn, import, item,
+field and statement declares.  Masked census over
+the 18 owning crates (string/comment/char-literal
+masked) finds 543 cfg attributes (514 outer + 29
+inner, 258 source files; conditions test 272,
+unix 118, windows 83, not(windows) 19,
+target_os = "macos" 15, target_os = "linux" 10,
+not(any(unix, windows)) 7, not(unix) 6, the rest
+nested all/any/not or codex_bazel 2; 558 leaf
+predicate slots -- test 277, unix 135, windows 111,
+target_os macos/linux/windows 18/12/3,
+codex_bazel 2; combinators leaf 500, not 37,
+all 5, any 1; owners module 222, fn 120, use 48,
+statement 47, inner 29, item 26, block 20,
+expression 14, field 13, arm 3, variant 1; every
+attribute single-line at line start after indent,
+no inline remainder; 94 headers absent verbatim
+from prior body text, 449 already present in
+production bodies and re-bodied here so the layer
+denominator closes; 1 duplicate (source, header,
+owner) triple bodied as separate bindings;
+ext/goal has none).  This round bodies all 543
+semantic 1:1 as cfg-gate scenarios (source, header
+verbatim with whitespace outside string literals
+collapsed, condition, ordered leaf predicates, top
+combinator, owner kind and owner declaration line
+verbatim with whitespace collapsed, inner gates
+owning their file; [eval] evaluates all/any/not
+conditions under a caller-supplied leaf predicate,
+as rustc does; host effects via run's check
+callback):
+- codex_core_cfg_semantics.ml (1,422):
+  core/tools 102 + core/unified_exec 19 = 121
+  (60 module, 33 fn, 10 use, 5 inner).
+- codex_mcp_cfg_semantics.ml (691):
+  codex-mcp 48 (28 module, 8 fn, 5 inner).
+- codex_rmcp_client_cfg_semantics.ml (1,724):
+  rmcp-client 168 (46 module, 33 fn, 24 statement,
+  19 use, 17 item, 10 inner).
+- codex_code_mode_cfg_semantics.ml (770):
+  code-mode x4 54 (code-mode-runtime 25,
+  code-mode-host 14, code-mode 8,
+  code-mode-protocol 7; 33 module, 7 inner).
+- codex_tools_cfg_semantics.ml (1,640):
+  remaining crates 152 (git-utils 56,
+  shell-command 31, tools 19, apply-patch 14,
+  file-search 10, file-system 7,
+  exec-server-protocol 7, file-watcher 6,
+  execpolicy 2; 55 module, 43 fn, 2 inner).
+Recount after this round: cfg attributes absent
+0 of 543 across all 18 owning crates.  Remaining
+attribute layers by the round-23 census: allow
+70 + inner 11, expect 45, error/from/source
+(thiserror) 97, instrument 58, cfg_attr 5
+non-derive (10 derive ones bodied in round 22);
+private [use] imports (~10,960 rough grep) remain
+the largest later layer and are not claimed.  ococ
+overlap: ococ has no cfg-attribute surface;
+registered only, no replacement.  No production
+deviation found in this layer.  Selftest +4 checks
+(1,514/1,514).
+
 Completeness deepening round 23 (2026-12-25, tools
 line): named/fn/non-fn/impl/module-declaration/
 re-export/derive layers are closed, so the next
