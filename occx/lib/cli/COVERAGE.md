@@ -4350,3 +4350,70 @@ unit-test surface); fixture data is upstream
 semantics copied 1:1, no link to ocaml_opencode_lib.
 Env values and seeded file contents deliberately not
 copied.
+
+## Completeness deepening round 12: unit-test process lifecycle (2026-12-24)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow process/task lifecycle and timing
+surface of the 447 unit tests (cli/src 357 + exec/src
+76 + arg0/src 14), previously pinned by assertion
+arms, outcome ontology, failure channels and round-11
+filesystem fixture but not by how each case launches,
+awaits, times out, signals and tears down its
+processes, tasks, threads, channels and listeners --
+the unit-test analogue of live-test round 10.
+Independently re-extracted from upstream 52baeae
+bodies (string/comment/raw-string aware; extracted
+(file, name) set equals the assertion registry
+exactly, 447 cases, no duplicates): 395 entries in
+98 cases (cli 335/81, exec 49/12, arg0 11/5; max 21),
+349 cases synchronous/helper-driven.  Async_test 88
+(#[tokio::test] 87 + 1 start_paused, whose clock the
+sole Time_advance millis:11 drives), every async
+case awaits, plus 1 sync Block_on case; Await 170/89
+(151/18/1 per area, 49 heads, chain:build 26, 3 bare
+bindings, no block await).  Command_new 10/9
+(current_exe re-exec 4, /bin/sleep 2, codesign 2,
+/bin/bash 1, command_shell 1; no cargo_bin(), the 5
+substrings are fixture helpers), Arg_config 14
+(arg/args 7 each) + Raw_arg 1, Stdio_config 5 (8
+assert_cmd contains-predicates excluded and counted);
+Spawn_process 3, Spawn_task 3 (pending 2), Spawn_
+thread 3, Spawn_blocking 1 (raw spawn( census 9
+reconciles).  Assert_run 6 all in the daemon-update
+case (the one Command+assert case), Run_output 3,
+Run_status 2; Wait_process 2 + Wait_with_output 1
+(all 3 spawned children wait), Thread_join 3.
+Kill_process 1, Abort_task 1, no in-body signal at
+all; Drop_value 5, Lock_probe 2 (try_lock),
+Pid_probe 8/4.  Timeout_future 8/8 all awaited
+(secs:5/1 x3 each, secs:2, secs:10), Probe_timeout
+2, Sleep_thread 2 both blocking (millis:10 poll,
+secs:30 re-exec child; no tokio sleep), Instant_now
+1 + Elapsed_probe 1, Yield_now 1, Join_macro 3 all
+tokio::join! arity2, no select!.  Channel_new 5
+(watch 3, oneshot 1, CloudClient 1), Channel_send
+11/4 (2 HTTP get().send() excluded by receiver),
+Channel_recv 6/2 (5 awaited, 1 blocking);
+Listener_bind 9/9 all 127.0.0.1:0, Set_nonblocking
+4, Stream_accept 8/7 split pos 4 / neg 4 (the
+must-not-connect surface).  Zero census: select!,
+try_wait, kill_on_drop, ctrl_c, SIGTERM/SIGKILL,
+pre_exec, process_group, setsid, wait_timeout,
+interval/tick, .close(), write_stdin, cargo_bin().
+Deepened in codex_cli_unit_test_process_lifecycle
+(875 lines, typed kind variants, wired into
+codex_cli_selftest: 838 checks, 0 failures; dune
+build -j 2, TMPDIR=~/workspace/.tmp-cache).  Goldens
+pin exact set equality against the assertion
+registry, every aggregate and per-area split, the
+async/await and timeout/recv identities and detail
+shapes.  Remaining untranscribed cli surface: none
+known; correctness replay of the 447 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+unit-test surface); lifecycle data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+Argument and payload values deliberately not copied.
