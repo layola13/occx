@@ -1,5 +1,79 @@
 # T4 provider differential loop pass 1 — verdict registry (2026-12-23)
 
+## Fix round 15 + pass 16 acceptance (2026-12-24, provider partition only)
+
+Frozen list from pass 15: the 4 true differences #8/#153
+(root render/gates) and #28/#53 (TLS fingerprint); no root
+consumption of codex_exec_root_supply landed at a920e208,
+so no flip is proposed for them (需 root 接线，不提前翻).
+Counts: total 174 (172), 一致 113 (111), 真不同 4 (4, net 0),
+版本漂移 18, blocked-live 39. No flip to or from 真不同;
+regression review of previously-flipped 一致 entries:
+0 regressions (一致 -> 真不同 回退 0; hi/err401 counts and
+exit codes re-verified, hi input shape oracle-identical).
+New: #173 (include-instruction gates supply, 一致), #174
+(personality + model_instructions_file supply, 一致).
+Three numbers: new findings 3 clusters (include gates,
+personality-none strip, instructions file; severity low,
+request-shape only), source = new coverage 3 / recurrence
+0, same-root recurrence: root-supply cluster #8/#153 now
+7 rounds (provider supply complete, root render pending),
+TLS #28/#53 7 rounds (environment-bound). Drift check: no
+new drift; persnoneknown base length differs by the
+registered source-newer template (#162), section strip
+itself matches oracle. Build: provider selftest 178 checks
+pass (1 new); main.exe built in shared tree (other-track
+WIP present, provider diff only 4 files). Mock pass 16
+(evidence ~/.cache/occx-provider-r15-pass16, env-key mock
+provider): baseline occx pinned failing on noperm/noenv/
+noskill/alloff/noenvtime/persnoneknown/instrfile against
+oracle captures, then all 12 scenarios (hi, noperm, noenv,
+noskill, alloff, noenvtime, persnoneknown, persnone,
+instrfile, instrfileboth, tierbogus, tierdefault) match
+oracle input shape + service_tier omission; err401 6 req
+exit 1 as oracle. Remaining stdout diffs are the
+root-render items under #153 (warning items, bare final
+error line, instructions-file error print).
+
+- Include-instruction gates (codex_user_config_defaults
+  readers + codex_responses default_prefix_items, config
+  mod.rs include_* / world_state.rs sections):
+  include_permissions_instructions=false drops the
+  permissions part, [skills] include_instructions=false
+  drops the skills catalog part,
+  include_environment_context=false drops the environment
+  item, include_environment_context_time=false drops
+  current_date + timezone together, and a second developer
+  message with no parts left is omitted entirely (alloff).
+  include_apps/collaboration_mode gates are oracle no-ops
+  on the exec default surface and match. Shared-layer
+  consumers verified: assemble_exec_request prefix only
+  splices when input carries no developer item, so later
+  turns (old state) are untouched; explicit root supply
+  through assemble_exec_request_supplied stays verbatim.
+- Personality + model_instructions_file (codex_responses
+  base_instructions_for_slug): file contents trimmed and
+  winning over config instructions (config mod.rs
+  precedence), personality=none strips the "# Personality"
+  H1 section from the known-slug catalog template only
+  (unknown-slug fallback keeps it, friendly/pragmatic are
+  no-ops, all oracle-pinned); strip_personality_section is
+  copy-style reuse of the gateway discovery transcription
+  of models-manager model_info.rs. Missing/empty file is a
+  hard error upstream: supply.instructions_file_error
+  carries the exact wording (failed to read ... (os error
+  2) / is empty) for root to print with "Error: " prefix
+  and exit nonzero before any request -- new step 0 of the
+  exec root supply wiring sequence.
+- TLS (#28/#53) residual re-probed: OpenSSL 3.0.13 still,
+  MLKEM/pss-pss/ec_point_formats/extension-order
+  fingerprint stands.
+- blocked-live unchanged: no real credentials used.
+- Overlap registered only: protocol/cli config resolution
+  (include gates, personality, instructions file), gateway
+  discovery strip_personality_section; ococ overlap
+  unchanged, nothing replaced.
+
 ## Fix round 14 + pass 15 acceptance (2026-12-24, provider partition only)
 
 Counts: total 172 (170), 一致 111 (109), 真不同 4 (4, net 0),
@@ -1055,7 +1129,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 151 |  sqrequest four-capability clearance  | 一致 | round 6: four capabilities executable in native engine (timeout/ws proxy+head/client identity/h2 ALPN) with admission refusal wording; clearance verdicts now backed by execution |
 | 152 |  Adjacent crate census totals  | 一致 | census re-measured: 14 adjacent crates, non-test .rs counts sum 180 |
 
-| 153 | Root integration for provider fixes | 真不同 | landed: originator+suffix, assemble_exec_request (base + skills/permissions developer message + environment, system-skills install in discovery, config sandbox default supply, default tool-set supply), on_retry+reset, recovery, login, debug models, identity defaults. Supply ready one-call: codex_exec_root_supply.supply (warning_items + compression + unbounded-retry gates bound into retry_options) + stream_exec_turn + final_error_lines + resolve_sandbox_identity (explicit/CLI/project/config) + engine_frame_executor; agent-role listing landed provider-side (#171). Remaining root: call supply and render warning_items before turn.started, print final_error_lines on Error, pass internal/post-turn flags and explicit/CLI/project sandbox mode, bind engine_frame_executor; Bedrock service-tier arm + model_instructions_file |
+| 153 | Root integration for provider fixes | 真不同 | landed: originator+suffix, assemble_exec_request (base + skills/permissions developer message + environment, system-skills install in discovery, config sandbox default supply, default tool-set supply), on_retry+reset, recovery, login, debug models, identity defaults. Supply ready one-call: codex_exec_root_supply.supply (warning_items + compression + unbounded-retry gates bound into retry_options) + stream_exec_turn + final_error_lines + resolve_sandbox_identity (explicit/CLI/project/config) + engine_frame_executor; agent-role listing landed provider-side (#171). Remaining root: print supply.instructions_file_error and exit nonzero before any request (pass16), call supply and render warning_items before turn.started, print final_error_lines on Error, pass internal/post-turn flags and explicit/CLI/project sandbox mode, bind engine_frame_executor; Bedrock service-tier arm |
 | 154 |  Partial output on reconnect  | 一致 | pass4 partial_then_ok: 2 req both, partial text not duplicated, Reconnecting 1/5 identical |
 | 155 | User-Agent OS/terminal shape | 一致 | pass6 hi UA byte-identical to oracle incl. (codex_exec; version) suffix; terminal-detection env table + lsb_release os_info + caching transcribed round 5 |
 | 156 | Usage-limit Display snapshot arms | 一致 | fix round 2: all Display arms + bridge header snapshot/promo/reached-type + prolite/promax spellings; selftest |
@@ -1075,3 +1149,5 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 170 | Known-slug multi-agent version catalog | 版本漂移 | new pass14: oracle gpt-5.5 sends no multi_agent_v1 (older catalog multi-agent version, deferred via tool_search listing); source 52baeae catalog multi_agent_version null + multi_agent feature default true resolves V1, occx keeps multi_agent_v1; source spelling kept per CONTRACT §7 |
 | 171 | Agent-role listing in spawn_agent | 一致 | new pass15: pinned failing pass13 agentrole capture (occx agent_type description lacked Available roles); user roles name-order + unshadowed builtin default/explorer/worker verbatim (agent/role.rs spawn_tool_spec::build) + config_file locked-settings note; pass15 mock agent_type description byte-identical to oracle |
 | 172 | Config instructions + service_tier supply | 一致 | new pass15: pass14 unprobed instr/tier pinned against oracle; instructions replaces base developer item both sides, service_tier fast omitted on unknown slug + flex sent both sides, summary/indexed/agents-off/knownverb also match; unsupported-tier warning supply byte-matches oracle item_0, root render #153 |
+| 173 | Include-instruction gates supply | 一致 | new pass16: pinned failing baseline (occx kept permissions/skills/environment parts); include_permissions_instructions/[skills] include_instructions/include_environment_context=false each drop their part, include_environment_context_time=false drops current_date+timezone, all-off omits the second developer item entirely, apps/collaboration gates oracle no-ops; pass16 mock input shapes byte-shape-identical to oracle |
+| 174 | Personality + model_instructions_file supply | 一致 | new pass16: pinned failing baseline (personality section kept, file ignored); personality=none strips # Personality from known-slug template only (unknown fallback keeps it, friendly/pragmatic no-ops), model_instructions_file trimmed and wins over instructions; missing/empty hard-error wording supplied as supply.instructions_file_error for root print+exit (#153) |

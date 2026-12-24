@@ -5,6 +5,10 @@
    in it.
 
    Root wiring (exec --json surface):
+   0. when supply.instructions_file_error is Some message,
+      print "Error: " ^ message to stderr and exit nonzero
+      before any request (oracle model_instructions_file
+      missing/empty, pass 16);
    1. let supply = Codex_exec_root_supply.supply ~model
         ~item_id:"item_0" ~auth ~provider ~internal_session
         ~post_turn_compaction ~on_retry () in
@@ -41,6 +45,13 @@ module J = Codex_json
 module Cfg = Codex_user_config_defaults
 
 type exec_root_supply = {
+  (* model_instructions_file hard error (missing/empty file,
+     upstream wording without the "Error: " prefix); root
+     prints it and exits nonzero before any request. The
+     happy path is already spliced by assemble_exec_request,
+     as are the include_* instruction gates and the
+     personality-none section strip. *)
+  instructions_file_error : string option;
   (* Warning items (item.completed error) in oracle order:
      unsupported service tier first, then synthetic-origin
      model metadata; ids increment from the supplied first
@@ -166,6 +177,10 @@ let supply ~model ~item_id ~auth ~provider ~internal_session
   in
   let warnings = warning_items ~item_id ~model in
   {
+    instructions_file_error =
+      (match Codex_responses.model_instructions_file_result () with
+       | Error message -> Some message
+       | Ok _ -> None);
     warning_items = warnings;
     warning_item =
       (match warnings with [] -> None | first :: _ -> Some first);

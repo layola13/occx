@@ -2054,6 +2054,83 @@ let () =
                   (S.warning_items ~item_id:"item_0" ~model:"gpt-mock")
                 = [ "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"error\",\"message\":\"Configured service tier `priority` is not advertised as supported for model `gpt-mock` and will be omitted from requests.\"}}";
                     "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"error\",\"message\":\"Model metadata for `gpt-mock` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\"}}" ])));
+  check "include gates personality and instructions file supply"
+    (let module R = P.Codex_responses in
+     let module S = P.Codex_exec_root_supply in
+     let home =
+       Filename.concat (Filename.get_temp_dir_name ())
+         ("occx-provider-include-" ^ string_of_int (Unix.getpid ()))
+     in
+     (try Unix.mkdir home 0o755 with _ -> ());
+     Unix.putenv "CODEX_HOME" home;
+     let write name text =
+       let oc = open_out (Filename.concat home name) in
+       output_string oc text;
+       close_out oc
+     in
+     let contains text sub =
+       P.Codex_encoding_utilities.contains_substring text sub
+     in
+     let identity =
+       R.exec_identity ~installation_id:"inst" ~session_id:"s"
+         ~thread_id:"t" ~turn_id:"turn" ~window_number:0
+         ~context_window_id:"t" ~agent_name:""
+     in
+     let body model =
+       let request, _ =
+         R.assemble_exec_request ~identity ~model
+           ~input:[ R.user_message "hi" ] ~tools:None
+       in
+       J.to_string (R.request_to_json request)
+     in
+     write "config.toml" "";
+     let plain = body "gpt-mock" in
+     write "config.toml"
+       "include_permissions_instructions = false\n\
+        include_environment_context = false\n\
+        [skills]\n\
+        include_instructions = false\n";
+     let all_off = body "gpt-mock" in
+     write "config.toml" "include_environment_context_time = false\n";
+     let no_time = body "gpt-mock" in
+     write "config.toml" "personality = \"none\"\n";
+     let pers_none_known = body "gpt-5.5" in
+     let pers_none_unknown = body "gpt-mock" in
+     write "instr.md" "  File instructions here.\nSecond line.  \n";
+     write "config.toml"
+       ("instructions = \"Inline.\"\nmodel_instructions_file = \""
+       ^ Filename.concat home "instr.md\"\n");
+     let from_file = body "gpt-mock" in
+     write "config.toml"
+       "model_instructions_file = \"/nonexistent/instr.md\"\n";
+     let missing_error =
+       match R.model_instructions_file_result () with
+       | Error message -> message
+       | Ok _ -> ""
+     in
+     let supply =
+       S.supply ~model:"gpt-mock" ~item_id:"item_0" ~auth:None
+         ~provider:P.Codex_provider_info.default
+         ~internal_session:false ~post_turn_compaction:false ()
+     in
+     contains plain "<permissions instructions>"
+     && contains plain "<environment_context>"
+     && contains plain "<current_date>"
+     && (not (contains all_off "<permissions instructions>"))
+     && (not (contains all_off "<environment_context>"))
+     && (not (contains all_off "skills_instructions"))
+     && contains no_time "<environment_context>"
+     && (not (contains no_time "<current_date>"))
+     && (not (contains no_time "<timezone>"))
+     && (not (contains pers_none_known "# Personality"))
+     && contains pers_none_unknown "# Personality"
+     && contains from_file "File instructions here.\\nSecond line."
+     && (not (contains from_file "Inline."))
+     && missing_error
+        = "failed to read model instructions file \
+           /nonexistent/instr.md: No such file or directory (os \
+           error 2)"
+     && supply.S.instructions_file_error = Some missing_error);
   check "socks proxy unsupported route applicability"
     (let module N = P.Codex_native_http in
      Unix.putenv "ALL_PROXY" "socks5h://user:pass@127.0.0.1:1080";

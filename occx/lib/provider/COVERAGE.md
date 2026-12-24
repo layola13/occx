@@ -3781,3 +3781,36 @@ codex_responses/codex_instructions overlap candidates.
   16), blocked-live 39. Selftest 176 checks. Regression
   review: 0 一致 -> 真不同 regressions. Remaining true:
   #8/#153 root render/gates, #28/#53 TLS fingerprint.
+
+## Fix round 15 (2026-12-24)
+
+- Include-instruction gates supply (codex_user_config_defaults
+  readers + codex_responses default_prefix_items): explicit
+  false drops the permissions part
+  (include_permissions_instructions), the skills catalog part
+  ([skills] include_instructions) and the environment item
+  (include_environment_context); include_environment_context_time
+  drops current_date + timezone together; an empty second
+  developer message is omitted entirely. Apps/collaboration
+  gates have no part on the exec default surface (oracle
+  no-ops). Prefix splicing still only happens when the input
+  carries no developer item, so later turns are untouched.
+- Personality + model_instructions_file supply
+  (codex_responses base_instructions_for_slug +
+  model_instructions_file_result): file contents trimmed,
+  relative to cwd, winning over config instructions;
+  personality=none strips the "# Personality" section from
+  the known-slug catalog template only (fallback keeps it;
+  friendly/pragmatic no-ops). strip_personality_section is
+  copy-style reuse of the gateway discovery transcription.
+  Missing/empty file hard-error wording rides
+  codex_exec_root_supply supply.instructions_file_error for
+  root print + exit (wiring step 0).
+- TLS residual stands (OpenSSL 3.0.13, no MLKEM).
+- Counts pass 16: total 174, 一致 113, 真不同 4,
+  版本漂移 18, blocked-live 39. Selftest 178 checks.
+  Regression review: 0 一致 -> 真不同 regressions.
+  Remaining true: #8/#153 root render/gates, #28/#53 TLS
+  fingerprint. Overlap registered only: protocol/cli config
+  resolution, gateway strip_personality_section; ococ
+  overlap unchanged, nothing replaced.

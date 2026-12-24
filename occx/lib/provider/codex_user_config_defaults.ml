@@ -204,6 +204,53 @@ let developer_instructions () =
    arm resolves against cwd and stays root supply). *)
 let instructions () = string_value ~section:"" ~key:"instructions"
 
+(* Top-level personality spelling (protocol config_types
+   Personality): none/friendly/pragmatic only; anything else
+   is a config error upstream and not a default the provider
+   may guess from. *)
+let personality () =
+  match string_value ~section:"" ~key:"personality" with
+  | Some (("none" | "friendly" | "pragmatic") as value) ->
+      Some value
+  | _ -> None
+
+(* Top-level model_instructions_file raw path spelling; the
+   file read (relative to cwd, trimmed, empty/missing is a
+   hard error) is the caller's (config mod.rs
+   try_read_non_empty_file). *)
+let model_instructions_file () =
+  string_value ~section:"" ~key:"model_instructions_file"
+
+(* Top-level include_* instruction gates (config mod.rs):
+   all default true, only an explicit false disables. *)
+let include_permissions_instructions () =
+  match
+    bool_value ~section:"" ~key:"include_permissions_instructions"
+  with
+  | Some enabled -> enabled
+  | None -> true
+
+let include_environment_context () =
+  match
+    bool_value ~section:"" ~key:"include_environment_context"
+  with
+  | Some enabled -> enabled
+  | None -> true
+
+let include_environment_context_time () =
+  match
+    bool_value ~section:"" ~key:"include_environment_context_time"
+  with
+  | Some enabled -> enabled
+  | None -> true
+
+(* [skills] include_instructions (config skills_config.rs):
+   default true, only an explicit false disables. *)
+let include_skill_instructions () =
+  match bool_value ~section:"skills" ~key:"include_instructions" with
+  | Some enabled -> enabled
+  | None -> true
+
 (* Top-level service_tier raw spelling; request-value
    mapping and catalog filtering are the caller's
    (config mod.rs + openai_models service_tier_for_request). *)

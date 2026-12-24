@@ -1035,27 +1035,160 @@ let exec_request_headers identity ~beta_features =
       ~thread_id:(Some identity.thread_id)
   @ Codex_auth.default_headers ()
 
+(* strip_personality_section (models-manager model_info.rs):
+   remove the "# Personality" H1 section up to the next H1
+   heading (or end). Copy-style reuse of the gateway
+   discovery transcription of the same upstream function;
+   overlap registered, nothing replaced there. *)
+let strip_personality_section instructions =
+  let lines =
+    let rec split acc start i =
+      if i >= String.length instructions then
+        if start < String.length instructions then
+          List.rev
+            ((start, String.sub instructions start (i - start))
+            :: acc)
+        else List.rev acc
+      else if instructions.[i] = '\n' then
+        split
+          ((start, String.sub instructions start (i + 1 - start))
+          :: acc)
+          (i + 1) (i + 1)
+      else split acc start (i + 1)
+    in
+    split [] 0 0
+  in
+  let strip_eol line =
+    let line =
+      if U.ends_with ~suffix:"\n" line then
+        String.sub line 0 (String.length line - 1)
+      else line
+    in
+    if U.ends_with ~suffix:"\r" line then
+      String.sub line 0 (String.length line - 1)
+    else line
+  in
+  let is_h1 line =
+    U.starts_with ~prefix:"#" line
+    &&
+    let rest = String.sub line 1 (String.length line - 1) in
+    rest = ""
+    || U.starts_with ~prefix:" " rest
+    || U.starts_with ~prefix:"\t" rest
+  in
+  let rec find_start = function
+    | [] -> None
+    | (offset, line) :: rest ->
+        if strip_eol line = "# Personality" then Some (offset, rest)
+        else find_start rest
+  in
+  match find_start lines with
+  | None -> instructions
+  | Some (section_start, rest) ->
+      let section_end =
+        match
+          List.find_opt (fun (_, line) -> is_h1 (strip_eol line)) rest
+        with
+        | Some (offset, _) -> offset
+        | None -> String.length instructions
+      in
+      String.sub instructions 0 section_start
+      ^ String.sub instructions section_end
+          (String.length instructions - section_end)
+
+(* model_instructions_file resolution (config mod.rs
+   try_read_non_empty_file): relative paths resolve against
+   cwd, contents are trimmed, a missing or empty file is a
+   hard config error with upstream wording. The error arm
+   is root supply (print + exit nonzero before any request);
+   the happy path feeds base_instructions_for_slug. *)
+let model_instructions_file_result () =
+  match Codex_user_config_defaults.model_instructions_file () with
+  | None -> Ok None
+  | Some raw ->
+      let expanded =
+        if raw = "~" || U.starts_with ~prefix:"~/" raw then
+          match Sys.getenv_opt "HOME" with
+          | Some home when home <> "" ->
+              home ^ String.sub raw 1 (String.length raw - 1)
+          | _ -> raw
+        else raw
+      in
+      let path =
+        if Filename.is_relative expanded then
+          Filename.concat (try Sys.getcwd () with _ -> ".") expanded
+        else expanded
+      in
+      (match
+         (try
+            let ic = open_in_bin path in
+            let contents =
+              really_input_string ic (in_channel_length ic)
+            in
+            close_in ic;
+            Ok contents
+          with
+          | Unix.Unix_error (error, _, _) -> Error error
+          | Sys_error _ -> Error Unix.ENOENT)
+       with
+       | Error error ->
+           let errno =
+             match error with
+             | Unix.ENOENT -> 2
+             | Unix.EACCES -> 13
+             | Unix.EISDIR -> 21
+             | Unix.ENOTDIR -> 20
+             | _ -> 1
+           in
+           Error
+             (Printf.sprintf
+                "failed to read model instructions file %s: %s \
+                 (os error %d)"
+                path (Unix.error_message error) errno)
+       | Ok contents ->
+           let trimmed = String.trim contents in
+           if trimmed = "" then
+             Error
+               (Printf.sprintf
+                  "model instructions file is empty: %s" path)
+           else Ok (Some trimmed))
+
 (* Base instructions for a model slug at the provider
-   boundary: config instructions override first (config
-   mod.rs), then the bundled catalog template when the slug
-   is known, else the bundled fallback template
-   (models-manager/prompt.md, model_info_from_slug).
-   model_instructions_file / inherited instructions /
-   remote catalog template remain root supply through
+   boundary (config mod.rs precedence, then models-manager
+   with_config_overrides): model_instructions_file contents
+   first, then the config instructions override, then the
+   bundled catalog template when the slug is known -- with
+   the personality section stripped when personality is
+   none and no override is set -- else the bundled fallback
+   template (models-manager/prompt.md, model_info_from_slug;
+   the fallback keeps its personality section, pass 16
+   oracle capture). Inherited instructions / remote catalog
+   template remain root supply through
    assemble_exec_request_supplied. *)
 let base_instructions_for_slug model =
-  match Codex_user_config_defaults.instructions () with
-  | Some text when text <> "" -> text
+  match model_instructions_file_result () with
+  | Ok (Some text) -> text
   | _ -> (
-      match M.bundled_models () with
-      | Ok models -> (
-          match M.find_model models model with
-          | Some info -> (
-              match M.instructions_template info with
-              | Some template -> template
-              | None -> Codex_base_instructions_data.base_instructions)
-          | None -> Codex_base_instructions_data.base_instructions)
-      | Error _ -> Codex_base_instructions_data.base_instructions)
+      match Codex_user_config_defaults.instructions () with
+      | Some text when text <> "" -> text
+      | _ -> (
+          match M.bundled_models () with
+          | Ok models -> (
+              match M.find_model models model with
+              | Some info -> (
+                  match M.instructions_template info with
+                  | Some template ->
+                      if
+                        Codex_user_config_defaults.personality ()
+                        = Some "none"
+                      then strip_personality_section template
+                      else template
+                  | None ->
+                      Codex_base_instructions_data.base_instructions)
+              | None ->
+                  Codex_base_instructions_data.base_instructions)
+          | Error _ ->
+              Codex_base_instructions_data.base_instructions))
 
 let input_has_developer_message input =
   List.exists
@@ -1324,13 +1457,24 @@ let default_prefix_items ~identity ~model ~input =
         | None -> false)
     | Error _ -> false
   in
+  (* Include-instruction gates (config mod.rs include_*,
+     world_state.rs section assembly, pass 16 oracle
+     captures): skills catalog, permissions part and the
+     environment item each drop out on an explicit false;
+     the environment time gate drops current_date and
+     timezone together; a second developer message with no
+     parts left is omitted entirely. Apps/collaboration
+     gates have no part on the exec default surface. *)
   let skills_part =
-    match
-      Codex_skills_catalog.skills_instructions_text
-        ~include_usage ~cwd
-    with
-    | Some text -> [ input_text_part text ]
-    | None -> []
+    if Codex_user_config_defaults.include_skill_instructions ()
+    then
+      match
+        Codex_skills_catalog.skills_instructions_text
+          ~include_usage ~cwd
+      with
+      | Some text -> [ input_text_part text ]
+      | None -> []
+    else []
   in
   (* Config developer_instructions rides as its own part
      ahead of the skills catalog (pass 14 oracle capture). *)
@@ -1341,21 +1485,39 @@ let default_prefix_items ~identity ~model ~input =
     | Some text when text <> "" -> [ input_text_part text ]
     | _ -> []
   in
-  [ developer_message (base_instructions_for_slug model);
-    message_item ~role:"developer"
-      ~content:
-        (developer_part @ skills_part
-        @ [ input_text_part
-              (permissions_instructions_text ~mode ~cwd
-                 ~network_enabled ?writable_roots ()) ]) ]
+  let permissions_part =
+    if
+      Codex_user_config_defaults.include_permissions_instructions ()
+    then
+      [ input_text_part
+          (permissions_instructions_text ~mode ~cwd
+             ~network_enabled ?writable_roots ()) ]
+    else []
+  in
+  let second_developer =
+    match developer_part @ skills_part @ permissions_part with
+    | [] -> []
+    | content -> [ message_item ~role:"developer" ~content ]
+  in
+  [ developer_message (base_instructions_for_slug model) ]
+  @ second_developer
   @
-  if input_has_environment_context input then []
+  if
+    input_has_environment_context input
+    || not (Codex_user_config_defaults.include_environment_context ())
+  then []
   else
+    let include_time =
+      Codex_user_config_defaults.include_environment_context_time ()
+    in
     [ user_message
         (environment_context_text ~mode ~cwd
            ~shell:(default_shell_name ())
-           ~current_date:(default_current_date ())
-           ~timezone:(default_timezone_name ())
+           ~current_date:
+             (if include_time then default_current_date () else None)
+           ~timezone:
+             (if include_time then default_timezone_name ()
+              else None)
            ~configured_roots ()) ]
 
 (* One-call exec assembly with explicit input supply: request
