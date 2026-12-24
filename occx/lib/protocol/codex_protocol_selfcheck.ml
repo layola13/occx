@@ -3214,6 +3214,14 @@ let () =
     (Codex_protocol
      .Codex_rollout_search_lock_reference_surface_semantics.check_count
      = 18);
+  List.iter
+    (fun (name, ok) ->
+      check ("state goals logs queue surface: " ^ name) ok)
+    Codex_protocol.Codex_state_goals_logs_queue_surface_semantics.checks;
+  check "state goals logs queue surface pin count"
+    (Codex_protocol.Codex_state_goals_logs_queue_surface_semantics
+     .check_count
+     = 51);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

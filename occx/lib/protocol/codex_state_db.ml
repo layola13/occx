@@ -529,10 +529,43 @@ let run_migrations db_path kind =
                        Error
                          (Printf.sprintf "migration(s) %s failed: %s" versions
                             e))))
-(* init / try_init (rollout/src/state_db.rs) *)
+(* init / try_init (rollout/src/state_db.rs): opening a pool runs
+   connection.rs initialization (empty databases adopt WAL +
+   incremental auto_vacuum; existing settings preserved) before
+   migrations. The CLI-child engine has no pooled connection to
+   carry that state, so initialized paths are memoized per
+   process; a path whose file vanished or is empty again is
+   re-initialized. Round 20: init_db previously skipped
+   initialize_connection entirely, so fresh databases kept
+   auto_vacuum=0/journal=delete (logs init pin exposed it). *)
+let initialized_db_paths : (string, unit) Hashtbl.t = Hashtbl.create 16
+
 let init_db ~codex_home kind =
   let path = db_path ~codex_home kind in
-  match run_migrations path kind with Ok () -> Ok path | Error e -> Error e
+  let needs_initialize =
+    (not (Hashtbl.mem initialized_db_paths path))
+    || (try (Unix.stat path).Unix.st_size = 0 with _ -> true)
+  in
+  let initialize =
+    if not needs_initialize then Ok ()
+    else begin
+      R.mkdir_p (Filename.dirname path);
+      match
+        initialize_connection path Journal_initialize_wal
+          Database_runtime
+      with
+      | Ok _ ->
+          Hashtbl.replace initialized_db_paths path ();
+          Ok ()
+      | Error e -> Error e
+    end
+  in
+  match initialize with
+  | Error e -> Error e
+  | Ok () -> (
+      match run_migrations path kind with
+      | Ok () -> Ok path
+      | Error e -> Error e)
 
 let init_all ~codex_home =
   let kinds =
@@ -2531,27 +2564,38 @@ let get_thread_goal ~codex_home thread_id =
       | Ok None -> Ok None
       | Error e -> Error e)
 
+(* Snapshot upsert shared by insert/replace below and the
+   read-modify-write helpers; replace_thread_goal_snapshot
+   upstream additionally records a continuation deferral in the
+   same transaction. *)
+let upsert_thread_goal_row_sql goal =
+  Printf.sprintf
+    "INSERT INTO thread_goals (thread_id, goal_id, objective, \
+     status, token_budget, tokens_used, time_used_seconds, \
+     created_at_ms, updated_at_ms) VALUES (%s,%s,%s,%s,%s,%Ld,%Ld,%Ld,%Ld) \
+     ON CONFLICT(thread_id) DO UPDATE SET goal_id=excluded.goal_id, \
+     objective=excluded.objective, status=excluded.status, \
+     token_budget=excluded.token_budget, \
+     tokens_used=excluded.tokens_used, \
+     time_used_seconds=excluded.time_used_seconds, \
+     created_at_ms=excluded.created_at_ms, \
+     updated_at_ms=excluded.updated_at_ms;"
+    (sql_text goal.goal_thread_id) (sql_text goal.goal_id)
+    (sql_text goal.objective)
+    (sql_text (thread_goal_status_db_string goal.goal_status))
+    (match goal.token_budget with
+     | Some n -> Int64.to_string n
+     | None -> "NULL")
+    goal.tokens_used goal.time_used_seconds goal.goal_created_at_ms
+    goal.goal_updated_at_ms
+
 let insert_thread_goal ~codex_home goal =
   with_db ~codex_home Db_goals (fun db ->
       exec_unit db
-        (Printf.sprintf
-           "INSERT INTO thread_goals (thread_id, goal_id, objective, \
-            status, token_budget, tokens_used, time_used_seconds, \
-            created_at_ms, updated_at_ms) VALUES (%s,%s,%s,%s,%s,%Ld,%Ld,%Ld,%Ld) \
-            ON CONFLICT(thread_id) DO UPDATE SET goal_id=excluded.goal_id, \
-            objective=excluded.objective, status=excluded.status, \
-            token_budget=excluded.token_budget, \
-            tokens_used=excluded.tokens_used, \
-            time_used_seconds=excluded.time_used_seconds, \
-            updated_at_ms=excluded.updated_at_ms;"
-           (sql_text goal.goal_thread_id) (sql_text goal.goal_id)
-           (sql_text goal.objective)
-           (sql_text (thread_goal_status_db_string goal.goal_status))
-           (match goal.token_budget with
-            | Some n -> Int64.to_string n
-            | None -> "NULL")
-           goal.tokens_used goal.time_used_seconds goal.goal_created_at_ms
-           goal.goal_updated_at_ms))
+        ("BEGIN IMMEDIATE; " ^ upsert_thread_goal_row_sql goal
+         ^ " INSERT INTO thread_goal_continuation_deferrals (thread_id) \
+            VALUES (" ^ sql_text goal.goal_thread_id
+         ^ ") ON CONFLICT(thread_id) DO NOTHING; COMMIT;"))
 
 let replace_thread_goal = insert_thread_goal
 
@@ -2561,25 +2605,83 @@ type goal_update = {
   update_token_budget : int64 option option;
 }
 
+(* update_thread_goal status/budget arms (runtime/goals.rs):
+   pausing/blocking a budget-limited goal preserves the terminal
+   status, activating an over-budget goal stays budget-limited,
+   and lowering the budget under current usage stops an active
+   goal immediately. Round 20: the previous read-modify-write
+   applied the requested status unconditionally. *)
 let update_thread_goal ~codex_home thread_id update =
-  match get_thread_goal ~codex_home thread_id with
-  | Error e -> Error e
-  | Ok None -> Ok None
-  | Ok (Some goal) ->
-      let goal =
-        { goal with
-          objective = Option.value update.update_objective ~default:goal.objective;
-          goal_status =
-            Option.value update.update_status ~default:goal.goal_status;
-          token_budget =
-            (match update.update_token_budget with
-             | Some v -> v
-             | None -> goal.token_budget);
-          goal_updated_at_ms = now_ms () }
-      in
-      (match insert_thread_goal ~codex_home goal with
-       | Ok () -> Ok (Some goal)
-       | Error e -> Error e)
+  let now = now_ms () in
+  let objective_sql = sql_text_opt update.update_objective in
+  let budget_sql = function
+    | Some n -> Int64.to_string n
+    | None -> "NULL"
+  in
+  let statement =
+    match (update.update_status, update.update_token_budget) with
+    | Some status, Some token_budget ->
+        let status = thread_goal_status_db_string status in
+        Some
+          (Printf.sprintf
+             "UPDATE thread_goals SET objective = COALESCE(%s, \
+              objective), status = CASE WHEN status = 'budget_limited' \
+              AND %s IN ('paused', 'blocked') THEN status WHEN %s = \
+              'active' AND %s IS NOT NULL AND tokens_used >= %s THEN \
+              'budget_limited' ELSE %s END, token_budget = %s, \
+              updated_at_ms = %Ld WHERE thread_id = %s;"
+             objective_sql (sql_text status) (sql_text status)
+             (budget_sql token_budget) (budget_sql token_budget)
+             (sql_text status) (budget_sql token_budget) now
+             (sql_text thread_id))
+    | Some status, None ->
+        let status = thread_goal_status_db_string status in
+        Some
+          (Printf.sprintf
+             "UPDATE thread_goals SET objective = COALESCE(%s, \
+              objective), status = CASE WHEN status = 'budget_limited' \
+              AND %s IN ('paused', 'blocked') THEN status WHEN %s = \
+              'active' AND token_budget IS NOT NULL AND tokens_used >= \
+              token_budget THEN 'budget_limited' ELSE %s END, \
+              updated_at_ms = %Ld WHERE thread_id = %s;"
+             objective_sql (sql_text status) (sql_text status)
+             (sql_text status) now (sql_text thread_id))
+    | None, Some token_budget ->
+        Some
+          (Printf.sprintf
+             "UPDATE thread_goals SET objective = COALESCE(%s, \
+              objective), token_budget = %s, status = CASE WHEN status \
+              = 'active' AND %s IS NOT NULL AND tokens_used >= %s THEN \
+              'budget_limited' ELSE status END, updated_at_ms = %Ld \
+              WHERE thread_id = %s;"
+             objective_sql (budget_sql token_budget)
+             (budget_sql token_budget) (budget_sql token_budget) now
+             (sql_text thread_id))
+    | None, None -> (
+        match update.update_objective with
+        | Some objective ->
+            Some
+              (Printf.sprintf
+                 "UPDATE thread_goals SET objective = %s, \
+                  updated_at_ms = %Ld WHERE thread_id = %s;"
+                 (sql_text objective) now (sql_text thread_id))
+        | None -> None)
+  in
+  match statement with
+  | None -> get_thread_goal ~codex_home thread_id
+  | Some sql -> (
+      with_db ~codex_home Db_goals (fun db ->
+          match exec_sql db (sql ^ "\nSELECT changes();") with
+          | Error e -> Error e
+          | Ok out ->
+              let lines =
+                String.split_on_char '\n' out
+                |> List.filter (fun l -> String.trim l <> "")
+              in
+              (match List.rev lines with
+               | last :: _ when String.trim last = "0" -> Ok None
+               | _ :: _ -> get_thread_goal ~codex_home thread_id
+               | [] -> Error "changes(): empty output")))
 
 let delete_thread_goal ~codex_home thread_id =
   with_db ~codex_home Db_goals (fun db ->
@@ -2589,22 +2691,40 @@ let delete_thread_goal ~codex_home thread_id =
             thread_id="
          ^ sql_text thread_id ^ ";"))
 
+(* update_active_thread_goal_status: pause applies only to an
+   active goal; usage-limiting also applies to a budget-limited
+   goal. Neither clobbers a terminal status, and a no-match
+   returns None. Round 20: pause previously clobbered complete
+   goals and usage-limit missed budget-limited goals. *)
+let update_active_thread_goal_status ~codex_home thread_id status =
+  let status_sql = thread_goal_status_db_string status in
+  with_db ~codex_home Db_goals (fun db ->
+      match
+        exec_sql db
+          (Printf.sprintf
+             "UPDATE thread_goals SET status = %s, updated_at_ms = %Ld \
+              WHERE thread_id = %s AND (status = 'active' OR (%s = \
+              'usage_limited' AND status = 'budget_limited'));\n\
+              SELECT changes();"
+             (sql_text status_sql) (now_ms ()) (sql_text thread_id)
+             (sql_text status_sql))
+      with
+      | Error e -> Error e
+      | Ok out ->
+          let lines =
+            String.split_on_char '\n' out
+            |> List.filter (fun l -> String.trim l <> "")
+          in
+          (match List.rev lines with
+           | last :: _ when String.trim last = "0" -> Ok None
+           | _ :: _ -> get_thread_goal ~codex_home thread_id
+           | [] -> Error "changes(): empty output"))
+
 let pause_active_thread_goal ~codex_home thread_id =
-  update_thread_goal ~codex_home thread_id
-    { update_objective = None; update_status = Some Goal_paused;
-      update_token_budget = None }
+  update_active_thread_goal_status ~codex_home thread_id Goal_paused
 
 let usage_limit_active_thread_goal ~codex_home thread_id =
-  match get_thread_goal ~codex_home thread_id with
-  | Ok (Some ({ goal_status = Goal_active; _ } as goal)) ->
-      let goal =
-        { goal with goal_status = Goal_usage_limited;
-                    goal_updated_at_ms = now_ms () }
-      in
-      (match insert_thread_goal ~codex_home goal with
-       | Ok () -> Ok (Some goal)
-       | Error e -> Error e)
-  | other -> other
+  update_active_thread_goal_status ~codex_home thread_id Goal_usage_limited
 
 let has_thread_goal_continuation_deferral ~codex_home thread_id =
   with_db ~codex_home Db_goals (fun db ->
@@ -2634,38 +2754,48 @@ type goal_accounting_outcome =
   | Accounting_budget_limited
   | Accounting_no_goal
 
-(* account_thread_goal_usage: add tokens/time; crossing token_budget
-   flips active goal to budget_limited. *)
+(* account_thread_goal_usage (ActiveOnly arm; the full mode
+   surface is Codex_state_goals_logs_queue_runtime): deltas clamp
+   at zero, only active/budget-limited goals account, crossing
+   the budget flips an active goal to budget-limited while a
+   budget-limited goal keeps accounting in-flight usage. *)
 let account_thread_goal_usage ~codex_home thread_id ~tokens_delta
     ~time_delta_seconds =
-  match get_thread_goal ~codex_home thread_id with
-  | Error e -> Error e
-  | Ok None -> Ok Accounting_no_goal
-  | Ok (Some goal) ->
-      let tokens_used = Int64.add goal.tokens_used tokens_delta in
-      let over_budget =
-        match goal.token_budget with
-        | Some budget -> tokens_used >= budget
-        | None -> false
-      in
-      let goal =
-        { goal with
-          tokens_used;
-          time_used_seconds =
-            Int64.add goal.time_used_seconds time_delta_seconds;
-          goal_status =
-            (if over_budget && goal.goal_status = Goal_active then
-               Goal_budget_limited
-             else goal.goal_status);
-          goal_updated_at_ms = now_ms () }
-      in
-      (match insert_thread_goal ~codex_home goal with
-       | Ok () ->
-           Ok
-             (if goal.goal_status = Goal_budget_limited then
-                Accounting_budget_limited
-              else Accounting_updated)
-       | Error e -> Error e)
+  let tokens_delta = max 0L tokens_delta in
+  let time_delta_seconds = max 0L time_delta_seconds in
+  if tokens_delta = 0L && time_delta_seconds = 0L then
+    match get_thread_goal ~codex_home thread_id with
+    | Ok (Some _) -> Ok Accounting_updated
+    | Ok None -> Ok Accounting_no_goal
+    | Error e -> Error e
+  else
+    with_db ~codex_home Db_goals (fun db ->
+        match
+          exec_sql db
+            (Printf.sprintf
+               "UPDATE thread_goals SET time_used_seconds = \
+                time_used_seconds + %Ld, tokens_used = tokens_used + \
+                %Ld, status = CASE WHEN status = 'active' AND \
+                token_budget IS NOT NULL AND tokens_used + %Ld >= \
+                token_budget THEN 'budget_limited' ELSE status END, \
+                updated_at_ms = %Ld WHERE thread_id = %s AND status IN \
+                ('active', 'budget_limited') RETURNING status;"
+               time_delta_seconds tokens_delta tokens_delta (now_ms ())
+               (sql_text thread_id))
+        with
+        | Error e -> Error e
+        | Ok out -> (
+            let lines =
+              String.split_on_char '\n' out
+              |> List.filter (fun l -> String.trim l <> "")
+            in
+            match lines with
+            | [] -> Ok Accounting_no_goal
+            | status :: _ ->
+                Ok
+                  (if String.trim status = "budget_limited" then
+                     Accounting_budget_limited
+                   else Accounting_updated)))
 
 (* ---- logs (runtime/logs.rs, model/log.rs) ---- *)
 type log_entry = {
@@ -2712,11 +2842,67 @@ let insert_log_sql e =
 let insert_log ~codex_home entry =
   with_db ~codex_home Db_logs (fun db -> exec_unit db (insert_log_sql entry))
 
+(* prune_logs_after_insert partition caps (runtime/logs.rs):
+   10MiB estimated bytes / 1000 rows per thread, per threadless
+   process, and for the threadless null-process partition. *)
+let log_partition_size_limit_bytes = 10_485_760L
+let log_partition_row_limit = 1_000L
+
+let prune_logs_partition_sql ~partition ~scope =
+  Printf.sprintf
+    "DELETE FROM logs WHERE id IN (SELECT id FROM (SELECT id, \
+     SUM(estimated_bytes) OVER (PARTITION BY %s ORDER BY ts DESC, \
+     ts_nanos DESC, id DESC ROWS UNBOUNDED PRECEDING) AS \
+     cumulative_bytes, ROW_NUMBER() OVER (PARTITION BY %s ORDER BY ts \
+     DESC, ts_nanos DESC, id DESC) AS row_number FROM logs WHERE %s) \
+     WHERE cumulative_bytes > %Ld OR row_number > %Ld);"
+    partition partition scope log_partition_size_limit_bytes
+    log_partition_row_limit
+
 let insert_logs ~codex_home entries =
-  with_db ~codex_home Db_logs (fun db ->
-      exec_unit db
-        ("BEGIN; " ^ String.concat "" (List.map insert_log_sql entries)
-         ^ " COMMIT;"))
+  if entries = [] then Ok ()
+  else
+    with_db ~codex_home Db_logs (fun db ->
+        let sorted_unique values = List.sort_uniq String.compare values in
+        let thread_ids =
+          sorted_unique (List.filter_map (fun e -> e.log_thread_id) entries)
+        in
+        let process_uuids =
+          sorted_unique
+            (List.filter_map
+               (fun e ->
+                 if e.log_thread_id = None then e.log_process_uuid
+                 else None)
+               entries)
+        in
+        let has_null_process =
+          List.exists
+            (fun e -> e.log_thread_id = None && e.log_process_uuid = None)
+            entries
+        in
+        let in_list values =
+          "(" ^ String.concat "," (List.map sql_text values) ^ ")"
+        in
+        let prunes =
+          (if thread_ids = [] then ""
+           else
+             prune_logs_partition_sql ~partition:"thread_id"
+               ~scope:("thread_id IN " ^ in_list thread_ids))
+          ^ (if process_uuids = [] then ""
+             else
+               prune_logs_partition_sql ~partition:"process_uuid"
+                 ~scope:
+                   ("thread_id IS NULL AND process_uuid IN "
+                    ^ in_list process_uuids))
+          ^ (if has_null_process then
+               prune_logs_partition_sql ~partition:"process_uuid"
+                 ~scope:"thread_id IS NULL AND process_uuid IS NULL"
+             else "")
+        in
+        exec_unit db
+          ("BEGIN IMMEDIATE; "
+           ^ String.concat "" (List.map insert_log_sql entries)
+           ^ prunes ^ " COMMIT;"))
 
 type log_query = {
   levels_upper : string list;
@@ -2736,7 +2922,7 @@ let log_query_default =
   { levels_upper = []; from_ts = None; to_ts = None; module_like = [];
     file_like = []; query_thread_ids = []; search = None;
     include_threadless = false; after_id = None; query_limit = None;
-    descending = true }
+    descending = false }
 
 type log_row = {
   row_id : int64;
@@ -2765,20 +2951,38 @@ let log_query_where q =
   (match q.to_ts with
    | Some ts -> add (Printf.sprintf "ts <= %Ld" ts)
    | None -> ());
-  List.iter
-    (fun pat -> add ("module_path LIKE " ^ sql_text pat))
-    q.module_like;
-  List.iter (fun pat -> add ("file LIKE " ^ sql_text pat)) q.file_like;
-  if q.query_thread_ids <> [] then
+  (* push_like_filters: substring LIKE, wildcards in the filter
+     stay active upstream. *)
+  let like_filters column filters =
+    if filters <> [] then
+      add
+        ("("
+         ^ String.concat " OR "
+             (List.map
+                (fun pat ->
+                  column ^ " LIKE '%' || " ^ sql_text pat ^ " || '%'")
+                filters)
+         ^ ")")
+  in
+  like_filters "module_path" q.module_like;
+  like_filters "file" q.file_like;
+  if q.query_thread_ids <> [] || q.include_threadless then
     add
-      ("(thread_id IN ("
-       ^ String.concat "," (List.map sql_text q.query_thread_ids)
-       ^ ")"
-       ^ (if q.include_threadless then " OR thread_id IS NULL" else "")
+      ("("
+       ^ String.concat " OR "
+           (List.map
+              (fun id -> "thread_id = " ^ sql_text id)
+              q.query_thread_ids
+            @ (if q.include_threadless then [ "thread_id IS NULL" ]
+               else []))
        ^ ")");
   (match q.search with
    | Some s ->
-       add ("feedback_log_body LIKE " ^ sql_text ("%" ^ s ^ "%"))
+       (* INSTR substring on the rendered body, not LIKE: %/_ in
+          the search text are literal upstream. *)
+       add
+         ("INSTR(COALESCE(feedback_log_body, ''), " ^ sql_text s
+          ^ ") > 0")
    | None -> ());
   (match q.after_id with
    | Some id -> add (Printf.sprintf "id > %Ld" id)
@@ -2791,13 +2995,12 @@ let query_logs ~codex_home q =
         query db
           [ "id"; "ts"; "ts_nanos"; "level"; "target"; "feedback_log_body";
             "thread_id"; "process_uuid"; "file"; "line" ]
-          (Printf.sprintf "FROM logs WHERE %s ORDER BY ts %s, ts_nanos %s, \
-                           id %s LIMIT %d"
+          (Printf.sprintf "FROM logs WHERE %s ORDER BY id %s%s"
              (log_query_where q)
              (if q.descending then "DESC" else "ASC")
-             (if q.descending then "DESC" else "ASC")
-             (if q.descending then "DESC" else "ASC")
-             (Option.value q.query_limit ~default:1000))
+             (match q.query_limit with
+              | Some limit -> Printf.sprintf " LIMIT %d" limit
+              | None -> ""))
       with
       | Error e -> Error e
       | Ok rows ->
@@ -2827,19 +3030,166 @@ let max_log_id ~codex_home q =
       | Ok _ -> Ok 0L
       | Error e -> Error e)
 
+(* chrono DateTime::<Utc>::from_timestamp(ts, nanos) rendered
+   to_rfc3339_opts(SecondsFormat::Micros, true): civil-date
+   conversion (Howard Hinnant's algorithm). Negative nanos fail
+   the u32 conversion upstream and become 0; a sub-second part
+   >= 1s or a timestamp outside chrono's range yields None. *)
+let render_timestamp_rfc3339_micros ts ts_nanos =
+  let nanos = if ts_nanos < 0L then 0L else ts_nanos in
+  if nanos > 999_999_999L then None
+  else if ts < -8_334_601_228_800L || ts > 8_210_266_876_799L then None
+  else begin
+    let days = Int64.div ts 86_400L in
+    let secs_of_day = Int64.rem ts 86_400L in
+    let days, secs_of_day =
+      if secs_of_day < 0L then
+        (Int64.sub days 1L, Int64.add secs_of_day 86_400L)
+      else (days, secs_of_day)
+    in
+    let z = Int64.add days 719_468L in
+    let era =
+      Int64.div (if z >= 0L then z else Int64.sub z 146_096L) 146_097L
+    in
+    let doe = Int64.sub z (Int64.mul era 146_097L) in
+    let yoe =
+      Int64.div
+        (Int64.sub
+           (Int64.add doe (Int64.div doe 36_524L))
+           (Int64.add (Int64.div doe 1_460L) (Int64.div doe 146_096L)))
+        365L
+    in
+    let y = Int64.add yoe (Int64.mul era 400L) in
+    let doy =
+      Int64.sub doe
+        (Int64.add (Int64.mul 365L yoe)
+           (Int64.sub (Int64.div yoe 4L) (Int64.div yoe 100L)))
+    in
+    let mp = Int64.div (Int64.add (Int64.mul 5L doy) 2L) 153L in
+    let d =
+      Int64.add
+        (Int64.sub doy
+           (Int64.div (Int64.add (Int64.mul 153L mp) 2L) 5L))
+        1L
+    in
+    let m = if mp < 10L then Int64.add mp 3L else Int64.sub mp 9L in
+    let y = if m <= 2L then Int64.add y 1L else y in
+    Some
+      (Printf.sprintf "%04Ld-%02Ld-%02LdT%02Ld:%02Ld:%02Ld.%06LdZ" y m d
+         (Int64.div secs_of_day 3_600L)
+         (Int64.div (Int64.rem secs_of_day 3_600L) 60L)
+         (Int64.rem secs_of_day 60L)
+         (Int64.div nanos 1_000L))
+  end
+
+(* format_feedback_log_line (runtime/logs.rs): RFC3339 micros UTC,
+   level right-aligned width 5, trailing newline ensured. *)
+let format_feedback_log_line ts ts_nanos level body =
+  let timestamp =
+    match render_timestamp_rfc3339_micros ts ts_nanos with
+    | Some rendered -> rendered
+    | None -> Printf.sprintf "%Ld.%09LdZ" ts ts_nanos
+  in
+  let line = Printf.sprintf "%s %5s %s" timestamp level body in
+  if String.length line > 0 && line.[String.length line - 1] = '\n' then
+    line
+  else line ^ "\n"
+
+(* query_feedback_logs_for_threads (runtime/logs.rs): requested
+   threads plus threadless rows from each thread's latest
+   process, hook timings only for the reported (first) thread
+   within the last day, bounded in SQL by cumulative estimated
+   bytes and again by whole formatted lines, newest suffix kept
+   in chronological order. Round 20: previously returned raw
+   bodies for one thread with no process/threadless merge, no
+   hook-timing filter and no byte cap. *)
+let query_feedback_logs_for_threads ~codex_home thread_ids =
+  match thread_ids with
+  | [] -> Ok ""
+  | reported_thread :: _ ->
+      with_db ~codex_home Db_logs (fun db ->
+          let values =
+            String.concat ", "
+              (List.map (fun id -> "(" ^ sql_text id ^ ")") thread_ids)
+          in
+          let encoded column =
+            "(CASE WHEN (" ^ column
+            ^ ") IS NULL THEN 'N' ELSE 'V' || hex(CAST((" ^ column
+            ^ ") AS TEXT)) END)"
+          in
+          let sql =
+            "WITH requested_threads(thread_id) AS (VALUES " ^ values
+            ^ "), latest_processes AS (SELECT (SELECT process_uuid \
+               FROM logs WHERE logs.thread_id = \
+               requested_threads.thread_id AND process_uuid IS NOT \
+               NULL ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1) \
+               AS process_uuid FROM requested_threads), feedback_logs \
+               AS (SELECT ts, ts_nanos, level, feedback_log_body, \
+               estimated_bytes, id FROM logs WHERE feedback_log_body \
+               IS NOT NULL AND (target != "
+            ^ sql_text "codex_hook_timing"
+            ^ " OR (thread_id = " ^ sql_text reported_thread
+            ^ " AND ts >= unixepoch('now', '-1 day'))) AND (thread_id \
+               IN (SELECT thread_id FROM requested_threads) OR \
+               (thread_id IS NULL AND process_uuid IN (SELECT \
+               process_uuid FROM latest_processes WHERE process_uuid \
+               IS NOT NULL)))), bounded_feedback_logs AS (SELECT ts, \
+               ts_nanos, level, feedback_log_body, id, \
+               SUM(estimated_bytes) OVER (ORDER BY ts DESC, ts_nanos \
+               DESC, id DESC) AS cumulative_estimated_bytes FROM \
+               feedback_logs) SELECT "
+            ^ String.concat " || '|' || "
+                (List.map encoded
+                   [ "ts"; "ts_nanos"; "level"; "feedback_log_body" ])
+            ^ " FROM bounded_feedback_logs WHERE \
+               cumulative_estimated_bytes <= "
+            ^ Int64.to_string log_partition_size_limit_bytes
+            ^ " ORDER BY ts DESC, ts_nanos DESC, id DESC;"
+          in
+          match exec_sql db sql with
+          | Error e -> Error e
+          | Ok out ->
+              let rows =
+                String.split_on_char '\n' out
+                |> List.filter (fun l -> l <> "")
+                |> List.map (fun row ->
+                       String.split_on_char '|' row
+                       |> List.map (fun cell ->
+                              if cell = "N" then None
+                              else if
+                                String.length cell > 0 && cell.[0] = 'V'
+                              then
+                                Some
+                                  (hex_decode
+                                     (String.sub cell 1
+                                        (String.length cell - 1)))
+                              else Some cell))
+              in
+              let lines_newest_first =
+                List.filter_map
+                  (function
+                    | [ ts; nanos; level; Some body ] ->
+                        Some
+                          (format_feedback_log_line (cell_int64 ts)
+                             (cell_int64 nanos) (cell_string level) body)
+                    | _ -> None)
+                  rows
+              in
+              let max_bytes =
+                Int64.to_int log_partition_size_limit_bytes
+              in
+              let rec take total acc = function
+                | [] -> acc
+                | line :: rest ->
+                    if total + String.length line > max_bytes then acc
+                    else
+                      take (total + String.length line) (line :: acc)
+                        rest
+              in
+              Ok (String.concat "" (take 0 [] lines_newest_first)))
+
 let query_feedback_logs ~codex_home thread_id =
-  match
-    query_logs ~codex_home
-      { log_query_default with
-        query_thread_ids = [ thread_id ]; descending = false;
-        query_limit = Some 10000 }
-  with
-  | Error e -> Error e
-  | Ok rows ->
-      Ok
-        (rows
-         |> List.filter_map (fun r -> r.row_message)
-         |> String.concat "\n")
+  query_feedback_logs_for_threads ~codex_home [ thread_id ]
 
 (* logs maintenance: prune by age / estimated bytes budget *)
 let prune_logs_before ~codex_home ~before_ts =

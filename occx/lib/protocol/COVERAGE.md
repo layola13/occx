@@ -6324,3 +6324,75 @@ nothing reused.
 
 Remaining shallow pins: 337 (rollout 94, state 243,
 app-server-protocol 0).
+
+## Round 20 (2026-12-25): state goals / logs / queued items
+
+51 shallow pins converted to executable semantic 1:1 pins
+(selfcheck 1328 -> 1380 checks incl. pin-count, all passing,
+built and run with TMPDIR=~/workspace/.tmp-cache, dune -j 2,
+own build dir build-protocol-r20), completing
+runtime/goals.rs (21), runtime/logs.rs (23) and
+runtime/queued_items_tests.rs (7):
+
+- `codex_state_goals_logs_queue_runtime.ml` (691 lines,
+  production): executable runtime running the earlier rounds'
+  exact SQL plans (workers goals/logs, record-stores queue)
+  verbatim against the real goals/logs/queue/state SQLite
+  databases -- get/replace-snapshot (+deferral)/replace/insert
+  (complete-only)/update (four status/budget arms,
+  expected-goal guard)/pause/usage-limit/delete/account usage
+  (four accounting modes, Unchanged/Updated), insert_logs with
+  same-transaction partition pruning (thread, threadless
+  process, threadless null-process; 10MiB/1000-row caps),
+  query_logs/max_log_id, feedback logs CTE (latest-process
+  threadless merge, reported-thread hook timings, SQL +
+  whole-line byte caps) with RFC3339-micros formatting, queue
+  change_version/changes_since/enqueue (limit guard errors)/
+  list_page/update/delete/reorder (exact-set validation)/
+  delete_thread_queue, and delete_threads_strict cross-database
+  ordering returning thread rows deleted. Modelled deltas:
+  async is its synchronous body (concurrent calls sequential,
+  each statement still atomic in SQLite); prune precheck queries
+  omitted (pure optimization, prune is a no-op under the caps);
+  change_version reads PRAGMA data_version on a fresh CLI
+  connection per call.
+- Pins: `codex_state_goals_logs_queue_surface_semantics.ml`
+  (1,285 lines, 51). Old-schema cases apply only the first
+  embedded migration with its _sqlx_migrations row, mirroring
+  upstream's truncated migrator.
+
+Production deviations found by the pins and fixed in the
+production bodies (not the pins):
+
+- codex_state_db init_db never ran connection initialization:
+  fresh databases kept auto_vacuum=0/journal=delete. Now empty
+  databases adopt WAL + incremental auto_vacuum before
+  migrations (memoized per path; vanished/empty files
+  re-initialize), existing settings preserved.
+- codex_state_db goals: pause clobbered terminal statuses and
+  usage-limit missed budget-limited goals (now the
+  update_active_thread_goal_status guard, no-match = None);
+  update applied the requested status unconditionally (now the
+  four CASE arms: budget-limited preserved under pause/block,
+  over-budget activation stays budget-limited, budget lowering
+  stops active goals); accounting charged every status (now
+  ActiveOnly: active/budget-limited only, deltas clamp at
+  zero); snapshot insert now records the continuation deferral
+  in the same transaction and preserves created_at_ms.
+- codex_state_db logs: insert_logs never pruned (now the three
+  partition prunes in the insert transaction); query default
+  was descending with a 1000-row cap and ts ordering (now
+  LogQuery::default ascending, id order, limit only when set);
+  search was LIKE (now INSTR substring), module/file filters
+  lacked the substring wildcards, include_threadless alone
+  produced no filter; query_feedback_logs returned raw bodies
+  for one thread (now query_feedback_logs_for_threads with the
+  upstream CTE, hook-timing filter, byte caps and formatted
+  lines; format_feedback_log_line/render_timestamp_rfc3339_
+  micros live here, the runtime aliases them).
+
+ococ overlap registered only (ococ has no codex state
+goals/logs/queue surface); nothing reused.
+
+Remaining shallow pins: 286 (rollout 94, state 192,
+app-server-protocol 0).

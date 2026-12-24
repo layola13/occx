@@ -95,6 +95,7 @@
   codex_scan_registry_policy_records
   codex_thread_history_builder
   codex_state_runtime_workers
+  codex_state_goals_logs_queue_runtime
   codex_scan_registry_thread_workers
   codex_permissions_filesystem_facts
   codex_permissions_root_projection
@@ -167,7 +168,8 @@
   codex_rollout_search
   codex_rollout_thread_listing
   codex_rollout_thread_listing_surface_semantics
-  codex_rollout_search_lock_reference_surface_semantics))
+  codex_rollout_search_lock_reference_surface_semantics
+  codex_state_goals_logs_queue_surface_semantics))
 
 (executable
  (name codex_protocol_selfcheck)
