@@ -6538,3 +6538,58 @@ as no home; valid/decode_ok boolean helpers remain where the
 exact value is already pinned by sibling assertions; async
 transport / OAuth session manager / production-loader timing
 stay with their owning tracks.
+
+## Completeness deepening round 24 (2026-12-25)
+
+Registry re-verified mechanically: 640/640 (upstream 147,
+requirements 160, loader 92, misc 135, cloud 59, model-provider
+47).  Remaining unregistered 0, blocked 0.  No new file.
+
+Closed round 23's long-tail item: snake_case hook event
+spellings.  63 exact pins deepened inside existing checks (30
+requirements snake-event validator/composer pins, 25 hook
+handler / hooks-file JSON null + duplicate-field pins, 8
+config.toml [hooks] decode pins).
+
+Production fixes from the deepened pins:
+- HookEventsToml fields are PascalCase serde renames only
+  (protocol hooks.rs); the requirements typed validator
+  shape-checked snake_case spellings and the hooks composer
+  canonicalized them into composed requirements.  Both now drop
+  them as unknown flatten keys: ill-typed snake events no longer
+  fail a layer, well-typed ones no longer compose, and a
+  snake-only hooks table composes to absent (managed_dir still
+  composes, PascalCase siblings still append high-to-low).
+- config.toml [hooks] decode: mcp_tool input was unchecked
+  (scalar/array/string accepted); deserialize_mcp_tool_input
+  requires a map, so non-table input now errors at the hooks
+  flatten path.  commandWindows + command_windows together now
+  error duplicate field `commandWindows` (before the
+  missing-command check, as serde reports it during the map).
+  FHookEvents likewise ignores unknown keys instead of
+  shape-checking every key as an event.
+- Hook handler / hooks-file JSON decode: only Option fields
+  accept JSON null.  Plain bool fields (async,
+  includeWorkspaceRoots), Vec fields (event groups, matcher
+  hooks), required Strings (command/server/tool) and the
+  HooksFile hooks table now reject null exactly instead of
+  defaulting; commandWindows + command_windows together are a
+  duplicate-field error even when one is null; a non-string
+  handler type is a type error, not missing-field.
+
+ococ overlap registration (registration only, no linking): hook
+event naming / handler null and duplicate-field semantics have
+no verified ococ counterpart beyond topic-only overlaps
+registered in earlier rounds; no reuse was available this round.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2
+--force, separate build dir): config_test 241, upstream 147
+(146 consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.  Long tail,
+honestly: Windows-convention deny_read resolution stays with
+the supplied-facts modules; HOME="" is treated as no home;
+valid/decode_ok boolean helpers remain where the exact value is
+already pinned by sibling assertions; async transport / OAuth
+session manager / production-loader timing stay with their
+owning tracks.

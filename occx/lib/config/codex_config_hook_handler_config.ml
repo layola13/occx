@@ -114,20 +114,23 @@ let opt_string lookup key =
       Error (Printf.sprintf "invalid type for key `%s`, expected a string" key)
 
 let req_string lookup key =
-  match opt_string lookup key with
-  | Ok (Some s) -> Ok s
-  | Ok None -> Error (Printf.sprintf "missing field `%s`" key)
-  | Error e -> Error e
-
-let opt_bool lookup key =
+  (* required String: absent is missing-field, JSON null is a type
+     error (only Option fields accept null) *)
   match lookup key with
-  | None | Some Json_null -> Ok None
-  | Some (Json_bool b) -> Ok (Some b)
+  | None -> Error (Printf.sprintf "missing field `%s`" key)
+  | Some (Json_string s) -> Ok s
   | Some _ ->
-      Error (Printf.sprintf "invalid type for key `%s`, expected a boolean" key)
+      Error (Printf.sprintf "invalid type for key `%s`, expected a string" key)
 
 let bool_or_false lookup key =
-  Result.map (Option.value ~default:false) (opt_bool lookup key)
+  (* plain bool with #[serde(default)]: absent defaults, JSON null
+     is a type error, unlike the Option fields *)
+  match lookup key with
+  | None -> Ok false
+  | Some (Json_bool b) -> Ok b
+  | Some _ ->
+      Error
+        (Printf.sprintf "invalid type for key `%s`, expected a boolean" key)
 
 let opt_u64 lookup key =
   match lookup key with
@@ -158,10 +161,17 @@ let decode_handler lookup =
   | Some (Json_string "command") ->
       let* command = req_string lookup "command" in
       let* command_windows =
-        match opt_string lookup "commandWindows" with
-        | Ok (Some _ as hit) -> Ok hit
-        | Ok None -> opt_string lookup "command_windows"
-        | Error e -> Error e
+        (* commandWindows + its command_windows alias together are
+           a serde duplicate-field error, even when one is null *)
+        if
+          lookup "commandWindows" <> None
+          && lookup "command_windows" <> None
+        then Error "duplicate field `commandWindows`"
+        else
+          match opt_string lookup "commandWindows" with
+          | Ok (Some _ as hit) -> Ok hit
+          | Ok None -> opt_string lookup "command_windows"
+          | Error e -> Error e
       in
       let* timeout_sec = opt_u64 lookup "timeout" in
       let* async_ = bool_or_false lookup "async" in
@@ -225,7 +235,8 @@ let decode_handler lookup =
   | Some (Json_string "agent") -> Ok Agent
   | Some (Json_string other) ->
       Error (Printf.sprintf "unknown variant `%s`" other)
-  | _ -> Error "missing field `type`"
+  | None -> Error "missing field `type`"
+  | Some _ -> Error "invalid type for key `type`, expected a string"
 
 let decode_handler_toml raw = decode_handler (lookup_of_toml raw)
 let decode_handler_json entries = decode_handler (lookup_of_json entries)
@@ -234,7 +245,7 @@ let decode_group lookup =
   let* matcher = opt_string lookup "matcher" in
   let* hooks =
     match lookup "hooks" with
-    | None | Some Json_null -> Ok []
+    | None -> Ok []
     | Some (Json_array items) ->
         List.fold_left
           (fun acc item ->
@@ -256,7 +267,7 @@ let decode_events lookup =
     (fun acc event ->
       let* acc = acc in
       match lookup event with
-      | None | Some Json_null -> Ok (acc @ [ (event, []) ])
+      | None -> Ok (acc @ [ (event, []) ])
       | Some (Json_array groups) ->
           let* groups =
             List.fold_left
@@ -308,7 +319,7 @@ let decode_hooks_file_json entries =
       let* description = opt_string lookup "description" in
       let* hooks =
         match lookup "hooks" with
-        | None | Some Json_null -> decode_events_json []
+        | None -> decode_events_json []
         | Some (Json_object event_entries) -> decode_events_json event_entries
         | Some _ -> Error "invalid type for key `hooks`"
       in

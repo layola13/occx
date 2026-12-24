@@ -1391,7 +1391,7 @@ let () =
 
 
   check "hooks_file_rejects_events_outside_hooks_object"
-    (match
+    ((match
        Hooks.decode_hooks_file_json
          [
            ( "SessionStart",
@@ -1415,7 +1415,194 @@ let () =
          ]
      with
      | Error e -> e = "unknown field `SessionStart`"
-     | Ok _ -> false);
+     | Ok _ -> false)
+    (* round 24: HookHandlerConfig / HooksFile JSON null and
+       duplicate-field exactness -- only Option fields accept
+       null; plain bool / Vec / required String / the hooks table
+       itself reject it, and commandWindows + command_windows
+       together are a duplicate-field error *)
+    && (let handler fields = Hooks.decode_handler_json fields in
+        let cmd extra =
+          handler
+            (("type", Hooks.Json_string "command")
+            :: ("command", Hooks.Json_string "x") :: extra)
+        in
+        let mcp extra =
+          handler
+            (("type", Hooks.Json_string "mcp_tool")
+            :: ("server", Hooks.Json_string "s")
+            :: ("tool", Hooks.Json_string "t") :: extra)
+        in
+        List.for_all
+          (fun (result, message) -> result = Error message)
+          [
+            ( cmd
+                [
+                  ("commandWindows", Hooks.Json_string "y");
+                  ("command_windows", Hooks.Json_string "z");
+                ],
+              "duplicate field `commandWindows`" );
+            ( cmd
+                [
+                  ("commandWindows", Hooks.Json_null);
+                  ("command_windows", Hooks.Json_string "z");
+                ],
+              "duplicate field `commandWindows`" );
+            ( cmd [ ("async", Hooks.Json_null) ],
+              "invalid type for key `async`, expected a boolean" );
+            ( cmd [ ("includeWorkspaceRoots", Hooks.Json_null) ],
+              "invalid type for key `includeWorkspaceRoots`, expected \
+               a boolean" );
+            ( handler
+                [
+                  ("type", Hooks.Json_string "command");
+                  ("command", Hooks.Json_null);
+                ],
+              "invalid type for key `command`, expected a string" );
+            ( handler [ ("command", Hooks.Json_string "x") ],
+              "missing field `type`" );
+            ( handler [ ("type", Hooks.Json_null) ],
+              "invalid type for key `type`, expected a string" );
+            ( handler [ ("type", Hooks.Json_int 7L) ],
+              "invalid type for key `type`, expected a string" );
+            ( mcp [ ("input", Hooks.Json_null) ],
+              "invalid type for key `input`, expected a map" );
+            ( mcp [ ("input", Hooks.Json_array []) ],
+              "invalid type for key `input`, expected a map" );
+            ( handler
+                [
+                  ("type", Hooks.Json_string "mcp_tool");
+                  ("server", Hooks.Json_null);
+                  ("tool", Hooks.Json_string "t");
+                ],
+              "invalid type for key `server`, expected a string" );
+          ]
+        && List.for_all
+             (fun (result, message) -> result = Error message)
+             [
+            ( Hooks.decode_hooks_file_json [ ("hooks", Hooks.Json_null) ],
+              "invalid type for key `hooks`" );
+            ( Hooks.decode_hooks_file_json
+                [
+                  ( "hooks",
+                    Hooks.Json_object
+                      [ ("PreToolUse", Hooks.Json_null) ] );
+                ],
+              "invalid type for key `PreToolUse`, expected a sequence" );
+            ( Hooks.decode_hooks_file_json
+                [
+                  ( "hooks",
+                    Hooks.Json_object
+                      [
+                        ( "PreToolUse",
+                          Hooks.Json_array
+                            [
+                              Hooks.Json_object
+                                [ ("hooks", Hooks.Json_null) ];
+                            ] );
+                      ] );
+                ],
+              "invalid type for key `hooks`, expected a sequence" );
+          ]
+        && List.for_all
+             (fun result -> Result.is_ok result)
+             [
+               cmd [ ("commandWindows", Hooks.Json_null) ];
+               cmd [ ("command_windows", Hooks.Json_null) ];
+               cmd [ ("timeout", Hooks.Json_null) ];
+               cmd [ ("statusMessage", Hooks.Json_null) ];
+               cmd [ ("onFailure", Hooks.Json_null) ];
+               cmd [ ("additionalContextLimit", Hooks.Json_null) ];
+               mcp [];
+             ]
+        && List.for_all
+             (fun result -> Result.is_ok result)
+             [
+               Hooks.decode_hooks_file_json
+                 [ ("description", Hooks.Json_null) ];
+               Hooks.decode_hooks_file_json
+                 [
+                   ( "hooks",
+                     Hooks.Json_object
+                       [
+                         ( "PreToolUse",
+                           Hooks.Json_array
+                             [
+                               Hooks.Json_object
+                                 [ ("matcher", Hooks.Json_null) ];
+                             ] );
+                       ] );
+                 ];
+             ]
+        (* snake_case / unknown events inside the hooks object are
+           dropped by the flatten struct, ill-typed or not *)
+        && (match
+              Hooks.decode_hooks_file_json
+                [
+                  ( "hooks",
+                    Hooks.Json_object
+                      [
+                        ("pre_tool_use", Hooks.Json_string "bogus");
+                        ( "session_start",
+                          Hooks.Json_array
+                            [
+                              Hooks.Json_object
+                                [
+                                  ( "hooks",
+                                    Hooks.Json_array
+                                      [
+                                        Hooks.Json_object
+                                          [
+                                            ( "type",
+                                              Hooks.Json_string "command" );
+                                            ( "command",
+                                              Hooks.Json_string "x" );
+                                          ];
+                                      ] );
+                                ];
+                            ] );
+                      ] );
+                ]
+            with
+           | Ok file -> Hooks.handler_count file.Hooks.hooks = 0
+           | Error _ -> false))
+    (* round 24: config.toml [hooks] decode -- mcp_tool input must
+       be a table (deserialize_mcp_tool_input), commandWindows +
+       command_windows is a duplicate field, snake_case events are
+       unknown keys *)
+    && (let cfg_err src =
+          match Ty.decode (parse src) with
+          | Error e ->
+              String.concat "." e.Ty.path ^ ": " ^ e.Ty.message
+          | Ok _ -> ""
+        in
+        let mcp_src input =
+          "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\n\
+           type = 'mcp_tool'\nserver = 's'\ntool = 't'\ninput = " ^ input
+          ^ "\n"
+        in
+        cfg_err (mcp_src "7")
+        = "hooks: invalid type: integer `7`, expected a map"
+        && cfg_err (mcp_src "['x']")
+           = "hooks: invalid type: sequence, expected a map"
+        && cfg_err (mcp_src "'x'")
+           = "hooks: invalid type: string \"x\", expected a map"
+        && cfg_err (mcp_src "{path = '/tmp', nested = {n = 1}}") = ""
+        && cfg_err
+             "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\n\
+              type = 'command'\ncommand = 'x'\n\
+              commandWindows = 'y'\ncommand_windows = 'z'\n"
+           = "hooks: duplicate field `commandWindows`"
+        && cfg_err
+             "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\n\
+              type = 'command'\ncommandWindows = 'y'\n\
+              command_windows = 'z'\n"
+           = "hooks: duplicate field `commandWindows`"
+        && cfg_err "[hooks]\npre_tool_use = 'bogus'\n" = ""
+        && cfg_err
+             "[[hooks.session_start]]\n[[hooks.session_start.hooks]]\n\
+              type = 'bogus'\n"
+           = ""));
 
   check "hook_events_deserialize_from_toml_arrays_of_tables"
     (match

@@ -4100,8 +4100,9 @@ let validate_gateway_requirements value =
 
 (* ManagedHooksRequirementsToml: managed_dir / windows_managed_dir
    strings plus the flattened HookEventsToml.  Unknown keys are
-   ignored (flatten drops them); the snake_case event spellings
-   occx accepts on read are shape-checked too.  Handler variants
+   ignored (flatten drops them), snake_case event spellings
+   included: HookEventsToml fields are PascalCase renames only.
+   Handler variants
    are the serde-tagged HookHandlerConfig (command / mcp_tool /
    prompt / agent) with their typed optional fields. *)
 let validate_hook_handler context handler =
@@ -4184,20 +4185,6 @@ let validate_hooks_requirements value =
       "SubagentStop";
       "Stop";
       "Interrupt";
-      "pre_model_request";
-      "post_model_request";
-      "pre_tool_use";
-      "permission_request";
-      "post_tool_use";
-      "pre_compact";
-      "post_compact";
-      "session_start";
-      "session_end";
-      "user_prompt_submit";
-      "subagent_start";
-      "subagent_stop";
-      "stop";
-      "interrupt";
     ]
   in
   fold_ok
@@ -6281,24 +6268,25 @@ let include_gateway_requirements ~bootstrap ~gateway_source ~layers merged =
    event groups append high-priority-first, an active managed-dir
    conflict fails closed, the inactive windows dir is first-filled
    (highest layer wins). *)
-(* protocol hooks HookEventsToml field names (PascalCase); the
-   snake_case spellings are accepted on read and canonicalized. *)
+(* protocol hooks HookEventsToml field names: PascalCase renames
+   only, so snake_case spellings are unknown keys the flatten
+   struct drops, exactly like any other unknown key. *)
 let hook_event_names =
   [
-    ("PreModelRequest", "pre_model_request");
-    ("PostModelRequest", "post_model_request");
-    ("PreToolUse", "pre_tool_use");
-    ("PermissionRequest", "permission_request");
-    ("PostToolUse", "post_tool_use");
-    ("PreCompact", "pre_compact");
-    ("PostCompact", "post_compact");
-    ("SessionStart", "session_start");
-    ("SessionEnd", "session_end");
-    ("UserPromptSubmit", "user_prompt_submit");
-    ("SubagentStart", "subagent_start");
-    ("SubagentStop", "subagent_stop");
-    ("Stop", "stop");
-    ("Interrupt", "interrupt");
+    "PreModelRequest";
+    "PostModelRequest";
+    "PreToolUse";
+    "PermissionRequest";
+    "PostToolUse";
+    "PreCompact";
+    "PostCompact";
+    "SessionStart";
+    "SessionEnd";
+    "UserPromptSubmit";
+    "SubagentStart";
+    "SubagentStop";
+    "Stop";
+    "Interrupt";
   ]
 
 type hook_directory_field = Managed_dir | Windows_managed_dir
@@ -6327,12 +6315,8 @@ let compose_hooks_requirements ?(hook_directory_field = Managed_dir) layers
                 in
                 let incoming_events =
                   List.filter_map
-                    (fun (event, alias) ->
-                      match
-                        match T.get event hooks with
-                        | Some _ as v -> v
-                        | None -> T.get alias hooks
-                      with
+                    (fun event ->
+                      match T.get event hooks with
                       | Some (T.Array xs) when xs <> [] -> Some (event, xs)
                       | _ -> None)
                     hook_event_names
@@ -6418,7 +6402,7 @@ let compose_hooks_requirements ?(hook_directory_field = Managed_dir) layers
             | Some dir -> [ ("windows_managed_dir", T.String dir) ]
             | None -> [])
           @ List.filter_map
-              (fun (event, _alias) ->
+              (fun event ->
                 match List.assoc_opt event events with
                 | Some xs -> Some (event, T.Array xs)
                 | None -> None)

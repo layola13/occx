@@ -1631,7 +1631,56 @@ let () =
             "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = 'mcp_tool'\n\
              server = 's'\ntool = 't'\ninput = {path = '/tmp'}\n\
              timeout = 5\nonFailure = 'block'\n";
-          ]);
+          ]
+     (* round 24: HookEventsToml fields are PascalCase renames only;
+        snake_case spellings are unknown keys the flatten struct
+        drops -- ill-typed ones never error, well-typed ones never
+        compose (28 pins), unlike the occx read extension removed
+        this round *)
+     && List.for_all
+          (fun snake ->
+            valid ("[hooks]\n" ^ snake ^ " = 'x'\n")
+            && composed_get [ "hooks" ]
+                 [
+                   layer "snake"
+                     ("[[hooks." ^ snake ^ "]]\n[[hooks." ^ snake
+                    ^ ".hooks]]\ntype = 'command'\ncommand = 'x'\n");
+                 ]
+               = None)
+          [
+            "pre_model_request";
+            "post_model_request";
+            "pre_tool_use";
+            "permission_request";
+            "post_tool_use";
+            "pre_compact";
+            "post_compact";
+            "session_start";
+            "session_end";
+            "user_prompt_submit";
+            "subagent_start";
+            "subagent_stop";
+            "stop";
+            "interrupt";
+          ]
+     && composed_eq
+          [
+            layer "mixed"
+              "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\n\
+               type = 'command'\ncommand = 'keep'\n\
+               [[hooks.post_tool_use]]\n[[hooks.post_tool_use.hooks]]\n\
+               type = 'command'\ncommand = 'drop'\n";
+          ]
+          "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\n\
+           type = 'command'\ncommand = 'keep'\n"
+     && composed_eq
+          [
+            layer "dir"
+              "[hooks]\nmanaged_dir = '/enterprise/hooks'\n\
+               [[hooks.session_start]]\n[[hooks.session_start.hooks]]\n\
+               type = 'command'\ncommand = 'drop'\n";
+          ]
+          "[hooks]\nmanaged_dir = '/enterprise/hooks'\n");
   check "managed_hooks_constraint_rejects_drift"
     (let raw =
        parse

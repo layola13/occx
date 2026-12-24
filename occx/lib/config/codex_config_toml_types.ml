@@ -2268,6 +2268,27 @@ type field_check =
 let parent_path path =
   match List.rev path with _ :: rest -> List.rev rest | [] -> []
 
+(* HookEventsToml (protocol hooks.rs): PascalCase renames only;
+   snake_case and any other unknown keys are dropped by the
+   flatten struct, never shape-checked. *)
+let hook_event_names =
+  [
+    "PreModelRequest";
+    "PostModelRequest";
+    "PreToolUse";
+    "PermissionRequest";
+    "PostToolUse";
+    "PreCompact";
+    "PostCompact";
+    "SessionStart";
+    "SessionEnd";
+    "UserPromptSubmit";
+    "SubagentStart";
+    "SubagentStop";
+    "Stop";
+    "Interrupt";
+  ]
+
 let rec check_value path check value =
   match (check, value) with
   | FAny, _ -> Ok ()
@@ -2611,24 +2632,7 @@ let rec check_value path check value =
       (* HooksToml.events is #[serde(flatten)] HookEventsToml:
          event groups sit directly under [hooks], unknown keys are
          ignored, and flatten-buffered errors report [hooks] *)
-      let events =
-        [
-          "PreModelRequest";
-          "PostModelRequest";
-          "PreToolUse";
-          "PermissionRequest";
-          "PostToolUse";
-          "PreCompact";
-          "PostCompact";
-          "SessionStart";
-          "SessionEnd";
-          "UserPromptSubmit";
-          "SubagentStart";
-          "SubagentStop";
-          "Stop";
-          "Interrupt";
-        ]
-      in
+      let events = hook_event_names in
       check_map_values path entries (fun k v ->
           if k = "state" then
             check_value (path @ [ k ])
@@ -2775,8 +2779,10 @@ let rec check_value path check value =
         "data did not match any variant of untagged enum \
          WebSearchToolConfigInput"
   | FHookEvents, T.Table events ->
-      check_map_values path events (fun _event v ->
-          check_hook_event_groups path v)
+      check_map_values path events (fun event v ->
+          if List.mem event hook_event_names then
+            check_hook_event_groups path v
+          else Ok ())
   | FHookEvents, v -> invalid_type path v "struct HookEventsToml"
   | FPermissionProfiles, T.Table entries ->
       check_map_values path entries (fun _k v ->
@@ -2893,6 +2899,10 @@ and check_hook_handler path entries =
               [
                 ("server", FString);
                 ("tool", FString);
+                (* deserialize_mcp_tool_input: a JSON object; TOML
+                   values are always representable, so only the
+                   map shape can fail here *)
+                ("input", FMapAny);
                 ("timeout", FInt "u64");
                 ("statusMessage", FString);
                 ("onFailure", FEnum [ "continue"; "block" ]);
@@ -2902,7 +2912,12 @@ and check_hook_handler path entries =
         | "prompt" | "agent" -> ([], [])
         | _ -> ([], [])
       in
-      if not (List.mem kind [ "command"; "mcp_tool"; "prompt"; "agent" ])
+      if
+        kind = "command"
+        && List.mem_assoc "commandWindows" entries
+        && List.mem_assoc "command_windows" entries
+      then err path "duplicate field `commandWindows`"
+      else if not (List.mem kind [ "command"; "mcp_tool"; "prompt"; "agent" ])
       then
         unknown_variant path kind
           [ "command"; "mcp_tool"; "prompt"; "agent" ]
