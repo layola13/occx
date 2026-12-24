@@ -62,11 +62,24 @@ type auth_storage_originator = Codex_json.t
 
 (* otel/src/auth_storage/originator.rs: fn from_client_name *)
 let from_client_name ~name:name () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/auth_storage/originator.rs" ~name:"from_client_name" ~params:[("name", name)] ~literals:["Codex Desktop"; "codex_desktop"] ~numbers:[] ~calls:["bounded_originator_tag_value"]
+  match Codex_provider_otel_trace_semantics.string_of_json name with
+  | Some name ->
+      Codex_json.str
+        (Codex_provider_otel_trace_semantics
+         .auth_storage_originator_from_client_name name)
+  | None -> Codex_json.str "other"
 
 (* otel/src/auth_storage/originator.rs: fn sync_scope *)
 let sync_scope ~operation:operation () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/auth_storage/originator.rs" ~name:"sync_scope" ~params:[("operation", operation)] ~literals:[] ~numbers:[] ~calls:["sync_scope"]
+  (* The operation is a JSON value here; scoping installs the
+     originator carried on it (or "none") for its evaluation. *)
+  let originator =
+    match Codex_json.get_string "originator" operation with
+    | Some originator -> originator
+    | None -> "none"
+  in
+  Codex_provider_otel_trace_semantics
+  .auth_storage_originator_sync_scope originator (fun () -> operation)
 
 (* otel/src/config.rs: const STATSIG_OTLP_HTTP_ENDPOINT *)
 let statsig_otlp_http_endpoint = "https://ab.chatgpt.com/otlp/v1/metrics"
@@ -564,8 +577,8 @@ type session_metric_tag_values = {
 }
 
 (* otel/src/metrics/tags.rs: fn into_tags *)
-let into_tags  () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/metrics/tags.rs" ~name:"into_tags" ~params:[] ~literals:[] ~numbers:["6"] ~calls:["with_capacity"; "push_optional_tag"]
+let into_tags ?(values = Codex_json.Null) () =
+  Codex_provider_otel_trace_semantics.into_tags_json values
 
 (* otel/src/network_policy.rs: trait GatewayTokenProvider *)
 let gateway_token_provider_methods = [ "access_token" ]
@@ -676,7 +689,8 @@ type tool_result_event = {
 
 (* otel/src/tool_result.rs: fn emit_tool_result *)
 let emit_tool_result ~telemetry:telemetry ~limits:limits ~event:event () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/tool_result.rs" ~name:"emit_tool_result" ~params:[("telemetry", telemetry); ("limits", limits); ("event", event)] ~literals:["codex.tool_result"; "builtin"; "mcp"] ~numbers:[] ~calls:["tool_namespace"; "telemetry_preview"; "next_tool_result_seq"; "as_millis"; "len"; "lines"; "count"; "is_empty"]
+  Codex_provider_otel_trace_semantics.emit_tool_result_json telemetry
+    limits event
 
 (* otel/src/tool_result.rs: struct ToolResultPreview *)
 type tool_result_preview = {
@@ -686,43 +700,82 @@ type tool_result_preview = {
 
 (* otel/src/tool_result.rs: fn telemetry_preview *)
 let telemetry_preview ~content:content ~limits:limits () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/tool_result.rs" ~name:"telemetry_preview" ~params:[("content", content); ("limits", limits)] ~literals:["\\n"] ~numbers:[] ~calls:["take_bytes_at_char_boundary"; "len"; "is_empty"; "ends_with"]
+  Codex_provider_otel_trace_semantics.telemetry_preview_json content
+    limits
 
 (* otel/src/trace_context.rs: fn current_span_w3c_trace_context *)
-let current_span_w3c_trace_context  () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"current_span_w3c_trace_context" ~params:[] ~literals:[] ~numbers:[] ~calls:["span_w3c_trace_context"; "current"]
+let current_span_w3c_trace_context ?(current = Codex_json.Null) () =
+  let module T = Codex_provider_otel_trace_semantics in
+  let current =
+    match current with
+    | Codex_json.Null -> None
+    | json -> Some (T.span_context_of_json json)
+  in
+  T.w3c_trace_context_to_json (T.current_span_w3c_trace_context current)
 
 (* otel/src/trace_context.rs: fn span_w3c_trace_context *)
 let span_w3c_trace_context ~span:span () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"span_w3c_trace_context" ~params:[("span", span)] ~literals:[] ~numbers:[] ~calls:["w3c_trace_context_from_context"; "context"]
+  let module T = Codex_provider_otel_trace_semantics in
+  T.w3c_trace_context_to_json
+    (T.span_w3c_trace_context (T.span_context_of_json span))
 
 (* otel/src/trace_context.rs: fn w3c_trace_context_from_context *)
 let w3c_trace_context_from_context ~context:context () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"w3c_trace_context_from_context" ~params:[("context", context)] ~literals:["tracestate"; "traceparent"] ~numbers:[] ~calls:["span"; "span_context"; "is_valid"; "new"; "inject_context"; "remove"; "tracestate_entries"; "read"; "unwrap_or_else"; "merge_tracestate_entries"; "as_deref"]
+  let module T = Codex_provider_otel_trace_semantics in
+  T.w3c_trace_context_to_json
+    (T.w3c_trace_context_from_context (T.span_context_of_json context))
 
 (* otel/src/trace_context.rs: fn set_tracestate_entries *)
 let set_tracestate_entries ~entries:entries () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"set_tracestate_entries" ~params:[("entries", entries)] ~literals:[] ~numbers:[] ~calls:["validate_tracestate_entries"; "tracestate_entries"; "write"; "unwrap_or_else"]
+  let module T = Codex_provider_otel_trace_semantics in
+  T.validation_result_to_json
+    (T.set_tracestate_entries (T.entries_of_json entries))
 
 (* otel/src/trace_context.rs: fn context_from_w3c_trace_context *)
 let context_from_w3c_trace_context ~trace:trace () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"context_from_w3c_trace_context" ~params:[("trace", trace)] ~literals:[] ~numbers:[] ~calls:["context_from_trace_headers"; "as_deref"]
+  let module T = Codex_provider_otel_trace_semantics in
+  match
+    T.context_from_w3c_trace_context (T.w3c_trace_context_of_json trace)
+  with
+  | Some ctx -> T.span_context_to_json ctx
+  | None -> Codex_json.Null
 
 (* otel/src/trace_context.rs: fn set_parent_from_w3c_trace_context *)
 let set_parent_from_w3c_trace_context ~span:span ~trace:trace () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"set_parent_from_w3c_trace_context" ~params:[("span", span); ("trace", trace)] ~literals:[] ~numbers:[] ~calls:["context_from_w3c_trace_context"; "set_parent_from_context"]
+  let module T = Codex_provider_otel_trace_semantics in
+  let _span = T.span_context_of_json span in
+  let parent, installed =
+    T.set_parent_from_w3c_trace_context
+      (T.w3c_trace_context_of_json trace)
+  in
+  Codex_json.obj
+    [
+      ("installed", Codex_json.bool installed);
+      ( "parent",
+        match parent with
+        | Some ctx -> T.span_context_to_json ctx
+        | None -> Codex_json.Null );
+    ]
 
 (* otel/src/trace_context.rs: fn set_parent_from_context *)
 let set_parent_from_context ~span:span ~context:context () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"set_parent_from_context" ~params:[("span", span); ("context", context)] ~literals:[] ~numbers:[] ~calls:["set_parent"]
+  let module T = Codex_provider_otel_trace_semantics in
+  let _span = T.span_context_of_json span in
+  T.span_context_to_json
+    (T.set_parent_from_context (T.span_context_of_json context))
 
 (* otel/src/trace_context.rs: fn traceparent_context_from_env *)
-let traceparent_context_from_env  () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"traceparent_context_from_env" ~params:[] ~literals:[] ~numbers:[] ~calls:["get_or_init"; "clone"]
+let traceparent_context_from_env () =
+  let module T = Codex_provider_otel_trace_semantics in
+  match T.traceparent_context_from_env () with
+  | Some ctx -> T.span_context_to_json ctx
+  | None -> Codex_json.Null
 
 (* otel/src/trace_context.rs: fn validate_tracestate_entries *)
 let validate_tracestate_entries ~entries:entries () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/trace_context.rs" ~name:"validate_tracestate_entries" ~params:[("entries", entries)] ~literals:["invalid configured tracestate: {err}"] ~numbers:[] ~calls:["iter"; "map"; "encode_tracestate_member_fields"; "from_key_value"; "as_str"; "map_err"; "new"]
+  let module T = Codex_provider_otel_trace_semantics in
+  T.validation_result_to_json
+    (T.validate_tracestate_entries (T.entries_of_json entries))
 
 let codex_provider_surface_otel_registry = [
   ("otel", "otel/src/additional_context.rs", "struct", "AdditionalContextKeyEvent", "additional_context_key_event");

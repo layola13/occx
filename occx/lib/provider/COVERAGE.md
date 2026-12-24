@@ -4044,3 +4044,79 @@ root/environment residuals (#153/#28/#53, no flip proposed).
 Overlap registered only: service-tier and code-mode warning
 decisions also exist root-side in protocol/cli tracks;
 nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 3: OTel trace context (2026-12-24)
+
+Registry recheck of the 3,102 figure: it does not reproduce.
+Independent re-census over the 32 provider-scope crates at
+52baeae (pub/pub(crate)/pub(super)/pub(in ...) fn/struct/enum/
+trait/const/static/type in non-test .rs, *_tests.rs and
+test_support.rs excluded, deduplicated by crate+name, presence
+= snake_case counterpart identifier in occx/lib/provider)
+gives 3,106 items at indent<=4 and 3,110 at any indent; the
+only three without a counterpart are the codex-api files.rs
+test-module helpers (ChatGptTestAuth, default_http_client_pool,
+base_url_for), correctly unregistered.  Production census is
+therefore 3,103 (indent<=4) / 3,107 (any indent), missing 0
+under both -- the 3,102 claim undercounts by 1/5.  The
+fourteen surface/census registry tables recount exactly to
+their declared counts, 1,650 entries, no duplicate crate+name.
+
+Semantic deepening: new codex_provider_otel_trace_semantics
+(1,191 lines, semantic name, <=2000) transcribes the OTel
+trace/tool-result shallow surface the generic engine only
+pinned, 25 registry entries.  trace_context.rs in full:
+SpanLink capture (valid ids only), verified_callback_parent
+wire checks (field widths 2/32/16/2, lowercase hex, version-00
+fifth field rejected, callback span id trusted only inside
+the captured trace, captured flags/tracestate kept, remote
+marking), traceparent extraction grammar (version ff and
+zero ids rejected, version 00 exactly four fields, later
+versions may append), tracestate grammar (member key forms
+incl. tenant@system, value byte grammar, 32-member cap,
+duplicate rejection, insert-at-front upsert), configured
+tracestate encode/validate with verbatim field-key/value
+wording and the "invalid configured tracestate: {err}" SDK
+wrap, validate-then-replace install, merge_tracestate_entries
+(reverse map order, in-place field upsert, first insert error
+breaks, invalid incoming tracestate ignored), serialization
+of a valid context only, header injection replace/remove
+rules (missing component removes, invalid header value keeps
+the existing value, no context returns false untouched),
+current span trace id, parent installation decisions, and
+the TRACEPARENT/TRACESTATE env parent load-once cache with
+its detected/invalid log wording.  tool_result.rs: process
+result sequence from 1, telemetry_preview byte truncation at
+a char boundary with the notice join rules (empty/newline
+prefix takes no separator, in-budget content verbatim even
+when it contains the notice), and the emit_tool_result
+common/log/trace field split (tool namespace default,
+builtin/mcp origin, Rust lines() count, length-only trace
+fields).  additional_context.rs selection/key-source mapping
+and event fields (byte count only, never values), config.rs
+validate_span_attributes wording, metrics/tags.rs into_tags
+delegation, auth_storage originator from_client_name desktop
+mapping plus current/sync_scope task-local scoping with
+restore on exception.  Sixteen registered surface/census
+functions now delegate here instead of the generic engine
+(from_client_name, sync_scope, into_tags, emit_tool_result,
+telemetry_preview, current/span/w3c trace context,
+set/validate tracestate entries, context/set-parent from W3C,
+traceparent_context_from_env, additional_context_key,
+validate_span_attributes).
+
+Verification: dune build -j 2 (provider selftest target,
+separate build dir under ~/.cache) passes;
+codex_provider_selftest 218 checks pass (6 new OTel trace
+checks).  Remaining shallow surface: the other registered
+functions still run through the generic engine as computed
+plans; struct/enum field types remain Codex_json.t at the
+JSON boundary; the SDK TraceState error display text inside
+the configured-tracestate wrap is rendered from the grammar
+reason rather than the SDK's exact Display string.  Overlap
+registered only: take_bytes_at_char_boundary and
+bounded_originator_tag_value/session tags reused copy-style
+from codex_string_truncation/codex_provider_shallow_semantics;
+traceparent wire validation also exists in
+codex_analytics_events_traces; nothing replaced.  ococ
+overlap unchanged.

@@ -948,7 +948,7 @@ let default_rate_limit = "feedback/DEFAULT_RATE_LIMIT"
 
 (* otel/src/additional_context.rs: fn additional_context_key *)
 let additional_context_key ~event:event () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/additional_context.rs" ~name:"additional_context_key" ~params:[("event", event)] ~literals:["listed"; "unlisted"; "missing_list"; "additional_context"; "world_state"; "codex.additional_context_key"] ~numbers:[] ~calls:["is_some"; "timestamp"; "as_deref"]
+  Codex_provider_otel_trace_semantics.additional_context_key_json event
 
 (* otel/src/config.rs: struct OtelHeadersHelper *)
 type otel_headers_helper = {
@@ -970,7 +970,9 @@ let statsig_api_key_header = "statsig-api-key"
 
 (* otel/src/config.rs: fn validate_span_attributes *)
 let validate_span_attributes ~attributes:attributes () =
-  Codex_provider_surface_semantics.apply ~crate:"otel" ~file:"otel/src/config.rs" ~name:"validate_span_attributes" ~params:[("attributes", attributes)] ~literals:["configured span attribute key must not be empty"] ~numbers:[] ~calls:["keys"; "any"; "new"]
+  let module T = Codex_provider_otel_trace_semantics in
+  T.validation_result_to_json
+    (T.validate_span_attributes (T.headers_of_json attributes))
 
 (* otel/src/events/session_telemetry.rs: fn log_request *)
 let log_request ~attempt:attempt ~f:f () =

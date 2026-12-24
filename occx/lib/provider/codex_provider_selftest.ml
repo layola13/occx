@@ -3787,6 +3787,228 @@ let () =
      && P.Codex_provider_surface_http.client_for_route
           ~route:(J.str "no-such-route") ()
         = J.Null);
+
+  check "otel trace semantics traceparent and callback parent"
+    (let module T = P.Codex_provider_otel_trace_semantics in
+     let valid = "00-00000000000000000000000000000001-0000000000000002-01" in
+     match
+       T.context_from_trace_headers ~traceparent:(Some valid)
+         ~tracestate:(Some "vendor=value")
+     with
+     | None -> false
+     | Some parent ->
+         parent.is_remote && T.sampled parent
+         && T.format_traceparent parent = valid
+         && (match T.span_link_capture parent with
+             | None -> false
+             | Some link ->
+                 T.verified_callback_parent link valid <> None
+                 && T.verified_callback_parent link
+                      "00-00000000000000000000000000000001-2-01"
+                    = None
+                 && T.verified_callback_parent link
+                      "00-1-0000000000000002-01"
+                    = None
+                 && T.verified_callback_parent link
+                      "00-00000000000000000000000000000001-+000000000000002-01"
+                    = None
+                 && T.verified_callback_parent link (valid ^ "-") = None
+                 && T.verified_callback_parent link
+                      "00-00000000000000000000000000000009-0000000000000002-01"
+                    = None)
+         && T.parse_traceparent
+              "ff-00000000000000000000000000000001-0000000000000002-01"
+            = None
+         && T.parse_traceparent
+              "00-00000000000000000000000000000000-0000000000000002-01"
+            = None
+         && T.context_from_w3c_trace_context
+              { T.traceparent = None; tracestate = Some "vendor=value" }
+            = None
+         && T.current_span_trace_id (Some parent)
+            = Some "00000000000000000000000000000001");
+  check "otel trace semantics tracestate validate and merge"
+    (let module T = P.Codex_provider_otel_trace_semantics in
+     T.validate_tracestate_entries
+       [ ("vendor", [ ("k", "v"); ("a", "1") ]) ]
+     = Ok ()
+     && (match
+           T.validate_tracestate_entries [ ("vendor", [ ("k:k", "v") ]) ]
+         with
+         | Error "invalid configured tracestate field key vendor.k:k" ->
+             true
+         | _ -> false)
+     && (match T.validate_tracestate_entries [ ("Vendor", [ ("k", "v") ]) ] with
+         | Error msg ->
+             String.length msg > 31
+             && String.sub msg 0 31 = "invalid configured tracestate: "
+         | Ok () -> false)
+     && T.validate_tracestate_entries [ ("vendor", []) ] <> Ok ()
+     && T.merge_tracestate_entries (Some "vendor=a:1;k:old,other=x")
+          [ ("vendor", [ ("k", "new"); ("z", "9") ]) ]
+        = Some "vendor=a:1;k:new;z:9,other=x"
+     && T.merge_tracestate_entries (Some "not a tracestate") []
+        = None
+     && T.parse_tracestate "a=1,a=2" = None
+     && T.tracestate_key_valid "tenant@system"
+     && not (T.tracestate_key_valid "9vendor")
+     && (T.reset_trace_context_state_for_test ();
+         T.set_tracestate_entries [ ("vendor", [ ("k", "v") ]) ] = Ok ()
+        && T.set_tracestate_entries [ ("vendor", [ ("bad:key", "v") ]) ]
+           <> Ok ()
+         && T.get_tracestate_entries () = [ ("vendor", [ ("k", "v") ]) ]));
+  check "otel trace semantics serialize inject and env parent"
+    (let module T = P.Codex_provider_otel_trace_semantics in
+     T.reset_trace_context_state_for_test ();
+     let ctx =
+       {
+         T.trace_id = "00000000000000000000000000000001";
+         span_id = "0000000000000002";
+         trace_flags = 1;
+         is_remote = false;
+         trace_state = [ ("vendor", "value") ];
+       }
+     in
+     let trace = T.span_w3c_trace_context ctx in
+     trace
+     = Some
+         {
+           T.traceparent =
+             Some "00-00000000000000000000000000000001-0000000000000002-01";
+           tracestate = Some "vendor=value";
+         }
+     && T.span_w3c_trace_context T.invalid_span_context = None
+     && (let headers, installed =
+           T.inject_span_w3c_trace_headers ctx
+             [ ("traceparent", "old"); ("x-keep", "1") ]
+         in
+         installed
+         && List.assoc_opt "x-keep" headers = Some "1"
+         && List.assoc_opt "tracestate" headers = Some "vendor=value")
+     && (let headers, installed =
+           T.inject_w3c_trace_headers
+             (Some { T.traceparent = None; tracestate = None })
+             [ ("traceparent", "old"); ("tracestate", "old") ]
+         in
+         installed && headers = [])
+     && (let headers, installed =
+           T.inject_span_w3c_trace_headers T.invalid_span_context
+             [ ("traceparent", "old") ]
+         in
+         (not installed) && headers = [ ("traceparent", "old") ])
+     && (let getenv = function
+           | "TRACEPARENT" ->
+               Some "00-00000000000000000000000000000001-0000000000000002-01"
+           | _ -> None
+         in
+         let first, log = T.traceparent_context_from_env_with getenv in
+         let second, _ =
+           T.traceparent_context_from_env_with (fun _ -> None)
+         in
+         first <> None && first = second
+         && log = T.Env_parent_detected
+         && T.env_parent_log_message T.Env_parent_invalid
+            = Some
+                "TRACEPARENT is set but invalid; ignoring trace context"));
+  check "otel trace semantics tool result preview and fields"
+    (let module T = P.Codex_provider_otel_trace_semantics in
+     T.reset_tool_result_seq_for_test ();
+     let preview = T.telemetry_preview "éé" { T.max_bytes = 3 } in
+     preview.truncated
+     && preview.text = "é\n" ^ T.truncation_notice
+     && (T.telemetry_preview T.truncation_notice
+           T.tool_result_log_config_default)
+          .truncated
+        = false
+     && (T.telemetry_preview "\nsecret" { T.max_bytes = 0 }).text
+        = T.truncation_notice
+     && (T.telemetry_preview "first\r\nsecond" { T.max_bytes = 7 }).text
+        = "first\r\n" ^ T.truncation_notice
+     && T.rust_lines_count "a\r\nb\n" = 2
+     && T.rust_lines_count "" = 0
+     && (let common, log_fields, trace_fields =
+           T.emit_tool_result_fields
+             { T.product_sku = Some "sku"; agent_name = None }
+             T.tool_result_log_config_default
+             {
+               T.tool_name = "shell";
+               tool_name_namespace = None;
+               call_id = "c1";
+               arguments = "{}";
+               mcp_server = "";
+               mcp_server_origin = "";
+               duration_ms = 12;
+               success = true;
+               output = "one\ntwo";
+             }
+         in
+         List.assoc_opt "tool_result_seq" common = Some (J.int 1)
+         && List.assoc_opt "tool_namespace" common
+            = Some (J.str "functions")
+         && List.assoc_opt "output" log_fields = Some (J.str "one\ntwo")
+         && List.assoc_opt "tool_origin" trace_fields
+            = Some (J.str "builtin")
+         && List.assoc_opt "output_line_count" trace_fields
+            = Some (J.int 2))
+     && T.next_tool_result_seq () = 2);
+  check "otel trace semantics additional context span attrs originator"
+    (let module T = P.Codex_provider_otel_trace_semantics in
+     let fields =
+       T.additional_context_key_fields
+         {
+           T.turn_id = "t1";
+           slug = "s";
+           getter_enabled = true;
+           key = "k";
+           listed = None;
+           can_defer = false;
+           submitted_value_bytes = None;
+         }
+     in
+     List.assoc_opt "selection" fields = Some (J.str "missing_list")
+     && List.assoc_opt "key_source" fields = Some (J.str "world_state")
+     && List.assoc_opt "value_bytes" fields = Some J.Null
+     && T.validate_span_attributes [ ("", "v") ]
+        = Error "configured span attribute key must not be empty"
+     && T.validate_span_attributes [ ("k", "v") ] = Ok ()
+     && T.auth_storage_originator_from_client_name "Codex Desktop"
+        = "codex_desktop"
+     && T.auth_storage_originator_from_client_name "something-else"
+        = "other"
+     && T.auth_storage_originator_current () = "none"
+     && T.auth_storage_originator_sync_scope "codex_exec" (fun () ->
+            T.auth_storage_originator_current ())
+        = "codex_exec"
+     && T.auth_storage_originator_current () = "none");
+  check "otel trace semantics surface delegation"
+    (let module T = P.Codex_provider_otel_trace_semantics in
+     T.reset_trace_context_state_for_test ();
+     P.Codex_provider_surface_otel.telemetry_preview
+       ~content:(J.str "hello") ~limits:(J.obj [ ("max_bytes", J.int 2) ])
+       ()
+     = J.obj
+         [
+           ("text", J.str ("he\n" ^ T.truncation_notice));
+           ("truncated", J.bool true);
+         ]
+     && P.Codex_provider_surface_otel.validate_tracestate_entries
+          ~entries:
+            (J.obj [ ("vendor", J.obj [ ("k", J.str "v") ]) ])
+          ()
+        = J.obj [ ("ok", J.bool true) ]
+     && P.Codex_provider_census_analytics.validate_span_attributes
+          ~attributes:(J.obj [ ("", J.str "v") ]) ()
+        = J.obj
+            [
+              ("ok", J.bool false);
+              ( "error",
+                J.str "configured span attribute key must not be empty" );
+            ]
+     && P.Codex_provider_surface_otel.from_client_name
+          ~name:(J.str "Codex Desktop") ()
+        = J.str "codex_desktop"
+     && T.codex_provider_otel_trace_semantics_registry_count = 25);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
