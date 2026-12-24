@@ -95,6 +95,7 @@
   codex_appserver_config_manager_service_semantics
   codex_appserver_config_rpc_experimental_gate_semantics
   codex_appserver_mcp_connection_reconciliation_semantics
+  codex_appserver_plugin_catalog_listing_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

@@ -5554,3 +5554,60 @@ one unrelated sigterm check flaked once and passed on rerun);
   instruction — pins verified by standalone ocamlc compile+run
   of the new block against its dependency closure (28 checks,
   0 failures), full selftest parse-checked.
+
+### Completeness deepening round 27 (plugin catalog listing; appserver round26 dispatch)
+
+- Executable plugin catalog listing semantics in
+  `codex_appserver_plugin_catalog_listing_semantics.ml` (1,036 lines)
+  for 52 blocked `app-server/tests/suite/v2/plugin_list.rs` entries:
+  marketplace source selection (composite local+remote layers, remote
+  active only for backend auth modes, curated shadowing both ways,
+  curated sync, target curated marketplace by auth, roots sort/dedup);
+  plugin/list plan (kind defaults/explicitness, workspace-directory
+  gate, remote source order global/created-by-me/workspace/shared,
+  vertical collection only while RemotePlugin is off, force-refetch
+  local refresh hook, disabled short-circuit, background-task trigger,
+  vertical vs remote fetch error propagation asymmetry, featured ids
+  gated on curated/remote-global presence with error-to-empty);
+  catalog config/context (omitted cwds exclude server project config,
+  per-cwd scopes with load-error wording, any-scope plugins gate vs
+  global remote gate, merged installed/enabled state union,
+  configured states with `_default` allows-plugin inheritance,
+  first-scope path/plugin-id precedence, load-error dedupe);
+  remote catalog disk cache (3h TTL inclusive bounds, force-refetch
+  bypass, stale serve + refresh under PreferCache, PreferFreshCache
+  rejection, schema discard, non-global owner cache-key rule, global
+  invalidation also drops the vertical collection) and featured ids
+  cache (disabled empty, same-key strict expiry, sku/base-url key);
+  remote marketplace construction (directory order, installed merge,
+  installed-only append in id order, empty omitted, shared-with-me
+  private/unlisted split with listed exclusion and missing
+  discoverability error, canonical scope names); plugin/installed
+  (visible marketplaces by feature, installed-or-suggested filter,
+  cache/fetch/local-only outcome, curated installed conflict filter
+  preferring remote when active and api-curated after auth switch);
+  summary conversion (configured fixed fields, local-only share
+  context, remote enabled policy AND, installed-only local version,
+  plan-ineligible metadata passthrough); manifest discovery paths,
+  alternate discoverable manifest with undiscoverable plugins kept,
+  interface asset absolutization, installed git-source interface from
+  cached manifest fallback, and the reserved marketplace name
+  spoofing guard.  Live bundle download/sync, hook-trust persistence
+  and same-path upgrade concurrency remain blocked (11
+  plugin_list.rs entries stay blocked).
+- Production deviation fixed in
+  `codex_appserver_plugin_request_processor.ml`: marketplace_kind
+  lacked WorkspaceDirectory and wired SharedWithMe/CreatedByMeRemote
+  as camelCase; now all five kinds with verbatim serde renames
+  (workspace-directory/shared-with-me/created-by-me-remote) plus the
+  include_workspace_directory list gate.
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,470 consistent / 1,949 blocked -> 1,522 consistent / 1,897
+  blocked (52 plugin_list entries blocked -> consistent,
+  0 real differences).
+- Selftest: 35 new deepening27 pins; dune not run per dispatch
+  instruction — pins verified by standalone ocamlc compile+run
+  against the new module (35 checks, 0 failures), full selftest and
+  changed files parse-checked.

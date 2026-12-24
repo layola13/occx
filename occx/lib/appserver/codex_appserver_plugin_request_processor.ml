@@ -128,14 +128,16 @@ module Plugin_processor = struct
 
   (* ---- plugin/list --------------------------------------------- *)
 
-  type marketplace_kind = Local | Vertical | Shared_with_me
-                        | Created_by_me_remote
+  type marketplace_kind = Local | Vertical | Workspace_directory
+                        | Shared_with_me | Created_by_me_remote
 
+  (* PluginListMarketplaceKind serde renames, verbatim. *)
   let marketplace_kind_wire = function
     | Local -> "local"
     | Vertical -> "vertical"
-    | Shared_with_me -> "sharedWithMe"
-    | Created_by_me_remote -> "createdByMeRemote"
+    | Workspace_directory -> "workspace-directory"
+    | Shared_with_me -> "shared-with-me"
+    | Created_by_me_remote -> "created-by-me-remote"
 
   (* cwds defaults to []; marketplaceKinds defaults to [Local] and
      explicitness is remembered for the global-remote inclusion. *)
@@ -185,6 +187,7 @@ module Plugin_processor = struct
     include_vertical : bool;
     include_shared_with_me : bool;
     include_created_by_me_remote : bool;
+    include_workspace_directory : bool;
     include_global_remote : bool;
   }
 
@@ -196,6 +199,8 @@ module Plugin_processor = struct
         plugins_enabled && List.mem Shared_with_me kinds;
       include_created_by_me_remote =
         remote_plugins_enabled && List.mem Created_by_me_remote kinds;
+      include_workspace_directory =
+        plugins_enabled && List.mem Workspace_directory kinds;
       include_global_remote =
         remote_plugins_enabled && not explicit_marketplace_kinds }
 

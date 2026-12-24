@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1470 && V.blocked_count = 1949
+     (V.consistent_count = 1522 && V.blocked_count = 1897
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -17587,6 +17587,586 @@ for line in sys.stdin:
          = [ "search" ]
       && C.binding_prepare_call new_binding "search"
          = Some "approve"));
+
+
+
+  (* deepening round 27: plugin catalog listing source selection,
+     scope merge, cache/featured, remote build, installed conflicts *)
+  (let module P =
+     Codex_appserver.Codex_appserver_plugin_catalog_listing_semantics
+   in
+   let plan ?(cwds = None) ?(kinds = None) ?(force = false)
+       ?(plugins = true) ?(global = true) ?(remote = true)
+       ?(errors = 0) ?(remote_feature = true) ?(sharing = true)
+       ?(catalog_remote = true) ?(refresh_scopes = false) () =
+     P.list_plan ~cwds ~marketplace_kinds:kinds ~force_refetch:force
+       ~plugins_enabled:plugins ~global_plugins_enabled:global
+       ~remote_plugins_enabled:remote ~load_error_count:errors
+       ~remote_plugin_feature:remote_feature
+       ~plugin_sharing_feature:sharing ~catalog_remote
+       ~cache_refresh_scopes_nonempty:refresh_scopes
+   in
+   check_eq "deepening27 modules transcribed" "16"
+     (string_of_int (List.length P.transcribed_modules));
+   check "marketplace kind wires verbatim"
+     (List.map P.marketplace_kind_wire P.all_marketplace_kinds
+      = [
+          "local";
+          "vertical";
+          "workspace-directory";
+          "shared-with-me";
+          "created-by-me-remote";
+        ]
+     && P.marketplace_kind_of_wire "workspace-directory"
+        = Some P.Workspace_directory
+     && P.marketplace_kind_of_wire "sharedWithMe" = None);
+   check "auth backend modes and ensure chatgpt auth"
+     (List.map P.uses_codex_backend
+        [
+          P.Chatgpt;
+          P.Chatgpt_auth_tokens;
+          P.Headers;
+          P.Agent_identity;
+          P.Personal_access_token;
+          P.Api_key;
+          P.Bedrock_api_key;
+          P.Bedrock_access_keys;
+        ]
+      = [ true; true; true; true; true; false; false; false ]
+     && P.ensure_chatgpt_auth None = Error P.Auth_required
+     && P.ensure_chatgpt_auth (Some P.Api_key)
+        = Error P.Unsupported_auth_mode
+     && P.ensure_chatgpt_auth (Some P.Chatgpt) = Ok P.Chatgpt);
+   check "marketplace sources remote activity and shadowing"
+     (let active =
+        P.marketplace_sources ~remote_plugin_enabled:true
+          ~auth_mode:(Some P.Chatgpt)
+      in
+      let api =
+        P.marketplace_sources ~remote_plugin_enabled:true
+          ~auth_mode:(Some P.Api_key)
+      in
+      let disabled =
+        P.marketplace_sources ~remote_plugin_enabled:false
+          ~auth_mode:(Some P.Chatgpt)
+      in
+      active.P.local && active.P.remote && api.P.local && not api.P.remote
+      && not disabled.P.remote
+      && P.sources_remote_marketplace active
+         = Some "openai-curated-remote"
+      && P.shadows_installed active "openai-curated"
+      && P.shadows_installed active "openai-api-curated"
+      && not (P.shadows_installed active "openai-curated-remote")
+      && P.shadows_installed api "openai-curated-remote"
+      && not (P.shadows_installed api "openai-curated")
+      && P.curated_sync api && not (P.curated_sync active)
+      && not (P.list_include_openai_curated active)
+      && P.list_include_openai_curated api
+      && P.installed_include_openai_curated);
+   check "target curated marketplace by auth"
+     (P.target_curated_marketplace (Some P.Chatgpt)
+      = P.Open_ai_with_remote
+     && P.target_curated_marketplace (Some P.Api_key) = P.Open_ai_api
+     && P.target_curated_marketplace (Some P.Bedrock_api_key)
+        = P.Open_ai_api
+     && P.target_curated_marketplace None = P.Open_ai_api
+     && P.target_curated_marketplace_name P.Open_ai_api
+        = "openai-api-curated"
+     && P.target_curated_marketplace_name P.Open_ai_with_remote
+        = "openai-curated");
+   check "marketplace roots sorted deduped"
+     (P.marketplace_roots ~additional:[ "/b"; "/a" ]
+        ~installed:[ "/a"; "/c" ] ~curated:(Some "/curated")
+      = [ "/a"; "/b"; "/c"; "/curated" ]
+     && P.marketplace_roots ~additional:[] ~installed:[] ~curated:None
+        = []);
+   check "list plan defaults global remote and local"
+     (let p = plan () in
+      p.P.kinds = [ P.Local ] && not p.P.explicit_kinds && p.P.include_local
+      && p.P.include_global_remote
+      && p.P.remote_sources = [ P.Source_global ]
+      && p.P.cache_mode = P.Prefer_cache && p.P.background_tasks
+      && not p.P.short_circuit_empty);
+   check "list plan explicit kinds suppress global remote"
+     (let p =
+        plan
+          ~kinds:
+            (Some
+               [
+                 P.Workspace_directory;
+                 P.Shared_with_me;
+                 P.Created_by_me_remote;
+               ])
+          ()
+      in
+      p.P.explicit_kinds && not p.P.include_local
+      && not p.P.include_global_remote && p.P.include_workspace_directory
+      && p.P.remote_sources
+         = [
+             P.Source_global;
+             P.Source_created_by_me;
+             P.Source_workspace_directory;
+             P.Source_shared_with_me;
+           ]);
+   check "list plan sharing and remote gates"
+     (let no_sharing =
+        plan ~kinds:(Some [ P.Shared_with_me ]) ~sharing:false ()
+      in
+      let remote_off =
+        plan ~kinds:(Some [ P.Created_by_me_remote; P.Workspace_directory ])
+          ~remote:false ~catalog_remote:false ()
+      in
+      no_sharing.P.include_shared_with_me
+      && no_sharing.P.remote_sources = [ P.Source_global ]
+      && not remote_off.P.include_created_by_me_remote
+      && remote_off.P.include_workspace_directory
+      && remote_off.P.remote_sources = [ P.Source_workspace_directory ]);
+   check "list plan vertical fetch only while remote feature off"
+     ((plan ~kinds:(Some [ P.Vertical ]) ~remote_feature:false ())
+        .P.vertical_collection_fetch
+     && not
+          (plan ~kinds:(Some [ P.Vertical ]) ~remote_feature:true ())
+            .P.vertical_collection_fetch
+     && not (plan ~kinds:(Some [ P.Local ]) ~remote_feature:false ())
+              .P.vertical_collection_fetch);
+   check "list plan disabled short circuit and load errors"
+     ((plan ~plugins:false ~global:false ~remote:false ()).P.short_circuit_empty
+     && not
+          (plan ~plugins:false ~global:false ~remote:false ~errors:1 ())
+            .P.short_circuit_empty);
+   check "force refetch outcome local only"
+     (P.force_refetch_outcome ~include_local:true ~force_refetch:true
+        ~refreshed:true
+      = P.Refresh_with_change_hook
+     && P.force_refetch_outcome ~include_local:true ~force_refetch:true
+          ~refreshed:false
+        = P.Refresh_without_change_hook
+     && P.force_refetch_outcome ~include_local:false ~force_refetch:true
+          ~refreshed:true
+        = P.No_refresh
+     && (plan ~force:true ()).P.cache_mode = P.Force_refetch);
+   check "fetch error outcomes explicit versus implicit"
+     (P.vertical_fetch_error_outcome ~explicit_kinds:true
+        P.Fetch_unsupported_auth_mode
+      = P.Swallow_local_only
+     && P.vertical_fetch_error_outcome ~explicit_kinds:true
+          P.Fetch_auth_required
+        = P.Propagate "list OpenAI Curated remote plugin catalog"
+     && P.vertical_fetch_error_outcome ~explicit_kinds:false
+          (P.Fetch_other "boom")
+        = P.Swallow_local_only
+     && P.remote_fetch_error_outcome ~explicit_kinds:true
+          P.Fetch_unsupported_auth_mode
+        = P.Propagate "list remote plugin catalog"
+     && P.remote_fetch_error_outcome ~explicit_kinds:false
+          P.Fetch_auth_required
+        = P.Swallow_local_only);
+   check "featured ids gating and error empty"
+     (P.featured_plugin_ids ~marketplace_names:[ "openai-curated-remote" ]
+        ~fetch_result:(Ok [ "a@openai-curated-remote" ])
+      = [ "a@openai-curated-remote" ]
+     && P.featured_plugin_ids ~marketplace_names:[ "openai-curated" ]
+          ~fetch_result:(Error "auth")
+        = []
+     && P.featured_plugin_ids ~marketplace_names:[ "workspace-directory" ]
+          ~fetch_result:(Ok [ "x" ])
+        = []);
+   check "catalog config source omitted cwds non project"
+     (P.catalog_config_source [] = P.Non_project_config
+     && P.catalog_config_source [ "/repo" ] = P.Latest_config
+     && P.config_load_concurrency = 5);
+   check "context scopes empty cwd and error wording"
+     (let global =
+        {
+          P.cwd = Some "/server";
+          plugins_enabled = true;
+          remote_plugin_enabled = true;
+        }
+      in
+      let scopes, errors = P.context_scopes ~global ~cwd_outcomes:[] in
+      List.length scopes = 1 && (List.hd scopes).P.cwd = None && errors = []
+      &&
+      let scopes, errors =
+        P.context_scopes ~global
+          ~cwd_outcomes:
+            [
+              Ok { global with P.cwd = Some "/a" };
+              Error ("/bad", "parse error");
+              Ok { global with P.cwd = Some "/b" };
+            ]
+      in
+      List.map (fun s -> s.P.cwd) scopes = [ Some "/a"; Some "/b" ]
+      && errors = [ ("/bad", "failed to reload config: parse error") ]);
+   check "context gates any scope versus global remote"
+     (let global =
+        { P.cwd = None; plugins_enabled = false; remote_plugin_enabled = true }
+      in
+      let project =
+        { P.cwd = Some "/r"; plugins_enabled = true; remote_plugin_enabled = true }
+      in
+      P.context_plugins_enabled ~global [ project ]
+      && not (P.context_remote_plugins_enabled ~global)
+      && P.context_remote_plugins_enabled
+           ~global:{ global with P.plugins_enabled = true });
+   check "merged plugin states union enabled wins"
+     (let merged =
+        P.merge_plugin_states
+          [
+            { P.installed = [ "a@m" ]; enabled = [ "a@m" ] };
+            { P.installed = [ "a@m"; "b@m" ]; enabled = [] };
+          ]
+      in
+      merged.P.installed = [ "a@m"; "b@m" ] && merged.P.enabled = [ "a@m" ]);
+   check "configured states and allows plugin default"
+     (P.allows_plugin ~explicit_enabled:None ~default_enabled:(Some false)
+      = false
+     && P.allows_plugin ~explicit_enabled:(Some true)
+          ~default_enabled:(Some false)
+        = true
+     && P.allows_plugin ~explicit_enabled:None ~default_enabled:None = true
+     &&
+     let states =
+       P.configured_plugin_states
+         ~configured:
+           [ ("a@m", None); ("b@m", Some false); ("c@m", Some true) ]
+         ~store_installed:(fun key -> key <> "c@m")
+         ~allows:(fun key ->
+           P.allows_plugin
+             ~explicit_enabled:
+               (if key = "a@m" then None else Some true)
+             ~default_enabled:(Some false))
+     in
+     states.P.installed = [ "a@m"; "b@m" ] && states.P.enabled = [ "c@m" ]);
+   check "selection first scope precedence and error dedupe"
+     (let sel, fresh =
+        P.claim_marketplace P.empty_selection ~path:"/m1"
+          ~plugin_ids:[ "a@m"; "b@m" ]
+      in
+      let sel, fresh2 =
+        P.claim_marketplace sel ~path:"/m2" ~plugin_ids:[ "b@m"; "c@m" ]
+      in
+      let _sel, fresh3 =
+        P.claim_marketplace sel ~path:"/m1" ~plugin_ids:[ "d@m" ]
+      in
+      fresh = [ "a@m"; "b@m" ] && fresh2 = [ "c@m" ] && fresh3 = []
+      && P.dedupe_load_errors
+           [ ("/x", "first"); ("/y", "why"); ("/x", "second") ]
+         = [ ("/x", "first"); ("/y", "why") ]);
+   check "catalog cache freshness ttl boundaries"
+     (P.catalog_cache_ttl_seconds = 10800
+     && P.cache_is_fresh ~fetched_at:(Some 1000) ~now:1000
+     && P.cache_is_fresh ~fetched_at:(Some 1000) ~now:(1000 + 10800)
+     && not (P.cache_is_fresh ~fetched_at:(Some 1000) ~now:(1000 + 10801))
+     && not (P.cache_is_fresh ~fetched_at:(Some 1001) ~now:1000)
+     && not (P.cache_is_fresh ~fetched_at:None ~now:1000));
+   check "catalog cache load decisions by mode"
+     (P.cache_load_decision ~mode:P.Force_refetch ~schema_version:1
+        ~fetched_at:(Some 1000) ~now:1000
+      = P.Cache_miss
+     && P.cache_load_decision ~mode:P.Prefer_cache ~schema_version:1
+          ~fetched_at:(Some 0) ~now:20000
+        = P.Cache_hit_stale_refresh_needed
+     && P.cache_load_decision ~mode:P.Prefer_fresh_cache ~schema_version:1
+          ~fetched_at:(Some 0) ~now:20000
+        = P.Cache_miss
+     && P.cache_load_decision ~mode:P.Prefer_cache ~schema_version:2
+          ~fetched_at:(Some 1000) ~now:1000
+        = P.Cache_miss
+     && P.cache_load_decision ~mode:P.Prefer_cache ~schema_version:1
+          ~fetched_at:(Some 1000) ~now:1000
+        = P.Cache_hit_fresh);
+   check "catalog cache key scope and owner rules"
+     (P.cache_key_scope P.Global = None
+     && P.cache_key_scope P.Workspace = Some P.Workspace
+     && P.cache_key_available ~scope:P.Global ~account_id:None
+          ~chatgpt_user_id:None
+     && not
+          (P.cache_key_available ~scope:P.User ~account_id:None
+             ~chatgpt_user_id:None)
+     && P.cache_key_available ~scope:P.Workspace ~account_id:(Some "acct")
+          ~chatgpt_user_id:None
+     && P.cache_invalidation_collections P.Global
+        = [ None; Some "vertical" ]
+     && P.cache_invalidation_collections P.User = [ None ]);
+   check "featured cache decision key expiry disabled"
+     (let key =
+        P.featured_cache_key ~product_sku:None
+          ~base_url:"https://example.com///" ~account_id:(Some "a")
+          ~chatgpt_user_id:None ~is_workspace_account:false
+      in
+      key.P.product_sku = "codex" && key.P.base_url = "https://example.com"
+      && P.featured_decision ~plugins_enabled:false ~cached_key:(Some key)
+           ~cached_expires_at:(Some 200) ~key ~now:100
+         = P.Featured_disabled_empty
+      && P.featured_decision ~plugins_enabled:true ~cached_key:(Some key)
+           ~cached_expires_at:(Some 200) ~key ~now:199
+         = P.Featured_cached
+      && P.featured_decision ~plugins_enabled:true ~cached_key:(Some key)
+           ~cached_expires_at:(Some 200) ~key ~now:200
+         = P.Featured_fetch
+      && P.featured_expiry ~now:100 = 100 + 10800);
+   check "remote scope names canonical and discoverability"
+     (P.scope_marketplace_name P.Global = "openai-curated-remote"
+     && P.scope_marketplace_name P.User = "created-by-me-remote"
+     && P.scope_of_marketplace_name "workspace-shared-with-me-unlisted"
+        = Some P.Workspace
+     && P.canonical_marketplace_name ~scope:P.Workspace ~plugin_id:"p1"
+          ~discoverability:(Some P.Listed)
+        = Ok "workspace-directory"
+     && P.canonical_marketplace_name ~scope:P.Workspace ~plugin_id:"p1"
+          ~discoverability:(Some P.Private)
+        = Ok "workspace-shared-with-me"
+     && P.canonical_marketplace_name ~scope:P.Workspace ~plugin_id:"p1"
+          ~discoverability:None
+        = Error "workspace plugin `p1` did not include discoverability");
+   check "build remote marketplace merge installed only"
+     (let plugin id installed enabled =
+        {
+          P.id;
+          name = id;
+          installed;
+          enabled;
+          discoverability = None;
+        }
+      in
+      let built =
+        P.build_remote_marketplace ~name:"openai-curated-remote"
+          ~display_name:"OpenAI Curated Remote"
+          ~directory:[ plugin "a" false false; plugin "b" false false ]
+          ~installed:[ plugin "z" true true; plugin "a" true true ]
+          ~include_installed_only:true
+      in
+      (match built with
+      | Some m ->
+          List.map (fun p -> (p.P.id, p.P.installed, p.P.enabled)) m.P.plugins
+          = [ ("a", true, true); ("b", false, false); ("z", true, true) ]
+      | None -> false)
+      && P.build_remote_marketplace ~name:"x" ~display_name:"X"
+           ~directory:[ plugin "a" false false ]
+           ~installed:[ plugin "z" true true ] ~include_installed_only:false
+         <> None
+      && P.build_remote_marketplace ~name:"x" ~display_name:"X" ~directory:[]
+           ~installed:[ plugin "z" true true ] ~include_installed_only:false
+         = None);
+   check "split shared with me private unlisted listed"
+     (let plugin id disc =
+        {
+          P.id;
+          name = id;
+          installed = false;
+          enabled = true;
+          discoverability = Some disc;
+        }
+      in
+      match
+        P.split_shared_with_me
+          ~shared:
+            [ plugin "priv" P.Private; plugin "listed" P.Listed;
+              plugin "shared-unlisted" P.Unlisted ]
+          ~workspace_installed:
+            [
+              { (plugin "link" P.Unlisted) with P.installed = true };
+              { (plugin "shared-unlisted" P.Unlisted) with
+                P.installed = true
+              };
+              { (plugin "priv" P.Private) with P.installed = true };
+            ]
+      with
+      | Ok (Some private_m, Some unlisted_m) ->
+          private_m.P.marketplace_name = "workspace-shared-with-me-private"
+          && List.map (fun p -> (p.P.id, p.P.installed)) private_m.P.plugins
+             = [
+                 ("priv", true);
+                 ("shared-unlisted", true);
+               ]
+          && unlisted_m.P.marketplace_name
+             = "workspace-shared-with-me-unlisted"
+          && List.map (fun p -> p.P.id) unlisted_m.P.plugins = [ "link" ]
+      | _ -> false);
+   check "installed visible marketplaces feature gates"
+     (P.installed_visible_marketplaces ~catalog_remote:true
+        ~remote_plugin_feature:true ~plugin_sharing_feature:true
+      = [
+          "openai-curated-remote";
+          "created-by-me-remote";
+          "workspace-directory";
+          "workspace-shared-with-me";
+          "workspace-shared-with-me-private";
+          "workspace-shared-with-me-unlisted";
+        ]
+     && P.installed_visible_marketplaces ~catalog_remote:false
+          ~remote_plugin_feature:false ~plugin_sharing_feature:false
+        = [ "workspace-directory" ]
+     && P.installed_visible_marketplaces ~catalog_remote:false
+          ~remote_plugin_feature:false ~plugin_sharing_feature:true
+        = [
+            "workspace-directory";
+            "workspace-shared-with-me";
+            "workspace-shared-with-me-private";
+            "workspace-shared-with-me-unlisted";
+          ]);
+   check "installed filter suggestions drop empty"
+     (let plugin name installed =
+        {
+          P.summary_id = name ^ "@m";
+          summary_name = name;
+          summary_installed = installed;
+          summary_enabled = installed;
+        }
+      in
+      let filtered =
+        P.filter_installed_and_suggested
+          ~suggestion_names:[ "computer-use" ]
+          [
+            {
+              P.summary_marketplace_name = "openai-api-curated";
+              summary_plugins =
+                [
+                  plugin "linear" true;
+                  plugin "computer-use" false;
+                  plugin "not-mentioned" false;
+                ];
+            };
+            {
+              P.summary_marketplace_name = "empty";
+              summary_plugins = [ plugin "other" false ];
+            };
+          ]
+      in
+      List.length filtered = 1
+      && List.map
+           (fun p -> (p.P.summary_name, p.P.summary_installed))
+           (List.hd filtered).P.summary_plugins
+         = [ ("linear", true); ("computer-use", false) ]);
+   check "curated installed conflicts remote wins when active"
+     (let plugin name installed =
+        {
+          P.summary_id = name;
+          summary_name = name;
+          summary_installed = installed;
+          summary_enabled = true;
+        }
+      in
+      let marketplaces =
+        [
+          {
+            P.summary_marketplace_name = "openai-curated";
+            summary_plugins = [ plugin "shared" true; plugin "local" true ];
+          };
+          {
+            P.summary_marketplace_name = "openai-curated-remote";
+            summary_plugins = [ plugin "shared" true; plugin "remote" false ];
+          };
+        ]
+      in
+      let active =
+        P.marketplace_sources ~remote_plugin_enabled:true
+          ~auth_mode:(Some P.Chatgpt)
+      in
+      let filtered =
+        P.filter_curated_installed_conflicts ~sources:active marketplaces
+      in
+      List.map
+        (fun m ->
+          ( m.P.summary_marketplace_name,
+            List.map (fun p -> p.P.summary_name) m.P.summary_plugins ))
+        filtered
+      = [
+          ("openai-curated", [ "local" ]);
+          ("openai-curated-remote", [ "shared"; "remote" ]);
+        ]
+      &&
+      let api =
+        P.marketplace_sources ~remote_plugin_enabled:true
+          ~auth_mode:(Some P.Api_key)
+      in
+      let filtered =
+        P.filter_curated_installed_conflicts ~sources:api
+          [
+            {
+              P.summary_marketplace_name = "openai-api-curated";
+              summary_plugins = [ plugin "shared" true ];
+            };
+            {
+              P.summary_marketplace_name = "openai-curated-remote";
+              summary_plugins = [ plugin "shared" true ];
+            };
+          ]
+      in
+      List.map
+        (fun m ->
+          ( m.P.summary_marketplace_name,
+            List.map (fun p -> p.P.summary_name) m.P.summary_plugins ))
+        filtered
+      = [ ("openai-api-curated", [ "shared" ]) ]);
+   check "remote installed outcome cache fetch local only"
+     (P.remote_installed_outcome ~cache_hit:true ~fetch_ok:false
+      = P.Remote_installed_from_cache
+     && P.remote_installed_outcome ~cache_hit:false ~fetch_ok:true
+        = P.Remote_installed_fetched
+     && P.remote_installed_outcome ~cache_hit:false ~fetch_ok:false
+        = P.Remote_installed_local_only
+     && P.installed_remote_load ~global_plugins_enabled:true
+     && not (P.installed_remote_load ~global_plugins_enabled:false));
+   check "summary conversion fixed fields share context"
+     (List.mem ("availability", "AVAILABLE") P.configured_summary_fixed_fields
+     && P.share_context_remote_id ~source:(P.Source_local "/p")
+          ~shared_ids_by_local_path:[ ("/p", "remote-1") ]
+        = Some "remote-1"
+     && P.share_context_remote_id ~source:P.Source_git
+          ~shared_ids_by_local_path:[ ("/p", "remote-1") ]
+        = None
+     && P.remote_entry_path = None
+     && P.remote_summary_enabled ~summary_enabled:true ~policy_allows:false
+        = false
+     && P.remote_summary_local_version ~installed:false
+          ~resolved:(Some "1.0")
+        = None
+     && P.remote_summary_local_version ~installed:true
+          ~resolved:(Some "1.0")
+        = Some "1.0");
+   check "manifest paths alternate undiscoverable assets"
+     (P.marketplace_manifest_relative_paths
+      = [
+          ".agents/plugins/marketplace.json";
+          ".agents/plugins/api_marketplace.json";
+          ".claude-plugin/marketplace.json";
+          ".cursor-plugin/marketplace.json";
+        ]
+     && P.listing_keeps_undiscoverable ~manifest_found:false
+     && not (P.listing_interface_present ~manifest_found:false)
+     && P.absolutize_asset_path ~plugin_root:"/repo/plugins/demo"
+          "./assets/icon.png"
+        = "/repo/plugins/demo/assets/icon.png"
+     && P.absolutize_asset_path ~plugin_root:"/repo/plugins/demo/"
+          "assets/logo.png"
+        = "/repo/plugins/demo/assets/logo.png"
+     && P.absolutize_asset_path ~plugin_root:"/repo" "/abs/icon.png"
+        = "/abs/icon.png");
+   check "git source interface from cached fallback"
+     (P.git_source_interface_source ~installed:true ~materialized:true
+        ~fallback_has_metadata:true
+      = `Cached_manifest_fallback
+     && P.git_source_interface_source ~installed:true ~materialized:true
+          ~fallback_has_metadata:false
+        = `Installed_manifest
+     && P.git_source_interface_source ~installed:false ~materialized:false
+          ~fallback_has_metadata:false
+        = `Marketplace_manifest);
+   check "reserved marketplace spoofing guard"
+     (P.is_reserved_marketplace_name "openai-curated"
+     && P.is_reserved_marketplace_name "openai-api-curated"
+     && P.is_reserved_marketplace_name "openai-curated-remote"
+     && P.is_reserved_marketplace_name "workspace-directory"
+     && not (P.is_reserved_marketplace_name "codex-curated")
+     && not
+          (P.marketplace_loadable_from_source ~name:"openai-curated"
+             ~managed_name:None)
+     && P.marketplace_loadable_from_source ~name:"openai-curated"
+          ~managed_name:(Some "openai-curated")
+     && P.reserved_load_error "openai-curated"
+        = "marketplace `openai-curated` is reserved and cannot be loaded \
+           from this source"));
 
 
   (* completeness census: every remaining upstream test/file/module
