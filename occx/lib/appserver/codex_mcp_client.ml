@@ -587,8 +587,13 @@ let status_json registry (name, (config : Mcp.mcp_server_config)) =
       ("name", J.String name);
       ("environmentId", J.String config.Mcp.environment_id);
       ( "runtimeStatus",
-        (* McpServerConnectionStatus camelCase (v2/mcp.rs) *)
-        J.String (if client = None then "notStarted" else "connected") );
+        (* McpServerConnectionStatus camelCase (v2/mcp.rs);
+           disabled servers report Disabled, not NotStarted
+           (connection_manager/status.rs) *)
+        J.String
+          (if not config.Mcp.enabled then "disabled"
+           else if client = None then "notStarted"
+           else "connected") );
       ("pluginId", J.Null);
       ("httpOrigin", J.Null);
       ("httpUrl", http_url);

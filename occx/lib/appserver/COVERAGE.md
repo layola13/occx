@@ -5871,3 +5871,87 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 22 new deepening31 pins; full appserver selftest
   802 checks, 0 failures (dune -j 2, separate build dir under
   TMPDIR due to concurrent track builds).
+
+### Completeness deepening round 32 (MCP connection manager; appserver round31 dispatch)
+
+- New `codex_appserver_mcp_connection_manager_semantics.ml`
+  (1,088 lines): executable decision core for 50 of the 58 blocked
+  `codex-mcp/src/connection_manager_tests.rs` entries, with the
+  clock, pending-startup completion instants/outcomes and
+  reconnect outcomes injected as host effects in upstream order:
+  legacy pagination repeated-cursor failure after two requests;
+  prepared-call timeout budget consumed by the trusted-access
+  lookup (`request_timeout`); stalled Apps publication expiring
+  at the startup timeout; dormant private local stdio cleanup
+  gate; connection statuses observed without starting (disabled/
+  connected/failed/auth incl. flattened auth/cancelled/starting/
+  notStarted, cancel flips connected); status catalog reusable
+  only for requested in-flight startup with fixed credentials;
+  elicitation router exact-target resolution, distinct Codex ids,
+  cancel removing only its request, and the atomic authority
+  snapshot (no mixed policy/profile auto-approve); shared Apps
+  snapshot requiring writable discovery plus a shared cache;
+  hosted Apps protocol mode independent of the generic mode,
+  extension-owned codex_apps excluded from the host cache and
+  using its own/Legacy mode; resource templates skipping only
+  hosted Apps; list_all_tools over shared cache while pending,
+  after failure (with cached server info), empty shared cache
+  non-blocking, pending without cache blocking, canonical vs
+  legacy `mcp__` callable namespaces, server metadata
+  (parallel/origin/default+per-tool approval); tool catalog cache
+  sanitizing annotations, generation-ordered publication, modern
+  discovery fencing older legacy fetches, tracking-context
+  opt-out dropping the fallback, 30-minute TTL, and bypass for
+  HTTP headers helpers / remote-sourced env vars / unmarked
+  DiscoverLocalStdio; capture_binding exposing cached tools
+  before startup with read_only_hint cleared and search-switch
+  failure marking the binding non-cacheable, ready client catalog
+  winning over the shared cache with hidden-collision and
+  cached-only tools not callable, optional startup grace
+  (250ms shared deadline not restarted, once-only omission
+  warning, explicit/plugin requirements waiting, zero grace
+  waiting, Apps inventory wait counting toward the grace), cache
+  published during startup serving the binding, expiry retaining
+  the capture fallback, cache disable omitting the server;
+  stable catalog revisions ignoring terminal optional failures;
+  failed Apps reconnect with 1s backoff, at most one attempt per
+  window, cached tools serving meanwhile, recovered client
+  reused; cancel_startup preserving a ready client; shutdown
+  cancelling pending listing to an empty result; catalog
+  broadcast revision/equivalence (unchanged broadcast keeps
+  revision, stale preparations rejected, equivalent restored,
+  older local refresh never overwriting newer broadcast, idle
+  clients retaining no replaced tools, old-binding
+  "catalog changed" vs unrelated clients untouched, hard-refresh
+  client catalog staying local while discovery sees the shared
+  winner); hosted actor credentials only for host-owned local
+  ChatGPT servers (Gov Apps retained, custom OAuth and remote
+  excluded), executor-owned ChatGPT accepting only a safe
+  explicit static Authorization header (missing/empty/whitespace/
+  control/env-sourced rejected verbatim before contact,
+  mixed-case static accepted, bearerToken vs unsupported); no
+  local runtime blocking headers-helper and stdio host commands
+  verbatim while plain HTTP stays, for both laptop and cloud
+  executors; legacy Apps tools preserved during failed startup
+  with no errors/metadata/publication. The 8 entries whose core
+  assertion is live concurrency/races stay blocked: concurrent
+  authority updates, concurrent capture/list resolution, shared
+  reconnect under concurrent listing, shutdown surviving caller
+  abort, reconciliation notification interleavings, hard-refresh
+  shared-cache race, and broadcast calls running across a
+  publication. ococ overlap (JSON framing) registered only.
+- Production deviation fixed in `codex_mcp_client.ml`:
+  `status_json` reported disabled MCP servers as `notStarted`;
+  upstream `connection_statuses` reports `disabled`
+  (connection_manager/status.rs). Now disabled wins over the
+  notStarted/connected derivation.
+- Generic-note Partial modules: 0 (unchanged). All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,726 consistent / 1,693 blocked -> 1,776 consistent / 1,643
+  blocked (50 connection_manager_tests entries blocked ->
+  consistent, 8 live-concurrency entries remain blocked,
+  0 real differences).
+- Selftest: 29 new deepening32 pins; full appserver selftest
+  831 checks, 0 failures (dune -j1, unique build dir and TMPDIR
+  under ~/workspace/.tmp-cache/app31).

@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1726 && V.blocked_count = 1693
+     (V.consistent_count = 1776 && V.blocked_count = 1643
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -19559,6 +19559,671 @@ for line in sys.stdin:
      && T.runtime_auth_headers ~mode:T.Assertion_only
           ~custom_destination:true
         = [ ("authorization", "Bearer") ]));
+
+  (* deepening round 32: MCP connection manager core *)
+  (let module T =
+     Codex_appserver.Codex_appserver_mcp_connection_manager_semantics
+   in
+   check_eq "deepening32 modules transcribed" "10"
+     (string_of_int (List.length T.transcribed_modules));
+   check "legacy pagination repeated cursor fails after two requests"
+     (T.collect_paginated ~fetch:(fun cursor ->
+          match cursor with
+          | None -> ([ "first-page" ], Some "next-page")
+          | Some _ -> ([ "again" ], Some "next-page"))
+      = Error ("tools/list returned a repeated pagination cursor", 2));
+   check "prepared call timeout includes trusted access lookup"
+     (match T.prepared_call ~timeout_ms:1000 ~lookup_ms:2000 ~call_ms:0 with
+      | Error (1000, message, "request_timeout") ->
+          message = "timed out awaiting tools/call after 1s"
+      | _ -> false);
+   check "stalled apps publication expires at startup timeout"
+     (T.initialized_apps_client ~now_ms:1000 ~started_at:0 ~timeout_ms:2000
+        ~published:None
+      = Error "pending"
+     && T.initialized_apps_client ~now_ms:2000 ~started_at:0 ~timeout_ms:2000
+          ~published:None
+        = Error "timed out waiting for the initialized Apps client");
+   check "cleanup skips only unrequested private local stdio"
+     (let base =
+        {
+          (T.make_server ~name:"node_repl") with
+          T.is_stdio = true;
+          T.protocol_mode = T.Legacy;
+        }
+      in
+      T.is_dormant_private_stdio base
+      && not
+           (T.is_dormant_private_stdio
+              { base with T.protocol_mode = T.V20260728 })
+      && not
+           (T.is_dormant_private_stdio
+              { base with T.has_connection_slot = true })
+      && not
+           (T.is_dormant_private_stdio { base with T.source = T.Plugin })
+      && not
+           (T.is_dormant_private_stdio
+              { base with T.is_local_environment = false })
+      && not
+           (T.is_dormant_private_stdio { base with T.is_stdio = false }));
+   check "connection statuses observe without starting"
+     (let ready = T.make_server ~name:"connected" in
+      ready.T.state <- T.Settled (T.Ready []);
+      ready.T.startup_complete <- true;
+      let failed = T.make_server ~name:"failed" in
+      failed.T.state <-
+        T.Settled (T.Failed { error = "broken"; auth_required = false });
+      failed.T.startup_complete <- true;
+      let auth = T.make_server ~name:"auth" in
+      auth.T.state <-
+        T.Settled (T.Failed { error = "login"; auth_required = true });
+      auth.T.startup_complete <- true;
+      let flat = T.make_server ~name:"flattened-auth" in
+      flat.T.state <-
+        T.Settled
+          (T.Failed { error = "Auth required for server"; auth_required = false });
+      flat.T.startup_complete <- true;
+      let cancelled = T.make_server ~name:"cancelled" in
+      cancelled.T.state <- T.Settled T.Cancelled;
+      cancelled.T.startup_complete <- true;
+      let starting = T.make_server ~name:"starting" in
+      starting.T.state <- T.Pending { ready_at = None; outcome = T.Cancelled };
+      starting.T.startup_triggered <- true;
+      let deferred =
+        { (T.make_server ~name:"deferred") with T.environment_id = "remote" }
+      in
+      let manager =
+        {
+          (T.make_manager ~prefix:true ~grace_ms:1000
+             [ ready; failed; auth; flat; cancelled; starting; deferred ])
+          with
+          T.disabled = [ "disabled" ];
+        }
+      in
+      let statuses = T.connection_statuses manager in
+      List.assoc "connected" statuses = T.Connected
+      && List.assoc "failed" statuses = T.Failed_status
+      && List.assoc "auth" statuses = T.Authentication_required
+      && List.assoc "flattened-auth" statuses = T.Authentication_required
+      && List.assoc "cancelled" statuses = T.Cancelled_status
+      && List.assoc "starting" statuses = T.Starting
+      && List.assoc "deferred" statuses = T.Not_started
+      && List.assoc "disabled" statuses = T.Disabled_status
+      && not deferred.T.startup_triggered
+      && (ready.T.cancelled <- true;
+          List.assoc "connected" (T.connection_statuses manager)
+          = T.Cancelled_status));
+   check "status catalog waits only for in-flight requested startup"
+     (let server =
+        { (T.make_server ~name:"docs") with T.fixed_status_credentials = true }
+      in
+      let manager = T.make_manager ~prefix:true ~grace_ms:1000 [ server ] in
+      (not (T.has_reusable_status_catalog manager ~name:"docs"))
+      && not server.T.startup_triggered
+      && (server.T.state <-
+            T.Pending { ready_at = None; outcome = T.Cancelled };
+          server.T.startup_triggered <- true;
+          T.has_reusable_status_catalog manager ~name:"docs"));
+   check "elicitation router targets exact pending and cancel removes one"
+     (let router = T.make_router () in
+      let a = T.router_register router ~server:"server" ~runtime:"a" in
+      let b = T.router_register router ~server:"server" ~runtime:"b" in
+      a <> b && router.T.outstanding = 2
+      && T.router_resolve router ~server:"server" ~id:a = Ok "a"
+      && T.router_resolve router ~server:"server" ~id:b = Ok "b"
+      && router.T.outstanding = 0
+      && (let c = T.router_register router ~server:"server" ~runtime:"c" in
+          let d = T.router_register router ~server:"server" ~runtime:"d" in
+          T.router_cancel router ~server:"server" ~id:c
+          && T.router_resolve router ~server:"server" ~id:c
+             = Error "elicitation request not found"
+          && T.router_resolve router ~server:"server" ~id:d = Ok "d"));
+   check "authority snapshot never mixes policy and profile"
+     (T.elicitation_decision
+        { T.approval_never = true; T.permissions_disabled = false }
+        ~requested_fields:0
+      = `Decline
+     && T.elicitation_decision
+          { T.approval_never = false; T.permissions_disabled = true }
+          ~requested_fields:0
+        = `Accept
+     && T.elicitation_decision
+          { T.approval_never = false; T.permissions_disabled = true }
+          ~requested_fields:1
+        = `Decline);
+   check "shared apps snapshot needs writable discovery and shared cache"
+     (T.shared_snapshot_tools ~shared:true ~read_only:false ~cached:[ "write" ]
+      = [ "write" ]
+     && T.shared_snapshot_tools ~shared:true ~read_only:true ~cached:[ "write" ]
+        = []
+     && T.shared_snapshot_tools ~shared:false ~read_only:false
+          ~cached:[ "write" ]
+        = []);
+   check "hosted apps protocol mode independent and extension cache excluded"
+     (T.protocol_mode_for ~source:T.Hosted_apps ~generic_mode:T.Legacy
+        ~hosted_mode:T.V20260728 ~extension_mode:None
+      = T.V20260728
+     && T.protocol_mode_for ~source:T.Config ~generic_mode:T.Legacy
+          ~hosted_mode:T.V20260728 ~extension_mode:None
+        = T.Legacy
+     && T.protocol_mode_for ~source:T.Hosted_apps ~generic_mode:T.V20260728
+          ~hosted_mode:T.Legacy ~extension_mode:None
+        = T.Legacy
+     && T.protocol_mode_for ~source:T.Extension ~generic_mode:T.Legacy
+          ~hosted_mode:T.V20260728 ~extension_mode:None
+        = T.Legacy
+     && T.protocol_mode_for ~source:T.Extension ~generic_mode:T.Legacy
+          ~hosted_mode:T.Legacy ~extension_mode:(Some T.V20260728)
+        = T.V20260728
+     && not
+          (T.receives_host_apps_cache ~source:T.Extension
+             ~server_name:"codex_apps")
+     && T.receives_host_apps_cache ~source:T.Hosted_apps
+          ~server_name:"codex_apps");
+   check "resource templates skip only hosted apps"
+     (T.resource_templates_for ~source:T.Hosted_apps ~templates:[ "t" ] = []
+     && T.resource_templates_for ~source:T.Extension ~templates:[ "t" ]
+        = [ "t" ]);
+   check "list all tools shared cache pending failed empty and blocking"
+     (let tool =
+        T.make_tool ~server_name:"codex_apps" ~name:"calendar_create_event"
+      in
+      let pending = T.make_server ~name:"codex_apps" in
+      pending.T.state <- T.Pending { ready_at = None; outcome = T.Cancelled };
+      pending.T.apps_cache <- Some [ tool ];
+      let manager = T.make_manager ~prefix:true ~grace_ms:1000 [ pending ] in
+      (match T.list_all_tools manager with
+       | T.Listed [ listed ] ->
+           listed.T.server_name = "codex_apps"
+           && listed.T.callable_name = "calendar_create_event"
+           && T.canonical_name listed
+              = ("mcp__codex_apps", "calendar_create_event")
+       | _ -> false)
+      && (pending.T.state <-
+            T.Settled (T.Failed { error = "down"; auth_required = false });
+          pending.T.startup_complete <- true;
+          pending.T.cached_server_info <- Some "Cached";
+          (match T.list_all_tools manager with
+           | T.Listed [ listed ] ->
+               listed.T.callable_name = "calendar_create_event"
+           | _ -> false)
+          && T.server_info pending = Some "Cached")
+      && (pending.T.apps_cache <- None;
+          pending.T.apps_cache_empty_shared <- true;
+          T.list_all_tools manager = T.Listed [])
+      && (let bare = T.make_server ~name:"docs" in
+          bare.T.state <- T.Pending { ready_at = None; outcome = T.Cancelled };
+          T.list_all_tools (T.make_manager ~prefix:true ~grace_ms:1000 [ bare ])
+          = T.Blocks));
+   check "canonical and legacy prefixed tool names"
+     (let ready = T.make_server ~name:"rmcp" in
+      ready.T.state <-
+        T.Settled (T.Ready [ T.make_tool ~server_name:"rmcp" ~name:"echo" ]);
+      ready.T.startup_complete <- true;
+      (match
+         T.list_all_tools (T.make_manager ~prefix:false ~grace_ms:1000 [ ready ])
+       with
+       | T.Listed [ tool ] ->
+           ( tool.T.server_name,
+             tool.T.callable_namespace,
+             tool.T.callable_name,
+             tool.T.name )
+           = ("rmcp", "rmcp", "echo", "echo")
+       | _ -> false)
+      &&
+      match
+        T.list_all_tools (T.make_manager ~prefix:true ~grace_ms:1000 [ ready ])
+      with
+      | T.Listed [ tool ] ->
+          ( tool.T.server_name,
+            tool.T.callable_namespace,
+            tool.T.callable_name,
+            tool.T.name )
+          = ("rmcp", "mcp__rmcp", "echo", "echo")
+      | _ -> false);
+   check "server metadata approval parallel and origin preserved"
+     (let metadata =
+        {
+          T.environment_id = "remote";
+          T.default_approval = "prompt";
+          T.tool_approvals = [ ("search", "approve") ];
+        }
+      in
+      metadata.T.environment_id = "remote"
+      && T.metadata_tool_approval metadata "read" = "prompt"
+      && T.metadata_tool_approval metadata "search" = "approve"
+      && (let server =
+            {
+              (T.make_server ~name:"docs") with
+              T.supports_parallel = true;
+              T.origin = Some "https://docs.example";
+            }
+          in
+          server.T.state <-
+            T.Settled (T.Ready [ T.make_tool ~server_name:"docs" ~name:"search" ]);
+          server.T.startup_complete <- true;
+          match
+            T.list_all_tools
+              (T.make_manager ~prefix:true ~grace_ms:1000 [ server ])
+          with
+          | T.Listed [ tool ] ->
+              tool.T.supports_parallel_tool_calls
+              && tool.T.server_origin = Some "https://docs.example"
+          | _ -> false));
+   check "tool catalog cache sanitizes generations ttl and modern discovery"
+     (let entry = T.new_cache_entry () in
+      let context = T.cache_context entry in
+      (not (T.cache_has_tools context ~now:0))
+      && (let generation = T.begin_fetch context in
+          T.publish_if_newest context ~now:0 ~generation
+            [ T.make_tool ~server_name:"docs" ~name:"search" ];
+          match T.current_tools_or context ~now:0 ~fallback:None with
+          | Some [ tool ] -> tool.T.read_only_hint = None
+          | _ -> false)
+      && (let tracking = { context with T.track_tool_list_changes = true } in
+          (not (T.cache_has_tools tracking ~now:0))
+          && T.current_tools_or tracking ~now:0
+               ~fallback:(T.current_tools_or context ~now:0 ~fallback:None)
+             = None)
+      && T.cache_has_tools context ~now:0
+      && (let older = T.begin_fetch context in
+          let newer = T.begin_fetch context in
+          let discovery =
+            { context with T.before_stdio_discovery = true }
+          in
+          T.record_modern_stdio_discovery discovery
+            ~generation:(T.begin_fetch discovery);
+          T.publish_if_newest context ~now:0 ~generation:newer
+            [ T.make_tool ~server_name:"docs" ~name:"new" ];
+          T.publish_if_newest context ~now:0 ~generation:older
+            [ T.make_tool ~server_name:"docs" ~name:"old" ];
+          (match T.current_tools_or context ~now:0 ~fallback:None with
+           | Some [ tool ] -> tool.T.callable_name = "new"
+           | _ -> false)
+          && not (T.cache_has_tools discovery ~now:0))
+      && not (T.cache_has_tools context ~now:(30 * 60 * 1000 + 1)));
+   check "tool catalog cache bypasses helpers and remote env vars"
+     (let base =
+        {
+          T.is_http = true;
+          T.http_headers_helper = false;
+          T.has_oauth = false;
+          T.has_scopes = false;
+          T.has_oauth_resource = false;
+          T.auth_chatgpt = false;
+          T.explicit_authorization = false;
+          T.oauth_credentials_present = false;
+          T.discover_local_stdio = false;
+          T.remote_sourced_env_var = false;
+        }
+      in
+      T.cache_context_allowed base
+      && not
+           (T.cache_context_allowed { base with T.http_headers_helper = true })
+      && not
+           (T.cache_context_allowed
+              { base with T.is_http = false; T.remote_sourced_env_var = true })
+      && not
+           (T.cache_context_allowed
+              { base with T.is_http = false; T.discover_local_stdio = true })
+);
+   check "capture exposes cached tools before startup and clears hint"
+     (let apps = T.make_server ~name:"codex_apps" in
+      apps.T.state <- T.Pending { ready_at = None; outcome = T.Cancelled };
+      apps.T.apps_cache <-
+        Some
+          [
+            {
+              (T.make_tool ~server_name:"codex_apps"
+                 ~name:"shared_cached_tool")
+              with
+              T.read_only_hint = Some true;
+            };
+          ];
+      let manager = T.make_manager ~prefix:true ~grace_ms:1000 [ apps ] in
+      let binding =
+        T.capture_binding manager ~required_servers:[] ~required_plugins:[]
+          ~search_switch_fails:true
+      in
+      (match binding.T.tools with
+       | [ tool ] ->
+           tool.T.callable_name = "shared_cached_tool"
+           && tool.T.read_only_hint = None
+       | _ -> false)
+      && not binding.T.cacheable
+      && not
+           (T.binding_prepare_call binding ~server:"codex_apps"
+              ~tool:"shared_cached_tool")
+      && (apps.T.state <-
+            T.Settled
+              (T.Ready
+                 [ T.make_tool ~server_name:"codex_apps" ~name:"client_local_tool" ]);
+          apps.T.startup_complete <- true;
+          let step =
+            T.capture_binding manager ~required_servers:[] ~required_plugins:[]
+              ~search_switch_fails:false
+          in
+          List.map (fun t -> t.T.callable_name) step.T.tools
+          = [ "client_local_tool" ]
+          && T.binding_prepare_call step ~server:"codex_apps"
+               ~tool:"client_local_tool"));
+   check "capture ready catalog wins over shared cache and hides collision"
+     (let apps = T.make_server ~name:"codex_apps" in
+      apps.T.apps_cache <-
+        Some [ T.make_tool ~server_name:"codex_apps" ~name:"shared_cached_tool" ];
+      apps.T.state <-
+        T.Settled
+          (T.Ready
+             [
+               T.make_tool ~server_name:"codex_apps" ~name:"client_local_tool";
+               {
+                 (T.make_tool ~server_name:"codex_apps" ~name:"collision") with
+                 T.connector_id = Some "z-hidden";
+                 T.model_visible = false;
+               };
+             ]);
+      apps.T.startup_complete <- true;
+      let manager = T.make_manager ~prefix:true ~grace_ms:1000 [ apps ] in
+      let step =
+        T.capture_binding manager ~required_servers:[] ~required_plugins:[]
+          ~search_switch_fails:false
+      in
+      List.map (fun t -> t.T.callable_name) step.T.tools
+      = [ "client_local_tool" ]
+      && T.binding_prepare_call step ~server:"codex_apps"
+           ~tool:"client_local_tool"
+      && not (T.binding_prepare_call step ~server:"codex_apps" ~tool:"collision")
+      && not
+           (T.binding_prepare_call step ~server:"codex_apps"
+              ~tool:"shared_cached_tool"));
+   check "optional grace skips pending shares deadline and required waits"
+     (let optional = T.make_server ~name:"pending-one" in
+      optional.T.state <-
+        T.Pending { ready_at = Some 100000; outcome = T.Cancelled };
+      optional.T.startup_triggered <- true;
+      let entry = T.new_cache_entry () in
+      optional.T.cache <- Some (T.cache_context entry);
+      let manager = T.make_manager ~prefix:true ~grace_ms:250 [ optional ] in
+      let binding =
+        T.capture_binding manager ~required_servers:[] ~required_plugins:[]
+          ~search_switch_fails:false
+      in
+      binding.T.tools = [] && T.now manager = 250
+      && binding.T.warnings = [ "pending-one" ]
+      && (let again =
+            T.capture_binding manager ~required_servers:[] ~required_plugins:[]
+              ~search_switch_fails:false
+          in
+          again.T.tools = [] && T.now manager = 250 && again.T.warnings = [])
+      && (let explicit = T.make_server ~name:"pending-one" in
+          explicit.T.state <-
+            T.Pending
+              {
+                ready_at = Some 900;
+                outcome =
+                  T.Ready [ T.make_tool ~server_name:"pending-one" ~name:"echo" ];
+              };
+          explicit.T.startup_triggered <- true;
+          let manager2 =
+            T.make_manager ~prefix:true ~grace_ms:250 [ explicit ]
+          in
+          let waited =
+            T.capture_binding manager2 ~required_servers:[ "pending-one" ]
+              ~required_plugins:[] ~search_switch_fails:false
+          in
+          T.now manager2 = 900
+          && List.map (fun t -> t.T.callable_name) waited.T.tools = [ "echo" ]));
+   check "zero grace waits and plugin mention must wait"
+     (let optional = T.make_server ~name:"optional" in
+      optional.T.state <-
+        T.Pending
+          {
+            ready_at = Some 500;
+            outcome = T.Ready [ T.make_tool ~server_name:"optional" ~name:"echo" ];
+          };
+      optional.T.startup_triggered <- true;
+      let manager = T.make_manager ~prefix:true ~grace_ms:0 [ optional ] in
+      let binding =
+        T.capture_binding manager ~required_servers:[] ~required_plugins:[]
+          ~search_switch_fails:false
+      in
+      T.now manager = 500
+      && T.binding_prepare_call binding ~server:"optional" ~tool:"echo"
+      && (let plugin_server =
+            {
+              (T.make_server ~name:"plugin-server") with
+              T.plugin_id = Some "selected-plugin";
+              T.selected_plugin = true;
+            }
+          in
+          plugin_server.T.state <-
+            T.Pending
+              {
+                ready_at = Some 700;
+                outcome =
+                  T.Ready
+                    [ T.make_tool ~server_name:"plugin-server" ~name:"echo" ];
+              };
+          plugin_server.T.startup_triggered <- true;
+          let manager2 =
+            T.make_manager ~prefix:true ~grace_ms:250 [ plugin_server ]
+          in
+          let waited =
+            T.capture_binding manager2 ~required_servers:[]
+              ~required_plugins:[ "selected-plugin" ] ~search_switch_fails:false
+          in
+          T.now manager2 = 700 && waited.T.tools <> []));
+   check "apps inventory wait counts toward optional grace"
+     (let apps = T.make_server ~name:"codex_apps" in
+      apps.T.state <-
+        T.Pending
+          {
+            ready_at = Some 600;
+            outcome = T.Ready [ T.make_tool ~server_name:"codex_apps" ~name:"echo" ];
+          };
+      apps.T.startup_triggered <- true;
+      let optional = T.make_server ~name:"optional" in
+      optional.T.state <-
+        T.Pending { ready_at = Some 100000; outcome = T.Cancelled };
+      optional.T.startup_triggered <- true;
+      let manager =
+        T.make_manager ~prefix:true ~grace_ms:1000 [ apps; optional ]
+      in
+      T.begin_apps_inventory_wait manager
+      && (T.advance manager 600;
+          apps.T.state <-
+            T.Settled (T.Ready [ T.make_tool ~server_name:"codex_apps" ~name:"echo" ]);
+          apps.T.startup_complete <- true;
+          let binding =
+            T.capture_binding manager ~required_servers:[] ~required_plugins:[]
+              ~search_switch_fails:false
+          in
+          T.now manager = 1000
+          && T.binding_prepare_call binding ~server:"codex_apps" ~tool:"echo"));
+   check "cache published during startup retained expiry and disabled omitted"
+     (let entry = T.new_cache_entry () in
+      let context = T.cache_context entry in
+      let server =
+        { (T.make_server ~name:"pending") with T.readiness_catalog = true }
+      in
+      server.T.state <- T.Pending { ready_at = None; outcome = T.Cancelled };
+      server.T.startup_triggered <- true;
+      server.T.cache <- Some context;
+      let manager = T.make_manager ~prefix:true ~grace_ms:250 [ server ] in
+      T.publish_if_newest context ~now:0 ~generation:(T.begin_fetch context)
+        [ T.make_tool ~server_name:"pending" ~name:"peer_tool" ];
+      let binding =
+        T.capture_binding manager ~required_servers:[] ~required_plugins:[]
+          ~search_switch_fails:false
+      in
+      List.map T.canonical_name binding.T.tools
+      = [ ("mcp__pending", "peer_tool") ]
+      && not server.T.startup_complete
+      && (T.disable_cache context;
+          let omitted =
+            T.capture_binding manager ~required_servers:[] ~required_plugins:[]
+              ~search_switch_fails:false
+          in
+          omitted.T.tools = [])
+      && (let fallback =
+            Some [ T.make_tool ~server_name:"pending" ~name:"cached_tool" ]
+          in
+          let entry2 = T.new_cache_entry () in
+          let context2 = T.cache_context entry2 in
+          T.publish_if_newest context2 ~now:0
+            ~generation:(T.begin_fetch context2)
+            [ T.make_tool ~server_name:"pending" ~name:"cached_tool" ];
+          T.current_tools_or context2 ~now:(30 * 60 * 1000 + 1) ~fallback
+          = fallback));
+   check "stable revisions ignore terminal optional failures"
+     (let ready = T.make_server ~name:"ready" in
+      ready.T.state <-
+        T.Settled (T.Ready [ T.make_tool ~server_name:"ready" ~name:"echo" ]);
+      ready.T.startup_complete <- true;
+      let failed = T.make_server ~name:"failed" in
+      failed.T.state <-
+        T.Settled
+          (T.Failed { error = "optional startup failed"; auth_required = false });
+      failed.T.startup_complete <- true;
+      let manager =
+        T.make_manager ~prefix:true ~grace_ms:1000 [ ready; failed ]
+      in
+      (match
+         T.stable_catalog_revisions manager ~required_servers:[]
+           ~required_plugins:[]
+       with
+       | Some revisions -> List.mem_assoc "ready" revisions
+       | None -> false)
+      && (failed.T.state <- T.Settled (T.Ready []);
+          true));
+   check "reconnect failed apps reuses client and later retries keep cache"
+     (let apps =
+        { (T.make_server ~name:"codex_apps") with T.has_reconnect = true }
+      in
+      apps.T.state <-
+        T.Settled (T.Failed { error = "down"; auth_required = false });
+      apps.T.startup_complete <- true;
+      apps.T.apps_cache <-
+        Some [ T.make_tool ~server_name:"codex_apps" ~name:"cached_drive_search" ];
+      apps.T.reconnect_outcome <-
+        T.Failed { error = "still down"; auth_required = false };
+      let manager = T.make_manager ~prefix:true ~grace_ms:1000 [ apps ] in
+      (match T.list_all_tools manager with
+       | T.Listed [ tool ] -> tool.T.callable_name = "cached_drive_search"
+       | _ -> false)
+      && apps.T.reconnect_attempts = 1
+      && (ignore (T.list_all_tools manager);
+          apps.T.reconnect_attempts = 1)
+      && (T.advance manager T.reconnect_initial_backoff_ms;
+          ignore (T.list_all_tools manager);
+          apps.T.reconnect_attempts = 2)
+      && (ignore (T.list_all_tools manager);
+          apps.T.reconnect_attempts = 2)
+      && (T.advance manager T.reconnect_initial_backoff_ms;
+          apps.T.reconnect_outcome <-
+            T.Ready [ T.make_tool ~server_name:"codex_apps" ~name:"drive_search" ];
+          match T.list_all_tools manager with
+          | T.Listed [ tool ] ->
+              tool.T.callable_name = "drive_search"
+              && apps.T.reconnect_attempts = 3
+          | _ -> false));
+   check "cancelling startup keeps ready and shutdown cancels listing"
+     (let ready = T.make_server ~name:"ready" in
+      ready.T.state <-
+        T.Settled (T.Ready [ T.make_tool ~server_name:"ready" ~name:"search" ]);
+      ready.T.startup_complete <- true;
+      T.cancel_startup ready;
+      (match T.ready_client_tools ready with
+       | Some [ tool ] -> tool.T.name = "search"
+       | _ -> false)
+      && (let pending = T.make_server ~name:"pending" in
+          pending.T.state <-
+            T.Pending { ready_at = None; outcome = T.Cancelled };
+          let manager =
+            T.make_manager ~prefix:true ~grace_ms:1000 [ pending ]
+          in
+          T.shutdown manager = []
+          && T.list_all_tools manager = T.Listed []));
+   check "broadcast preserves running rejects stale restores equivalent"
+     (let original = [ T.make_tool ~server_name:"codex_apps" ~name:"a" ] in
+      let catalog = T.make_broadcast original in
+      T.broadcast_publish catalog ~version:1 original;
+      catalog.T.revision = 0
+      && T.run_with_snapshot catalog ~expected_revision:0
+           ~expected_tools:original
+         = Some ()
+      && (let updated = [ T.make_tool ~server_name:"codex_apps" ~name:"b" ] in
+          T.broadcast_publish catalog ~version:2 updated;
+          T.run_with_snapshot catalog ~expected_revision:0
+            ~expected_tools:original
+          = None
+          && T.late_client_adopts catalog = updated
+          && (T.broadcast_publish catalog ~version:3 updated;
+              T.run_with_snapshot catalog
+                ~expected_revision:catalog.T.revision ~expected_tools:updated
+              = Some ())
+          && (ignore
+                (T.broadcast_local_refresh catalog ~ticket_version:1 []);
+              T.late_client_adopts catalog = updated)
+          && not T.idle_client_retains_replaced_tools
+          && T.old_binding_call_error ~same_client:true ~catalog_changed:true
+             = Some "catalog changed"
+          && T.old_binding_call_error ~same_client:false ~catalog_changed:true
+             = None
+          && T.hard_refresh_outcome ~client_tools:[ "a_only" ]
+               ~shared_winner:[ "b_only" ]
+             = ([ "a_only" ], [ "b_only" ])));
+   check "hosted credentials gov apps and executor safe authorization"
+     (T.chatgpt_provider_for_server ~auth_chatgpt:true ~environment_id:"local"
+        ~provider_present:true
+     && not
+          (T.chatgpt_provider_for_server ~auth_chatgpt:true
+             ~environment_id:"customer-executor" ~provider_present:true)
+     && not
+          (T.chatgpt_provider_for_server ~auth_chatgpt:false
+             ~environment_id:"local" ~provider_present:true)
+     && T.safe_explicit_authorization
+          ~static_header:(Some ("aUtHoRiZaTiOn", "Bearer token"))
+          ~bearer_env_var:None ~env_header:None
+     && not
+          (T.safe_explicit_authorization ~static_header:None
+             ~bearer_env_var:None ~env_header:None)
+     && not
+          (T.safe_explicit_authorization
+             ~static_header:(Some ("Authorization", " \t "))
+             ~bearer_env_var:None ~env_header:None)
+     && not
+          (T.safe_explicit_authorization
+             ~static_header:(Some ("Authorization", "Bearer a\r\nsecret"))
+             ~bearer_env_var:None ~env_header:None)
+     && not
+          (T.safe_explicit_authorization
+             ~static_header:(Some ("Authorization", "Bearer token"))
+             ~bearer_env_var:(Some "SECRET") ~env_header:None)
+     && not
+          (T.safe_explicit_authorization
+             ~static_header:(Some ("Authorization", "Bearer token"))
+             ~bearer_env_var:None
+             ~env_header:(Some ("aUtHoRiZaTiOn", "SECRET")))
+     && T.executor_auth_state ~safe:true = "bearerToken"
+     && T.executor_auth_state ~safe:false = "unsupported"
+     && T.executor_auth_error ~server:"fake-first-party" ~safe:false
+        = Some
+            "executor-owned MCP server `fake-first-party` cannot use hosted \
+             ChatGPT authentication; configure executor-owned credentials \
+             instead");
+   check "no local runtime blocks host commands keeps plain http"
+     (T.host_command_outcome ~has_local_runtime:false ~kind:`Headers_helper
+        ~name:"helper"
+      = Error
+          "HTTP headers helper for MCP server `helper` requires a local runtime"
+     && T.host_command_outcome ~has_local_runtime:false ~kind:`Stdio
+          ~name:"stdio"
+        = Error "local stdio MCP server `stdio` requires a local environment"
+     && T.host_command_outcome ~has_local_runtime:false ~kind:`Http ~name:"http"
+        = Ok ()
+     && T.legacy_listing_during_failed_startup ~legacy_tools:[ "drive_search" ]
+        = ([ "drive_search" ], [], [], None)));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
