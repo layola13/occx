@@ -13,7 +13,11 @@
   codex_responses
   codex_sse
   codex_transport
+  codex_http2_codec
   codex_native_http
+  codex_http2_engine
+  codex_websocket_client
+  codex_engine_session
   codex_retry
   codex_http_client
   codex_provider_info

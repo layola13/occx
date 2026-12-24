@@ -314,11 +314,12 @@ module Sqrequest_transport : TRANSPORT = struct
                         (String.trim err_text)))
             | Error _, _ -> result))
 
-  (* Plain http:// goes through the native hyper-shaped
-     engine (Codex_native_http) so header order/casing match
-     reqwest; https, proxied and userinfo URLs keep the
-     sqrequest engine. Redirect hops leaving plain HTTP are
-     handed back to sqrequest with the shaped request. *)
+  (* The native hyper-shaped engine (Codex_native_http)
+     serves http and https (ALPN h2/http1.1) so header
+     order/casing match reqwest; userinfo URLs, https/socks
+     proxies and https without openssl keep the sqrequest
+     engine, as do redirect hops the native engine cannot
+     serve. *)
   let send_streaming_idle ~idle_timeout_ms ~activity req ~on_head
       on_chunk =
     let fallback (next : Codex_native_http.request) =
@@ -347,6 +348,7 @@ module Sqrequest_transport : TRANSPORT = struct
           url = req.url;
           headers = req.headers;
           body = req.body;
+          client_identity = None;
         }
         ~on_head on_chunk
     with

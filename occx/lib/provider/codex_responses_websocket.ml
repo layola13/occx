@@ -172,14 +172,18 @@ let to_websocket_url url =
   | Some _ as v -> v
   | None -> swap "http://" "ws://"
 
-(* ---------- sqrequest --ws NDJSON driver ---------- *)
+(* ---------- native dial, sqrequest --ws fallback ---------- *)
 
-type ws_connection = {
+type sqrequest_connection = {
   pid : int;
   to_host : Unix.file_descr;
   from_host : Unix.file_descr;
   mutable buffer : string;
 }
+
+type ws_connection =
+  | Native of Codex_websocket_client.conn
+  | Sqrequest of sqrequest_connection
 
 let write_line fd line =
   let s = line ^ "\n" in
@@ -209,7 +213,7 @@ let read_line conn =
   in
   go ()
 
-let connect ~url ~headers =
+let connect_sqrequest ~url ~headers =
   match T.find_sqrequest () with
   | None ->
       Error
@@ -252,7 +256,8 @@ let connect ~url ~headers =
           match read_line conn with
           | Some line -> (
               match J.of_string line with
-              | Ok j when J.get_bool "ready" j = Some true -> Ok conn
+              | Ok j when J.get_bool "ready" j = Some true ->
+                  Ok (Sqrequest conn)
               | Ok j -> (
                   match J.get_string "error" j with
                   | Some msg ->
@@ -271,12 +276,68 @@ let connect ~url ~headers =
                 (Codex_api_error.Transport
                    "failed to connect websocket: connection closed"))
 
-let close conn =
-  (try write_line conn.to_host (J.to_string (J.obj [ ("close", J.bool true) ]))
-   with Unix.Unix_error _ -> ());
-  (try Unix.close conn.to_host with Unix.Unix_error _ -> ());
-  (try Unix.close conn.from_host with Unix.Unix_error _ -> ());
-  try ignore (Unix.waitpid [] conn.pid) with Unix.Unix_error _ -> ()
+(* Native dial first (Codex_websocket_client: tungstenite
+   shape, proxy CONNECT, verified wss); sqrequest --ws only
+   where the native dial is inapplicable (https/socks proxy,
+   credentialled wss proxy, no openssl). *)
+let connect ~url ~headers =
+  match to_websocket_url url with
+  | None ->
+      Error
+        (Codex_api_error.Transport
+           (Printf.sprintf "failed to build websocket URL: %s" url))
+  | Some ws_url -> (
+      match
+        Codex_websocket_client.connect ~url:ws_url
+          ~headers:(with_openai_beta headers)
+      with
+      | Some (Ok conn) -> Ok (Native conn)
+      | Some (Error message) ->
+          Error
+            (Codex_api_error.Transport
+               ("failed to connect websocket: " ^ message))
+      | None -> connect_sqrequest ~url ~headers)
+
+let close = function
+  | Native conn -> Codex_websocket_client.close conn
+  | Sqrequest conn ->
+      (try
+         write_line conn.to_host
+           (J.to_string (J.obj [ ("close", J.bool true) ]))
+       with Unix.Unix_error _ -> ());
+      (try Unix.close conn.to_host with Unix.Unix_error _ -> ());
+      (try Unix.close conn.from_host with Unix.Unix_error _ -> ());
+      try ignore (Unix.waitpid [] conn.pid)
+      with Unix.Unix_error _ -> ()
+
+(* Next event envelope in the sqrequest NDJSON shape
+   ({frame}/{closed}/{error}), from either engine. *)
+let next_envelope = function
+  | Native conn -> (
+      match Codex_websocket_client.recv_message conn with
+      | Codex_websocket_client.Text payload ->
+          Some (J.obj [ ("frame", J.str payload) ])
+      | Codex_websocket_client.Binary _ ->
+          Some
+            (J.obj
+               [
+                 ( "error",
+                   J.str unexpected_binary_websocket_event_message );
+               ])
+      | Codex_websocket_client.Closed code ->
+          Some (J.obj [ ("closed", J.int code) ])
+      | Codex_websocket_client.Too_large ->
+          Some (J.obj [ ("closed", J.int 1009) ]))
+  | Sqrequest conn -> (
+      match read_line conn with
+      | None -> None
+      | Some line -> (
+          match J.of_string line with
+          | Ok envelope -> Some envelope
+          | Error e ->
+              Some
+                (J.obj
+                   [ ("error", J.str ("websocket frame: " ^ e)) ])))
 
 (* Send one response.create frame; deliver events until a
    terminal event. Frame JSON is Codex_responses.ws_request_to_json
@@ -294,8 +355,12 @@ let stream_response ?turn_state conn ~request_json ~on_event =
   else
     let sent =
       try
-        write_line conn.to_host
-          (J.to_string (J.obj [ ("message", J.str frame) ]));
+        (match conn with
+        | Native native ->
+            Codex_websocket_client.send_text native frame
+        | Sqrequest sq ->
+            write_line sq.to_host
+              (J.to_string (J.obj [ ("message", J.str frame) ])));
         Ok ()
       with Unix.Unix_error (e, _, _) ->
         Error (Codex_api_error.Transport (Unix.error_message e))
@@ -313,13 +378,9 @@ let stream_response ?turn_state conn ~request_json ~on_event =
           Int64.of_float (Unix.gettimeofday () *. 1000.0)
         in
         let rec loop () =
-          match read_line conn with
+          match next_envelope conn with
           | None -> Error Codex_sse.stream_closed_error
-          | Some line -> (
-              match J.of_string line with
-              | Error e ->
-                  Error (Codex_api_error.Stream ("websocket frame: " ^ e))
-              | Ok envelope -> handle_envelope envelope)
+          | Some envelope -> handle_envelope envelope
         and handle_envelope envelope =
           match J.get_string "error" envelope with
           | Some msg -> Error (Codex_api_error.Transport msg)

@@ -1451,6 +1451,7 @@ let () =
              ("user-agent", "codex_exec/0.164.0-alpha.9");
            ];
          body = Some "{}";
+         client_identity = None;
        }
      in
      match P.Codex_http_client.parse_url req.N.url with
@@ -1465,7 +1466,7 @@ let () =
             host: 127.0.0.1:18931\r\n\
             content-length: 2\r\n\r\n"
          && N.applicable "http://127.0.0.1:18931/v1/responses"
-         && not (N.applicable "https://example.com/v1/responses")
+         && N.applicable "https://127.0.0.1:8443/v1/responses"
          && not (N.applicable "http://user@example.com/v1")
      | None -> false);
   check "unbounded connection retry ladder"
@@ -1614,6 +1615,376 @@ let () =
      && not
           (P.Codex_transport.responses_request_compression
              ~enable_request_compression:true ~auth:None ~provider));
+
+  check "hpack huffman rfc7541 vector and block roundtrip"
+    (let module C = P.Codex_http2_codec in
+     let hex bytes =
+       String.concat ""
+         (List.init (String.length bytes) (fun i ->
+              Printf.sprintf "%02x" (Char.code bytes.[i])))
+     in
+     hex (C.hpack_huffman_encode "www.example.com")
+     = "f1e3c2e5f23a6ba0ab90f4ff"
+     && C.hpack_huffman_decode
+          (C.hpack_huffman_encode "www.example.com")
+        = Ok "www.example.com"
+     &&
+     let encoder = C.hpack_dynamic_create () in
+     let decoder = C.hpack_dynamic_create () in
+     let fields =
+       [
+         (":method", "POST");
+         (":scheme", "https");
+         (":authority", "127.0.0.1:8443");
+         (":path", "/v1/responses");
+         ("authorization", "Bearer mock");
+         ("x-codex-window-id", "thread:0");
+       ]
+     in
+     match
+       C.hpack_decode_block decoder ~settings_max_table_size:4096
+         (C.hpack_encode_block encoder fields)
+     with
+     | Ok decoded -> decoded = fields
+     | Error _ -> false);
+  check "http2 engine session over socketpair"
+    (let module C = P.Codex_http2_codec in
+     let client_fd, server_fd =
+       Unix.socketpair Unix.PF_UNIX Unix.SOCK_STREAM 0
+     in
+     let server_error = ref "" in
+     let server =
+       Thread.create
+         (fun () ->
+           try
+             let buf = ref "" in
+             let fill () =
+               let chunk = Bytes.create 16384 in
+               let n =
+                 Unix.read server_fd chunk 0 (Bytes.length chunk)
+               in
+               if n = 0 then raise End_of_file;
+               buf := !buf ^ Bytes.sub_string chunk 0 n
+             in
+             let rec read_exact n =
+               if String.length !buf >= n then begin
+                 let data = String.sub !buf 0 n in
+                 buf :=
+                   String.sub !buf n (String.length !buf - n);
+                 data
+               end
+               else begin
+                 fill ();
+                 read_exact n
+               end
+             in
+             let preface = read_exact 24 in
+             if preface <> C.h2_client_preface then
+               server_error := "bad preface";
+             let decoder = C.hpack_dynamic_create () in
+             let encoder = C.hpack_dynamic_create () in
+             let saw_headers = ref false in
+             let saw_data = ref "" in
+             let rec frames () =
+               match
+                 C.h2_decode_frame
+                   ~max_frame_size:C.h2_default_max_frame_size !buf
+               with
+               | Ok (Some (frame, consumed)) ->
+                   buf :=
+                     String.sub !buf consumed
+                       (String.length !buf - consumed);
+                   handle frame;
+                   if not !saw_headers || !saw_data = "" then
+                     frames ()
+               | _ ->
+                   fill ();
+                   frames ()
+             and handle frame =
+               match frame.C.frame_type with
+               | C.H2_settings
+                 when frame.C.frame_flags land C.h2_flag_ack = 0 ->
+                   let reply =
+                     C.h2_encode_frame
+                       (C.h2_settings_frame
+                          [ C.Setting_initial_window_size 65535 ])
+                     ^ C.h2_encode_frame C.h2_settings_ack_frame
+                   in
+                   ignore
+                     (Unix.write_substring server_fd reply 0
+                        (String.length reply))
+               | C.H2_headers -> (
+                   match
+                     C.hpack_decode_block decoder
+                       ~settings_max_table_size:4096
+                       frame.C.frame_payload
+                   with
+                   | Ok fields ->
+                       if
+                         List.assoc_opt ":path" fields
+                         <> Some "/v1/responses"
+                       then server_error := "bad path";
+                       saw_headers := true
+                   | Error e -> server_error := e)
+               | C.H2_data ->
+                   saw_data := frame.C.frame_payload;
+                   let head_block =
+                     C.hpack_encode_block encoder
+                       [
+                         (":status", "200");
+                         ("content-type", "text/event-stream");
+                       ]
+                   in
+                   let reply =
+                     C.h2_encode_frame
+                       {
+                         C.frame_type = C.H2_headers;
+                         frame_flags = C.h2_flag_end_headers;
+                         frame_stream_id = 1;
+                         frame_payload = head_block;
+                       }
+                     ^ C.h2_encode_frame
+                         {
+                           C.frame_type = C.H2_data;
+                           frame_flags = C.h2_flag_end_stream;
+                           frame_stream_id = 1;
+                           frame_payload = "data: hi\n\n";
+                         }
+                   in
+                   ignore
+                     (Unix.write_substring server_fd reply 0
+                        (String.length reply))
+               | _ -> ()
+             in
+             frames ();
+             if !saw_data <> "{}" then
+               server_error := "bad data: " ^ !saw_data
+           with e -> server_error := Printexc.to_string e)
+         ()
+     in
+     let body = Buffer.create 64 in
+     let head = ref None in
+     let result =
+       P.Codex_http2_engine.send_request ~read_fd:client_fd
+         ~write_fd:client_fd ~initial_buf:"" ~idle_timeout_s:None
+         ~activity:Unix.gettimeofday ~meth:"POST" ~scheme:"https"
+         ~authority:"127.0.0.1:8443" ~path:"/v1/responses"
+         ~headers:[ ("content-type", "application/json") ]
+         ~body:(Some "{}")
+         ~on_head:(fun status headers ->
+           head := Some (status, headers))
+         (Buffer.add_string body)
+     in
+     Thread.join server;
+     Unix.close client_fd;
+     Unix.close server_fd;
+     !server_error = ""
+     && result
+        = Ok (200, [ ("content-type", "text/event-stream") ])
+     && Buffer.contents body = "data: hi\n\n"
+     && !head = Some (200, [ ("content-type", "text/event-stream") ]));
+  check "websocket native dial handshake and echo"
+    (let listen_fd =
+       Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0
+     in
+     Unix.setsockopt listen_fd Unix.SO_REUSEADDR true;
+     Unix.bind listen_fd
+       (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+     Unix.listen listen_fd 1;
+     let port =
+       match Unix.getsockname listen_fd with
+       | Unix.ADDR_INET (_, port) -> port
+       | _ -> 0
+     in
+     let server =
+       Thread.create
+         (fun () ->
+           let fd, _ = Unix.accept listen_fd in
+           let buf = Buffer.create 1024 in
+           let chunk = Bytes.create 4096 in
+           while
+             not
+               (let text = Buffer.contents buf in
+                String.length text >= 4
+                && String.sub text (String.length text - 4) 4
+                   = "\r\n\r\n")
+           do
+             let n = Unix.read fd chunk 0 (Bytes.length chunk) in
+             Buffer.add_subbytes buf chunk 0 n
+           done;
+           let head = Buffer.contents buf in
+           let key =
+             String.split_on_char '\n' head
+             |> List.find_map (fun line ->
+                    let line = String.trim line in
+                    let prefix = "sec-websocket-key: " in
+                    if
+                      String.length line > String.length prefix
+                      && String.sub line 0 (String.length prefix)
+                         = prefix
+                    then
+                      Some
+                        (String.sub line (String.length prefix)
+                           (String.length line
+                           - String.length prefix))
+                    else None)
+           in
+           let accept =
+             P.Codex_engine_capability_frames.websocket_accept_key
+               (Option.value key ~default:"")
+           in
+           let reply =
+             "HTTP/1.1 101 Switching Protocols\r\nupgrade: \
+              websocket\r\nconnection: Upgrade\r\n\
+              sec-websocket-accept: "
+             ^ accept ^ "\r\n\r\n"
+           in
+           ignore
+             (Unix.write_substring fd reply 0 (String.length reply));
+           (* read one masked text frame, echo it unmasked *)
+           let read_exact n =
+             let data = Bytes.create n in
+             let rec go off =
+               if off < n then
+                 go (off + Unix.read fd data off (n - off))
+             in
+             go 0;
+             Bytes.to_string data
+           in
+           let head2 = read_exact 2 in
+           let len = Char.code head2.[1] land 0x7f in
+           let mask = read_exact 4 in
+           let payload = read_exact len in
+           let payload =
+             String.mapi
+               (fun i c ->
+                 Char.chr
+                   (Char.code c lxor Char.code mask.[i mod 4]))
+               payload
+           in
+           let frame =
+             String.make 1 '\x81'
+             ^ String.make 1 (Char.chr (String.length payload))
+             ^ payload
+           in
+           ignore
+             (Unix.write_substring fd frame 0 (String.length frame));
+           (* consume the close frame *)
+           (try ignore (read_exact 2) with _ -> ());
+           Unix.close fd)
+         ()
+     in
+     let url =
+       Printf.sprintf "ws://127.0.0.1:%d/v1/responses" port
+     in
+     let outcome =
+       match
+         P.Codex_websocket_client.connect ~url
+           ~headers:[ ("openai-beta", "responses_websockets=test") ]
+       with
+       | Some (Ok conn) ->
+           P.Codex_websocket_client.send_text conn "hello-ws";
+           let message =
+             P.Codex_websocket_client.recv_message conn
+           in
+           P.Codex_websocket_client.close conn;
+           message = P.Codex_websocket_client.Text "hello-ws"
+       | _ -> false
+     in
+     Thread.join server;
+     Unix.close listen_fd;
+     outcome);
+  check "deadline wheel executor expiry and disarm"
+    (let module S = P.Codex_engine_session in
+     let fired = ref [] in
+     let executor =
+       S.wheel_executor_create ~on_expire:(fun entry ->
+           fired := entry.P.Codex_engine_capability_frames.deadline_id
+                    :: !fired)
+     in
+     S.wheel_arm_in executor ~id:2 ~delay_ms:120
+       ~shape:P.Codex_root_wiring.Timeout_request_head;
+     S.wheel_arm_in executor ~id:1 ~delay_ms:40
+       ~shape:P.Codex_root_wiring.Timeout_request_head;
+     S.wheel_arm_in executor ~id:3 ~delay_ms:40
+       ~shape:P.Codex_root_wiring.Timeout_request_head;
+     S.wheel_disarm executor 3;
+     Thread.delay 0.35;
+     S.wheel_executor_stop executor;
+     List.rev !fired = [ 1; 2 ] && S.wheel_pending executor = 0);
+  check "engine frame execution and identity refusal"
+    (let module S = P.Codex_engine_session in
+     let module F = P.Codex_engine_capability_frames in
+     let listen_fd =
+       Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0
+     in
+     Unix.setsockopt listen_fd Unix.SO_REUSEADDR true;
+     Unix.bind listen_fd
+       (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+     Unix.listen listen_fd 1;
+     let port =
+       match Unix.getsockname listen_fd with
+       | Unix.ADDR_INET (_, port) -> port
+       | _ -> 0
+     in
+     let server =
+       Thread.create
+         (fun () ->
+           let fd, _ = Unix.accept listen_fd in
+           let chunk = Bytes.create 8192 in
+           let rec drain acc =
+             let n = Unix.read fd chunk 0 (Bytes.length chunk) in
+             let acc = acc ^ Bytes.sub_string chunk 0 n in
+             if
+               String.length acc >= 4
+               && String.sub acc (String.length acc - 4) 4
+                  = "\r\n\r\n"
+             then acc
+             else drain acc
+           in
+           ignore (drain "");
+           let reply =
+             "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n\
+              content-length: 2\r\n\r\nok"
+           in
+           ignore
+             (Unix.write_substring fd reply 0 (String.length reply));
+           Unix.close fd)
+         ()
+     in
+     let frame =
+       {
+         (F.plain_frame ~id:7 ~method_:"GET"
+            ~url:(Printf.sprintf "http://127.0.0.1:%d/v1" port)
+            ~headers:[])
+         with
+         F.frame_timeout_ms = Some 5000;
+       }
+     in
+     let outcome = S.execute_frame frame ~body:None in
+     Thread.join server;
+     Unix.close listen_fd;
+     let identity_frame =
+       {
+         (F.plain_frame ~id:8 ~method_:"GET"
+            ~url:"http://127.0.0.1:9/v1" ~headers:[])
+         with
+         F.frame_client_identity =
+           Some
+             {
+               F.identity_certificate_path = "/nonexistent/cert.pem";
+               identity_private_key_path = "/nonexistent/key.pem";
+               identity_https_only = true;
+             };
+       }
+     in
+     (match outcome with
+      | S.Frame_response { status = 200; body = "ok"; _ } -> true
+      | _ -> false)
+     &&
+     match S.execute_frame identity_frame ~body:None with
+     | S.Frame_refused _ -> true
+     | _ -> false);
 
   (* Differential dump hook: OCCX_PROVIDER_DUMP_DIR=<dir>
      writes zstd one-shot/stream samples and a rollout

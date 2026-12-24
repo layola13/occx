@@ -1,5 +1,81 @@
 # T4 provider differential loop pass 1 — verdict registry (2026-12-23)
 
+## Fix round 6 + pass 7 acceptance (2026-12-24, provider partition only)
+
+Counts: total 161, 一致 106 (100), 真不同 5 (10, net -5),
+版本漂移 11 (10), blocked-live 39. Flips to 一致: #140,
+#141, #144, #151, #157. New: #160 (SIGPIPE on dead helper,
+found+fixed this round, 一致), #161 (CODEX_CA_CERTIFICATE
+honoured for custom providers, oracle predates it, 版本漂移).
+No flip to 真不同. Build: provider selftest 166 checks pass
+(5 new); main.exe in clean a0fd191e worktree + provider
+changes only. Mock pass 7 (evidence ~/.cache/occx-t4-pass7,
+env-key mock provider): hi/400/401/429/429+Retry-After/
+429-usage/500/SSE-error/SSE-incomplete request counts match
+oracle (1/1/6/1/6/1/30/6/6), wording byte-identical modulo
+root-owned warning item (#8) + final error event (#153) and
+oracle partial-item rendering on incomplete; hi header
+order oracle-identical modulo source-newer exclude headers
+(#158), UA identical. HTTPS local TLS capture (self-signed
+CA via CODEX_CA_CERTIFICATE, occx only; oracle rejects the
+CA, #161): ALPN h2 negotiated, preface/SETTINGS/WINDOW_UPDATE/
+HEADERS/DATA captured, SSE completes; ALPN http/1.1 head
+order/casing oracle-shaped; http proxy absolute-form and
+https CONNECT both complete; cert failure without CA =
+"waiting for network (Connection failed: error sending
+request)" as oracle. WS local server: native handshake head
+(host/connection/upgrade/version/key/caller/openai-beta),
+response.create frame, event sequence to completed.
+
+- Native engine completed (codex_native_http extended,
+  codex_http2_codec extracted verbatim from root wiring
+  section 5, new codex_http2_engine): https through system
+  openssl s_client (SNI, hostname/IP verify, CODEX_CA/
+  SSL_CERT_FILE/SSL_CERT_DIR trust, TLS1.2 floor,
+  rustls-shaped cipher/curve offer, ALPN [h2; http/1.1],
+  CONNECT via http proxy, mTLS client identity -cert/-key),
+  h2 session (preface, SETTINGS, HPACK+Huffman dynamic
+  table, flow control both directions, CONTINUATION,
+  trailers, PING ack, GOAWAY/RST mapping) when the server
+  SETTINGS frame speaks first, one http/1.1-only downgrade
+  retry on pre-head https failure; http proxy absolute-form
+  + Proxy-Authorization; redirects native across schemes.
+  Fallback sqrequest: userinfo URLs, https/socks proxies,
+  credentialled https/wss proxies (no secret in argv),
+  https without openssl. Residual #28: TLS ClientHello
+  fingerprint openssl vs rustls, CONNECT head openssl
+  shape (HTTP/1.0 Proxy-Connection), 250ms ALPN peek on
+  http/1.1-only https servers.
+- Native websocket dial (new codex_websocket_client):
+  ws socket / wss openssl channel, http proxy CONNECT with
+  upstream 407 wording, tungstenite-shaped upgrade head,
+  accept-key validation, masked frames, fragmentation,
+  ping/pong, close codes; responses websocket uses it
+  first, sqrequest --ws fallback where inapplicable.
+  Residual #53: wss TLS fingerprint openssl vs rustls,
+  https-proxy dial fallback, Windows 407 curl-auth arm
+  platform-out.
+- Engine capability session (new codex_engine_session):
+  monotonic (/proc/uptime) deadline wheel executor thread
+  (arm/disarm/expiry order verified), native capability
+  set (all four), frame admission + execution through the
+  native transport with timeout armed, identity-on-http
+  refusal wording, outcome NDJSON lines. sqrequest
+  subprocess itself still speaks none of the four; root
+  binding of the session remains #153 supply.
+- SIGPIPE (#160): writing to a dead openssl helper killed
+  the process (exit 141) on cert failure; native/WS entry
+  now ignores SIGPIPE and pre-head https write failure
+  classifies Connection (waiting-for-network), plain-http
+  drop stays Network (pass 6 parity kept).
+- Root supply pending flip (#153): with_sandbox_tags call
+  from config profile (sandbox/sandbox_mode still absent
+  in pass 7 hi), developer input items + full tool set
+  (occx 6 tools/user-only vs oracle 9/developer+user),
+  model-metadata warning item render, final error event,
+  compression gate pass-through, unbounded-retry gate
+  inputs, engine-session binding.
+
 ## Fix round 5 + pass 6 acceptance (2026-12-24, provider partition only)
 
 Counts: total 159, 一致 100 (97), 真不同 10 (11, net -1),
@@ -379,7 +455,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 25 |  Realtime call SDP exchange  | blocked-live | realtime call SDP exchange needs live service; ICE credentials volatile |
 | 26 |  Voice helper frame protocol  | blocked-live | voice helper binary absent |
 | 27 |  Responses websocket connector  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 28 |  HTTP client proxy/TLS policy  | 真不同 | plain http now native hyper-shaped engine (round 5); https still sqrequest HTTP/1.1 + Bun-shaped headers/TLS fingerprint, h2 preference degrades to h1 |
+| 28 |  HTTP client proxy/TLS policy  | 真不同 | round 6: https native via openssl (ALPN h2/http1.1, verified, custom CA, CONNECT, mTLS), http proxy absolute-form; residual TLS ClientHello fingerprint openssl vs rustls, CONNECT head openssl shape, credentialled/https-proxy fallback to sqrequest |
 | 29 |  Headers helper execution  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 30 |  Response debug context extraction  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 31 |  AWS/Bedrock signing chain  | blocked-live | AWS/Bedrock live credential chain (IMDS/ECS/SSO) no credentials/endpoints in VM; signing source-checked |
@@ -404,7 +480,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 50 |  Ollama probe/models/version  | blocked-live | Ollama daemon absent in VM |
 | 51 |  Ollama pull NDJSON stream  | blocked-live | Ollama daemon absent in VM (pull stream) |
 | 52 | Websocket auth upgrade gate | 一致 | fix round 2: strict unpadded base64url segments + duplicate known fields rejected; single collapsed error wording as upstream |
-| 53 |  Websocket client proxy dial  | 真不同 | registered: WS dial TLS fingerprint sqrequest surface; Windows 407 arm untestable in VM |
+| 53 |  Websocket client proxy dial  | 真不同 | round 6: native ws/wss dial + http proxy CONNECT (407 wording) + accept-head validation, local-server verified; residual wss TLS fingerprint openssl vs rustls, https-proxy fallback, Windows 407 arm platform-out |
 | 54 |  Happy-eyeballs address race  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 55 |  Network policy types serde  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 56 |  Turn milestone watches  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
@@ -491,24 +567,26 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 137 |  Statsig bootstrap unwrap and tier  | 一致 | source: statsig bootstrap unwrap/tier transcribed; live bootstrap blocked under item 19 |
 | 138 |  Statsig exposure batching  | blocked-live | statsig exposure flush timing is SDK-internal/live |
 | 139 |  Statsig HTTP adapter limits  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 140 |  Engine capability frame admission  | 真不同 | registered: sqrequest engine process does not speak capability frames; admission codec only |
-| 141 |  Timeout deadline wheel expiry  | 真不同 | registered: timeout wheel monotonic clock injected, engine expiry absent (cf. 140) |
+| 140 |  Engine capability frame admission  | 一致 | round 6: Codex_engine_session admits + executes frames through native engine (all four capabilities), selftest frame execution; sqrequest subprocess unchanged, root binding #153 |
+| 141 |  Timeout deadline wheel expiry  | 一致 | round 6: monotonic (/proc/uptime) wheel executor thread, arm/disarm/expiry-order selftest; frame timeout also transport idle deadline |
 | 142 |  WebSocket accept-head validation  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 143 |  Client identity presentation  | blocked-live | client identity TLS stack in engine; live handshake not run |
-| 144 |  HTTP/2 settings ping goaway codec  | 真不同 | registered: HTTP/2 codec present, HPACK in root wiring, no h2 wire engine (cf. 28) |
+| 144 |  HTTP/2 settings ping goaway codec  | 一致 | round 6: Codex_http2_engine wire session (HPACK/Huffman, flow control, CONTINUATION/trailers, PING/GOAWAY/RST), ALPN h2 local TLS capture + socketpair selftest |
 | 145 |  Provider scope census set equality  | 一致 | census re-measured: 19 scope crates, non-test .rs counts sum 231 = COVERAGE [x] list |
 | 146 |  Statsig evaluation runtime rounds  | blocked-live | statsig evaluation rounds vs live SDK; flush timing external |
 | 147 |  Statsig gate/config read reasons  | blocked-live | statsig gate/config SDK-internal hashing external |
 | 148 |  Native media file classification  | 一致 | census: voice-host 17 + realtime-webrtc 8 non-test files match classification counts |
 | 149 |  OTLP anyvalue oneof exact encode  | 一致 | source: exact AnyValue oneof encode closing registered asymmetry (codex_provider_clearance_census) |
 | 150 |  OTLP encode/decode pairing  | 一致 | fix round 3: proto3 json pairing deviation cleared (cf. 134); byte-exact vs external SDK stays #38 blocked |
-| 151 |  sqrequest four-capability clearance  | 真不同 | registered: sqrequest four-capability clearance verdicts only; engine process absent |
+| 151 |  sqrequest four-capability clearance  | 一致 | round 6: four capabilities executable in native engine (timeout/ws proxy+head/client identity/h2 ALPN) with admission refusal wording; clearance verdicts now backed by execution |
 | 152 |  Adjacent crate census totals  | 一致 | census re-measured: 14 adjacent crates, non-test .rs counts sum 180 |
 
 | 153 | Root integration for provider fixes | 真不同 | landed: originator+suffix, assemble_exec_request, on_retry+reset, recovery, login, debug models, identity defaults incl. thread_source/turn_trigger (pass6-verified). Remaining root: with_sandbox_tags supply from config profile, developer input + full tool set, model-metadata warning item render, final error event, compression gate pass-through, unbounded-retry gate (internal/Bedrock/post-turn) |
 | 154 |  Partial output on reconnect  | 一致 | pass4 partial_then_ok: 2 req both, partial text not duplicated, Reconnecting 1/5 identical |
 | 155 | User-Agent OS/terminal shape | 一致 | pass6 hi UA byte-identical to oracle incl. (codex_exec; version) suffix; terminal-detection env table + lsb_release os_info + caching transcribed round 5 |
 | 156 | Usage-limit Display snapshot arms | 一致 | fix round 2: all Display arms + bridge header snapshot/promo/reached-type + prolite/promax spellings; selftest |
-| 157 |  Transport wire header order/casing  | 真不同 | narrowed round 5: plain http native engine + canonical order oracle-identical (pass6 hi); https/proxied still sqrequest/Bun canonical casing, sorting and synthesized Connection/Accept-Encoding |
+| 157 |  Transport wire header order/casing  | 一致 | round 6: http+https http/1.1 head order/casing oracle-shaped (pass7 hi + TLS capture), h2 pseudo-header order; CONNECT head residual under #28 |
 | 158 | client_metadata originator + exclude headers | 版本漂移 | new pass4: occx sends client_metadata.originator and x-codex-exclude/-stream-fields per source 52baeae (responses_metadata.rs, client.rs); oracle 0.164.0-alpha.9 predates both; keep source spelling per CONTRACT §7 |
 | 159 | Unbounded connection retries + transport error class | 一致 | new pass6: connection-refused oracle/occx both "Reconnecting... waiting for network (Connection failed: error sending request)" 5s->60s ladder, budget not consumed; drop 30 req both "stream disconnected before completion: error sending request"; sqrequest https connect classification remains engine surface (#28) |
+| 160 | SIGPIPE on dead transport helper | 一致 | new pass7: cert-failure write to dead openssl helper exited 141; SIGPIPE ignored at native/WS entry, pre-head https failure = Connection (waiting-for-network, oracle-shaped), plain drop stays Network |
+| 161 | CODEX_CA_CERTIFICATE for custom providers | 版本漂移 | new pass7: occx honours CODEX_CA_CERTIFICATE/SSL_CERT_FILE for custom https provider per source 52baeae (custom_ca.rs); oracle 0.164.0-alpha.9 rejects self-signed CA for the same config (certificate unknown, waiting-for-network) |

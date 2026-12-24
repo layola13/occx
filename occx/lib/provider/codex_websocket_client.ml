@@ -1,0 +1,419 @@
+(* Native WebSocket client dial (provider partition).
+
+   Upstream dials through websocket-client/src/dialer.rs over
+   tokio-tungstenite + rustls: env/system proxy resolution,
+   explicit CONNECT through an http proxy (407 surfaces as
+   "HTTP CONNECT failed with status 407"; the Windows
+   curl-auth retry arm is platform-out on Linux), TLS for
+   wss, then the RFC 6455 upgrade with caller headers.
+   sqrequest --ws reproduces Bun's dial shape instead, which
+   is the registered deviation. This module dials natively:
+   ws over a socket, wss through the openssl helper channel
+   (Codex_native_http, ALPN http/1.1, verified), CONNECT for
+   http proxies on both. https/socks proxies and wss through
+   a credentialled proxy fall back to sqrequest (None).
+
+   Frames: client masking, fragmentation reassembly,
+   ping->pong, close-code reporting. Message-size policy
+   stays with the caller; assembly is capped at 64 MiB so a
+   hostile peer cannot grow memory without bound. *)
+
+module H = Codex_http_client
+module N = Codex_native_http
+module F = Codex_engine_capability_frames
+module U = Codex_encoding_utilities
+
+type conn = {
+  channel : N.channel;
+  mutable buf : string;
+  mutable closed : int option;
+}
+
+type message =
+  | Text of string
+  | Binary of string
+  | Closed of int
+  | Too_large
+
+let max_message_bytes = 64 * 1024 * 1024
+
+let lower = String.lowercase_ascii
+
+type route = Direct | Http_proxy of H.url_parts
+
+let route_of url (u : H.url_parts) =
+  match H.resolve_proxy_route H.Respect_system_proxy url with
+  | H.Direct | H.Transport_default -> Some Direct
+  | H.Proxy { url = proxy_url; no_proxy } -> (
+      let bypassed =
+        match no_proxy with
+        | Some no_proxy ->
+            Codex_platform_proxy.no_proxy_matches_origin no_proxy
+              {
+                Codex_platform_proxy.scheme = u.H.scheme;
+                host = Option.value u.H.host ~default:"";
+                port =
+                  Option.value u.H.port
+                    ~default:(if u.H.scheme = "wss" then 443 else 80);
+              }
+        | None -> false
+      in
+      if bypassed then Some Direct
+      else
+        match H.parse_url proxy_url with
+        | Some ({ H.scheme = "http"; host = Some _; _ } as proxy) ->
+            if u.H.scheme = "wss" && proxy.H.username <> "" then
+              None
+            else Some (Http_proxy proxy)
+        | _ -> None)
+
+let applicable url =
+  match H.parse_url url with
+  | Some
+      ({
+         H.scheme = ("ws" | "wss") as scheme;
+         username = "";
+         password = None;
+         host = Some host;
+         _;
+       } as u)
+    when host <> "" ->
+      if scheme = "wss" && Lazy.force N.openssl_path = None then
+        false
+      else route_of url u <> None
+  | _ -> false
+
+(* ---------- buffered reads ---------- *)
+
+exception Eof
+
+let rec fill conn =
+  let chunk = Bytes.create 16384 in
+  match
+    Unix.read conn.channel.N.read_fd chunk 0 (Bytes.length chunk)
+  with
+  | 0 -> raise Eof
+  | n -> conn.buf <- conn.buf ^ Bytes.sub_string chunk 0 n
+  | exception Unix.Unix_error (Unix.EINTR, _, _) -> fill conn
+  | exception Unix.Unix_error _ -> raise Eof
+
+let rec read_exact conn n =
+  if String.length conn.buf >= n then begin
+    let data = String.sub conn.buf 0 n in
+    conn.buf <-
+      String.sub conn.buf n (String.length conn.buf - n);
+    data
+  end
+  else begin
+    fill conn;
+    read_exact conn n
+  end
+
+let rec read_line conn =
+  match String.index_opt conn.buf '\n' with
+  | Some i ->
+      let line = String.sub conn.buf 0 i in
+      conn.buf <-
+        String.sub conn.buf (i + 1) (String.length conn.buf - i - 1);
+      if line <> "" && line.[String.length line - 1] = '\r' then
+        String.sub line 0 (String.length line - 1)
+      else line
+  | None ->
+      fill conn;
+      read_line conn
+
+let read_head conn =
+  let status_line = read_line conn in
+  let status =
+    match String.split_on_char ' ' status_line with
+    | _ :: code :: _ -> int_of_string_opt code
+    | _ -> None
+  in
+  let rec headers acc =
+    match read_line conn with
+    | "" -> List.rev acc
+    | line -> (
+        match String.index_opt line ':' with
+        | Some i ->
+            headers
+              ( ( String.sub line 0 i,
+                  String.trim
+                    (String.sub line (i + 1)
+                       (String.length line - i - 1)) )
+              :: acc )
+        | None -> headers acc)
+  in
+  (status, headers [])
+
+let write_all conn data = N.write_all conn.channel.N.write_fd data
+
+(* ---------- proxy CONNECT (ws) ---------- *)
+
+let proxy_connect conn ~host ~port (proxy : H.url_parts) =
+  let authority =
+    if String.contains host ':' then
+      Printf.sprintf "[%s]:%d" host port
+    else Printf.sprintf "%s:%d" host port
+  in
+  let auth =
+    if proxy.H.username = "" then ""
+    else
+      "proxy-authorization: Basic "
+      ^ Codex_age.b64_encode_padded
+          (proxy.H.username
+          ^ ":"
+          ^ Option.value proxy.H.password ~default:"")
+      ^ "\r\n"
+  in
+  write_all conn
+    (Printf.sprintf "CONNECT %s HTTP/1.1\r\nhost: %s\r\n%s\r\n"
+       authority authority auth);
+  match read_head conn with
+  | Some 200, _ -> Ok ()
+  | Some status, _ ->
+      Error
+        (Printf.sprintf "HTTP CONNECT failed with status %d" status)
+  | None, _ -> Error "HTTP CONNECT failed: invalid proxy response"
+
+(* ---------- handshake ---------- *)
+
+let client_key () = Codex_age.b64_encode_padded (U.random_bytes 16)
+
+let handshake conn (u : H.url_parts) ~headers =
+  let key = client_key () in
+  let buf = Buffer.create 1024 in
+  Buffer.add_string buf "GET ";
+  Buffer.add_string buf (N.target_of u);
+  Buffer.add_string buf " HTTP/1.1\r\n";
+  Buffer.add_string buf "host: ";
+  Buffer.add_string buf (N.host_header_of u);
+  Buffer.add_string buf "\r\nconnection: Upgrade\r\n";
+  Buffer.add_string buf "upgrade: websocket\r\n";
+  Buffer.add_string buf "sec-websocket-version: 13\r\n";
+  Buffer.add_string buf "sec-websocket-key: ";
+  Buffer.add_string buf key;
+  Buffer.add_string buf "\r\n";
+  List.iter
+    (fun (name, value) ->
+      let lname = lower name in
+      if
+        not
+          (List.mem lname
+             [
+               "host";
+               "connection";
+               "upgrade";
+               "sec-websocket-version";
+               "sec-websocket-key";
+               "sec-websocket-accept";
+             ])
+      then begin
+        Buffer.add_string buf name;
+        Buffer.add_string buf ": ";
+        Buffer.add_string buf value;
+        Buffer.add_string buf "\r\n"
+      end)
+    headers;
+  Buffer.add_string buf "\r\n";
+  write_all conn (Buffer.contents buf);
+  match read_head conn with
+  | Some 101, response_headers -> (
+      match
+        F.validate_accept_head ~client_key:key ~status:(Some 101)
+          ~headers:response_headers
+      with
+      | F.Head_accepted -> Ok response_headers
+      | _ -> Error "websocket handshake: invalid Sec-WebSocket-Accept")
+  | Some status, _ ->
+      Error (Printf.sprintf "HTTP error: %d" status)
+  | None, _ -> Error "websocket handshake: invalid response head"
+
+let connect ~url ~headers =
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  match H.parse_url url with
+  | Some
+      ({
+         H.scheme = ("ws" | "wss") as scheme;
+         username = "";
+         password = None;
+         host = Some host;
+         _;
+       } as u)
+    when host <> "" -> (
+      match route_of url u with
+      | None -> None
+      | Some route ->
+          if scheme = "wss" && Lazy.force N.openssl_path = None
+          then None
+          else
+            let port =
+              Option.value u.H.port
+                ~default:(if scheme = "wss" then 443 else 80)
+            in
+            Some
+              (try
+                 let channel, via_proxy =
+                   match (scheme, route) with
+                   | "ws", Direct ->
+                       (N.socket_channel
+                          (N.connect_tcp ~host ~port),
+                        None)
+                   | "ws", Http_proxy proxy ->
+                       let proxy_host =
+                         Option.value proxy.H.host ~default:""
+                       in
+                       let proxy_port =
+                         Option.value proxy.H.port ~default:80
+                       in
+                       ( N.socket_channel
+                           (N.connect_tcp ~host:proxy_host
+                              ~port:proxy_port),
+                         Some proxy )
+                   | "wss", Direct ->
+                       ( N.openssl_channel ~host ~port
+                           ~route:N.Direct ~alpn:"http/1.1" (),
+                         None )
+                   | "wss", Http_proxy proxy ->
+                       ( N.openssl_channel ~host ~port
+                           ~route:(N.Http_proxy proxy)
+                           ~alpn:"http/1.1" (),
+                         None )
+                   | _ -> raise N.Connect_failed
+                 in
+                 let conn = { channel; buf = ""; closed = None } in
+                 let result =
+                   match via_proxy with
+                   | Some proxy -> (
+                       match proxy_connect conn ~host ~port proxy with
+                       | Ok () -> handshake conn u ~headers
+                       | Error _ as e -> e)
+                   | None -> handshake conn u ~headers
+                 in
+                 match result with
+                 | Ok _response_headers -> Ok conn
+                 | Error message ->
+                     channel.N.close ();
+                     Error message
+               with
+              | N.Connect_failed ->
+                  Error "error sending request"
+              | Eof -> Error "connection closed during handshake"
+              | Unix.Unix_error (err, _, _) ->
+                  Error (Unix.error_message err)))
+  | _ -> None
+
+(* ---------- frames ---------- *)
+
+let send_frame conn ~opcode payload =
+  let mask = U.random_bytes 4 in
+  let len = String.length payload in
+  let header = Buffer.create 14 in
+  Buffer.add_char header (Char.chr (0x80 lor opcode));
+  let mask_bit = 0x80 in
+  if len < 126 then
+    Buffer.add_char header (Char.chr (mask_bit lor len))
+  else if len <= 0xffff then begin
+    Buffer.add_char header (Char.chr (mask_bit lor 126));
+    Buffer.add_char header (Char.chr ((len lsr 8) land 0xff));
+    Buffer.add_char header (Char.chr (len land 0xff))
+  end
+  else begin
+    Buffer.add_char header (Char.chr (mask_bit lor 127));
+    for i = 7 downto 0 do
+      Buffer.add_char header
+        (Char.chr ((len lsr (8 * i)) land 0xff))
+    done
+  end;
+  Buffer.add_string header mask;
+  let masked =
+    String.mapi
+      (fun i c ->
+        Char.chr (Char.code c lxor Char.code mask.[i mod 4]))
+      payload
+  in
+  write_all conn (Buffer.contents header ^ masked)
+
+let send_text conn text = send_frame conn ~opcode:1 text
+
+let close conn =
+  (match conn.closed with
+  | None ->
+      (try
+         send_frame conn ~opcode:8
+           (String.make 1 (Char.chr (1000 lsr 8))
+           ^ String.make 1 (Char.chr (1000 land 0xff)))
+       with Unix.Unix_error _ | Eof -> ())
+  | Some _ -> ());
+  conn.channel.N.close ()
+
+type frame = { fin : bool; opcode : int; payload : string }
+
+let read_frame conn =
+  let head = read_exact conn 2 in
+  let fin = Char.code head.[0] land 0x80 <> 0 in
+  let opcode = Char.code head.[0] land 0x0f in
+  let masked = Char.code head.[1] land 0x80 <> 0 in
+  let len0 = Char.code head.[1] land 0x7f in
+  let len =
+    if len0 < 126 then len0
+    else if len0 = 126 then
+      let ext = read_exact conn 2 in
+      (Char.code ext.[0] lsl 8) lor Char.code ext.[1]
+    else
+      let ext = read_exact conn 8 in
+      let value = ref 0 in
+      String.iter
+        (fun c -> value := (!value lsl 8) lor Char.code c)
+        ext;
+      !value
+  in
+  if len > max_message_bytes then raise Eof;
+  let mask = if masked then read_exact conn 4 else "" in
+  let payload = read_exact conn len in
+  let payload =
+    if masked then
+      String.mapi
+        (fun i c ->
+          Char.chr (Char.code c lxor Char.code mask.[i mod 4]))
+        payload
+    else payload
+  in
+  { fin; opcode; payload }
+
+(* Next complete message; ping is answered, pong skipped,
+   close reported with its code (1005 when absent). *)
+let recv_message conn =
+  let rec assemble opcode acc size =
+    let frame = read_frame conn in
+    match frame.opcode with
+    | 9 ->
+        (try send_frame conn ~opcode:10 frame.payload
+         with Unix.Unix_error _ -> ());
+        assemble opcode acc size
+    | 10 -> assemble opcode acc size
+    | 8 ->
+        let code =
+          if String.length frame.payload >= 2 then
+            (Char.code frame.payload.[0] lsl 8)
+            lor Char.code frame.payload.[1]
+          else 1005
+        in
+        conn.closed <- Some code;
+        Closed code
+    | 0 | 1 | 2 ->
+        let opcode = if frame.opcode = 0 then opcode else frame.opcode in
+        let size = size + String.length frame.payload in
+        if size > max_message_bytes then Too_large
+        else if frame.fin then
+          let payload =
+            String.concat "" (List.rev (frame.payload :: acc))
+          in
+          if opcode = 2 then Binary payload else Text payload
+        else assemble opcode (frame.payload :: acc) size
+    | _ -> assemble opcode acc size
+  in
+  try assemble 1 [] 0
+  with Eof ->
+    let code = Option.value conn.closed ~default:1006 in
+    conn.closed <- Some code;
+    Closed code

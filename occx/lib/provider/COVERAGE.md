@@ -3504,3 +3504,70 @@ as Responses mechanism reference.
 | codex_message_history_store | lib/session_store.ml, lib/session_search.ml | weak | history persistence only |
 | codex_guardian_call, codex_guardian_reviewer | lib/permission.ml, lib/decision.ml | weak | approval routing only |
 | codex_sleep_inhibitor_backends | lib/platform.ml | weak | OS primitive wrappers only |
+
+## Differential fix round 6 + pass 7 (2026-12-24, provider partition)
+
+Verdict counts: total 161, 一致 106, 真不同 5 (net -5),
+版本漂移 11, blocked-live 39. Flips: #140 engine capability
+frame admission, #141 timeout wheel expiry, #144 HTTP/2
+wire engine, #151 four-capability clearance, #157 transport
+wire header order/casing. New #160 SIGPIPE on dead helper
+(found+fixed, 一致), #161 CODEX_CA_CERTIFICATE custom
+provider (oracle predates, 版本漂移). Build: provider
+selftest 166 checks pass (5 new); main.exe in clean
+a0fd191e worktree + provider changes only. Mock pass 7
+(evidence ~/.cache/occx-t4-pass7): hi/400/401/429/
+429+Retry-After/429-usage/500/SSE-error/SSE-incomplete
+counts + wording match oracle modulo root warning item /
+final error event; https ALPN h2 + http/1.1 local TLS
+capture, http proxy absolute-form, https CONNECT, cert
+failure waiting-for-network, WS native handshake/event
+sequence all verified locally (no real credentials).
+
+- codex_http2_codec.ml (new, 1,056 lines): HTTP/2 frame +
+  HPACK codec extracted verbatim from codex_root_wiring
+  section 5 (root wiring includes it, names unchanged) so
+  the native engine executes it without a dependency cycle
+  through transport/root.
+- codex_http2_engine.ml (new): h2 client session over any
+  byte channel -- preface, SETTINGS (push off, 1MiB stream
+  window + connection WINDOW_UPDATE), HEADERS fragmentation,
+  DATA flow control both directions with replenishment,
+  CONTINUATION/trailers, informational heads, PING ack,
+  GOAWAY/RST_STREAM mapping, push-promise refusal.
+- codex_native_http.ml extended: https via system openssl
+  s_client helper (SNI, hostname/IP verification, custom-CA
+  selection, TLS1.2 floor, rustls-shaped cipher/curve
+  offer, ALPN [h2; http/1.1] with server-SETTINGS peek +
+  one http/1.1-only downgrade retry, http-proxy CONNECT,
+  mTLS client identity), http proxy absolute-form +
+  Proxy-Authorization, native redirects across schemes,
+  SIGPIPE ignored, pre-head https failure = Connection
+  class. Fallback sqrequest: userinfo, https/socks proxy,
+  credentialled https/wss proxy, no openssl.
+- codex_websocket_client.ml (new): native ws/wss dial
+  (socket / openssl channel, http proxy CONNECT with 407
+  wording, tungstenite-shaped upgrade, accept validation,
+  masked frames, fragmentation, ping/pong, close codes);
+  codex_responses_websocket dials native first, sqrequest
+  --ws fallback where inapplicable.
+- codex_engine_session.ml (new): monotonic deadline wheel
+  executor thread + native four-capability frame admission
+  and execution through the native transport.
+Remaining true: #1/#8/#153 root supply (sandbox tags call,
+developer input, tool set, warning item, final error
+event, compression + unbounded gates, engine-session
+binding), #28/#53 TLS ClientHello fingerprint (openssl vs
+rustls) + CONNECT head shape + https-proxy fallback.
+
+## ococ overlap candidates (registered 2026-12-24, fix round 6)
+
+Registered only, nothing replaced. New candidates:
+codex_http2_engine/codec vs sqrequest TLS/HTTP stack
+(partial: h2/HPACK occx-only, TLS helper differs);
+codex_websocket_client vs lib/responses_ws.ml +
+lib/websocket.ml (direct: frame/handshake mechanism,
+codex headers stay occx); openssl helper pattern vs
+sqrequest/sq_tls.ml copy-style candidate for a future
+rustls-shaped ClientHello (direct mechanism, fingerprint
+reshaping is the open work under #28/#53).
