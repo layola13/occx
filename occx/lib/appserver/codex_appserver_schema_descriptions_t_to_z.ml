@@ -260,7 +260,7 @@ let table : (string * string) list =
     ("WarningNotification.message", "Concise warning message for the user.");
     ("WarningNotification.thread_id", "Optional thread target when the warning applies to a specific thread.");
     ("WebSearchEndEvent.results", "Structured search results returned out-of-band by standalone web search.");
-    ("WebSearchItem.results", "Structured search results returned out-of-band by standalone web search.\n\nThese stay as opaque JSON at the Codex transport boundary so new result\nfields and result types can pass through without changing model-visible\ncontext or requiring a Codex release.");
+    ("WebSearchItem.results", "Structured search results returned out-of-band by standalone web search.\n\nThese stay as opaque JSON at the extension/app-server boundary so new\nresult fields and result types can pass through without a Codex release.");
     ("WindowsDenyReadGlobScan", "Literal scan root and maximum traversal depth for a Windows deny glob.");
     ("WindowsSandboxProxySettingsMode", "Controls whether a Windows sandbox launch reconciles persistent proxy settings or preserves\nthe settings established by another launch.");
     ("WindowsTtyInputNormalizer", "Stateful normalizer for bytes written to a Windows pseudoconsole.\n\nConPTY accepts UTF-8 input, but an Enter key is represented by a carriage\nreturn on Windows. This converts line feeds and collapses existing CRLF\nsequences, including when the two bytes arrive in separate writes, so each\nrequested newline submits exactly one line. Backspace is encoded as DEL,\nwhich ConPTY translates to `VK_BACK`. All other bytes, including UTF-8 and\nterminal control characters, pass through unchanged.");

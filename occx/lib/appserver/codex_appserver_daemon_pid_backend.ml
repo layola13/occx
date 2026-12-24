@@ -780,6 +780,20 @@ let executable_identity_of_path path =
           path_digest = Some (Blake3.hash_string canonical);
         }
 
+(* managed_install::executable_identity: IO failure is an
+   error, not absence (try_restart_if_running propagates it);
+   same_contents compares digest only, path_digest separates
+   release generations with identical bytes. *)
+let executable_identity_result path =
+  match executable_identity_of_path path with
+  | Some identity -> Ok identity
+  | None ->
+      Error
+        (Printf.sprintf "failed to read executable %s"
+           (try Unix.realpath path with _ -> path))
+
+let identity_same_contents a b = a.digest = b.digest
+
 type pid_record = {
   pid : int;
   process_start_time : string;

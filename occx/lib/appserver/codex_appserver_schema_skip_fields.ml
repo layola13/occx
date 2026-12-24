@@ -668,7 +668,6 @@ let table : (string, unit) Hashtbl.t =
       "WebSearchAction::Search.queries";
       "WebSearchAction::Search.query";
       "WebSearchEndEvent.results";
-      "WebSearchItem.results";
     ];
   table
 

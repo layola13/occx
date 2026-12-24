@@ -4044,3 +4044,118 @@ wire semantics):
   drift (36/37/319/321/329/593); sqrequest companion
   beside binary.  Resolved-config defaults (645) and
   daemon four-arm dispatch (598) no longer pending.
+
+## Differential fix round 14 (T8) / pass 15 acceptance
+
+- Daemon update-loop worker (new 650, fixed in-partition;
+  cluster 32/416/417/420/421/424-427/432/437/439 stays
+  真不同 for root dispatch): new
+  codex_appserver_daemon_update_loop_worker.ml (1,006 lines)
+  transcribes update_loop.rs run/run_with_http/update_once/
+  adopt_managed_updater/run_installer_script/
+  fetch_installer_script + manual_update.rs handle_request/
+  run -- manual-update socket (protected rendezvous),
+  7-byte check?/update frames in 5s, initial 5-minute delay
+  only when no restore/handoff and auto-update on, scheduled
+  policy (60s retry) + settings gates, manual-handoff
+  adoption by re-exec, installer guard substrings
+  (CODEX_INSTALL_IF_LATEST/IF_CURRENT, DAEMON_ONLY), unix
+  installer run (/bin/sh -s, own process group, 8-env
+  matrix, 2KiB stderr tail, 1s drain, SIGTERM group cancel
+  TERM/2s/KILL + install.lock.d owner cleanup),
+  restart-if-running Busy retry loop with trigger-based
+  mode (manual/restore/scheduled-identity-changed =
+  IfBinaryOrVersionChanged, scheduled same identity =
+  IfVersionChanged) and AlreadyCurrent/NotReady trigger
+  rules.  Root supply interface (single entry, consumers:
+  bin dispatch only): run_pid_update_loop ~codex_home
+  ~cli_version ~restore_release { http_get } where http_get
+  is the InstallerHttp boundary (GET url, exact bytes on
+  success, status without body otherwise; root builds it
+  from its http client factory/config); dispatch
+  `app-server daemon pid-update-loop [--restore-release R]`
+  to it, --check-package-ownership stays silent success in
+  cli main.  Driver fixes: restart_decision table (Always
+  + no probe = Restart forced refresh, IfVersionChanged +
+  no probe = NotReady, binary mode unreachable),
+  try_restart_if_running order (probe, managed version
+  error, selection recheck with current_managed_codex_bin
+  recomputed, executable-identity errors propagate instead
+  of downgrading to Always), manual_update::request full
+  loop (restore_release authority when pinned, second
+  connect under operation lock, empty-response successor
+  retry 30s then startup fallback, Unsupported-answer
+  updater replacement under lock, no requesting-side
+  policy gate, supported check short-circuits before the
+  running-backend pid reservation probe -- regression
+  caught by four-arm file-set selftest, fixed same round),
+  is_managed_release/selected_release exact.
+- Thread timeline/items (new 651, fixed; 646 stays 真不同
+  for core-line ordinal shift only): timeline entries
+  newest-first keyed (position, kind, id) kind
+  turnStarted=0/item=1/turnCompleted=3 (realtime=2 has no
+  in-partition producer), turnCompleted at the terminal
+  event_msg rollout ordinal (new turn.end_ordinal, set on
+  persist + restored on rollout read), cursor compact JSON
+  {threadId,position,kind,id} exclusive with
+  invalid/other-thread wording, page clamp 1..=100
+  default 25; items/list asc default/desc, opaque
+  HistoryCursor scope itemsByCreatedAtOrdinal, item anchor
+  {type:"item",itemId} exclusive in direction, anchor
+  without turnId = -32602 "turnId is required when cursor
+  is an item anchor", turn filter; missing/ephemeral/
+  legacy/unmaterialized gates return -32601
+  "<method> is not supported yet" matching oracle probes
+  (previously -32600 thread-not-found/no-rollout), archived
+  timeline wording unchanged, items include archived.
+- Schema residuals (new 652, fixed; 36/37/319/321/329/593
+  stay 真不同 for bundle definition-set + source-new
+  drift): method-arm descriptions from common.rs macro doc
+  comments (new codex_appserver_schema_method_descriptions,
+  44 wires, doc lines space-joined per schemars; envelope
+  oneOf arms now carry description), WebSearchItem
+  descriptor corrected to source (action Option, results
+  serde(default) without skip/ts(optional) =
+  required-nullable TS, description to ext/items source
+  text -- occx table was stale, 抄旧版), ActivePermission
+  Profile.extends removed from ts-optional table (no
+  #[ts(optional)] in source; required `string | null`),
+  WebSearchItem imports the v2 WebSearchAction twin.
+  Generated vs oracle alpha.9 (through selftest generation;
+  bin rebuild blocked by other-line config compile error):
+  JSON identical 233/318 unchanged, TS identical
+  638 -> 639/748 (WebSearchItem.ts identical), no file
+  regressed.  Remaining common diff classified: source-new
+  fields/methods/enum values/descriptions (原版变, drift),
+  not forced back.
+- Selftest: 211 -> 217 checks, 0 failures (restart
+  decision table, timeline/items missing gates + anchor
+  -32602, timeline desc/cursor/turnCompleted, items
+  pagination/anchor/desc, worker manual socket
+  check?/update-unsupported/SIGTERM exit 0, installer env
+  matrix + stderr tail + exit status).  Oracle probes:
+  timeline/items missing + unmaterialized -32601, bogus id
+  wording, thread/start defaults variants (unknown
+  model/provider/cwd/enum wordings; occx bin predates
+  round-13 defaults so defaults re-verified by selftest).
+  ococ overlap register-only; no replacement performed.
+- Verdicts: 一致 459 -> 462 (new 650-652 fixed same
+  round), 真不同 27 unchanged, 版本漂移 14, blocked-live
+  149, total 649 -> 652.
+
+### Root-supply pending flips (coordinator, round 14 update)
+
+- Bin dispatch `app-server daemon pid-update-loop
+  [--restore-release R]` to
+  Codex_appserver_daemon_update_loop_worker
+  .run_pid_update_loop with http_get supply from the root
+  http client factory (daemon cluster 32/416/417/420/421/
+  424-427/432/437/439; worker + manual request + restart
+  machinery are in-partition and selftest-verified);
+  core goal continuation (539), multi-agent live spawn
+  graph attach (541), resume permit/recovery/shared
+  recheck (535/536/538), bespoke abort core path (80),
+  rollout core lines + timeline/items ordinal shift
+  (40/595/646); schema bundle definition-set/source-new
+  drift (36/37/319/321/329/593); sqrequest companion
+  beside binary.

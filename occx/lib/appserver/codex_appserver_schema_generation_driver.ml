@@ -2597,7 +2597,14 @@ let method_union_schema ~title ?description ?properties
                    else None
                  in
                  J.Object
-                   [
+                   ((match
+                       Codex_appserver_schema_method_descriptions
+                       .description_of wire
+                     with
+                    | Some text ->
+                        [ ("description", J.String text) ]
+                    | None -> [])
+                   @ [
                      ( "properties",
                        J.Object
                          ((if with_id then
@@ -2680,7 +2687,7 @@ let method_union_schema ~title ?description ?properties
                      ( "title",
                        J.String (capitalize wire ^ suffix) );
                      ("type", J.String "object");
-                   ])
+                   ]))
                arms) );
         ("title", J.String title);
       ]
@@ -4591,7 +4598,12 @@ let ts_imports ~namespace ~self_name ~known body =
             (* dual-namespace types (protocol root + app-server
                v2 twins) resolve in the referencing namespace *)
             let target_namespace =
-              if
+              (* WebSearchItem (root) references the v2 twin:
+                 ext/items WebSearchAction keeps the v2 TS path
+                 because the root name is the Responses action *)
+              if self_name = "WebSearchItem" && name = "WebSearchAction"
+              then "v2"
+              else if
                 List.mem name
                   [
                     "SessionSource";

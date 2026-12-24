@@ -36,6 +36,9 @@ type turn = {
      persisted (thread-store HistoryCursor anchor); -1 until
      then.  Session_meta is ordinal 0, first turn 1. *)
   mutable ordinal : int;
+  (* Rollout ordinal of the terminal event_msg line
+     (thread_turns.rollout_end_ordinal); -1 until persisted *)
+  mutable end_ordinal : int;
   mutable status : turn_status;
   started_at : int option;
   started_ms : float;
@@ -775,6 +778,7 @@ let start_turn store thread ?client_turn_id ?root_turn_id input =
       root_turn_id =
         (match root_turn_id with Some _ as r -> r | None -> Some id);
       ordinal = -1;
+      end_ordinal = -1;
       status = In_progress;
       started_at = Some (now_seconds ());
       started_ms = Unix.gettimeofday () *. 1000.0;
@@ -1449,11 +1453,11 @@ let persist_thread ~codex_home ~cli_version ~originator thread =
             List.iter
               (fun item -> ignore (emit "response_item" item))
               turn.items;
-            ignore
-              (emit "event_msg"
-                 (J.Object
-                    [
-                      ( "type",
+            turn.end_ordinal <-
+              emit "event_msg"
+                (J.Object
+                   [
+                     ( "type",
                         J.String
                           (match turn.status with
                           | Completed -> "turn_complete"
@@ -1469,7 +1473,7 @@ let persist_thread ~codex_home ~cli_version ~originator thread =
                         match turn.duration_ms with
                         | Some n -> J.int n
                         | None -> J.Null );
-                    ]));
+                    ]);
             thread.persisted_turns <- index + 1;
             persist_from (index + 1) rest
           end
@@ -1676,6 +1680,7 @@ let thread_of_rollout_lines lines : (thread, string) result =
                             J.string_field "turn_id" line.payload;
                           ordinal =
                             Option.value line.ordinal ~default:(-1);
+                          end_ordinal = -1;
                           status = In_progress;
                           started_at =
                             (match J.find "started_at" line.payload with
@@ -1694,6 +1699,8 @@ let thread_of_rollout_lines lines : (thread, string) result =
                   | Some ("turn_complete" | "turn_aborted" | "error") -> (
                       match !current with
                       | Some turn ->
+                          turn.end_ordinal <-
+                            Option.value line.ordinal ~default:(-1);
                           turn.status <-
                             (match J.string_field "type" line.payload with
                             | Some "turn_complete" -> Completed
@@ -2184,3 +2191,264 @@ let turns_page thread ~cursor ~limit ~sort_direction =
         else None
       in
       Ok (List.map snd page, next_cursor, backwards_cursor)
+
+(* thread/items/list page algebra (fix round 14;
+   thread_processor thread_items_list_response_inner +
+   thread-store list_items): ascending is the default,
+   page size clamps to 1..=100 default 25, opaque cursor is
+   the HistoryCursor scope itemsByCreatedAtOrdinal, an item
+   anchor {type:"item",itemId} is exclusive in the requested
+   direction within the named turn.  Item ordinal is the
+   response_item rollout ordinal (turn anchor + 1 + index in
+   the persisted layout). *)
+let item_entries (thread : thread) =
+  List.concat
+    (List.mapi
+       (fun index turn ->
+         let anchor = turn_anchor_ordinal index turn in
+         List.mapi
+           (fun i item -> (anchor + 1 + i, turn, item))
+           turn.items)
+       thread.turns)
+
+let items_page (thread : thread) ~turn_id ~cursor ~limit ~sort_direction =
+  let page_size =
+    match limit with Some n -> max 1 (min 100 n) | None -> 25
+  in
+  let descending = sort_direction = Some "desc" in
+  let entries =
+    item_entries thread
+    |> List.filter (fun (_, (turn : turn), _) ->
+           match turn_id with
+           | None -> true
+           | Some wanted -> turn.id = wanted)
+  in
+  let anchor =
+    match cursor with
+    | None -> Ok None
+    | Some (`Opaque cursor) -> (
+        match
+          parse_history_cursor ~thread_id:thread.id
+            ~scope:"itemsByCreatedAtOrdinal" cursor
+        with
+        | Ok (ordinal, include_anchor) ->
+            Ok (Some (ordinal, include_anchor))
+        | Error _ ->
+            Error (Printf.sprintf "invalid cursor: %s" cursor))
+    | Some (`Anchor item_id) -> (
+        match
+          List.find_opt
+            (fun (_, _, item) ->
+              J.string_field "id" item = Some item_id)
+            entries
+        with
+        | Some (ordinal, _, _) -> Ok (Some (ordinal, false))
+        | None ->
+            Error
+              "invalid cursor: anchor item is no longer present")
+  in
+  match anchor with
+  | Error _ as error -> error
+  | Ok anchor ->
+      let ordered = if descending then List.rev entries else entries in
+      let retained =
+        match anchor with
+        | None -> ordered
+        | Some (ordinal, include_anchor) ->
+            List.filter
+              (fun (o, _, _) ->
+                if descending then
+                  if include_anchor then o <= ordinal else o < ordinal
+                else if include_anchor then o >= ordinal
+                else o > ordinal)
+              ordered
+      in
+      let more = List.length retained > page_size in
+      let rec take n = function
+        | [] -> []
+        | x :: xs -> if n <= 0 then [] else x :: take (n - 1) xs
+      in
+      let page = take page_size retained in
+      let cursor_of (ordinal, _, _) include_anchor =
+        history_cursor_json ~thread_id:thread.id ~ordinal
+          ~include_anchor ~scope:"itemsByCreatedAtOrdinal"
+      in
+      let backwards_cursor =
+        match page with
+        | first :: _ -> Some (cursor_of first true)
+        | [] -> None
+      in
+      let next_cursor =
+        if more then
+          match List.rev page with
+          | last :: _ -> Some (cursor_of last false)
+          | [] -> None
+        else None
+      in
+      Ok
+        ( List.map (fun (_, (turn : turn), item) -> (turn, item)) page,
+          next_cursor,
+          backwards_cursor )
+
+(* thread/timeline/list page algebra (fix round 14;
+   thread-store local/thread_history/realtime list_timeline):
+   entries keyed (position, kind, id) with kind turnStarted=0,
+   item=1, realtime=2, turnCompleted=3, newest first; cursor
+   is compact JSON {threadId,position,kind,id} of the last
+   entry of the page, exclusive; page size clamps 1..=100
+   default 25.  Positions are rollout ordinals: turn_started
+   line, response_item lines, terminal event_msg line. *)
+type timeline_entry = {
+  position : int;
+  kind : int;
+  entry_id : string;
+  json : J.t;
+}
+
+let timeline_entries (thread : thread) =
+  List.concat
+    (List.mapi
+       (fun index turn ->
+         let anchor = turn_anchor_ordinal index turn in
+         let started =
+           {
+             position = anchor;
+             kind = 0;
+             entry_id = turn.id;
+             json =
+               J.Object
+                 [
+                   ("type", J.String "turnStarted");
+                   ("position", J.int anchor);
+                   ("turnId", J.String turn.id);
+                   ( "startedAt",
+                     match turn.started_at with
+                     | Some at -> J.int at
+                     | None -> J.Null );
+                 ];
+           }
+         in
+         let items =
+           List.mapi
+             (fun i item ->
+               let position = anchor + 1 + i in
+               {
+                 position;
+                 kind = 1;
+                 entry_id =
+                   Option.value (J.string_field "id" item)
+                     ~default:"";
+                 json =
+                   J.Object
+                     [
+                       ("type", J.String "item");
+                       ("position", J.int position);
+                       ("turnId", J.String turn.id);
+                       ("item", item);
+                     ];
+               })
+             turn.items
+         in
+         let completed =
+           if turn.end_ordinal >= 0 then
+             [
+               {
+                 position = turn.end_ordinal;
+                 kind = 3;
+                 entry_id = turn.id;
+                 json =
+                   J.Object
+                     [
+                       ("type", J.String "turnCompleted");
+                       ("position", J.int turn.end_ordinal);
+                       ("turnId", J.String turn.id);
+                       ( "status",
+                         J.String (turn_status_string turn.status) );
+                       ( "error",
+                         match turn.error with
+                         | Some error -> error
+                         | None -> J.Null );
+                       ( "startedAt",
+                         match turn.started_at with
+                         | Some at -> J.int at
+                         | None -> J.Null );
+                       ( "completedAt",
+                         match turn.completed_at with
+                         | Some at -> J.int at
+                         | None -> J.Null );
+                       ( "durationMs",
+                         match turn.duration_ms with
+                         | Some ms -> J.int ms
+                         | None -> J.Null );
+                     ];
+               };
+             ]
+           else []
+         in
+         started :: items @ completed)
+       thread.turns)
+
+let timeline_page (thread : thread) ~cursor ~limit =
+  let page_size =
+    match limit with Some n -> max 1 (min 100 n) | None -> 25
+  in
+  let cursor_key =
+    match cursor with
+    | None -> Ok None
+    | Some cursor -> (
+        match J.parse cursor with
+        | Ok json -> (
+            match
+              ( J.string_field "threadId" json,
+                J.find "position" json,
+                J.find "kind" json,
+                J.string_field "id" json )
+            with
+            | Some owner, Some position, Some kind, Some entry_id
+              -> (
+                match (J.as_int position, J.as_int kind) with
+                | Some position, Some kind ->
+                    if owner <> thread.id then
+                      Error
+                        "thread timeline cursor belongs to \
+                         another thread"
+                    else Ok (Some (position, kind, entry_id))
+                | _ -> Error "invalid thread timeline cursor")
+            | _ -> Error "invalid thread timeline cursor")
+        | Error _ -> Error "invalid thread timeline cursor")
+  in
+  match cursor_key with
+  | Error _ as error -> error
+  | Ok cursor_key ->
+      let key entry = (entry.position, entry.kind, entry.entry_id) in
+      let ordered =
+        timeline_entries thread
+        |> List.filter (fun entry ->
+               match cursor_key with
+               | None -> true
+               | Some cursor -> key entry < cursor)
+        |> List.sort (fun a b -> compare (key b) (key a))
+      in
+      let more = List.length ordered > page_size in
+      let rec take n = function
+        | [] -> []
+        | x :: xs -> if n <= 0 then [] else x :: take (n - 1) xs
+      in
+      let page = take page_size ordered in
+      let next_cursor =
+        if more then
+          match List.rev page with
+          | last :: _ ->
+              Some
+                (J.to_string
+                   (J.Object
+                      [
+                        ("threadId", J.String thread.id);
+                        ("position", J.int last.position);
+                        ("kind", J.int last.kind);
+                        ("id", J.String last.entry_id);
+                      ]))
+          | [] -> None
+        else None
+      in
+      Ok (List.map (fun entry -> entry.json) page, next_cursor)

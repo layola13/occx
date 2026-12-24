@@ -388,6 +388,45 @@ Verdicts: 一致 454 -> 459 (flips 598/645, new 647-649
 fixed same round), 真不同 29 -> 27, 版本漂移 14,
 blocked-live 149, total 646 -> 649.
 
+Fix round 14 / pass 15 (see COVERAGE.md "Differential fix
+round 14"): daemon update-loop worker landed in-partition
+(650: pid-update-loop manual socket check?/update frames,
+initial delay, scheduled policy/settings gates, installer
+fetch/guard/run with env matrix + stderr tail + group
+cancel, restart-if-running Busy retries, adopt-by-reexec;
+restart_decision forced-refresh table corrected -- Always
+with no probe restarts, only IfVersionChanged/no-probe is
+NotReady; try_restart order probe -> managed version ->
+selection recheck (current bin recomputed) -> identity
+errors propagate; manual_update::request full loop --
+restore_release authority, empty-response successor retry,
+unsupported-updater replacement, no requesting-side policy
+gate, supported check short-circuits before the pid
+reservation probe).  Daemon cluster (32/416/417/420/421/
+424-427/432/437/439) stays 真不同 until root dispatches
+pid-update-loop with the http supply (interface in
+codex_appserver_daemon_update_loop_worker header).
+Timeline/items (651): newest-first timeline entries keyed
+(position,kind,id) incl. turnCompleted at the terminal
+rollout ordinal, cursor {threadId,position,kind,id}
+exclusive, items asc/desc + opaque/anchor cursors +
+turnId-required anchor -32602, missing/unmaterialized
+gates -32601 matching oracle; 646 stays 真不同 only for
+ordinal shift from missing core rollout lines (595).
+Schema (652): method-arm descriptions from common.rs doc
+comments (44 wires), WebSearchItem action Option/results
+required-nullable + v2 import twin + source description,
+ActivePermissionProfile.extends required-nullable; TS
+oracle-identical 638 -> 639/748 (WebSearchItem.ts now
+identical), JSON identical 233/318 unchanged (envelope
+files still differ on source-new methods/fields).
+Selftest 211 -> 217 checks, 0 failures; bin rebuild
+blocked by other-line compile error (config), schema
+regenerated through selftest generation, daemon/thread
+probes oracle-side + selftest.  ococ overlap register-only.
+Verdicts: 一致 459 -> 462 (new 650-652 fixed same round),
+真不同 27, 版本漂移 14, blocked-live 149, total 649 -> 652.
+
 ## True differences, density-sorted (clusters, not 96 independent bugs)
 
 1. **Thread/turn execution core unwired in bin** (entries 12,13,16-18,40,41,
@@ -1125,7 +1164,10 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 643 | thread ephemeral gates queue section settings timeline items read | jsonrpc-bytes | 一致 | E1-oracle ephemeral script SAME responses+selftest goal/queue/section/turns/read/items/settings |
 | 644 | schema round12 approvals flatten deny login gitinfo optional | file-compare | 一致 | E1-bin generate JSON identical 232->233/318,TS 617->620/748,targeted defects fixed |
 | 645 | thread start resolved defaults model profile sandbox | jsonrpc-bytes | 一致 | E1-fresh-home defaults/permissions/sandbox/config overrides形状序一致,model名catalog漂移 | pass13验收 |
-| 646 | queue autostart timeline ordinal settings profile resolution | notification-order | 真不同 | E1-queue autostart+settings named profile已修,timeline rollout ordinal exactness仍core供给 |
+| 646 | queue autostart timeline ordinal settings profile resolution | notification-order | 真不同 | E1-queue autostart+settings named profile已修,timeline/items分页已修651,ordinal仍受core行缺失偏移595 |
 | 647 | schema experimental nested types retained | file-compare | 一致 | E1-bin generate TS identical 620->638/748,ora-only 31->6,bundle nested definitions补齐 | pass13验收 |
 | 648 | unmaterialized read includeTurns turns list gate | jsonrpc-bytes | 一致 | E1-fresh-home oracle/occx -32601 list_turns is not supported yet | pass13验收 |
 | 649 | settings snapshot order named profile clientTurnId | notification-order | 一致 | E1-settings快照声明序+environments,named profile错误措辞,queue/turn clientTurnId null | pass13验收 |
+| 650 | daemon update loop worker restart decision manual request | state-compare | 一致 | E1-selftest worker manual socket unsupported+SIGTERM,installer env/tail,restart table;root dispatch+http supply pending |
+| 651 | timeline items pagination cursor gates | notification-order | 一致 | E1-oracle missing/unmaterialized -32601 gates+selftest desc/cursor/anchor/turnCompleted;ordinal core-line shift 646 |
+| 652 | schema method descriptions websearch active profile ts | file-compare | 一致 | E1-generate TS identical 638->639/748 WebSearchItem identical,JSON 233/318,method arm descriptions |

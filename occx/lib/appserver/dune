@@ -13,10 +13,12 @@
   codex_appserver_schema_skip_fields
   codex_appserver_schema_ts_optional_fields
   codex_appserver_schema_annotations
+  codex_appserver_schema_method_descriptions
   codex_appserver_schema_generation_driver
   codex_appserver_daemon_control_client
   codex_appserver_daemon_pid_backend
   codex_appserver_daemon_lifecycle_driver
+  codex_appserver_daemon_update_loop_worker
   codex_appserver_catalog_registry
   codex_appserver_system_skill_create_statusline_assets
   codex_appserver_system_skill_imagegen_assets

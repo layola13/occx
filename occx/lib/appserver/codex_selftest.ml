@@ -2430,5 +2430,253 @@ for line in sys.stdin:
         = 2
      && J.find "data" listed = Some (J.Array []));
 
+
+  (* differential fix round 14: restart decision table,
+     timeline/items pagination + gates, update-loop worker
+     manual socket + installer runner *)
+  let module Worker =
+    Codex_appserver.Codex_appserver_daemon_update_loop_worker
+  in
+  check "restart decision forced refresh table"
+    (Daemon_driver.restart_decision Daemon_driver.Always None None
+     = `Restart
+     && Daemon_driver.restart_decision Daemon_driver.Always
+          (Some "1") (Some "1")
+        = `Restart
+     && Daemon_driver.restart_decision
+          Daemon_driver.If_version_changed None None
+        = `Not_ready
+     && Daemon_driver.restart_decision
+          Daemon_driver.If_version_changed (Some "1") (Some "1")
+        = `Already_current
+     && Daemon_driver.restart_decision
+          Daemon_driver.If_version_changed (Some "1") None
+        = `Restart);
+  check "timeline items missing thread unsupported gates"
+    (let missing = "01900000-0000-7000-8000-000000000001" in
+     let e1 =
+       error13 30
+         (Printf.sprintf
+            {|{"id":30,"method":"thread/timeline/list","params":{"threadId":"%s"}}|}
+            missing)
+     in
+     let e2 =
+       error13 31
+         (Printf.sprintf
+            {|{"id":31,"method":"thread/items/list","params":{"threadId":"%s"}}|}
+            missing)
+     in
+     let e3 =
+       error13 32
+         (Printf.sprintf
+            {|{"id":32,"method":"thread/items/list","params":{"threadId":"%s","cursor":{"type":"item","itemId":"x"}}}|}
+            tid13)
+     in
+     J.find "code" e1 = Some (J.Number "-32601")
+     && J.string_field "message" e1
+        = Some "thread/timeline/list is not supported yet"
+     && J.find "code" e2 = Some (J.Number "-32601")
+     && J.string_field "message" e2
+        = Some "thread/items/list is not supported yet"
+     && J.find "code" e3 = Some (J.Number "-32602")
+     && J.string_field "message" e3
+        = Some "turnId is required when cursor is an item anchor");
+  check "timeline newest first cursor page turnCompleted"
+    (let store14 = Store.create () in
+     let thread14 =
+       Store.create_thread store14 ~model:(Some "m")
+         ~model_provider:"openai" ~cwd:"/tmp" ~ephemeral:false ()
+     in
+     let add_turn items =
+       let turn = Store.start_turn store14 thread14 (J.Array []) in
+       turn.Store.items <-
+         List.map
+           (fun item_id ->
+             J.Object
+               [
+                 ("type", J.String "agentMessage");
+                 ("id", J.String item_id);
+                 ("text", J.String item_id);
+               ])
+           items;
+       Store.finish_turn thread14 turn Store.Completed;
+       turn
+     in
+     ignore (add_turn [ "i1"; "i2" ]);
+     ignore (add_turn [ "i3" ]);
+     ignore
+       (Store.persist_thread ~codex_home:home13
+          ~cli_version:"0.0.0-p0" ~originator:"selftest" thread14);
+     match
+       Store.timeline_page thread14 ~cursor:None ~limit:(Some 2)
+     with
+     | Error _ -> false
+     | Ok (page1, cursor) -> (
+         let types entries =
+           List.filter_map (fun e -> J.string_field "type" e) entries
+         in
+         let positions entries =
+           List.filter_map
+             (fun e ->
+               match J.find "position" e with
+               | Some v -> J.as_int v
+               | None -> None)
+             entries
+         in
+         match cursor with
+         | None -> false
+         | Some cursor -> (
+             match
+               Store.timeline_page thread14 ~cursor:(Some cursor)
+                 ~limit:(Some 50)
+             with
+             | Error _ -> false
+             | Ok (page2, next) ->
+                 List.length page1 = 2
+                 && next = None
+                 && positions page1
+                    = List.sort (fun a b -> compare b a)
+                        (positions page1)
+                 && List.mem "turnCompleted" (types (page1 @ page2))
+                 && List.mem "turnStarted" (types (page1 @ page2))
+                 && (match (positions page1, positions page2) with
+                    | _ :: last :: _, first :: _ -> first < last
+                    | _ -> false)
+                 && Store.timeline_page thread14
+                      ~cursor:(Some "bogus") ~limit:None
+                    = Error "invalid thread timeline cursor")));
+  check "items list pagination anchor and desc"
+    (let store14 = Store.create () in
+     let thread14 =
+       Store.create_thread store14 ~model:(Some "m")
+         ~model_provider:"openai" ~cwd:"/tmp" ~ephemeral:false ()
+     in
+     let turn = Store.start_turn store14 thread14 (J.Array []) in
+     turn.Store.items <-
+       List.map
+         (fun item_id ->
+           J.Object
+             [
+               ("type", J.String "agentMessage");
+               ("id", J.String item_id);
+               ("text", J.String item_id);
+             ])
+         [ "a"; "b"; "c" ];
+     Store.finish_turn thread14 turn Store.Completed;
+     let ids page =
+       List.filter_map
+         (fun (_, item) -> J.string_field "id" item)
+         page
+     in
+     match
+       Store.items_page thread14 ~turn_id:None ~cursor:None
+         ~limit:(Some 1) ~sort_direction:None
+     with
+     | Error _ -> false
+     | Ok (page1, Some cursor, _) -> (
+         match
+           Store.items_page thread14 ~turn_id:None
+             ~cursor:(Some (`Opaque cursor)) ~limit:(Some 50)
+             ~sort_direction:None
+         with
+         | Error _ -> false
+         | Ok (page2, None, _) -> (
+             match
+               Store.items_page thread14 ~turn_id:(Some turn.Store.id)
+                 ~cursor:(Some (`Anchor "b")) ~limit:None
+                 ~sort_direction:(Some "desc")
+             with
+             | Error _ -> false
+             | Ok (anchored, _, _) ->
+                 ids page1 = [ "a" ]
+                 && ids page2 = [ "b"; "c" ]
+                 && ids anchored = [ "a" ])
+             | Ok _ -> false)
+     | Ok _ -> false);
+  check "update loop worker manual socket unsupported sigterm"
+    (let home14 = Filename.concat test_home "round14-worker" in
+     (try Unix.mkdir home14 0o700 with Unix.Unix_error _ -> ());
+     match Unix.fork () with
+     | 0 ->
+         let outcome =
+           Worker.run_pid_update_loop ~codex_home:home14
+             ~cli_version:"0.0.0-p0" ~restore_release:None
+             {
+               Worker.http_get =
+                 (fun _ -> Error "no network in selftest");
+             }
+         in
+         exit outcome.Daemon_driver.exit_code
+     | pid ->
+         let socket =
+           Codex_appserver.Codex_appserver_daemon_pid_backend
+           .manual_update_socket_path ~codex_home:home14
+         in
+         let connect () =
+           let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+           match Codex_appserver.Codex_transport.connect_unix fd socket with
+           | Ok () -> Some fd
+           | Error _ ->
+               Unix.close fd;
+               None
+         in
+         let deadline = Unix.gettimeofday () +. 10.0 in
+         let rec wait_connect () =
+           match connect () with
+           | Some fd -> Some fd
+           | None ->
+               if Unix.gettimeofday () >= deadline then None
+               else begin
+                 Unix.sleepf 0.05;
+                 wait_connect ()
+               end
+         in
+         let exchange frame =
+           match wait_connect () with
+           | None -> ""
+           | Some fd ->
+               ignore
+                 (Unix.write_substring fd frame 0
+                    (String.length frame));
+               Unix.setsockopt_float fd Unix.SO_RCVTIMEO 5.0;
+               let buffer = Buffer.create 1024 in
+               let chunk = Bytes.create 1024 in
+               (try
+                  let rec read_all () =
+                    match Unix.read fd chunk 0 1024 with
+                    | 0 -> ()
+                    | read ->
+                        Buffer.add_subbytes buffer chunk 0 read;
+                        read_all ()
+                  in
+                  read_all ()
+                with Unix.Unix_error _ -> ());
+               Unix.close fd;
+               Buffer.contents buffer
+         in
+         (* check? frame: accepted, no response body *)
+         let check_response = exchange "check?\n" in
+         let update_response = exchange "update\n" in
+         Unix.kill pid Sys.sigterm;
+         let _, status = Unix.waitpid [] pid in
+         check_response = ""
+         && contains10 "\"status\":\"unsupported\"" update_response
+         && status = Unix.WEXITED 0);
+  check "installer script env tail and exit status"
+    (match
+       Worker.run_installer_script
+         "echo \"guard=$CODEX_INSTALL_IF_LATEST \
+          daemon=$CODEX_INSTALL_DAEMON_ONLY from=$CODEX_UPDATE_FROM_RELEASE\" \
+          >&2; exit 3\n"
+         ~mode:(`Update "1.2.3-x")
+         ~package_root:
+           (Filename.concat test_home
+              "packages/app-server-daemon")
+     with
+    | Error message ->
+        contains10 "guard=1 daemon=1 from=1.2.3-x" message
+        && contains10 "exit status: 3" message
+    | Ok _ -> false);
+
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

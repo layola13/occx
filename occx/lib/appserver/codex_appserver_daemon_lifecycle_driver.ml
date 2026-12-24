@@ -1249,37 +1249,65 @@ let update_unsupported daemon =
            its managed releases directory." );
     ]
 
-let manual_update_supported daemon =
-  Pid_backend.is_stable_standalone_release
-    ~codex_home:daemon.codex_home daemon.managed_bin
-  ||
-  (* is_managed_release: current resolves into releases/ and
-     the bin inside it *)
+(* update_loop::selected_release: (package_root, canonical
+   current release dir, release name) *)
+let selected_release daemon =
   let root = Pid_backend.package_root ~codex_home:daemon.codex_home in
   match
-    ( (try
-         Some
-           (Unix.realpath (Filename.concat root "releases"))
-       with _ -> None),
-      (try Some (Unix.realpath (Filename.concat root "current"))
-       with _ -> None) )
+    (try Some (Unix.realpath (Filename.concat root "current"))
+     with _ -> None)
   with
-  | Some releases, Some release ->
-      Filename.dirname release = releases
-      && Pid_backend.is_file daemon.managed_bin
-  | _ -> false
+  | Some release -> Ok (root, release, Filename.basename release)
+  | None ->
+      Error
+        (Printf.sprintf "failed to resolve %s"
+           (Filename.concat root "current"))
 
+(* manual_update::is_managed_release *)
+let is_managed_release daemon =
+  match selected_release daemon with
+  | Error _ -> false
+  | Ok (root, release, _) ->
+      let bin =
+        Pid_backend.managed_codex_bin ~codex_home:daemon.codex_home
+      in
+      (match
+         (try
+            Some (Unix.realpath (Filename.concat root "releases"))
+          with _ -> None)
+       with
+      | Some releases -> Filename.dirname release = releases
+      | None -> false)
+      && Pid_backend.is_file bin
+      &&
+      match (try Some (Unix.realpath bin) with _ -> None) with
+      | Some canonical ->
+          Pid_backend.starts_with (release ^ "/") canonical
+      | None -> false
+
+let manual_update_supported daemon =
+  Pid_backend.is_stable_standalone_release
+    ~codex_home:daemon.codex_home
+    (Pid_backend.managed_codex_bin ~codex_home:daemon.codex_home)
+  || is_managed_release daemon
+
+(* manual_update::request (fix round 14): no policy gate on
+   the requesting side -- ensure_allowed runs in the worker's
+   update_once and surfaces as the Err string response.  A
+   one-shot updater may exit after accepting but before
+   answering: empty responses retry against a successor for
+   30s, then fall back to the normal startup path when no
+   worker owns the pid.  An Unsupported answer from a
+   scheduled/older updater that cannot restore a pin is
+   replaced under the operation lock when the selection is
+   not stable. *)
 let manual_update_request daemon =
-  match ensure_updates_allowed daemon with
-  | Error message -> error_outcome message
-  | Ok () ->
   let socket =
     Pid_backend.manual_update_socket_path
       ~codex_home:daemon.codex_home
   in
   let connect () =
     let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
-    Unix.setsockopt_float fd Unix.SO_RCVTIMEO 30.0;
     match Codex_transport.connect_unix fd socket with
     | Ok () -> Some fd
     | Error _ ->
@@ -1287,7 +1315,7 @@ let manual_update_request daemon =
         None
   in
   let exchange fd =
-    write_all fd "update\n";
+    (try write_all fd "update\n" with _ -> ());
     let buffer = Buffer.create 4096 in
     let chunk = Bytes.create 4096 in
     let rec read_all () =
@@ -1304,6 +1332,11 @@ let manual_update_request daemon =
     Unix.close fd;
     Buffer.contents buffer
   in
+  let status_of_response response =
+    match J.parse response with
+    | Ok json -> J.string_field "status" json
+    | Error _ -> None
+  in
   let outcome_of_response response =
     match J.parse response with
     | Ok (J.Object fields) -> (
@@ -1316,82 +1349,208 @@ let manual_update_request daemon =
               stderr = "";
               exit_code = 0;
             }
-        | None -> error_outcome response)
+        | None ->
+            error_outcome "invalid response from daemon updater")
     | Ok (J.String message) -> error_outcome message
-    | _ ->
-        error_outcome "invalid response from daemon updater"
+    | _ -> error_outcome "invalid response from daemon updater"
   in
-  match connect () with
-  | Some fd ->
-      let response = exchange fd in
-      if response = "" then
-        error_outcome "daemon updater disconnected before responding"
-      else outcome_of_response response
-  | None ->
-      (* manual_update::request: connect failure takes the
-         operation lock before the supported check, so even
-         the unsupported arm leaves daemon.lock (oracle
-         fresh-home side effect, fix round 12) *)
-      with_operation_lock daemon (fun () ->
-          if not (manual_update_supported daemon) then
-            update_unsupported daemon
-          else
+  let updater_running settings =
+    match
+      Pid_backend.is_starting_or_running
+        (updater_backend daemon settings)
+    with
+    | Ok running -> running
+    | Error _ -> false
+  in
+  (* startup path under the operation lock; returns the
+     connected fd or a terminal outcome *)
+  let start_worker_and_connect () =
+    match acquire_operation_lock daemon with
+    | Error message -> Error (error_outcome message)
+    | Ok lock_fd ->
+        let finish result =
+          Unix.close lock_fd;
+          result
+        in
+        (match connect () with
+        | Some fd -> finish (Ok fd)
+        | None -> (
             match load_settings ~codex_home:daemon.codex_home with
-            | Error message -> error_outcome message
+            | Error message -> finish (Error (error_outcome message))
             | Ok settings ->
-                let running =
-                  match running_backend daemon settings with
-                  | Ok backend -> backend
-                  | Error _ -> None
-                in
-                if
-                  running = None
+                (* supported check short-circuits before the
+                   running-backend probe, whose pid reservation
+                   probe would leave daemon.pid.lock *)
+                if not (manual_update_supported daemon) then
+                  finish (Error (update_unsupported daemon))
+                else if
+                  (match running_backend daemon settings with
+                   | Ok backend -> backend = None
+                   | Error _ -> false)
                   && Result.is_ok
                        (probe ~cli_version:daemon.cli_version
                           daemon.socket)
-                then update_unsupported daemon
-                else begin
-                  ignore
-                    (Pid_backend.stop
-                       (updater_backend daemon settings));
-                  let worker =
-                    {
-                      Pid_backend.codex_bin = Sys.executable_name;
-                      pid_file =
-                        Pid_backend.update_pid_file
-                          ~codex_home:daemon.codex_home;
-                      feature_overrides = [];
-                      kind =
-                        Pid_backend.Update_loop
-                          { restore_release = None };
-                    }
+                then finish (Error (update_unsupported daemon))
+                else
+                  (* stop any stale worker, launch a one-shot
+                     from the current executable; restore
+                     authority only when pinned *)
+                  let stop_result =
+                    Pid_backend.stop (updater_backend daemon settings)
                   in
-                  match Pid_backend.start worker with
-                  | Error message -> error_outcome message
-                  | Ok _ ->
-                      let deadline = Unix.gettimeofday () +. 30.0 in
-                      let rec wait () =
-                        match connect () with
-                        | Some fd ->
-                            let response = exchange fd in
-                            if response = "" then
-                              error_outcome
-                                "daemon updater disconnected \
-                                 before responding"
-                            else outcome_of_response response
-                        | None ->
-                            if Unix.gettimeofday () >= deadline
-                            then
-                              error_outcome
-                                "timed out waiting for the daemon \
-                                 updater to accept a manual request"
-                            else begin
-                              Unix.sleepf 0.05;
-                              wait ()
-                            end
+                  match stop_result with
+                  | Error message ->
+                      finish (Error (error_outcome message))
+                  | Ok () -> (
+                      let restore_release =
+                        if
+                          Pid_backend.is_stable_standalone_release
+                            ~codex_home:daemon.codex_home
+                            (Pid_backend.managed_codex_bin
+                               ~codex_home:daemon.codex_home)
+                        then Ok None
+                        else
+                          Result.map
+                            (fun (_, _, name) -> Some name)
+                            (selected_release daemon)
                       in
-                      wait ()
-                end)
+                      match restore_release with
+                      | Error message ->
+                          finish (Error (error_outcome message))
+                      | Ok restore_release -> (
+                          let worker =
+                            {
+                              Pid_backend.codex_bin =
+                                Sys.executable_name;
+                              pid_file =
+                                Pid_backend.update_pid_file
+                                  ~codex_home:daemon.codex_home;
+                              feature_overrides = [];
+                              kind =
+                                Pid_backend.Update_loop
+                                  { restore_release };
+                            }
+                          in
+                          match Pid_backend.start worker with
+                          | Error message ->
+                              finish
+                                (Error (error_outcome message))
+                          | Ok _ ->
+                              let deadline =
+                                Unix.gettimeofday () +. 30.0
+                              in
+                              let rec wait () =
+                                match connect () with
+                                | Some fd -> finish (Ok fd)
+                                | None ->
+                                    if
+                                      Unix.gettimeofday ()
+                                      >= deadline
+                                    then
+                                      finish
+                                        (Error
+                                           (error_outcome
+                                              "timed out waiting \
+                                               for the daemon \
+                                               updater to accept a \
+                                               manual request"))
+                                    else begin
+                                      Unix.sleepf 0.05;
+                                      wait ()
+                                    end
+                              in
+                              wait ()))))
+  in
+  let rec request replacement_deadline =
+    let connection =
+      match replacement_deadline with
+      | Some deadline -> (
+          let rec wait_successor () =
+            match connect () with
+            | Some fd -> Ok fd
+            | None ->
+                if Unix.gettimeofday () +. 29.0 >= deadline then
+                  match
+                    load_settings ~codex_home:daemon.codex_home
+                  with
+                  | Ok settings when not (updater_running settings)
+                    ->
+                      (* no successor owns the pid: normal
+                         startup path *)
+                      start_worker_and_connect ()
+                  | _ ->
+                      if Unix.gettimeofday () >= deadline then
+                        Error
+                          (error_outcome
+                             "timed out waiting for the \
+                              replacement daemon updater")
+                      else begin
+                        Unix.sleepf 0.05;
+                        wait_successor ()
+                      end
+                else if Unix.gettimeofday () >= deadline then
+                  Error
+                    (error_outcome
+                       "timed out waiting for the replacement \
+                        daemon updater")
+                else begin
+                  Unix.sleepf 0.05;
+                  wait_successor ()
+                end
+          in
+          wait_successor ())
+      | None -> (
+          match connect () with
+          | Some fd -> Ok fd
+          | None -> start_worker_and_connect ())
+    in
+    match connection with
+    | Error outcome -> outcome
+    | Ok fd ->
+        let response = exchange fd in
+        if response = "" then
+          let deadline =
+            match replacement_deadline with
+            | Some deadline -> deadline
+            | None -> Unix.gettimeofday () +. 30.0
+          in
+          if Unix.gettimeofday () >= deadline then
+            error_outcome
+              "daemon updater disconnected before responding"
+          else begin
+            Unix.sleepf 0.05;
+            request (Some deadline)
+          end
+        else if
+          status_of_response response = Some "unsupported"
+          && manual_update_supported daemon
+        then
+          (* scheduled/older updater cannot restore a pin:
+             replace it under the lock when not stable *)
+          match acquire_operation_lock daemon with
+          | Error message -> error_outcome message
+          | Ok lock_fd ->
+              let replace =
+                (not
+                   (Pid_backend.is_stable_standalone_release
+                      ~codex_home:daemon.codex_home
+                      (Pid_backend.managed_codex_bin
+                         ~codex_home:daemon.codex_home)))
+                &&
+                match load_settings ~codex_home:daemon.codex_home with
+                | Ok settings ->
+                    ignore
+                      (Pid_backend.stop
+                         (updater_backend daemon settings));
+                    true
+                | Error _ -> false
+              in
+              Unix.close lock_fd;
+              if replace then request None
+              else outcome_of_response response
+        else outcome_of_response response
+  in
+  request None
 
 (* ---------- try_restart_if_running + pruning gate ---------- *)
 
@@ -1407,15 +1566,20 @@ type restart_outcome =
   | Restarted
   | Not_running
 
+(* lib.rs restart_decision: IfBinaryOrVersionChanged is
+   resolved before this point (unreachable); Always restarts
+   even when the probe fails (forced refresh), only
+   IfVersionChanged with no probe is NotReady. *)
 let restart_decision mode probe_version managed_version =
-  match probe_version with
-  | None -> `Not_ready
-  | Some running -> (
-      match mode with
-      | Always -> `Restart
-      | If_version_changed | If_binary_or_version_changed ->
-          if Some running = managed_version then `Already_current
-          else `Restart)
+  match (mode, probe_version, managed_version) with
+  | If_binary_or_version_changed, _, _ ->
+      invalid_arg
+        "binary comparison is resolved before restart decision"
+  | If_version_changed, None, _ -> `Not_ready
+  | If_version_changed, Some running, Some managed
+    when running = managed ->
+      `Already_current
+  | _ -> `Restart
 
 (* release_pruning::prune, gated by the caller on root suffix
    + install lock + selection recheck *)
@@ -1575,13 +1739,18 @@ let try_restart_if_running daemon ~mode ~managed_codex_bin
     match load_settings ~codex_home:daemon.codex_home with
     | Error message -> finish (Error message)
     | Ok settings -> (
+        (* current_managed_codex_bin recomputed per check: an
+           installer can move a legacy binary into bin/ while
+           the updater waits (lib.rs) *)
         let selection_current () =
+          let current =
+            Pid_backend.managed_codex_bin
+              ~codex_home:daemon.codex_home
+          in
           Pid_backend.is_stable_standalone_release
-            ~codex_home:daemon.codex_home daemon.managed_bin
+            ~codex_home:daemon.codex_home current
           &&
-          match
-            Pid_backend.resolved_managed_codex_bin daemon.managed_bin
-          with
+          match Pid_backend.resolved_managed_codex_bin current with
           | Ok resolved -> resolved = managed_codex_bin
           | Error _ -> false
         in
@@ -1621,38 +1790,50 @@ let try_restart_if_running daemon ~mode ~managed_codex_bin
               | Ok version -> Some version
               | Error _ -> None
             in
+            (* lib.rs order: probe, managed version (error
+               propagates), selection recheck, identity
+               resolution (errors propagate) *)
+            let managed_version_result =
+              match probe_version with
+              | Some _ ->
+                  Result.map Option.some
+                    (Pid_backend.managed_codex_version
+                       managed_codex_bin)
+              | None -> Ok None
+            in
+            (match managed_version_result with
+            | Error message -> finish (Error message)
+            | Ok managed_version ->
             if not (selection_current ()) then
               finish (Ok Already_current)
             else (
-              let managed_version_result =
-                match probe_version with
-                | Some _ ->
-                    Result.map Option.some
-                      (Pid_backend.managed_codex_version
-                         managed_codex_bin)
-                | None -> Ok None
-              in
-              match managed_version_result with
-              | Error message -> finish (Error message)
-              | Ok managed_version ->
               (* IfBinaryOrVersionChanged: identity equal to the
                  running record downgrades to IfVersionChanged,
                  otherwise Always (lib.rs try_restart_if_running) *)
-              let mode =
+              let mode_result =
                 match mode with
                 | If_binary_or_version_changed -> (
                     match
-                      ( Pid_backend.executable_identity_of_path
-                          managed_codex_bin,
-                        Pid_backend.running_executable_identity
-                          backend )
+                      Pid_backend.executable_identity_result
+                        managed_codex_bin
                     with
-                    | Some managed, Ok (Some running)
-                      when managed = running ->
-                        If_version_changed
-                    | _ -> Always)
-                | other -> other
+                    | Error _ as error -> error
+                    | Ok managed -> (
+                        match
+                          Pid_backend.running_executable_identity
+                            backend
+                        with
+                        | Error _ as error -> error
+                        | Ok running ->
+                            Ok
+                              (if running = Some managed then
+                                 If_version_changed
+                               else Always)))
+                | other -> Ok other
               in
+              match mode_result with
+              | Error message -> finish (Error message)
+              | Ok mode ->
               (match
                  restart_decision mode probe_version managed_version
                with
@@ -1705,7 +1886,7 @@ let try_restart_if_running daemon ~mode ~managed_codex_bin
                           in
                           match readiness with
                           | Error message -> finish (Error message)
-                          | Ok _ -> finish_with_pruning Restarted)))))
+                          | Ok _ -> finish_with_pruning Restarted))))))
         | Ok None ->
             if
               Result.is_ok

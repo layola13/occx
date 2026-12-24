@@ -2920,48 +2920,89 @@ let dispatch ctx id wire raw_params =
                      ( "backwardsCursor",
                        J.opt_string backwards_cursor );
                    ]))
-  | "thread/items/list" ->
-      with_thread_missing ctx id params
-        (fun thread_id ->
-          Printf.sprintf "no rollout found for thread id %s" thread_id)
-        (fun thread ->
-          if
-            thread.Store.ephemeral
-            || thread.Store.history_mode <> "paginated"
-            || (match thread.Store.rollout_path with
-               | Some path -> not (Sys.file_exists path)
-               | None -> true)
-          then
-            [
-              respond_error id
-                (R.method_not_found
-                   "thread/items/list is not supported yet");
-            ]
-          else
-          (* ThreadItemEntry { turnId, item, startedAtMs,
-             completedAtMs } *)
-          let items =
-            List.concat_map
-              (fun (turn : Store.turn) ->
-                List.map
-                  (fun item ->
-                    J.Object
-                      [
-                        ("turnId", J.String turn.Store.id);
-                        ("item", item);
-                        ("startedAtMs", J.Null);
-                        ("completedAtMs", J.Null);
-                      ])
-                  turn.Store.items)
-              thread.Store.turns
-          in
-          ok id
-            (J.Object
-               [
-                 ("data", J.Array items);
-                 ("nextCursor", J.Null);
-                 ("backwardsCursor", J.Null);
-               ]))
+  | "thread/items/list" -> (
+      (* thread_items_list: anchor requires turnId (invalid
+         params -32602 upstream), id parse, paginated-store
+         validate (missing/ephemeral/legacy/unmaterialized ->
+         -32601 unsupported, archived included), then the
+         items page algebra in the store *)
+      let cursor =
+        match J.find "cursor" params with
+        | Some (J.String opaque) -> Some (`Opaque opaque)
+        | Some (J.Object _ as anchor)
+          when J.string_field "type" anchor = Some "item" -> (
+            match J.string_field "itemId" anchor with
+            | Some item_id -> Some (`Anchor item_id)
+            | None -> None)
+        | _ -> None
+      in
+      let anchor_without_turn =
+        match cursor with
+        | Some (`Anchor _) -> (
+            match str_field params "turnId" with
+            | None | Some "" -> true
+            | Some _ -> false)
+        | _ -> false
+      in
+      if anchor_without_turn then
+        [
+          respond_error id
+            (R.invalid_params
+               "turnId is required when cursor is an item anchor");
+        ]
+      else
+        match str_field params "threadId" with
+        | None -> invalid id "missing field `threadId`"
+        | Some thread_id -> (
+            match thread_id_parse_error thread_id with
+            | Some message -> invalid id message
+            | None -> (
+                match Store.find ctx.store thread_id with
+                | Some thread
+                  when (not thread.Store.ephemeral)
+                       && thread.Store.history_mode = "paginated"
+                       && (match thread.Store.rollout_path with
+                          | Some path -> Sys.file_exists path
+                          | None -> false) -> (
+                    match
+                      Store.items_page thread
+                        ~turn_id:(str_field params "turnId") ~cursor
+                        ~limit:(int_field params "limit")
+                        ~sort_direction:
+                          (str_field params "sortDirection")
+                    with
+                    | Error message -> invalid id message
+                    | Ok (page, next_cursor, backwards_cursor) ->
+                        ok id
+                          (J.Object
+                             [
+                               ( "data",
+                                 J.Array
+                                   (List.map
+                                      (fun ((turn : Store.turn), item) ->
+                                        J.Object
+                                          [
+                                            ( "turnId",
+                                              J.String
+                                                turn.Store.id );
+                                            ("item", item);
+                                            ("startedAtMs", J.Null);
+                                            ( "completedAtMs",
+                                              J.Null );
+                                          ])
+                                      page) );
+                               ( "nextCursor",
+                                 J.opt_string next_cursor );
+                               ( "backwardsCursor",
+                                 J.opt_string backwards_cursor );
+                             ]))
+                | _ ->
+                    [
+                      respond_error id
+                        (R.method_not_found
+                           "thread/items/list is not supported \
+                            yet");
+                    ])))
   | "thread/items/read" ->
       with_thread ctx id params (fun _ ->
           ok id (J.Object [ ("items", J.Array []) ]))
@@ -3218,10 +3259,11 @@ let dispatch ctx id wire raw_params =
                              ("itemsBackwardsCursor", J.Null);
                            ])))
   | "thread/timeline/list" -> (
-      (* thread_timeline_list: id parse, then the paginated
-         store validate (unindexed/ephemeral/legacy ->
-         -32601 unsupported, archived wording), cursor
-         validation, entries in rollout order *)
+      (* thread_timeline_list: id parse, paginated-store
+         validate (missing/ephemeral/legacy/unmaterialized ->
+         -32601 unsupported; archived -> invalid request),
+         cursor key validation, newest-first entries in
+         rollout-ordinal order (store timeline_page) *)
       match str_field params "threadId" with
       | None -> invalid id "missing field `threadId`"
       | Some thread_id -> (
@@ -3239,80 +3281,17 @@ let dispatch ctx id wire raw_params =
                      && (match thread.Store.rollout_path with
                         | Some path -> Sys.file_exists path
                         | None -> false) -> (
-                  let cursor_error =
-                    match str_field params "cursor" with
-                    | None -> None
-                    | Some cursor -> (
-                        match J.parse cursor with
-                        | Ok json -> (
-                            match J.string_field "threadId" json with
-                            | Some owner when owner <> thread_id ->
-                                Some
-                                  "thread timeline cursor belongs to another thread"
-                            | _ -> None)
-                        | Error _ ->
-                            Some "invalid thread timeline cursor")
-                  in
-                  match cursor_error with
-                  | Some message -> invalid id message
-                  | None ->
-                      let limit =
-                        Option.value (int_field params "limit")
-                          ~default:50
-                        |> max 1 |> min 200
-                      in
-                      let entries =
-                        List.concat_map
-                          (fun (turn : Store.turn) ->
-                            let position =
-                              if turn.Store.ordinal >= 0 then
-                                turn.Store.ordinal
-                              else 0
-                            in
-                            J.Object
-                              [
-                                ("type", J.String "turnStarted");
-                                ("position", J.int position);
-                                ("turnId", J.String turn.Store.id);
-                                ( "startedAt",
-                                  match turn.Store.started_at with
-                                  | Some at -> J.int at
-                                  | None -> J.Null );
-                              ]
-                            :: List.mapi
-                                 (fun i item ->
-                                   J.Object
-                                     [
-                                       ("type", J.String "item");
-                                       ( "position",
-                                         J.int (position + 1 + i) );
-                                       ( "turnId",
-                                         J.String turn.Store.id );
-                                       ("item", item);
-                                     ])
-                                 turn.Store.items)
-                          thread.Store.turns
-                      in
-                      let page_entries, next_cursor =
-                        if List.length entries > limit then
-                          ( List.filteri
-                              (fun i _ -> i < limit)
-                              entries,
-                            Some
-                              (J.to_string
-                                 (J.Object
-                                    [
-                                      ( "threadId",
-                                        J.String thread_id );
-                                      ( "position",
-                                        J.int limit );
-                                    ])) )
-                        else (entries, None)
-                      in
+                  match
+                    Store.timeline_page thread
+                      ~cursor:(str_field params "cursor")
+                      ~limit:(int_field params "limit")
+                  with
+                  | Error message -> invalid id message
+                  | Ok (entries, next_cursor) ->
                       ok id
                         (J.Object
                            [
-                             ("data", J.Array page_entries);
+                             ("data", J.Array entries);
                              ( "nextCursor",
                                J.opt_string next_cursor );
                              ( "activeRealtimeSessionAtPageStart",
@@ -3322,7 +3301,8 @@ let dispatch ctx id wire raw_params =
                   [
                     respond_error id
                       (R.method_not_found
-                         "thread/timeline/list is not supported yet");
+                         "thread/timeline/list is not supported \
+                          yet");
                   ])))
   | "rollout/compress" ->
       (* Rollout compression trigger (rollout/compression.rs):

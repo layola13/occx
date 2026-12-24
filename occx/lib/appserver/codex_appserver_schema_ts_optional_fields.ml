@@ -12,7 +12,6 @@ let table : (string, unit) Hashtbl.t =
     [
       "AccountSessionsSwitchParams.allow_browser_login";
       "AccountVoiceSettingsReadParams.spoken_language";
-      "ActivePermissionProfile.extends";
       "AdditionalContextEntry.name";
       "AdditionalFileSystemPermissions.entries";
       "AdditionalFileSystemPermissions.glob_scan_max_depth";
@@ -751,7 +750,6 @@ let table : (string, unit) Hashtbl.t =
       "WebSearchAction::Search.queries";
       "WebSearchAction::Search.query";
       "WebSearchEndEvent.results";
-      "WebSearchItem.results";
       "WindowsSandboxSetupStartParams.cwd";
     ];
   table
