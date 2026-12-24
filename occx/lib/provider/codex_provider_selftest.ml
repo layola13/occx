@@ -14242,6 +14242,171 @@ let () =
      Unix.close listen;
      connect_ok && probe_ok);
 
+  (* --- round 30: provider auth/request execution --- *)
+  check "r30 auth provider/combined/gateway/shared/client"
+    (let module E = P.Codex_provider_auth_request_execution_semantics in
+     let module Info = P.Codex_provider_info in
+     let bearer =
+       E.bearer_auth_provider
+         {
+           E.bearer_token = Some "tok\nbad";
+           bearer_account_id = Some "acct-1";
+           bearer_is_fedramp = true;
+         }
+     in
+     let bearer_ok =
+       match E.to_auth_headers bearer with
+       | Ok hdrs ->
+           E.headers_get hdrs "authorization" = None
+           && E.headers_get hdrs "chatgpt-account-id" = Some "acct-1"
+           && E.headers_get hdrs "x-openai-fedramp" = Some "true"
+       | Error _ -> false
+     in
+     let info =
+       {
+         Info.default with
+         Info.name = "OpenAI";
+         requires_openai_auth = true;
+         auth =
+           Some
+             {
+               Info.auth_command = "true";
+               auth_args = [];
+               auth_timeout_ms = None;
+               auth_refresh_interval_ms = None;
+               auth_cwd = None;
+             };
+       }
+     in
+     let first_party_ok =
+       not (P.Codex_provider_runtime.provider_uses_first_party_auth_path info)
+     in
+     let gateway =
+       {
+         E.gateway_header_list = [ ("x-gateway", "g") ];
+         gateway_bindings = [ (fun () -> true) ];
+       }
+     in
+     let combined =
+       E.combined_auth_provider
+         (E.bearer_auth_provider (E.bearer_new "primary"))
+         (Some "x-openai-auth") gateway
+     in
+     let combined_ok =
+       (match combined.E.add_auth_headers [] with
+       | Ok hdrs ->
+           E.headers_get hdrs "authorization" = None
+           && E.headers_get hdrs "x-openai-auth" = Some "Bearer primary"
+           && E.headers_get hdrs "x-gateway" = Some "g"
+       | Error _ -> false)
+       &&
+       match combined.E.add_auth_headers [ ("authorization", "caller") ] with
+       | Error (E.Auth_build _) -> true
+       | _ -> false
+     in
+     let export =
+       E.gateway_export_new
+         ~run:(fun _ -> Ok "  exported-token\n")
+         { Info.command = "true"; args = []; timeout_ms = 1000L }
+     in
+     let export_ok =
+       E.gateway_export_token export = Ok "exported-token"
+       && E.gateway_export_token export = Ok "exported-token"
+     in
+     E.gateway_export_invalidate export;
+     let cache = E.weak_cache_new () in
+     let first = E.weak_cache_get_or_create cache "k" (fun () -> ref 1) in
+     let shared_ok =
+       E.weak_cache_get_or_create cache "k" (fun () -> ref 2) == first
+     in
+     let routing_ok =
+       match
+         E.apply_workspace_routing ~base_url:"https://chatgpt.com/backend-api/codex?x=1"
+           ~headers:[]
+           { E.backend_origin = "https://us.chatgpt.com"; account_routing_override = "us" }
+       with
+       | Ok (url, hdrs) ->
+           url = "https://us.chatgpt.com/backend-api/codex?x=1"
+           && E.headers_get hdrs E.account_routing_header = Some "us"
+       | Error _ -> false
+     in
+     bearer_ok && first_party_ok && combined_ok && export_ok && shared_ok
+     && routing_ok && E.registry_count = 56);
+
+  check "r30 configured provider/request/usage/local"
+    (let module E = P.Codex_provider_auth_request_execution_semantics in
+     let module C = P.Codex_provider_configured_provider_execution_semantics in
+     let module Info = P.Codex_provider_info in
+     let module M = P.Codex_auth_modes in
+     let auth = ref (Some (M.Api_key_auth "sk-test")) in
+     let manager =
+       E.make_auth_manager ~auth_cached:(fun () -> !auth) ()
+     in
+     let info =
+       {
+         Info.default with
+         Info.name = "gateway-custom";
+         requires_openai_auth = true;
+         usage_url = Some "https://gateway.example/usage?plan=pro";
+         query_params = Some [ ("team", "a") ];
+       }
+     in
+     let provider =
+       C.create_configured_provider info (Some manager) None
+         ~gateway_session_for:(fun _ _ -> Error "unused")
+         ~workspace_routing:(fun _ ~provider_base_url:_ ~chatgpt_base_url:_
+                              ~previously_routed:_ ~session:_ -> Ok None)
+         ~select_runtime:(fun _ _ _ -> Error "unused")
+     in
+     let account_ok =
+       match provider.C.account_state () with
+       | Ok state -> state.C.account = Some C.Account_api_key
+       | Error _ -> false
+     in
+     let approval_ok =
+       provider.C.approval_review_preferred_model ()
+       = C.api_key_approval_review_preferred_model
+     in
+     let request_ok =
+       match
+         C.resolve_request provider None None "factory" ~version:"9.9"
+       with
+       | Ok request ->
+           E.headers_get
+             request.C.request_api_provider.P.Codex_retry.headers "version"
+           = Some "9.9"
+           && request.C.request_redirect_policy = E.Default_redirect
+       | Error _ -> false
+     in
+     let usage_ok =
+       match
+         C.read_provider_usage info manager
+           ~send:(fun ~url ~headers:_ ~redirect_policy ->
+             if
+               url = "https://gateway.example/usage?plan=pro&team=a"
+               && redirect_policy = E.Reject_redirect
+             then C.Usage_http 404
+             else C.Usage_other_error)
+           ~decode:(fun _ -> Ok "spend")
+           ~gateway_session_for:(fun _ _ -> Error "unused")
+           ~workspace_routing:(fun _ ~provider_base_url:_ ~chatgpt_base_url:_
+                                ~previously_routed:_ ~session:_ -> Ok None)
+           ~select_runtime:(fun _ _ _ -> Error "unused")
+           ~bedrock_provider:(fun _ _ -> provider)
+           ~gcp_provider:(fun _ _ -> provider)
+       with
+       | Ok None -> true
+       | _ -> false
+     in
+     let manager_kind_ok =
+       match provider.C.models_manager_with_settings None "default" with
+       | C.Endpoint_manager { provider_catalog = false; _ } -> true
+       | _ -> false
+     in
+     account_ok && approval_ok && request_ok && usage_ok && manager_kind_ok
+     && C.registry_count = 52);
+
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

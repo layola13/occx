@@ -114,29 +114,43 @@ let bearer_auth_provider_new token =
     is_fedramp_account = Codex_auth_modes.is_fedramp_api_key token;
   }
 
+(* HeaderValue::from_str failures are silently skipped. *)
+let valid_header_value value =
+  String.for_all
+    (fun c ->
+      let code = Char.code c in
+      code = 9 || (code >= 32 && code <> 127))
+    value
+
 let bearer_auth_headers provider =
+  let insert headers name value =
+    if valid_header_value value then (name, value) :: headers else headers
+  in
   let headers = [] in
   let headers =
     match provider.token with
-    | Some token -> ("authorization", "Bearer " ^ token) :: headers
+    | Some token -> insert headers "authorization" ("Bearer " ^ token)
     | None -> headers
   in
   let headers =
     match provider.account_id with
     | Some account_id ->
-        (Codex_http_client.chatgpt_account_id_header, account_id) :: headers
+        insert headers Codex_http_client.chatgpt_account_id_header account_id
     | None -> headers
   in
   let headers =
     if provider.is_fedramp_account then
-      ("x-openai-fedramp", "true") :: headers
+      ("X-OpenAI-Fedramp", "true") :: headers
     else headers
   in
   List.rev headers
 
 let unauthenticated_auth_headers = []
 
-(* auth_provider_from_auth: headers for each CodexAuth mode. *)
+(* auth_provider_from_auth: headers for each CodexAuth mode.
+   Agent-identity signing lives in the round-30 auth module
+   (dependency order); account/fedramp headers are exact here.
+   Bedrock arms are unreachable upstream and raise. *)
 let auth_headers_of_codex_auth = function
   | Codex_auth_modes.Api_key_auth key ->
       bearer_auth_headers (bearer_auth_provider_new key)
@@ -145,7 +159,9 @@ let auth_headers_of_codex_auth = function
       bearer_auth_headers
         {
           token = Some tokens.access_token;
-          account_id = tokens.account_id;
+          account_id =
+            Codex_auth_modes.codex_auth_account_id
+              (Codex_auth_modes.Chatgpt_auth tokens);
           is_fedramp_account =
             tokens.id_token.chatgpt_account_is_fedramp;
         }
@@ -157,15 +173,19 @@ let auth_headers_of_codex_auth = function
           account_id = Some pat.pat_chatgpt_account_id;
           is_fedramp_account = pat.pat_chatgpt_account_is_fedramp;
         }
-  | Codex_auth_modes.Agent_identity_auth _ ->
-            (* Agent assertion headers: Codex_runtime_auth.agent_identity_auth_headers. *)
-      []
-  | Codex_auth_modes.Bedrock_api_key_auth _ ->
-      (* Bedrock bearer handled in Codex_bedrock. *)
-      []
+  | Codex_auth_modes.Agent_identity_auth record ->
+      let headers =
+        if valid_header_value record.account_id then
+          [ (Codex_http_client.chatgpt_account_id_header, record.account_id) ]
+        else []
+      in
+      if record.chatgpt_account_is_fedramp then
+        headers @ [ ("X-OpenAI-Fedramp", "true") ]
+      else headers
+  | Codex_auth_modes.Bedrock_api_key_auth _
   | Codex_auth_modes.Bedrock_access_keys_auth _ ->
-      (* SigV4 signing in Codex_bedrock. *)
-      []
+      failwith
+        "Bedrock API key auth is only supported by the Amazon Bedrock          model provider"
 
 (* ---------- provider.rs account state / recovery ---------- *)
 
@@ -235,9 +255,16 @@ let compose_auth_headers ~primary_headers ~gateway =
       match Info.gateway_delivery_header delivery token with
       | Error e -> Error e
       | Ok (name, value) ->
-          Ok
-            ((name, value)
-            :: List.remove_assoc name primary_headers))
+          if
+            List.exists
+              (fun (k, _) -> String.lowercase_ascii k = name)
+              primary_headers
+          then
+            Error
+              (Printf.sprintf
+                 "The request already sets the %s header. Choose a                   different header or cookie in gateway_oauth.delivery for                   the gateway token."
+                 name)
+          else Ok (primary_headers @ [ (name, value) ]))
 
 (* ---------- usage_endpoint.rs ---------- *)
 
@@ -255,7 +282,7 @@ let read_provider_usage ~usage_url ~headers =
       then Ok resp.Codex_transport.body
       else
         Error
-          (Printf.sprintf "usage endpoint request failed with status %d"
+          (Printf.sprintf "Gateway usage request failed (HTTP %d)"
              resp.Codex_transport.status)
 
 (* ---------- workspace_routing.rs ---------- *)

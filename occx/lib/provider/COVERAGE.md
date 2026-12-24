@@ -6427,3 +6427,89 @@ from Codex_retry, terminal error parsing from Codex_api_error,
 payload shapes from Codex_api_endpoints, SSE decoder from
 Codex_sse, request-id allowlist from Codex_http_client;
 nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 30: configured provider + provider auth/request execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-]
+registry entries; every provider .ml is in the dune module list
+(selftest is the executable module).  Semantic deepening: two
+new modules (semantic names, each <=2000 lines:
+codex_provider_auth_request_execution_semantics 1,410,
+codex_provider_configured_provider_execution_semantics 1,014)
+transcribe the executing layer earlier rounds left as header
+shaping over supplied state — model-provider/src/auth.rs whole
+(ProviderAuthContext/Scope, AgentIdentitySessionFallback,
+ResolvedProviderAuth for_runtime/auth_owner/bind/validate,
+agent-identity/header/auth-manager/unauthenticated providers
+with refresh_after_unauthorized identity scoping,
+auth_manager_for_provider, resolve_provider_auth{,_for_scope}
+bootstrap-fallback ladder, bearer_auth_for_provider,
+uses_fedramp_api_key, auth_provider_for_request,
+observe_auth_selection labels), bearer_auth_provider.rs,
+combined_auth.rs whole (openai_delivery credential move,
+caller/primary/gateway header conflict wording, session
+currency check), gateway_auth.rs + gateway_export.rs whole
+(export single-flight cache/invalidate, token shape gate,
+prepare_retry, without_interactive_login, resolve_headers
+bindings, gateway_auth_error collapsing), shared_state.rs
+whole (weak caches for command credentials/gateway
+exports/oauth sessions/aws export/recovery),
+client_auth.rs whole, request_preparation.rs whole,
+workspace_routing.rs whole, models_identity.rs whole
+(length-prefixed digest, stable-account header exclusion,
+explicit-bearer precedence), capabilities remove_persistent_
+effort, chatgpt_base_url.rs whole; provider.rs whole
+(ModelProvider defaults, ConfiguredModelProvider eager
+gateway manager + destination-filtered runtime auth split
+inference/catalog, account_state, approval/attestation,
+recoverable-auth runtime-denial gate, map_api_error gateway
+Build arm, request_provider_and_auth version header,
+models_manager selection, create dispatch, resolve_api_
+provider fedramp base), request_setup.rs whole
+(resolve_request_auth runtime/bearer/scoped ladders,
+request_auth_owner, resolve_request preparation/routing/
+redirect policy), local_auth.rs whole (config-keyed
+credential/runtime cache, first-party reload), and
+usage_endpoint.rs whole (5s timeout, first-party vs command
+ladders, query splice, compose, reject redirects, 404 ->
+None, verbatim error collapsing).  56+52 registry entries.
+Production deviations fixed: provider_uses_first_party_auth_
+path now excludes command auth (info.auth) in
+codex_provider_runtime; bearer headers skip invalid
+HeaderValue values and use X-OpenAI-Fedramp casing,
+auth_headers_of_codex_auth carries account/fedramp for
+agent identity and raises on Bedrock instead of empty
+headers, compose_auth_headers errors on an existing gateway
+header instead of overwriting, usage status wording is the
+upstream gateway wording; models_cache_identity in
+codex_runtime_auth emits auth fields whenever auth is present
+(not only with an account id); apply_workspace_routing
+accepts an origin with empty path (Url path "/") in both
+codex_runtime_auth and the new module.  Missing remains 0:
+no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider-r30
+(provider selftest target) passes; codex_provider_selftest
+623 ok lines, all self-checks passed (2 new: bearer invalid-
+value skip + fedramp/account headers, first-party command-
+auth exclusion, combined openai-delivery move + caller
+conflict, gateway export cache/invalidate, weak shared
+cache identity, workspace routing origin rewrite; configured
+account_state/approval model, resolve_request version header
++ redirect policy, usage 404 -> None with query splice +
+reject redirects, models-manager endpoint selection).
+Remaining shallow surface: 0 registered functions run through
+the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; auth manager / runtime
+auth / OAuth session manager are host records where upstream
+holds those Arcs, Bedrock/GCP provider bodies and the models
+endpoint stay with their owner modules, HTTP sends ride the
+registered sqrequest seam with the send injectable.
+Overlap registered only: signing from Codex_agent_identity,
+validation/delivery from Codex_provider_info, destination
+classification from Codex_http_client/Codex_runtime_auth,
+credential-export runner from Codex_auth_modes, catalog
+refresh from Codex_models_refresh, usage decode from the
+round-29 endpoint module; nothing replaced.  ococ overlap
+unchanged.

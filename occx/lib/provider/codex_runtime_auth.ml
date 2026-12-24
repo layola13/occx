@@ -118,7 +118,8 @@ let apply_workspace_routing ~base_url ~headers routing =
         || backend.Codex_http_client.host = None
         || backend.Codex_http_client.username <> ""
         || backend.Codex_http_client.password <> None
-        || backend.Codex_http_client.path <> "/"
+        || (backend.Codex_http_client.path <> "/"
+        && backend.Codex_http_client.path <> "")
         || backend.Codex_http_client.query <> None
         || backend.Codex_http_client.fragment <> None
       then Error "invalid workspace backend origin"
@@ -484,15 +485,15 @@ let models_cache_identity ~name ~base_url ~model_catalog_url ~query_params
   field (if requires_openai_auth then "\001" else "\000");
   field (if has_command_auth then "\001" else "\000");
   field auth_mode_debug;
-  (match account_id with
-   | Some _ ->
+  (match auth_mode_debug with
+   | "None" -> ()
+   | _ ->
        field (debug_option_string account_id);
        field (debug_option_string chatgpt_user_id);
        field (debug_option_string account_email);
        field (debug_option_string plan_type);
        field (debug_option_string plan_type_raw);
-       field (if is_fedramp then "\001" else "\000")
-   | None -> ());
+       field (if is_fedramp then "\001" else "\000"));
   let sorted_headers =
     List.sort
       (fun (a, av) (b, bv) ->
