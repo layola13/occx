@@ -4606,3 +4606,51 @@ permission-profile algebra.  Build: TMPDIR=~/workspace/
 occx-tmp dune build -j2 selftest exe green; selftest 315
 checks, all pass (310 + 5 new; also confirms round 9's 310).
 No commit/push (integrator).
+
+## Completeness deepening round 11: MITM hook / connect-policy (2026-12-24)
+
+Census at 02334041 vs upstream 52baeae: remaining plan-only 0
+(round 4), exact-name network-proxy census 845/845 (round 6),
+http_proxy.rs deepened round 9, socks5.rs round 10, but
+mitm_hook.rs (1,581 lines; 929 non-test) was only reached
+through renamed projections (proxy_upstream_policy config/
+pattern/jwt summaries) and connect_policy.rs (520; 301
+non-test) through dial-policy summaries.  Deepened 42 bodies
+semantic 1:1 in two semantic-named modules each <= 2,000
+lines: codex_mitm_hook_evaluation_semantics.ml (1,392;
+mitm_hook.rs 32: config/compiled shapes, JwtHookBinding
+Debug/PartialEq/active_grant/matches_guest, CompiledGlobMatcher
+Debug/PartialEq/is_match with globset star/question/class/
+alternate/backslash semantics and literal_separator for paths,
+bind_jwt reclaim/digest/unambiguous-HTTPS-strip-only arms,
+validate_mitm_hook_config full order + contexts,
+compile_mitm_hooks real env/secret-file 64 KiB+trim,
+evaluate_mitm_hooks first-match/environment-binding/alias-
+digest guard, compile_with_resolvers, compile_injected_header,
+hook/query/headers/path matching incl. single-value and
+comma-glob rules, matcher compilation pattern:/literal:,
+normalize host/methods/query-name, validate query/header/
+strip/injected incl. User-Agent + placeholder denylist,
+parse_header_name/parse_secret_file; globset error tail after
+the upstream prefix approximated, registered in module header),
+codex_connect_policy_dial_semantics.ml (349; connect_policy.rs
+10: ResolvedTargetsDenied caused chain, DialPolicy new/
+for_target root-dot + SOCKS5 IPv4-literal arms/authorization
+fallback, TargetCheckedTcpConnector serve ProxyAddress bypass/
+target-read errors/attempts bitmask/BLOCKED-only audit+record+
+denied conversion, stream connect gate order + PermissionDenied
+wording, allows_non_public_target local-binding/target-match/
+host-blocked arms, is_non_public_target,
+target_matches_non_public_addr).  Host effects (aws/body
+validate+compile, guest placeholders, grant liveness, state
+reads, audit/record sinks, TcpConnector/dial/DNS) enter as
+injected inputs at the upstream call boundary; live TLS/MITM/
+dial execution and macOS/Windows SystemDnsResolver arm remain
+unverified on this Linux host (platform_verified = false).
+ococ overlap registered only: no ococ network proxy;
+normalize_host/is_safe_for_authorization/sha256/is_non_public_ip
+reused copy-style from existing occx modules.  Build:
+TMPDIR=~/workspace/.tmp-cache dune build -j2 (separate build
+dir; shared _build locked by a concurrent track) selftest exe
+green; selftest 320 checks, all pass (315 + 5 new).  No
+commit/push (integrator).

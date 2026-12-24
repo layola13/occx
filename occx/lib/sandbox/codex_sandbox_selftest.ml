@@ -6211,6 +6211,201 @@ let () =
               policy.R.entries
      | _ -> false);
 
+  check "round11 mitm hook validate/compile/evaluate"
+    (let module M = Codex_mitm_hook_evaluation_semantics in
+     let hook =
+       { M.cfg_host = "API.Example.com.";
+         M.cfg_matcher =
+           { M.default_mitm_hook_match_config with
+             M.cfg_schemes = [ "HTTPS" ]; M.cfg_ports = [ 443 ];
+             M.cfg_methods = [ "get"; "customVerb" ];
+             M.cfg_path_prefixes = [ "/v1/"; "pattern:/items/*" ];
+             M.cfg_query = [ ("mode", [ "pattern:fast-*" ]) ];
+             M.cfg_headers = [ ("x-tenant", [ "acme" ]) ] };
+         M.cfg_actions =
+           { M.default_mitm_hook_actions_config with
+             M.cfg_strip_request_headers = [ "Authorization" ];
+             M.cfg_inject_request_headers =
+               [ { M.default_injected_header_config with
+                   M.cfg_name = "x-api-key";
+                   M.cfg_secret_env_var = Some "KEY";
+                   M.cfg_prefix = Some "Bearer " } ] } }
+     in
+     let config = { M.np_mitm = true; M.np_mitm_hooks = [ hook ] } in
+     M.deepened_count = 32
+     && M.validate_mitm_hook_config M.default_hook_compile_ops
+          { config with M.np_mitm = false }
+        = Error "network.mitm_hooks requires network.mitm = true"
+     && (match
+           M.compile_mitm_hooks_with_resolvers M.default_hook_compile_ops
+             config
+             ~resolve_env_var:(fun n -> if n = "KEY" then Some "s3cr3t" else None)
+             ~read_secret_file:(fun _ -> Error "unused")
+         with
+         | Error _ -> false
+         | Ok hooks ->
+             let origin = { M.origin_scheme = "https"; M.origin_port = 443 } in
+             let req path query =
+               M.make_request ~method_:"GET" ~path ~query:(Some query)
+                 ~headers:[ ("x-tenant", [ "acme" ]) ] ()
+             in
+             (match
+                M.evaluate_mitm_hooks hooks "api.example.com"
+                  (req "/items/42" "mode=fast-1") origin None
+              with
+              | M.Matched actions ->
+                  actions.M.actions_strip_request_headers = [ "authorization" ]
+                  && (match actions.M.actions_inject_request_headers with
+                      | [ h ] -> h.M.resolved_value = "Bearer s3cr3t"
+                      | _ -> false)
+              | _ -> false)
+             && M.evaluate_mitm_hooks hooks "api.example.com"
+                  (req "/items/a/b" "mode=fast-1") origin None
+                = M.Hooked_host_no_match
+             && M.evaluate_mitm_hooks hooks "api.example.com"
+                  (req "/v1/x" "mode=fast-1&mode=fast-2") origin None
+                = M.Hooked_host_no_match
+             && M.evaluate_mitm_hooks hooks "other.example.com"
+                  (req "/v1/x" "mode=fast-1") origin None
+                = M.No_hooks_for_host));
+  check "round11 mitm hook matcher literal/glob/comma rules"
+    (let module M = Codex_mitm_hook_evaluation_semantics in
+     let glob_ok =
+       match M.compile_glob_matcher "/a/*/c" true with
+       | Ok g ->
+           M.compiled_glob_is_match g "/a/b/c"
+           && not (M.compiled_glob_is_match g "/a/b/d/c")
+       | Error _ -> false
+     in
+     let value_glob =
+       match M.compile_value_matchers [ "pattern:a,b"; "literal:pattern:x" ] with
+       | Ok [ g; e ] ->
+           M.value_matcher_matches g "a,b"
+           && M.value_matcher_matches e "pattern:x"
+       | _ -> false
+     in
+     glob_ok && value_glob
+     && M.parse_matcher_pattern "pattern:" = Error "glob pattern must not be empty"
+     && M.normalize_methods [ " post "; "customVerb" ] = Ok [ "POST"; "customVerb" ]
+     && (match M.validate_injected_headers
+                 [ { M.default_injected_header_config with
+                     M.cfg_name = "User-Agent";
+                     M.cfg_secret_env_var = Some "K" } ]
+         with Error "proxy secrets cannot be injected into User-Agent" -> true
+              | _ -> false));
+  check "round11 mitm hook bind_jwt/evaluate alias guard"
+    (let module M = Codex_mitm_hook_evaluation_semantics in
+     let hook =
+       { M.cfg_host = "api.example.com";
+         M.cfg_matcher =
+           { M.default_mitm_hook_match_config with
+             M.cfg_schemes = [ "https" ]; M.cfg_ports = [ 443 ];
+             M.cfg_methods = [ "GET" ];
+             M.cfg_path_prefixes = [ "/v1/" ] };
+         M.cfg_actions =
+           { M.default_mitm_hook_actions_config with
+             M.cfg_strip_request_headers = [ "authorization" ] } }
+     in
+     match
+       M.compile_mitm_hooks_with_resolvers M.default_hook_compile_ops
+         { M.np_mitm = true; M.np_mitm_hooks = [ hook ] }
+         ~resolve_env_var:(fun _ -> None)
+         ~read_secret_file:(fun _ -> Error "unused")
+     with
+     | Error _ -> false
+     | Ok hooks ->
+         let grant = M.make_jwt_bearer_grant ~id:1 ~alias:"alias-token" in
+         let origin = { M.origin_scheme = "https"; M.origin_port = 443 } in
+         let req env_path auth =
+           M.make_request ~method_:"GET" ~path:env_path
+             ~headers:[ ("authorization", [ auth ]) ] ()
+         in
+         M.bind_jwt hooks "env1" "api.example.com" "/v1/resource" grant = Ok ()
+         && M.bind_jwt hooks "env2" "api.example.com" "/v1/resource" grant
+            = Error "JWT grant is already bound"
+         && (match
+               M.evaluate_mitm_hooks hooks "api.example.com"
+                 (req "/v1/resource" "Bearer alias-token") origin (Some "env1")
+             with
+             | M.Matched actions -> actions.M.actions_jwt <> None
+             | _ -> false)
+         && M.evaluate_mitm_hooks hooks "api.example.com"
+              (req "/v1/other" "Bearer alias-token") origin (Some "env1")
+            = M.Hooked_host_no_match);
+  check "round11 connect policy dial policy scoping"
+    (let module C = Codex_connect_policy_dial_semantics in
+     let module A = Codex_network_policy_audit_transaction_semantics in
+     let module R = Codex_network_proxy_runtime_semantics in
+     let policy =
+       C.dial_policy_new
+         { C.target_host = C.Name "Example.COM."; C.target_port = 443 }
+         R.Approved
+         { C.request_protocol = A.Socks5_tcp; C.request_client_addr = None;
+           C.request_method = None }
+     in
+     C.deepened_count = 10
+     && C.dial_policy_authorization (Some policy)
+          { C.target_host = C.Name "example.com"; C.target_port = 443 }
+        = R.Approved
+     && C.dial_policy_authorization (Some policy)
+          { C.target_host = C.Name "example.com"; C.target_port = 80 }
+        = R.Require_allowlist
+     && C.is_non_public_target (C.Name "LOCALHOST.")
+     && C.is_non_public_target (C.Address "127.0.0.1")
+     && not (C.is_non_public_target (C.Address "8.8.8.8"))
+     && C.target_matches_non_public_addr (C.Name "localhost") "127.0.0.1"
+     && not (C.target_matches_non_public_addr (C.Name "localhost") "8.8.8.8")
+     && C.resolved_targets_denied_caused
+          (Some { C.error_is_resolved_targets_denied = false;
+                  C.error_message = "outer";
+                  C.error_source =
+                    Some { C.error_is_resolved_targets_denied = true;
+                           C.error_message =
+                             C.resolved_targets_denied_message;
+                           C.error_source = None } }));
+  check "round11 connect policy serve blocked-only conversion"
+    (let module C = Codex_connect_policy_dial_semantics in
+     let module A = Codex_network_policy_audit_transaction_semantics in
+     let module R = Codex_network_proxy_runtime_semantics in
+     let audits = ref [] and records = ref [] in
+     let ops =
+       { C.default_connect_ops with
+         C.emit_block_audit = (fun a -> audits := a :: !audits);
+         C.record_blocked = (fun a -> records := a :: !records; Ok ()) }
+     in
+     let policy =
+       C.dial_policy_new
+         { C.target_host = C.Name "example.com"; C.target_port = 443 }
+         R.Approved
+         { C.request_protocol = A.Https_connect;
+           C.request_client_addr = Some "127.0.0.1:1";
+           C.request_method = Some "CONNECT" }
+     in
+     let input addrs =
+       { C.input_has_proxy_address = false;
+         C.input_target =
+           Ok (Some { C.target_host = C.Name "example.com";
+                      C.target_port = 443 });
+         C.input_dial_policy = Some policy;
+         C.input_resolved_addrs = addrs }
+     in
+     C.target_checked_serve ops ~on_macos:false ~on_windows:false
+       (input [ ("127.0.0.1", 443) ])
+     = C.Serve_resolved_targets_denied
+     && List.length !audits = 1 && List.length !records = 1
+     && (match !records with
+         | [ r ] -> r.R.args_host = "example.com" && r.R.args_port = Some 443
+         | _ -> false)
+     && (match
+           C.target_checked_serve ops ~on_macos:false ~on_windows:false
+             (input [ ("127.0.0.1", 443); ("8.8.8.8", 443) ])
+         with C.Serve_connected _ -> true | _ -> false)
+     && C.target_checked_serve
+          { ops with C.allow_local_binding = (fun () -> Ok true) }
+          ~on_macos:false ~on_windows:false (input [ ("127.0.0.1", 443) ])
+        <> C.Serve_resolved_targets_denied);
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
