@@ -4278,6 +4278,92 @@ thread_history turns/items), stable generate trees
 (already wired), thread_item_payload conversion for
 item started/completed notifications.
 
+## Differential fix round 6 (T2 protocol, pass 7 acceptance)
+
+Pass 7 probes (existing binary at head a0fd191e, isolated
+CODEX_HOME under ~/.cache/pass7-protocol, mock SSE oracle
+18401 / occx 18402, dummy env key): exec request input 1
+vs oracle 4 (developer base+skills, user
+environment_context, user prompt), tools 6 vs 9 (goals
+namespace = source shape, oracle flattened, drift #344;
+request_user_input absent), client_metadata = oracle key
+set + originator extra (#343 narrowed); rollout 9 lines
+vs oracle 14 (missing initial developer/user-context
+items, world_state, thread_settings_applied,
+item_completed x2; legacy agent_message persisted
+instead); threads row title/preview/first_user_message
+empty, model null, approval on-request vs oracle
+never/gpt-mock (#345), thread/list data [] even with all
+sourceKinds (oracle 1, preview "say hello", readStates
+firstUnread {type:turn,turnId}); thread_history 1 turn /
+0 items vs oracle 1/2; model/list 12 vs oracle 8 (catalog
+drift); config/read 109 keys; generate-ts 994 default and
+--experimental (stable 851 / experimental 1041),
+generate-json-schema 333/498 (stable 335 / experimental
+501).
+
+Root causes fixed in protocol lib only:
+- Recorder never applied the persistence policy and core
+  item_completed events were never synthesized: paginated
+  rollouts persisted the legacy agent_message event and
+  no UserMessage/AgentMessage completions, so the state
+  fold (extract.rs sets title/preview only from
+  item_completed) and thread_history items stayed empty.
+  Entry recorder now stores history mode + thread id
+  (resume derives both + provider from session_meta),
+  every record passes persisted_rollout_item (dropped
+  items consume no ordinal, projected forms written),
+  and record_turn synthesizes missing completions in
+  oracle order (prompt response, item_completed
+  UserMessage, item_completed AgentMessage, assistant
+  response), moving prompt items out of the initial
+  block and minting msg_ ids when absent. Legacy
+  recorders keep legacy events; explicit completions are
+  never duplicated.
+- Generate supply was paths-only for TS and stable-only
+  for JSON: the precomputed stable/experimental archives
+  are now embedded verbatim (new
+  codex_precomputed_stable_archive 186,613 bytes +
+  codex_precomputed_experimental_archive 201,075 bytes,
+  base64 chunks, sha256 registered, each <=2,000 lines)
+  and decoded in the entry (zstd CLI child, upstream
+  load_exports error contexts) into stable TS 851 /
+  JSON 335 / internal 1 and experimental TS 1041 /
+  JSON 501 trees, with generate_ts/json/internal entries
+  implementing the precomputed_exports.rs write contract
+  (validated paths + verbatim error, index/header rules,
+  prettier invocation, trailing-whitespace trim).
+- thread_read_states_entry emitted a firstUnreadTurn
+  string field; source/oracle wire shape is firstUnread
+  null | {type:"threadStart"} | {type:"turn",turnId}
+  plus revision (new finding #347, fixed).
+- Host-probe supply composed in the entry: tmpdir/
+  slash-tmp resolution, prepared-entry kept filter,
+  default read-only subpaths, ambient nested projects /
+  retention, gitdir effective path (#298/#307-311
+  density down; sandbox/root consumption pending).
+
+Pass 7 verdicts: 348 total (347 + 1 new finding #347);
+consistent 233 (was 232), version-drift 17, true-diff 88,
+blocked-live 10. Density drops: #307/#308 60->35,
+#298/#309/#310 50->35, #4 50->45, #5 45->40, #135 35->25,
+#7/#138 30->20, #149-151 30->25, #311 30->20, #0 30->25,
+#12/#35/#334/#343 ->10/15/15/15, #8/#13/#14/#335/#341/
+#346/#338 ->10/5/5/5/5/5/5. Remaining true cluster:
+request assembly input/tools (#4/#5/#39/#42/#58, core/
+provider), rollout initial/world/settings inputs (#7),
+live notifications root wiring (#135/#149-151), generate
+consumption (#12-14/#335/#341/#346), host-probe
+consumption (#298/#307-311), modelled-byte long tail
+(zstd/IDNA/pydantic/chardet detector).
+
+Root supply pending flip (protocol entry ready, root
+rebuild + wiring decides): recorder synthesis/policy
+(rollout item_completed, preview/title, thread_history
+items), archive generate entries (default/experimental
+TS+JSON counts and contents), readStates shape, host
+fact entries, model/list (already wired).
+
 ## ococ overlap candidates (registered only, no replacement)
 
 Per the staged instruction (differential convergence

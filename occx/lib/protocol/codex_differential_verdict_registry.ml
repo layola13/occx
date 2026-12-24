@@ -59,21 +59,21 @@ let v index name registry verdict density evidence : verdict_entry =
 
 let verdict_registry : verdict_entry list =
   [
-    v 0 "protocol serde wire types" "codex_differential_scan_registry" True_diff 30 "pass6 probe: config/read 109 keys+origins; request/rollout sequence gaps counted in #4/#7";
+    v 0 "protocol serde wire types" "codex_differential_scan_registry" True_diff 25 "pass7 probe: config/read 109 keys+origins; request/rollout sequence gaps counted in #4/#7";
     v 1 "approvals wire types" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 26/32 fn 4/6; batch probe no contrary evidence";
     v 2 "permission profiles + intersection" "codex_differential_scan_registry" True_diff 21 "explicit modelled/injected delta: Windows/glob enforcement modelled";
     v 3 "config types" "codex_differential_scan_registry" True_diff 20 "pass4 probe: config/read shape+origins emitted; values vs oracle unprobed (oracle app-server probe silent)";
-    v 4 "models + openai models" "codex_differential_scan_registry" True_diff 50 "pass6 mock exec: input 1 vs oracle 4, tools 6 vs 9 (goals namespace is source shape, #344 drift); client_metadata+reasoning present";
-    v 5 "items" "codex_differential_scan_registry" True_diff 45 "pass4 mock exec: item_0 metadata error item still absent; user message id absent in request";
+    v 4 "models + openai models" "codex_differential_scan_registry" True_diff 45 "pass7 mock exec: input 1 vs oracle 4, tools 6 vs 9 (goals namespace source shape #344); client_metadata originator extra #343";
+    v 5 "items" "codex_differential_scan_registry" True_diff 40 "pass7: request user id absent (provider); rollout prompt id + UserMessage completion synthesized fix round6 (rebuild pending)";
     v 6 "history compaction + retained context" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 10/34 fn 27/61; batch probe no contrary evidence";
-    v 7 "rollout JSONL envelope" "codex_differential_scan_registry" True_diff 30 "pass4 mock exec rollout ordinals 0..8 recorder-wired; missing initial developer items/world_state/thread_settings_applied/item_completed (root inputs None)";
-    v 8 "rollout listing/search/session index" "codex_differential_scan_registry" True_diff 15 "pass6: threads row projected but title/preview empty + thread/list data [] -- root cause was snake_case TurnItem match in state fold/thread-list preview, fixed fix round5 (binary rebuild pending)";
+    v 7 "rollout JSONL envelope" "codex_differential_scan_registry" True_diff 20 "pass7 rollout 9 vs oracle 14; fix round6 recorder policy + item_completed synthesis + prompt reposition (rebuild pending); initial developer/world_state/thread_settings root inputs";
+    v 8 "rollout listing/search/session index" "codex_differential_scan_registry" True_diff 10 "pass7: threads title/preview empty + thread/list data [] even all sourceKinds; root cause missing item_completed, synthesized fix round6 (rebuild pending)";
     v 9 "rollout compression (zstd frames)" "codex_differential_scan_registry" True_diff 28 "explicit modelled/injected delta: libzstd via zstd 0.13.3/zstd-safe 7.2.4; encoder byte-identity not claimed";
     v 10 "state sqlite schema + migrations" "codex_differential_scan_registry" Consistent 0 "pass4 probe: binary creates 6 state dbs, state_5 migrations 64, thread_history 11 (oracle 61/8 = drift #44)";
     v 11 "state log db + telemetry shape" "codex_differential_scan_registry" Consistent 0 "pass4 probe: logs_2.sqlite created by binary init_all; telemetry shape transcribed";
-    v 12 "app-server TS schema generation" "codex_differential_scan_registry" True_diff 20 "pass6 probe: generate-ts 994 vs source stable 851 (93 missing, 236 extra), --experimental identical 994 (#346); protocol now supplies stable_typescript_paths_entry 851, contents/split appserver";
-    v 13 "app-server JSON schema generation" "codex_differential_scan_registry" True_diff 10 "pass6 probe: generate-json-schema 333 vs source 335 (5 missing incl DynamicToolCallResponse, 3 renamed); protocol stable_json_schema_tree_entry supplies all 335 pretty byte-length-exact, root wiring pending";
-    v 14 "precomputed exports" "codex_differential_scan_registry" True_diff 20 "pass6: stable JSON tree supplied from embedded documents; TS contents + precomputed archive bytes still not embedded";
+    v 12 "app-server TS schema generation" "codex_differential_scan_registry" True_diff 10 "pass7 probe: generate-ts 994 default+experimental vs stable 851/exp 1041; fix round6 embedded precomputed archives + generate_ts_entry supply, appserver consumption pending";
+    v 13 "app-server JSON schema generation" "codex_differential_scan_registry" True_diff 5 "pass7: generate-json-schema 333/498 vs stable 335/exp 501; fix round6 archive trees + generate_json_entry supply, consumption pending";
+    v 14 "precomputed exports" "codex_differential_scan_registry" True_diff 5 "fix round6: stable+experimental precomputed archives embedded verbatim (186613/201075 bytes, sha256 registered), decoded via zstd child; consumption pending";
     v 15 "python SDK generated types" "codex_differential_scan_registry" Blocked_live 0 "delta=pydantic version on oracle machine; needs host/live oracle not available in isolation";
     v 16 "pydantic error wording + truncation" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: pydantic truncation modelled, not core-verified";
     v 17 "record codecs (generated)" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 0/1 fn 0/0; batch probe no contrary evidence";
@@ -94,7 +94,7 @@ let verdict_registry : verdict_entry list =
     v 32 "generated-code formatting (prettier/ruff)" "codex_differential_scan_registry" Blocked_live 0 "delta=formatter versions on oracle machine; needs host/live oracle not available in isolation";
     v 33 "sqlite quick-check + interrupt" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 33/39 fn 23/28; batch probe no contrary evidence";
     v 34 "macOS ACL / Windows guard predicates" "codex_differential_scan_registry" Blocked_live 0 "delta=platform guards modelled on Linux; needs host/live oracle not available in isolation";
-    v 35 "sandbox projection input contract" "codex_differential_scan_registry" True_diff 20 "explicit modelled/injected delta: bwrap/seatbelt rendering is sandbox track's";
+    v 35 "sandbox projection input contract" "codex_differential_scan_registry" True_diff 15 "host fact entries composed in binary entry fix round6; bwrap/seatbelt rendering sandbox track";
     v 36 "experimental API surface" "codex_differential_scan_registry" Version_drift 0 "E2 unknown-method list occx 200 = source 52baeae vs oracle 177 (+23 source-newer)";
     v 37 "archive codec" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
     v 38 "ids (thread/session/response-item)" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 6/10 fn 8/16; batch probe no contrary evidence";
@@ -194,10 +194,10 @@ let verdict_registry : verdict_entry list =
     v 132 "file update change display paths/label/diff body" "codex_scan_registry_item_projection" True_diff 10 "explicit modelled/injected delta: environment URI rendering modelled";
     v 133 "event mapping dynamic + collab arms" "codex_scan_registry_item_projection" True_diff 15 "pass6 probe: model/list 12 picker / 15 includeHidden, priority+single default, limit0->1, cursor bounds + invalid wording exact; dynamic/collab arms + online refresh remain";
     v 134 "event mapping delta arms" "codex_scan_registry_item_projection" Consistent 0 "pass3 probe: remoteControl/status/changed emitted after initialize (fix1 root adapter); delta mapping surface present";
-    v 135 "event mapping item started/completed" "codex_scan_registry_item_projection" True_diff 35 "fix round5: TurnItem PascalCase conversion fixed (agentMessage text projection); item started/completed notifications still root-unwired in stdio probe";
+    v 135 "event mapping item started/completed" "codex_scan_registry_item_projection" True_diff 25 "fix round5 PascalCase conversion + round6 item_completed synthesis in recorder; item notifications root-unwired";
     v 136 "event mapping exec/patch/mcp/terminal arms" "codex_scan_registry_item_projection" Consistent 0 "fix round3: String::from_utf8_lossy exact maximal-subpart in event mapping/path_uri; exec_output chardet split to #337";
     v 137 "event mapping unsupported event unreachable" "codex_scan_registry_item_projection" True_diff 21 "explicit modelled/injected delta: exception vs panic modelled";
-    v 138 "thread item payload from turn item" "codex_scan_registry_item_projection" True_diff 30 "fix round5: thread item payload conversion PascalCase-fixed; thread/list data empty from preview fold, fixed in lib (rebuild pending)";
+    v 138 "thread item payload from turn item" "codex_scan_registry_item_projection" True_diff 20 "pass7 thread/list data [] from empty preview; item_completed synthesis fix round6 (rebuild pending)";
     v 139 "rollout list cursor parse/serialize" "codex_scan_registry_item_projection" Consistent 0 "fix round1: cursor keeps stored offset, renders Z or +-HH:MM; civil date validation";
     v 140 "rollout list anchor skip semantics" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence";
     v 141 "rollout list filesystem cursor sort keys" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence";
@@ -208,9 +208,9 @@ let verdict_registry : verdict_entry list =
     v 146 "rollout list traverse pagination + scan cap" "codex_scan_registry_item_projection" True_diff 20 "explicit modelled/injected delta: fs traversal injected";
     v 147 "rollout list find path decision flow" "codex_scan_registry_item_projection" True_diff 20 "explicit modelled/injected delta: db/fs/search injected";
     v 148 "rollout list filename selection + date parts" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence";
-    v 149 "live projection observe delta accumulation" "codex_scan_registry_item_projection" True_diff 30 "fix round5: live projection task_*/PascalCase conversion fixed; live notifications root-unwired";
-    v 150 "live projection retention + eviction" "codex_scan_registry_item_projection" True_diff 30 "fix round5: projection conversion fixed; retention not observable in binary";
-    v 151 "live projection command output cap" "codex_scan_registry_item_projection" True_diff 30 "fix round5: projection conversion fixed; command output cap not observable in binary";
+    v 149 "live projection observe delta accumulation" "codex_scan_registry_item_projection" True_diff 25 "live projection conversion fixed; item_completed synthesis round6; live notifications root-unwired";
+    v 150 "live projection retention + eviction" "codex_scan_registry_item_projection" True_diff 25 "projection conversion fixed; retention not observable in binary";
+    v 151 "live projection command output cap" "codex_scan_registry_item_projection" True_diff 25 "projection conversion fixed; command output cap not observable in binary";
     v 152 "turn items view summary projection" "codex_scan_registry_item_projection" Consistent 0 "fix round3 audit: is_prompt set exact vs items.rs (delegation/automation true, toolResult false) in items+live_projection";
     v 153 "thread history projection per line" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 0/1 fn 1/1; batch probe no contrary evidence";
     v 154 "mappers exec one-off params" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
@@ -357,7 +357,7 @@ let verdict_registry : verdict_entry list =
     v 295 "io error kind naming" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
     v 296 "metadata facts symlink dir file" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
     v 297 "try exists eloop drop" "codex_scan_registry_census_precision" Consistent 0 "pass5 audit: path_try_exists executes real metadata, NotFound->false, ELOOP preserved as FilesystemLoop for the Linux looping-grant drop";
-    v 298 "prepare mounts exists filter" "codex_scan_registry_census_precision" True_diff 50 "host FS facts executable in filesystem_facts + entry probe; sandbox/root not yet calling";
+    v 298 "prepare mounts exists filter" "codex_scan_registry_census_precision" True_diff 35 "host FS facts + prepared_entry_kept_entry composed fix round6; sandbox/root not yet calling";
     v 299 "read to string utf8 gate" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
     v 300 "absolutize normalize path" "codex_scan_registry_census_precision" Blocked_live 0 "delta=windows arm data; needs host/live oracle not available in isolation";
     v 301 "maybe expand home directory" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
@@ -366,11 +366,11 @@ let verdict_registry : verdict_entry list =
     v 304 "canonicalize existing preserving" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
     v 305 "normalize system aliases" "codex_scan_registry_census_precision" Blocked_live 0 "delta=macos alias shape; needs host/live oracle not available in isolation";
     v 306 "normalize effective absolute path" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence";
-    v 307 "tmpdir slash tmp special facts" "codex_scan_registry_census_precision" True_diff 60 "explicit modelled/injected delta: env injected";
-    v 308 "gitdir pointer host facts" "codex_scan_registry_census_precision" True_diff 60 "explicit modelled/injected delta: log wording";
-    v 309 "default read only subpaths host" "codex_scan_registry_census_precision" True_diff 50 "default read-only subpaths host facts executable; root/sandbox not yet calling";
-    v 310 "ambient nested project facts" "codex_scan_registry_census_precision" True_diff 50 "ambient nested project host facts executable; root/sandbox not yet calling";
-    v 311 "host probe wiring" "codex_scan_registry_census_precision" True_diff 30 "host probes wired in Entry.host_fs_probe/host_metadata_probe; root/sandbox not yet calling";
+    v 307 "tmpdir slash tmp special facts" "codex_scan_registry_census_precision" True_diff 35 "tmpdir/slash-tmp facts executable + entry supply fix round6; sandbox/root not yet calling";
+    v 308 "gitdir pointer host facts" "codex_scan_registry_census_precision" True_diff 35 "gitdir pointer facts executable + entry supply fix round6; sandbox/root not yet calling";
+    v 309 "default read only subpaths host" "codex_scan_registry_census_precision" True_diff 35 "default read-only subpaths host facts + entry supply fix round6; root/sandbox not yet calling";
+    v 310 "ambient nested project facts" "codex_scan_registry_census_precision" True_diff 35 "ambient nested project host facts + entry supply fix round6; root/sandbox not yet calling";
+    v 311 "host probe wiring" "codex_scan_registry_census_precision" True_diff 20 "host probes + composed fact entries in binary entry fix round6; root/sandbox not yet calling";
     v 312 "missing prefix physical path host" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 2/7 fn 4/4; batch probe no contrary evidence";
     v 313 "service tier request values" "codex_scan_registry_census_precision" Version_drift 0 "catalog content drift (source 15 vs oracle 11 slugs)";
     v 314 "preset supports fast mode" "codex_scan_registry_census_precision" Version_drift 0 "catalog content drift";
@@ -393,25 +393,26 @@ let verdict_registry : verdict_entry list =
     v 331 "plan renderer numbered placeholders" "fix_round_1_new_findings" Consistent 0 "fix round2: render_statement SQLite ?NNN semantics (repeatable, bare ? next-index); selfcheck ?1 reuse check; workers ?1 plan now renders";
     v 332 "memories_for_version selection" "fix_round_1_new_findings" Consistent 0 "new finding fix round1: v1/v2 decision + cover-existing-v2 rule added";
     v 333 "legacy feedback logs wrapper" "fix_round_1_new_findings" Consistent 0 "new finding fix round1: no-path/empty/missing-file empty-bytes decision added";
-    v 334 "binary protocol entry root wiring" "fix_round_2_new_findings" True_diff 20 "pass6: model/list root-wired; fix round5 added stable generate trees + tag fixes (binary rebuild pending)";
-    v 335 "generate export tree data embedding" "fix_round_2_new_findings" True_diff 15 "pass6: stable JSON 335 + TS paths 851 supplied by protocol entry; generate counts still 994/333 until root consumes split";
+    v 334 "binary protocol entry root wiring" "fix_round_2_new_findings" True_diff 15 "pass7: model/list root-wired; fix round6 archive generate entries + recorder synthesis/policy + readStates shape (binary rebuild pending)";
+    v 335 "generate export tree data embedding" "fix_round_2_new_findings" True_diff 5 "fix round6: full stable/experimental TS+JSON+internal trees supplied from embedded archives; generate counts pending appserver consumption";
     v 336 "state projection threads row after exec" "fix_round_3_new_findings" Consistent 0 "new finding pass4: threads empty/thread-list data [] after exec; fix round3 recorder reconciles rollout into state db on create/turn/close (selfcheck), root already calls recorder, binary rebuild pending";
     v 337 "bytes_to_string_smart encoding detection" "fix_round_3_new_findings" True_diff 10 "fix round4: WHATWG single-byte indexes + windows-1252 punctuation coercion + error-to-lossy fallback verbatim, multibyte via iconv child, detector modelled (BOM/validity/script scoring); upstream exec_output tests + GBK/Shift_JIS selfcheck pass; chardetng trained-table byte identity not claimed";
-    v 338 "thread_history projection turns/items" "fix_round_3_new_findings" True_diff 8 "pass6: thread_history still 0 turns/items in binary -- project_rollout_line matched turn_started/turn_complete + snake item tags, fixed to task_*/PascalCase fix round5 (rebuild + root item_completed pending)";
+    v 338 "thread_history projection turns/items" "fix_round_3_new_findings" True_diff 5 "pass7 thread_history 1 turn/0 items; item_completed synthesis fix round6 should yield 2 items (rebuild pending)";
     v 339 "String.trim residual user-text sites" "fix_round_3_new_findings" Consistent 0 "new finding fix round3: rust_trim Pattern_White_Space at state_db extract/preview, persistence link_id, thread-list objective, protocol_types source/country, error wording sites; remaining String.trim ASCII/internal contexts audited";
     v 340 "model preset access programs + multi-agent fields" "fix_round_4_new_findings" Consistent 0 "new finding fix round4: ModelPreset lacked available_access_programs/multi_agent_version, so model/list could not carry them; fields + codecs + From<ModelInfo> restored, wire shapes in model catalog entry";
-    v 341 "generate stable/experimental tree split" "fix_round_4_new_findings" True_diff 15 "pass6: default generate-ts 994 experimental-inclusive vs stable 851; protocol supplies stable path inventory, split consumption appserver/root";
+    v 341 "generate stable/experimental tree split" "fix_round_4_new_findings" True_diff 5 "pass7 default generate-ts 994 vs stable 851; split supplied by archive entries fix round6, consumption appserver/root";
     v 342 "projection TurnItem tag strictness" "fix_round_4_new_findings" Consistent 0 "fix round5: PascalCase TurnItem tags everywhere (event mapping/state fold/thread-list/builder/lifecycle), unknown tag raises Unsupported_item_event, projection returns empty change set; selfcheck vectors pass";
-    v 343 "request client_metadata shape" "fix_round_5_new_findings" True_diff 20 "new finding pass6 mock exec: occx client_metadata carries x-codex-installation-id/originator/session_id/thread_id/x-codex-window-id/turn_id vs oracle turn_id + x-codex-turn-metadata only; source responses_metadata has flat originator/window keys, exact set root/provider-owned";
+    v 343 "request client_metadata shape" "fix_round_5_new_findings" True_diff 15 "pass7 mock exec: client_metadata now oracle key set + originator extra only; exact set provider-owned";
     v 344 "goals tool namespace shape" "fix_round_5_new_findings" Version_drift 0 "new finding pass6: occx goals namespace tool (create/get/update inside) follows source registry; oracle 0.164 flattens get_goal/create_goal/update_goal as top-level functions";
     v 345 "exec thread row + history.jsonl" "fix_round_5_new_findings" True_diff 15 "new finding pass6: occx threads row approval_mode on-request/model null/thread_source null vs oracle never/gpt-mock/user, and exec writes history.jsonl oracle does not; root turn inputs";
-    v 346 "generate-ts experimental flag" "fix_round_5_new_findings" True_diff 15 "new finding pass6: generate-ts --experimental emits same 994 files as default (flag ineffective for TS; json-schema experimental 498 vs 333)";
+    v 346 "generate-ts experimental flag" "fix_round_5_new_findings" True_diff 5 "pass7 generate-ts --experimental same 994 as default; experimental tree 1041 supplied fix round6, flag consumption appserver";
+    v 347 "thread readStates wire shape" "fix_round_6_new_findings" Consistent 0 "new finding pass7: entry emitted firstUnreadTurn string vs source/oracle firstUnread {type:threadStart}|{type:turn,turnId}|null + revision; fixed fix round6, selfcheck shape vector, binary rebuild pending";
   ]
 
-let verdict_registry_count = List.length verdict_registry (* 343: 326 scan + 8 fix-round-1 + 2 fix-round-2 + 4 fix-round-3 + 3 fix-round-4 new findings; pass5 acceptance fix round4 *)
-let consistent_count = 231
-let version_drift_count = 16
-let true_diff_count = 86
+let verdict_registry_count = List.length verdict_registry (* 348: 326 scan + 8+2+4+3+4+1 fix-round new findings; pass7 acceptance fix round6 *)
+let consistent_count = 233
+let version_drift_count = 17
+let true_diff_count = 88
 let blocked_live_count = 10
 
 let true_diffs_by_density =

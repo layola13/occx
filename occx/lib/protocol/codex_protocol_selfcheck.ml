@@ -652,6 +652,161 @@ let () =
          && meta.State.preview = Some "hi fold"
          && meta.State.first_user_message = Some "hi fold"
      | None -> false);
+  (* fix round 6: precomputed archive trees + generate
+     write contract *)
+  check "precomputed stable ts tree 851 contents"
+    (match Entry.stable_typescript_tree_entry () with
+     | Ok tree ->
+         List.length tree = 851
+         && List.mem_assoc "index.ts" tree
+         && List.mem_assoc "v2/Thread.ts" tree
+         && contains (List.assoc "index.ts" tree) "GENERATED CODE"
+     | Error _ -> false);
+  check "precomputed experimental trees 1041/501"
+    (match
+       ( Entry.experimental_typescript_tree_entry (),
+         Entry.experimental_json_schema_tree_entry (),
+         Entry.internal_json_schema_tree_entry () )
+     with
+     | Ok ts, Ok json, Ok internal ->
+         List.length ts = 1041 && List.length json = 501
+         && List.length internal = 1
+         && List.mem_assoc "DynamicToolCallResponse.json" json
+     | _ -> false);
+  check "generate entries write stable trees"
+    (let out = Filename.concat tmp "gen-stable" in
+     match
+       Entry.generate_ts_entry ~out_dir:(out ^ "-ts")
+         ~experimental:false ~generate_indices:true
+         ~ensure_headers:true ~prettier:None
+     with
+     | Ok 851 ->
+         Sys.file_exists (out ^ "-ts/index.ts")
+         && (match
+               Entry.generate_json_entry ~out_dir:(out ^ "-json")
+                 ~experimental:true
+             with
+             | Ok 501 ->
+                 Sys.file_exists
+                   (out ^ "-json/DynamicToolCallResponse.json")
+             | _ -> false)
+     | _ -> false);
+  (* fix round 6: record_turn synthesis + persistence
+     policy (paginated recorder) *)
+  (let synth_thread_id = Ids.Thread_id.new_id () in
+   let synth_meta =
+     { meta with
+       Proto.id = synth_thread_id; session_id = synth_thread_id }
+   in
+   match
+     Entry.recorder_create ~codex_home:tmp
+       ~thread_id:synth_thread_id
+       ~meta_line:{ Proto.meta = synth_meta; git = None }
+       ~ephemeral:false ()
+   with
+   | Error e -> check ("synth recorder_create: " ^ e) false
+   | Ok recorder ->
+       let user_item =
+         Models.Message
+           { encrypted_content = None; status = None; id = None;
+             role = "user";
+             content = [ Models.Input_text { text = "synth prompt" } ];
+             phase = None; passthrough = None }
+       in
+       let assistant_item =
+         Models.Message
+           { encrypted_content = None; status = None;
+             id = Some "msg_synth"; role = "assistant";
+             content =
+               [ Models.Output_text
+                   { text = "synth reply"; annotations = None;
+                     logprobs = None } ];
+             phase = Some Models.Phase_final_answer;
+             passthrough = None }
+       in
+       let inputs =
+         { Entry.turn_record_inputs_empty with
+           Entry.turn_started =
+             Some
+               { Proto.turn_id = "turn-synth";
+                 client_turn_id = None;
+                 root_turn_id = Some "turn-synth";
+                 trace_id = None; started_at = Some 1798076786L;
+                 model_context_window = None;
+                 collaboration_mode_kind = Cfg.Mode_default;
+                 turn_attribution = None };
+           initial_response_items = [ (user_item, None) ];
+           turn_items =
+             [ ( assistant_item,
+                 None,
+                 Some
+                   (Proto.Agent_message_event
+                      { Proto.agent_message_event_default with
+                        message = "synth reply";
+                        phase = Some Models.Phase_final_answer }) ) ];
+           turn_complete =
+             Some
+               { Proto.root_turn_id = Some "turn-synth";
+                 turn_id = "turn-synth";
+                 client_turn_id = None;
+                 last_agent_message = Some "synth reply";
+                 error = None; started_at = Some 1798076786L;
+                 completed_at = Some 1798076787L;
+                 duration_ms = Some 1000L;
+                 time_to_first_token_ms = None } }
+       in
+       (match Entry.record_turn recorder inputs with
+        | Ok () -> ()
+        | Error e -> check ("synth record_turn: " ^ e) false);
+       (* transient event must be dropped by policy *)
+       ignore
+         (Entry.recorder_record_event recorder
+            (Proto.Warning_event { message = "transient" }));
+       Entry.recorder_close recorder;
+       let lines, _ =
+         Rollout.read_rollout_lines (Entry.recorder_path recorder)
+       in
+       let shapes =
+         List.map
+           (fun line ->
+             match line.Rollout.item with
+             | Rollout.Item_event_msg { event; _ } ->
+                 "event:"
+                 ^ (match
+                      J.opt_string (Proto.event_msg_to_json event)
+                        "type"
+                    with
+                    | Some t -> t
+                    | None -> "?")
+             | item -> Rollout.rollout_item_type item)
+           lines
+       in
+       check "synth rollout sequence item_completed order"
+         (shapes
+          = [ "session_meta"; "event:task_started";
+              "response_item"; "event:item_completed";
+              "event:item_completed"; "response_item";
+              "event:task_complete" ]);
+       check "synth preview projected from item_completed"
+         (match
+            State.metadata_from_items
+              ~rollout_path:(Entry.recorder_path recorder)
+              (List.map (fun l -> l.Rollout.item) lines)
+          with
+          | Some m ->
+              m.State.title = "synth prompt"
+              && m.State.preview = Some "synth prompt"
+          | None -> false);
+       check "readStates wire shape firstUnread"
+         (match
+            Entry.thread_read_states_entry ~codex_home:tmp
+              [ synth_thread_id ]
+          with
+          | Ok (J.Object [ (_, J.Object fields) ]) ->
+              List.mem_assoc "firstUnread" fields
+              && List.mem_assoc "revision" fields
+              && not (List.mem_assoc "firstUnreadTurn" fields)
+          | _ -> false));
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

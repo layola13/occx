@@ -99,6 +99,8 @@
   codex_scan_registry_census_precision
   codex_model_catalog_entry
   codex_thread_history_projection
+  codex_precomputed_stable_archive
+  codex_precomputed_experimental_archive
   codex_binary_protocol_entry
   codex_differential_verdict_registry))
 
