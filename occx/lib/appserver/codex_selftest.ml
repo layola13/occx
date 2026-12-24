@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "1137"
+   check_eq "census verdicts registered" "1519"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 261 && V.blocked_count = 876
+     (V.consistent_count = 432 && V.blocked_count = 1087
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -6533,6 +6533,222 @@ for line in sys.stdin:
            ~supports_paginated:false ~sandbox_present:true
            ~permissions_present:true ~project_id:None
          = Error "`permissions` cannot be combined with `sandbox`"));
+
+
+  (* deepening round 9: remote-control transport Partial modules +
+     protocol v2 wire rules; census verdicts clear app-server-
+     transport, app-server-client and protocol v2/tests.rs *)
+  (let module R =
+     Codex_appserver.Codex_appserver_remote_control_transport_semantics
+   in
+   let module W =
+     Codex_appserver.Codex_appserver_protocol_v2_wire_semantics
+   in
+   check_eq "deepening9 modules transcribed" "12"
+     (string_of_int (List.length R.transcribed_modules));
+   check_eq "deepening9 upstream lines transcribed" "5616"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0 R.transcribed_modules));
+   check "remote control url normalization"
+     ((match
+        R.normalize_remote_control_url "https://chatgpt.com/backend-api"
+      with
+      | Ok t ->
+          t.R.websocket_url
+          = "wss://chatgpt.com/backend-api/wham/remote/control/server"
+          && t.R.enroll_url
+             = "https://chatgpt.com/backend-api/wham/remote/control/server/enroll"
+          && t.R.pair_status_url
+             = "https://chatgpt.com/backend-api/wham/remote/control/server/pair/status"
+      | Error _ -> false)
+     && (match
+           R.normalize_remote_control_url "http://localhost:8080/backend-api"
+         with
+         | Ok t ->
+             t.R.websocket_url
+             = "ws://localhost:8080/backend-api/wham/remote/control/server"
+         | Error _ -> false)
+     && (match R.normalize_remote_control_url "https://example.com/backend-api" with
+         | Error (R.Invalid_input, msg) ->
+             msg
+             = "invalid remote control URL \
+                `https://example.com/backend-api`; expected HTTPS URL for \
+                chatgpt.com or chatgpt-staging.com, or HTTP/HTTPS URL for \
+                localhost"
+         | _ -> false)
+     && (match
+           R.normalize_remote_control_url "https://chatgpt.com.evil.com/x"
+         with
+         | Error _ -> true
+         | Ok _ -> false));
+   check "remote control desired state and enable transitions"
+     (R.desired_from_persisted (Some true) = R.Enabled (Some true)
+     && R.desired_from_persisted (Some false) = R.Disabled
+     && R.desired_from_persisted None = R.Disabled
+     && R.startup_desired_state R.Resolve_persisted = R.Unknown
+     && R.startup_desired_state R.Enabled_ephemeral = R.Enabled None
+     && R.resolve_persisted_decision ~policy:R.Disabled_by_requirements
+          ~state:R.Unknown ~state_db_present:true
+        = R.Resolve_managed_disabled
+     && R.enable_transition ~policy:R.Allowed ~state_db_present:true
+          ~auth_current:true ~state:(R.Enabled (Some true))
+          ~persistence_preference:None ~connection_status:"disabled"
+        = Ok (R.Enabled (Some true), false, Some "connecting")
+     && R.enable_transition ~policy:R.Disabled_by_requirements
+          ~state_db_present:true ~auth_current:true ~state:R.Unknown
+          ~persistence_preference:None ~connection_status:"disabled"
+        = Error R.Enable_disabled_by_requirements
+     && R.status_with_connection ~status:"connected"
+          ~environment_id:(Some "env") ~next_status:"disabled"
+        = ("disabled", None, true));
+   check "remote control segment reassembly"
+     (let chunk id data =
+        {
+          R.client_id = "c1";
+          stream_id = Some "s1";
+          seq_id = Some 7;
+          segment_id = id;
+          segment_count = 2;
+          message_size_bytes = 7;
+          message_chunk_base64 = data;
+        }
+      in
+      (* "{\"a\":1}" split as eyJhIjox + fQ== *)
+      let assembly, obs = R.observe_chunk ~now:0 None (chunk 0 "eyJhIjox") in
+      obs = R.Pending
+      &&
+      (let _, obs = R.observe_chunk ~now:1 assembly (chunk 1 "fQ==") in
+       obs = R.Forward_message "{\"a\":1}")
+      &&
+      (let _, obs = R.observe_chunk ~now:1 assembly (chunk 0 "eyJhIjox") in
+       obs = R.Dropped)
+      && R.split_decision ~is_server_message:true
+           ~envelope_size_bytes:200_000 ~message_size_bytes:200_000
+           ~chunk_fits:(fun ~segment_count ~chunk_size:_ -> segment_count >= 2)
+         = R.Split_chunks 2
+      && R.split_decision ~is_server_message:true
+           ~envelope_size_bytes:200_000
+           ~message_size_bytes:(101 * 1024 * 1024)
+           ~chunk_fits:(fun ~segment_count:_ ~chunk_size:_ -> true)
+         = R.Split_drop
+      && R.build_chunk_gate 1025
+         = Error
+             (R.Invalid_data, "remote-control segment count exceeds maximum"));
+   check "remote control pairing clients and auth gates"
+     (R.pairing_status_code_of_params ~pairing_code:None
+        ~manual_pairing_code:(Some "ABCD")
+      = Ok (R.Manual_pairing_code "ABCD")
+     && (match
+           R.pairing_status_code_of_params ~pairing_code:(Some "x")
+             ~manual_pairing_code:(Some "y")
+         with
+         | Error (R.Invalid_input, _) -> true
+         | _ -> false)
+     && R.list_clients_gate ~environment_id:"env" ~limit:(Some 101)
+        = Error
+            ( R.Invalid_input,
+              "remote control client list limit must be between 1 and 100" )
+     && R.list_clients_query ~cursor:(Some "c") ~limit:(Some 10)
+          ~order:(Some "Desc")
+        = [ ("cursor", "c"); ("limit", "10"); ("order", "desc") ]
+     && R.client_management_retry_decision ~status:401 ~recovered:true
+     && not (R.client_management_retry_decision ~status:403 ~recovered:true)
+     && R.pairing_gate ~policy:R.Allowed ~desired:R.Disabled
+        = Error R.pairing_disabled_error
+     && (match
+           R.request_headers ~selected_account:"acct"
+             ~provider_headers:
+               [ ("ChatGPT-Account-ID", "old"); ("x-openai-fedramp", "true") ]
+         with
+         | Ok headers ->
+             headers
+             = [ ("x-openai-fedramp", "true"); ("ChatGPT-Account-ID", "acct") ]
+         | Error _ -> false)
+     && R.load_auth_gate ~has_auth:true ~is_api_key:true
+          ~has_account_id:true
+        = Error
+            ( R.Permission_denied,
+              "remote control requires ChatGPT authentication; API key \
+               auth is not supported" ));
+   check "remote control refresh retry and redaction"
+     (R.server_token_refresh_requirement ~has_token:false
+        ~expires_at:None ~next_refresh_at:None ~now:100
+      = R.Refresh_required
+     && R.server_token_refresh_requirement ~has_token:true
+          ~expires_at:(Some 200) ~next_refresh_at:None ~now:100
+        = R.Refresh_proactive
+     && R.server_token_refresh_requirement ~has_token:true
+          ~expires_at:(Some 10_000) ~next_refresh_at:None ~now:100
+        = R.Refresh_not_needed
+     && R.server_request_error_kind ~status:(Some 401) ~timed_out:true
+        = R.Permission_denied
+     && R.server_request_error_kind ~status:None ~timed_out:true
+        = R.Timed_out
+     && R.server_request_is_transient ~kind:R.Other ~status:(Some 429)
+     && R.parse_retry_after_delta ~value:"0" ~received_at:100 = Some 100
+     && R.retry_after_with_jitter ~retry_at:100 ~jitter_millis:99_000 = 130
+     && R.refresh_deferral ~retry_at:None ~now:100 ~backoff_secs:99
+        = (36, 136)
+     && R.preview_response_body
+          "{\"server_id\":\"s\",\"remote_control_token\":\"secret\"}"
+        = "{\"server_id\":\"s\",\"remote_control_token\":\"<redacted>\"}"
+     && R.preview_response_body "  " = "<empty>");
+   check "remote control tracker and host device"
+     (R.is_live_controller ~client_id:"client-1"
+        ~disconnect_cancelled:false ~now:100 ~last_activity_at:0
+     && not
+          (R.is_live_controller ~client_id:"backend_1"
+             ~disconnect_cancelled:false ~now:100 ~last_activity_at:0)
+     && R.resolve_stream_id ~stream_id:None ~is_initialize:false
+          ~is_ping:false ~legacy_stream:None
+        = R.Drop_empty_stream
+     && R.inbound_decision ~is_initialize:false ~is_legacy:false
+          ~replacing_live:false ~seq_id:(Some 3)
+          ~last_inbound_seq_id:(Some 3)
+        = R.Inbound_drop_replay
+     && R.tracker_event_decision ~event_type:"ping" ~known_client:false
+        = R.Tracker_pong_unknown
+     && R.host_device_kind_of_profile
+          "{\"SPHardwareDataType\":[{\"machine_name\":\"Mac mini\"}]}"
+        = Ok (Some "mac_mini")
+     && R.host_device_kind_of_profile "{\"SPHardwareDataType\":[]}"
+        = Ok None
+     && (match R.host_device_kind_of_profile "not json" with
+         | Error _ -> true
+         | Ok _ -> false)
+     && R.commit_admission ~tasks_closed:true
+        = Error (R.Interrupted, "remote control is shutting down"));
+   check "protocol v2 wire defaults and legacy rules"
+     (W.glob_scan_max_depth_gate (Some 0)
+      = Error "invalid value: integer `0`, expected a non-zero usize"
+     && W.additional_fs_entries_of_legacy ~read:[ "/r" ] ~write:[ "/w" ]
+        = [ ("/r", "read"); ("/w", "write") ]
+     && W.sandbox_legacy_access_gate ~variant:"readOnly"
+          ~access:(Some "restricted")
+        = Error
+            "readOnly.access is no longer supported; use permissionProfile \
+             for restricted reads"
+     && W.sandbox_legacy_access_gate ~variant:"readOnly"
+          ~access:(Some "fullAccess")
+        = Ok ()
+     && W.plugin_availability_of_wire "enabled" = Some "available"
+     && W.plugin_install_params_serialize
+          [ ("pluginId", J.String "p"); ("forceRemoteSync", J.Bool true) ]
+        = [ ("pluginId", J.String "p") ]
+     && W.permissions_response_scope None = "turn"
+     && W.realtime_append_text_role_default = "user"
+     && W.turn_items_view_default = "full");
+   check "protocol v2 omitted null value triples"
+     (W.service_tier_triple [ ("serviceTier", J.Null) ] = W.Explicit_null
+     && W.service_tier_triple [] = W.Omitted
+     && W.turn_environments_decision [ ("environments", J.Array []) ]
+        = `Empty_preserved
+     && W.turn_environments_decision [ ("environments", J.Null) ] = `Default
+     && W.thread_path_param "" = None
+     && W.elicitation_schema_gate ~schema_present:false ~schema_valid:true
+        = Error "elicitation form schema must not be null"
+     && W.skills_extra_root_gate "relative"
+         = Error "skills extra roots must be absolute paths"));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

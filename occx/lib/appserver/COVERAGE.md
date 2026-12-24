@@ -4605,3 +4605,52 @@ wire semantics):
 - Selftest: 359 checks, 0 failures (13 new deepening8 pins);
   build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`
   (independent build dir under ~/.cache).
+
+### Completeness deepening round 9 (remote-control transport, protocol v2 wire)
+
+- 12 formerly generic-note (backend/long-tail) Partial modules
+  (5,616 upstream lines) now have behavioral transcription in
+  `codex_appserver_remote_control_transport_semantics.ml`:
+  remote_control auth, client_tracker, clients, controller,
+  desired_state, enroll, host_device, mod, persistence, protocol,
+  segment, server_api.  URL normalization and host gates
+  (chatgpt/staging HTTPS, localhost HTTP/HTTPS, derived
+  enroll/refresh/pair/pair-status/websocket URLs), desired-state
+  and enable/disable transitions (managed disable, persisted
+  preference, runtime-vs-durable preference retention), pairing
+  gates and code selection, segment reassembly state machine
+  (stale/duplicate ignore, stream-change and metadata-mismatch
+  reset, out-of-order drop, size/JSON completion gates, 128
+  assembly eviction) and split decisions (100KiB target, 150KiB
+  segment max, 100MiB reassembled cap, 1024 segment max),
+  client-management validation/query/status mapping and one-shot
+  401 recovery, enrollment refresh requirement (5-minute skew),
+  Retry-After delta/jitter/backoff bounds, server-request
+  error/transient classification, response-body redaction and
+  4096-byte preview, auth header replacement and gates,
+  persistence commit admission, client-tracker liveness
+  (10-minute idle, backend_ exclusion), legacy stream resolution
+  and inbound seq dedupe, host-device Mac mini detection.  Live
+  websocket/HTTP/sqlite/auth backends remain pending.
+- `codex_appserver_protocol_v2_wire_semantics.ml` transcribes the
+  cross-type v2 wire rules behind protocol v2/tests.rs: serde
+  defaults, omitted-vs-null-vs-value triples (serviceTier,
+  environments, section appearance, process limits), legacy
+  aliases and rejected legacy sandbox fields, skip-when-false/
+  none, removed-field tolerance (forceRemoteSync), experimental
+  granular-approval surfaces and enum wire spellings.
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 12 of them moved
+  from backend/long-tail notes to deepening-round-9 behavioral
+  notes.
+- Census verdicts: 1,137 -> 1,519 of 3,419 registered (432
+  consistent via selftest pins, 1,087 blocked with concrete
+  live-backend/platform reasons, 0 real differences); 382 new
+  this round (171 consistent, 211 blocked), clearing every
+  app-server-transport (147) and app-server-client (105) census
+  entry and all 130 protocol v2/tests.rs entries.  The remaining
+  1,900 census entries stay verdict-less.
+- Selftest: 369 checks, 0 failures (10 new deepening9 pins);
+  build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`
+  (independent build dir under ~/.cache, TMPDIR under ~/.cache;
+  /tmp tmpfs full).
