@@ -5611,3 +5611,69 @@ one unrelated sigterm check flaked once and passed on rerun);
   instruction — pins verified by standalone ocamlc compile+run
   against the new module (35 checks, 0 failures), full selftest and
   changed files parse-checked.
+
+### Completeness deepening round 28 (plugin install/read; appserver round27 dispatch)
+
+- Executable plugin install/read decision semantics in
+  `codex_appserver_plugin_install_read_semantics.ml` (1,016 lines)
+  for 39 blocked `app-server/tests/suite/v2/plugin_install.rs`
+  entries and 17 blocked onboarding-selection
+  `app-server/tests/suite/v2/plugin_read.rs` entries:
+  activation policy (`allows_plugin` explicit > `_default` > legacy
+  allow; remote summary enabled conjunction); install source XOR
+  and config-cwd parent; local install ordered plan (reload failure
+  keeps current config, network-policy snapshot retained, cache/
+  user-config/MCP/hook refresh before auth setup); remote install
+  plan (runtime auth first, installed telemetry before auth setup,
+  reload failure — including an invalid activation policy written
+  during install — and policy disallowance both skip auth setup
+  with summary auth policy and empty apps); remote release
+  validation (trimmed version/URL, version-segment charset and
+  traversal rejection, https-only scheme with loopback-http test
+  allowance, verbatim error wordings, 60s/100MiB/512MiB bounds,
+  8KiB error-body truncation marker preserving status, host-only
+  error fields, final-URL scheme check, download-failure reasons);
+  analytics (installed/failed event names, marketplace/install
+  error-type tags, resolution-failure plugin-id extraction,
+  remote failure classification tracked vs untracked kinds,
+  disabled-by-admin/not-available sub-types, payload filtering
+  ignoring unrelated requests and batched foreign events);
+  apps-needing-auth (Apps feature AND chatgpt auth, accessible
+  filter, not-ready and cached-fallback both yield empty, remote
+  backend ids vs local declarations, formerly-disallowed apps
+  included, deduped ids, 100-id metadata chunks stopping on
+  failure, connector slug/install-url, summary fallback);
+  dual-surface/service-generated app-MCP routing (backend-auth
+  route availability, app-named MCP servers removed only with a
+  route, legacy vs remote-global agent-plugin app support);
+  MCP policy/requirements filtering (EMA disable, plugin
+  requirements no-op conditions, empty global allowlist, denial
+  undo); OAuth start decision order (disabled store, disabled/EMA/
+  unowned-environment/runtime/unsupported/unknown skips, candidate
+  transport gate, redirect mode, scope precedence and
+  discovered-scope provider-error retry, completion notification
+  and runtime invalidation); OAuth callback resolution
+  (registered-callback preservation, legacy global fallback,
+  callback-specific derivation and idempotent append, issuer-bound
+  mode and its missing-issuer error, redirect validation);
+  local onboarding selection (activation policy, exact enabled
+  skill path) and remote onboarding selection (summary enabled,
+  Available availability, enabled named skill, installed-only
+  local parts).  Live cloud/cache write, bundled-MCP follow-up
+  availability and configured-proxy OAuth transport remain blocked
+  (3 plugin_install.rs entries stay blocked); ococ overlap
+  (JSON-RPC error shapes) registered only, no linking.
+- Production deviation fixed in
+  `codex_appserver_plugin_request_processor.ml`: `install_error`
+  hard-coded the Marketplace arm to the Io variant (always
+  internal); upstream delegates to `marketplace_error` with the
+  inner variant, so non-Io marketplace errors are invalid_request.
+  Now takes `?marketplace_variant` and delegates faithfully.
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,522 consistent / 1,897 blocked -> 1,578 consistent / 1,841
+  blocked (56 entries blocked -> consistent, 0 real differences).
+- Selftest: 17 new deepening28 pins; full appserver selftest
+  739 checks, 0 failures (dune -j 2, separate build dir under
+  TMPDIR due to concurrent track builds).

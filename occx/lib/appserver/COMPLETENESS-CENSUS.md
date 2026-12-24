@@ -324,3 +324,25 @@ generic-note modules stay 0, all 300 inventory modules stay
 Partial, census verdicts advance 1,417 consistent / 2,002
 blocked -> 1,470 consistent / 1,949 blocked (53 blocked ->
 consistent, 0 real differences).
+Deepening round 27 (plugin catalog listing): executable
+marketplace source selection, plugin/list plan, catalog
+config/context merge, remote catalog/featured caches, remote
+marketplace construction, plugin/installed conflicts and summary
+conversion in `codex_appserver_plugin_catalog_listing_semantics.ml`,
+covering 52 blocked plugin_list.rs entries; generic-note modules
+stay 0, all 300 inventory modules stay Partial, census verdicts
+advance 1,470 consistent / 1,949 blocked -> 1,522 consistent /
+1,897 blocked (52 blocked -> consistent, 0 real differences).
+Deepening round 28 (plugin install/read): executable activation
+policy, install source/plans, remote release validation and
+download bounds, analytics classification and payload filtering,
+apps-needing-auth, dual-surface/service-generated app-MCP
+routing, MCP policy/requirements filtering, OAuth start/scope/
+callback decisions and local/remote onboarding-skill selection in
+`codex_appserver_plugin_install_read_semantics.ml`, covering 39
+blocked plugin_install.rs entries (live cloud/cache write,
+bundled-MCP follow-up and proxy OAuth stay blocked) and 17
+blocked plugin_read.rs onboarding entries; generic-note modules
+stay 0, all 300 inventory modules stay Partial, census verdicts
+advance 1,522 consistent / 1,897 blocked -> 1,578 consistent /
+1,841 blocked (56 blocked -> consistent, 0 real differences).

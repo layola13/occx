@@ -679,15 +679,18 @@ module Plugin_errors = struct
       "install plugin" ]
 
   (* plugin_install_error: invalid-request errors pass through
-     first; Marketplace delegates; the rest are internal with
-     per-variant prefixes. *)
-  let install_error ~is_invalid_request ~variant ~message =
+     first; Marketplace delegates to marketplace_error with the
+     inner marketplace variant (only Io is internal, the rest are
+     invalid_request); the rest are internal with per-variant
+     prefixes. *)
+  let install_error ~is_invalid_request ~variant
+      ?(marketplace_variant = "Io") ~message () =
     if is_invalid_request then R.invalid_request message
     else
       match variant with
       | "Marketplace" ->
-          marketplace_error ~variant:"Io" ~action:"install plugin"
-            ~message
+          marketplace_error ~variant:marketplace_variant
+            ~action:"install plugin" ~message
       | "Config" ->
           R.internal_error
             ("failed to persist installed plugin config: " ^ message)

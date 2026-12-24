@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1522 && V.blocked_count = 1897
+     (V.consistent_count = 1578 && V.blocked_count = 1841
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -18168,6 +18168,380 @@ for line in sys.stdin:
         = "marketplace `openai-curated` is reserved and cannot be loaded \
            from this source"));
 
+
+  (* deepening round 28: plugin install/read decision core *)
+  (let module I =
+     Codex_appserver.Codex_appserver_plugin_install_read_semantics
+   in
+   check_eq "deepening28 modules transcribed" "14"
+     (string_of_int (List.length I.transcribed_modules));
+   check "activation policy explicit default legacy"
+     (I.allows_plugin ~explicit_enabled:(Some true)
+        ~default_enabled:(Some false)
+     && not
+          (I.allows_plugin ~explicit_enabled:None
+             ~default_enabled:(Some false))
+     && I.allows_plugin ~explicit_enabled:None ~default_enabled:None
+     && not
+          (I.allows_plugin ~explicit_enabled:(Some false)
+             ~default_enabled:(Some true)));
+   check "install source xor and config cwd"
+     (I.install_source ~marketplace_path:(Some "/a/marketplace.json")
+        ~remote_marketplace_name:None
+      = Ok (I.Local_install "/a/marketplace.json")
+     && I.install_source ~marketplace_path:None
+          ~remote_marketplace_name:(Some "openai-curated-remote")
+        = Ok (I.Remote_install "openai-curated-remote")
+     && I.install_source ~marketplace_path:None
+          ~remote_marketplace_name:None
+        = Error
+            "plugin/install requires exactly one of marketplacePath \
+             or remoteMarketplaceName"
+     && I.config_cwd_of_marketplace_path "/a/b/marketplace.json"
+        = Some "/a/b");
+   check "remote auth setup reload and policy gates"
+     (I.remote_auth_setup ~config_reload_ok:false
+        ~explicit_enabled:None ~default_enabled:None
+      = I.Skip_reload_failed
+     && I.remote_auth_setup ~config_reload_ok:true
+          ~explicit_enabled:None ~default_enabled:(Some false)
+        = I.Skip_policy_disallows
+     && I.remote_auth_setup ~config_reload_ok:true
+          ~explicit_enabled:(Some true)
+          ~default_enabled:(Some false)
+        = I.Setup_auth
+     && I.remote_auth_setup ~config_reload_ok:true
+          ~explicit_enabled:None ~default_enabled:None
+        = I.Setup_auth);
+   check "remote release validation cases"
+     (I.validate_remote_release ~allow_loopback_http:false
+        ~release_version:(Some "1.2.3") ~bundle_download_url:None
+      = Error I.Missing_bundle_download_url
+     && I.validate_remote_release ~allow_loopback_http:false
+          ~release_version:(Some "1.2.3")
+          ~bundle_download_url:
+            (Some "http://127.0.0.1:1/bundles/linear.tar.gz")
+        = Error
+            (I.Unsupported_bundle_download_url_scheme "http")
+     && I.validate_remote_release ~allow_loopback_http:true
+          ~release_version:(Some "1.2.3")
+          ~bundle_download_url:
+            (Some "http://127.0.0.1:1/bundles/linear.tar.gz")
+        = Ok ("1.2.3", "http://127.0.0.1:1/bundles/linear.tar.gz")
+     && (match
+           I.validate_remote_release ~allow_loopback_http:false
+             ~release_version:(Some "../1.2.3")
+             ~bundle_download_url:
+               (Some "https://127.0.0.1:1/bundles/linear.tar.gz")
+         with
+         | Error (I.Invalid_release_version _) -> true
+         | _ -> false)
+     && I.validate_remote_release ~allow_loopback_http:false
+          ~release_version:(Some "  ") ~bundle_download_url:None
+        = Error I.Missing_release_version);
+   check "version segment and download bounds"
+     (I.validate_plugin_version_segment "1.2.3+build-1" = Ok ()
+     && I.validate_plugin_version_segment ".."
+        = Error "invalid plugin version: path traversal is not allowed"
+     && I.remote_plugin_bundle_error_body_max_bytes = 8192
+     && I.effective_download_limit (Some 10) = 10
+     && I.effective_download_limit None = 100 * 1024 * 1024
+     && String.length
+          (I.bounded_error_body
+             ~body:(String.make 9000 'x') ~read_error:None)
+        = 8192
+          + String.length
+              "\n[response body truncated after 8192 bytes]"
+     && I.download_error_host "https://example.com/x" = "example.com"
+     && I.download_error_host "not a url" = "unknown-host");
+   check "analytics classification and payload filter"
+     (I.plugin_installed_event = "codex_plugin_installed"
+     && I.plugin_install_failed_event = "codex_plugin_install_failed"
+     && I.marketplace_error_type "InvalidMarketplaceFile"
+        = "invalid_marketplace_file"
+     && I.plugin_install_error_type ~variant:"Config"
+          ~delegated:"unused"
+        = "config"
+     && I.resolution_failure_plugin_id ~variant:"PluginNotFound"
+          ~plugin_name:"demo" ~marketplace_name:"curated"
+        = Some "demo@curated"
+     && I.resolution_failure_plugin_id
+          ~variant:"InvalidMarketplaceFile" ~plugin_name:"demo"
+          ~marketplace_name:"curated"
+        = None
+     && I.remote_failure_tracked "Catalog"
+     && I.remote_failure_tracked "Bundle"
+     && not (I.remote_failure_tracked "Sync")
+     && I.remote_failure_classification ~kind:"DisabledByAdmin"
+          ~catalog_error_type:"x" ~bundle_error_type:"y"
+        = Some
+            ("remote_plugin_not_available", `Fixed "disabled_by_admin")
+     && I.analytics_payload_found
+          ~event_type:"codex_plugin_install_failed"
+          [
+            ("GET", "/backend-api/codex/analytics-events/events",
+             [ "codex_plugin_install_failed" ]);
+            ("POST", "/unrelated", [ "codex_plugin_install_failed" ]);
+            ( "POST",
+              "/backend-api/codex/analytics-events/events",
+              [ "other_event"; "codex_plugin_install_failed" ] );
+          ]);
+   check "apps needing auth gates and filter"
+     (I.apps_enabled_for_auth ~apps_feature:true
+        ~has_chatgpt_auth:true
+     && not
+          (I.apps_enabled_for_auth ~apps_feature:true
+             ~has_chatgpt_auth:false)
+     && I.apps_needing_auth ~declarations_empty:false
+          ~apps_enabled:true ~accessible_result:`Ok
+          ~codex_apps_ready:true ~summaries:[ "alpha"; "beta" ]
+          ~accessible_ids:[ "beta" ]
+        = [ "alpha" ]
+     && I.apps_needing_auth ~declarations_empty:false
+          ~apps_enabled:true
+          ~accessible_result:`Error_cached_fallback
+          ~codex_apps_ready:true ~summaries:[ "alpha" ]
+          ~accessible_ids:[]
+        = []
+     && I.apps_needing_auth ~declarations_empty:true
+          ~apps_enabled:true ~accessible_result:`Ok
+          ~codex_apps_ready:true ~summaries:[ "alpha" ]
+          ~accessible_ids:[]
+        = []
+     && I.remote_apps_source
+          ~app_ids_needing_auth:(Some [ "alpha" ]) ~apps_enabled:true
+        = I.Remote_ids [ "alpha" ]
+     && I.remote_apps_source ~app_ids_needing_auth:(Some [])
+          ~apps_enabled:true
+        = I.No_apps
+     && I.remote_apps_source ~app_ids_needing_auth:None
+          ~apps_enabled:false
+        = I.Local_declarations);
+   check "app summaries batching slug install url"
+     (let ids = List.init 250 (fun i -> "app" ^ string_of_int i) in
+      List.map List.length
+        (I.app_metadata_chunks ~has_auth:true ~apps_enabled:true ids)
+      = [ 100; 100; 50 ]
+     && I.app_metadata_chunks ~has_auth:true ~apps_enabled:false ids
+        = []
+     && I.chunk_reads_attempted ~chunk_count:3
+          ~failing_chunk:(Some 0)
+        = 1
+     && I.connector_name_slug "Google Calendar" = "google-calendar"
+     && I.connector_name_slug "!!!" = "app"
+     && I.connector_install_url
+          ~base_url:"https://chatgpt.com/backend-api/"
+          ~name:"Google Calendar" ~connector_id:"calendar"
+        = "https://chatgpt.com/apps/google-calendar/calendar"
+     && (I.app_summary ~base_url:"https://chatgpt.com" ~metadata:None
+           ~category:(Some "productivity") "alpha")
+          .I.name
+        = "alpha");
+   check "dual surface and service generated routing"
+     (I.apps_route_available (Some I.Chatgpt)
+     && not (I.apps_route_available (Some I.Api_key))
+     && I.routed_mcp_server_names ~auth_mode:(Some I.Chatgpt)
+          ~plugin_active:true ~app_names:[ "alpha" ]
+          [ "alpha"; "beta" ]
+        = [ "beta" ]
+     && I.routed_mcp_server_names ~auth_mode:(Some I.Api_key)
+          ~plugin_active:true ~app_names:[ "alpha" ]
+          [ "alpha"; "beta" ]
+        = [ "alpha"; "beta" ]
+     && I.routed_app_names ~auth_mode:(Some I.Api_key) [ "alpha" ]
+        = []
+     && I.plugin_supports_apps ~agent_plugin_manifest:true
+          ~marketplace_name:"openai-curated-remote"
+     && not
+          (I.plugin_supports_apps ~agent_plugin_manifest:true
+             ~marketplace_name:"codex-curated")
+     && I.plugin_supports_apps ~agent_plugin_manifest:false
+          ~marketplace_name:"codex-curated");
+   check "mcp policy and requirements filtering"
+     (not
+        (I.server_enabled_after_policy ~declared_enabled:true
+           ~policy_enabled:(Some true)
+           ~has_unsupported_ema_auth:true)
+     && I.server_enabled_after_policy ~declared_enabled:false
+          ~policy_enabled:(Some true)
+          ~has_unsupported_ema_auth:false
+     && not
+          (I.plugin_requirements_apply ~has_requirements:true
+             ~any_mcp_servers_table:false)
+     && I.plugin_requirements_apply ~has_requirements:true
+          ~any_mcp_servers_table:true
+     && I.global_requirements_outcome ~allowed:false
+          ~has_upstream_url:false ~denied_by_same_source:false
+        = I.Disabled_by_requirements
+     && I.global_requirements_outcome ~allowed:true
+          ~has_upstream_url:true ~denied_by_same_source:true
+        = I.Allowed_reenabled
+     && I.empty_allowlist_applied ~allowlist_present:true
+          ~allowlist_empty:true
+     && not
+          (I.empty_allowlist_applied ~allowlist_present:true
+             ~allowlist_empty:false));
+   check "oauth start decision order"
+     (let decide ?(store = I.Store_file) ?(enabled = true)
+          ?(ema = false) ?(local = true) ?(runtime = true)
+          ?(support = `Supported) () =
+        I.oauth_start_decision ~store_mode:store
+          ~server_enabled:enabled ~ema_auth:ema
+          ~local_environment:local ~runtime_resolved:runtime
+          ~login_support:support
+      in
+      decide () = I.Start_login
+      && decide ~store:I.Store_disabled () = I.Skip_store_disabled
+      && decide ~enabled:false () = I.Skip_server_disabled
+      && decide ~ema:true () = I.Skip_ema_auth
+      && decide ~local:false () = I.Skip_unowned_environment
+      && decide ~runtime:false () = I.Skip_runtime_unresolved
+      && decide ~support:`Unsupported () = I.Skip_unsupported
+      && decide ~support:`Unknown () = I.Skip_discovery_unknown
+      && I.oauth_login_candidate ~streamable_http:true
+           ~has_bearer_token_env_var:false
+      && not
+           (I.oauth_login_candidate ~streamable_http:true
+              ~has_bearer_token_env_var:true)
+      && I.plugin_redirect_mode ~agent_plugin_manifest:true
+         = I.Agent_plugin_v1_redirect
+      && I.plugin_redirect_mode ~agent_plugin_manifest:false
+         = I.Legacy_redirect);
+   check "oauth scopes precedence and retry"
+     (I.resolve_oauth_scopes ~explicit:(Some [ "a" ])
+        ~configured:(Some [ "b" ]) ~discovered:(Some [ "c" ])
+      = ([ "a" ], I.Explicit)
+     && I.resolve_oauth_scopes ~explicit:None
+          ~configured:(Some []) ~discovered:(Some [ "c" ])
+        = ([], I.Configured)
+     && I.resolve_oauth_scopes ~explicit:None ~configured:None
+          ~discovered:(Some [ "c" ])
+        = ([ "c" ], I.Discovered)
+     && I.resolve_oauth_scopes ~explicit:None ~configured:None
+          ~discovered:(Some [])
+        = ([], I.Empty)
+     && I.should_retry_without_scopes ~source:I.Discovered
+          ~provider_error:true
+     && not
+          (I.should_retry_without_scopes ~source:I.Configured
+             ~provider_error:true)
+     && (I.oauth_completion ~name:"sample-mcp" (Ok ())).I
+          .invalidate_runtimes
+     && not
+          (I.oauth_completion ~name:"sample-mcp" (Error "boom")).I
+            .success);
+   check "oauth callback resolution modes"
+     (I.callback_mode ~iss_supported:true ~has_issuer:true
+      = Ok I.Issuer_bound
+     && I.callback_mode ~iss_supported:false ~has_issuer:false
+        = Ok I.Callback_specific
+     && (match I.callback_mode ~iss_supported:true ~has_issuer:false with
+         | Error _ -> true
+         | Ok _ -> false)
+     && I.resolve_oauth_callback
+          ~server_callback_url:(Some "http://127.0.0.1/cb/registered")
+          ~client_id:(Some "client") ~global_callback_url:None
+          ~callback_id:"abc"
+        = I.Registered_callback "http://127.0.0.1/cb/registered"
+     && I.resolve_oauth_callback ~server_callback_url:None
+          ~client_id:None ~global_callback_url:None ~callback_id:"abc"
+        = I.Legacy_global_callback None
+     && I.resolve_oauth_callback ~server_callback_url:None
+          ~client_id:None
+          ~global_callback_url:(Some "http://127.0.0.1/global")
+          ~callback_id:"abc"
+        = I.Legacy_global_callback (Some "http://127.0.0.1/global")
+     && I.resolve_oauth_callback ~server_callback_url:None
+          ~client_id:(Some "client")
+          ~global_callback_url:(Some "http://127.0.0.1/global")
+          ~callback_id:"abc"
+        = I.Derived_callback "http://127.0.0.1/global/abc"
+     && I.append_callback_id
+          ~redirect_uri:"http://127.0.0.1/callback/abc"
+          ~callback_id:"abc"
+        = "http://127.0.0.1/callback/abc"
+     && I.resolve_callback_url ~callback_url:None ~callback_id:"abc"
+          ~mode:I.Issuer_bound
+        = "http://127.0.0.1/callback"
+     && I.validate_callback_redirect
+          ~redirect_uri:"http://127.0.0.1/callback"
+          ~callback_id:"abc" ~mode:I.Issuer_bound
+        = Ok ());
+   check "local onboarding selection matrix"
+     (let skills enabled =
+        [
+          { I.skill_name = "demo-plugin:other";
+            skill_path = Some "skills/other/SKILL.md";
+            skill_enabled = true };
+          { I.skill_name = "demo-plugin:setup";
+            skill_path = Some "skills/setup/SKILL.md";
+            skill_enabled = enabled };
+        ]
+      in
+      let selected explicit default skill_enabled path =
+        I.local_onboarding_skill ~explicit_enabled:explicit
+          ~default_enabled:default ~onboarding_path:path
+          (skills skill_enabled)
+        <> None
+      in
+      selected (Some true) None true (Some "skills/setup/SKILL.md")
+      && not
+           (selected (Some false) None true
+              (Some "skills/setup/SKILL.md"))
+      && not
+           (selected (Some true) None false
+              (Some "skills/setup/SKILL.md"))
+      && not (selected (Some true) None true None)
+      && not
+           (selected (Some true) None true
+              (Some "skills/missing/SKILL.md"))
+      && selected None None true (Some "skills/setup/SKILL.md")
+      && not
+           (selected None (Some false) true
+              (Some "skills/setup/SKILL.md"))
+      && selected (Some true) (Some false) true
+           (Some "skills/setup/SKILL.md"));
+   check "remote onboarding selection matrix"
+     (let skills enabled =
+        [
+          { I.skill_name = "other"; skill_path = None;
+            skill_enabled = true };
+          { I.skill_name = "setup"; skill_path = None;
+            skill_enabled = enabled };
+        ]
+      in
+      let selected detail skill_enabled available name default =
+        I.remote_onboarding_skill ~detail_enabled:detail
+          ~explicit_enabled:None ~default_enabled:default
+          ~availability_available:available ~onboarding_name:name
+          (skills skill_enabled)
+        <> None
+      in
+      selected true true true (Some "setup") None
+      && not (selected false true true (Some "setup") None)
+      && not (selected true false true (Some "setup") None)
+      && not (selected true true true None None)
+      && not (selected true true true (Some "missing") None)
+      && not (selected true true false (Some "setup") None)
+      && not (selected true true true (Some "setup") (Some false))
+      && I.remote_detail_local_parts ~installed:false = []
+      && I.remote_detail_local_parts ~installed:true
+         = [ "local_version"; "hooks" ]);
+   check "install error marketplace delegation"
+     (let module E =
+        Codex_appserver.Codex_appserver_plugin_request_processor
+        .Plugin_errors
+      in
+      (E.install_error ~is_invalid_request:false
+         ~variant:"Marketplace"
+         ~marketplace_variant:"PluginNotFound" ~message:"missing" ())
+        .Codex_appserver.Codex_rpc.code
+      = -32600
+      && (E.install_error ~is_invalid_request:false
+            ~variant:"Marketplace" ~marketplace_variant:"Io"
+            ~message:"disk" ())
+           .Codex_appserver.Codex_rpc.code
+         = -32603));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
