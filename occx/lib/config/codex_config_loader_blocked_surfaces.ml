@@ -848,6 +848,45 @@ let load_local_config_layers ~codex_home ~cwd ~system_config_path
           ]
       | None -> [])
   in
+  (* local.rs: discovery validates the same network declarations as
+     startup by composing the broker-projected requirements layers
+     (features.network_proxy / credential_masking, the
+     feature_requirements aliases, and the whole experimental_network
+     / network_proxy / permissions.network tables); a mixed or
+     reserved network declaration fails here with the canonical
+     composition error, before any project layer is returned. *)
+  let broker_requirements =
+    project_local_stack
+      {
+        layers = requirements_layers;
+        cloud_insertion_index =
+          (if system_requirements_toml <> None then 1 else 0);
+      }
+      [
+        [ "features"; "network_proxy" ];
+        [ "features"; "credential_masking" ];
+        [ "feature_requirements"; "network_proxy" ];
+        [ "feature_requirements"; "credential_masking" ];
+        [ "experimental_network" ];
+        [ "network_proxy" ];
+        [ "permissions"; "network" ];
+      ]
+  in
+  let* () =
+    match
+      Req.compose_requirements ~hostname:None
+        (List.map
+           (fun layer ->
+             {
+               Req.source = layer.source;
+               contents = T.to_string layer.toml;
+               base_dir = Some layer.base_dir;
+             })
+           broker_requirements.layers)
+    with
+    | Ok _ -> Ok ()
+    | Error e -> Error (Req.composition_error_to_string e)
+  in
   Ok
     {
       config = { layers = config_layers; cloud_insertion_index = 1 };

@@ -141,6 +141,30 @@ let () =
          "{ id = 'a', message = 'Notice', button_label = '  ' }";
          "{ id = 'a', message = 'First' }, { id = 'a', message = 'Second' }";
        ]
+    && (let repeat n =
+          String.concat "" (List.init n (fun _ -> "\xc3\xa9"))
+        in
+        (* upstream MAX_MESSAGE_CHARS=500 / MAX_LABEL_CHARS=100, counted
+           in chars (\xc3\xa9 is one char, two bytes) *)
+        invalid_contains
+          ("workspace_announcements = [{ id = 'a', message = '"
+          ^ repeat 501 ^ "' }]")
+          "workspace_announcements[0].message must be nonblank and at \
+           most 500 characters"
+        && invalid_contains
+             ("workspace_announcements = [{ id = 'a', message = 'Notice', \
+               title = '" ^ repeat 101 ^ "' }]")
+             "workspace_announcements[0].title must be nonblank and at \
+              most 100 characters"
+        && invalid_contains
+             ("workspace_announcements = [{ id = 'a', message = 'Notice', \
+               button_label = '" ^ repeat 101 ^ "' }]")
+             "workspace_announcements[0].button_label must be nonblank \
+              and at most 100 characters"
+        && valid
+             ("workspace_announcements = [{ id = 'a', message = '"
+             ^ repeat 500 ^ "', title = '" ^ repeat 100
+             ^ "', button_label = '" ^ repeat 100 ^ "' }]"))
     && valid
          "workspace_announcements = [{ id = 'a', message = 'Notice' }]");
   check "exact_requirement_for_config_path_matches_overlapping_paths"
@@ -1202,7 +1226,9 @@ let () =
              url = { match = 'regex', expression = '[' }\n")
      with
      | Error e ->
-         contains e "sample@test/broken_rule"
+         contains e
+           "invalid requirement for MCP server `sample@test/broken_rule` \
+            (set by <unspecified>):"
          && contains e "invalid regex `[`"
      | Ok () -> false);
 
@@ -1685,26 +1711,26 @@ let () =
              allowed_web_search_modes = ['cached']\n\
              enforce_residency = 'us'\n[features]\npersonality = true\n")
      in
-     List.for_all
-       (fun field ->
-         match Typed.field_of sourced field with
-         | Some (_, field_source) -> field_source = source
-         | None -> false)
-       [
-         "allowed_approval_policies"; "allowed_approvals_reviewers";
-         "allowed_sandbox_modes"; "allowed_web_search_modes";
-         "feature_requirements"; "enforce_residency";
-       ]
-     || List.for_all
-          (fun field ->
-            match Typed.field_of sourced field with
-            | Some (_, field_source) -> field_source = source
-            | None -> false)
-          [
-            "allowed_approval_policies"; "allowed_approvals_reviewers";
-            "allowed_sandbox_modes"; "allowed_web_search_modes";
-            "features"; "enforce_residency";
-          ]);
+     (* exact sourced fields: the [features] table is stored under
+        feature_requirements, every constrained field keeps the
+        legacy-MDM source (no alias fallback) *)
+     List.map
+       (fun (field, value, field_source) -> (field, value, field_source))
+       sourced
+     = [
+         ( "allowed_approval_policies",
+           T.Array [ T.String "on-request" ],
+           source );
+         ( "allowed_approvals_reviewers",
+           T.Array [ T.String "auto_review" ],
+           source );
+         ("allowed_sandbox_modes", T.Array [ T.String "read-only" ], source);
+         ("allowed_web_search_modes", T.Array [ T.String "cached" ], source);
+         ("enforce_residency", T.String "us", source);
+         ( "feature_requirements",
+           T.Table [ ("personality", T.Boolean true) ],
+           source );
+       ]);
 
   check "merge_unset_fields_does_not_overwrite_existing_hooks"
     (let hooks_src dir =
@@ -3691,10 +3717,10 @@ let () =
         = Some (T.String "gateway"));
   check "mdm_gateway_combines_its_providers_with_only_the_effective_server_list"
     (let baseline =
-       layer "base" "allowed_model_providers = ['removed']\n"
+       named_layer "base" "Baseline" "allowed_model_providers = ['removed']\n"
      in
      let cloud =
-       layer "remote"
+       named_layer "remote" "Policy"
          "allowed_model_providers = ['shared', 'gateway', 'openai']\n"
      in
      let mdm =
@@ -3702,15 +3728,35 @@ let () =
          "allowed_model_providers = ['company', 'shared']\n\
           model_provider = 'gateway'\n"
      in
-     composed_get [ "allowed_model_providers" ] [ baseline; cloud; mdm ]
-     = Some
-         (T.Array
-            [
-              T.String "gateway";
-              T.String "company";
-              T.String "shared";
-              T.String "openai";
-            ]));
+     match compose [ baseline; cloud; mdm ] with
+     | Ok (Some req) ->
+         T.get_path [ "allowed_model_providers" ] req.Req.raw
+         = Some
+             (T.Array
+                [
+                  T.String "gateway";
+                  T.String "company";
+                  T.String "shared";
+                  T.String "openai";
+                ])
+         (* upstream source = composite([mdm, cloud]): only the
+            effective server list extends MDM, the baseline list that
+            the server replaced contributes nothing *)
+         && Req.field_source req "allowed_model_providers"
+            = Req.Composite
+                [
+                  Req.Mdm_managed_preferences
+                    {
+                      domain = "com.openai.codex";
+                      key = "requirements_toml_base64";
+                    };
+                  Req.Enterprise_managed { id = "remote"; name = "Policy" };
+                ]
+         (* into_toml allows_model_provider: the gateway pin admits
+            gateway and rejects openai despite the allowlist *)
+         && T.get_path [ "model_provider" ] req.Req.raw
+            = Some (T.String "gateway")
+     | _ -> false);
   check "gateway_keeps_provider_auth_out_of_config_server_oauth"
     (List.for_all
        (fun (opt_in, requires_openai_auth) ->
@@ -3888,8 +3934,13 @@ let () =
             (match view (T.to_string req.Req.raw) with
             | Some v ->
                 v.Typed.approval_default = "never"
+                (* can_set approval: exactly never/on-request *)
+                && v.Typed.approval_allowed = Some [ "never"; "on-request" ]
                 && v.Typed.web_search_default = "cached"
-                && List.mem "disabled" v.Typed.web_search_allowed
+                (* can_set web search: cached + always-allowed disabled,
+                   live rejected *)
+                && v.Typed.web_search_allowed = [ "disabled"; "cached" ]
+                && v.Typed.enforce_residency = Some "us"
             | None -> false)
         | None -> false)
     | Error _ -> false);

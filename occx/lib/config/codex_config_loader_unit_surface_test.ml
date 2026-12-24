@@ -229,8 +229,7 @@ let () =
          ]
      with
      | Error e ->
-         contains e
-           "cannot mix `filters` with legacy `exclude` or `include_only`"
+         e = "cannot mix `filters` with legacy `exclude` or `include_only`"
      | Ok () -> false);
   check "disabled_layers_do_not_validate_shell_environment_policy"
     (let contents =
@@ -428,7 +427,18 @@ let () =
          &&
          match (result, project_layers_of result) with
          | Ok loaded, [ layer ] ->
-             layer.LS.disabled_reason <> None
+             (* exact disabled_reason wording: with no root marker the
+                project root is the cwd, so neither arm finds a saved
+                decision for the parent entry and both take the
+                unknown-trust wording keyed by the cwd
+                (disabled_reason_for_decision) *)
+             layer.LS.disabled_reason
+             = Some
+                 (Printf.sprintf
+                    "To load project-local config, hooks, and exec \
+                     policies, add %s/child as a trusted project in \
+                     %s/config.toml."
+                    repo home)
              && T.get "model" layer.LS.config = Some (T.String "child")
              && T.get "profile" layer.LS.config = None
              && loaded.Loader.warnings = []
@@ -1199,9 +1209,21 @@ let () =
              let repo = make_tmp () in
              write_file (home ^ "/requirements.toml")
                ("[" ^ table ^ "]\n[permissions.network]\n" ^ nested ^ "\n");
-             match load_in home ~cwd:repo () with
-             | Error e -> contains e message
-             | Ok _ -> false)
+             (* upstream: executor-local discovery and canonical startup
+                reject with the identical error string *)
+             let module Blocked =
+               Codex_config.Codex_config_loader_blocked_surfaces
+             in
+             match
+               ( Blocked.load_local_config_layers ~codex_home:home ~cwd:repo
+                   ~system_config_path:(home ^ "/system.toml")
+                   ~system_requirements_path:(home ^ "/requirements.toml")
+                   ~managed_config_path:(home ^ "/managed_config.toml"),
+                 load_in home ~cwd:repo () )
+             with
+             | Error local, Error canonical ->
+                 local = canonical && contains local message
+             | _ -> false)
            [
              ("http_port = 8090", "same network policy");
              ("enabled = false", "same network policy");

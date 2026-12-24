@@ -310,6 +310,99 @@ let default_provider =
     raw = T.Table [];
   }
 
+(* ModelProviderInfo Debug (derived): RedactedString fields
+   (model_catalog_url, usage_url, experimental_bearer_token,
+   query_params/http_headers values, auth/aws args) render as the
+   literal <redacted> marker, never the secret. *)
+let provider_debug (p : model_provider_info) =
+  let opt_str = function None -> "None" | Some v -> Printf.sprintf "Some(%S)" v in
+  let opt_redacted = function
+    | None -> "None"
+    | Some _ -> "Some(<redacted>)"
+  in
+  let opt_i64 = function
+    | None -> "None"
+    | Some v -> Printf.sprintf "Some(%Ld)" v
+  in
+  let map_redacted = function
+    | None -> "None"
+    | Some entries ->
+        Printf.sprintf "Some({%s})"
+          (String.concat ", "
+             (List.map
+                (fun (k, _) -> Printf.sprintf "%S: <redacted>" k)
+                (List.sort compare entries)))
+  in
+  let map_plain = function
+    | None -> "None"
+    | Some entries ->
+        Printf.sprintf "Some({%s})"
+          (String.concat ", "
+             (List.map
+                (fun (k, v) -> Printf.sprintf "%S: %S" k v)
+                (List.sort compare entries)))
+  in
+  let auth_debug = function
+    | None -> "None"
+    | Some (a : model_provider_auth_info) ->
+        Printf.sprintf
+          "Some(ModelProviderAuthInfo { command: %S, args: [%s], \
+           timeout_ms: %Ld, refresh_interval_ms: %Ld, cwd: %s })"
+          a.command
+          (String.concat ", " (List.map (fun _ -> "<redacted>") a.args))
+          a.timeout_ms a.refresh_interval_ms (opt_str a.cwd)
+  in
+  let aws_debug = function
+    | None -> "None"
+    | Some (a : model_provider_aws_auth_info) ->
+        Printf.sprintf
+          "Some(ModelProviderAwsAuthInfo { profile: %s, region: %s, \
+           credential_export: %s, auth_refresh: %s })"
+          (opt_str a.profile) (opt_str a.region)
+          (match a.credential_export with
+          | None -> "None"
+          | Some c -> "Some(" ^ credential_export_debug c ^ ")")
+          (match a.auth_refresh with
+          | None -> "None"
+          | Some r ->
+              Printf.sprintf
+                "Some(AwsAuthRefreshConfig { command: %S, args: [%s], \
+                 timeout_ms: %Ld })"
+                r.command
+                (String.concat ", "
+                   (List.map (fun _ -> "<redacted>") r.args))
+                r.timeout_ms)
+  in
+  Printf.sprintf
+    "ModelProviderInfo { name: %S, base_url: %s, model_catalog_url: %s, \
+     usage_url: %s, env_key: %s, env_key_instructions: %s, \
+     experimental_bearer_token: %s, auth: %s, gateway_oauth: %s, aws: %s, \
+     project_id: %s, location: %s, credential_file: %s, wire_api: %s, \
+     capabilities: %s, query_params: %s, http_headers: %s, \
+     env_http_headers: %s, request_max_retries: %s, stream_max_retries: %s, \
+     stream_idle_timeout_ms: %s, websocket_connect_timeout_ms: %s, \
+     requires_openai_auth: %b, supports_websockets: %b, \
+     supports_standalone_web_search: %b }"
+    p.name (opt_str p.base_url) (opt_redacted p.model_catalog_url)
+    (opt_redacted p.usage_url) (opt_str p.env_key)
+    (opt_str p.env_key_instructions)
+    (opt_redacted p.experimental_bearer_token)
+    (auth_debug p.auth)
+    (match p.gateway_oauth with None -> "None" | Some _ -> "Some(<redacted>)")
+    (aws_debug p.aws) (opt_str p.project_id) (opt_str p.location)
+    (opt_str p.credential_file)
+    (match p.wire_api with Responses -> "Responses")
+    (match p.capabilities with
+    | None -> "None"
+    | Some _ -> "Some(ModelProviderCapabilities { .. })")
+    (map_redacted p.query_params) (map_redacted p.http_headers)
+    (map_plain p.env_http_headers)
+    (opt_i64 p.request_max_retries) (opt_i64 p.stream_max_retries)
+    (opt_i64 p.stream_idle_timeout_ms)
+    (opt_i64 p.websocket_connect_timeout_ms)
+    p.requires_openai_auth p.supports_websockets
+    p.supports_standalone_web_search
+
 (* field names in declaration order (deny_unknown_fields) *)
 let model_provider_field_names =
   [

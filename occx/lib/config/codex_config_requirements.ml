@@ -4357,7 +4357,69 @@ let compose_requirements ?(bootstrap = false) ?resolution
                                                (layer.source, v)))
                                       layers
                                   in
+                                  let mdm_gateway_allowlist_source =
+                                    (* extend_mdm_allowlist (gateway.rs):
+                                       when MDM enrolls a gateway, only
+                                       the effective (highest) enterprise
+                                       server list may extend the MDM
+                                       allowlist; if it adds providers,
+                                       the field source becomes
+                                       composite([mdm, server]). *)
+                                    if field <> "allowed_model_providers"
+                                    then None
+                                    else
+                                      let ids_of = function
+                                        | T.Array xs ->
+                                            List.filter_map
+                                              (function
+                                                | T.String id -> Some id
+                                                | _ -> None)
+                                              xs
+                                        | _ -> []
+                                      in
+                                      let gateway_enrolled =
+                                        match gateway_source with
+                                        | Some
+                                            (Mdm_managed_preferences _) ->
+                                            true
+                                        | _ -> false
+                                      in
+                                      match List.rev matching with
+                                      | ( (Mdm_managed_preferences _ as
+                                           mdm_source),
+                                          winning_value )
+                                        :: _
+                                        when gateway_enrolled -> (
+                                          let winning_ids =
+                                            ids_of winning_value
+                                          in
+                                          match
+                                            List.find_opt
+                                              (fun (source, _) ->
+                                                match source with
+                                                | Enterprise_managed _ ->
+                                                    true
+                                                | _ -> false)
+                                              (List.rev matching)
+                                          with
+                                          | Some (server_source, server_value)
+                                            when List.exists
+                                                   (fun id ->
+                                                     not
+                                                       (List.mem id
+                                                          winning_ids))
+                                                   (ids_of server_value) ->
+                                              Some
+                                                (composite_source
+                                                   [ mdm_source;
+                                                     server_source ])
+                                          | _ -> None)
+                                      | _ -> None
+                                  in
                                   let source =
+                                    match mdm_gateway_allowlist_source with
+                                    | Some source -> source
+                                    | None ->
                                     if field = "auto_review" then
                                       (* AutoReviewModelsMergeState
                                          (models.rs): the source

@@ -950,14 +950,19 @@ let () =
           \"https://gateway.example/v1\"\nmodel_catalog_url = \
           \"https://gateway.example/codex/catalog?token=catalog-secret\""
      in
-     same_provider p
-       {
-         P.default_provider with
-         name = "Gateway";
-         base_url = Some "https://gateway.example/v1";
-         model_catalog_url =
-           Some "https://gateway.example/codex/catalog?token=catalog-secret";
-       }
+     (* upstream: format!("{provider:?}") must not contain the secret *)
+     not (contains (P.provider_debug p) "catalog-secret")
+     && contains (P.provider_debug p) "model_catalog_url: Some(<redacted>)"
+     && contains (P.provider_debug p)
+          "base_url: Some(\"https://gateway.example/v1\")"
+     && same_provider p
+          {
+            P.default_provider with
+            name = "Gateway";
+            base_url = Some "https://gateway.example/v1";
+            model_catalog_url =
+              Some "https://gateway.example/codex/catalog?token=catalog-secret";
+          }
      && (P.to_api_provider p (Some P.Auth_api_key)).P.api_base_url
         = "https://gateway.example/v1");
   check "builtin_openai_catalog_override_preserves_inference_and_identity"

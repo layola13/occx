@@ -3289,7 +3289,14 @@ let mcp_server_to_toml_value server =
                 env_vars));
       add_opt "cwd" (Option.map (fun s -> T.String s) cwd)
   | Streamable_http
-      { url; bearer_token_env_var; http_headers; env_http_headers; _ } ->
+      {
+        url;
+        bearer_token_env_var;
+        http_headers;
+        env_http_headers;
+        http_headers_helper;
+        http_headers_helper_env_vars;
+      } ->
       add "url" (T.String url);
       add_opt "bearer_token_env_var"
         (Option.map (fun s -> T.String s) bearer_token_env_var);
@@ -3297,7 +3304,16 @@ let mcp_server_to_toml_value server =
         T.Table (List.map (fun (k, v) -> (k, T.String v)) entries)
       in
       add_opt "http_headers" (Option.map header_table http_headers);
-      add_opt "env_http_headers" (Option.map header_table env_http_headers));
+      add_opt "env_http_headers" (Option.map header_table env_http_headers);
+      add_opt "http_headers_helper"
+        (Option.map
+           (fun (helper : mcp_http_headers_helper) ->
+             T.String helper.command)
+           http_headers_helper);
+      add_opt "http_headers_helper_env_vars"
+        (Option.map
+           (fun xs -> T.Array (List.map (fun s -> T.String s) xs))
+           http_headers_helper_env_vars));
   if not server.enabled then add "enabled" (T.Boolean false);
   if server.required then add "required" (T.Boolean true);
   if server.supports_parallel_tool_calls then

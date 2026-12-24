@@ -105,6 +105,16 @@ let () =
      && not (decode_ok "[skills]\nmax_context_tokens = 0\n"));
   check "tools_web_search_true_deserializes_to_none"
     (decode_ok "[tools]\nweb_search = true\n"
+    && Ty.tools_toml_of_raw (parse "[tools]\nweb_search = true\n")
+       = Ok
+           {
+             Ty.web_search = None;
+             experimental_request_user_input = None;
+             update_plan = None;
+             image_generation_storage = None;
+             history = None;
+             notes = None;
+           }
     && Ty.tools_web_search_config (parse "[tools]\nweb_search = true\n")
        = Ok None
     && Ty.tools_web_search_config
@@ -1392,11 +1402,14 @@ let () =
      | Error _ -> false);
   check "deserialize_stdio_command_server_config_with_env_vars"
     (match mcp_result "command = \"echo\"\nenv_vars = [\"FOO\", \"BAR\"]\n" with
-     | Ok cfg -> (
-         match stdio_of cfg with
-         | Some (_, _, _, env_vars, _) ->
-             List.map Mcp.env_var_name env_vars = [ "FOO"; "BAR" ]
-         | None -> false)
+     | Ok cfg ->
+         stdio_of cfg
+         = Some
+             ( "echo",
+               [],
+               None,
+               [ Mcp.Env_name "FOO"; Mcp.Env_name "BAR" ],
+               None )
      | Error _ -> false);
   check "deserialize_stdio_command_server_config_with_env_var_sources"
     (match
@@ -1459,10 +1472,15 @@ let () =
          "url = \"https://example.com/mcp\"\n\
           bearer_token_env_var = \"GITHUB_TOKEN\"\n"
      with
-     | Ok cfg -> (
-         match http_of cfg with
-         | Some (_, Some "GITHUB_TOKEN", None, None, None, None) -> true
-         | _ -> false)
+     | Ok cfg ->
+         http_of cfg
+         = Some
+             ( "https://example.com/mcp",
+               Some "GITHUB_TOKEN",
+               None,
+               None,
+               None,
+               None )
      | Error _ -> false);
   check "deserialize_streamable_http_server_config_with_headers"
     (match
@@ -1476,13 +1494,21 @@ let () =
      | Ok cfg -> (
          match http_of cfg with
          | Some
-             ( _,
+             ( "https://example.com/mcp",
                None,
                Some [ ("X-Foo", "bar") ],
                Some [ ("X-Token", "TOKEN_ENV") ],
                Some helper,
                Some [ "HTTPS_PROXY" ] ) ->
              helper.Mcp.command = "auth-cli headers"
+             (* upstream also round-trips transport through JSON and the
+                whole config through TOML serialization *)
+             && (match
+                   Mcp.decode_mcp_server "s"
+                     (Mcp.mcp_server_to_toml_value cfg)
+                 with
+                | Ok again -> http_of again = http_of cfg
+                | Error _ -> false)
          | _ -> false)
      | Error _ -> false);
   check "rejects_http_headers_helper_outside_local_http_servers"
@@ -1715,14 +1741,11 @@ let () =
          | Error _ -> false)
      | Error _ -> false);
   check "deserialize_rejects_command_and_url"
-    (match
-       mcp_result "command = \"echo\"\nurl = \"https://example.com\"\n"
-     with
-    | Error e -> contains e "url"
-    | Ok _ -> false);
+    (mcp_result "command = \"echo\"\nurl = \"https://example.com\"\n"
+     = Error "url is not supported for stdio");
   check "deserialize_rejects_env_for_http_transport"
-    (not
-       (mcp_ok "url = \"https://example.com\"\nenv = { \"FOO\" = \"BAR\" }\n"));
+    (mcp_result "url = \"https://example.com\"\nenv = { \"FOO\" = \"BAR\" }\n"
+     = Error "env is not supported for streamable_http");
   check "deserialize_rejects_headers_for_stdio"
     (not
        (mcp_ok
@@ -2116,9 +2139,13 @@ let () =
      match load_in home () with
      | Ok loaded ->
          loaded.L.requirements = None
-         && T.get "hooks" loaded.L.effective <> None
-         && T.get_path [ "hooks"; "allow_managed_hooks_only" ] loaded.L.effective
-            = Some (T.Boolean true)
+         && T.get "hooks" loaded.L.effective
+            = Some
+                (parse
+                   "allow_managed_hooks_only = true\n[[PreToolUse]]\n\
+                    matcher = \"^Bash$\"\n[[PreToolUse.hooks]]\n\
+                    type = \"command\"\n\
+                    command = \"python3 /tmp/user-hook.py\"\n")
          &&
          (match
             List.find_opt
@@ -2126,7 +2153,9 @@ let () =
                 match layer.LS.name with LS.User _ -> true | _ -> false)
               loaded.L.layers
           with
-          | Some layer -> T.get "hooks" layer.LS.config <> None
+          | Some layer ->
+              T.get "hooks" layer.LS.config
+              = T.get "hooks" loaded.L.effective
           | None -> false)
      | Error _ -> false);
   check "packaged_status_line_provider_is_ignored_but_strictly_validated"
@@ -2139,8 +2168,12 @@ let () =
      &&
      match load_in home ~packaged ~strict:true () with
      | Error e ->
-         contains e packaged && contains e "status_line_provider"
-         && (contains e "line 2" || contains e ":2" || contains e "2:")
+         (* upstream diagnostic: (path, range.start.line) = (path, 2) *)
+         e
+         = packaged
+           ^ ":2:24: invalid type: integer `42`, expected enum \
+              StatusLineSelection\n  |\n2 | status_line_provider = 42\n\
+              \  |                        ^^"
      | Ok _ -> false);
   check "packaged_defaults_have_lower_precedence_than_existing_config_layers"
     (let home = make_tmp () in
@@ -2226,6 +2259,11 @@ let () =
      let workspace = make_tmp () in
      Unix.mkdir (workspace ^ "/.git") 0o755;
      Unix.mkdir (workspace ^ "/.codex") 0o755;
+     (* upstream trusts the workspace first, so only
+        ignore_project_config can explain the missing layer *)
+     write_file (home ^ "/config.toml")
+       (Printf.sprintf "[projects.'%s']\ntrust_level = 'trusted'\n"
+          workspace);
      write_file (workspace ^ "/.codex/config.toml")
        "model = \"from-project\"\ninvalid = [";
      let result =

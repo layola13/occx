@@ -681,8 +681,12 @@ let () =
              ~reject_credentials:(fun () -> true))
      && C.config_server_identity ~authorization_id:(Some "grant-2")
           ~cache_namespace:"ns"
-        <> C.config_server_identity ~authorization_id:(Some "grant-1")
-             ~cache_namespace:"ns"
+        = (Some "grant-2", Some "ns")
+     && C.config_server_identity ~authorization_id:(Some "grant-1")
+          ~cache_namespace:"ns"
+        = (Some "grant-1", Some "ns")
+     && C.config_server_identity ~authorization_id:None ~cache_namespace:"ns"
+        = (Some "anonymous", Some "ns")
      && C.login_if_missing ~has_manager:true
           ~start_login_if_missing:(fun () -> None)
           ~login:(fun _ _ -> Error "unexpected")
@@ -929,10 +933,14 @@ let () =
      let service, requests, _, _, _ = eligible_service home [ Ok invalid ] in
      (match C.service_load_startup service with
       | Error e ->
-          e.C.code = C.Invalid_bundle
-          && contains e.C.message "invalid cloud config bundle"
-          && not (contains e.C.message "secret")
-          && not (contains e.C.message "secret-token")
+          (* exact error record: Debug/Display carry no secret either *)
+          e
+          = {
+              C.code = C.Invalid_bundle;
+              message = "invalid cloud config bundle: invalid TOML";
+              status_code = None;
+              login_required = false;
+            }
       | Ok _ -> false)
      && !requests = 1 && not (cache_file_exists home));
   check "invalid_requirements_do_not_replace_cached_bundle"

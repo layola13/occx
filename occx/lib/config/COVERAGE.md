@@ -5754,3 +5754,73 @@ timing stay with their owning tracks (decision semantics pinned
 through injected surfaces); root consumption of some surfaces
 stays cli/root; loader provider-existence validation timing
 registered above.
+
+## Completeness deepening round 13 (2026-12-24)
+
+Registry recheck against upstream 52baeae (scripted): every upstream
+#[test]/#[tokio::test]/test_case fn in config + cloud-config +
+model-provider-info + config-schema matched by name in pins
+(640 registrations: upstream 147, requirements 160, loader 92,
+misc 135, cloud 59, model-provider 47); remaining unregistered 0,
+blocked 0, duplicate check names 0.  Leak check beyond tests:
+every upstream pub fn/struct/enum/trait/const/type, every pub
+struct field, and every serde rename in the four crates is present
+in the inventory or occx config sources; no missing-registration
+surface found, no new file needed.
+
+28 shallow pins deepened to upstream assertion semantics:
+requirements 5 (workspace-announcement 501/101-char rejections with
+exact messages plus 500/100-char boundary acceptance, counted in
+chars; constrained-fields exact sourced field list with the
+features->feature_requirements alias pinned and the || fallback
+removed; MDM gateway allowlist composite([mdm, cloud]) source with
+upstream layer names; load-requirements exact can_set allowlists
+for approval and web search incl. live rejection; plugin MCP regex
+exact server/source prefix), misc 9 (keymap whole-keymap equality
+for chord/alternative/minus/activity-focus pins; constrained
+can_set/set exact ConstraintError records and probe-without-setting;
+forced workspace comma rejection with the upstream UUID pair;
+plugin write/clear exact value + serialized form), upstream 8
+(tools web_search=true whole ToolsToml; MCP env_vars/env-var/headers
+full transport tuples plus TOML serialize round-trip; command+url
+and env-for-http exact error strings; hooks whole-table equality;
+packaged status_line_provider exact diagnostic path:2:24 + snippet;
+ignore-project with the workspace trusted first, as upstream),
+loader 3 (disabled_reason exact unknown-trust wording keyed by cwd;
+project-discovery local-vs-canonical identical error strings;
+shell-policy exact error), cloud 2 (invalid-bundle exact error
+record with no secret; config-server identity exact tuples incl.
+anonymous default), model-provider 1 (catalog URL Debug redaction).
+
+Production fixes from the deepened pins:
+- MDM gateway allowlist field source is composite([mdm, server])
+  when the effective enterprise server list extends the MDM list
+  (extend_mdm_allowlist); it was attributed to MDM alone.
+- Executor-local load (load_local_config_layers) now composes the
+  broker-projected requirements (features/feature_requirements
+  network_proxy + credential_masking, experimental_network,
+  network_proxy, permissions.network) and rejects mixed/reserved
+  network declarations with the canonical composition error,
+  matching startup; it previously returned them unvalidated.
+- MCP server TOML serialization keeps http_headers_helper and
+  http_headers_helper_env_vars; both were silently dropped, so a
+  serialize/reparse round-trip lost the helper.
+- provider_debug transcribed (derived Debug): RedactedString
+  fields (model_catalog_url, usage_url, experimental_bearer_token,
+  query_params/http_headers values, auth/aws args) render as
+  <redacted>, never the secret.
+
+ococ overlap registration (registration only, no linking): topic
+overlaps exist in ococ lib/config*.ml and lib/mcp.ml, but none of
+the deepened surfaces (MDM gateway allowlist sourcing, local
+broker-requirements composition, MCP helper serialization,
+provider Debug redaction) has a verified ococ counterpart to reuse.
+
+Build + tests green (TMPDIR in workspace, dune build -j 2,
+separate build dir): config_test 241, upstream 147 (146 consistent
+/ 1 drift / 0 blocked), requirements 160/160, loader 92/92, misc
+135/135, cloud 59/59, model-provider 47/47.  Remaining: 0
+unregistered, 0 blocked.  Long tail, honestly: async transport /
+OAuth session manager / production-loader timing stay with their
+owning tracks (decision semantics pinned through injected
+surfaces); root consumption of some surfaces stays cli/root.

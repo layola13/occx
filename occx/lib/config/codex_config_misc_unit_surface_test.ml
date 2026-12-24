@@ -1874,19 +1874,18 @@ let () =
             = Some (Tui.Many []))
        [ ("pager", "find"); ("global", "find_transcript") ]);
   check "activity_focus_accepts_custom_chords_and_can_be_disabled"
-    (keymap_binding "[global]\nfocus_activity = 'ctrl-x t'\n" "global"
-       "focus_activity"
-     = Some (Tui.One "ctrl-x t")
-    && keymap_binding "[global]\nfocus_activity = []\n" "global"
-         "focus_activity"
-       = Some (Tui.Many []));
+    ((* whole-keymap equality: only global.focus_activity is set, no
+        unknown contexts/actions, every other context default *)
+     Tui.decode_keymap (parse "[global]\nfocus_activity = 'ctrl-x t'\n")
+     = Ok ([ ("global", [ ("focus_activity", Tui.One "ctrl-x t") ]) ], [])
+     && Tui.decode_keymap (parse "[global]\nfocus_activity = []\n")
+        = Ok ([ ("global", [ ("focus_activity", Tui.Many []) ]) ], []));
   check "minus_bindings_under_global_context_are_accepted"
     (List.for_all
        (fun spec ->
-         keymap_binding
-           (Printf.sprintf "[global]\nopen_transcript = '%s'\n" spec)
-           "global" "open_transcript"
-         = Some (Tui.One spec))
+         Tui.decode_keymap
+           (parse (Printf.sprintf "[global]\nopen_transcript = '%s'\n" spec))
+         = Ok ([ ("global", [ ("open_transcript", Tui.One spec) ]) ], []))
        [ "minus"; "alt-minus" ]);
   check "function_keys_through_f24_are_accepted"
     (Tui.normalize_keybinding_spec "F13" = Ok "f13"
@@ -1905,14 +1904,23 @@ let () =
      = Ok "ctrl-x alt-enter");
 
   check "deserializes_a_two_stroke_global_key_chord"
-    (keymap_binding "[global]\nopen_transcript = 'ctrl-x ctrl-t'\n" "global"
-       "open_transcript"
-     = Some (Tui.One "ctrl-x ctrl-t"));
+    (Tui.decode_keymap
+       (parse "[global]\nopen_transcript = 'ctrl-x ctrl-t'\n")
+     = Ok
+         ( [ ("global", [ ("open_transcript", Tui.One "ctrl-x ctrl-t") ]) ],
+           [] ));
   check "keeps_single_keys_and_chords_as_alternative_bindings"
-    (keymap_binding
-       "[global]\nopen_transcript = ['ctrl-t', 'ctrl-x ctrl-t']\n" "global"
-       "open_transcript"
-     = Some (Tui.Many [ "ctrl-t"; "ctrl-x ctrl-t" ]));
+    (Tui.decode_keymap
+       (parse "[global]\nopen_transcript = ['ctrl-t', 'ctrl-x ctrl-t']\n")
+     = Ok
+         ( [
+             ( "global",
+               [
+                 ( "open_transcript",
+                   Tui.Many [ "ctrl-t"; "ctrl-x ctrl-t" ] );
+               ] );
+           ],
+           [] ));
   check "rejects_chords_longer_than_two_strokes"
     (match Tui.normalize_keybinding_spec "ctrl-x ctrl-s ctrl-t" with
      | Error e -> contains e "at most 2 strokes"
@@ -2042,7 +2050,15 @@ let () =
                   }))
      with
     | Ok c ->
-        Result.is_error (Req.constrained_set c (-5))
+        Req.constrained_set c (-5)
+        = Error
+            (Req.Invalid_value
+               {
+                 field_name = "<unknown>";
+                 candidate = "-5";
+                 allowed = "positive values";
+                 requirement_source = Req.Unknown;
+               })
         && Req.constrained_get c = 1
     | Error _ -> false);
   check "constrained_can_set_allows_probe_without_setting"
@@ -2060,7 +2076,19 @@ let () =
                   }))
      with
     | Ok c ->
-        Result.is_error (Req.constrained_can_set c (-1))
+        (* probe accepts without setting, rejects with the exact
+           upstream ConstraintError, value unchanged either way *)
+        Req.constrained_can_set c 2 = Ok ()
+        && Req.constrained_get c = 1
+        && Req.constrained_can_set c (-1)
+           = Error
+               (Req.Invalid_value
+                  {
+                    field_name = "<unknown>";
+                    candidate = "-1";
+                    allowed = "positive values";
+                    requirement_source = Req.Unknown;
+                  })
         && Req.constrained_get c = 1
     | Error _ -> false);
   check "os_host_name_matches_normalized_kernel_hostname"
@@ -2133,7 +2161,9 @@ let () =
   check "forced_chatgpt_workspace_id_rejects_comma_separated_string"
     (match
        Surface.forced_chatgpt_workspaces
-         (parse "forced_chatgpt_workspace_id = 'ws-1,ws-2'\n")
+         (parse
+            "forced_chatgpt_workspace_id = \
+             '123e4567-e89b-42d3-a456-426614174000,123e4567-e89b-42d3-a456-426614174001'\n")
      with
     | Error e ->
         contains e "TOML list of strings"
@@ -3025,8 +3055,11 @@ let () =
        ~platform:Ty.Windows ~windows_sandbox_disabled:true
      = Perm.Profile_read_only);
   check "set_user_plugin_enabled_writes_plugin_entry"
-    (Surface.set_user_plugin_enabled (parse "") "demo@market" true
-     = parse "[plugins.'demo@market']\nenabled = true\n");
+    (let written = Surface.set_user_plugin_enabled (parse "") "demo@market" true in
+     written = parse "[plugins.'demo@market']\nenabled = true\n"
+     && parse (T.to_string written) = written
+     && contains (T.to_string written) "[plugins.\"demo@market\"]"
+     && contains (T.to_string written) "enabled = true");
 
   check "set_user_plugin_enabled_preserves_existing_plugin_fields"
     (Surface.set_user_plugin_enabled
@@ -3035,10 +3068,13 @@ let () =
      = parse "[plugins.'demo@market']\nenabled = true\nsource = '/tmp/plugin'\n");
 
   check "clear_user_plugin_removes_empty_plugins_table"
-    (Surface.clear_user_plugin
-       (parse "[plugins.'demo@market']\nenabled = true\n")
-       "demo@market"
-     = T.Table []);
+    (let cleared =
+       Surface.clear_user_plugin
+         (parse "[plugins.'demo@market']\nenabled = true\n")
+         "demo@market"
+     in
+     (* upstream asserts the file contents are exactly "" *)
+     cleared = T.Table [] && T.to_string cleared = "");
   check "clear_user_plugin_missing_entry_does_not_create_config"
     (Surface.clear_user_plugin (parse "") "demo@market" = parse ""
     && T.get "plugins"
