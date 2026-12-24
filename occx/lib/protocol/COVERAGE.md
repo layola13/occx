@@ -4664,6 +4664,106 @@ entries, thread_list/find filesystem entries, generate
 default entries, host fact entries, image loader
 entries, model/list (already wired).
 
+## Differential fix round 10 (T2 protocol, pass 11 acceptance)
+
+Pass 11 probes (occx binary from the parallel cli track
+build at fc540bd5 + in-progress fix10 edits, main relink
+in this line's build dir failed under parallel-track
+contention with truncated link errors in other tracks'
+libraries; protocol selfcheck rebuilt and rerun after
+every edit; isolated CODEX_HOME under
+~/.cache/pass11-protocol, mock SSE oracle 18801 / occx
+18802, dummy env key): exec request input 4 = oracle 4
+(message ids still absent), tools 6 vs 9
+(request_user_input absent; goals namespace = source
+shape, drift #344), client_metadata = oracle key set +
+originator (drift #343); rollout 10 vs oracle 14
+(initial developer/user-context items, world_state,
+thread_settings_applied still missing; session_meta
+base_instructions null #350, task_started trigger null /
+model_context_window null #351); threads row
+title/preview/thread_source user, model null, approval
+on-request vs oracle never/gpt-mock, history.jsonl still
+written (#345); thread_history 1 turn / 2 items =
+oracle; thread/list data [] + readStates {} vs oracle
+1 row with readStates (appserver consumption);
+model/list 12 picker / 15 includeHidden vs oracle 8/11
+(catalog drift), single default; config/read 109 keys,
+origins 6 = oracle origins (oracle 106 keys,
+source-newer); generate-ts 810/1059 (was 805/1054,
+appserver in-progress), generate-json-schema 333/498,
+generate-internal-json-schema exits 1 (#348); login
+status Not logged in exit 1 = oracle.
+
+Fixes (protocol lib only):
+- Deep-scan new finding #354: project-roots glob prefix
+  was ":project_roots/" (auxiliary types) and
+  ":workspace_roots/" (census audit) vs source
+  "codex-project-roots://" -- upstream deny globs never
+  materialized or intersected. Fixed verbatim. The
+  sandbox track carries its own materialize copy with
+  the stale spelling; registered for that line, not
+  edited here.
+- Materialize exact: new codex_permissions_
+  materialization module (split to keep auxiliary types
+  under 2000 lines) with try-materialize decision core
+  (glob-prefix arm, home-relative deny clear-all under
+  root convention, scoped-path rejection of absolute/
+  traversal/dot/windows-colon subpaths, glob-directory
+  validation, deny-root fallback for non-write,
+  clear-all for unresolvable write); enforcement
+  with-materialized now clears on failure as upstream;
+  census JSON form delegates to the typed policy
+  (clear-all shape was {"type":"restricted"} vs the
+  canonical {"kind":"restricted"}).
+- Share-target/grants exact: glob-pattern equality,
+  inherited-metadata never shares, slash-tmp fold,
+  convention gate (env:// infers none), grants_root_
+  write host arm (MXC drive note).
+- Gitdir pointer absolutize in the probe form
+  (../ segments and ~/ expansion; host form already
+  exact via from_absolute_path).
+- Error Debug: derived rendering exact for unit,
+  string-tuple, message-struct and simple nested
+  records; foreign-error payloads remain modelled.
+- Supply: new codex_request_input_assembly
+  stamp_request_input_ids_entry (msg_<uuidv7> on
+  id-less message items, order/ids preserved) for the
+  request-input id gap.
+- Audit flip: retained saved/source (#156) bodies
+  exact, upstream vectors in selfcheck.
+Selfcheck 127 checks pass (6 new: materialize exact,
+share-target/grants, gitdir absolutize, retained
+saved/source, error debug, request input ids).
+
+Pass 11 verdicts: 355 total (354 + 1 new finding
+#354); consistent 247 (was 245, flip #156 + new #354),
+version-drift 20, true-diff 78 (was 79, 1 flip out),
+blocked-live 10. Density drops: #156 35->0 (flip),
+#219/#158 20->8, #223 20->10, #155 18->8, #229/#230
+20->15, #233 20->12, #308/#309 35->25, #311 35->30,
+#4 30->25, #5 22->18, #2 14->10. Remaining true
+cluster: host-probe consumption (#298/#307/#310 35,
+#311 30, #308/#309 25), request tools consumption
+(#39/#42/#58 30, #4 25), zstd modelled bytes (#9 28),
+rollout initial/world/settings live inputs
+(#7/#350/#351), live notifications root wiring
+(#135/#149-151), generate consumption
+(#12-14/#335/#341/#346/#348), thread/list consumption
+(#8/#138), modelled-byte long tail (image pixel codec
+#241, zstd/IDNA/pydantic/chardet detector).
+
+Root supply pending flip (protocol entry ready, root/
+appserver/provider rebuild + wiring decides):
+stamp_request_input_ids_entry, initial_input_items_
+entry + section/environment supply, client_metadata_
+entry, world_state_item_entry, request_user_input tool
+spec, recorder_create ?base_instructions_text (#350),
+thread_settings_applied synthesis, live notification/
+projection entries, thread_list/find filesystem
+entries, generate default entries, host fact entries,
+image loader entries, model/list (already wired).
+
 ## ococ overlap candidates (registered only, no replacement)
 
 Per the staged instruction (differential convergence

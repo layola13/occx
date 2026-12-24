@@ -724,7 +724,7 @@ let for_approved_command ctx (policy : Models.file_system_sandbox_policy) =
             Models.Access_write ]
       |> fun p -> Extra.preserve_deny_read_restrictions_from p policy
     in
-    let approved = Extra.materialize_project_roots ctx approved in
+    let approved = Codex_permissions_materialization.materialize_project_roots ctx approved in
     let root =
       match infer_path_convention ctx.Extra.ctx_cwd with
       | Some Windows -> windows_file_system_root ctx.ctx_cwd
@@ -767,13 +767,15 @@ let for_approved_command ctx (policy : Models.file_system_sandbox_policy) =
    clears all grants to an empty restricted policy. *)
 let with_materialized_project_roots ctx
     (policy : Models.file_system_sandbox_policy) =
-  let materialized = Extra.materialize_project_roots ctx policy in
-  let additions =
-    List.filter
-      (fun entry -> not (List.mem entry policy.fs_entries))
-      materialized.fs_entries
-  in
-  { policy with Models.fs_entries = policy.fs_entries @ additions }
+  match Codex_permissions_materialization.try_materialize_project_roots ctx policy with
+  | None -> Models.fs_policy_restricted []
+  | Some materialized ->
+      let additions =
+        List.filter
+          (fun entry -> not (List.mem entry policy.fs_entries))
+          materialized.fs_entries
+      in
+      { policy with Models.fs_entries = policy.fs_entries @ additions }
 
 (* ============ deny_read_validator.rs ========================= *)
 

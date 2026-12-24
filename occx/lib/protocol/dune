@@ -20,6 +20,7 @@
   codex_state_migrations
   codex_state_db
   codex_protocol_auxiliary_types
+  codex_permissions_materialization
   codex_protocol_error_state_decisions
   codex_zstd_entropy
   codex_rollout_typed_payloads
@@ -103,6 +104,7 @@
   codex_precomputed_stable_archive
   codex_precomputed_experimental_archive
   codex_request_user_input_tool_spec
+  codex_request_input_assembly
   codex_binary_protocol_entry
   codex_differential_verdict_registry))
 

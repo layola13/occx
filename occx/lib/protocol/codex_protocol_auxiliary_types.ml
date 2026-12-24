@@ -1440,7 +1440,10 @@ let grants_root_write ctx (policy : Models.file_system_sandbox_policy) =
               entries))
     entries
 
-let project_roots_glob_pattern_prefix = ":project_roots/"
+(* permissions.rs PROJECT_ROOTS_GLOB_PATTERN_PREFIX verbatim
+   (fix round 10: was ":project_roots/", which never matched
+   an upstream-generated pattern). *)
+let project_roots_glob_pattern_prefix = "codex-project-roots://"
 
 let project_roots_glob_pattern subpath =
   project_roots_glob_pattern_prefix ^ subpath
@@ -1477,19 +1480,13 @@ let get_unreadable_globs ctx policy =
   | Ok patterns -> patterns
   | Error _ -> []
 
-let materialize_project_roots ctx (policy : Models.file_system_sandbox_policy) =
-  { policy with
-    Models.fs_entries =
-      List.concat_map
-        (fun (e : Models.file_system_sandbox_entry) ->
-          match e.entry_path with
-          | Models.Fs_special (Models.Special_project_roots _ as sp) ->
-              List.map
-                (fun root ->
-                  { e with entry_path = Models.Fs_path root })
-                (resolve_special_path ctx sp)
-          | _ -> [ e ])
-        policy.fs_entries }
+let path_is_windows_spelling path =
+  let len = String.length path in
+  (len >= 2 && path.[0] = '\\' && path.[1] = '\\')
+  || (len >= 3
+      && ((path.[0] >= 'a' && path.[0] <= 'z')
+          || (path.[0] >= 'A' && path.[0] <= 'Z'))
+      && path.[1] = ':' && (path.[2] = '\\' || path.[2] = '/'))
 
 let with_additional_roots access roots (policy : Models.file_system_sandbox_policy) =
   { policy with

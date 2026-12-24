@@ -154,26 +154,133 @@ let has_workspace_root_rules entries =
       | Models.Fs_path _ | Models.Fs_special _ -> false)
     entries
 
-(* grants_root_write, entry form: a deny at the same root
-   overrides a write; child restrictions only narrow it. The
-   MXC drive note and the unix same-target arm are modelled by
-   path equality after normalization on this host. *)
-let entry_is_root (e : entry) =
-  match e.Models.entry_path with
-  | Models.Fs_special Models.Special_root -> true
-  | Models.Fs_path path -> Aux.normalize_path path = "/"
-  | Models.Fs_glob_pattern _ | Models.Fs_special _ -> false
+(* special_path_matches_path_uri (permissions.rs): only the
+   cwd-independent specials fold against a concrete path --
+   Root is a lexical root (depth known, no parent: "/",
+   a drive root, a URI root), SlashTmp is exactly "/tmp"
+   under the POSIX convention. Fs_path strings are PathUri
+   or legacy absolute spellings. *)
+let path_uri_host path =
+  (* scheme://host/... host component, if any *)
+  let len = String.length path in
+  let rec find_scheme i =
+    if i + 2 < len && path.[i] = ':' && path.[i + 1] = '/'
+       && path.[i + 2] = '/'
+    then Some (i + 3)
+    else if
+      i < len
+      && ((path.[i] >= 'a' && path.[i] <= 'z')
+          || (path.[i] >= 'A' && path.[i] <= 'Z')
+          || (path.[i] >= '0' && path.[i] <= '9')
+          || path.[i] = '+' || path.[i] = '-' || path.[i] = '.')
+    then find_scheme (i + 1)
+    else None
+  in
+  if len > 0 && ((path.[0] >= 'a' && path.[0] <= 'z')
+                 || (path.[0] >= 'A' && path.[0] <= 'Z'))
+  then
+    match find_scheme 1 with
+    | None -> None
+    | Some start ->
+        let stop =
+          match String.index_from_opt path start '/' with
+          | Some i -> i
+          | None -> len
+        in
+        let host = String.sub path start (stop - start) in
+        if host = "" then None else Some host
+  else None
 
+let path_uri_path_part path =
+  (* strip scheme://host, keep the path component *)
+  let len = String.length path in
+  match path_uri_host path with
+  | Some _ -> (
+      match String.index_opt path '/' with
+      | _ -> (
+          (* first '/' after "://" *)
+          let rec go i =
+            if i + 2 < len && path.[i] = ':' && path.[i + 1] = '/'
+               && path.[i + 2] = '/'
+            then
+              match String.index_from_opt path (i + 3) '/' with
+              | Some j -> String.sub path j (len - j)
+              | None -> "/"
+            else go (i + 1)
+          in
+          go 0))
+  | None ->
+      if len >= 7 && String.sub path 0 7 = "file://" then
+        String.sub path 7 (len - 7)
+      else path
+
+let special_path_matches_path_uri value path =
+  match value with
+  | Models.Special_root ->
+      let part = path_uri_path_part path in
+      Aux.normalize_path part = "/"
+      || Aux.path_is_windows_spelling part
+         && (let p =
+               String.map (fun c -> if c = '/' then '\\' else c) part
+             in
+             String.length p = 3 && p.[1] = ':' && p.[2] = '\\'
+             || String.length p = 2 && p.[1] = ':')
+  | Models.Special_slash_tmp ->
+      (not (Aux.path_is_windows_spelling path))
+      && Aux.normalize_path (path_uri_path_part path) = "/tmp"
+  | _ -> false
+
+(* special_paths_share_target (permissions.rs): inherited
+   metadata boundaries never share a target. *)
+let special_paths_share_target a b =
+  match a, b with
+  | Models.Special_root, Models.Special_root
+  | Models.Special_minimal, Models.Special_minimal
+  | Models.Special_tmpdir, Models.Special_tmpdir
+  | Models.Special_slash_tmp, Models.Special_slash_tmp -> true
+  | ( Models.Special_project_roots { subpath = x },
+      Models.Special_project_roots { subpath = y } ) -> x = y
+  | ( Models.Special_unknown { path = x; subpath = xs },
+      Models.Special_unknown { path = y; subpath = ys } ) ->
+      x = y && xs = ys
+  | _ -> false
+
+(* file_system_paths_share_target (permissions.rs), native
+   (POSIX) convention: PathUri equality for concrete paths
+   (canonicalized spelling), glob-pattern equality, and
+   the special fold above. *)
 let file_system_paths_share_target a b =
   match a, b with
   | Models.Fs_path x, Models.Fs_path y ->
-      Aux.normalize_path x = Aux.normalize_path y
-  | Models.Fs_special x, Models.Fs_special y -> x = y
-  | Models.Fs_path x, Models.Fs_special Models.Special_root ->
-      Aux.normalize_path x = "/"
-  | Models.Fs_special Models.Special_root, Models.Fs_path y ->
-      Aux.normalize_path y = "/"
-  | _ -> false
+      Aux.normalize_path (path_uri_path_part x)
+      = Aux.normalize_path (path_uri_path_part y)
+      && path_uri_host x = path_uri_host y
+  | Models.Fs_special x, Models.Fs_special y ->
+      special_paths_share_target x y
+  | Models.Fs_path path, Models.Fs_special value
+  | Models.Fs_special value, Models.Fs_path path ->
+      (* infer_path_convention == native (POSIX): a legacy
+         absolute path or a hostless file URI; env:// and
+         other opaque URIs infer no convention *)
+      (String.length path > 0 && path.[0] = '/'
+       || (String.length path >= 8
+           && String.sub path 0 8 = "file:///"))
+      && special_path_matches_path_uri value path
+  | Models.Fs_glob_pattern x, Models.Fs_glob_pattern y -> x = y
+  | Models.Fs_glob_pattern _, _ | _, Models.Fs_glob_pattern _ -> false
+
+(* grants_root_write, entry form: a deny at the same root
+   overrides a write; child restrictions only narrow it.
+   MXC expands a :root deny to every drive, so a concrete
+   root path is denied by :root only when its URL has no
+   host (a single drive deny cannot cancel a :root write
+   on the remaining drives). *)
+let entry_is_root (e : entry) =
+  match e.Models.entry_path with
+  | Models.Fs_special Models.Special_root -> true
+  | Models.Fs_path path ->
+      special_path_matches_path_uri Models.Special_root path
+  | Models.Fs_glob_pattern _ | Models.Fs_special _ -> false
 
 let grants_root_write entries =
   let denied (path : Models.file_system_path) =
@@ -182,8 +289,8 @@ let grants_root_write entries =
         other.Models.entry_access = Models.Access_deny
         && (path = other.Models.entry_path
             || (match path, other.Models.entry_path with
-                | Models.Fs_path _, Models.Fs_special Models.Special_root ->
-                    true
+                | Models.Fs_path p, Models.Fs_special Models.Special_root ->
+                    path_uri_host p = None
                 | _ -> false)
             || file_system_paths_share_target path other.Models.entry_path))
       entries
@@ -380,10 +487,24 @@ let read_gitdir_pointer probe dot_git =
             match Aux.path_parent dot_git with
             | None -> Ok None
             | Some base ->
-                Ok
-                  (Some
-                     (if is_absolute raw then Aux.normalize_path raw
-                      else Aux.path_join base raw)))
+                (* base.join(raw) then AbsolutePathBuf::
+                   from_absolute_path: an absolute raw replaces
+                   the base, "~"/"~/..." expands against the
+                   home directory, and "." / ".." segments
+                   absolutize away. *)
+                let joined =
+                  if is_absolute raw then raw
+                  else if raw = "~" || (String.length raw >= 2
+                                        && raw.[0] = '~' && raw.[1] = '/')
+                  then
+                    match Sys.getenv_opt "HOME" with
+                    | Some home when home <> "" ->
+                        home
+                        ^ String.sub raw 1 (String.length raw - 1)
+                    | _ -> Aux.path_join base raw
+                  else Aux.path_join base raw
+                in
+                Ok (Some (Aux.normalize_path joined)))
       | _ -> Ok None)
 
 let resolve_gitdir_from_file probe dot_git =

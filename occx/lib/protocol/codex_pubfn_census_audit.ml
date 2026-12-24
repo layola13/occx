@@ -128,10 +128,56 @@ let err_invalid_image_request () =
 (* From<&CodexErr> for CodexErrKind = details discriminant *)
 let codex_err_kind e = Sem.codex_error_kind_to_string e.Sem.ce_details
 
+(* Rust derived-Debug string escaping. *)
+let rust_debug_string s =
+  let buf = Buffer.create (String.length s + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | '\000' -> Buffer.add_string buf "\\0"
+      | c when Char.code c < 0x20 || Char.code c = 0x7f ->
+          Buffer.add_string buf (Printf.sprintf "\\u{%x}" (Char.code c))
+      | c -> Buffer.add_char buf c)
+    s;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+
+let rust_debug_option_string = function
+  | None -> "None"
+  | Some s -> "Some(" ^ rust_debug_string s ^ ")"
+
+let rust_debug_option_int = function
+  | None -> "None"
+  | Some n -> Printf.sprintf "Some(%d)" n
+
 (* Debug for CodexErr: Stream is a debug tuple of
    (message, server_retry_delay); every other variant
-   delegates to the details Debug. Modelled rendering. *)
+   delegates to the derived details Debug (fix round 10:
+   unit, string-tuple, message-struct and the simple
+   nested records render exactly; variants whose payload
+   is a foreign error type -- io/serde_json/JoinError,
+   SandboxErr, usage-limit/rate-limit snapshots -- keep
+   the modelled kind-name rendering). *)
 let codex_err_debug ~now e =
+  let unexpected (u : Sem.unexpected_response_error) =
+    Printf.sprintf
+      "UnexpectedResponseError { status: %d, body: %s, user_message: %s, \
+       url: %s, cf_ray: %s, request_id: %s, \
+       identity_authorization_error: %s, identity_error_code: %s }"
+      u.Sem.ure_status (rust_debug_string u.Sem.ure_body)
+      (rust_debug_option_string u.Sem.ure_user_message)
+      (rust_debug_option_string u.Sem.ure_url)
+      (rust_debug_option_string u.Sem.ure_cf_ray)
+      (rust_debug_option_string u.Sem.ure_request_id)
+      (rust_debug_option_string u.Sem.ure_identity_authorization_error)
+      (rust_debug_option_string u.Sem.ure_identity_error_code)
+  in
   match e.Sem.ce_details with
   | Sem.Details_stream message ->
       let delay =
@@ -139,7 +185,79 @@ let codex_err_debug ~now e =
         | None -> "None"
         | Some ms -> Printf.sprintf "Some(%dms)" ms
       in
-      Printf.sprintf "Stream(%S, %s)" message delay
+      Printf.sprintf "Stream(%s, %s)" (rust_debug_string message) delay
+  | Sem.Details_turn_aborted -> "TurnAborted"
+  | Sem.Details_session_budget_exceeded -> "SessionBudgetExceeded"
+  | Sem.Details_websocket_message_too_large -> "WebsocketMessageTooLarge"
+  | Sem.Details_content_filter -> "ContentFilter"
+  | Sem.Details_context_window_exceeded -> "ContextWindowExceeded"
+  | Sem.Details_session_configured_not_first_event ->
+      "SessionConfiguredNotFirstEvent"
+  | Sem.Details_timeout -> "Timeout"
+  | Sem.Details_request_timeout -> "RequestTimeout"
+  | Sem.Details_spawn -> "Spawn"
+  | Sem.Details_interrupted -> "Interrupted"
+  | Sem.Details_invalid_image_request -> "InvalidImageRequest()"
+  | Sem.Details_server_overloaded -> "ServerOverloaded"
+  | Sem.Details_policy_capacity_unavailable -> "PolicyCapacityUnavailable"
+  | Sem.Details_flex_unavailable -> "FlexUnavailable"
+  | Sem.Details_quota_exceeded -> "QuotaExceeded"
+  | Sem.Details_usage_not_included -> "UsageNotIncluded"
+  | Sem.Details_internal_server_error -> "InternalServerError"
+  | Sem.Details_internal_agent_died -> "InternalAgentDied"
+  | Sem.Details_linux_sandbox_executable_not_provided ->
+      "LinuxSandboxExecutableNotProvided"
+  | Sem.Details_rate_limit_exceeded message ->
+      Printf.sprintf "RateLimitExceeded(%s)" (rust_debug_string message)
+  | Sem.Details_thread_not_found thread_id ->
+      Printf.sprintf "ThreadNotFound(%s)" (rust_debug_string thread_id)
+  | Sem.Details_invalid_request message ->
+      Printf.sprintf "InvalidRequest(%s)" (rust_debug_string message)
+  | Sem.Details_tool_collision name ->
+      Printf.sprintf "ToolCollision(%s)" (rust_debug_string name)
+  | Sem.Details_unsupported_operation message ->
+      Printf.sprintf "UnsupportedOperation(%s)" (rust_debug_string message)
+  | Sem.Details_gateway_login_required message ->
+      Printf.sprintf "GatewayLoginRequired(%s)" (rust_debug_string message)
+  | Sem.Details_fatal message ->
+      Printf.sprintf "Fatal(%s)" (rust_debug_string message)
+  | Sem.Details_usage_accounting_failed message ->
+      Printf.sprintf "UsageAccountingFailed(%s)" (rust_debug_string message)
+  | Sem.Details_agent_limit_reached { max_threads } ->
+      Printf.sprintf "AgentLimitReached { max_threads: %d }" max_threads
+  | Sem.Details_invalid_prompt { message } ->
+      Printf.sprintf "InvalidPrompt { message: %s }"
+        (rust_debug_string message)
+  | Sem.Details_inference_hook_denied { message } ->
+      Printf.sprintf "InferenceHookDenied { message: %s }"
+        (rust_debug_string message)
+  | Sem.Details_bio_policy { message } ->
+      Printf.sprintf "BioPolicy { message: %s }" (rust_debug_string message)
+  | Sem.Details_model_not_found { message; status } ->
+      Printf.sprintf "ModelNotFound { message: %s, status: %s }"
+        (rust_debug_string message) (rust_debug_option_int status)
+  | Sem.Details_content_policy_violation { message; status } ->
+      Printf.sprintf "ContentPolicyViolation { message: %s, status: %s }"
+        (rust_debug_string message) (rust_debug_option_int status)
+  | Sem.Details_unexpected_status u ->
+      Printf.sprintf "UnexpectedStatus(%s)" (unexpected u)
+  | Sem.Details_workspace_access_denied u ->
+      Printf.sprintf "WorkspaceAccessDenied(%s)" (unexpected u)
+  | Sem.Details_api_spend_limit_exceeded scope ->
+      Printf.sprintf "APISpendLimitExceeded(%s)"
+        (match scope with
+         | Sem.Spend_api_key -> "ApiKey"
+         | Sem.Spend_project -> "Project"
+         | Sem.Spend_organization -> "Organization")
+  | Sem.Details_retry_limit r ->
+      Printf.sprintf
+        "RetryLimit(RetryLimitReachedError { status: %d, request_id: %s })"
+        r.Sem.rlre_status
+        (rust_debug_option_string r.Sem.rlre_request_id)
+  | Sem.Details_env_var v ->
+      Printf.sprintf "EnvVar(EnvVarError { var: %s, instructions: %s })"
+        (rust_debug_string v.Sem.eve_var)
+        (rust_debug_option_string v.Sem.eve_instructions)
   | details -> Sem.codex_error_kind_to_string details
 
 (* downcast_ref<T>: identity only -- Some(self) when the
@@ -431,121 +549,33 @@ let hydrate_plan fields =
 
 (* ================= permissions materialize delta ================= *)
 
-let project_roots_glob_prefix = ":workspace_roots/"
+module Aux = Codex_protocol_auxiliary_types
+module Models = Codex_models
 
-(* home_relative_suffix modelled: "~/..." or "~user/..."
-   subpaths are home-relative. *)
+let project_roots_glob_prefix = Aux.project_roots_glob_pattern_prefix
+
+(* PathConvention::home_relative_suffix, POSIX convention:
+   "~" or "~/..."; named-user "~someone/..." is not
+   home-relative. *)
 let home_relative_suffix subpath =
-  if
-    String.length subpath >= 2
-    && subpath.[0] = '~'
-    && (subpath.[1] = '/' || subpath.[1] = '\\')
-  then Some (String.sub subpath 2 (String.length subpath - 2))
-  else None
+  Codex_permissions_materialization.home_relative_suffix ~windows:false subpath
 
 (* materialize_project_roots_with_path_uris over policy
-   JSON entries: ProjectRoots special entries and
-   :workspace_roots/ glob patterns expand per root
-   (glob keeps its pattern suffix joined under the
-   root); a Deny entry whose subpath is home-relative
-   clears ALL grants (restricted empty) because the
-   legacy expansion could escape the workspace. *)
+   JSON: decode to the typed policy, run the transcribed
+   try-materialize (ProjectRoots specials and
+   codex-project-roots:// globs expand per root; a Deny
+   whose subpath is home-relative under a root convention,
+   or an unresolvable write, clears ALL grants to
+   restricted-empty; an unresolvable non-write falls back
+   to Deny at the root), and re-encode in the canonical
+   policy JSON shape. An undecodable policy is returned
+   unchanged (upstream callers hold the typed value). *)
 let materialize_project_roots_with_path_uris policy workspace_roots =
-  let entries = J.array_or policy "entries" in
-  let clear_all = ref false in
-  let expanded =
-    List.concat_map
-      (fun entry ->
-        let path =
-          Option.value (J.find "path" entry) ~default:(J.Object [])
-        in
-        let subpath_and_glob =
-          match J.opt_string path "type" with
-          | Some "special" -> (
-              let value =
-                Option.value (J.find "value" path)
-                  ~default:(J.Object [])
-              in
-              if J.opt_string value "kind" = Some "project_roots" then
-                Some (J.opt_string value "subpath", false)
-              else None)
-          | Some "glob_pattern" -> (
-              match J.opt_string path "pattern" with
-              | Some pattern
-                when String.length pattern
-                     >= String.length project_roots_glob_prefix
-                     && String.sub pattern 0
-                          (String.length project_roots_glob_prefix)
-                        = project_roots_glob_prefix ->
-                  Some
-                    ( Some
-                        (String.sub pattern
-                           (String.length project_roots_glob_prefix)
-                           (String.length pattern
-                            - String.length
-                                project_roots_glob_prefix)),
-                      true )
-              | _ -> None)
-          | _ -> None
-        in
-        match subpath_and_glob with
-        | None -> [ entry ]
-        | Some (subpath, is_glob) ->
-            if
-              J.opt_string entry "access" = Some "deny"
-              && (match subpath with
-                  | Some s -> home_relative_suffix s <> None
-                  | None -> false)
-            then clear_all := true;
-            List.filter_map
-              (fun root ->
-                let joined =
-                  match subpath with
-                  | None | Some "" -> Some root
-                  | Some s ->
-                      if String.contains s '\000' then None
-                      else Some (root ^ "/" ^ s)
-                in
-                Option.map
-                  (fun joined ->
-                    let new_path =
-                      if is_glob then
-                        J.obj
-                          [ ("type", J.some (J.String "glob_pattern"));
-                            ("pattern", J.some (J.String joined)) ]
-                      else
-                        J.obj
-                          [ ("type", J.some (J.String "path"));
-                            ("path", J.some (J.String joined)) ]
-                    in
-                    match entry with
-                    | J.Object fields ->
-                        J.Object
-                          (List.map
-                             (fun (k, v) ->
-                               if k = "path" then (k, new_path)
-                               else (k, v))
-                             fields)
-                    | other -> other)
-                  joined)
-              workspace_roots)
-      entries
-  in
-  if !clear_all then
-    (* Self::restricted(Vec::new()) *)
-    J.obj
-      [ ("type", J.some (J.String "restricted"));
-        ("entries", J.some (J.Array [])) ]
-  else
-    match policy with
-    | J.Object fields ->
-        J.Object
-          (List.map
-             (fun (k, v) ->
-               if k = "entries" then (k, J.Array expanded)
-               else (k, v))
-             fields)
-    | other -> other
+  match Models.fs_policy_of_json policy with
+  | Error _ -> policy
+  | Ok typed ->
+      Models.fs_policy_to_json
+        (Codex_permissions_materialization.materialize_project_roots_with_roots workspace_roots typed)
 
 (* ================= census tables (registration) ================= *)
 
@@ -629,7 +659,7 @@ let census_rollout_image =
 
 let census_permissions_materialize =
   [ { ce_upstream = "materialize_project_roots_with_workspace_roots";
-      ce_occx = "Codex_protocol_auxiliary_types.materialize_project_roots";
+      ce_occx = "Codex_permissions_materialization.materialize_project_roots";
       ce_status = "transcribed" };
     { ce_upstream = "materialize_project_roots_with_path_uris";
       ce_occx = "codex_pubfn_census_audit.materialize_project_roots_with_path_uris";

@@ -1350,6 +1350,235 @@ let () =
      && Spec.request_user_input_unavailable_message_entry
           ~mode_name:"Default" ~available_mode_names:[ "Plan" ]
         = Some "request_user_input is unavailable in Default mode");
+  (* fix round 10: permissions materialize/share-target/
+     grants/gitdir exactness, retained saved/source audit
+     flip, error Debug rendering *)
+  check "materialize project roots exact"
+    (let module Aux = Codex_protocol.Codex_protocol_auxiliary_types in
+     let module Census = Codex_protocol.Codex_pubfn_census_audit in
+     Aux.project_roots_glob_pattern "**/*.env"
+     = "codex-project-roots://**/*.env"
+     && Census.home_relative_suffix "~" = Some ""
+     && Census.home_relative_suffix "~/private" = Some "/private"
+     && Census.home_relative_suffix "~someone/private" = None
+     &&
+     let policy =
+       Models.fs_policy_restricted
+         [ Models.fs_entry
+             (Models.Fs_special
+                (Models.Special_project_roots { subpath = None }))
+             Models.Access_write;
+           Models.fs_entry
+             (Models.Fs_glob_pattern
+                (Aux.project_roots_glob_pattern "**/*.env"))
+             Models.Access_deny;
+           Models.fs_entry
+             (Models.Fs_special
+                (Models.Special_project_roots
+                   { subpath = Some "../escape" }))
+             Models.Access_read ]
+     in
+     (match
+        Codex_protocol.Codex_permissions_materialization.try_materialize_project_roots_with_roots [ "/ws" ] policy
+      with
+      | Some materialized ->
+          List.map
+            (fun (e : Models.file_system_sandbox_entry) ->
+              (e.entry_path, e.entry_access))
+            materialized.fs_entries
+          = [ (Models.Fs_path "/ws", Models.Access_write);
+              ( Models.Fs_glob_pattern "/ws/**/*.env",
+                Models.Access_deny );
+              (Models.Fs_path "/ws", Models.Access_deny) ]
+      | None -> false)
+     &&
+     let home_deny =
+       Models.fs_policy_restricted
+         [ Models.fs_entry
+             (Models.Fs_special
+                (Models.Special_project_roots
+                   { subpath = Some "~/private" }))
+             Models.Access_deny;
+           Models.fs_entry (Models.Fs_path "/ws") Models.Access_write ]
+     in
+     Codex_protocol.Codex_permissions_materialization.try_materialize_project_roots_with_roots [ "/ws" ] home_deny
+     = None
+     && Codex_protocol.Codex_permissions_materialization.materialize_project_roots_with_roots [ "/ws" ] home_deny
+        = Models.fs_policy_restricted []
+     &&
+     let write_escape =
+       Models.fs_policy_restricted
+         [ Models.fs_entry
+             (Models.Fs_special
+                (Models.Special_project_roots
+                   { subpath = Some "/etc" }))
+             Models.Access_write ]
+     in
+     Codex_protocol.Codex_permissions_materialization.try_materialize_project_roots_with_roots [ "/ws" ]
+       write_escape
+     = None);
+  check "share target + grants root write exact"
+    (let module Q = Codex_protocol.Codex_permissions_policy_queries in
+     Q.file_system_paths_share_target
+       (Models.Fs_glob_pattern "/ws/**/*.env")
+       (Models.Fs_glob_pattern "/ws/**/*.env")
+     && Q.file_system_paths_share_target (Models.Fs_path "/tmp")
+          (Models.Fs_special Models.Special_slash_tmp)
+     && not
+          (Q.file_system_paths_share_target
+             (Models.Fs_special
+                (Models.Special_inherited_metadata { source = "/ws" }))
+             (Models.Fs_special
+                (Models.Special_inherited_metadata { source = "/ws" })))
+     && Q.grants_root_write
+          [ Models.fs_entry (Models.Fs_special Models.Special_root)
+              Models.Access_write;
+            Models.fs_entry (Models.Fs_path "/ws") Models.Access_deny ]
+     && not
+          (Q.grants_root_write
+             [ Models.fs_entry (Models.Fs_special Models.Special_root)
+                 Models.Access_write;
+               Models.fs_entry (Models.Fs_path "/") Models.Access_deny ])
+     && Q.grants_root_write
+          [ Models.fs_entry
+              (Models.Fs_path "env://host/")
+              Models.Access_write;
+            Models.fs_entry (Models.Fs_special Models.Special_root)
+              Models.Access_deny ]);
+  check "gitdir pointer absolutize"
+    (let module Q = Codex_protocol.Codex_permissions_policy_queries in
+     let probe : Q.metadata_probe =
+       { probe_is_dir = (fun _ -> false);
+         probe_is_file = (fun _ -> true);
+         probe_exists = (fun _ -> true);
+         probe_read_file =
+           (fun _ -> Ok "gitdir: ../.git/modules/sub\n") }
+     in
+     Q.read_gitdir_pointer probe "/ws/sub/.git"
+     = Ok (Some "/ws/.git/modules/sub"));
+  check "retained saved + source identity"
+    (let module Census = Codex_protocol.Codex_pubfn_census_audit in
+     let settings thread_id retention =
+       J.obj
+         [ ("type", J.some (J.String "event_msg"));
+           ( "payload",
+             J.some
+               (J.obj
+                  [ ("type", J.some (J.String "thread_settings_applied"));
+                    ("thread_id", J.some (J.String thread_id));
+                    ( "thread_settings",
+                      J.some
+                        (J.obj
+                           [ ( "guardian_retention",
+                               match retention with
+                               | None -> J.some J.Null
+                               | Some bytes ->
+                                   J.some
+                                     (J.obj
+                                        [ ( "assistant_record_bytes",
+                                            J.some (J.int64 bytes) );
+                                          ( "user_record_bytes",
+                                            J.some J.Null ) ]) ) ]) )
+                  ]) ) ]
+     in
+     let compacted thread_id bytes =
+       J.obj
+         [ ("type", J.some (J.String "compacted"));
+           ( "payload",
+             J.some
+               (J.obj
+                  [ ( "retained_context",
+                      J.some
+                        (J.obj
+                           [ ( "message_retention",
+                               J.some
+                                 (J.obj
+                                    [ ("thread_id", J.some (J.String thread_id));
+                                      ( "assistant_record_bytes",
+                                        J.some (J.int64 bytes) );
+                                      ("user_record_bytes", J.some J.Null)
+                                    ]) ) ]) ) ]) ) ]
+     in
+     (match
+        Census.message_retention_saved
+          [ compacted "t1" 10L; settings "t1" (Some 20L) ] "t1"
+      with
+      | Some r -> r.Hist.retention_policy.assistant_record_bytes = Some 20
+      | None -> false)
+     && Census.message_retention_saved
+          [ compacted "t1" 10L; settings "t1" None ] "t1"
+        = None
+     && (match
+           Census.message_retention_saved
+             [ settings "other" (Some 30L); compacted "t1" 10L ] "t1"
+         with
+         | Some r ->
+             r.Hist.retention_policy.assistant_record_bytes = Some 10
+         | None -> false)
+     &&
+     let message : Hist.retained_user_message =
+       { rum_turn_id = "turn-1"; rum_message_id = Some "msg-1";
+         rum_text = "hi"; rum_complete = true;
+         rum_origin = Hist.Origin_user; rum_phase = None }
+     in
+     let ctx =
+       { Hist.retained_context_default with
+         Hist.rc_user_messages =
+           [ { Hist.ord_revision =
+               Some
+                 (Codex_protocol.Codex_event_payloads.Item_id_text
+                    "rev-1");
+               ord_inherited = false; ord_order = 0L;
+               ord_value = message } ] }
+     in
+     (match Census.retained_context_source ctx (Census.Entry_user message) with
+      | Some source ->
+          source.Hist.source_message_id = "msg-1"
+          && source.Hist.source_revision
+          = Codex_protocol.Codex_event_payloads.Item_id_text "rev-1"
+      | None -> false)
+     && Census.retained_context_source ctx
+          (Census.Entry_user { message with rum_text = "copy" })
+        = None
+     && Census.retained_context_source ctx Census.Entry_verified_answer
+        = None);
+  check "error debug rendering"
+    (let module Census = Codex_protocol.Codex_pubfn_census_audit in
+     Census.codex_err_debug ~now:0.0 Census.err_turn_aborted
+     = "TurnAborted"
+     && Census.codex_err_debug ~now:0.0
+          (Census.err_invalid_request "bad \"req\"\n")
+        = "InvalidRequest(\"bad \\\"req\\\"\\n\")"
+     && Census.codex_err_debug ~now:0.0
+          (Census.err_invalid_image_request ())
+        = "InvalidImageRequest()"
+     && Census.codex_err_debug ~now:0.0 (Census.err_stream "boom")
+        = "Stream(\"boom\", None)");
+  check "request input id stamping entry"
+    (let module Assembly =
+       Codex_protocol.Codex_request_input_assembly
+     in
+     let input =
+       [ J.obj
+           [ ("type", J.some (J.String "message"));
+             ("role", J.some (J.String "developer"));
+             ("content", J.some (J.Array [])) ];
+         J.obj
+           [ ("type", J.some (J.String "message"));
+             ("id", J.some (J.String "msg_keep"));
+             ("role", J.some (J.String "user"));
+             ("content", J.some (J.Array [])) ];
+         J.obj [ ("type", J.some (J.String "function_call_output")) ] ]
+     in
+     match Assembly.stamp_request_input_ids_entry input with
+     | [ first; second; third ] ->
+         (match J.opt_string first "id" with
+          | Some id ->
+              String.length id = 40 && String.sub id 0 4 = "msg_"
+          | None -> false)
+         && J.opt_string second "id" = Some "msg_keep"
+         && J.find "id" third = None
+     | _ -> false);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
