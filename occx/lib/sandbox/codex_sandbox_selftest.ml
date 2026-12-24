@@ -3445,6 +3445,344 @@ let () =
      in
      (not outcome.Codex_live_platform_plan.outcome_completed)
      && outcome.Codex_live_platform_plan.outcome_fatal <> None);
+  (* --- completeness deepening: executable semantics --- *)
+  check "deepened registry subset of 245 plans, unique"
+    (let module E = Codex_live_platform_executable_semantics in
+     let st = Codex_live_platform_plan.empty_state in
+     let plans =
+       List.concat
+         [ Codex_proxy_http_socks_execution.all_plans st;
+           Codex_proxy_mitm_jwt_execution.all_plans st;
+           Codex_proxy_upstream_dns_execution.all_plans st;
+           Codex_windows_acl_desktop_helper_execution.all_plans st;
+           Codex_windows_setup_provisioning_execution.all_plans st;
+           Codex_windows_runner_firewall_execution.all_plans st ]
+     in
+     let keys =
+       List.map
+         (fun p ->
+           ( p.Codex_live_platform_plan.plan_upstream,
+             p.Codex_live_platform_plan.plan_fn ))
+         plans
+     in
+     List.length plans = 245
+     && E.deepened_count = 67
+     && List.length (List.sort_uniq compare E.deepened) = 67
+     && List.for_all (fun entry -> List.mem entry keys) E.deepened);
+  check "executable semantics network-proxy bodies"
+    (let module E = Codex_live_platform_executable_semantics in
+     E.parse_loopback_addr "127.0.0.1:8080"
+     = Ok (E.V4 ((127, 0, 0, 1), 8080))
+     && E.parse_loopback_addr "[::1]:9"
+        = Ok (E.V6 ([ 0; 0; 0; 0; 0; 0; 0; 1 ], 9))
+     && E.parse_loopback_addr "10.0.0.1:9"
+        = Error "listener override must be loopback-only"
+     && E.parse_loopback_addr "127.0.0.1" |> Result.is_error
+     && E.forward_request_credential_destinations ~scheme:None
+          ~authority:"Example.COM:80" ~host:"Example.COM"
+          ~path_and_query:(Some "*") ~plaintext_enabled:(Ok true)
+        = Ok [ "http://Example.COM:80/"; "example.com" ]
+     && E.forward_request_credential_destinations
+          ~scheme:(Some "https") ~authority:"h:443" ~host:"h"
+          ~path_and_query:None ~plaintext_enabled:(Ok false)
+        = Ok [ "https://h:443/" ]
+     && E.mitm_blocking_response (Ok E.Mitm_allow) = Ok None
+     && E.mitm_blocking_response
+          (Ok (E.Mitm_block (405, "CONNECT not supported inside MITM")))
+        = Ok (Some (405, "CONNECT not supported inside MITM"))
+     && E.resolved_targets_denied_caused
+          [ "io"; "ResolvedTargetsDenied" ]
+     && not (E.resolved_targets_denied_caused [ "io" ])
+     && E.visit_i64 0L = Error "negative zero in JWT claim"
+     && E.visit_i64 (-5L) = Ok (E.Claim_int (-5L))
+     && E.claim_expecting
+        = "a JSON claim with unique keys and integer-only numbers");
+  check "executable semantics tcp owner + token groups + sid"
+    (let module E = Codex_live_platform_executable_semantics in
+     let u32 v =
+       String.init 4 (fun i -> Char.chr ((v lsr (8 * i)) land 0xff))
+     in
+     (* row: state, local 127.0.0.1, port 8080 BE, remote
+        10.0.0.2, port 443 BE, pid 4242 *)
+     let row =
+       u32 5 ^ u32 0x0100007f ^ u32 0x901f ^ u32 0x0200000a
+       ^ u32 0xbb01 ^ u32 4242
+     in
+     let table = u32 1 ^ row in
+     (match E.parse_tcp_owner_rows table (String.length table) with
+      | Ok [ r ] ->
+          E.unique_client_process_id [ r ]
+            ~accepted_local:((10, 0, 0, 2), 443)
+            ~accepted_peer:((127, 0, 0, 1), 8080)
+          = Ok 4242
+          && E.unique_client_process_id [ r; r ]
+               ~accepted_local:((10, 0, 0, 2), 443)
+               ~accepted_peer:((127, 0, 0, 1), 8080)
+             |> Result.is_error
+      | _ -> false)
+     && E.parse_tcp_owner_rows table 10 |> Result.is_error
+     && E.parse_tcp_owner_rows (u32 2 ^ row) (4 + 24)
+        |> Result.is_error
+     && E.tcp_port 0x901f = 8080
+     && E.ipv4_addr_matches 0x0100007f (127, 0, 0, 1)
+     && (let groups = u32 1 ^ u32 0 ^ u32 0x1234 ^ u32 0 ^ u32 7 ^ u32 0 in
+         E.parse_token_groups groups (String.length groups)
+         = Ok [ (0x1234L, 7) ])
+     && E.aligned_buffer 0 |> Result.is_error
+     && E.aligned_buffer 9 = Ok [ 0; 0 ]
+     && E.owned_handle 0 "open proxy client process"
+        = Error "open proxy client process"
+     && E.sid_to_string
+          "\x01\x02\x00\x00\x00\x00\x00\x05\x15\x00\x00\x00\x64\x00\x00\x00"
+        = Ok "S-1-5-21-100");
+  check "executable semantics jwt + body + standalone config"
+    (let module E = Codex_live_platform_executable_semantics in
+     let jwt =
+       { E.jwt_bearer = "Bearer x"; jwt_expires_at = 200;
+         jwt_generation = 3L; jwt_lifecycle_generation = 3L;
+         jwt_lifecycle_changed_ok = true }
+     in
+     E.into_header_if_current ~now:100 jwt = Some "Bearer x"
+     && E.into_header_if_current ~now:200 jwt = None
+     && E.into_header_if_current ~now:100
+          { jwt with jwt_lifecycle_generation = 4L } = None
+     && E.invalidate_access_token_generation 0L = 0L
+     && E.invalidate_access_token_generation 3L = 4L
+     && E.invalidate_access_token_generation (-1L) = 0L
+     && (let body =
+           { E.retained_is_end_stream = true;
+             retained_size_hint = (5, Some 5);
+             retained_has_lease = true }
+         in
+         E.retained_is_end_stream body
+         && E.retained_size_hint body = (5, Some 5)
+         && E.retained_poll_frame body
+              (Some (E.Data_frame ("abc", false)))
+            = Some (E.Data_frame ("abc", true))
+         && E.retained_poll_frame body (Some E.Trailers_frame)
+            = Some E.Trailers_frame)
+     && (let cfg =
+           { E.static_network_enabled = true;
+             static_mode_limited = true; static_mitm = false;
+             static_mitm_hooks_nonempty = false;
+             static_has_constraints = false }
+         in
+         (match
+            E.static_config_from_slice ~unknown_paths:[ "metadata" ]
+              cfg
+          with
+          | Ok normalized -> normalized.E.static_mitm
+          | Error _ -> false)
+         && E.static_config_from_slice_strict
+              ~unknown_paths:[ "metadata" ] ~trailing_data:false
+              { cfg with static_has_constraints = true }
+            = Error "unknown field: metadata"
+         && E.static_config_from_slice_strict ~unknown_paths:[]
+              ~trailing_data:false cfg
+            = Error "missing field `constraints`"
+         && E.static_config_build_state_gate
+              { cfg with static_network_enabled = false }
+            |> Result.is_error));
+  check "executable semantics framing + base64 + runner"
+    (let module E = Codex_live_platform_executable_semantics in
+     E.encode_bytes "hello" = "aGVsbG8="
+     && E.decode_bytes "aGVsbG8=" = Ok "hello"
+     && E.decode_bytes "aGVsbG8" |> Result.is_error
+     && E.decode_bytes "a!VsbG8=" |> Result.is_error
+     && (match E.write_frame "{\"a\":1}" with
+         | Ok framed ->
+             E.read_frame (framed ^ "rest")
+             = Ok (Some ("{\"a\":1}", "rest"))
+         | Error _ -> false)
+     && E.read_frame "" = Ok None
+     && E.read_frame "\x05\x00" = Ok None
+     && E.read_frame "\xff\xff\xff\x7f" |> Result.is_error
+     && E.wait_for_complete_frame_step ~peek_ok:true ~bytes_read:4
+          ~total_available:9 ~len_buf:"\x05\x00\x00\x00"
+          ~remaining_ms:100
+        = E.Frame_complete
+     && E.wait_for_complete_frame_step ~peek_ok:true ~bytes_read:2
+          ~total_available:2 ~len_buf:"\x05\x00\x00\x00"
+          ~remaining_ms:3
+        = E.Frame_wait_ms 3
+     && E.wait_for_complete_frame_step ~peek_ok:true ~bytes_read:2
+          ~total_available:2 ~len_buf:"\x05\x00\x00\x00"
+          ~remaining_ms:0
+        = E.Frame_timed_out
+     && E.is_refreshable_windows_error 1312
+     && not (E.is_refreshable_windows_error 5)
+     && E.command_targets_windows_apps
+          [ "C:\\Program Files\\WindowsApps\\app.exe" ]
+     && not (E.command_targets_windows_apps [ "cmd.exe" ])
+     && E.is_refreshable_sandbox_creds_error
+          (E.Runner_startup_error ("SpawnChild", Some 1312))
+          [ "C:\\WindowsApps\\app.exe" ]
+        = false
+     && E.is_refreshable_sandbox_creds_error
+          (E.Runner_logon_error 1326) [ "cmd.exe" ]
+     && E.runner_retry_decision (E.Runner_logon_error 1056)
+          [ "cmd.exe" ]
+        = E.Retry_same_creds);
+  check "executable semantics helper + desktop + nt path"
+    (let module E = Codex_live_platform_executable_semantics in
+     E.helper_bin_dir "C:\\Users\\x\\.codex"
+     = "C:\\Users\\x\\.codex\\.sandbox-bin"
+     && E.materialized_file_name "1.2.3"
+        = "codex-command-runner-1.2.3.exe"
+     && E.helper_version_suffix ~version:"1.2.3" ~source:"s"
+          ~metadata_len:None ~mtime_secs:None = Ok "1.2.3"
+     && E.helper_version_suffix ~version:"0.0.0" ~source:"s"
+          ~metadata_len:(Some 255) ~mtime_secs:(Some 16)
+        = Ok "255-10"
+     && E.dev_build_suffix ~source:"s" ~metadata_len:None
+          ~mtime_secs:None
+        = Error "read helper source metadata s"
+     && (let files =
+           [ "C:\\pkg\\codex-resources\\codex-command-runner.exe" ]
+         in
+         E.bundled_executable_path_for_exe
+           ~is_file:(fun p -> List.mem p files)
+           ~canonicalize:(fun _ -> None)
+           "C:\\pkg\\bin\\codex.exe" "codex-command-runner.exe"
+         = Some (List.hd files))
+     && E.legacy_lookup ~is_file:(fun _ -> false)
+          ~canonicalize:(fun _ -> None) (Some "C:\\bin\\codex.exe")
+        = "codex-command-runner.exe"
+     && E.panic_payload_to_string E.Panic_other
+        = "unknown panic payload"
+     && E.private_desktop_name_valid "CodexSandboxDesktop-0123ab"
+     && not (E.private_desktop_name_valid "CodexSandboxDesktop-")
+     && not (E.private_desktop_name_valid "CodexSandboxDesktop-zz")
+     && E.startup_info_desktop_name
+          ~window_station:(E.utf16_of_string "WinSta0")
+          ~desktop_name:"D1"
+        = E.utf16_of_string "WinSta0\\D1" @ [ 0 ]
+     && E.user_object_name_validate [ 65; 0 ] = Ok [ 65 ]
+     && E.user_object_name_validate [ 0 ] |> Result.is_error
+     && E.is_disk_volume
+          (E.utf16_of_string "\\Device\\HarddiskVolume12")
+     && not
+          (E.is_disk_volume
+             (E.utf16_of_string "\\Device\\HarddiskVolume1\\x"))
+     && (match
+           E.local_directory_nt_path ~path:"C:\\work/dir"
+             ~resolved_device:(Some "\\Device\\HarddiskVolume2")
+         with
+         | Ok units ->
+             units
+             = E.utf16_of_string
+                 "\\Device\\HarddiskVolume2\\work\\dir"
+               @ [ 0 ]
+         | Error _ -> false)
+     && E.is_sandbox_user ~sid:None ~user_sids:[ "S-1" ] = false
+     && E.access_was_denied ~kind:"Other" ~raw_os_error:(Some 5));
+  check "executable semantics acl + roots + registration"
+    (let module E = Codex_live_platform_executable_semantics in
+     let ace mask flags =
+       { E.ace_type = 0; ace_flags = flags; ace_mask = mask;
+         ace_sid = "Users" }
+     in
+     E.dacl_mask_allows_with_scope
+       (Some [ ace E.generic_write_mask 0 ]) [ "Users" ]
+       E.file_generic_write true E.Ace_effective
+     && not
+          (E.dacl_mask_allows_with_scope
+             (Some [ ace E.file_generic_write E.inherit_only_ace ])
+             [ "Users" ] E.file_generic_write false
+             E.Ace_effective)
+     && E.dacl_mask_allows_with_scope
+          (Some
+             [ ace E.file_generic_write
+                 (E.inherit_only_ace lor E.object_inherit_ace_flag) ])
+          [ "Users" ] E.file_generic_write false
+          E.Ace_effective_or_child_file
+     && E.path_has_standard_user_mutation_allow_with_scope
+          ~path:"C:\\x" ~dacl:(Ok None) ~dacl_valid:true
+          E.Ace_effective
+        = Ok true
+     && E.path_has_standard_user_mutation_allow_with_scope
+          ~path:"C:\\x" ~dacl:(Ok (Some [])) ~dacl_valid:false
+          E.Ace_effective
+        = Error "invalid DACL for C:\\x"
+     && (let roots =
+           [ { E.capability_root = "C:\\work";
+               capability_sid = "S-1" };
+             { E.capability_root = "C:\\work\\sub";
+               capability_sid = "S-2" } ]
+         in
+         (match
+            E.matching_root_capability "C:\\work\\sub\\f" roots
+          with
+          | Some r -> r.E.capability_sid = "S-2"
+          | None -> false)
+         && E.deny_root_capabilities_for_path "D:\\else" roots
+            = roots)
+     && (match
+           E.root_capability_sids
+             ~canonicalize:String.lowercase_ascii
+             ~sid_for_root:(fun r -> Ok ("sid:" ^ r))
+             [ "C:\\B"; "c:\\b"; "C:\\A" ]
+         with
+         | Ok caps -> List.length caps = 2
+         | Error _ -> false)
+     && E.registered_runner_account "codexsandboxoffline"
+        = Ok E.Account_offline
+     && E.registered_runner_account "alice" |> Result.is_error
+     && E.authorize_runner_receipt
+          { E.record_user_sid = "S-1"; record_codex_home = "H";
+            record_retiring = true;
+            record_ready_for_package = true }
+          ~owner:"S-1" ~codex_home:"H"
+        = Error "registered Core setup is being removed"
+     && E.check_registration ~package:None
+          ~record_home:(Some "H") ~home:"H" ~check:true = Ok false
+     && E.registered_runner_alias_tail ~entry_user_sid:"S-1"
+          ~resolved_sid:"S-1"
+          ~alias_path:(Some "C:\\pkg\\codex-core-command-runner.exe")
+        |> Result.is_ok
+     && E.setup_runtime_is_legacy E.Runtime_legacy);
+  check "executable semantics setup + firewall decisions"
+    (let module E = Codex_live_platform_executable_semantics in
+     E.setup_failure_display
+       (E.setup_failure_from_report "helper_unknown_error" "boom")
+     = "helper_unknown_error: boom"
+     && E.shared_setup_error_into_error
+          (E.shared_setup_error_from_error None "plain")
+        = Error "plain"
+     && E.service_exchange_error ~kind:"TimedOut"
+          ~raw_os_error:None ~registered_core:false
+        = E.Exchange_unavailable
+     && E.service_exchange_error ~kind:"Other"
+          ~raw_os_error:(Some 109) ~registered_core:true
+        = E.Exchange_raise "registered_service_pipe_closed"
+     && E.service_exchange_error ~kind:"Other"
+          ~raw_os_error:(Some 5) ~registered_core:true
+        = E.Exchange_passthrough
+     && E.validate_local_policy_modify_result ~hresult:0
+          ~hresult_debug:"S_OK" ~modify_state_ok:true
+          ~modify_state_debug:"NET_FW_MODIFY_STATE_OK"
+        = Ok ()
+     && E.validate_local_policy_modify_result ~hresult:1
+          ~hresult_debug:"S_FALSE" ~modify_state_ok:true
+          ~modify_state_debug:"NET_FW_MODIFY_STATE_OK"
+        |> Result.is_error
+     && E.remove_rule_if_present ~present:false
+          ~remove_result:(Ok ()) "rule" = Ok []
+     && (let spec =
+           { E.rule_internal_name = "block";
+             rule_friendly_desc = "desc"; rule_direction = 2;
+             rule_protocol = 256; rule_local_user_spec = "D:(A;;CC;;;S-1)";
+             rule_offline_sid = "S-1"; rule_remote_addresses = None;
+             rule_remote_ports = None }
+         in
+         E.configure_rule_network_scope spec
+         = [ ("SetProtocol", "256"); ("SetRemoteAddresses", "*") ]
+         && E.configure_rule_verify_scope spec "D:(A;;CC;;;S-1)"
+            = Ok ()
+         && E.ensure_block_rule_log_line spec
+            = "firewall rule configured name=block protocol=256 \
+               RemoteAddresses=* RemotePorts=* \
+               LocalUserAuthorizedList=D:(A;;CC;;;S-1)"));
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

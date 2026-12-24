@@ -4098,3 +4098,37 @@ semantics. Exact-name recheck excluding the residual
 registry: remaining 0. Live listener/TLS and Win32/registry/
 WFP/ACL/token execution remain platform/live effects, NOT
 claimed verified on this Linux host (plan_verified=false).
+
+## Completeness deepening: executable semantics (2026-12-24)
+Registry re-verified machine-counted against upstream
+52baeae: 245 plans (network-proxy 75 +
+windows-sandbox-rs 170; groups 23/25/27/50/61/59),
+(upstream, fn) unique 245/245, all present in the
+519-entry residual registry and in the upstream tree;
+remaining unregistered 0.
+Deepened 67 of the 245 from state/plan records to
+executable 1:1 semantics in
+codex_live_platform_executable_semantics.ml (1,583
+lines): loopback-addr parse, credential destinations,
+MITM block decision, TCP-owner/token-group table
+parsers + unique-pid/SID rendering, error-chain caused,
+JWT current/invalidate + claim visitors, retained-body
+delegation, standalone config strict/normalize gates,
+base64 + length-prefixed framing + complete-frame wait
+decision, refreshable-cred classification, helper
+materialization naming/lookup, panic payload, private
+desktop naming/startup-name/user-object validation,
+disk-volume/NT-path assembly, sandbox-user/access-
+denied predicates, DACL mask scope evaluation, root
+capability matching/deny/minting order, runner-alias
+receipt authorization, setup-error roundtrip,
+provisioning transport classification, firewall
+policy-state validation/rule scope/log line.  Host
+effects enter as injected inputs at the upstream call
+boundary; live listener/Win32/COM execution remains
+unverified on this Linux host, as labelled.  The
+deepened list is asserted in selftest to be a unique
+subset of the 245 plans.  Build: dune build -j2
+(separate workspace build dir; /tmp tmpfs full)
+codex_sandbox.cma + selftest exe green; selftest 263
+checks, all pass (255 + 8 new).
