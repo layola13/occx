@@ -5615,7 +5615,7 @@ one unrelated sigterm check flaked once and passed on rerun);
 ### Completeness deepening round 28 (plugin install/read; appserver round27 dispatch)
 
 - Executable plugin install/read decision semantics in
-  `codex_appserver_plugin_install_read_semantics.ml` (1,016 lines)
+  `codex_appserver_plugin_install_read_semantics.ml` (1,015 lines)
   for 39 blocked `app-server/tests/suite/v2/plugin_install.rs`
   entries and 17 blocked onboarding-selection
   `app-server/tests/suite/v2/plugin_read.rs` entries:
