@@ -220,7 +220,12 @@
   codex_core_impl_block_semantics
   codex_mcp_impl_block_semantics
   codex_rmcp_client_impl_block_semantics
-  codex_tools_impl_block_semantics)
+  codex_tools_impl_block_semantics
+  codex_core_module_decl_semantics
+  codex_mcp_module_decl_semantics
+  codex_rmcp_client_module_decl_semantics
+  codex_code_mode_module_decl_semantics
+  codex_tools_module_decl_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

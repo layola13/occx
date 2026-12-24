@@ -1,5 +1,49 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 20 (2026-12-25, tools
+line): remaining named surface is 0 and the fn,
+non-fn item and impl-block layers are closed, so the
+next shallow layer opened -- module declarations.
+Masked census over the 18 owning crates
+(registry/selftest/named-surface text excluded;
+string/comment/char-literal masked, which recovers 3
+inline `mod tests {` a naive string mask swallows
+behind '"' char literals) finds 637 line-start
+module declarations, every header absent verbatim
+from body text (584 file, 53 inline all private;
+558 private, 68 pub(crate), 9 pub, 2 pub(super);
+275 with attributes -- 446 total, 222 #[cfg],
+220 #[path], 2 #[allow], 1 #[expect], 1 doc line;
+3 nested inside an inline module).  This round
+bodies all 637 semantic 1:1 as module-declaration
+scenarios (source, name, visibility, kind,
+attributes and header verbatim with whitespace
+collapsed, enclosing inline modules, resolved target
+file for file modules via Rust 2018 path rules plus
+#[path] and crate-root tests/benches/bin handling --
+all 584 resolve -- and ordered direct members for
+inline modules, 1,065 total: 556 fn, 482 use,
+13 impl, 10 struct, 3 mod, 1 trait; host effects
+via run's check callback):
+- codex_core_module_decl_semantics.ml (1,925):
+  core/tools + core/unified_exec 170 (154 file,
+  16 inline, 272 members).
+- codex_mcp_module_decl_semantics.ml (879):
+  codex-mcp 77 (72 file, 5 inline, 69 members).
+- codex_rmcp_client_module_decl_semantics.ml
+  (1,529): rmcp-client 126 (115 file, 11 inline,
+  246 members, incl. the 3 nested oauth test mods).
+- codex_code_mode_module_decl_semantics.ml (1,248):
+  code-mode x4 112 (110 file, 2 inline, 49 members).
+- codex_tools_module_decl_semantics.ml (1,894):
+  remaining 10 crates 152 (133 file, 19 inline,
+  429 members).
+Recount after this round: module-declaration header
+absent 0 of 637 across all 18 owning crates.  ococ
+overlap: ococ has no module-declaration surface;
+registered only, no replacement.  Selftest +4 checks
+(1,498/1,498).
+
 Completeness deepening round 19 (2026-12-25, tools
 line): remaining named surface is 0 and the fn and
 non-fn item layers are closed, so the next shallow

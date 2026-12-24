@@ -302,3 +302,16 @@ associated type, 3 associated const) with upstream
 header text verbatim.  Absent after: 0 of 1,043.
 ococ overlap registered only, no replacement.
 Selftest 1,494/1,494 (+4).
+
+Deepening round 20 (2026-12-25): module-declaration
+layer opened with named/fn/non-fn/impl layers at 0.
+Masked census (string/comment/char-literal masked)
+finds 637 line-start module declarations over the
+18 owning crates (584 file, 53 inline), every header
+absent verbatim from body text.  Round 20 bodies all
+637 as module-declaration scenarios in five modules,
+with attributes/header verbatim, all 584 file
+targets resolved, and 1,065 ordered inline direct
+members.  Absent after: 0 of 637.  ococ overlap
+registered only, no replacement.  Selftest
+1,498/1,498 (+4).

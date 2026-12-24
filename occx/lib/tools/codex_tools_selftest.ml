@@ -13214,6 +13214,78 @@ let () =
             b.source <> "" && b.header <> "" && b.self_type <> "")
           Impl19_tools.all_impls)
 
+
+(* ---- round 20 module-declaration semantics ---- *)
+module Mod20_core = Codex_tools.Codex_core_module_decl_semantics
+module Mod20_mcp = Codex_tools.Codex_mcp_module_decl_semantics
+module Mod20_rmcp = Codex_tools.Codex_rmcp_client_module_decl_semantics
+module Mod20_cm = Codex_tools.Codex_code_mode_module_decl_semantics
+module Mod20_tools = Codex_tools.Codex_tools_module_decl_semantics
+
+let () =
+  check "mod20 bodied occurrences total 637"
+    (Mod20_core.bodied_occurrences + Mod20_mcp.bodied_occurrences
+     + Mod20_rmcp.bodied_occurrences + Mod20_cm.bodied_occurrences
+     + Mod20_tools.bodied_occurrences = 637
+     && List.length Mod20_core.all_decls = 170
+     && List.length Mod20_mcp.all_decls = 77
+     && List.length Mod20_rmcp.all_decls = 126
+     && List.length Mod20_cm.all_decls = 112
+     && List.length Mod20_tools.all_decls = 152);
+  check "mod20 kinds members and resolution total"
+    (Mod20_core.count_kind Mod20_core.File Mod20_core.all_decls
+     + Mod20_mcp.count_kind Mod20_mcp.File Mod20_mcp.all_decls
+     + Mod20_rmcp.count_kind Mod20_rmcp.File Mod20_rmcp.all_decls
+     + Mod20_cm.count_kind Mod20_cm.File Mod20_cm.all_decls
+     + Mod20_tools.count_kind Mod20_tools.File Mod20_tools.all_decls
+     = 584
+     && Mod20_core.count_kind Mod20_core.Inline Mod20_core.all_decls
+        + Mod20_mcp.count_kind Mod20_mcp.Inline Mod20_mcp.all_decls
+        + Mod20_rmcp.count_kind Mod20_rmcp.Inline Mod20_rmcp.all_decls
+        + Mod20_cm.count_kind Mod20_cm.Inline Mod20_cm.all_decls
+        + Mod20_tools.count_kind Mod20_tools.Inline Mod20_tools.all_decls
+        = 53
+     && Mod20_core.total_members + Mod20_mcp.total_members
+        + Mod20_rmcp.total_members + Mod20_cm.total_members
+        + Mod20_tools.total_members = 1065
+     && List.for_all
+          (fun (d : Mod20_tools.module_decl) ->
+            d.kind <> Mod20_tools.File || d.target <> "")
+          Mod20_tools.all_decls);
+  check "mod20 path-attr cfg-test and pub verbatim"
+    (let tests = Mod20_core.CoreSrcToolsApprovals.mod_tests () in
+     let bash = Mod20_tools.ShellCommandSrcLib.mod_bash () in
+     tests.header = "mod tests;"
+     && tests.attributes
+        = [ "#[cfg(all(test, unix))]";
+            "#[path = \"approvals_tests.rs\"]" ]
+     && tests.target = "core/src/tools/approvals_tests.rs"
+     && Mod20_core.is_test_module tests
+     && bash.visibility = "pub" && bash.header = "pub mod bash;"
+     && bash.target = "shell-command/src/bash.rs"
+     && Mod20_tools.run
+          ~check:(fun (d : Mod20_tools.module_decl) -> d.name = "bash")
+          bash);
+  check "mod20 inline members and nested enclosing verbatim"
+    (let b64 =
+       Mod20_tools.ExecServerProtocolSrcProtocol.mod_base64_bytes ()
+     in
+     let nested =
+       Mod20_rmcp.RmcpClientSrcOauth.mod_credential_store_tests ()
+     in
+     b64.kind = Mod20_tools.Inline && b64.target = ""
+     && List.mem "fn serialize" b64.members
+     && List.mem "fn deserialize" b64.members
+     && nested.enclosing = [ "tests" ]
+     && nested.target
+        = "rmcp-client/src/oauth/tests/credential_store_tests.rs"
+     && List.length (Mod20_core.find_name "tests" Mod20_core.all_decls)
+        > 0
+     && List.for_all
+          (fun (d : Mod20_cm.module_decl) ->
+            d.source <> "" && d.header <> "" && d.name <> "")
+          Mod20_cm.all_decls)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
