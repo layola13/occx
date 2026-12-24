@@ -497,6 +497,31 @@ and decode_named name json =
       match json with
       | J.Object fields ->
           decode_fields ~deny_unknown:d.deny_unknown d.fields fields
+      | J.Array items
+        when not
+               (List.exists
+                  (fun (f : T.field) -> f.requirement = T.Flatten)
+                  d.fields) ->
+          (* serde derive seq form: every field is an element;
+             too few is invalid length, not invalid type. *)
+          let n = List.length d.fields in
+          if List.length items < n then
+            Error
+              (Printf.sprintf
+                 "invalid length %d, expected struct %s with %d elements"
+                 (List.length items) name n)
+          else
+            let rec zip acc fields items =
+              match (fields, items) with
+              | [], _ -> Ok (J.Object (List.rev acc))
+              | (f : T.field) :: frest, value :: irest -> (
+                  match decode_field_value f value with
+                  | Ok normalized ->
+                      zip ((f.wire_name, normalized) :: acc) frest irest
+                  | Error _ as err -> err)
+              | _ -> assert false
+            in
+            zip [] d.fields items
       | _ -> Error (invalid_type json ("struct " ^ name)))
   | Some (T.Enum_def _ as def) -> decode_enum def json
 
@@ -1084,6 +1109,8 @@ let decode_client_params wire (params : J.t option) :
           | T.Params_required -> Error (missing_field "params")
           | T.Params_optional_implicit | T.Params_optional_default ->
               Ok (spec, J.Null))
+      | Some J.Null when spec.presence = T.Params_required ->
+          Error (missing_field "params")
       | Some json -> (
           match decode spec.params json with
           | Ok normalized -> Ok (spec, normalized)

@@ -580,6 +580,29 @@ let wait_until_ready daemon backend =
 
 (* ---------- lifecycle flows (lib.rs) ---------- *)
 
+(* thread_recovery::discard_pending: remove the loaded-threads
+   snapshot under app-server-daemon/; NotFound is success *)
+let discard_pending_recovery daemon =
+  let path =
+    Filename.concat
+      (Filename.concat daemon.codex_home "app-server-daemon")
+      "loaded-threads.json"
+  in
+  try
+    Unix.unlink path;
+    Ok ()
+  with
+  | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+  | Unix.Unix_error (err, _, _) ->
+      Error
+        (Printf.sprintf "failed to clear daemon recovery file: %s"
+           (Unix.error_message err))
+
+let warn_discard_recovery daemon prefix =
+  match discard_pending_recovery daemon with
+  | Ok () -> ()
+  | Error message -> prerr_endline (prefix ^ message)
+
 let start_daemon daemon feature_overrides =
   match load_settings ~codex_home:daemon.codex_home with
   | Error message -> error_outcome message
@@ -622,6 +645,8 @@ let start_daemon daemon feature_overrides =
                   }
               | Error message -> error_outcome message)
           | _ -> (
+              warn_discard_recovery daemon
+                "warning: failed to clear stale daemon recovery                  before start: ";
               match prepare_install daemon settings with
               | Error message -> error_outcome message
               | Ok () ->
@@ -711,6 +736,8 @@ let restart_with_settings daemon settings =
               let stop_result =
                 match running_backend daemon settings with
                 | Ok (Some backend) ->
+                    warn_discard_recovery daemon
+                      "warning: failed to clear stale daemon                        recovery before restart: ";
                     Pid_backend.stop_with_grace backend
                       ~grace_seconds:
                         settings.Pid_backend.shutdown_grace_seconds
@@ -809,6 +836,7 @@ let stop_daemon daemon =
   let settings =
     load_settings_for_stop ~codex_home:daemon.codex_home
   in
+  let outcome =
   match running_backend daemon settings with
   | Ok (Some backend) -> (
       match
@@ -838,6 +866,11 @@ let stop_daemon daemon =
           stderr = "";
           exit_code = 0;
         }
+  in
+  if outcome.exit_code = 0 then
+    warn_discard_recovery daemon
+      "warning: failed to clear saved threads after daemon stop: ";
+  outcome
 
 let version_daemon daemon =
   match load_settings ~codex_home:daemon.codex_home with
@@ -917,6 +950,8 @@ let bootstrap_locked daemon ~remote_control_enabled =
                       let stop_result =
                         match running_backend daemon settings with
                         | Ok (Some backend) ->
+                            warn_discard_recovery daemon
+                              "warning: failed to clear stale                                daemon recovery before bootstrap: ";
                             Pid_backend.stop_with_grace backend
                               ~grace_seconds:
                                 settings.Pid_backend.shutdown_grace_seconds
@@ -1139,6 +1174,8 @@ let set_remote_control_locked daemon enable =
                         ("cliVersion", J.String daemon.cli_version);
                       ]
                 | Some running -> (
+                    warn_discard_recovery daemon
+                      "warning: failed to clear stale recovery                        before remote-control restart: ";
                     match
                       Pid_backend.stop_with_grace running
                         ~grace_seconds:
@@ -1546,6 +1583,33 @@ let try_restart_if_running daemon ~mode ~managed_codex_bin
           | Ok resolved -> resolved = managed_codex_bin
           | Error _ -> false
         in
+        (* common tail (lib.rs): selection recheck, then the
+           pruning gate under install lock; Busy/NotReady and
+           superseded-selection exits precede cleanup *)
+        let finish_with_pruning outcome =
+          if not (selection_current ()) then
+            finish (Ok Already_current)
+          else begin
+            if
+              Filename.basename package_root = "app-server-daemon"
+            then begin
+              let install_lock_path =
+                Filename.concat package_root ".install.lock"
+              in
+              match
+                Pid_backend.acquire_lock_file install_lock_path
+                  ~timeout_seconds:10.0
+                  ~timeout_message:"install lock timeout"
+              with
+              | Ok install_fd ->
+                  if selection_current () then
+                    ignore (prune_releases daemon settings);
+                  Unix.close install_fd
+              | Error _ -> ()
+            end;
+            finish (Ok outcome)
+          end
+        in
         match running_backend daemon settings with
         | Ok (Some backend) ->
             let probe_version =
@@ -1557,18 +1621,18 @@ let try_restart_if_running daemon ~mode ~managed_codex_bin
             in
             if not (selection_current ()) then
               finish (Ok Already_current)
-            else
-              let managed_version =
+            else (
+              let managed_version_result =
                 match probe_version with
-                | Some _ -> (
-                    match
-                      Pid_backend.managed_codex_version
-                        managed_codex_bin
-                    with
-                    | Ok version -> Some version
-                    | Error _ -> None)
-                | None -> None
+                | Some _ ->
+                    Result.map Option.some
+                      (Pid_backend.managed_codex_version
+                         managed_codex_bin)
+                | None -> Ok None
               in
+              match managed_version_result with
+              | Error message -> finish (Error message)
+              | Ok managed_version ->
               (* IfBinaryOrVersionChanged: identity equal to the
                  running record downgrades to IfVersionChanged,
                  otherwise Always (lib.rs try_restart_if_running) *)
@@ -1594,8 +1658,11 @@ let try_restart_if_running daemon ~mode ~managed_codex_bin
                   Pid_backend.diagnostic_event "daemon_not_ready"
                     (J.Object []);
                   finish (Ok Not_ready)
-              | `Already_current -> finish (Ok Already_current)
+              | `Already_current ->
+                  finish_with_pruning Already_current
               | `Restart -> (
+                  warn_discard_recovery daemon
+                    "warning: failed to clear stale daemon                      recovery before update: ";
                   Pid_backend.diagnostic_event "restart_requested"
                     (J.Object
                        [
@@ -1636,35 +1703,7 @@ let try_restart_if_running daemon ~mode ~managed_codex_bin
                           in
                           match readiness with
                           | Error message -> finish (Error message)
-                          | Ok _ ->
-                              (* pruning gate: dedicated root,
-                                 install lock, selection recheck;
-                                 failure is debug-only *)
-                              if
-                                Filename.basename package_root
-                                = "app-server-daemon"
-                                && selection_current ()
-                              then begin
-                                let install_lock_path =
-                                  Filename.concat package_root
-                                    ".install.lock"
-                                in
-                                match
-                                  Pid_backend.acquire_lock_file
-                                    install_lock_path
-                                    ~timeout_seconds:10.0
-                                    ~timeout_message:
-                                      "install lock timeout"
-                                with
-                                | Ok install_fd ->
-                                    if selection_current () then
-                                      ignore
-                                        (prune_releases daemon
-                                           settings);
-                                    Unix.close install_fd
-                                | Error _ -> ()
-                              end;
-                              finish (Ok Restarted)))))
+                          | Ok _ -> finish_with_pruning Restarted)))))
         | Ok None ->
             if
               Result.is_ok
@@ -1673,7 +1712,7 @@ let try_restart_if_running daemon ~mode ~managed_codex_bin
             else begin
               Pid_backend.diagnostic_event "daemon_not_running"
                 (J.Object []);
-              finish (Ok Not_running)
+              finish_with_pruning Not_running
             end
         | Error message -> finish (Error message))
 

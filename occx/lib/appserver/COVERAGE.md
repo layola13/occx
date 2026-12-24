@@ -3632,3 +3632,119 @@ wire semantics):
   update policy; core goal continuation runtime (539);
   multi-agent live spawn graph attach (541); rollout core
   lines ownership incl. thread_settings_applied (40/595).
+
+## Differential fix round 10 (T8) / pass 11 acceptance
+
+- Schema systematic (new 631, fixed; 36/37/319/321/329/593
+  stay 真不同 for bundle definition-set + source-new
+  drift): mixed-enum unit-arm group first (MultiAgentMode),
+  Nullable<X>Params inline anyOf + not required in method
+  unions, bundle/flat-bundle $schema retention preferring
+  standalone schema, protocol ContentItem/
+  FunctionCallOutputContentItem Image/AudioReference
+  flatten names (image_url/audio_url/file_id, ImageUrl
+  arm titles; v2 UserInput keeps url/fileId), closure
+  default fields (ThreadItemPayload phase/memory_citation/
+  delivery/questions, Reasoning summary/content,
+  CommandExecution plugin_id/script_path/source default
+  "agent"), schemars(required) spurious default suppressed
+  (Thread.projectId), FunctionCallOutputBody naming,
+  WebSearchAction protocol twin ResponsesApiWebSearchAction
+  snake wires vs ext/items camel twin, skip-fields table
+  corrections (ActivePermissionProfile.extends, v2
+  UserInput detail, Reasoning.content), v2 UserInput
+  protocol-twin descriptions removed, McpToolCallResult
+  content field added, TS optional table corrections
+  (ThreadGoal.token_budget, FileSystemSpecialPath subpath).
+  TS: empty struct Record<string, never>, flatten enum/map
+  intersects after body, flattened struct merge, JsonValue
+  index expansion, flatten-only paren strip (AppLinksConfig),
+  skip-default optional, OutputText annotations/logprobs
+  unknown[], double-option collapse.  Counts via bin
+  generate-*: JSON oracle 318 / occx 333, identical
+  232, diff-common 83, oracle-only 3, occx-only 18
+  (count flat, targeted structural defects verified);
+  TS oracle 748 / occx 810, identical 555 -> 606,
+  diff-common 111, oracle-only 31, occx-only 93.
+  Remaining diff mostly source-new fields/types
+  (startedAtMs/completedAtMs, runtimeWorkspaceRoots,
+  environments, daybreakEnabled, ThreadItem/DynamicToolSpec
+  restructuring, DynamicToolCallResult rename) = drift.
+- Daemon supply (new 632, fixed; cluster
+  32/416/417/420/421/424-427/432/437/439/598 stay 真不同
+  for bin dispatch + update-loop root supply):
+  discard_pending_recovery removes
+  app-server-daemon/loaded-threads.json (missing = ok)
+  wired into fresh start, restart, bootstrap,
+  remote-control restart, stop (incl. not-running), and
+  try_restart_if_running with upstream warning wording;
+  pruning tail now runs on Already_current / Restarted /
+  Not_running after selection recheck under install lock;
+  managed_codex_version error propagates instead of
+  swallowed None.  Live bin re-probe: daemon stop
+  notRunning shape ok; bootstrap/update/
+  enable-remote-control/disable-remote-control/version
+  still fall through root dispatch to control-socket
+  connect error (root-owned remainder unchanged).
+- JSON-RPC deep scan (new 633/634/635 fixed, 636/637
+  drift): fresh-home stdio probe, experimentalApi true,
+  catalog/config/account/fs/command/MCP/thread/turn/error/
+  framing; most surfaces byte-match after normalization
+  (initialize, environment/status, windowsSandbox,
+  account usage/rateLimits null params, fs missing,
+  command/exec unknown process, missing-thread arms,
+  framing/id edge cases).  Fixed: memory/status
+  {v2ConsolidatedThreads:0,v2Ready:false};
+  server/diagnostics {process:{id,residentMemoryBytes
+  VmRSS,physicalFootprintBytes:null},gauges in_flight 1/
+  queued 0}; remoteControl/status/read serverName =
+  hostname, installationId from CODEX_HOME/installation_id;
+  gatewayOAuth/read providerId openai / providerName
+  OpenAI / status null (supportsDeviceAuth source-new
+  kept); collaborationMode/list Plan first with
+  reasoning_effort "medium" snake key; skills/list +
+  hooks/list empty cwds default to session cwd;
+  mcpServer/resource/read unknown server -32603
+  "unknown MCP server 'x'"; thread/name/set missing
+  "no rollout found for thread id X"; thread/list bogus
+  cursor -32600 "invalid cursor: X" (RFC3339/numeric
+  accepted); params array serde seq form "invalid length
+  N, expected struct X with M elements"; params null on
+  required-params method "missing field `params`";
+  config/read provider/approval/sandbox stay null when
+  config.toml silent (session entry defaults are not
+  layered values; resolved_config overlay still wins).
+  Drift registered, not forced: realtime v3 voice order
+  (oracle aube/bubbie catalog absent from source),
+  experimentalFeature/list catalog (source registry
+  newer), feedback/upload blocked-live unchanged,
+  unknown-method list source-new methods.
+- Thread cluster unchanged: 535/536/538 resume
+  concurrency, 539 goal drain/continuation, 541 live
+  parent attach, bespoke abort 80, rollout 40/595 remain
+  真不同 for core supply; no in-partition flip claimed
+  without live evidence.
+- Selftest: 165 -> 184 checks, 0 failures (6 schema/
+  daemon + 13 deep-scan checks).  Bin main.exe rebuilt
+  after other-line blocker cleared; schema counts above
+  are bin-generated.  ococ overlap register-only; no
+  replacement performed this round.
+- Verdicts: 一致 442 -> 447 (new 631-635 fixed same
+  round), 真不同 27 unchanged, 版本漂移 12 -> 14
+  (636/637), blocked-live 149, total 630 -> 637.
+
+### Root-supply pending flips (coordinator, round 10 update)
+
+- Bin dispatch daemon bootstrap/update/enable-remote-control/
+  disable-remote-control (+ version arm) to lifecycle
+  driver; re-probed live this round, still connect-error
+  fallthrough (598 + daemon cluster).
+- Bin dispatch daemon pid-update-loop worker + update
+  download/install loop (32); CLI feature overrides into
+  daemon start/restart; resolved config into appserver
+  entry; sqrequest companion beside binary; cloud
+  managed-requirements bundle into daemon update policy;
+  core goal continuation runtime (539); multi-agent live
+  spawn graph attach (541); resume permit/recovery/shared
+  recheck core semantics (535/536/538); bespoke abort
+  core path (80); rollout core lines ownership (40/595).

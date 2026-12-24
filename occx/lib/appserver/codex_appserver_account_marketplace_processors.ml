@@ -1967,11 +1967,14 @@ let dispatch env state wire params : dispatch_result =
         (ok
            (J.Object
               [
-                ("providerId", J.opt_string (str params "modelProvider"));
-                ("providerName", J.Null);
+                ( "providerId",
+                  J.String
+                    (Option.value (str params "modelProvider")
+                       ~default:"openai") );
+                ("providerName", J.String "OpenAI");
                 ("required", J.Bool false);
                 ("supportsDeviceAuth", J.Bool false);
-                ("status", J.String "notRequired");
+                ("status", J.Null);
                 ("error", J.Null);
               ]))
   | "account/gatewayOAuth/login" ->

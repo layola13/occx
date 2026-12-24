@@ -1894,13 +1894,13 @@ let handle_config_read session id params =
     | Some "dangerFullAccess" -> "danger-full-access"
     | _ -> "workspace-write"
   in
+  (* config_read reads the config layers only: entry defaults
+     for provider/approval/sandbox are not layered values and
+     stay null when config.toml is silent (oracle probe);
+     resolved_config overlay still carries integrator values. *)
+  ignore sandbox_mode;
   let session_values =
-    [
-      ("model", J.opt_string session.config.default_model);
-      ("model_provider", J.String session.config.default_model_provider);
-      ("approval_policy", J.String session.config.approval_policy);
-      ("sandbox_mode", J.String sandbox_mode);
-    ]
+    [ ("model", J.opt_string session.config.default_model) ]
   in
   let layer =
     Origins.load_user_layer ~codex_home:session.config.codex_home

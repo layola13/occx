@@ -376,7 +376,16 @@ let rec schema_of_params_ty (ty : Params_table.ty) : J.t =
         ]
   | T_named name ->
       J.Object
-        [ ("$ref", J.String ("#/definitions/" ^ bare_name name)) ]
+        [
+          ( "$ref",
+            J.String
+              ("#/definitions/"
+              ^
+              (* #[schemars(with = "FunctionCallOutputBody")] *)
+              if bare_name name = "FunctionCallOutputPayload" then
+                "FunctionCallOutputBody"
+              else bare_name name) );
+        ]
 
 (* collect $ref target names reachable from a schema *)
 let rec collect_refs acc = function
@@ -499,8 +508,9 @@ let struct_schema ?(additional_properties = false) ?description
       ])
 
 (* schemars groups unit variants of a mixed enum into one
-   {enum: [...], type: string} arm (no title) at the position
-   of the first unit variant *)
+   {enum: [...], type: string} arm (no title) emitted first,
+   before the struct/tuple arms (MultiAgentMode: Custom is
+   declared first upstream, the unit group still leads) *)
 let group_unit_arms arms =
   let unit_wire = function
     | J.Object fields -> (
@@ -523,24 +533,12 @@ let group_unit_arms arms =
   let wires = List.filter_map unit_wire arms in
   if List.length wires < 2 then arms
   else
-    let emitted = ref false in
-    List.filter_map
-      (fun arm ->
-        match unit_wire arm with
-        | Some _ ->
-            if !emitted then None
-            else begin
-              emitted := true;
-              Some
-                (J.Object
-                   [
-                     ( "enum",
-                       J.Array (List.map (fun w -> J.String w) wires) );
-                     ("type", J.String "string");
-                   ])
-            end
-        | None -> Some arm)
-      arms
+    J.Object
+      [
+        ("enum", J.Array (List.map (fun w -> J.String w) wires));
+        ("type", J.String "string");
+      ]
+    :: List.filter (fun arm -> unit_wire arm = None) arms
 
 let capitalize_first text =
   if text = "" then text
@@ -590,18 +588,38 @@ let rec subst_responses_ty env (ty : Responses_table.ty) :
       T_app (name, List.map (subst_responses_ty env) args)
   | other -> other
 
+(* #[serde(default)] fields the closure descriptor extraction
+   recorded as Optional_implicit/Required (ThreadItemPayload
+   arms in item.rs carry plain #[serde(default)], no
+   skip_serializing_if): schemars emits the default value and
+   does not require them *)
+let responses_default_fields =
+  [
+    "ThreadItemPayload::AgentMessage.phase";
+    "ThreadItemPayload::AgentMessage.memory_citation";
+    "ThreadItemPayload::AgentMessage.delivery";
+    "ThreadItemPayload::AgentMessage.questions";
+    "ThreadItemPayload::Reasoning.summary";
+    "ThreadItemPayload::Reasoning.content";
+    "ThreadItemPayload::CommandExecution.plugin_id";
+    "ThreadItemPayload::CommandExecution.script_path";
+    "ThreadItemPayload::CommandExecution.source";
+  ]
+
+let responses_field_key type_name variant_name rust_name =
+  match variant_name with
+  | Some variant -> type_name ^ "::" ^ variant ^ "." ^ rust_name
+  | None -> type_name ^ "." ^ rust_name
+
 let responses_field_schema ?(env = []) type_name variant_name
     (f : Responses_table.field) =
   let open Responses_table in
-  let key =
-    match variant_name with
-    | Some variant -> type_name ^ "::" ^ variant ^ "." ^ f.rust_name
-    | None -> type_name ^ "." ^ f.rust_name
-  in
+  let key = responses_field_key type_name variant_name f.rust_name in
   let default =
     if
       f.skip_serializing_if <> None
       || Codex_appserver_schema_skip_fields.mem key
+      || List.mem f.wire_name (schemars_required_fields type_name)
       || (match f.ty with T_option (T_option _) -> true | _ -> false)
     then None
     else
@@ -617,6 +635,16 @@ let responses_field_schema ?(env = []) type_name variant_name
                     (enum_default_wire name)
               | _ -> None))
       | Default fn -> named_default_value fn
+      | _ when List.mem key responses_default_fields -> (
+          match default_of_responses_ty f.ty with
+          | Some _ as value -> value
+          | None -> (
+              match f.ty with
+              | T_named name | T_app (name, _) ->
+                  Option.map
+                    (fun wire -> J.String wire)
+                    (enum_default_wire name)
+              | _ -> None))
       | _ -> None
   in
   annotate ?description:(description_of key) ?default
@@ -650,8 +678,34 @@ let params_field_schema type_name variant_name
       | Default fn -> named_default_value fn
       | _ -> None
   in
-  annotate ?description:(description_of key) ?default
-    (schema_of_params_ty f.ty)
+  let schema = schema_of_params_ty f.ty in
+  (* protocol WebSearchAction carries
+     #[schemars(rename = "ResponsesApiWebSearchAction")]; the
+     bare WebSearchAction definition is the ext/items camelCase
+     twin used by ThreadItem *)
+  let schema =
+    if key = "ResponseItem::WebSearchCall.action" then
+      let rec rewrite = function
+        | J.Object fields ->
+            J.Object
+              (List.map
+                 (fun (k, v) ->
+                   match (k, v) with
+                   | "$ref", J.String "#/definitions/WebSearchAction"
+                     ->
+                       ( k,
+                         J.String
+                           "#/definitions/ResponsesApiWebSearchAction"
+                       )
+                   | _ -> (k, rewrite v))
+                 fields)
+        | J.Array items -> J.Array (List.map rewrite items)
+        | other -> other
+      in
+      rewrite schema
+    else schema
+  in
+  annotate ?description:(description_of key) ?default schema
 
 (* unit-variant arm: described variants stand alone, plain
    variants group into one enum arm (group_unit_arms) *)
@@ -776,6 +830,69 @@ let merge_flatten_into_arm arm flat =
               [ ("required", J.Array (arm_required @ flat_required)) ])
       | _ -> arm)
   | _ -> arm
+
+(* protocol-crate ImageReference/AudioReference flatten into
+   ContentItem / FunctionCallOutputContentItem with snake_case
+   wire names (image_url/audio_url/file_id); the descriptor
+   tables resolve the bare name to the app-server v2 twin
+   (url/fileId, correct for UserInput), so rename on the way
+   into the protocol parents, arm titles included *)
+let protocol_reference_flatten parent field_rust_name flat =
+  if
+    not
+      (List.mem parent
+         [ "ContentItem"; "FunctionCallOutputContentItem" ])
+  then flat
+  else
+    let url_name, url_title =
+      if field_rust_name = "audio" then ("audio_url", "AudioUrl")
+      else ("image_url", "ImageUrl")
+    in
+    let rec go = function
+      | J.Object fields ->
+          J.Object
+            (List.map
+               (fun (key, value) ->
+                 match (key, value) with
+                 | "properties", J.Object props ->
+                     ( key,
+                       J.Object
+                         (List.map
+                            (fun (name, schema) ->
+                              ( (match name with
+                                | "url" -> url_name
+                                | "fileId" -> "file_id"
+                                | other -> other),
+                                go schema ))
+                            props) )
+                 | "required", J.Array items ->
+                     ( key,
+                       J.Array
+                         (List.map
+                            (function
+                              | J.String "url" -> J.String url_name
+                              | J.String "fileId" ->
+                                  J.String "file_id"
+                              | other -> other)
+                            items) )
+                 | "title", J.String title ->
+                     let title =
+                       if
+                         String.length title > 3
+                         && String.sub title 0 3 = "Url"
+                       then
+                         url_title
+                         ^ String.sub title 3
+                             (String.length title - 3)
+                       else title
+                     in
+                     (key, J.String title)
+                 | _ -> (key, go value))
+               fields)
+      | J.Array items -> J.Array (List.map go items)
+      | other -> other
+    in
+    go flat
 
 let rec schema_of_responses_def (def : Responses_table.type_def) : J.t =
   let open Responses_table in
@@ -993,7 +1110,15 @@ let rec schema_of_responses_def (def : Responses_table.type_def) : J.t =
                                  :: List.filter_map
                                       (fun (f : field) ->
                                         match f.requirement with
-                                        | Required ->
+                                        | Required
+                                          when not
+                                                 (List.mem
+                                                    (responses_field_key
+                                                       d.name
+                                                       (Some v.v_rust)
+                                                       f.rust_name)
+                                                    responses_default_fields)
+                                          ->
                                             Some (J.String f.wire_name)
                                         | _ -> None)
                                       plain_fields) );
@@ -1015,7 +1140,9 @@ let rec schema_of_responses_def (def : Responses_table.type_def) : J.t =
                             | None -> J.Object [])
                         | ty -> schema_of_responses_ty ty
                       in
-                      merge_flatten_into_arm acc flat)
+                      merge_flatten_into_arm acc
+                        (protocol_reference_flatten d.name
+                           f.rust_name flat))
                     arm flatten_fields
               | Internal tag, V_unit ->
                   annotate
@@ -1421,7 +1548,9 @@ and schema_of_params_def (def : Params_table.type_def) : J.t =
                                 | None -> J.Object []))
                         | ty -> schema_of_params_ty ty
                       in
-                      merge_flatten_into_arm acc flat)
+                      merge_flatten_into_arm acc
+                        (protocol_reference_flatten d.name
+                           f.rust_name flat))
                     arm flatten_fields
               | Internal tag, V_unit ->
                   annotate
@@ -1968,9 +2097,49 @@ and annotate_variant_list base variants =
       annotate_schema base variant)
     variants
 
-let schema_for_name name =
+let rec schema_for_name name =
+  (* WebSearchAction twins: the descriptor table holds the
+     protocol snake_case enum; schemars renames it
+     ResponsesApiWebSearchAction, while the bare name is the
+     ext/items camelCase enum ThreadItem references *)
+  let web_search_twin =
+    match name with
+    | "WebSearchAction" | "ResponsesApiWebSearchAction" -> (
+        match Hashtbl.find_opt params_by_name "WebSearchAction" with
+        | Some def ->
+            let schema = schema_of_params_def def in
+            if name = "ResponsesApiWebSearchAction" then
+              Some
+                (retitle_arms ~from_suffix:"WebSearchAction"
+                   ~to_suffix:"ResponsesApiWebSearchAction" schema)
+            else
+              let rec camel_wires = function
+                | J.Object fields ->
+                    J.Object
+                      (List.map
+                         (fun (k, v) ->
+                           match (k, v) with
+                           | "enum", J.Array [ J.String "open_page" ]
+                             ->
+                               (k, J.Array [ J.String "openPage" ])
+                           | ( "enum",
+                               J.Array [ J.String "find_in_page" ] ) ->
+                               (k, J.Array [ J.String "findInPage" ])
+                           | _ -> (k, camel_wires v))
+                         fields)
+                | J.Array items ->
+                    J.Array (List.map camel_wires items)
+                | other -> other
+              in
+              Some (camel_wires schema)
+        | None -> None)
+    | _ -> None
+  in
   let base =
-    match Annotations.custom_definition name with
+    match web_search_twin with
+    | Some _ as twin -> twin
+    | None -> (
+        match Annotations.custom_definition name with
     | Some _ as custom -> custom
     | None -> (
         match Hashtbl.find_opt responses_by_name name with
@@ -1984,7 +2153,7 @@ let schema_for_name name =
             | None -> (
                 match Hashtbl.find_opt surface_by_name name with
                 | Some entry -> Some (schema_of_surface_entry entry)
-                | None -> None))))
+                | None -> None)))))
   in
   match base with
   | None -> None
@@ -1998,7 +2167,12 @@ let schema_for_name name =
             then begin
               Hashtbl.add seen ref_name ();
               let def_schema =
-                match Annotations.custom_definition ref_name with
+                if
+                  ref_name = "WebSearchAction"
+                  || ref_name = "ResponsesApiWebSearchAction"
+                then schema_for_name ref_name
+                else
+                  match Annotations.custom_definition ref_name with
                 | Some _ as custom -> custom
                 | None -> (
                     match Hashtbl.find_opt responses_by_name ref_name with
@@ -2235,6 +2409,29 @@ let method_union_schema ~title ?description ?properties
                    params_type = "" || params_type = "()"
                    || params_type = "Option<()>"
                  in
+                 (* Nullable<X>Params type aliases are Option<X>:
+                    schemars inlines them as anyOf [X, null] and
+                    the params property is not required
+                    (#[serde(default, skip_serializing_if)]) *)
+                 let nullable_inner =
+                   let bare = bare_name params_type in
+                   let prefix = "Nullable" in
+                   if
+                     String.length bare > String.length prefix
+                     && String.sub bare 0 (String.length prefix)
+                        = prefix
+                   then
+                     let inner =
+                       String.sub bare (String.length prefix)
+                         (String.length bare - String.length prefix)
+                     in
+                     if
+                       Hashtbl.mem responses_by_name inner
+                       || Hashtbl.mem params_by_name inner
+                     then Some inner
+                     else None
+                   else None
+                 in
                  J.Object
                    [
                      ( "properties",
@@ -2271,6 +2468,31 @@ let method_union_schema ~title ?description ?properties
                                J.Object
                                  [ ("type", J.String "null") ] );
                            ]
+                         else if nullable_inner <> None then
+                           [
+                             ( "params",
+                               J.Object
+                                 [
+                                   ( "anyOf",
+                                     J.Array
+                                       [
+                                         J.Object
+                                           [
+                                             ( "$ref",
+                                               J.String
+                                                 ("#/definitions/"
+                                                 ^ Option.get
+                                                     nullable_inner)
+                                             );
+                                           ];
+                                         J.Object
+                                           [
+                                             ( "type",
+                                               J.String "null" );
+                                           ];
+                                       ] );
+                                 ] );
+                           ]
                          else
                            [
                              ( "params",
@@ -2288,7 +2510,8 @@ let method_union_schema ~title ?description ?properties
                            else [])
                          @ [ J.String "method" ]
                          @
-                         if unit_params then []
+                         if unit_params || nullable_inner <> None
+                         then []
                          else [ J.String "params" ]) );
                      ( "title",
                        J.String (capitalize wire ^ suffix) );
@@ -2638,13 +2861,29 @@ let json_schema_files ~experimental : generated_file list =
   in
   let root_definitions = ref [] in
   let v2_definitions = ref [] in
+  (* a standalone-exported schema keeps its $schema in the
+     bundle; a nested-definition copy of the same name has it
+     stripped, so prefer the $schema-bearing version whichever
+     order they arrive in *)
+  let has_schema = function
+    | J.Object fields -> List.mem_assoc "$schema" fields
+    | _ -> false
+  in
+  let insert_preferring_standalone definitions name schema =
+    match List.assoc_opt name !definitions with
+    | None -> definitions := (name, schema) :: !definitions
+    | Some existing ->
+        if has_schema schema && not (has_schema existing) then
+          definitions :=
+            List.map
+              (fun (n, s) -> if n = name then (n, schema) else (n, s))
+              !definitions
+  in
   let insert_root name schema =
-    if not (List.mem_assoc name !root_definitions) then
-      root_definitions := (name, schema) :: !root_definitions
+    insert_preferring_standalone root_definitions name schema
   in
   let insert_v2 name schema =
-    if not (List.mem_assoc name !v2_definitions) then
-      v2_definitions := (name, schema) :: !v2_definitions
+    insert_preferring_standalone v2_definitions name schema
   in
   List.iter
     (fun (namespace, logical_name, in_v1_dir, value) ->
@@ -2726,8 +2965,7 @@ let json_schema_files ~experimental : generated_file list =
   (* flat v2: v2 definitions at root + shared unions + deps *)
   let flat_definitions = ref !v2_definitions in
   let insert_flat name schema =
-    if not (List.mem_assoc name !flat_definitions) then
-      flat_definitions := (name, schema) :: !flat_definitions
+    insert_preferring_standalone flat_definitions name schema
   in
   let non_v2_refs schema =
     List.filter_map
@@ -2997,6 +3235,7 @@ let rec ts_of_responses_ty ?(key = "") (ty : Responses_table.ty) :
   | T_any -> "JsonValue"
   | T_map_any -> "{ [key in string]?: JsonValue }"
   | T_param _ -> "unknown"
+  | T_option (T_option inner) -> ts_of_responses_ty ~key inner ^ " | null"
   | T_option inner -> ts_of_responses_ty ~key inner ^ " | null"
   | T_vec inner | T_set inner ->
       "Array<" ^ ts_of_responses_ty ~key inner ^ ">"
@@ -3023,6 +3262,7 @@ let rec ts_of_params_ty ?(key = "") (ty : Params_table.ty) : string =
   | T_unit -> "null"
   | T_any -> "JsonValue"
   | T_map_any -> "{ [key in string]?: JsonValue }"
+  | T_option (T_option inner) -> ts_of_params_ty ~key inner ^ " | null"
   | T_option inner -> ts_of_params_ty ~key inner ^ " | null"
   | T_vec inner | T_set inner ->
       "Array<" ^ ts_of_params_ty ~key inner ^ ">"
@@ -3096,7 +3336,7 @@ let ts_join_fields fields =
 
 let ts_struct_body fields =
   match fields with
-  | [] -> "{  }"
+  | [] -> "Record<string, never>"
   | first :: _ ->
       (* ts-rs: "{ a: T, b: U, }"; a leading doc comment
          breaks the line right after the brace *)
@@ -3115,14 +3355,21 @@ let ts_responses_field type_name variant_name
     | Some variant -> type_name ^ "::" ^ variant ^ "." ^ f.rust_name
     | None -> type_name ^ "." ^ f.rust_name
   in
-  let optional =
+  let ts_optional =
     Codex_appserver_schema_ts_optional_fields.mem key
+  in
+  (* #[serde(default, skip_serializing_if = ...)] fields are
+     optional in ts-rs even without #[ts(optional)] *)
+  let optional =
+    ts_optional
+    || (f.skip_serializing_if <> None
+       && match f.requirement with Default _ -> true | _ -> false)
   in
   let ty =
     (* plain #[ts(optional)] on Option<T>: `field?: T`;
        #[ts(optional = nullable)]: `field?: T | null` *)
     if
-      optional
+      ts_optional
       && not
            (Codex_appserver_schema_ts_optional_fields.mem_nullable
               key)
@@ -3136,7 +3383,12 @@ let ts_responses_field type_name variant_name
        key)
     f.wire_name
     (if optional then "?" else "")
-    (ts_of_responses_ty ~key ty)
+    (match key with
+    | "ContentItem::OutputText.annotations"
+    | "ContentItem::OutputText.logprobs" ->
+        (* #[ts(type = "unknown[]")] *)
+        "unknown[]"
+    | _ -> ts_of_responses_ty ~key ty)
 
 let ts_params_field type_name variant_name (f : Params_table.field) =
   let open Params_table in
@@ -3145,12 +3397,17 @@ let ts_params_field type_name variant_name (f : Params_table.field) =
     | Some variant -> type_name ^ "::" ^ variant ^ "." ^ f.rust_name
     | None -> type_name ^ "." ^ f.rust_name
   in
-  let optional =
+  let ts_optional =
     Codex_appserver_schema_ts_optional_fields.mem key
+  in
+  let optional =
+    ts_optional
+    || (Codex_appserver_schema_skip_fields.mem key
+       && match f.requirement with Default _ -> true | _ -> false)
   in
   let ty =
     if
-      optional
+      ts_optional
       && not
            (Codex_appserver_schema_ts_optional_fields.mem_nullable
               key)
@@ -3164,9 +3421,210 @@ let ts_params_field type_name variant_name (f : Params_table.field) =
        key)
     f.wire_name
     (if optional then "?" else "")
-    (ts_of_params_ty ~key ty)
+    (match key with
+    | "ContentItem::OutputText.annotations"
+    | "ContentItem::OutputText.logprobs" -> "unknown[]"
+    | _ -> ts_of_params_ty ~key ty)
 
-let ts_for_name name =
+(* ts-rs #[serde(flatten)] shapes: a flattened enum or map
+   intersects the own body with the inlined arms / index
+   signature (body first); a flattened struct merges its
+   fields into the body (struct context only; enum arms keep
+   the named intersection, DynamicToolSpec) *)
+let ts_json_value_expanded =
+  "number | string | boolean | Array<JsonValue> | { [key in \
+   string]?: JsonValue } | null"
+
+let ts_is_enum_name name =
+  match Hashtbl.find_opt responses_by_name name with
+  | Some (Responses_table.Enum_def _) -> true
+  | Some _ -> false
+  | None -> (
+      match Hashtbl.find_opt params_by_name name with
+      | Some (Params_table.Enum_def _) -> true
+      | _ -> false)
+
+let ts_protocol_reference_rename parent field_rust_name body =
+  if
+    not
+      (List.mem parent
+         [ "ContentItem"; "FunctionCallOutputContentItem" ])
+  then body
+  else
+    let url_name =
+      if field_rust_name = "audio" then "audio_url" else "image_url"
+    in
+    let replace_all text from_name to_name =
+      let buf = Buffer.create (String.length text) in
+      let rec go i =
+        if i >= String.length text then Buffer.contents buf
+        else if
+          i + String.length from_name <= String.length text
+          && String.sub text i (String.length from_name) = from_name
+        then begin
+          Buffer.add_string buf to_name;
+          go (i + String.length from_name)
+        end
+        else begin
+          Buffer.add_char buf text.[i];
+          go (i + 1)
+        end
+      in
+      go 0
+    in
+    replace_all
+      (replace_all body "{ url: string, }"
+         ("{ " ^ url_name ^ ": string, }"))
+      "{ fileId: string, }" "{ file_id: string, }"
+
+let rec ts_body_of_name name =
+  match ts_for_name name with
+  | None -> None
+  | Some text ->
+      let prefix = "export type " ^ name ^ " = " in
+      let rec find i =
+        if i + String.length prefix > String.length text then None
+        else if String.sub text i (String.length prefix) = prefix
+        then Some (i + String.length prefix)
+        else find (i + 1)
+      in
+      (match find 0 with
+      | Some start ->
+          let body =
+            String.sub text start (String.length text - start)
+          in
+          let body =
+            if
+              String.length body >= 2
+              && String.sub body (String.length body - 2) 2 = ";\n"
+            then String.sub body 0 (String.length body - 2)
+            else body
+          in
+          Some body
+      | None -> None)
+
+(* intersection part for a flatten field, or None when the
+   field merges fields instead (struct context) *)
+and ts_flatten_intersect_responses ~struct_context parent
+    (f : Responses_table.field) =
+  let open Responses_table in
+  match f.ty with
+  | T_map_any ->
+      Some
+        ("({ [key in string]?: " ^ ts_json_value_expanded ^ " })")
+  | T_map (_, value) ->
+      let value_ts =
+        match value with
+        | T_any -> ts_json_value_expanded
+        | T_named key -> (
+            match ts_body_of_name (bare_name key) with
+            | Some body -> body
+            | None -> ts_of_responses_ty value)
+        | _ -> ts_of_responses_ty value
+      in
+      Some ("({ [key in string]?: " ^ value_ts ^ " })")
+  | T_named key | T_app (key, _) ->
+      let name = bare_name key in
+      if ts_is_enum_name name then
+        match ts_body_of_name name with
+        | Some body ->
+            Some
+              ("("
+              ^ ts_protocol_reference_rename parent f.rust_name body
+              ^ ")")
+        | None -> Some name
+      else if struct_context then None
+      else Some name
+  | ty -> Some (ts_of_responses_ty ty)
+
+and ts_flatten_intersect_params ~struct_context parent
+    (f : Params_table.field) =
+  let open Params_table in
+  match f.ty with
+  | T_map_any ->
+      Some
+        ("({ [key in string]?: " ^ ts_json_value_expanded ^ " })")
+  | T_map (_, value) ->
+      let value_ts =
+        match value with
+        | T_any -> ts_json_value_expanded
+        | T_named key -> (
+            match ts_body_of_name (bare_name key) with
+            | Some body -> body
+            | None -> ts_of_params_ty value)
+        | _ -> ts_of_params_ty value
+      in
+      Some ("({ [key in string]?: " ^ value_ts ^ " })")
+  | T_named key ->
+      let name = bare_name key in
+      if ts_is_enum_name name then
+        match ts_body_of_name name with
+        | Some body ->
+            Some
+              ("("
+              ^ ts_protocol_reference_rename parent f.rust_name body
+              ^ ")")
+        | None -> Some name
+      else if struct_context then None
+      else Some name
+  | ty -> Some (ts_of_params_ty ty)
+
+(* merged fields for a flattened struct in struct context *)
+and ts_flatten_merge_fields_responses (f : Responses_table.field) =
+  let open Responses_table in
+  match f.ty with
+  | T_named key | T_app (key, _) -> (
+      let name = bare_name key in
+      match Hashtbl.find_opt responses_by_name name with
+      | Some (Struct_def d) ->
+          List.map
+            (fun (inner : field) ->
+              ts_responses_field d.name None inner)
+            (List.filter
+               (fun (inner : field) ->
+                 not inner.skip_serializing
+                 && inner.requirement <> Flatten)
+               d.fields)
+      | _ -> (
+          match Hashtbl.find_opt params_by_name name with
+          | Some (Params_table.Struct_def d) ->
+              List.map
+                (fun (inner : Params_table.field) ->
+                  ts_params_field d.name None inner)
+                (List.filter
+                   (fun (inner : Params_table.field) ->
+                     inner.requirement <> Params_table.Flatten)
+                   d.fields)
+          | _ -> []))
+  | _ -> []
+
+and ts_flatten_merge_fields_params (f : Params_table.field) =
+  let open Params_table in
+  match f.ty with
+  | T_named key -> (
+      let name = bare_name key in
+      match Hashtbl.find_opt params_by_name name with
+      | Some (Struct_def d) ->
+          List.map
+            (fun (inner : field) -> ts_params_field d.name None inner)
+            (List.filter
+               (fun (inner : field) -> inner.requirement <> Flatten)
+               d.fields)
+      | _ -> (
+          match Hashtbl.find_opt responses_by_name name with
+          | Some (Responses_table.Struct_def d) ->
+              List.map
+                (fun (inner : Responses_table.field) ->
+                  ts_responses_field d.name None inner)
+                (List.filter
+                   (fun (inner : Responses_table.field) ->
+                     not inner.skip_serializing
+                     && inner.requirement <> Responses_table.Flatten)
+                   d.fields)
+          | _ -> []))
+  | _ -> []
+
+and ts_for_name name =
   match Hashtbl.find_opt responses_by_name name with
   | Some def -> (
       let open Responses_table in
@@ -3191,16 +3649,37 @@ let ts_for_name name =
             match flatten_fields with
             | [] -> ts_struct_body fields
             | flats ->
-                let flat_tys =
-                  List.map
+                let merged =
+                  List.concat_map
                     (fun (f : field) ->
-                      ts_of_responses_ty (subst_responses_ty env f.ty))
+                      ts_flatten_merge_fields_responses
+                        { f with ty = subst_responses_ty env f.ty })
                     flats
                 in
-                if fields = [] then String.concat " & " flat_tys
-                else
-                  String.concat " & " flat_tys
-                  ^ " & " ^ ts_struct_body fields
+                let intersects =
+                  List.filter_map
+                    (fun (f : field) ->
+                      ts_flatten_intersect_responses
+                        ~struct_context:true d.name
+                        { f with ty = subst_responses_ty env f.ty })
+                    flats
+                in
+                let own = ts_struct_body (fields @ merged) in
+                if intersects = [] then own
+                else if fields = [] && merged = [] then
+                  (* flatten-only struct: no intersection parens *)
+                  String.concat " & "
+                    (List.map
+                       (fun part ->
+                         if
+                           String.length part >= 2
+                           && part.[0] = '('
+                           && part.[String.length part - 1] = ')'
+                         then
+                           String.sub part 1 (String.length part - 2)
+                         else part)
+                       intersects)
+                else own ^ " & " ^ String.concat " & " intersects
           in
           Some
             (ts_type_doc d.name
@@ -3227,7 +3706,8 @@ let ts_for_name name =
                            List.filter_map
                              (fun (f : field) ->
                                if f.requirement = Flatten then
-                                 Some (ts_of_responses_ty f.ty)
+                                 ts_flatten_intersect_responses
+                                   ~struct_context:false d.name f
                                else None)
                              fields
                          in
@@ -3248,7 +3728,7 @@ let ts_for_name name =
                          in
                          if flat_tys = [] then body
                          else
-                           String.concat " & " flat_tys ^ " & " ^ body
+                           body ^ " & " ^ String.concat " & " flat_tys
                      | Internal tag, V_tuple [ ty ] ->
                          Printf.sprintf "{ \"%s\": \"%s\" } & %s" tag
                            v.v_wire (ts_of_responses_ty ty)
@@ -3336,15 +3816,32 @@ let ts_for_name name =
                 match flatten_fields with
                 | [] -> ts_struct_body fields
                 | flats ->
-                    let flat_tys =
-                      List.map
-                        (fun (f : field) -> ts_of_params_ty f.ty)
+                    let merged =
+                      List.concat_map ts_flatten_merge_fields_params
                         flats
                     in
-                    if fields = [] then String.concat " & " flat_tys
-                    else
-                      String.concat " & " flat_tys
-                      ^ " & " ^ ts_struct_body fields
+                    let intersects =
+                      List.filter_map
+                        (ts_flatten_intersect_params
+                           ~struct_context:true d.name)
+                        flats
+                    in
+                    let own = ts_struct_body (fields @ merged) in
+                    if intersects = [] then own
+                    else if fields = [] && merged = [] then
+                      String.concat " & "
+                        (List.map
+                           (fun part ->
+                             if
+                               String.length part >= 2
+                               && part.[0] = '('
+                               && part.[String.length part - 1] = ')'
+                             then
+                               String.sub part 1
+                                 (String.length part - 2)
+                             else part)
+                           intersects)
+                    else own ^ " & " ^ String.concat " & " intersects
               in
               Some
                 (ts_type_doc d.name
@@ -3367,7 +3864,8 @@ let ts_for_name name =
                           List.filter_map
                             (fun (f : field) ->
                               if f.requirement = Flatten then
-                                Some (ts_of_params_ty f.ty)
+                                ts_flatten_intersect_params
+                                  ~struct_context:false d.name f
                               else None)
                             fields
                         in
@@ -3387,7 +3885,7 @@ let ts_for_name name =
                                  ^ ",")
                         in
                         if flat_tys = [] then body
-                        else String.concat " & " flat_tys ^ " & " ^ body
+                        else body ^ " & " ^ String.concat " & " flat_tys
                     | Internal tag, V_tuple [ ty ] ->
                         Printf.sprintf "{ \"%s\": \"%s\" } & %s" tag
                           v.v_wire (ts_of_params_ty ty)

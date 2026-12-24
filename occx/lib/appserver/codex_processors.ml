@@ -1572,7 +1572,10 @@ let dispatch ctx id wire raw_params =
           ok id
             (J.Object [ ("count", J.int thread.Store.elicitation_count) ]))
   | "thread/name/set" ->
-      with_thread ctx id params (fun thread ->
+      with_thread_missing ctx id params
+        (fun thread_id ->
+          Printf.sprintf "no rollout found for thread id %s" thread_id)
+        (fun thread ->
           (* normalize_thread_name: trim, empty is invalid *)
           let name =
             Option.value (str_field params "name") ~default:""
@@ -1860,9 +1863,15 @@ let dispatch ctx id wire raw_params =
                  ("memories", J.Array []);
                ]))
   | "memory/status" ->
+      (* MemoryStatusResponse (protocol/v2/memory.rs): v2
+         consolidation counters; zero/false until the memory
+         pipeline (core) supplies consolidated threads. *)
       ok id
         (J.Object
-           [ ("enabled", J.Bool true); ("memories", J.Array []) ])
+           [
+             ("v2ConsolidatedThreads", J.int 0);
+             ("v2Ready", J.Bool false);
+           ])
   | "memory/reset" -> empty id
   | "thread/environment/attach" ->
       with_thread ctx id params (fun thread ->
@@ -1887,10 +1896,33 @@ let dispatch ctx id wire raw_params =
         | Some (J.Array (_ :: _)) -> true
         | _ -> false
       in
+      let bad_cursor =
+        match str_field params "cursor" with
+        | None -> None
+        | Some cursor ->
+            let digit c = c >= '0' && c <= '9' in
+            let rfc3339 =
+              String.length cursor >= 20
+              && digit cursor.[0] && digit cursor.[1]
+              && digit cursor.[2] && digit cursor.[3]
+              && cursor.[4] = '-' && digit cursor.[5]
+              && digit cursor.[6] && cursor.[7] = '-'
+              && digit cursor.[8] && digit cursor.[9]
+              && cursor.[10] = 'T'
+            in
+            let numeric =
+              cursor <> ""
+              && String.for_all digit cursor
+            in
+            if rfc3339 || numeric then None else Some cursor
+      in
       if originators then
         invalid id
           "originator filtering is not supported by the local \
            app-server"
+      else if bad_cursor <> None then
+        invalid id
+          (Printf.sprintf "invalid cursor: %s" (Option.get bad_cursor))
       else
       let archived = bool_field params "archived" = Some true in
       let string_list key =
@@ -2550,7 +2582,7 @@ let dispatch ctx id wire raw_params =
   | "skills/list" ->
       let cwds =
         match J.find "cwds" params with
-        | Some (J.Array items) ->
+        | Some (J.Array (_ :: _ as items)) ->
             List.filter_map
               (function J.String s -> Some s | _ -> None)
               items
@@ -2600,7 +2632,7 @@ let dispatch ctx id wire raw_params =
       (* one entry per requested cwd (hooks_processor list) *)
       let cwds =
         match J.find "cwds" params with
-        | Some (J.Array items) ->
+        | Some (J.Array (_ :: _ as items)) ->
             List.filter_map
               (function J.String s -> Some s | _ -> None)
               items
@@ -2647,17 +2679,17 @@ let dispatch ctx id wire raw_params =
                  [
                    J.Object
                      [
-                       ("name", J.String "Default");
-                       ("mode", J.String "default");
-                       ("model", J.Null);
-                       ("reasoningEffort", J.Null);
-                     ];
-                   J.Object
-                     [
                        ("name", J.String "Plan");
                        ("mode", J.String "plan");
                        ("model", J.Null);
-                       ("reasoningEffort", J.Null);
+                       ("reasoning_effort", J.String "medium");
+                     ];
+                   J.Object
+                     [
+                       ("name", J.String "Default");
+                       ("mode", J.String "default");
+                       ("model", J.Null);
+                       ("reasoning_effort", J.Null);
                      ];
                  ] );
            ])
@@ -2922,8 +2954,9 @@ let dispatch ctx id wire raw_params =
               | Ok result -> ok id result
               | Error e -> invalid id (Mcp_client.error_string e))
           | None ->
-              invalid id
-                (Printf.sprintf "mcp server `%s` is not connected" server))
+              [ respond_error id
+                  (R.internal_error
+                     (Printf.sprintf "unknown MCP server '%s'" server)) ])
       | _ -> invalid id "missing field `server`/`uri`")
   | "mcpServer/tool/call" -> (
       match Mcp.mcp_server_tool_call_params_of_json raw_params with
@@ -3051,16 +3084,52 @@ let dispatch ctx id wire raw_params =
   | "environment/status" ->
       ok id (J.Object [ ("status", J.String "ready") ])
   | "server/diagnostics" ->
+      (* ServerDiagnosticsResponse (protocol/v2/diagnostics.rs):
+         process id + resident bytes (VmRSS), physical footprint
+         null off-macOS; in-flight gauge counts this request. *)
+      let resident =
+        try
+          let ic = open_in "/proc/self/status" in
+          let rec loop () =
+            match input_line ic with
+            | line ->
+                if String.length line > 6 && String.sub line 0 6 = "VmRSS:"
+                then begin
+                  close_in ic;
+                  Scanf.sscanf line "VmRSS: %d kB" (fun kb -> kb * 1024)
+                end
+                else loop ()
+            | exception End_of_file ->
+                close_in ic;
+                0
+          in
+          loop ()
+        with _ -> 0
+      in
       ok id
         (J.Object
            [
              ( "process",
                J.Object
                  [
-                   ("pid", J.int (Unix.getpid ()));
-                   ("version", J.String ctx.cli_version);
+                   ("id", J.int (Unix.getpid ()));
+                   ("residentMemoryBytes", J.int resident);
+                   ("physicalFootprintBytes", J.Null);
                  ] );
-             ("gauges", J.Array []);
+             ( "gauges",
+               J.Array
+                 [
+                   J.Object
+                     [
+                       ("name", J.String "app.requests.in_flight");
+                       ("value", J.int 1);
+                     ];
+                   J.Object
+                     [
+                       ("name", J.String "app.requests.queued");
+                       ("value", J.int 0);
+                     ];
+                 ] );
            ])
   | "account/read" ->
       (* requires_openai_auth comes from the active provider:
@@ -3167,12 +3236,23 @@ let dispatch ctx id wire raw_params =
       | None -> ());
       empty id
   | "remoteControl/status/read" ->
+      let installation_id =
+        try
+          let ic =
+            open_in (Filename.concat ctx.codex_home "installation_id")
+          in
+          let text = input_line ic in
+          close_in ic;
+          let text = String.trim text in
+          if text = "" then J.Null else J.String text
+        with _ -> J.Null
+      in
       ok id
         (J.Object
            [
              ("status", J.String "disabled");
-             ("serverName", J.Null);
-             ("installationId", J.Null);
+             ("serverName", J.String (Unix.gethostname ()));
+             ("installationId", installation_id);
              ("environmentId", J.Null);
            ])
   | "mock/experimentalMethod" -> empty id

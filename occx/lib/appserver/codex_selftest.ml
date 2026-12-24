@@ -1681,5 +1681,161 @@ for line in sys.stdin:
              lines)
         = 2);
 
+  (* differential fix round 10: schema TS empty/flatten shapes,
+     Nullable params anyOf, protocol reference flatten names,
+     daemon recovery discard on stop *)
+  let read10 path =
+    if Sys.file_exists path then
+      let ic = open_in_bin path in
+      let text = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      text
+    else ""
+  in
+  let contains10 needle text =
+    let rec go i =
+      i + String.length needle <= String.length text
+      && (String.sub text i (String.length needle) = needle
+         || go (i + 1))
+    in
+    go 0
+  in
+  check "schema TS empty struct is Record"
+    (contains10 "Record<string, never>"
+       (read10
+          (Filename.concat (schema_dir ^ "-ts")
+             "v2/ThreadArchiveResponse.ts")));
+  check "schema TS flatten enum intersects after body"
+    (contains10 "} & ({ url: string, } | { fileId: string, })"
+       (read10
+          (Filename.concat (schema_dir ^ "-ts") "v2/UserInput.ts")));
+  check "schema TS flatten map expands JsonValue"
+    (contains10
+       "& ({ [key in string]?: number | string | boolean"
+       (read10
+          (Filename.concat (schema_dir ^ "-ts")
+             "v2/AnalyticsConfig.ts")));
+  check "schema Nullable params inline anyOf"
+    (let text =
+       read10 (Filename.concat schema_dir "ClientRequest.json")
+     in
+     contains10 "#/definitions/GetAccountRateLimitsParams" text
+     && not (contains10 "NullableGetAccountRateLimitsParams" text));
+  check "schema ContentItem protocol reference names"
+    (let text =
+       read10 (Filename.concat schema_dir "ClientRequest.json")
+     in
+     contains10 "\"image_url\"" text
+     && contains10 "\"ImageUrlContentItem\"" text);
+  check "daemon stop discards recovery snapshot"
+    (let recovery =
+       Filename.concat
+         (Filename.concat test_home "app-server-daemon")
+         "loaded-threads.json"
+     in
+     let oc = open_out_bin recovery in
+     output_string oc "{}";
+     close_out oc;
+     let outcome =
+       Daemon_driver.run_command ~codex_home:test_home
+         ~cli_version:"0.0.0-p0" Daemon_driver.Stop
+     in
+     outcome.exit_code = 0 && not (Sys.file_exists recovery));
+
+  (* round-10 JSON-RPC deep-scan fixes *)
+  let session10 = S.create_session test_config in
+  ignore
+    (feed session10
+       {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest","title":null,"version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+  ignore (feed session10 {|{"method":"initialized"}|});
+  let ask10 line =
+    match feed session10 line with
+    | [ line ] -> parse_exn line
+    | _ -> J.Null
+  in
+  let result10 line = Option.value (J.find "result" (ask10 line)) ~default:J.Null in
+  let error10 line = Option.value (J.find "error" (ask10 line)) ~default:J.Null in
+  check "memory/status v2 shape"
+    (let r = result10 {|{"id":2,"method":"memory/status","params":{}}|} in
+     J.find "v2ConsolidatedThreads" r = Some (J.Number "0")
+     && J.find "v2Ready" r = Some (J.Bool false));
+  check "server/diagnostics shape"
+    (let r = result10 {|{"id":3,"method":"server/diagnostics","params":{}}|} in
+     match (J.find "process" r, J.find "gauges" r) with
+     | Some proc, Some (J.Array [ g1; _ ]) ->
+         J.find "id" proc <> None
+         && J.find "residentMemoryBytes" proc <> None
+         && J.string_field "name" g1 = Some "app.requests.in_flight"
+     | _ -> false);
+  check "collaborationMode/list plan first medium"
+    (let r =
+       result10 {|{"id":4,"method":"collaborationMode/list","params":{}}|}
+     in
+     match J.find "data" r with
+     | Some (J.Array (first :: _)) ->
+         J.string_field "name" first = Some "Plan"
+         && J.string_field "reasoning_effort" first = Some "medium"
+     | _ -> false);
+  check "remoteControl/status/read identity"
+    (let r =
+       result10 {|{"id":5,"method":"remoteControl/status/read","params":{}}|}
+     in
+     J.string_field "serverName" r = Some (Unix.gethostname ()));
+  check "gatewayOAuth/read defaults"
+    (let r =
+       result10 {|{"id":6,"method":"account/gatewayOAuth/read","params":{}}|}
+     in
+     J.string_field "providerId" r = Some "openai"
+     && J.string_field "providerName" r = Some "OpenAI"
+     && J.find "status" r = Some J.Null);
+  check "skills/list empty cwds defaults"
+    (let r = result10 {|{"id":7,"method":"skills/list","params":{"cwds":[]}}|} in
+     match J.find "data" r with Some (J.Array [ _ ]) -> true | _ -> false);
+  check "hooks/list empty cwds defaults"
+    (let r = result10 {|{"id":8,"method":"hooks/list","params":{"cwds":[]}}|} in
+     match J.find "data" r with Some (J.Array [ _ ]) -> true | _ -> false);
+  check "mcpServer/resource/read unknown server"
+    (let e =
+       error10
+         {|{"id":9,"method":"mcpServer/resource/read","params":{"server":"nope","uri":"x://y"}}|}
+     in
+     J.find "code" e = Some (J.Number "-32603")
+     && J.string_field "message" e = Some "unknown MCP server 'nope'");
+  check "thread/name/set missing rollout wording"
+    (let e =
+       error10
+         {|{"id":10,"method":"thread/name/set","params":{"threadId":"00000000-0000-4000-8000-000000000000","name":"x"}}|}
+     in
+     J.string_field "message" e
+     = Some
+         "no rollout found for thread id \
+          00000000-0000-4000-8000-000000000000");
+  check "thread/list invalid cursor"
+    (let e =
+       error10 {|{"id":11,"method":"thread/list","params":{"cursor":"bogus!!"}}|}
+     in
+     J.string_field "message" e = Some "invalid cursor: bogus!!");
+  check "params array invalid length"
+    (let e = error10 {|{"id":12,"method":"model/list","params":[]}|} in
+     match J.string_field "message" e with
+     | Some m -> contains10 "invalid length 0, expected struct ModelListParams" m
+     | None -> false);
+  check "params null required missing field"
+    (let e =
+       error10
+         {|{"id":13,"method":"thread/read","params":null}|}
+     in
+     match J.string_field "message" e with
+     | Some m -> contains10 "missing field `params`" m
+     | None -> false);
+  check "config/read layered nulls"
+    (let r = result10 {|{"id":14,"method":"config/read","params":{}}|} in
+     match J.find "config" r with
+     | Some config ->
+         J.find "model_provider" config = Some J.Null
+         && J.find "approval_policy" config = Some J.Null
+         && J.find "sandbox_mode" config = Some J.Null
+     | None -> false);
+
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

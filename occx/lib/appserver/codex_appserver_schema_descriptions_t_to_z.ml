@@ -221,13 +221,6 @@ let table : (string * string) list =
     ("TurnToolOutput.retain", "Requests retention of this output in the thread's model history.");
     ("UpdatePlanArgs.explanation", "Arguments for the `update_plan` todo/checklist tool (not plan mode).");
     ("UsageLimitReachedError.limit_window_minutes", "Server-selected window responsible for the limit, in minutes.");
-    ("UserInput", "User input");
-    ("UserInput::Audio", "Audio reference forwarded to the Responses API.");
-    ("UserInput::Image", "Image reference forwarded to the Responses API.");
-    ("UserInput::LocalAudio", "Local audio attachment provided by path.");
-    ("UserInput::LocalImage", "Local image attachment provided by path.");
-    ("UserInput::Mention", "Explicit structured mention selected by the user.\n\n`path` identifies the exact mention target, for example\n`app://<connector-id>` or `plugin://<plugin-name>@<marketplace-name>`.");
-    ("UserInput::Skill", "Skill selected by the user (name + path to SKILL.md).");
     ("UserInput::Text.text_elements", "UI-defined spans within `text` used to render or persist special elements.");
     ("UserMessageEvent.audio", "Audio URLs sourced from `UserInput::Audio`. These are safe to replay in\nlegacy UI history events and correspond to audio sent to the model.");
     ("UserMessageEvent.audio_order", "Inline and file-backed audio kinds in their original input order.\nNew mixed-input producers populate this alongside the split `audio` and\n`audio_references` fields; when absent, consumers retain the prior shape.");

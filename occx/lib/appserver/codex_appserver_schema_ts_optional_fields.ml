@@ -158,8 +158,6 @@ let table : (string, unit) Hashtbl.t =
       "FileChangeItem.stdout";
       "FileChangeRequestApprovalParams.grant_root";
       "FileChangeRequestApprovalParams.reason";
-      "FileSystemSpecialPath::ProjectRoots.subpath";
-      "FileSystemSpecialPath::Unknown.subpath";
       "FileUpdateChange.path_uri";
       "FsCreateDirectoryParams.recursive";
       "FsCreateUniqueDirectoryParams.resolve_symlinks_through";
@@ -498,7 +496,6 @@ let table : (string, unit) Hashtbl.t =
       "ThreadForkParams.service_tier";
       "ThreadForkParams.thread_source";
       "ThreadForkParams.use_search_mcp";
-      "ThreadGoal.token_budget";
       "ThreadGoalClearParams.origin";
       "ThreadGoalSetParams.objective";
       "ThreadGoalSetParams.origin";

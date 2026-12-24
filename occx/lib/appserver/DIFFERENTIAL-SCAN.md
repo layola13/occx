@@ -244,6 +244,51 @@ dispatch/update-loop worker root supply).  Selftest
 Verdicts: 一致 436 -> 442, 真不同 30 -> 27, 版本漂移
 11 -> 12, blocked-live 149, total 626 -> 630.
 
+Fix round 10 / pass 11 (see COVERAGE.md "Differential fix
+round 10"): schema systematic residuals (631, fixed:
+mixed-enum unit-arm order, Nullable params inline anyOf,
+bundle $schema retention, protocol Image/AudioReference
+flatten names image_url/file_id, closure default fields,
+FunctionCallOutputBody naming, WebSearchAction twins,
+TS empty struct Record<string, never>, TS flatten
+intersections/JsonValue expansion, TS skip-default
+optional; TS oracle-identical 555 -> 606/748, JSON
+232/318 unchanged count with targeted structural defects
+verified fixed, remaining diff mostly source-new drift);
+daemon recovery/pruning supply (632, fixed:
+discard_pending_recovery wired into start/restart/
+bootstrap/remote-control/stop/update paths with upstream
+warning wording, try_restart_if_running pruning tail on
+Already_current/Restarted/Not_running, managed-version
+error propagation; daemon cluster stays 真不同 for bin
+dispatch of bootstrap/update/enable/disable-remote-control
+re-probed live: still fall through to control-socket
+connect error, stop notRunning shape ok); JSON-RPC deep
+scan fresh-home stdio probe vs oracle (633/634/635,
+fixed: memory/status v2 shape, server/diagnostics
+process/gauges, remoteControl identity hostname +
+installation_id, gatewayOAuth defaults providerId openai/
+providerName OpenAI/status null, collaborationMode/list
+Plan-first reasoning_effort medium, skills/hooks empty
+cwds default to session cwd, mcpServer/resource/read
+unknown server -32603 wording, thread/name/set missing
+no-rollout wording, thread/list invalid cursor,
+params array invalid-length struct seq form, params null
+required missing field `params`, config/read layered
+nulls for provider/approval/sandbox).  New drift
+636/637: realtime v3 voice order (oracle aube/bubbie
+catalog not in source baseline; occx follows transcribed
+list) and experimentalFeature/list catalog/stage/display
+(source registry newer than alpha.9).  No existing
+真不同 flips: schema bundle/TS still differ (drift +
+residuals), daemon dispatch root-owned, thread
+535/536/538/539/541 + bespoke 80 + rollout 40/595
+unchanged core supply.  Selftest 165 -> 184 checks,
+0 failures.  Bin rebuilt this round (other-line blocker
+cleared); schema regenerated through bin matches counts.
+Verdicts: 一致 442 -> 447, 真不同 27, 版本漂移
+12 -> 14, blocked-live 149, total 630 -> 637.
+
 ## True differences, density-sorted (clusters, not 96 independent bugs)
 
 1. **Thread/turn execution core unwired in bin** (entries 12,13,16-18,40,41,
@@ -966,3 +1011,10 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 628 | unarchive subtree alpha root only | state-compare | 版本漂移 | E1-oracle alpha.9 unarchive root only,source restores subtree;occx follows source |
 | 629 | schema TS doc bigint optional dual | file-compare | 一致 | E1-pass10 TS identical 479->555/748,JSON 231->232/318 |
 | 630 | daemon update policy managed requirements | state-compare | 一致 | E2-update_policy.rs+selftest parser,manual update ensure_allowed供给 |
+| 631 | schema systematic round10 residuals | file-compare | 一致 | E1-pass11 TS identical 555->606/748,JSON 232/318 targeted defects fixed |
+| 632 | daemon recovery discard pruning tail | state-compare | 一致 | E2-lib.rs/thread_recovery.rs+selftest stop discards snapshot,bin dispatch still root |
+| 633 | jsonrpc deep scan response shapes | jsonrpc-bytes | 一致 | E1-fresh-home probe memory/diagnostics/remoteControl/gateway/collaboration/skills/hooks empty cwds fixed+selftest |
+| 634 | jsonrpc deep scan error wording | jsonrpc-bytes | 一致 | E1-probe mcp resource -32603,name/set no-rollout,thread/list cursor,params array/null fixed+selftest |
+| 635 | config/read layered nulls | jsonrpc-bytes | 一致 | E1-probe provider/approval/sandbox null when config.toml silent,session defaults not layered |
+| 636 | realtime v3 voice order | jsonrpc-bytes | 版本漂移 | E1-oracle aube/bubbie catalog absent from source baseline,occx transcribed list |
+| 637 | experimentalFeature catalog registry | jsonrpc-bytes | 版本漂移 | E1-probe catalog/stage/display differ,source registry newer than alpha.9 |

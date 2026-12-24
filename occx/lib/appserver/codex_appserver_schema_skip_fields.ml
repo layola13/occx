@@ -16,7 +16,6 @@ let table : (string, unit) Hashtbl.t =
       "AccountSessionsAddParams.switch_to_added_account";
       "AccountSessionsListParams.refresh_workspace_metadata";
       "AccountSessionsSwitchParams.allow_browser_login";
-      "ActivePermissionProfile.extends";
       "AdditionalFileSystemPermissions.entries";
       "AdditionalFileSystemPermissions.glob_scan_max_depth";
       "AgentMessageEvent.delivery";
@@ -473,7 +472,6 @@ let table : (string, unit) Hashtbl.t =
       "ResponseItem::Message.internal_chat_message_metadata_passthrough";
       "ResponseItem::Message.phase";
       "ResponseItem::Message.status";
-      "ResponseItem::Reasoning.content";
       "ResponseItem::Reasoning.id";
       "ResponseItem::Reasoning.internal_chat_message_metadata_passthrough";
       "ResponseItem::ToolSearchCall.encrypted_content";
@@ -649,8 +647,6 @@ let table : (string, unit) Hashtbl.t =
       "TurnStartedEvent.trace_id";
       "TurnStartedEvent.turn_attribution";
       "TurnToolOutput.retain";
-      "UserInput::Image.detail";
-      "UserInput::LocalImage.detail";
       "UserMessageEvent.audio";
       "UserMessageEvent.audio_order";
       "UserMessageEvent.audio_references";
