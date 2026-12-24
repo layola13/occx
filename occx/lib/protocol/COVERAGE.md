@@ -5151,3 +5151,53 @@ coordinator-maintained.
   generate_dispatch, host fact entries, live
   notifications, thread_list filesystem entry).
 - ococ overlap registry only, no replacement.
+
+## Completeness round (T2 protocol, 2026-12-24 redirect)
+
+User redirect: completeness before correctness; stop
+fixing/acceptance, register + transcribe the whole
+remaining upstream surface of this line (production +
+test assertion semantics), semantic 1:1, no test code
+copied.
+
+Scope (owning-crate census definition): protocol /
+history / rollout / state + prompts + app-server-protocol
+type/schema/export/thread-history surface + named utils
+(absolute-path, path-uri, output-truncation, string,
+json-equality, model-facing-id, redacted-string).
+
+- Tests registered: 1,564 total (protocol 399, rollout
+  199, history 44, state 267, app-server-protocol 393,
+  prompts 74, utils 188 = path-uri 98 + absolute-path 35
+  + output-truncation 25 + string 24 + json-equality 6).
+  Per-crate registry modules:
+  codex_protocol_crate_unit_test_registry (399),
+  codex_rollout_history_unit_test_registry (243),
+  codex_state_crate_unit_test_registry (267),
+  codex_app_server_protocol_unit_test_registry (393),
+  codex_prompts_utils_unit_test_registry (262). Each case
+  carries crate/file/name + assertion-semantics descriptor
+  + status: Already_pinned 109 (fix-round-16 subset with
+  selfcheck pins + verdicts 92 consistent / 9 true /
+  8 blocked / 0 drift, unchanged) + Registered_semantics
+  1,455 new (assertion semantics registered against the
+  transcribed production body; correctness verdict
+  deferred per redirect).
+- Production registered: 287 non-test modules
+  (protocol 70, history 14, rollout 32, state 53, prompts
+  21, app-server-protocol 76, utils 21) in
+  codex_production_surface_registry; 1,590 pub fns in
+  codex_production_pubfn_registry with name-mapping class:
+  Present_exact 1,112, Present_prefixed 123 (transcribed
+  under type-prefixed occx name), Builder_setter 36,
+  Duplicate_name 27 (trait impls), Unmapped_name 292.
+- Remaining list: the 292 Unmapped_name pub fns in
+  codex_production_surface_registry (state 112, rollout
+  67, protocol 52, history 27, app-server-protocol 25,
+  utils 9) have no exact/prefixed occx identifier; body
+  may exist under an unrelated name, mapping not yet
+  registered. Plus correctness verdicts for the 1,455
+  Registered_semantics test cases (deferred by redirect,
+  not unregistered surface).
+- New files all <= 2,000 lines, semantic names; selfcheck
+  registry-completeness check extended with the totals.

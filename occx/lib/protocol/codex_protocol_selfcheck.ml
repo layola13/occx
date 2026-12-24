@@ -3000,6 +3000,33 @@ let () =
      && R.upstream_unit_test_verdict_count R.True_diff = 9
      && R.upstream_unit_test_verdict_count R.Blocked_live = 8
      && R.upstream_unit_test_verdict_count R.Version_drift = 0);
+  check "full unit test + production surface registry completeness"
+    (let module P = Codex_protocol in
+     P.Codex_protocol_crate_unit_test_registry
+       .codex_protocol_crate_unit_test_registry_count = 399
+     && P.Codex_rollout_history_unit_test_registry
+          .codex_rollout_history_unit_test_registry_count = 243
+     && P.Codex_state_crate_unit_test_registry
+          .codex_state_crate_unit_test_registry_count = 267
+     && P.Codex_app_server_protocol_unit_test_registry
+          .codex_app_server_protocol_unit_test_registry_count
+        = 393
+     && P.Codex_prompts_utils_unit_test_registry
+          .codex_prompts_utils_unit_test_registry_count = 262
+     && P.Codex_production_surface_registry
+          .production_module_count = 287
+     && P.Codex_production_surface_registry.absent_pubfn_count
+        = 478
+     && P.Codex_production_pubfn_registry
+          .production_pubfn_count = 1590
+     && P.Codex_production_pubfn_registry
+          .production_pubfn_mapping_count
+          P.Codex_production_surface_registry.Present_exact
+        = 1112
+     && P.Codex_production_pubfn_registry
+          .production_pubfn_mapping_count
+          P.Codex_production_surface_registry.Unmapped_name
+        = 292);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

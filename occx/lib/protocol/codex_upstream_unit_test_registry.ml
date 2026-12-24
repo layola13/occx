@@ -163,3 +163,37 @@ let upstream_unit_test_verdict_count verdict =
     (List.filter
        (fun c -> c.utc_verdict = verdict)
        upstream_unit_test_registry)
+
+(* Completeness round (2026-12-24, user redirect:
+   completeness before correctness): the full upstream
+   unit-test surface of the protocol-owned scope is
+   registered in the per-crate registry modules
+   (codex_protocol_crate_unit_test_registry,
+   codex_rollout_history_unit_test_registry,
+   codex_state_crate_unit_test_registry,
+   codex_app_server_protocol_unit_test_registry,
+   codex_prompts_utils_unit_test_registry): 1,564 cases
+   total, of which the 109 above are Already_pinned with
+   selfcheck pins + verdicts and 1,455 are
+   Registered_semantics (assertion semantics transcribed
+   as descriptor against the transcribed production body;
+   correctness verdict deferred). Production surface:
+   codex_production_surface_registry (287 modules, 478
+   absent-exact-name pub fns classified) +
+   codex_production_pubfn_registry (1,590 pub fns). *)
+
+type full_case_status =
+  | Already_pinned
+  | Registered_semantics
+
+type full_unit_test_case = {
+  fut_crate : string;
+  fut_file : string;
+  fut_name : string;
+  fut_semantics : string;
+  fut_status : full_case_status;
+}
+
+let full_case crate file name semantics status =
+  { fut_crate = crate; fut_file = file; fut_name = name;
+    fut_semantics = semantics; fut_status = status }

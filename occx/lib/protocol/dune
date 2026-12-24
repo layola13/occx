@@ -110,7 +110,14 @@
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry
-  codex_upstream_unit_test_registry))
+  codex_upstream_unit_test_registry
+  codex_protocol_crate_unit_test_registry
+  codex_rollout_history_unit_test_registry
+  codex_state_crate_unit_test_registry
+  codex_app_server_protocol_unit_test_registry
+  codex_prompts_utils_unit_test_registry
+  codex_production_surface_registry
+  codex_production_pubfn_registry))
 
 (executable
  (name codex_protocol_selfcheck)
