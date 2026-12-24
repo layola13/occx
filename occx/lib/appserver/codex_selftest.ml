@@ -3795,7 +3795,7 @@ for line in sys.stdin:
    check_eq "census verdicts registered" "3419"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1277 && V.blocked_count = 2142
+     (V.consistent_count = 1320 && V.blocked_count = 2099
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -11857,6 +11857,1005 @@ for line in sys.stdin:
           && (match F.update_query registry ~session_id:"b" ~query:"bet" with
               | Error _ -> true
               | Ok () -> false))));
+
+  (* deepening round 23: elicitation router, binding/catalog
+     identity, effective/trusted/daemon settings *)
+  (let module E =
+     Codex_appserver.Codex_appserver_mcp_elicitation_router_semantics
+   in
+   let module B =
+     Codex_appserver.Codex_appserver_mcp_binding_catalog_identity_semantics
+   in
+   let module T =
+     Codex_appserver
+     .Codex_appserver_mcp_effective_trusted_daemon_settings_semantics
+   in
+   check_eq "deepening23 modules transcribed" "12"
+     (string_of_int
+        (List.length E.transcribed_modules
+        + List.length B.transcribed_modules
+        + List.length T.transcribed_modules));
+   check "elicitation abandonment ordered exactly once, sibling resolves"
+     (let router = E.router_new () in
+      let ch1 = E.channel_new () in
+      let ch2 = E.channel_new () in
+      match
+        ( E.start_request router ch1 ~server_name:"server"
+            ~environment_id:(Some "first"),
+          E.start_request router ch2 ~server_name:"server"
+            ~environment_id:(Some "second") )
+      with
+      | Ok (id1, _), Ok (id2, waiter2) ->
+          E.channel_recv ch1
+          = Some
+              (E.Elicitation_request
+                 {
+                   server_name = "server";
+                   environment_id = Some "first";
+                   id = id1;
+                 })
+          && E.channel_recv ch2
+             = Some
+                 (E.Elicitation_request
+                    {
+                      server_name = "server";
+                      environment_id = Some "second";
+                      id = id2;
+                    })
+          && (E.drop_waiter router ~server_name:"server" ~id:id1;
+              E.channel_recv ch1
+              = Some
+                  (E.Elicitation_abandoned
+                     { server_name = "server"; id = id1 })
+              && E.pending_count router = 1
+              && E.resolve router ~server_name:"server" ~id:id1
+                   E.approved_response
+                 |> Result.is_error
+              && E.resolve router ~server_name:"server" ~id:id2
+                   E.approved_response
+                 = Ok ()
+              && waiter2.E.outcome = Some (Ok E.approved_response)
+              && E.channel_is_empty ch1 && E.channel_is_empty ch2
+              && E.pending_count router = 0)
+      | _ -> false);
+   check "elicitation bounded backpressure across close"
+     (let router = E.router_new () in
+      let channel = E.channel_new ~capacity:1 () in
+      ignore (E.channel_enqueue channel (E.Other "queued"));
+      match
+        E.start_request router channel ~server_name:"server"
+          ~environment_id:None
+      with
+      | Ok (id, waiter) ->
+          E.close_router router = E.Close_done
+          && E.pending_count router = 1
+          && E.channel_recv_and_pump router channel = Some (E.Other "queued")
+          && E.channel_recv channel
+             = Some
+                 (E.Elicitation_request
+                    { server_name = "server"; environment_id = None; id })
+          && E.resolve router ~server_name:"server" ~id E.approved_response
+             = Ok ()
+          && waiter.E.outcome = Some (Ok E.approved_response)
+          && E.channel_is_empty channel
+      | Error _ -> false);
+   check "elicitation closed receiver cleans up without replay"
+     (List.for_all
+        (fun close_before ->
+          let router = E.router_new () in
+          let channel = E.channel_new () in
+          if close_before then E.channel_close channel;
+          let started =
+            E.start_request router channel ~server_name:"server"
+              ~environment_id:None
+          in
+          let ok =
+            if close_before then
+              started = Error E.failed_delivery_error
+            else
+              match started with
+              | Ok (id, _) ->
+                  ignore (E.channel_recv channel);
+                  E.channel_close channel;
+                  E.drop_waiter router ~server_name:"server" ~id;
+                  true
+              | Error _ -> false
+          in
+          ok && E.pending_count router = 0 && E.channel_is_empty channel)
+        [ true; false ]);
+   check "elicitation close joins elected, rejects retained admission"
+     (let router = E.router_new () in
+      let channel = E.channel_new () in
+      match
+        E.start_request router channel ~server_name:"server"
+          ~environment_id:None
+      with
+      | Ok (id, waiter) -> (
+          ignore (E.channel_recv channel);
+          match E.take_responder router ~server_name:"server" ~id with
+          | Some (responder, terminal) ->
+              E.close_router router = E.Close_pending
+              && E.close_router router = E.Close_pending
+              && (match
+                    E.start_request router channel ~server_name:"server"
+                      ~environment_id:None
+                  with
+                  | Error message ->
+                      String.length message > 0
+                      && E.channel_is_empty channel
+                  | Ok _ -> false)
+              && (E.emit_responder_abandonment router responder terminal;
+                  E.close_is_pending router
+                  && (E.drop_terminal_action router responder terminal;
+                      (not (E.close_is_pending router))
+                      && Result.is_error
+                           (Option.value waiter.E.outcome
+                              ~default:(Ok E.approved_response))
+                      && E.channel_recv channel
+                         = Some
+                             (E.Elicitation_abandoned
+                                { server_name = "server"; id })
+                      && E.close_router router = E.Close_done
+                      && E.start_request router channel
+                           ~server_name:"server" ~environment_id:None
+                         |> Result.is_error
+                      && E.channel_is_empty channel))
+          | None -> false)
+      | Error _ -> false);
+   check "elicitation close invalidates published responder first"
+     (let router = E.router_new () in
+      let channel = E.channel_new () in
+      match
+        E.start_request router channel ~server_name:"server"
+          ~environment_id:None
+      with
+      | Ok (id, waiter) ->
+          ignore (E.channel_recv channel);
+          E.close_router router = E.Close_done
+          && Result.is_error
+               (Option.value waiter.E.outcome
+                  ~default:(Ok E.approved_response))
+          && E.channel_recv channel
+             = Some (E.Elicitation_abandoned { server_name = "server"; id })
+          && E.channel_is_empty channel
+      | Error _ -> false);
+   check "elicitation failed delivery abandons once"
+     (let router = E.router_new () in
+      let channel = E.channel_new () in
+      ignore
+        (E.insert_published router channel ~server_name:"server"
+           ~id:"published-token" ~waiter_alive:false);
+      E.resolve router ~server_name:"server" ~id:"published-token"
+        E.approved_response
+      |> Result.is_error
+      && E.close_router router = E.Close_done
+      && E.channel_recv channel
+         = Some
+             (E.Elicitation_abandoned
+                { server_name = "server"; id = "published-token" })
+      && E.channel_is_empty channel);
+   check "elicitation prompts without automatic decision"
+     (let kinds =
+        [
+          E.Form; E.Form; E.Form; E.Form_user_input; E.Form_user_input;
+          E.Form_user_input; E.Url; E.Strict_marker;
+        ]
+      in
+      let response =
+        {
+          E.action = E.Accept;
+          content = Some (J.Object [ ("answer", J.String "continue") ]);
+          meta = None;
+        }
+      in
+      List.for_all
+        (fun has_reviewer ->
+          let prompted, reviewer_calls, responses =
+            E.prompt_sequence ~has_reviewer kinds response
+          in
+          prompted = 7
+          && reviewer_calls = (if has_reviewer then 8 else 0)
+          && List.length responses = 8
+          && List.nth responses 7 = E.strict_auto_review_decline)
+        [ false; true ]);
+   check "elicitation closed channel immediate cleanup"
+     (let router = E.router_new () in
+      let channel = E.channel_new () in
+      E.channel_close channel;
+      E.start_request router channel ~server_name:"independent-mcp"
+        ~environment_id:None
+      = Error "failed to deliver MCP elicitation request"
+      && E.pending_count router = 0 && E.active_elicitations router = 0);
+   check "elicitation reused senders follow latest authority"
+     (let table =
+        {
+          E.servers =
+            [
+              ( "attached",
+                {
+                  E.enabled = true;
+                  hosted_apps = false;
+                  auth_present = true;
+                  attached_permission = E.Read_only;
+                } );
+              ( "codex_apps",
+                {
+                  E.enabled = true;
+                  hosted_apps = true;
+                  auth_present = true;
+                  attached_permission = E.Read_only;
+                } );
+            ];
+          thread_permission = E.Disabled;
+        }
+      in
+      let with_attached enabled attached_permission auth_present =
+        E.authority_update table
+          [
+            ( "attached",
+              {
+                E.enabled;
+                hosted_apps = false;
+                auth_present = true;
+                attached_permission;
+              } );
+            ( "codex_apps",
+              {
+                E.enabled = true;
+                hosted_apps = true;
+                auth_present;
+                attached_permission;
+              } );
+          ]
+      in
+      E.sender_action table ~server_name:"attached" = E.Decline
+      && E.sender_action table ~server_name:"codex_apps" = E.Accept
+      && (with_attached true E.Disabled true;
+          E.sender_action table ~server_name:"attached" = E.Accept)
+      && (with_attached false E.Disabled true;
+          E.sender_action table ~server_name:"attached" = E.Decline)
+      && (with_attached true E.Disabled false;
+          E.sender_action table ~server_name:"codex_apps" = E.Decline));
+   check "user verification requires app, cancels unavailable"
+     (let prompt_gate =
+        {
+          E.hosted_apps_source = true;
+          has_event_receiver = true;
+          host_activated = true;
+        }
+      in
+      E.user_verification_decision prompt_gate
+      = E.Prompt_user_verification
+      && List.for_all
+           (fun gate ->
+             E.user_verification_decision gate
+             = E.Cancel_unavailable E.user_verification_unavailable)
+           [
+             { prompt_gate with has_event_receiver = false };
+             { prompt_gate with host_activated = false };
+             (* attached source, even under the plugin service name *)
+             { prompt_gate with hosted_apps_source = false };
+           ]
+      && E.user_verification_unavailable.E.action = E.Cancel
+      && E.user_verification_unavailable.E.content = None);
+   check "user verification proof resolves once, cancel drops pending"
+     (let router = E.router_new () in
+      let channel = E.channel_new ~capacity:1 () in
+      match
+        E.start_request router channel ~server_name:"codex_apps"
+          ~environment_id:None
+      with
+      | Ok (id, waiter) ->
+          ignore (E.channel_recv channel);
+          E.active_elicitations router = 1
+          && E.resolve router ~server_name:"codex_apps" ~id
+               E.approved_response
+             = Ok ()
+          && waiter.E.outcome = Some (Ok E.approved_response)
+          && E.resolve router ~server_name:"codex_apps" ~id
+               E.approved_response
+             |> Result.is_error
+          && (match
+                E.start_request router channel ~server_name:"codex_apps"
+                  ~environment_id:None
+              with
+              | Ok (id2, _) ->
+                  ignore (E.channel_recv channel);
+                  E.active_elicitations router = 1
+                  && (E.abort_waiter router ~server_name:"codex_apps" ~id:id2;
+                      E.pending_count router = 0
+                      && E.active_elicitations router = 0)
+              | Error _ -> false)
+      | Error _ -> false);
+   check "binding prepared call keeps captured authority after refresh"
+     (let clock = B.catalog_clock_new 1 in
+      let old_connections = { B.refs = 1; client_shutdown = false } in
+      let old_step =
+        {
+          B.generation = 1;
+          client_id = 1;
+          description = "old catalog";
+          origin = Some "https://old.example";
+          environment_id = "old-environment";
+          pollutes_memory = true;
+          approval = B.Prompt;
+          plugin_id = Some "old-plugin";
+          selected_plugin = true;
+          supports_sandbox_state_meta = true;
+          permission_source =
+            B.Environment
+              {
+                cwd = "old/executor";
+                user_home_dir = Some "old/home";
+                temporary_directories = Some [ "old/tmp" ];
+              };
+          approval_policy = "never";
+          permission_profile = "read_only";
+          approvals_reviewer = "user";
+          environment_use_mxc = Some false;
+          connections = old_connections;
+        }
+      in
+      let old_call = B.prepare_call clock old_step in
+      let new_step =
+        {
+          old_step with
+          B.generation = 2;
+          client_id = 2;
+          description = "new catalog";
+          environment_id = "new-environment";
+          approval = B.Approve;
+          permission_source = B.Thread { host_cwd = "new" };
+          approval_policy = "on_request";
+          approvals_reviewer = "auto_review";
+          environment_use_mxc = Some true;
+          connections = { B.refs = 1; client_shutdown = false };
+        }
+      in
+      let new_call = B.prepare_call clock new_step in
+      old_call.B.captured.B.description = "old catalog"
+      && old_call.B.captured.B.origin = Some "https://old.example"
+      && old_call.B.captured.B.environment_id = "old-environment"
+      && old_call.B.captured.B.pollutes_memory
+      && old_call.B.captured.B.approval = B.Prompt
+      && old_call.B.captured.B.plugin_id = Some "old-plugin"
+      && old_call.B.captured.B.selected_plugin
+      && old_call.B.captured.B.supports_sandbox_state_meta
+      && new_call.B.captured.B.description = "new catalog"
+      && new_call.B.captured.B.approval = B.Approve
+      && old_call.B.captured.B.client_id
+         <> new_call.B.captured.B.client_id
+      && (B.drop_step old_step;
+          B.connections_alive old_connections
+          && (B.drop_call old_call;
+              not (B.connections_alive old_connections))));
+   check "binding no reroute after captured close, stale rejected"
+     (let clock = B.catalog_clock_new 1 in
+      let connections = { B.refs = 1; client_shutdown = false } in
+      let step =
+        {
+          B.generation = 1;
+          client_id = 1;
+          description = "old catalog";
+          origin = None;
+          environment_id = "old-environment";
+          pollutes_memory = false;
+          approval = B.Prompt;
+          plugin_id = None;
+          selected_plugin = false;
+          supports_sandbox_state_meta = true;
+          permission_source = B.Thread { host_cwd = "old" };
+          approval_policy = "never";
+          permission_profile = "read_only";
+          approvals_reviewer = "user";
+          environment_use_mxc = None;
+          connections;
+        }
+      in
+      let call = B.prepare_call clock step in
+      connections.B.client_shutdown <- true;
+      (match B.call call with
+       | Error message -> message = B.client_shutdown_error
+       | Ok () -> false)
+      && (connections.B.client_shutdown <- false;
+          B.refresh_catalog clock = B.Refresh_done
+          && (match B.call call with
+              | Error message -> message = B.catalog_changed_error
+              | Ok () -> false)
+          && (let prepared_ran = ref false in
+              let admission_ran = ref false in
+              B.call_with_admission call
+                ~preparation:(fun () -> prepared_ran := true)
+                ~admission:(fun () -> admission_ran := true)
+              |> Result.is_error
+              && not !prepared_ran && not !admission_ran)));
+   check "binding preparation holds catalog authority"
+     (let clock = B.catalog_clock_new 1 in
+      let step =
+        {
+          B.generation = 1;
+          client_id = 1;
+          description = "old catalog";
+          origin = None;
+          environment_id = "old-environment";
+          pollutes_memory = false;
+          approval = B.Prompt;
+          plugin_id = None;
+          selected_plugin = false;
+          supports_sandbox_state_meta = true;
+          permission_source = B.Thread { host_cwd = "old" };
+          approval_policy = "never";
+          permission_profile = "read_only";
+          approvals_reviewer = "user";
+          environment_use_mxc = None;
+          connections = { B.refs = 1; client_shutdown = false };
+        }
+      in
+      let call = B.prepare_call clock step in
+      match B.begin_preparation call with
+      | Ok preparation ->
+          B.refresh_catalog clock = B.Refresh_pending
+          && not clock.B.validation_reached
+          && (B.finish_preparation preparation;
+              B.refresh_catalog clock = B.Refresh_done
+              && clock.B.validation_reached && clock.B.generation = 2)
+      | Error _ -> false);
+   check "binding sandbox executable eligibility and metadata"
+     (let probe =
+        {
+          B.transport = B.Stdio;
+          server_environment_id = "local";
+          runtime_environment_id = "local";
+          executable = Some "/opt/codex";
+          executable_is_absolute = true;
+          executable_is_utf8 = true;
+          probe_has_sandbox_state_json = true;
+        }
+      in
+      B.sandbox_codex_executable probe = Some "/opt/codex"
+      && List.for_all
+           (fun variant -> B.sandbox_codex_executable variant = None)
+           [
+             { probe with probe_has_sandbox_state_json = false };
+             { probe with executable = None };
+             { probe with executable_is_utf8 = false };
+             { probe with executable = Some "codex";
+                           executable_is_absolute = false };
+             { probe with server_environment_id = "remote";
+                           runtime_environment_id = "remote" };
+             { probe with runtime_environment_id = "remote" };
+             { probe with transport = B.Streamable_http };
+           ]
+      && (let state = J.Object [ ("profile", J.String "default") ] in
+          let metadata =
+            Some
+              (J.Object
+                 [
+                   ("unrelated", J.String "retained");
+                   ("codex/sandbox-state", J.Object [ ("stale", J.Bool true) ]);
+                   ( "codex/sandbox-state-meta",
+                     J.Object [ ("different", J.Bool true) ] );
+                   ( "codex/sandbox-launcher",
+                     J.Object
+                       [ ("codexExecutable", J.String "must-not-survive") ] );
+                 ])
+          in
+          B.augment_sandbox_metadata metadata ~state ~executable:None
+          = Some
+              (J.Object
+                 [
+                   ("unrelated", J.String "retained");
+                   ("codex/sandbox-state", state);
+                   ("codex/sandbox-state-meta", state);
+                 ])
+          && B.augment_sandbox_metadata metadata ~state
+               ~executable:(Some "/opt/codex")
+             = Some
+                 (J.Object
+                    [
+                      ("unrelated", J.String "retained");
+                      ("codex/sandbox-state", state);
+                      ("codex/sandbox-state-meta", state);
+                      ( "codex/sandbox-launcher",
+                        J.Object
+                          [ ("codexExecutable", J.String "/opt/codex") ] );
+                    ])));
+   check "catalog executor policy and host root survive rebuild"
+     (let executor =
+        B.build
+          [
+            B.make_registration ~name:"docs" ~source:B.Executor_config
+              ~url:"https://executor.example/mcp" ();
+          ]
+      in
+      let host =
+        B.build
+          [
+            B.make_registration ~name:"docs" ~source:B.Config
+              ~url:"https://executor.example/mcp" ();
+          ]
+      in
+      List.for_all
+        (fun catalog ->
+          match B.server catalog "docs" with
+          | Some registration ->
+              registration.B.credential_policy = B.Executor_only
+              && not (B.has_same_servers catalog host)
+          | None -> false)
+        [
+          B.rebuild executor;
+          B.with_materialized_servers executor
+            (B.configured_servers executor);
+        ]
+      && (match B.server host "docs" with
+          | Some registration ->
+              registration.B.credential_policy = B.Host_fallback_allowed
+          | None -> false)
+      && (let catalog_for_root root =
+            B.build
+              [
+                B.make_registration ~name:"docs"
+                  ~source:
+                    (B.Plugin
+                       { plugin_id = "plugin@test"; host_root = Some root })
+                  ~url:"https://plugin.example/mcp" ();
+              ]
+          in
+          let original = catalog_for_root "file:///plugins/original" in
+          let replacement = catalog_for_root "file:///plugins/replacement" in
+          (match B.server original "docs" with
+           | Some registration ->
+               B.plugin_host_root registration
+               = Some "file:///plugins/original"
+           | None -> false)
+          && not (B.has_same_servers original replacement)));
+   check "catalog EMA survives rebuild, rebinds, denied without policy"
+     (let idp = "https://idp.example" in
+      let enabled_empty = B.build ~ema_idp:idp [] in
+      let original =
+        B.build ~ema_idp:idp
+          [
+            B.make_registration ~name:"enterprise" ~source:B.Config
+              ~url:"https://resource.example/mcp" ~auth:B.Ema_auth ();
+          ]
+      in
+      let materialized =
+        B.with_materialized_servers original
+          [ ("enterprise", ("https://resource.example/revised", true)) ]
+      in
+      (not (B.has_same_servers enabled_empty (B.build [])))
+      && B.has_same_servers original (B.rebuild original)
+      && (match B.server materialized "enterprise" with
+          | Some registration ->
+              registration.B.enabled
+              && registration.B.ema_idp = Some idp
+              && registration.B.ema_server_url
+                 = Some "https://resource.example/revised"
+              && (let denied = B.reregister_without_ema registration in
+                  (not denied.B.enabled) && denied.B.ema_idp = None)
+          | None -> false));
+   check "catalog rejected and retired plugin EMA do not veto"
+     (let rejected =
+        B.build
+          [
+            B.make_registration ~name:"codex_apps"
+              ~source:
+                (B.Plugin { plugin_id = "plugin@test"; host_root = None })
+              ~url:"https://plugin.example/mcp" ~auth:B.Ema_auth ();
+          ]
+      in
+      let expected_apps =
+        B.make_registration ~name:"codex_apps" ~source:B.Hosted_apps
+          ~url:"https://chatgpt.com/mcp" ()
+      in
+      List.for_all
+        (fun catalog ->
+          (match B.server catalog "codex_apps" with
+           | Some registration -> not registration.B.enabled
+           | None -> false)
+          && B.server (B.register_later catalog expected_apps) "codex_apps"
+             = Some expected_apps)
+        [
+          rejected;
+          B.with_materialized_servers rejected
+            (B.configured_servers rejected);
+        ]
+      && (let retired =
+            B.build
+              [
+                B.make_registration ~name:"docs"
+                  ~source:
+                    (B.Plugin
+                       { plugin_id = "plugin@test"; host_root = None })
+                  ~url:"https://plugin.example/mcp" ~auth:B.Ema_auth
+                  ~enabled:false ();
+              ]
+          in
+          let expected =
+            B.make_registration ~name:"docs"
+              ~source:
+                (B.Extension { contributor = "hosted"; contribution_order = 0 })
+              ~url:"https://extension.example/mcp" ()
+          in
+          (match B.server retired "docs" with
+           | Some registration -> not registration.B.enabled
+           | None -> false)
+          && B.server (B.register_later retired expected) "docs"
+             = Some expected));
+   check "catalog extension protocol mode follows winner"
+     (let loser =
+        B.make_registration ~name:"apps"
+          ~source:(B.Extension { contributor = "loser"; contribution_order = 0 })
+          ~url:"https://apps.example/mcp" ~protocol_mode:B.V20260728 ()
+      in
+      let winner_plain =
+        B.make_registration ~name:"apps"
+          ~source:
+            (B.Extension { contributor = "winner"; contribution_order = 1 })
+          ~url:"https://apps.example/mcp" ()
+      in
+      let winner_legacy =
+        { winner_plain with B.protocol_mode = Some B.Legacy }
+      in
+      let without_override = B.build [ loser; winner_plain ] in
+      let with_override = B.build [ winner_legacy ] in
+      (match B.extension_winner [ loser; winner_plain ] with
+       | Some registration -> registration.B.protocol_mode = None
+       | None -> false)
+      && not (B.has_same_servers without_override with_override)
+      && (match
+            B.server
+              (B.with_materialized_servers with_override
+                 [ ("apps", ("https://refreshed.example/mcp", true)) ])
+              "apps"
+          with
+          | Some registration ->
+              registration.B.url = "https://refreshed.example/mcp"
+              && registration.B.protocol_mode = Some B.Legacy
+              && registration.B.credential_policy
+                 = B.Host_fallback_allowed
+          | None -> false));
+   check "apps headers originator and product sku"
+     (T.apps_server_headers ~product_sku:None
+        ~originator:(Some "thread_originator")
+      = ( [
+            ("X-OpenAI-Product-Sku", "codex");
+            ("originator", "thread_originator");
+          ],
+          None )
+      && T.apps_server_headers ~product_sku:None ~originator:None
+         = ([ ("X-OpenAI-Product-Sku", "codex") ], None)
+      && T.apps_server_headers ~product_sku:(Some "tpp") ~originator:None
+         = ([ ("X-OpenAI-Product-Sku", "tpp") ], None)
+      && T.apps_server_headers ~product_sku:(Some "tpp")
+           ~originator:(Some "thread_originator")
+         = ( [
+               ("X-OpenAI-Product-Sku", "tpp");
+               ("originator", "thread_originator");
+             ],
+             None ));
+   check "effective servers preserve policy/runtime, apps auth-gated"
+     (let server name environment policy =
+        {
+          T.key_environment = environment;
+          name;
+          url = "https://" ^ name ^ ".example/mcp";
+          enabled = true;
+          credential_policy = policy;
+          ema_eligible = false;
+          oauth_idp = None;
+        }
+      in
+      let servers =
+        [
+          server "executor" (Some "remote") T.Executor_only;
+          server "host" None T.Host_fallback_allowed;
+          server "sample" None T.Host_fallback_allowed;
+          server "docs" None T.Host_fallback_allowed;
+          server T.codex_apps_server_name None T.Host_fallback_allowed;
+        ]
+      in
+      let effective = T.effective_servers ~auth_present:true servers in
+      List.length effective = 5
+      && (List.nth effective 0).T.credential_policy = T.Executor_only
+      && (List.nth effective 1).T.credential_policy
+         = T.Host_fallback_allowed
+      && List.map (fun s -> s.T.name) effective
+         = [ "executor"; "host"; "sample"; "docs"; "codex_apps" ]
+      && T.effective_servers ~auth_present:false
+           [ server T.codex_apps_server_name (Some "remote")
+               T.Host_fallback_allowed ]
+         = []);
+   check "EMA catalog eligibility and auth statuses"
+     (let entries =
+        [ ("configured", true); ("installed", false); ("selected", false) ]
+      in
+      List.for_all
+        (fun (xaa_enabled, denied) ->
+          T.ema_effective ~xaa_enabled ~denied ~idp:"idp" entries
+          = List.map
+              (fun (name, configured) ->
+                let eligible = configured && xaa_enabled in
+                ( name,
+                  eligible && not denied,
+                  if eligible then Some "idp" else None ))
+              entries)
+        [ (true, false); (true, true); (false, false) ]
+      && T.ema_auth_statuses [ "first"; "second" ]
+         = [ ("first", T.Bearer_token); ("second", T.Bearer_token) ]);
+   check "tool plugin context collects, selected does not join local"
+     (let summaries =
+        [
+          {
+            T.config_name = "alpha@test";
+            display_name = "alpha-plugin";
+            app_connector_ids = [ "connector_example" ];
+            mcp_server_names = [ "alpha" ];
+          };
+          {
+            T.config_name = "beta@test";
+            display_name = "beta-plugin";
+            app_connector_ids = [ "connector_example"; "connector_gmail" ];
+            mcp_server_names = [ "beta" ];
+          };
+        ]
+      in
+      let context =
+        T.tool_plugin_context ~summaries
+          ~catalog_servers:
+            [
+              {
+                T.key = "default/alpha";
+                server_name = "alpha";
+                plugin_id = "alpha@test";
+                display_name = "alpha-plugin";
+                selected = false;
+              };
+            ]
+      in
+      context.T.display_names_by_connector
+      = [
+          ("connector_example", [ "alpha-plugin"; "beta-plugin" ]);
+          ("connector_gmail", [ "beta-plugin" ]);
+        ]
+      && context.T.display_names_by_server
+         = [ ("default/alpha", [ "alpha-plugin" ]) ]
+      && T.plugin_id_for_server context "default/alpha" = Some "alpha@test"
+      && T.plugin_id_for_server context "beta" = None
+      && context.T.selected_plugin_server_keys = []
+      && (let selected =
+            T.tool_plugin_context
+              ~summaries:
+                [
+                  {
+                    T.config_name = "shared-plugin-id";
+                    display_name = "Local GitHub";
+                    app_connector_ids = [];
+                    mcp_server_names = [ "github" ];
+                  };
+                ]
+              ~catalog_servers:
+                [
+                  {
+                    T.key = "default/github";
+                    server_name = "github";
+                    plugin_id = "shared-plugin-id";
+                    display_name = "Executor GitHub";
+                    selected = true;
+                  };
+                ]
+          in
+          selected.T.display_names_by_connector = []
+          && selected.T.display_names_by_server
+             = [ ("default/github", [ "Executor GitHub" ]) ]
+          && selected.T.selected_plugin_server_keys = [ "default/github" ]));
+   check "trusted access delivers account-bound grants from snapshot"
+     (let identity = T.chatgpt_identity "account_id" in
+      let request =
+        T.build_verified_request ~base_url:"https://chatgpt.com/" identity
+      in
+      request.T.method_ = "GET"
+      && request.T.url
+         = "https://chatgpt.com/backend-api/accounts/verified_access"
+      && request.T.account_header = Some "account_id"
+      && request.T.timeout_ms = 2500
+      && request.T.redirect_policy = "stop"
+      && request.T.request_id = "trusted-access-status"
+      && request.T.stream_response
+      && (let sent, meta =
+            T.add_verified_context ~initial:identity
+              ~selected_at_send:(Some identity)
+              ~selected_after:(Some identity)
+              ~response:
+                {
+                  T.status = "granted";
+                  grants =
+                    [ ("tac2", "individual"); ("government", "organization") ];
+                }
+              ~caller_meta:[ ("threadId", J.String "thread-1") ]
+          in
+          sent
+          && List.assoc_opt "threadId" meta = Some (J.String "thread-1")
+          && (match List.assoc_opt "openai/entitlementContext" meta with
+              | Some entitlement ->
+                  J.to_string entitlement
+                  = {|{"status":"granted","grants":[{"level":"tac2","source":"user"},{"level":"government","source":"current_account"}]}|}
+              | None -> false)));
+   check "trusted access rejects identity changes and unsupported initial"
+     (let account_a = T.chatgpt_identity "account-a" in
+      let account_b = T.chatgpt_identity "account-b" in
+      let fedramp = { account_a with T.fedramp = true } in
+      let workspace = { account_a with T.workspace = true } in
+      let header_auth =
+        {
+          T.mode = "header";
+          account_id = Some "account-a";
+          fedramp = false;
+          workspace = false;
+        }
+      in
+      let response = { T.status = "granted"; grants = [ ("tac1", "individual") ] } in
+      let outcome initial selected_at_send selected_after =
+        T.add_verified_context ~initial ~selected_at_send ~selected_after
+          ~response ~caller_meta:[]
+      in
+      let unknown meta =
+        match List.assoc_opt "openai/entitlementContext" meta with
+        | Some entitlement ->
+            J.to_string entitlement = {|{"status":"unknown","grants":[]}|}
+        | None -> false
+      in
+      List.for_all
+        (fun (initial, selected) ->
+          let sent, meta = outcome initial (Some selected) (Some selected) in
+          (not sent) && unknown meta)
+        [
+          (account_a, account_b);
+          (account_a, fedramp);
+          (fedramp, account_a);
+          (header_auth, account_a);
+        ]
+      && List.for_all
+           (fun selected_after ->
+             let sent, meta =
+               outcome account_a (Some account_a) selected_after
+             in
+             sent && unknown meta)
+           [
+             Some account_b; None; Some workspace; Some header_auth;
+             Some fedramp;
+           ]
+      && (let sent, meta =
+            outcome workspace (Some workspace) (Some account_a)
+          in
+          sent && unknown meta)
+      && (let sent, meta =
+            outcome fedramp (Some fedramp) (Some account_a)
+          in
+          sent && unknown meta));
+   check "trusted access headers use checked snapshot"
+     (let identity = T.chatgpt_identity "account-a" in
+      let request =
+        T.build_verified_request ~base_url:"https://chatgpt.com" identity
+      in
+      request.T.account_header = Some "account-a"
+      && List.mem "chatgpt-account-id" request.T.header_names
+      && not (List.mem "x-openai-fedramp" request.T.header_names)
+      && List.mem "x-openai-fedramp"
+           (T.build_verified_request ~base_url:"https://chatgpt.com"
+              { identity with T.fedramp = true })
+             .T.header_names);
+   check "daemon settings save preserves updater and future keys"
+     (let legacy = J.Object [ ("remoteControlEnabled", J.Bool true) ] in
+      T.load_settings (Some legacy)
+      = Ok { T.default_settings with remote_control_enabled = true }
+      && (let stored =
+            J.Object
+              [
+                ("remoteControlEnabled", J.Bool true);
+                ("shutdownGraceSeconds", J.int 25);
+                ( "updater",
+                  J.Object
+                    [
+                      ("autoUpdateEnabled", J.Bool false);
+                      ("updateIntervalMinutes", J.int 17);
+                    ] );
+                ( "featureOverrides",
+                  J.Object
+                    [
+                      ("api_key_model_discovery", J.Bool true);
+                      ("code_mode_host", J.Bool false);
+                    ] );
+                ("futureSetting", J.int 42);
+              ]
+          in
+          match T.load_settings (Some stored) with
+          | Ok loaded ->
+              T.save_settings (Some stored)
+                { loaded with T.remote_control_enabled = false }
+              = J.Object
+                  [
+                    ("remoteControlEnabled", J.Bool false);
+                    ("shutdownGraceSeconds", J.int 25);
+                    ( "updater",
+                      J.Object
+                        [
+                          ("autoUpdateEnabled", J.Bool false);
+                          ("updateIntervalMinutes", J.int 17);
+                        ] );
+                    ( "featureOverrides",
+                      J.Object
+                        [
+                          ("api_key_model_discovery", J.Bool true);
+                          ("code_mode_host", J.Bool false);
+                        ] );
+                    ("futureSetting", J.int 42);
+                  ]
+          | Error _ -> false));
+   check "daemon shutdown grace and update interval validation"
+     (T.load_settings None = Ok T.default_settings
+      && (T.load_for_stop None).T.shutdown_grace_seconds = 60
+      && List.for_all
+           (fun seconds ->
+             let json =
+               J.Object [ ("shutdownGraceSeconds", J.int seconds) ]
+             in
+             let expected =
+               if seconds <= T.max_shutdown_grace_seconds then Some seconds
+               else None
+             in
+             (match T.load_settings (Some json) with
+              | Ok settings -> Some settings.T.shutdown_grace_seconds
+              | Error _ -> None)
+             = expected
+             && (T.load_for_stop (Some json)).T.shutdown_grace_seconds
+                = Option.value expected ~default:60)
+           [ 0; T.max_shutdown_grace_seconds; T.max_shutdown_grace_seconds + 1 ]
+      && (let invalid =
+            J.Object [ ("shutdownGraceSeconds", J.String "unlimited") ]
+          in
+          Result.is_error (T.load_settings (Some invalid))
+          && (T.load_for_stop (Some invalid)).T.shutdown_grace_seconds = 60)
+      && (let long_interval =
+            J.Object
+              [
+                ( "updater",
+                  J.Object
+                    [ ("updateIntervalMinutes", J.Number "4294967295") ] );
+              ]
+          in
+          (* u32::MAX exceeds OCaml int on 32-bit; value is carried
+             as a positive interval on this 64-bit host *)
+          match T.load_settings (Some long_interval) with
+          | Ok settings -> settings.T.update_interval_minutes = 4294967295
+          | Error _ -> false)
+      && Result.is_error
+           (T.load_settings
+              (Some
+                 (J.Object
+                    [
+                      ( "updater",
+                        J.Object [ ("updateIntervalMinutes", J.int 0) ] );
+                    ]))));
+   check "daemon telemetry distinguishes presence from defaults"
+     (List.for_all
+        (fun (json, presence) ->
+          List.map snd (T.telemetry_tags (Some json))
+          = [ "enabled"; presence; presence; presence ])
+        [
+          (J.Object [], "default");
+          ( J.Object
+              [
+                ( "updater",
+                  J.Object
+                    [
+                      ("autoUpdateEnabled", J.Bool true);
+                      ("updateIntervalMinutes", J.int 60);
+                    ] );
+                ("shutdownGraceSeconds", J.int 60);
+              ],
+            "configured" );
+        ]));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

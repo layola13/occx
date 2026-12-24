@@ -5304,3 +5304,82 @@ one unrelated sigterm check flaked once and passed on rerun);
   --build-dir ~/workspace/.tmp-cache/appserver-build-r21
   lib/appserver/codex_selftest.exe` from occx/ (independent
   build dir).
+
+### Completeness deepening round 23 (elicitation router, binding/catalog identity, effective/trusted/settings)
+
+- Executable elicitation-router state machine in
+  `codex_appserver_mcp_elicitation_router_semantics.ml` for the
+  13 elicitation_tests.rs entries: abandonment ordered and
+  exactly once with siblings resolving, bounded-channel
+  backpressure preserved across close (unpublished requests
+  survive, publish, resolve), closed-receiver cleanup without
+  delivery/replay, close joining elected terminal actions and
+  rejecting retained-router admission, published-responder
+  invalidation before close returns, failed-delivery
+  abandonment once, prompting without an automatic decision
+  (reviewer consulted per request incl. strict marker),
+  closed-channel immediate cleanup with the verbatim delivery
+  error, reused senders following latest per-server authority
+  (hosted Apps use thread permissions, disabled/no-auth
+  decline), and the user-verification app gate (hosted source +
+  receiver + host activation required regardless of policy;
+  otherwise Cancel with approvalUnavailable; proof resolves
+  once; cancel drops pending/active; attached servers rejected
+  by source even under the plugin service name).
+- Executable prepared-call binding + catalog identity in
+  `codex_appserver_mcp_binding_catalog_identity_semantics.ml`
+  for the 6 binding_tests.rs + 6 catalog_tests.rs entries:
+  captured connection/authority surviving refresh with
+  connection-set lifetime tied to the call, no reroute after
+  the captured connection closes ("MCP client is shut down"),
+  catalog-refresh rejection ("catalog changed") before
+  preparation/admission side effects, preparation holding
+  catalog authority so refresh validation waits, sandbox
+  executable eligibility (local stdio + absolute UTF-8 full CLI
+  only) with sandbox metadata augmentation, executor credential
+  policy and plugin host root surviving rebuild/materialization
+  as catalog identity, EMA policy surviving rebuilds and
+  rebinding materialized server URLs with denial when policy is
+  absent, rejected/retired plugin EMA registrations not
+  vetoing later hosted/extension registrations, and extension
+  protocol mode following only the contribution-order winner
+  through materialization.
+- Executable effective-servers/trusted-access/daemon-settings
+  semantics in
+  `codex_appserver_mcp_effective_trusted_daemon_settings_semantics.ml`
+  for the 9 mcp/mod_tests.rs + 5 trusted_access_tests.rs + 4
+  settings_tests.rs entries: Apps originator/product-sku
+  headers (sku default "codex", env headers none), executor
+  credential policy and runtime servers preserved with the
+  reserved Apps name auth-gated, EMA eligibility only for
+  configured servers without widening environment policy, EMA
+  auth statuses BearerToken without waiting for account
+  refresh, tool plugin context collection with selected-plugin
+  attribution not joining an unrelated local summary,
+  account-bound verified-access delivery (GET
+  /backend-api/accounts/verified_access, 2500ms, redirect stop,
+  grant source mapping, caller metadata retained) from the
+  checked auth snapshot with identity changes rejected before
+  sending and discarded in flight and initial unsupported auth
+  rejected after a switch (identity snapshot only, no
+  credential value transcribed), and daemon settings
+  load/save/telemetry (legacy defaults, unknown/future keys
+  preserved on save, shutdown grace 0..=300 with load_for_stop
+  60s fallback, update interval positive incl. u32::MAX,
+  telemetry presence vs default).  Live MCP transport/
+  connections/OAuth, verified-access fetch and daemon
+  filesystem remain pending.  ococ overlap registered only
+  (no linking).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 0
+  backend/long-tail-note modules remain.
+- Census verdicts: 3,419 of 3,419 registered, advancing
+  1,277 consistent / 2,142 blocked -> 1,320 consistent / 2,099
+  blocked (13 elicitation + 6 binding + 6 catalog + 9 mcp-mod +
+  5 trusted-access + 4 daemon-settings entries blocked ->
+  consistent, 0 real differences).
+- Selftest: 605 checks, 0 failures (30 new deepening23 pins);
+  build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
+  --build-dir ~/workspace/.tmp-cache/appserver-build-r22
+  lib/appserver/codex_selftest.exe` from occx/ (independent
+  build dir).

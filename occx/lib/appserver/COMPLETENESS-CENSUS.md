@@ -275,3 +275,18 @@ generic-note modules stay 0, all 300 inventory modules stay
 Partial, census verdicts advance 1,245 consistent / 2,174
 blocked -> 1,277 consistent / 2,142 blocked (32 blocked ->
 consistent, 0 real differences).
+Deepening round 23 (elicitation router, binding/catalog identity,
+effective/trusted/daemon settings): executable semantics in
+`codex_appserver_mcp_elicitation_router_semantics.ml`
+(abandonment/backpressure/close-join/authority/user-verification
+gate), `codex_appserver_mcp_binding_catalog_identity_semantics.ml`
+(captured call authority, stale rejection, preparation-held
+catalog authority, sandbox executable, catalog identity across
+rebuild/materialization) and
+`codex_appserver_mcp_effective_trusted_daemon_settings_semantics.ml`
+(Apps headers, effective servers, EMA eligibility/status,
+tool plugin context, trusted-access identity snapshot, daemon
+settings load/save/telemetry); generic-note modules stay 0, all
+300 inventory modules stay Partial, census verdicts advance
+1,277 consistent / 2,142 blocked -> 1,320 consistent / 2,099
+blocked (43 blocked -> consistent, 0 real differences).

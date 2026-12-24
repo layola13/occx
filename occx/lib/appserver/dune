@@ -88,6 +88,9 @@
   codex_appserver_daemon_client_output_semantics
   codex_appserver_request_serialization_queue_semantics
   codex_appserver_fuzzy_search_session_semantics
+  codex_appserver_mcp_elicitation_router_semantics
+  codex_appserver_mcp_binding_catalog_identity_semantics
+  codex_appserver_mcp_effective_trusted_daemon_settings_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 
