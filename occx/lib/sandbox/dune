@@ -58,7 +58,8 @@
   codex_permission_profile_intersection_semantics
   codex_mitm_hook_evaluation_semantics
   codex_connect_policy_dial_semantics
-  codex_proxy_handle_lifecycle_semantics)
+  codex_proxy_handle_lifecycle_semantics
+  codex_mitm_request_forwarding_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

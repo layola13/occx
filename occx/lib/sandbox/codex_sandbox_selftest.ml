@@ -6666,6 +6666,473 @@ let () =
         = "{\"loopbackPorts\":[],\"allowLocalBinding\":false,\
            \"allowUnixSockets\":[],\"dangerouslyAllowAllUnixSockets\":false}");
 
+  check "round13 mitm placeholders destination authority paths"
+    (let module M = Codex_mitm_request_forwarding_semantics in
+     let module Hook = Codex_mitm_hook_evaluation_semantics in
+     let grant = Hook.make_jwt_bearer_grant ~id:7 ~alias:"alias-token" in
+     let binding =
+       { Hook.binding_grant = grant; Hook.binding_alias_digest = "d";
+         Hook.binding_exact_path = "/v1" }
+     in
+     let actions =
+       { Hook.actions_jwt = Some binding;
+         Hook.actions_body_secret_substitution = None;
+         Hook.actions_aws_sigv4 = None;
+         Hook.actions_strip_request_headers = [];
+         Hook.actions_inject_request_headers = [] }
+     in
+     let policy =
+       { M.policy_target_host = "api.example.com";
+         M.policy_target_port = 443;
+         M.policy_tunnel_authorization =
+           Codex_network_proxy_runtime_semantics.Require_allowlist;
+         M.policy_scheme = M.Https;
+         M.policy_mode = Codex_proxy_config_dial_policy.Full;
+         M.policy_ops = M.default_mitm_ops }
+     in
+     let req =
+       M.make_request ~method_:"GET" ~path:"/v1"
+         ~path_and_query:(Some "/v1?x=1")
+         ~headers:
+           [ ("host", "API.EXAMPLE.COM:443");
+             ("authorization", "Bearer alias-token") ]
+         ()
+     in
+     M.placeholders_match policy req actions
+     && not
+          (M.placeholders_match policy
+             { req with
+               M.req_headers =
+                 req.M.req_headers @ [ ("host", "api.example.com") ] }
+             actions)
+     && not
+          (M.placeholders_match
+             { policy with M.policy_scheme = M.Http } req actions)
+     && M.credential_destination policy
+          (M.make_request ~method_:"OPTIONS"
+             ~path_and_query:(Some "*") ())
+        = "https://api.example.com/"
+     && M.authority_header_value "::1" 8443 M.Https = "[::1]:8443"
+     && M.authority_header_value "::1" 443 M.Https = "[::1]"
+     && M.authority_header_value "h" 80 M.Http = "h"
+     && M.path_and_query (M.make_request ~method_:"GET" ()) = "/"
+     && M.extract_request_host req = Some "API.EXAMPLE.COM:443"
+     && (let plain =
+           { actions with
+             Hook.actions_jwt = None;
+             Hook.actions_inject_request_headers =
+               [ { Hook.resolved_placeholder = Some "PLACEHOLDER";
+                   Hook.resolved_name = "x-api-key";
+                   Hook.resolved_value = "secret";
+                   Hook.resolved_source = Hook.Env_var "K" } ] }
+         in
+         M.placeholders_match policy
+           (M.make_request ~method_:"GET"
+              ~headers:[ ("x-api-key", "PLACEHOLDER") ] ())
+           plain
+         && not
+              (M.placeholders_match
+                 { policy with M.policy_target_port = 8443 }
+                 (M.make_request ~method_:"GET"
+                    ~headers:[ ("x-api-key", "PLACEHOLDER") ] ())
+                 plain)));
+  check "round13 mitm evaluate policy order and blocks"
+    (let module M = Codex_mitm_request_forwarding_semantics in
+     let module Hook = Codex_mitm_hook_evaluation_semantics in
+     let recorded = ref [] in
+     let ops =
+       { M.default_mitm_ops with
+         M.op_record_blocked =
+           (fun args -> recorded := args.M.blocked_reason :: !recorded);
+         M.op_host_blocked =
+           (fun host _ _ ->
+             if host = "blocked.example" then
+               Ok
+                 (Codex_network_proxy_runtime_semantics.Blocked
+                    Codex_network_proxy_runtime_semantics.Denied)
+             else Ok Codex_network_proxy_runtime_semantics.Allowed);
+         M.op_evaluate_hook =
+           (fun host _ _ _ _ ->
+             if host = "hooked.example" then
+               Ok Hook.Hooked_host_no_match
+             else Ok Hook.No_hooks_for_host) }
+     in
+     let policy host port scheme mode =
+       { M.policy_target_host = host; M.policy_target_port = port;
+         M.policy_tunnel_authorization =
+           Codex_network_proxy_runtime_semantics.Require_allowlist;
+         M.policy_scheme = scheme; M.policy_mode = mode;
+         M.policy_ops = ops }
+     in
+     let status_of = function
+       | Ok (M.Block resp) -> Some (resp.Codex_http_proxy_accept_semantics.status, resp.Codex_http_proxy_accept_semantics.body)
+       | _ -> None
+     in
+     status_of
+       (M.evaluate_mitm_policy
+          (policy "a.example" 80 M.Http
+             Codex_proxy_config_dial_policy.Full)
+          (M.make_request ~method_:"GET"
+             ~uri_authority:(Some "evil.example") ()))
+     = Some (400, "tunnel destination mismatch")
+     && status_of
+          (M.evaluate_mitm_policy
+             (policy "a.example" 443 M.Https
+                Codex_proxy_config_dial_policy.Full)
+             (M.make_request ~method_:"CONNECT" ()))
+        = Some (405, "CONNECT not supported inside MITM")
+     && status_of
+          (M.evaluate_mitm_policy
+             (policy "a.example" 443 M.Https
+                Codex_proxy_config_dial_policy.Full)
+             (M.make_request ~method_:"GET"
+                ~headers:[ ("host", "other.example") ] ()))
+        = Some (400, "host mismatch")
+     && (match
+           M.evaluate_mitm_policy
+             (policy "blocked.example" 443 M.Https
+                Codex_proxy_config_dial_policy.Full)
+             (M.make_request ~method_:"GET" ())
+         with
+         | Ok (M.Block resp) -> resp.Codex_http_proxy_accept_semantics.status = 403
+         | _ -> false)
+     && (match
+           M.evaluate_mitm_policy
+             (policy "hooked.example" 443 M.Https
+                Codex_proxy_config_dial_policy.Full)
+             (M.make_request ~method_:"GET" ())
+         with
+         | Ok (M.Block resp) ->
+             resp.Codex_http_proxy_accept_semantics.body
+             = "HTTPS request denied by MITM hook policy."
+         | _ -> false)
+     && (match
+           M.evaluate_mitm_policy
+             (policy "a.example" 80 M.Http
+                Codex_proxy_config_dial_policy.Limited)
+             (M.make_request ~method_:"GET"
+                ~headers:[ ("upgrade", "websocket") ] ())
+         with
+         | Ok (M.Block resp) ->
+             resp.Codex_http_proxy_accept_semantics.body
+             = "Method not allowed in limited mode."
+         | _ -> false)
+     && List.rev !recorded
+        = [ "denied"; "mitm_hook_denied"; "method_not_allowed" ]);
+  check "round13 mitm forward jwt signing substitution order"
+    (let module M = Codex_mitm_request_forwarding_semantics in
+     let module Hook = Codex_mitm_hook_evaluation_semantics in
+     let trace = ref [] in
+     let grant = Hook.make_jwt_bearer_grant ~id:9 ~alias:"alias-token" in
+     let binding =
+       { Hook.binding_grant = grant; Hook.binding_alias_digest = "d";
+         Hook.binding_exact_path = "/v1" }
+     in
+     let actions =
+       { Hook.actions_jwt = Some binding;
+         Hook.actions_body_secret_substitution = Some "sub";
+         Hook.actions_aws_sigv4 = Some "signer";
+         Hook.actions_strip_request_headers = [ "x-strip" ];
+         Hook.actions_inject_request_headers =
+           [ { Hook.resolved_placeholder = None;
+               Hook.resolved_name = "x-injected";
+               Hook.resolved_value = "v";
+               Hook.resolved_source = Hook.Env_var "K" } ] }
+     in
+     let ops =
+       { M.default_mitm_ops with
+         M.op_evaluate_hook = (fun _ _ _ _ _ -> Ok (Hook.Matched actions));
+         M.op_grant_resolve =
+           (fun _ -> trace := "jwt" :: !trace; Some ("Bearer real", true));
+         M.op_signer_plan =
+           (fun _ -> trace := "plan" :: !trace; Ok (Some "guest"));
+         M.op_inject_credentials =
+           (fun dest headers ->
+             trace := ("inject:" ^ dest) :: !trace;
+             headers @ [ ("x-brokered", "1") ]);
+         M.op_substitution_apply =
+           (fun req -> trace := "substitute" :: !trace; Ok req);
+         M.op_signer_sign =
+           (fun req _ -> trace := "sign" :: !trace; Ok req);
+         M.op_serve_with_jwt =
+           (fun req jwt ->
+             trace := "serve" :: !trace;
+             Ok
+               (M.text_response 200
+                  (Printf.sprintf "%s|%s|%b"
+                     (Option.value
+                        (M.headers_get req.M.req_headers "host")
+                        ~default:"-")
+                     (Option.value
+                        (M.headers_get req.M.req_headers "x-injected")
+                        ~default:"-")
+                     (jwt <> None
+                      && M.headers_get req.M.req_headers "x-strip"
+                         = None)))) }
+     in
+     let state =
+       match
+         M.mitm_state_new M.default_mitm_state_ops
+           { M.upstream_allow_upstream_proxy = false;
+             M.upstream_external_ca = None }
+       with
+       | Ok state -> state
+       | Error _ -> assert false
+     in
+     let ctx =
+       { M.ctx_dial_policy =
+           Some
+             (M.Dial_tunnel
+                Codex_network_proxy_runtime_semantics.Approved);
+         M.ctx_policy =
+           { M.policy_target_host = "api.example.com";
+             M.policy_target_port = 443;
+             M.policy_tunnel_authorization =
+               Codex_network_proxy_runtime_semantics.Approved;
+             M.policy_scheme = M.Https;
+             M.policy_mode = Codex_proxy_config_dial_policy.Full;
+             M.policy_ops = ops };
+         M.ctx_mitm = state; M.ctx_upstream_from_env_proxy = false }
+     in
+     (match
+        M.forward_request ctx
+          (M.make_request ~method_:"POST" ~path:"/v1"
+             ~path_and_query:(Some "/v1")
+             ~headers:
+               [ ("host", "api.example.com");
+                 ("authorization", "Bearer alias-token");
+                 ("x-strip", "gone") ]
+             ())
+      with
+      | Ok resp ->
+          resp.Codex_http_proxy_accept_semantics.body
+          = "api.example.com|v|true"
+      | Error _ -> false)
+     && List.rev !trace
+        = [ "jwt"; "plan"; "inject:https://api.example.com/v1";
+            "substitute"; "sign"; "serve" ]);
+  check "round13 mitm handle review marking errors pending jwt"
+    (let module M = Codex_mitm_request_forwarding_semantics in
+     let module Hook = Codex_mitm_hook_evaluation_semantics in
+     let grant = Hook.make_jwt_bearer_grant ~id:11 ~alias:"alias-token" in
+     let binding =
+       { Hook.binding_grant = grant; Hook.binding_alias_digest = "d";
+         Hook.binding_exact_path = "/v1" }
+     in
+     let actions =
+       { Hook.actions_jwt = Some binding;
+         Hook.actions_body_secret_substitution = None;
+         Hook.actions_aws_sigv4 = None;
+         Hook.actions_strip_request_headers = [];
+         Hook.actions_inject_request_headers = [] }
+     in
+     let ops =
+       { M.default_mitm_ops with
+         M.op_evaluate_hook = (fun _ _ _ _ _ -> Ok (Hook.Matched actions));
+         M.op_enforce_https_decision =
+           (fun decision ->
+             if decision = "deny" then
+               Error (M.text_response 403 "review denied")
+             else Ok ());
+         M.op_resolved_targets_denied_caused =
+           (fun err -> err = "resolved-denied") }
+     in
+     let state =
+       match
+         M.mitm_state_new M.default_mitm_state_ops
+           { M.upstream_allow_upstream_proxy = true;
+             M.upstream_external_ca = Some "ext-ca.pem" }
+       with
+       | Ok state -> state
+       | Error _ -> assert false
+     in
+     let policy =
+       { M.policy_target_host = "api.example.com";
+         M.policy_target_port = 443;
+         M.policy_tunnel_authorization =
+           Codex_network_proxy_runtime_semantics.Approved;
+         M.policy_scheme = M.Https;
+         M.policy_mode = Codex_proxy_config_dial_policy.Full;
+         M.policy_ops = ops }
+     in
+     let ctx =
+       { M.ctx_dial_policy = None; M.ctx_policy = policy;
+         M.ctx_mitm = state; M.ctx_upstream_from_env_proxy = true }
+     in
+     let req =
+       M.make_request ~method_:"GET" ~path:"/v1"
+         ~headers:
+           [ ("host", "api.example.com");
+             ("authorization", "Bearer alias-token");
+             ("connection", "host, authorization") ]
+         ()
+     in
+     (* Connection-nominated host marks HopByHopAuthority, so the
+        JWT placeholder gate denies even though headers match. *)
+     (match M.handle_mitm_request ctx req with
+      | Ok resp ->
+          resp.Codex_http_proxy_accept_semantics.body
+          = "HTTPS request denied by MITM hook policy."
+      | Error _ -> false)
+     && (let review_ctx =
+           { ctx with
+             M.ctx_dial_policy =
+               Some
+                 (M.Dial_per_request
+                    { M.review_request_method = None;
+                      M.review_authority_host = "api.example.com";
+                      M.review_authority_port = 443 });
+             M.ctx_policy =
+               { policy with
+                 M.policy_ops =
+                   { ops with
+                     M.op_transaction_evaluate = (fun _ -> "deny") } } }
+         in
+         match M.handle_mitm_request review_ctx req with
+         | Ok resp ->
+             resp.Codex_http_proxy_accept_semantics.body
+             = "review denied"
+         | Error _ -> false)
+     && (let pending =
+           { M.pending_policy = policy;
+             M.pending_guest =
+               M.make_request ~method_:"GET" ~path:"/v1"
+                 ~headers:
+                   [ ("host", "api.example.com");
+                     ("authorization", "Bearer alias-token") ]
+                 ();
+             M.pending_binding = binding;
+             M.pending_resolved_header = "Bearer real";
+             M.pending_resolved_current = true;
+             M.pending_client = None }
+         in
+         (match
+            M.pending_jwt_install pending
+              (M.make_request ~method_:"GET" ())
+          with
+          | Ok upstream ->
+              M.headers_get upstream.M.req_headers "authorization"
+              = Some "Bearer real"
+          | Error _ -> false)
+         && (match
+               M.pending_jwt_install
+                 { pending with M.pending_resolved_current = false }
+                 (M.make_request ~method_:"GET" ())
+             with
+             | Error resp ->
+                 resp.Codex_http_proxy_accept_semantics.status = 403
+             | Ok _ -> false))
+     && M.request_review_debug
+          { M.review_request_method = None;
+            M.review_authority_host = "h"; M.review_authority_port = 443 }
+        = "RequestReview { .. }");
+  check "round13 mitm stream handshake slots inspect registry"
+    (let module M = Codex_mitm_request_forwarding_semantics in
+     let state =
+       match
+         M.mitm_state_new M.default_mitm_state_ops
+           { M.upstream_allow_upstream_proxy = true;
+             M.upstream_external_ca = None }
+       with
+       | Ok state -> state
+       | Error _ -> assert false
+     in
+     let ext review =
+       { M.ext_mitm_state = Some state; M.ext_has_app_state = true;
+         M.ext_proxy_target = Some ("API.Example.COM.", 443);
+         M.ext_mode = None; M.ext_review = review;
+         M.ext_dial_policy_authorization = None;
+         M.ext_tunnel_authorization =
+           Codex_network_proxy_runtime_semantics.Require_allowlist;
+         M.ext_has_executor = false }
+     in
+     let review =
+       Some
+         { M.review_request_method = None;
+           M.review_authority_host = "api.example.com";
+           M.review_authority_port = 443 }
+     in
+     let stream_ops handshake serve =
+       { M.stream_state_ops = M.default_mitm_state_ops;
+         M.stream_mitm_ops = M.default_mitm_ops;
+         M.op_tls_handshake = handshake; M.op_http_serve = serve }
+     in
+     M.mitm_stream
+       (stream_ops (fun _ _ -> Ok "tls") (fun _ _ -> Ok ()))
+       { (ext None) with M.ext_mitm_state = None } M.Https
+     = Error "missing MITM state"
+     && (match
+           M.mitm_stream
+             (stream_ops (fun _ _ -> Ok "tls") (fun _ _ -> Ok ()))
+             (ext None) M.Https
+         with
+         | Ok ctx ->
+             ctx.M.ctx_upstream_from_env_proxy
+             && ctx.M.ctx_policy.M.policy_target_host
+                = "api.example.com"
+             && ctx.M.ctx_policy.M.policy_mode
+                = Codex_proxy_config_dial_policy.Full
+         | Error _ -> false)
+     && (match
+           M.mitm_stream
+             (stream_ops (fun _ _ -> Ok "tls") (fun _ _ -> Ok ()))
+             (ext review) M.Https
+         with
+         | Ok ctx -> not ctx.M.ctx_upstream_from_env_proxy
+         | Error _ -> false)
+     && M.mitm_stream
+          (stream_ops (fun _ _ -> Error "timeout") (fun _ _ -> Ok ()))
+          (ext review) M.Https
+        = Error "review TLS handshake timed out"
+     && M.mitm_stream
+          (stream_ops (fun _ _ -> Error "bad cert") (fun _ _ -> Ok ()))
+          (ext None) M.Https
+        = Error "MITM handshake error: bad cert"
+     && M.mitm_stream
+          (stream_ops (fun _ _ -> Ok "tls")
+             (fun _ _ -> Error "serve boom"))
+          (ext None) M.Http
+        = Error "MITM serve error: serve boom"
+     && (state.M.state_review_handshakes_in_use := 32;
+         let result =
+           M.mitm_stream
+             (stream_ops (fun _ _ -> Ok "tls") (fun _ _ -> Ok ()))
+             (ext review) M.Https
+         in
+         state.M.state_review_handshakes_in_use := 0;
+         result = Error "too many pending review handshakes")
+     && M.mitm_state_debug state
+        = "MitmState { inspect: false, max_body_bytes: 4096, .. }"
+     && not (M.inspect_enabled state)
+     && M.max_body_bytes state = 4096
+     && (let logs = ref [] in
+         let ops =
+           { M.default_mitm_ops with
+             M.op_log_info = (fun line -> logs := line :: !logs) }
+         in
+         let stream =
+           M.inspect_body 4
+             (M.Request_log
+                { M.log_req_host = "h"; M.log_req_method = "POST";
+                  M.log_req_path = "/p" })
+         in
+         let _ =
+           M.inspect_poll_next ops stream
+             (M.Poll_ready_chunk (Some (Ok "12345")))
+         in
+         let _ =
+           M.inspect_poll_next ops stream (M.Poll_ready_chunk None)
+         in
+         let _ =
+           M.inspect_poll_next ops stream (M.Poll_ready_chunk None)
+         in
+         !logs
+         = [ "MITM inspected request body (host=h, method=POST, \
+              path=/p, body_len=5, truncated=true)" ])
+     && M.deepened_count = 29
+     && List.length (List.sort_uniq String.compare M.deepened_bodies)
+        = 29
+     && not M.platform_verified);
 
 
   if !failures > 0 then begin

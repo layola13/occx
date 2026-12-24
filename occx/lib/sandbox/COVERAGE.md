@@ -4711,3 +4711,63 @@ reused copy-style from existing occx modules.  Build:
 TMPDIR=~/workspace/.tmp-cache dune build -j2 selftest exe green;
 selftest 325 checks, all pass (320 + 5 new).  No push
 (integrator).
+
+## Completeness deepening round 13: MITM request forwarding (2026-12-24)
+
+Census at b5e5c190 vs upstream 52baeae: remaining plan-only 0
+(round 4), exact-name network-proxy census 845/845 (round 6),
+proxy.rs deepened round 12, but mitm.rs (936 lines; 929
+non-test) was only reached through the 587-line
+codex_mitm_forwarding_engine summary shared with certs.rs (step
+lists / decision fragments, no executable request pipeline).
+Deepened 29 bodies semantic 1:1 in
+codex_mitm_request_forwarding_semantics.ml (1,172 lines,
+semantic name, <= 2,000): MitmState new/Debug/tls-acceptor/
+inspect/max-body (external vs load-or-create CA, root store,
+32 review-handshake slots, inspect=false, 4096),
+MitmUpstreamConfig, MitmPolicyContext deny_hook (record + warn
++ blocked text), placeholders_match (JWT origin arms incl.
+explicit :443, single-Host rule, HopByHopAuthority refusal,
+guest binding; injected-header placeholder exact-single-value
+arm), credential_destination (OPTIONS "*" -> "/"),
+RequestReview Debug, MitmDialPolicy/MitmRequestContext,
+PendingJwt::install (re-evaluate, Arc::ptr_eq binding, grant
+live, header currency, else deny_hook), MitmPolicyDecision,
+mitm_stream (extension extraction order + missing wordings,
+normalize target host, mode default Full, upstream-proxy only
+when allowed and no review, per-request vs tunnel dial policy,
+HTTPS response hop-by-hop layer, review slot try-acquire +
+10s handshake deadline + verbatim contexts, handshake/serve
+error wrapping), handle_mitm_request (per-request review
+before stripping, preserve signing/substitution headers,
+Connection-nominated host/authorization marking, HTTPS request
+hop-by-hop removal, ResolvedTargetsDenied -> policy_denied vs
+warn + 502 mitm upstream error), forward_request (destination
+before evaluation, JWT grant resolve + guest snapshot, SigV4
+plan deny arm, URI authority rebuild, brokered inject -> strip
+-> inject, HOST insertion, inspect wrap, substitution ->
+signing -> tunnel DialPolicy extension, HTTP brokered forward
+vs HTTPS serve_with_jwt, respond_with_inspection),
+mitm_blocking_response, evaluate_mitm_policy (HTTP tunnel
+destination validation, CONNECT 405, host mismatch 400,
+authorization recheck, blocked record/warn, hook placeholder
+gate, limited method clamp + opaque HTTP upgrade),
+apply_request_credentials, respond_with_inspection,
+inspect_body, InspectStream poll_next (saturating length,
+error pass-through, log-once on end), request/response log
+lines, extract_request_host, authority_header_value,
+path_and_query, path_for_log.  Host effects (CA/root-store/TLS
+handshake/serve, state record/host-blocked/hook-eval/inject,
+transaction review, grant/sign/substitution, upstream serve,
+tracing) enter as injected inputs at the upstream call
+boundary; live TLS/listener/stream execution remains
+unverified on this Linux host (platform_verified = false);
+rama HeaderValue::to_str / Authority parsing / hop-by-hop
+layer / Arc::ptr_eq approximations registered in module
+header.  ococ overlap registered only: no ococ network proxy
+or MITM; normalize_host, response/blocked shapes, hook
+actions/evaluation, allows_method reused copy-style from
+existing occx modules.  Build: TMPDIR=~/workspace/.tmp-cache
+dune build -j2 (separate build dir) selftest exe green;
+selftest 330 checks, all pass (325 + 5 new).  No push
+(integrator).
