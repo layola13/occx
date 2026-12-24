@@ -197,7 +197,7 @@ type remote_installed_plugin_scope =
 
 (* plugin-materialization/src/remote.rs: fn from_marketplace_name *)
 let from_marketplace_name ~name:name () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/remote.rs" ~name:"from_marketplace_name" ~params:[("name", name)] ~literals:[] ~numbers:[] ~calls:[]
+  Codex_provider_plugin_root_semantics.from_marketplace_name_json ~name
 
 (* plugin-materialization/src/remote.rs: struct RemotePluginPagination *)
 type remote_plugin_pagination = {
@@ -284,8 +284,8 @@ type remote_plugin_install_policy_source =
   | Remote_plugin_install_policy_source_Unknown of Codex_json.t
 
 (* plugin-materialization/src/remote.rs: fn into_protocol *)
-let into_protocol  () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/remote.rs" ~name:"into_protocol" ~params:[] ~literals:[] ~numbers:[] ~calls:[]
+let into_protocol () =
+  Codex_provider_plugin_root_semantics.into_protocol_json ~source:(Codex_json.str "")
 
 (* plugin-materialization/src/remote.rs: struct RemotePluginDirectoryItem *)
 type remote_plugin_directory_item = {
@@ -310,12 +310,12 @@ type remote_plugin_directory_item = {
 }
 
 (* plugin-materialization/src/remote.rs: fn local_plugin_id *)
-let local_plugin_id  () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/remote.rs" ~name:"local_plugin_id" ~params:[] ~literals:["invalid remote plugin config id for `{}` in `{marketplace_name}`: {err}"] ~numbers:[] ~calls:["remote_plugin_canonical_marketplace_name"; "new"; "clone"; "to_owned"; "map_err"]
+let local_plugin_id () =
+  Codex_provider_plugin_root_semantics.local_plugin_id_json ~plugin:(Codex_json.obj [])
 
 (* plugin-materialization/src/remote.rs: fn remote_plugin_canonical_marketplace_name *)
 let remote_plugin_canonical_marketplace_name ~plugin:plugin () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/remote.rs" ~name:"remote_plugin_canonical_marketplace_name" ~params:[("plugin", plugin)] ~literals:[] ~numbers:[] ~calls:["workspace_plugin_discoverability"]
+  Codex_provider_plugin_root_semantics.remote_plugin_canonical_marketplace_name_json ~plugin
 
 (* plugin-materialization/src/remote.rs: struct RemotePluginDirectorySharePrincipal *)
 type remote_plugin_directory_share_principal = {
@@ -395,12 +395,12 @@ type remote_plugin_bundle_install_error =
   | Remote_plugin_bundle_install_error_Store of Codex_json.t
 
 (* plugin-materialization/src/remote_bundle.rs: fn download_failure_reason *)
-let download_failure_reason  () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/remote_bundle.rs" ~name:"download_failure_reason" ~params:[] ~literals:["unknown"; "download_error"] ~numbers:[] ~calls:["map_or"]
+let download_failure_reason () =
+  Codex_provider_plugin_root_semantics.download_failure_reason_json ~error:(Codex_json.obj [])
 
 (* plugin-materialization/src/remote_bundle.rs: fn validate_remote_plugin_bundle *)
 let validate_remote_plugin_bundle ~remote_plugin_id:remote_plugin_id ~remote_marketplace_name:remote_marketplace_name ~scope:scope ~plugin_name:plugin_name ~release_version:release_version ~archive_download:archive_download ~app_manifest:app_manifest () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/remote_bundle.rs" ~name:"validate_remote_plugin_bundle" ~params:[("remote_plugin_id", remote_plugin_id); ("remote_marketplace_name", remote_marketplace_name); ("scope", scope); ("plugin_name", plugin_name); ("release_version", release_version); ("archive_download", archive_download); ("app_manifest", app_manifest)] ~literals:["remote plugin ID exceeds its byte limit"] ~numbers:[] ~calls:["trim"; "len"; "into"; "new"; "to_string"; "map_err"; "map"; "filter"; "is_empty"; "ok_or_else"; "validate_plugin_version_segment"; "as_deref"]
+  Codex_provider_plugin_root_semantics.validate_remote_plugin_bundle_json ~remote_plugin_id ~remote_marketplace_name ~scope ~plugin_name ~release_version ~archive_download ~app_manifest
 
 (* plugin-materialization/src/remote_bundle.rs: fn download_and_install_remote_plugin_bundle *)
 let download_and_install_remote_plugin_bundle ~config:config ~auth:auth ~writer:writer ~bundle:bundle () =
@@ -453,8 +453,8 @@ type active_plugin_installation = {
 }
 
 (* plugin-materialization/src/store.rs: fn persisted_remote_plugin_id *)
-let persisted_remote_plugin_id  () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"persisted_remote_plugin_id" ~params:[] ~literals:[] ~numbers:[] ~calls:["read_remote_plugin_id"; "as_path"]
+let persisted_remote_plugin_id () =
+  Codex_provider_plugin_root_semantics.persisted_remote_plugin_id_json ~contents:Codex_json.Null
 
 (* plugin-materialization/src/store.rs: enum InstallManifest *)
 type install_manifest =
@@ -463,35 +463,35 @@ type install_manifest =
 
 (* plugin-materialization/src/store.rs: fn plugin_base_root *)
 let plugin_base_root ~plugin_id:plugin_id () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"plugin_base_root" ~params:[("plugin_id", plugin_id)] ~literals:[] ~numbers:[] ~calls:["join"]
+  Codex_provider_plugin_root_semantics.plugin_base_root_json ~store:(Codex_json.obj []) ~plugin_id
 
 (* plugin-materialization/src/store.rs: fn plugin_root *)
 let plugin_root ~plugin_id:plugin_id ~plugin_version:plugin_version () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"plugin_root" ~params:[("plugin_id", plugin_id); ("plugin_version", plugin_version)] ~literals:[] ~numbers:[] ~calls:["plugin_base_root"; "join"]
+  Codex_provider_plugin_root_semantics.plugin_root_json ~store:(Codex_json.obj []) ~plugin_id ~plugin_version
 
 (* plugin-materialization/src/store.rs: fn plugin_data_root *)
 let plugin_data_root ~plugin_id:plugin_id () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"plugin_data_root" ~params:[("plugin_id", plugin_id)] ~literals:[] ~numbers:[] ~calls:["join"]
+  Codex_provider_plugin_root_semantics.plugin_data_root_json ~store:(Codex_json.obj []) ~plugin_id
 
 (* plugin-materialization/src/store.rs: fn plugin_data_root_for_format *)
 let plugin_data_root_for_format ~plugin_id:plugin_id ~manifest_format:manifest_format () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"plugin_data_root_for_format" ~params:[("plugin_id", plugin_id); ("manifest_format", manifest_format)] ~literals:[] ~numbers:[] ~calls:["agent_plugin_data_root"; "plugin_data_root"]
+  Codex_provider_plugin_root_semantics.plugin_data_root_for_format_json ~store:(Codex_json.obj []) ~plugin_id ~manifest_format
 
 (* plugin-materialization/src/store.rs: fn active_plugin_version *)
-let active_plugin_version ~plugin_id:plugin_id () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"active_plugin_version" ~params:[("plugin_id", plugin_id)] ~literals:[] ~numbers:[] ~calls:["active_plugin_version"; "plugin_base_root"]
+let active_plugin_version ~plugin_id:_plugin_id () =
+  Codex_provider_plugin_root_semantics.active_plugin_version_json ~entries:(Codex_json.arr [])
 
 (* plugin-materialization/src/store.rs: fn active_plugin_root *)
 let active_plugin_root ~plugin_id:plugin_id () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"active_plugin_root" ~params:[("plugin_id", plugin_id)] ~literals:[] ~numbers:[] ~calls:["active_plugin_version"; "map"; "plugin_root"]
+  Codex_provider_plugin_root_semantics.active_plugin_root_json ~store:(Codex_json.obj []) ~plugin_id ~entries:(Codex_json.arr [])
 
 (* plugin-materialization/src/store.rs: fn active_plugin_installation *)
 let store_active_plugin_installation ~plugin_id:plugin_id () =
   Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"active_plugin_installation" ~params:[("plugin_id", plugin_id)] ~literals:[] ~numbers:[] ~calls:["clone"; "active_plugin_root"; "remote_plugin_install_metadata_path"]
 
 (* plugin-materialization/src/store.rs: fn is_installed *)
-let is_installed ~plugin_id:plugin_id () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"is_installed" ~params:[("plugin_id", plugin_id)] ~literals:[] ~numbers:[] ~calls:["active_plugin_version"; "is_some"]
+let is_installed ~plugin_id:_plugin_id () =
+  Codex_provider_plugin_root_semantics.is_installed_json ~entries:(Codex_json.arr [])
 
 (* plugin-materialization/src/store.rs: fn write_remote_plugin_id *)
 let write_remote_plugin_id ~plugin_id:plugin_id ~remote_plugin_id:remote_plugin_id () =
@@ -524,19 +524,19 @@ type plugin_store_error =
 
 (* plugin-materialization/src/store.rs: fn error_context_sub_error_type *)
 let error_context_sub_error_type ~context:context () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"error_context_sub_error_type" ~params:[("context", context)] ~literals:["_"] ~numbers:[] ~calls:["to_ascii_lowercase"; "replace"]
+  Codex_provider_plugin_root_semantics.error_context_sub_error_type_json ~context
 
 (* plugin-materialization/src/store.rs: fn plugin_version_for_source *)
 let plugin_version_for_source ~source_path:source_path () =
   Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"plugin_version_for_source" ~params:[("source_path", source_path)] ~literals:[] ~numbers:[] ~calls:["plugin_version_for_install_manifest"]
 
 (* plugin-materialization/src/store.rs: fn plugin_version_for_source_with_fallback_manifest *)
-let plugin_version_for_source_with_fallback_manifest ~source_path:source_path ~manifest_contents:manifest_contents () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"plugin_version_for_source_with_fallback_manifest" ~params:[("source_path", source_path); ("manifest_contents", manifest_contents)] ~literals:[] ~numbers:[] ~calls:["resolve_install_manifest"; "plugin_version_for_install_manifest"]
+let plugin_version_for_source_with_fallback_manifest ~source_path:_source_path ~manifest_contents:manifest_contents () =
+  Codex_provider_plugin_root_semantics.plugin_version_for_manifest_contents_json ~contents:manifest_contents
 
 (* plugin-materialization/src/store.rs: fn validate_plugin_version_segment *)
 let validate_plugin_version_segment ~plugin_version:plugin_version () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"validate_plugin_version_segment" ~params:[("plugin_version", plugin_version)] ~literals:[] ~numbers:[] ~calls:["validate_plugin_version_segment"]
+  Codex_provider_plugin_root_semantics.validate_plugin_version_segment_json ~plugin_version
 
 (* plugin-materialization/src/store.rs: fn validated_install_manifest *)
 let validated_install_manifest ~source:source ~manifest:manifest ~plugin_id:plugin_id () =
@@ -566,7 +566,7 @@ let replace_remote_plugin_root ~live:live ~staged:staged ~before:before () =
 
 (* plugin-materialization/src/store.rs: fn staging_dir_for *)
 let staging_dir_for ~live:live () =
-  Codex_provider_surface_semantics.apply ~crate:"plugin-materialization" ~file:"plugin-materialization/src/store.rs" ~name:"staging_dir_for" ~params:[("live", live)] ~literals:["invalid plugin cache root"; "failed to create plugin staging directory"; "unsafe plugin staging directory"] ~numbers:[] ~calls:["parent"; "ok_or_else"; "into"; "join"; "create_dir_all"; "map_err"; "io"; "symlink_metadata"; "is_ok_and"; "is_dir"]
+  Codex_provider_plugin_root_semantics.staging_dir_for_json ~live
 
 (* plugin-materialization/src/store.rs: fn cleanup_backup *)
 let cleanup_backup ~backup:backup () =

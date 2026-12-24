@@ -4120,3 +4120,72 @@ from codex_string_truncation/codex_provider_shallow_semantics;
 traceparent wire validation also exists in
 codex_analytics_events_traces; nothing replaced.  ococ
 overlap unchanged.
+
+## Completeness deepening round 4: plugin root supply (2026-12-24)
+
+Semantic deepening: new codex_provider_plugin_root_semantics
+(1,556 lines, semantic name, <=2000) transcribes the plugin
+store root-supply / remote-identity shallow surface the generic
+engine only pinned, 32 registry entries.  core-plugin-common
+plugin_id (segment validation with plugin-name dot rules,
+rsplit parse with in-key error suffix, as_key), identity as_str,
+installed (version-segment wording, semver precedence with
+prerelease/build rules and lexical fallback when either side is
+not semver, active-version selection with local winning over
+every version, receipt parse with schema/blank wording and the
+16KiB/1KiB byte limits); store.rs root supply (try_new
+cache/data/home absolute-resolution error order, base/root/
+data roots, agent-plugin data root as sha256(marketplace NUL
+name) hex prefix 32 under agent-plugins, format dispatch,
+metadata path, active root/installation/is-installed over
+entries, write-remote-id uninstalled gate, staged receipt
+trim/blank/limit plus pretty JSON with trailing newline,
+error_context_sub_error_type, manifest version resolution with
+agent-schema recognition, local/1.0.0 defaults and the
+agent-plugins-<sha256 hex 12> invalid-version fallback,
+validated manifest name gate, migrate-staged-commands agent
+skip, entry-state classification incl. permission-denied and
+symlinked-receipt degradation to Replaceable, same-release
+match, backfill gate, staging dir inside the marketplace
+parent, old-version retention/removal selection, local
+fast-path gate); remote.rs scope telemetry/api/marketplace/
+display names, from_marketplace_name incl. all four workspace
+names, canonical marketplace by discoverability with the
+missing-discoverability wording, local_plugin_id error wrap,
+is_valid_remote_plugin_id, install-policy into_protocol,
+product-SKU default, authenticated-request origin gate;
+remote_bundle.rs validate ladder in upstream order (trimmed
+remote-id byte limit, local id, trimmed release version,
+segment, trimmed download URL, parse, https-or-loopback-http
+scheme gate), full install-error display wording,
+download_failure_reason and sub_error_type incl. the
+401/403/404/409/429/5xx http table.  Eighteen registered
+surface_plugin functions now delegate here instead of the
+generic engine (from_marketplace_name, into_protocol,
+local_plugin_id, remote_plugin_canonical_marketplace_name,
+download_failure_reason, validate_remote_plugin_bundle,
+persisted_remote_plugin_id, plugin_base_root, plugin_root,
+plugin_data_root, plugin_data_root_for_format,
+active_plugin_version, active_plugin_root, is_installed,
+error_context_sub_error_type,
+plugin_version_for_source_with_fallback_manifest,
+validate_plugin_version_segment, staging_dir_for); the
+no-parameter registry entries delegate over empty inputs, as
+registered.  Missing remains 0: no registry entry was removed
+or renamed, counts unchanged.
+
+Verification: dune build -j 2 (provider selftest target,
+separate build dir under ~/.cache; the shared _build was
+locked by a concurrent line) passes; codex_provider_selftest
+224 checks pass (6 new plugin root checks).  Remaining
+shallow surface: the other registered functions still run
+through the generic engine as computed plans; struct/enum
+field types remain Codex_json.t at the JSON boundary; serde
+and url crate error display text inside the receipt/bundle
+wraps is rendered by failure class rather than the crates'
+exact Display strings; filesystem effects (atomic replace,
+detach/backup, copy) remain decisions over supplied entries.
+Overlap registered only: SHA-256 reused from
+Codex_encoding_utilities; plugin fetch scope/id validation
+also exists in codex_plugin_fetch; nothing replaced.  ococ
+overlap unchanged.

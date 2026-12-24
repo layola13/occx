@@ -4009,6 +4009,195 @@ let () =
         = J.str "codex_desktop"
      && T.codex_provider_otel_trace_semantics_registry_count = 25);
 
+  check "plugin root semantics id and segment validation"
+    (let module T = P.Codex_provider_plugin_root_semantics in
+     (match T.plugin_id_parse "my.plugin@openai-curated-remote" with
+      | Ok id -> T.plugin_id_as_key id = "my.plugin@openai-curated-remote"
+      | Error _ -> false)
+     && T.plugin_id_parse "no-at-sign"
+        = Error
+            "invalid plugin key `no-at-sign`; expected \
+             <plugin>@<marketplace>"
+     && T.plugin_id_parse "a@b@c"
+        = Error "invalid plugin name: only ASCII letters, digits, `.`, \
+                 `_`, and `-` are allowed in `a@b@c`"
+     && T.validate_plugin_segment ".hidden" "plugin name"
+        = Error
+            "invalid plugin name: dots must separate non-empty name \
+             segments"
+     && T.validate_plugin_segment "has.dot" "marketplace name"
+        = Error
+            "invalid marketplace name: only ASCII letters, digits, `_`, \
+             and `-` are allowed"
+     && T.validate_plugin_version_segment ".."
+        = Error "invalid plugin version: path traversal is not allowed"
+     && T.is_valid_remote_plugin_id "abc-DEF_123~"
+     && not (T.is_valid_remote_plugin_id "has.dot")
+     && not (T.is_valid_remote_plugin_id ""));
+  check "plugin root semantics version ordering and active selection"
+    (let module T = P.Codex_provider_plugin_root_semantics in
+     T.compare_plugin_versions "1.10.0" "1.9.0" > 0
+     && T.compare_plugin_versions "1.0.0-alpha" "1.0.0" < 0
+     && T.compare_plugin_versions "1.0.0-alpha.1" "1.0.0-alpha.beta" < 0
+     && T.compare_plugin_versions "1.0.0+build" "1.0.0" = 0
+     && T.compare_plugin_versions "local" "9.9.9" > 0
+     && T.active_plugin_version_of_entries
+          [ ("1.2.0", true); ("1.10.0", true); ("2.0.0", false) ]
+        = Some "1.10.0"
+     && T.active_plugin_version_of_entries
+          [ ("9.9.9", true); ("local", true) ]
+        = Some "local"
+     && T.active_plugin_version_of_entries [ ("bad/version", true) ]
+        = None
+     && T.old_plugin_version_would_stay_active ~old_version:"local"
+          ~new_version:"9.9.9"
+     && T.removable_old_versions
+          ~entries:[ ("1.0.0", true); ("2.0.0", true); ("x", false) ]
+          ~new_version:"2.0.0"
+        = [ "1.0.0" ]);
+  check "plugin root semantics store root supply"
+    (let module T = P.Codex_provider_plugin_root_semantics in
+     match T.plugin_store_try_new "/home/u/.codex" with
+     | Error _ -> false
+     | Ok roots ->
+         let id =
+           { T.plugin_name = "demo"; marketplace_name = "openai-curated" }
+         in
+         roots.T.store_root = "/home/u/.codex/plugins/cache"
+         && roots.T.store_data_root = "/home/u/.codex/plugins/data"
+         && T.plugin_base_root roots id
+            = "/home/u/.codex/plugins/cache/openai-curated/demo"
+         && T.plugin_root roots id "1.2.3"
+            = "/home/u/.codex/plugins/cache/openai-curated/demo/1.2.3"
+         && T.plugin_data_root roots id
+            = "/home/u/.codex/plugins/data/demo-openai-curated"
+         && T.starts_with "/home/u/.codex/plugins/data/agent-plugins/"
+              (T.plugin_data_root_for_format roots id T.Agent_plugin)
+         && String.length (T.agent_plugin_data_root roots id)
+            = String.length "/home/u/.codex/plugins/data/agent-plugins/"
+              + 64
+         && T.remote_plugin_install_metadata_path roots id
+            = "/home/u/.codex/plugins/cache/openai-curated/demo/\
+               .codex-remote-plugin-install.json"
+         && T.plugin_store_try_new "relative/home"
+            = Error
+                "failed to resolve plugin cache root: path is not \
+                 absolute"
+         && T.staging_dir_for "/c/market/demo"
+            = Ok "/c/market/.remote-plugin-install-staging");
+  check "plugin root semantics receipt and manifest version"
+    (let module T = P.Codex_provider_plugin_root_semantics in
+     T.parse_remote_plugin_id
+       "{\"schema_version\":1,\"remote_plugin_id\":\"  abc-1 \"}"
+     = Ok "abc-1"
+     && T.parse_remote_plugin_id
+          "{\"schema_version\":2,\"remote_plugin_id\":\"abc\"}"
+        = Error
+            "unsupported remote plugin install metadata schema version: 2"
+     && (match T.stage_remote_plugin_install_metadata_contents " abc " with
+         | Ok contents ->
+             T.parse_remote_plugin_id contents = Ok "abc"
+             && T.ends_with "}\n" contents
+         | Error _ -> false)
+     && T.plugin_version_for_manifest_contents "{\"name\":\"demo\"}"
+        = Ok "local"
+     && T.plugin_version_for_manifest_contents
+          "{\"version\":\" 1.2.3 \"}"
+        = Ok "1.2.3"
+     && T.plugin_version_for_manifest_contents "{\"version\":\"  \"}"
+        = Error "invalid plugin version in plugin.json: must not be blank"
+     && T.plugin_version_for_manifest_contents "{\"version\":3}"
+        = Error "invalid plugin version in plugin.json: expected string"
+     && (let agent =
+           "{\"$schema\":\"" ^ T.agent_plugin_schema_uri ^ "\"}"
+         in
+         T.plugin_version_for_manifest_contents agent = Ok "1.0.0")
+     && (let agent_bad =
+           "{\"$schema\":\"" ^ T.agent_plugin_schema_uri
+           ^ "\",\"version\":\"not a segment!\"}"
+         in
+         match T.plugin_version_for_manifest_contents agent_bad with
+         | Ok v -> T.starts_with "agent-plugins-" v && String.length v = 38
+         | Error _ -> false)
+     && T.error_context_sub_error_type "Failed To Read Plugin"
+        = "failed_to_read_plugin");
+  check "plugin root semantics scope canonicalization and entry state"
+    (let module T = P.Codex_provider_plugin_root_semantics in
+     T.remote_plugin_scope_from_marketplace_name "workspace-shared-with-me"
+     = Some T.Workspace
+     && T.remote_plugin_scope_from_marketplace_name "other" = None
+     && T.remote_plugin_canonical_marketplace_name ~plugin_id:"p1"
+          ~scope:T.Workspace ~discoverability:(Some T.Private)
+        = Ok "workspace-shared-with-me"
+     && T.remote_plugin_canonical_marketplace_name ~plugin_id:"p1"
+          ~scope:T.Workspace ~discoverability:None
+        = Error "workspace plugin `p1` did not include discoverability"
+     && (match
+           T.local_plugin_id ~plugin_id:"p1" ~name:"demo" ~scope:T.Global
+             ~discoverability:None
+         with
+         | Ok id -> T.plugin_id_as_key id = "demo@openai-curated-remote"
+         | Error _ -> false)
+     && T.entry_state_classify ~receipt:(Ok (Some "abc-1"))
+          ~receipt_is_symlink:false ~active_version:(Some "1.0.0")
+        = Ok (T.Remote ("abc-1", Some "1.0.0"))
+     && T.entry_state_classify ~receipt:(Ok None)
+          ~receipt_is_symlink:false ~active_version:(Some "1.0.0")
+        = Ok (T.Missing_receipt "1.0.0")
+     && T.entry_state_classify
+          ~receipt:(Error ("failed to read", "permission_denied"))
+          ~receipt_is_symlink:false ~active_version:None
+        = Ok (T.Replaceable None)
+     && T.entry_state_matches_remote_release
+          (T.Remote ("abc-1", Some "1.0.0"))
+          ~remote_id:"abc-1" ~version:"1.0.0");
+  check "plugin root semantics bundle validation and delegation"
+    (let module T = P.Codex_provider_plugin_root_semantics in
+     let validate ~release_version ~url =
+       T.validate_remote_plugin_bundle ~remote_plugin_id:"abc-1"
+         ~remote_marketplace_name:"openai-curated-remote" ~scope:T.Global
+         ~plugin_name:"demo" ~release_version ~bundle_download_url:url
+         ~bundle_download_error:None ~plugin_release_id:None
+         ~app_manifest:None ~allow_loopback_http:false
+     in
+     (match validate ~release_version:(Some " 1.2.3 ")
+              ~url:(Some "https://example.com/b.tgz") with
+      | Ok bundle ->
+          bundle.T.bundle_plugin_version = "1.2.3"
+          && T.plugin_id_as_key bundle.T.bundle_plugin_id
+             = "demo@openai-curated-remote"
+      | Error _ -> false)
+     && (match validate ~release_version:None
+                 ~url:(Some "https://example.com/b.tgz") with
+         | Error err ->
+             T.bundle_install_error_display err
+             = "backend did not return a release version for remote \
+                plugin `abc-1`"
+             && T.download_failure_reason err = None
+         | Ok _ -> false)
+     && (match validate ~release_version:(Some "1.0.0")
+                 ~url:(Some "http://example.com/b.tgz") with
+         | Error err ->
+             T.download_failure_reason err = Some "download_error"
+         | Ok _ -> false)
+     && T.download_failure_reason
+          (T.Missing_bundle_download_url ("abc", None, None))
+        = Some "unknown"
+     && T.bundle_install_error_sub_error_type
+          (T.Download_status ("h", 429, ""))
+        = Some "http_429"
+     && P.Codex_provider_surface_plugin.from_marketplace_name
+          ~name:(J.str "created-by-me-remote") ()
+        = J.str "USER"
+     && P.Codex_provider_surface_plugin.validate_plugin_version_segment
+          ~plugin_version:(J.str "1.0.0") ()
+        = J.obj [ ("ok", J.bool true) ]
+     && P.Codex_provider_surface_plugin.error_context_sub_error_type
+          ~context:(J.str "Failed To Read") ()
+        = J.str "failed_to_read"
+     && T.codex_provider_plugin_root_semantics_registry_count = 32);
+
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
