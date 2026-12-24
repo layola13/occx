@@ -7,68 +7,16 @@
    members, whitespace-collapsed).  Registry transcription
    only; bodies are not claimed implemented.  Generated
    by declaration scan; regenerate on baseline bumps.
-   ococ overlap: registry only, no replacement. *)
+   ococ overlap: registry only, no replacement.
+   Body round twenty-three
+   (completeness deepening round twenty-two): all 27 entries
+   moved to body modules; registry emptied. *)
 
 type entry = {
   source : string; kind : string; name : string;
   detail : string;
 }
 
-let entries = [
-  { source = "src/bottom_pane/unified_exec_footer.rs:91"; kind = "fn"; name = "desired_height_empty";
-    detail = "fn desired_height_empty()" };
-  { source = "src/bottom_pane/unified_exec_footer.rs:97"; kind = "fn"; name = "render_more_sessions";
-    detail = "fn render_more_sessions()" };
-  { source = "src/bottom_pane/unified_exec_footer.rs:108"; kind = "fn"; name = "render_many_sessions";
-    detail = "fn render_many_sessions()" };
-  { source = "src/bottom_pane/user_verification_tests.rs:8"; kind = "fn"; name = "render_view_lines";
-    detail = "fn render_view_lines(view: &UserVerificationView, width: u16, height: u16) -> String" };
-  { source = "src/bottom_pane/user_verification_tests.rs:23"; kind = "fn"; name = "make_view";
-    detail = "fn make_view() -> ( UserVerificationView, tokio::sync::mpsc::UnboundedReceiver<UserVerificationDecision>, )" };
-  { source = "src/bottom_pane/user_verification_tests.rs:37"; kind = "fn"; name = "make_view_for_request";
-    detail = "fn make_view_for_request( request: UserVerificationRequest, ) -> ( UserVerificationView, tokio::sync::mpsc::UnboundedReceiver<UserVerificationDecision>, )" };
-  { source = "src/bottom_pane/user_verification_tests.rs:59"; kind = "fn"; name = "prompt_snapshot";
-    detail = "fn prompt_snapshot()" };
-  { source = "src/bottom_pane/user_verification_tests.rs:68"; kind = "fn"; name = "clipped_prompt_exposes_fullscreen_hint";
-    detail = "fn clipped_prompt_exposes_fullscreen_hint()" };
-  { source = "src/bottom_pane/user_verification_tests.rs:77"; kind = "fn"; name = "waiting_snapshot_and_duplicate_approval_suppression";
-    detail = "fn waiting_snapshot_and_duplicate_approval_suppression()" };
-  { source = "src/bottom_pane/user_verification_tests.rs:94"; kind = "fn"; name = "cancellation_is_available_before_and_during_verification";
-    detail = "fn cancellation_is_available_before_and_during_verification()" };
-  { source = "src/bottom_pane/user_verification_tests.rs:117"; kind = "fn"; name = "resolved_request_dismisses_the_matching_waiting_view";
-    detail = "fn resolved_request_dismisses_the_matching_waiting_view()" };
-  { source = "src/bottom_pane/user_verification_tests.rs:136"; kind = "fn"; name = "full_screen_request_is_available_before_and_during_verification";
-    detail = "fn full_screen_request_is_available_before_and_during_verification()" };
-  { source = "src/bottom_pane/user_verification_tests.rs:160"; kind = "fn"; name = "long_url_tokens_remain_visible_in_a_narrow_verification_prompt";
-    detail = "fn long_url_tokens_remain_visible_in_a_narrow_verification_prompt()" };
-  { source = "src/bottom_pane/user_verification_tests.rs:208"; kind = "fn"; name = "full_screen_pager_reaches_the_end_of_a_long_request";
-    detail = "async fn full_screen_pager_reaches_the_end_of_a_long_request() -> std::io::Result<()>" };
-  { source = "src/bottom_pane/view_stack_tests.rs:8"; kind = "struct"; name = "TestPane";
-    detail = "struct TestPane { presentation }" };
-  { source = "src/bottom_pane/view_stack_tests.rs:45"; kind = "fn"; name = "centered_dialog_retains_backdrop_and_routes_cursor";
-    detail = "fn centered_dialog_retains_backdrop_and_routes_cursor()" };
-  { source = "src/bottom_pane/voice_strip_tests.rs:8"; kind = "fn"; name = "active_strip";
-    detail = "fn active_strip() -> VoiceStrip" };
-  { source = "src/bottom_pane/voice_strip_tests.rs:49"; kind = "fn"; name = "active_dashboard_preserves_live_colors_controls_and_width";
-    detail = "fn active_dashboard_preserves_live_colors_controls_and_width()" };
-  { source = "src/bottom_pane/voice_strip_tests.rs:84"; kind = "fn"; name = "connecting_and_muted_indicators_follow_actual_capture";
-    detail = "fn connecting_and_muted_indicators_follow_actual_capture()" };
-  { source = "src/bottom_pane/voice_strip_tests.rs:127"; kind = "fn"; name = "waveform_preserves_real_sample_order_width_and_channel_colors";
-    detail = "fn waveform_preserves_real_sample_order_width_and_channel_colors()" };
-  { source = "src/bottom_pane/voice_strip_tests.rs:141"; kind = "fn"; name = "voice_controls_follow_configured_mute_binding_and_unbinding";
-    detail = "fn voice_controls_follow_configured_mute_binding_and_unbinding()" };
-  { source = "src/bottom_pane/warnings_view_tests.rs:53"; kind = "fn"; name = "warning_pages_copy_only_the_current_diagnostic";
-    detail = "fn warning_pages_copy_only_the_current_diagnostic()" };
-  { source = "src/bottom_pane/warnings_view_tests.rs:76"; kind = "fn"; name = "warning_pages_wrap_and_scroll_long_diagnostics";
-    detail = "fn warning_pages_wrap_and_scroll_long_diagnostics()" };
-  { source = "src/bottom_pane/warnings_view_tests.rs:101"; kind = "fn"; name = "scroll_hint_tracks_wheel_and_keys_across_wrapped_rows";
-    detail = "fn scroll_hint_tracks_wheel_and_keys_across_wrapped_rows()" };
-  { source = "src/bottom_pane/warnings_view_tests.rs:133"; kind = "fn"; name = "warnings_dismiss_only_drawn_pages_after_navigation_skips_a_frame";
-    detail = "fn warnings_dismiss_only_drawn_pages_after_navigation_skips_a_frame()" };
-  { source = "src/bottom_pane/warnings_view_tests.rs:171"; kind = "fn"; name = "warnings_keep_current_and_next_without_dismissing_unvisited_pages";
-    detail = "fn warnings_keep_current_and_next_without_dismissing_unvisited_pages()" };
-  { source = "src/bottom_pane/warnings_view_tests.rs:207"; kind = "fn"; name = "warning_links_preserve_destinations_when_wrapped_and_scrolled";
-    detail = "fn warning_links_preserve_destinations_when_wrapped_and_scrolled()" };
-]
+let entries = []
 
 let entry_count = List.length entries

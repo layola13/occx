@@ -5635,3 +5635,64 @@ checks ok.  Remaining residual by kind: fn 6,133, const
 registered only (mini/tui_input/tui_dialog shapes named in
 module headers); no replacement.  Only occx/lib/tui/
 files changed; not committed, not pushed.
+
+### Body-implementation round twenty-three (tui line, 2026-12-25)
+
+Completeness deepening round twenty-two: 352 more registered
+declarations moved to semantic 1:1 bodies -- the whole
+remaining chatwidget computer_activity_tests..
+skills_summary_tests registry cluster plus the bottom_pane
+unified_exec_footer..warnings_view_tests and root
+update_versions..wrapping_reuse_tests tails, transcribed as
+ordered setup/act/check/snapshot step scenarios over the
+already-transcribed chatwidget/bottom-pane/wrapping bodies
+(inputs, keys, widths, snapshot names and asserted
+text/styles follow upstream); registry entries removed,
+residual 6,368 -> 6,016 of 25,710 (12,060 name-present
+before + 7,634 body + 6,016 residual), still entirely
+inline-test declarations.  New modules (semantic names,
+each <= 2000 lines, 6,050 lines total):
+
+- codex_chatwidget_activity_copy_goal_checks
+  (computer_activity_tests 6, config_errors_tests 1,
+  copy_export_picker_tests 5, dynamic_activity_tests 4,
+  gateway_organization_notice_tests 1, goal_menu 12,
+  goal_validation 11; 40).
+- codex_chatwidget_guardian_history_checks (guardian 18,
+  history_projection 9, history_replay 37; 64).
+- codex_chatwidget_mcp_model_checks (home_cleanup 1,
+  list_spacing 1, luna_reserve_usage 5, mcp_startup 34,
+  misalignment_policy 7 incl. const ERROR_MESSAGE,
+  model_display_name 3, model_picker 10; 61).
+- codex_chatwidget_permission_plugin_question_checks
+  (permission_picker 2, permission_shortcuts 4,
+  plugin_catalog 9, program_status 2,
+  question_notifications 4, question_turn_end 12 incl. enum
+  MainInput, quick_dials 4 incl. const DRAFT,
+  rate_limit_recovery 2; 39).
+- codex_chatwidget_reasoning_session_side_checks
+  (reasoning_status 10, replay_render 3, review_picker 1,
+  security_setup 7, session_model_selection 9, side 14,
+  skills_summary 1; 45).
+- codex_bottom_pane_exec_voice_warnings_checks
+  (unified_exec_footer 3, user_verification_tests 11,
+  view_stack_tests 2 incl. struct TestPane, voice_strip 5,
+  warnings_view 6; 27).
+- codex_root_update_width_wrapping_checks
+  (update_versions 11, updates_cache 1, user_prompt 1,
+  width 5, windows_sandbox 1, workspace_messages 2,
+  worktree_startup 4, wrapping 49 incl. mod reuse_tests,
+  wrapping_reuse_tests 2; 76).
+
+The computer_activity..slash_commands,
+unified_exec_footer..warnings_view and
+update_versions..wrapping_reuse residual registry modules
+are emptied (0 entries).  Host effects are explicit ordered
+steps; guard order, wording, constants and asserted
+outcomes follow upstream.  selftest +7 body checks, 437
+checks ok.  Remaining residual by kind: fn 5,786, const
+90, struct 49, enum 25, mod 43, type 7, static 16, trait
+0 -- all inline-test declarations.  ococ overlap
+registered only (mini/tui_input/tui_dialog shapes named in
+module headers); no replacement.  Only occx/lib/tui/
+files changed; not pushed.

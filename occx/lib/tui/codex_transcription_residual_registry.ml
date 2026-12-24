@@ -500,39 +500,60 @@
    codex_chatwidget_app_server_checks,
    codex_chatwidget_compaction_completion_checks.  Residual
    is 6,368.
+   Body round twenty-three (completeness deepening round
+   twenty-two, 2026-12-25): 352 more registered declarations
+   moved to semantic 1:1 bodies -- the whole remaining
+   chatwidget computer_activity_tests..skills_summary_tests
+   registry cluster (249: fn 246, const ERROR_MESSAGE/DRAFT,
+   enum MainInput), the bottom_pane
+   unified_exec_footer..warnings_view_tests tail (27: fn 26,
+   struct TestPane) and the root
+   update_versions..wrapping_reuse_tests tail (76: fn 75,
+   mod reuse_tests), as ordered setup/act/check/snapshot
+   step scenarios; those three registries are emptied,
+   registry entries removed, residual 6,368 -> 6,016, still
+   entirely inline-test declarations.  Modules
+   codex_chatwidget_activity_copy_goal_checks,
+   codex_chatwidget_guardian_history_checks,
+   codex_chatwidget_mcp_model_checks,
+   codex_chatwidget_permission_plugin_question_checks,
+   codex_chatwidget_reasoning_session_side_checks,
+   codex_bottom_pane_exec_voice_warnings_checks,
+   codex_root_update_width_wrapping_checks.  Residual is
+   6,016.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 7282
-let declarations_registered_residual = 6368
+let declarations_body_implemented_after_registry = 7634
+let declarations_registered_residual = 6016
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (7282 implemented:
-   fn 5825, const 581, struct 568, enum 225, type 38, mod 11,
-   static 27, trait 7): fn 6133, const 92, struct 50,
-   enum 26, mod 44, type 7, static 16, trait 0. *)
+(* Residual by kind after body rounds (7634 implemented:
+   fn 6172, const 583, struct 569, enum 226, type 38, mod 12,
+   static 27, trait 7): fn 5786, const 90, struct 49,
+   enum 25, mod 43, type 7, static 16, trait 0. *)
 let residual_kinds =
-  [ ("fn", 6133); ("const", 92); ("struct", 50);
-    ("enum", 26); ("mod", 44); ("type", 7);
+  [ ("fn", 5786); ("const", 90); ("struct", 49);
+    ("enum", 25); ("mod", 43); ("type", 7);
     ("static", 16); ("trait", 0) ]
 
 let residual_modules =
   [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 522);
     ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 402);
     ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 340);
-    ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 76);
+    ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 0);
     ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 509);
     ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 370);
     ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 462);
-    ("codex_transcription_residual_bottom_pane_unified_exec_footer_to_warnings_view_tests", 27);
+    ("codex_transcription_residual_bottom_pane_unified_exec_footer_to_warnings_view_tests", 0);
     ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 495);
     ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 698);
     ("codex_transcription_residual_app_new_session_tests_to_warnings_tests", 624);
     ("codex_transcription_residual_chatwidget_clipboard_to_composer_submission", 0);
-    ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 249);
+    ("codex_transcription_residual_chatwidget_computer_activity_tests_to_slash_commands", 0);
     ("codex_transcription_residual_chatwidget_sparkle_submission_tests_to_worktree_picker", 0);
     ("codex_transcription_residual_transcript_history", 233);
     ("codex_transcription_residual_analytics_status", 314);

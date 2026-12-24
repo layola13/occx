@@ -4062,6 +4062,39 @@ let () =
   check "body chatwidget compaction completion checks"
     (let module C = Codex_chatwidget_compaction_completion_checks in
      List.length C.all_scenarios = 29 && C.completed_at = 1_700_000_000);
+  check "body chatwidget activity copy goal checks"
+    (let module A = Codex_chatwidget_activity_copy_goal_checks in
+     List.length A.all_scenarios = 40);
+  check "body chatwidget guardian history checks"
+    (let module G = Codex_chatwidget_guardian_history_checks in
+     List.length G.all_scenarios = 64);
+  check "body chatwidget mcp model checks"
+    (let module M = Codex_chatwidget_mcp_model_checks in
+     List.length M.all_scenarios = 60
+     && M.error_message
+        = "Responses API returned misalignment_policy_violation");
+  check "body chatwidget permission plugin question checks"
+    (let module P =
+       Codex_chatwidget_permission_plugin_question_checks
+     in
+     List.length P.all_scenarios = 37
+     && List.length P.main_inputs = 3
+     && P.draft = "Review the current changes\nfor safety  ");
+  check "body chatwidget reasoning session side checks"
+    (let module R = Codex_chatwidget_reasoning_session_side_checks in
+     List.length R.all_scenarios = 45);
+  check "body bottom pane exec voice warnings checks"
+    (let module B = Codex_bottom_pane_exec_voice_warnings_checks in
+     List.length B.all_scenarios = 26
+     && B.test_pane_symbol (B.make_test_pane ~presentation:"Inline")
+          ~is_top:false
+        = "."
+     && B.test_pane_desired_height = 3);
+  check "body root update width wrapping checks"
+    (let module W = Codex_root_update_width_wrapping_checks in
+     List.length W.all_scenarios = 75
+     && W.reuse_tests_module
+        = "#[path = \"wrapping_reuse_tests.rs\"] mod reuse_tests;");
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
